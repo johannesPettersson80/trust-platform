@@ -260,6 +260,8 @@ VAR
     MqttPublisher : MqttAlarmSubscriber;
     StatusValue : BoilerStationStatus;
     RunningCommand : BOOL;
+    PermissivesTrippedValue : BOOL;
+    DeviationAlarmValue : BOOL;
     ReadyValue : BOOL;
     ErrorValue : BOOL;
     ErrorIdValue : WORD;
@@ -276,7 +278,8 @@ OutdoorFilter.Initialize();
 OutdoorFilter.Configure(TimeConstant := T#10s, Gain := REAL#1.0);
 SupplyFilter.Initialize();
 SupplyFilter.Configure(TimeConstant := T#2s, Gain := REAL#1.0);
-AlarmLimits.Low := REAL#0.0;
+(* The deviation alarm trips above 15 K and clears below 10 K, so it can raise again. *)
+AlarmLimits.Low := REAL#10.0;
 AlarmLimits.High := REAL#15.0;
 SupplyDeviationAlarm.Initialize();
 SupplyDeviationAlarm.SetLimits(Limits := AlarmLimits);
@@ -319,6 +322,9 @@ METHOD PUBLIC Stop
 RunningCommand := FALSE;
 Boiler1.Stop();
 Boiler2.Stop();
+(* The snapshot drives the boilers' enable outputs: a stopped station reports no load. *)
+StatusValue.LeadBoilerLoad := REAL#0.0;
+StatusValue.LagBoilerActive := FALSE;
 END_METHOD
 
 METHOD PUBLIC Update : BoilerStationStatus
@@ -346,16 +352,19 @@ CalculatedSetpoint := LIMIT(REAL#45.0, REAL#70.0 - FilteredOutdoor, REAL#85.0);
 DemandLoad := LIMIT(REAL#0.0, HeatDemand, REAL#100.0);
 StatusValue.SupplyTemp := FilteredSupply;
 StatusValue.SupplySetpoint := CalculatedSetpoint;
-(* Permissives gate fault publish; OverallReady gates "operationally
-   ready" (permissives AND commanded to run). Stop() clears
-   RunningCommand so OverallReady drops without raising a fresh fault. *)
+(* A permissive trip stops the station and raises one alarm per trip; the station fires again
+   only after a new Start. OverallReady is the permissives AND the command to run. *)
 PermissivesOk := GasPressureOk AND LowWaterOk AND EStopHealthy;
 StatusValue.OverallReady := PermissivesOk AND RunningCommand;
 
 IF NOT PermissivesOk THEN
     Stop();
-    AlarmBus.Publish(AlarmClass := BYTE#3, AlarmCode := WORD#16#A101);
+    IF NOT PermissivesTrippedValue THEN
+        AlarmBus.Publish(AlarmClass := BYTE#3, AlarmCode := WORD#16#A101);
+    END_IF;
+    PermissivesTrippedValue := TRUE;
 ELSE
+    PermissivesTrippedValue := FALSE;
     LeadIsBoiler1 := Boiler1.RuntimeHours <= Boiler2.RuntimeHours;
     IF RunningCommand THEN
         IF LeadIsBoiler1 THEN
@@ -384,7 +393,12 @@ END_IF;
 
 Deviation := ABS(CalculatedSetpoint - FilteredSupply);
 IF SupplyDeviationAlarm.Update(MeasuredValue := Deviation) THEN
-    AlarmBus.Publish(AlarmClass := BYTE#2, AlarmCode := WORD#16#B201);
+    IF NOT DeviationAlarmValue THEN
+        AlarmBus.Publish(AlarmClass := BYTE#2, AlarmCode := WORD#16#B201);
+    END_IF;
+    DeviationAlarmValue := TRUE;
+ELSE
+    DeviationAlarmValue := FALSE;
 END_IF;
 StatusValue.ActiveAlarmCount := Historian.AlarmCount;
 StatusValue.HighestAlarmClass := Historian.HighestClass;
@@ -460,10 +474,18 @@ VAR
     LeadBoilerEnable : BOOL;
     LagBoilerEnable : BOOL;
     AlarmOut : BOOL;
+    StartEdge : R_TRIG;
+    Initialized : BOOL;
 END_VAR
 
-Room.Initialize();
-IF StartCommand THEN
+IF NOT Initialized THEN
+    Room.Initialize();
+    Initialized := TRUE;
+END_IF;
+(* A start is a new press of the command: a held command does not restart the station after a
+   trip. *)
+StartEdge(CLK := StartCommand);
+IF StartEdge.Q THEN
     Room.Start();
 END_IF;
 IF StopCommand THEN
