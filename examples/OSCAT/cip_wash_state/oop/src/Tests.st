@@ -127,7 +127,7 @@ ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cip.Update(StartCommand := FALSE, St
 END_TEST_PROGRAM
 
 (* Done state is terminal: any further Update returns 100. *)
-TEST_PROGRAM CipDoneStateIsTerminal
+TEST_PROGRAM CipDoneStateStartsTheNextWash
 VAR
     Cip : CipController;
 END_VAR
@@ -140,13 +140,14 @@ Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#2
 Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
 Cip.Update(StartCommand := FALSE, StepComplete := FALSE, ConductivityUs := REAL#20.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
 ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cip.CurrentStateId);
-(* Subsequent Updates with any inputs keep state at 100 *)
-ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cip.Update(StartCommand := TRUE, StepComplete := TRUE, ConductivityUs := REAL#5.0, CausticTempC := REAL#80.0, FlowOk := TRUE, EStopHealthy := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cip.Update(StartCommand := FALSE, StepComplete := FALSE, ConductivityUs := REAL#200.0, CausticTempC := REAL#0.0, FlowOk := FALSE, EStopHealthy := FALSE));
+(* Done waits as Idle does: it holds without a start, and a new start begins the next wash *)
+ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#5.0, CausticTempC := REAL#80.0, FlowOk := TRUE, EStopHealthy := TRUE));
+ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cip.Update(StartCommand := TRUE, StepComplete := FALSE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE));
 END_TEST_PROGRAM
 
-(* Abort state is terminal: any further Update returns 90 even with all inputs healthy. *)
-TEST_PROGRAM CipAbortStateIsTerminal
+(* An abort holds, with all inputs healthy and a start, until the operator acknowledges it; the
+   acknowledge returns the controller to Idle and clears the alarm. *)
+TEST_PROGRAM CipAbortStateWaitsForAnAcknowledge
 VAR
     Cip : CipController;
 END_VAR
@@ -157,9 +158,13 @@ ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Cip.CurrentStateId);
 (* Healthy inputs after abort: still at 90 *)
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Cip.Update(StartCommand := TRUE, StepComplete := TRUE, ConductivityUs := REAL#20.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE));
 ASSERT_TRUE(IN := Cip.Aborted);
+Cip.Acknowledge();
+ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cip.CurrentStateId);
+ASSERT_FALSE(IN := Cip.Aborted);
+ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cip.Update(StartCommand := TRUE, StepComplete := FALSE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE));
 END_TEST_PROGRAM
 
-(* CycleCount increments only on Done transitions, not on Abort. *)
+(* CycleCount counts each completed wash: one per entry into Done. *)
 TEST_PROGRAM CipCycleCountTracksOnlyCompletions
 VAR
     Cip : CipController;
@@ -174,9 +179,15 @@ Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#2
 Cip.Update(StartCommand := FALSE, StepComplete := FALSE, ConductivityUs := REAL#20.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
 ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Cip.CycleCount);
 
-(* Second wash starts after Done is terminal - CycleCount unchanged *)
-Cip.Update(StartCommand := TRUE, StepComplete := TRUE, ConductivityUs := REAL#20.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+(* A second wash, started from Done, counts the second completion *)
+Cip.Update(StartCommand := TRUE, StepComplete := FALSE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
 ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Cip.CycleCount);
+Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+Cip.Update(StartCommand := FALSE, StepComplete := TRUE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+Cip.Update(StartCommand := FALSE, StepComplete := FALSE, ConductivityUs := REAL#20.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
+ASSERT_EQUAL(EXPECTED := DWORD#2, ACTUAL := Cip.CycleCount);
 END_TEST_PROGRAM
 
 (* PreRinse and IntermediateRinse: flow loss aborts at any moment. *)
