@@ -422,6 +422,12 @@ END_FOR
 END_TEST_PROGRAM
 
 TEST_PROGRAM plcopen_motion_single_axis_mc_power_status_tracks_stage_not_enable
+(* PLCopen Part 1 §3.1: MC_Power controls the power stage (On or Off), and Status is the stage's
+   effective state; §2.1: Enable FALSE takes the axis to Disabled. The virtual axis is its own drive,
+   so its stage follows Enable at once, both ways, when the axis is ready for power; an axis that is
+   not ready keeps its stage off with Enable TRUE. Catches a stage that never goes off, with Status
+   TRUE and the axis kept out of Disabled after Enable FALSE (G348), and a Status that follows
+   Enable rather than the stage. *)
 VAR
     Axis : AXIS_REF;
     Seed : TRUST_MOTION_TestAxisSeed;
@@ -436,14 +442,786 @@ Power(Axis := Axis, Enable := TRUE);
 ASSERT_TRUE(Power.Valid);
 ASSERT_TRUE(Power.Status);
 ASSERT_FALSE(Power.Error);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
 Power(Axis := Axis, Enable := FALSE);
 ASSERT_FALSE(Power.Valid);
-ASSERT_TRUE(Power.Status);
-Seed(Axis := Axis, ResetDefaults := FALSE, ApplyPowerStage := TRUE, PowerStage := FALSE);
-Power(Axis := Axis, Enable := FALSE);
 ASSERT_FALSE(Power.Status);
 ReadStatus(Axis := Axis, Enable := TRUE);
 ASSERT_TRUE(ReadStatus.Disabled);
+Power(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Power.Status);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+Power(Axis := Axis, Enable := FALSE);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisInfo := TRUE, CommunicationReady := TRUE, ReadyForPowerOn := FALSE);
+Power(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Power.Valid);
+ASSERT_FALSE(Power.Status);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_power_off_aborts_the_moving_axis
+(* PLCopen Part 1 §2.1: Enable FALSE in any state except ErrorStop takes the axis to Disabled, and
+   any on-going motion command is aborted (CommandAborted). Catches an axis that keeps moving, or
+   keeps its command, after its power went off. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Move : MC_MoveVelocity;
+    ReadStatus : MC_ReadStatus;
+    ReadVelocity : MC_ReadActualVelocity;
+    ReadMotion : MC_ReadMotionState;
+    ReadParameter : MC_ReadParameter;
+    Constants : MC_Constants;
+    Probe : TRUST_MOTION_TestAxisQueueProbe;
+END_VAR
+
+Constants();
+Axis.AxisId := UDINT#1201;
+Axis.InternalIndex := UINT#6;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ContinuousMotion);
+ReadMotion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_TRUE(ReadMotion.ConstantVelocity);
+ASSERT_TRUE(ReadMotion.DirectionPositive);
+ReadParameter(Axis := Axis, Enable := TRUE, ParameterNumber := Constants.PN_CommandedVelocity);
+ASSERT_TRUE(ReadParameter.Value = REAL#10.0);
+Power(Axis := Axis, Enable := FALSE);
+ASSERT_FALSE(Power.Status);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.CommandAborted);
+ASSERT_FALSE(Move.Busy);
+ASSERT_FALSE(Move.Active);
+ASSERT_FALSE(Move.Error);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+ReadVelocity(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadVelocity.Velocity = REAL#0.0);
+ReadMotion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_FALSE(ReadMotion.ConstantVelocity);
+ASSERT_FALSE(ReadMotion.Accelerating);
+ASSERT_FALSE(ReadMotion.Decelerating);
+ASSERT_FALSE(ReadMotion.DirectionPositive);
+ReadMotion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcCommandedValue);
+ASSERT_FALSE(ReadMotion.DirectionPositive);
+ReadParameter(Axis := Axis, Enable := TRUE, ParameterNumber := Constants.PN_CommandedVelocity);
+ASSERT_TRUE(ReadParameter.Value = REAL#0.0);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ActiveCommandID = UINT#0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_power_off_aborts_the_queued_commands
+(* PLCopen Part 1 §2.1: any on-going motion command is aborted when the power goes off, the active
+   move and the move buffered behind it alike, and a later power on starts neither. Catches a queued
+   move that stays Busy, or that the next power on would still start. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    MoveActive : MC_MoveAbsolute;
+    MoveQueued : MC_MoveAbsolute;
+    ReadStatus : MC_ReadStatus;
+    Probe : TRUST_MOTION_TestAxisQueueProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1202;
+Axis.InternalIndex := UINT#7;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+MoveActive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveActive.Active);
+ASSERT_TRUE(MoveQueued.Busy);
+ASSERT_FALSE(MoveQueued.Active);
+Power(Axis := Axis, Enable := FALSE);
+MoveActive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveActive.CommandAborted);
+ASSERT_FALSE(MoveActive.Busy);
+ASSERT_TRUE(MoveQueued.CommandAborted);
+ASSERT_FALSE(MoveQueued.Busy);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ActiveCommandID = UINT#0);
+ASSERT_TRUE(Probe.QueueDepth = UINT#0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+Power(Axis := Axis, Enable := TRUE);
+MoveActive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(MoveActive.Busy);
+ASSERT_FALSE(MoveQueued.Busy);
+ASSERT_FALSE(MoveQueued.Active);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ActiveCommandID = UINT#0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_power_off_in_errorstop_keeps_errorstop
+(* PLCopen Part 1 §2.1: in ErrorStop the power can be changed with MC_Power, and the state remains
+   ErrorStop while the error is pending; Figure 2 Note 3: MC_Reset with the power off then takes the
+   axis to Disabled. Catches a power off that leaves ErrorStop, and a reset that brings a powered-off
+   axis to Standstill. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Move : MC_MoveAbsolute;
+    Reset : MC_Reset;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1203;
+Axis.InternalIndex := UINT#8;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Error);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Power(Axis := Axis, Enable := FALSE);
+ASSERT_FALSE(Power.Status);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+ASSERT_FALSE(ReadStatus.Disabled);
+Reset(Axis := Axis, Execute := TRUE);
+ASSERT_TRUE(Reset.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_power_off_with_a_pending_axis_error_enters_errorstop
+(* PLCopen Part 1 Figure 2 Notes 1 and 2: Enable FALSE takes the axis to Disabled only when there is no
+   error in the axis; an error in the axis takes it to ErrorStop from any state. An axis error that
+   the active move has not reported yet, when the power goes off, takes the axis to ErrorStop, the
+   move ends with Error and that error, and MC_Reset with the power off then takes the axis to
+   Disabled. Catches a power off that hides a pending axis error behind Disabled and CommandAborted,
+   where MC_Reset could not clear it. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Move : MC_MoveAbsolute;
+    Reset : MC_Reset;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1207;
+Axis.InternalIndex := UINT#12;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Power(Axis := Axis, Enable := FALSE);
+ASSERT_FALSE(Power.Status);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Error);
+ASSERT_EQUAL(WORD#16#0200, Move.ErrorID);
+ASSERT_FALSE(Move.CommandAborted);
+ASSERT_FALSE(Move.Busy);
+Reset(Axis := Axis, Execute := TRUE);
+ASSERT_TRUE(Reset.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_on_an_unpowered_axis_leaves_it_disabled
+(* PLCopen Part 1 §2.1: Disabled is the state of an axis with its power off, and MC_Power with Enable
+   TRUE takes it from Disabled to Standstill. MC_Stop pressed and released on an axis whose power is
+   off leaves it Disabled, so that a later power on brings it to Standstill. Catches an MC_Stop that
+   strands an unpowered axis in Stopping, which no power on leaves. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Stop : MC_Stop;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1208;
+Axis.InternalIndex := UINT#13;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+Power(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Power.Status);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_does_not_hold_a_powered_off_axis
+(* PLCopen Part 1 §2.1: Enable FALSE takes the axis to Disabled from any state except ErrorStop,
+   Stopping included, and §3.3 lets only a power off abort MC_Stop. MC_Stop held or released after
+   that leaves the axis Disabled. Catches an MC_Stop that puts a powered-off axis back in Stopping
+   while Execute is held, or in Standstill when it is released. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Stop : MC_Stop;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1204;
+Axis.InternalIndex := UINT#9;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Power(Axis := Axis, Enable := FALSE);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_motion_commands_are_refused_while_disabled
+(* PLCopen Part 1 §2.1: in Disabled "the movement of the axis is not influenced by the FBs". Each of
+   the nine motion blocks issued on a Disabled axis, before the power ever came on and again after
+   it went off, ends in Error with mcERR_NotPowered (16#0105) and neither Busy, Active, Done nor
+   CommandAborted, and leaves the axis where it is and Disabled; with the power on, a move is
+   accepted (the fixture's other tests use every block on a powered axis). Catches a motion block
+   that moves an unpowered axis or takes it out of Disabled (G348b). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Home : MC_Home;
+    Stop : MC_Stop;
+    Halt : MC_Halt;
+    MoveAbsolute : MC_MoveAbsolute;
+    MoveRelative : MC_MoveRelative;
+    MoveAdditive : MC_MoveAdditive;
+    MoveVelocity : MC_MoveVelocity;
+    MoveContinuousAbsolute : MC_MoveContinuousAbsolute;
+    MoveContinuousRelative : MC_MoveContinuousRelative;
+    ReadStatus : MC_ReadStatus;
+    ReadPosition : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1205;
+Axis.InternalIndex := UINT#10;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Home(Axis := Axis, Execute := TRUE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Home.Error);
+ASSERT_EQUAL(WORD#16#0105, Home.ErrorID);
+ASSERT_FALSE(Home.Busy);
+ASSERT_FALSE(Home.Done);
+ASSERT_FALSE(Home.Active);
+ASSERT_FALSE(Home.CommandAborted);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Error);
+ASSERT_EQUAL(WORD#16#0105, Stop.ErrorID);
+ASSERT_FALSE(Stop.Busy);
+ASSERT_FALSE(Stop.Done);
+ASSERT_FALSE(Stop.CommandAborted);
+Halt(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Error);
+ASSERT_EQUAL(WORD#16#0105, Halt.ErrorID);
+ASSERT_FALSE(Halt.Busy);
+ASSERT_FALSE(Halt.Done);
+ASSERT_FALSE(Halt.Active);
+ASSERT_FALSE(Halt.CommandAborted);
+MoveAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveAbsolute.ErrorID);
+ASSERT_FALSE(MoveAbsolute.Busy);
+ASSERT_FALSE(MoveAbsolute.Done);
+ASSERT_FALSE(MoveAbsolute.Active);
+ASSERT_FALSE(MoveAbsolute.CommandAborted);
+MoveRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveRelative.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveRelative.ErrorID);
+ASSERT_FALSE(MoveRelative.Busy);
+ASSERT_FALSE(MoveRelative.Done);
+ASSERT_FALSE(MoveRelative.Active);
+ASSERT_FALSE(MoveRelative.CommandAborted);
+MoveAdditive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAdditive.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveAdditive.ErrorID);
+ASSERT_FALSE(MoveAdditive.Busy);
+ASSERT_FALSE(MoveAdditive.Done);
+ASSERT_FALSE(MoveAdditive.Active);
+ASSERT_FALSE(MoveAdditive.CommandAborted);
+MoveVelocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveVelocity.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveVelocity.ErrorID);
+ASSERT_FALSE(MoveVelocity.Busy);
+ASSERT_FALSE(MoveVelocity.InVelocity);
+ASSERT_FALSE(MoveVelocity.Active);
+ASSERT_FALSE(MoveVelocity.CommandAborted);
+MoveContinuousAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveContinuousAbsolute.ErrorID);
+ASSERT_FALSE(MoveContinuousAbsolute.Busy);
+ASSERT_FALSE(MoveContinuousAbsolute.InEndVelocity);
+ASSERT_FALSE(MoveContinuousAbsolute.Active);
+ASSERT_FALSE(MoveContinuousAbsolute.CommandAborted);
+MoveContinuousRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousRelative.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveContinuousRelative.ErrorID);
+ASSERT_FALSE(MoveContinuousRelative.Busy);
+ASSERT_FALSE(MoveContinuousRelative.InEndVelocity);
+ASSERT_FALSE(MoveContinuousRelative.Active);
+ASSERT_FALSE(MoveContinuousRelative.CommandAborted);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#0.0);
+Home(Axis := Axis, Execute := FALSE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+Halt(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveAbsolute(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveRelative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveAdditive(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveVelocity(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveContinuousAbsolute(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveContinuousRelative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Power(Axis := Axis, Enable := TRUE);
+MoveAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_FALSE(MoveAbsolute.Error);
+ASSERT_TRUE(MoveAbsolute.Busy);
+MoveAbsolute(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Power(Axis := Axis, Enable := FALSE);
+Home(Axis := Axis, Execute := TRUE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Home.Error);
+ASSERT_EQUAL(WORD#16#0105, Home.ErrorID);
+ASSERT_FALSE(Home.Busy);
+ASSERT_FALSE(Home.Done);
+ASSERT_FALSE(Home.Active);
+ASSERT_FALSE(Home.CommandAborted);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Error);
+ASSERT_EQUAL(WORD#16#0105, Stop.ErrorID);
+ASSERT_FALSE(Stop.Busy);
+ASSERT_FALSE(Stop.Done);
+ASSERT_FALSE(Stop.CommandAborted);
+Halt(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Error);
+ASSERT_EQUAL(WORD#16#0105, Halt.ErrorID);
+ASSERT_FALSE(Halt.Busy);
+ASSERT_FALSE(Halt.Done);
+ASSERT_FALSE(Halt.Active);
+ASSERT_FALSE(Halt.CommandAborted);
+MoveAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveAbsolute.ErrorID);
+ASSERT_FALSE(MoveAbsolute.Busy);
+ASSERT_FALSE(MoveAbsolute.Done);
+ASSERT_FALSE(MoveAbsolute.Active);
+ASSERT_FALSE(MoveAbsolute.CommandAborted);
+MoveRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveRelative.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveRelative.ErrorID);
+ASSERT_FALSE(MoveRelative.Busy);
+ASSERT_FALSE(MoveRelative.Done);
+ASSERT_FALSE(MoveRelative.Active);
+ASSERT_FALSE(MoveRelative.CommandAborted);
+MoveAdditive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAdditive.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveAdditive.ErrorID);
+ASSERT_FALSE(MoveAdditive.Busy);
+ASSERT_FALSE(MoveAdditive.Done);
+ASSERT_FALSE(MoveAdditive.Active);
+ASSERT_FALSE(MoveAdditive.CommandAborted);
+MoveVelocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveVelocity.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveVelocity.ErrorID);
+ASSERT_FALSE(MoveVelocity.Busy);
+ASSERT_FALSE(MoveVelocity.InVelocity);
+ASSERT_FALSE(MoveVelocity.Active);
+ASSERT_FALSE(MoveVelocity.CommandAborted);
+MoveContinuousAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveContinuousAbsolute.ErrorID);
+ASSERT_FALSE(MoveContinuousAbsolute.Busy);
+ASSERT_FALSE(MoveContinuousAbsolute.InEndVelocity);
+ASSERT_FALSE(MoveContinuousAbsolute.Active);
+ASSERT_FALSE(MoveContinuousAbsolute.CommandAborted);
+MoveContinuousRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousRelative.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveContinuousRelative.ErrorID);
+ASSERT_FALSE(MoveContinuousRelative.Busy);
+ASSERT_FALSE(MoveContinuousRelative.InEndVelocity);
+ASSERT_FALSE(MoveContinuousRelative.Active);
+ASSERT_FALSE(MoveContinuousRelative.CommandAborted);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_motion_commands_are_refused_in_errorstop
+(* PLCopen Part 1 §2.1: in ErrorStop "There is no further motion command accepted until a reset has
+   been done". Each motion block issued in ErrorStop ends in Error with mcERR_InvalidState
+   (16#0100) and neither Busy, Active, Done nor CommandAborted, and leaves the axis in ErrorStop;
+   after MC_Reset, with the power on, a move is accepted. Catches a motion block that moves a
+   faulted axis or takes it out of ErrorStop without a reset (G348b). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Faulted : MC_MoveAbsolute;
+    Home : MC_Home;
+    Stop : MC_Stop;
+    Halt : MC_Halt;
+    MoveAbsolute : MC_MoveAbsolute;
+    MoveRelative : MC_MoveRelative;
+    MoveAdditive : MC_MoveAdditive;
+    MoveVelocity : MC_MoveVelocity;
+    MoveContinuousAbsolute : MC_MoveContinuousAbsolute;
+    MoveContinuousRelative : MC_MoveContinuousRelative;
+    Reset : MC_Reset;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1206;
+Axis.InternalIndex := UINT#11;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Faulted(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Faulted(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Home(Axis := Axis, Execute := TRUE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Home.Error);
+ASSERT_EQUAL(WORD#16#0100, Home.ErrorID);
+ASSERT_FALSE(Home.Busy);
+ASSERT_FALSE(Home.Done);
+ASSERT_FALSE(Home.Active);
+ASSERT_FALSE(Home.CommandAborted);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Error);
+ASSERT_EQUAL(WORD#16#0100, Stop.ErrorID);
+ASSERT_FALSE(Stop.Busy);
+ASSERT_FALSE(Stop.Done);
+ASSERT_FALSE(Stop.CommandAborted);
+Halt(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Error);
+ASSERT_EQUAL(WORD#16#0100, Halt.ErrorID);
+ASSERT_FALSE(Halt.Busy);
+ASSERT_FALSE(Halt.Done);
+ASSERT_FALSE(Halt.Active);
+ASSERT_FALSE(Halt.CommandAborted);
+MoveAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveAbsolute.ErrorID);
+ASSERT_FALSE(MoveAbsolute.Busy);
+ASSERT_FALSE(MoveAbsolute.Done);
+ASSERT_FALSE(MoveAbsolute.Active);
+ASSERT_FALSE(MoveAbsolute.CommandAborted);
+MoveRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveRelative.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveRelative.ErrorID);
+ASSERT_FALSE(MoveRelative.Busy);
+ASSERT_FALSE(MoveRelative.Done);
+ASSERT_FALSE(MoveRelative.Active);
+ASSERT_FALSE(MoveRelative.CommandAborted);
+MoveAdditive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveAdditive.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveAdditive.ErrorID);
+ASSERT_FALSE(MoveAdditive.Busy);
+ASSERT_FALSE(MoveAdditive.Done);
+ASSERT_FALSE(MoveAdditive.Active);
+ASSERT_FALSE(MoveAdditive.CommandAborted);
+MoveVelocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveVelocity.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveVelocity.ErrorID);
+ASSERT_FALSE(MoveVelocity.Busy);
+ASSERT_FALSE(MoveVelocity.InVelocity);
+ASSERT_FALSE(MoveVelocity.Active);
+ASSERT_FALSE(MoveVelocity.CommandAborted);
+MoveContinuousAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveContinuousAbsolute.ErrorID);
+ASSERT_FALSE(MoveContinuousAbsolute.Busy);
+ASSERT_FALSE(MoveContinuousAbsolute.InEndVelocity);
+ASSERT_FALSE(MoveContinuousAbsolute.Active);
+ASSERT_FALSE(MoveContinuousAbsolute.CommandAborted);
+MoveContinuousRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveContinuousRelative.Error);
+ASSERT_EQUAL(WORD#16#0100, MoveContinuousRelative.ErrorID);
+ASSERT_FALSE(MoveContinuousRelative.Busy);
+ASSERT_FALSE(MoveContinuousRelative.InEndVelocity);
+ASSERT_FALSE(MoveContinuousRelative.Active);
+ASSERT_FALSE(MoveContinuousRelative.CommandAborted);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Home(Axis := Axis, Execute := FALSE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+Halt(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveAbsolute(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveRelative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveAdditive(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveVelocity(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveContinuousAbsolute(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveContinuousRelative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Reset(Axis := Axis, Execute := TRUE);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+MoveAbsolute(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_FALSE(MoveAbsolute.Error);
+ASSERT_TRUE(MoveAbsolute.Busy);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_command_forgets_the_previous_one
+(* PLCopen Part 1 §2.4.1: a new rising edge of Execute starts a new command, which reports nothing of
+   the previous one. A buffered move whose command the power off aborted, and which is not called
+   again until its Execute rises on the Disabled axis, is refused with mcERR_NotPowered and stays
+   refused on the next scan. Catches a refusal that leaves the previous command's abort behind, so
+   that the next scan shows CommandAborted in place of the refusal. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    MoveActive : MC_MoveAbsolute;
+    MoveQueued : MC_MoveRelative;
+END_VAR
+
+Axis.AxisId := UDINT#1209;
+Axis.InternalIndex := UINT#14;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+MoveActive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveQueued.Busy);
+ASSERT_FALSE(MoveQueued.Active);
+MoveQueued(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Power(Axis := Axis, Enable := FALSE);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveQueued.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveQueued.ErrorID);
+MoveQueued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveQueued.Error);
+ASSERT_EQUAL(WORD#16#0105, MoveQueued.ErrorID);
+ASSERT_FALSE(MoveQueued.CommandAborted);
+ASSERT_FALSE(MoveQueued.Busy);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_stop_clears_when_execute_falls
+(* PLCopen Part 1 §2.4.1: Done, Error and ErrorID reset with the falling edge of Execute once the block
+   is not Busy. MC_Stop refused on a Disabled axis clears its error on the scan its Execute falls, as
+   the other blocks do. Catches an MC_Stop whose refusal outlasts its Execute by a scan. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Stop : MC_Stop;
+END_VAR
+
+Axis.AxisId := UDINT#1210;
+Axis.InternalIndex := UINT#15;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Error);
+ASSERT_EQUAL(WORD#16#0105, Stop.ErrorID);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_FALSE(Stop.Error);
+ASSERT_EQUAL(WORD#16#0000, Stop.ErrorID);
+ASSERT_FALSE(Stop.Done);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_override_zero_stops_the_axis_in_its_state
+(* PLCopen Part 1 §3.18: 'The value 0.0 set to the VelFactor stops the axis without bringing it to the
+   state Standstill' (Note 5), and 'The Function Block does not influence the state diagram of the
+   axis' (Note 7). A factor of 0.0 stops a velocity move at once and leaves the axis in
+   ContinuousMotion with its move active, and leaves a Disabled axis Disabled and one in ErrorStop in
+   ErrorStop. Catches an override that writes Stopping into a moving, an unpowered or a faulted axis
+   (G348e). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Move : MC_MoveVelocity;
+    Faulted : MC_MoveAbsolute;
+    SpeedOverride : MC_SetOverride;
+    ReadStatus : MC_ReadStatus;
+    ReadVelocity : MC_ReadActualVelocity;
+    ReadMotion : MC_ReadMotionState;
+END_VAR
+
+Axis.AxisId := UDINT#1211;
+Axis.InternalIndex := UINT#16;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+SpeedOverride(Axis := Axis, Enable := TRUE, VelFactor := REAL#0.0, AccFactor := REAL#1.0, JerkFactor := REAL#1.0);
+ASSERT_TRUE(SpeedOverride.Enabled);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+Power(Axis := Axis, Enable := TRUE);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+SpeedOverride(Axis := Axis, Enable := TRUE, VelFactor := REAL#0.0, AccFactor := REAL#1.0, JerkFactor := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ContinuousMotion);
+ASSERT_FALSE(ReadStatus.Stopping);
+ReadVelocity(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadVelocity.Velocity = REAL#0.0);
+ReadMotion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_FALSE(ReadMotion.Decelerating);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+ASSERT_FALSE(Move.CommandAborted);
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Faulted(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Faulted(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+SpeedOverride(Axis := Axis, Enable := TRUE, VelFactor := REAL#0.0, AccFactor := REAL#1.0, JerkFactor := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_aborts_the_move_and_blocks_motion_until_released
+(* PLCopen Part 1 §3.3: MC_Stop 'aborts any ongoing Function Block execution' and takes the axis to
+   Stopping; 'While the axis is in state Stopping, no other FB can perform any motion on the same
+   axis'; with Done set and Execute FALSE the axis goes to Standstill. A velocity move ends with
+   CommandAborted, a move and a halt issued while the stop is held are refused with
+   mcERR_InvalidState, another MC_Stop is accepted, the axis stays in Stopping until the last of
+   the two is released (Note 2: as long as Execute is high the axis remains in Stopping), and after
+   the release a move is accepted again. Catches a stop that leaves the move running, lets another
+   block move the axis while stopping, refuses a second stop, or lets the second stop's release end
+   the first one's hold (G348c). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Velocity : MC_MoveVelocity;
+    Move : MC_MoveAbsolute;
+    Halt : MC_Halt;
+    Stop : MC_Stop;
+    SecondStop : MC_Stop;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1212;
+Axis.InternalIndex := UINT#17;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Velocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Velocity.Active);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Velocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Velocity.CommandAborted);
+ASSERT_FALSE(Velocity.Busy);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Error);
+ASSERT_EQUAL(WORD#16#0100, Move.ErrorID);
+ASSERT_FALSE(Move.Busy);
+Halt(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Error);
+ASSERT_EQUAL(WORD#16#0100, Halt.ErrorID);
+SecondStop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(SecondStop.Done);
+ASSERT_FALSE(SecondStop.Error);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+SecondStop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+Move(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_FALSE(Move.Error);
+ASSERT_TRUE(Move.Busy);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_leaves_errorstop_to_reset
+(* PLCopen Part 1 §2.1: ErrorStop has the highest priority, and the state remains ErrorStop while the
+   error is pending, until MC_Reset. An axis that enters ErrorStop while MC_Stop is held stays in
+   ErrorStop on the next call of the held stop and when the stop is released; MC_Reset takes it to
+   Standstill. Catches a held stop that puts a faulted axis back in Stopping, or a released stop that
+   takes it to Standstill without a reset (G348c). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Stop : MC_Stop;
+    Reset : MC_Reset;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1213;
+Axis.InternalIndex := UINT#18;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcErrorStop, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+ASSERT_FALSE(ReadStatus.Standstill);
+Reset(Axis := Axis, Execute := TRUE);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_lost_abort_record_still_ends_the_command
+(* The kernel keeps three records of aborted commands for their blocks to read on their next call.
+   Three moves, each aborted by the next and never called again, fill them; a power off then aborts
+   the active move and the move buffered behind it with no record left (PLCopen Part 1 §2.1: on-going
+   commands are aborted). Each of the two ends with CommandAborted when it is called, and neither
+   stays Busy. Catches a block that takes a command it finds neither active, queued nor recorded for
+   one still waiting in the queue, which would leave it Busy for ever (G348f). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    MoveA : MC_MoveAbsolute;
+    MoveB : MC_MoveAbsolute;
+    MoveC : MC_MoveAbsolute;
+    MoveD : MC_MoveAbsolute;
+    Queued : MC_MoveAbsolute;
+END_VAR
+
+Axis.AxisId := UDINT#1214;
+Axis.InternalIndex := UINT#19;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+MoveA(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveB(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#11.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveC(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#12.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveD(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#13.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveD.Active);
+Queued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#14.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.Busy);
+ASSERT_FALSE(Queued.Active);
+Power(Axis := Axis, Enable := FALSE);
+MoveD(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#13.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveD.CommandAborted);
+ASSERT_FALSE(MoveD.Busy);
+Queued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#14.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.CommandAborted);
+ASSERT_FALSE(Queued.Busy);
 END_TEST_PROGRAM
 
 TEST_PROGRAM plcopen_motion_single_axis_read_status_and_reset_state_paths
@@ -777,7 +1555,9 @@ Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_S
 SetOverride(Axis := Axis, Enable := TRUE, VelFactor := REAL#0.0, AccFactor := REAL#1.0, JerkFactor := REAL#1.0);
 ASSERT_TRUE(SetOverride.Enabled);
 ReadStatus(Axis := Axis, Enable := TRUE);
-ASSERT_TRUE(ReadStatus.Stopping);
+(* PLCopen Part 1 §3.18 Notes 5 and 7: the axis stops without reaching Standstill, and its state stays. *)
+ASSERT_TRUE(ReadStatus.ContinuousMotion);
+ASSERT_FALSE(ReadStatus.Stopping);
 ASSERT_FALSE(ReadStatus.Standstill);
 SetOverride(Axis := Axis, Enable := TRUE, VelFactor := REAL#0.0 - REAL#1.0, AccFactor := REAL#1.0, JerkFactor := REAL#1.0);
 ASSERT_TRUE(SetOverride.Error);
@@ -2918,4 +3698,267 @@ WriteParameter(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_Ma
 ASSERT_TRUE(WriteParameter.Error);
 ASSERT_TRUE(WriteParameter.ErrorID = WORD#16#0001);
 WriteParameter(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_MaxJerkAppl, Value := REAL#0.0 - REAL#1.0, ExecutionMode := MC_EXECUTION_MODE#mcImmediately);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_is_aborted_only_by_a_power_off
+(* PLCopen Part 1 §3.3: MC_Stop's CommandAborted means 'Command is aborted by switching off power
+   (only possibility to abort)'. The power goes off and on again while the stop is held, between
+   two calls of the stop: the stop then reports CommandAborted with Done FALSE, the axis is in
+   Standstill and not taken back to Stopping although Execute is still high, and a move is
+   accepted. Catches a stop that keeps Done after a power off, and one that holds the axis again
+   when the power returns (G348c review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Stop : MC_Stop;
+    Move : MC_MoveAbsolute;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1214;
+Axis.InternalIndex := UINT#18;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+Power(Axis := Axis, Enable := FALSE);
+Power(Axis := Axis, Enable := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.CommandAborted);
+ASSERT_FALSE(Stop.Done);
+ASSERT_FALSE(Stop.Busy);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_stop_holds_buffered_commands_until_released
+(* PLCopen Part 1 §3.3 and Table 4. The stop aborts the active move and the move buffered behind it,
+   and the axis stands at velocity zero. A move buffered while the stop is held is accepted and
+   waits Busy, as the axis executes no other motion while stopping and MC_Stop 'can be followed by a
+   buffered command' that starts at 'Done AND NOT Execute'; after the release it runs to its
+   position, 30.0. A move issued with mcAborting meanwhile is refused with mcERR_InvalidState.
+   Catches a stop that leaves a queued move to start, and a buffered command that is refused or
+   started while the axis is stopping (G348c review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    First : MC_MoveAbsolute;
+    Queued : MC_MoveAbsolute;
+    Later : MC_MoveAbsolute;
+    Rejected : MC_MoveRelative;
+    Stop : MC_Stop;
+    ReadStatus : MC_ReadStatus;
+    ReadVelocity : MC_ReadActualVelocity;
+    ReadPosition : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1215;
+Axis.InternalIndex := UINT#19;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Queued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.Busy);
+ASSERT_FALSE(Queued.Active);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.CommandAborted);
+Queued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.CommandAborted);
+ASSERT_FALSE(Queued.Busy);
+ReadVelocity(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadVelocity.Velocity = REAL#0.0);
+Later(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Later.Busy);
+ASSERT_FALSE(Later.Active);
+ASSERT_FALSE(Later.Error);
+Rejected(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Rejected.Error);
+ASSERT_EQUAL(WORD#16#0100, Rejected.ErrorID);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+Later(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Later.Busy);
+ASSERT_FALSE(Later.Active);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+Later(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Later.Active);
+Queued(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Queued.Active);
+ASSERT_FALSE(Queued.Busy);
+Later(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Later.Done);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#30.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_axis_error_while_stopping_enters_errorstop
+(* PLCopen Part 1 §2.1: an axis error takes the axis to ErrorStop from any state, Stopping included.
+   While a stop holds the axis, the error takes it to ErrorStop at the stop's next call; MC_Reset
+   then returns it to Stopping, as the stop still holds it (§3.3 Note 2), where a move is refused;
+   the stop's release takes it to Standstill, and a move is accepted. Catches an axis error that
+   waits in Stopping until the next move, and a reset that frees an axis a stop still holds (G348c
+   review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Stop : MC_Stop;
+    Reset : MC_Reset;
+    Move : MC_MoveAbsolute;
+    ReadStatus : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1216;
+Axis.InternalIndex := UINT#20;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Stop(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+Reset(Axis := Axis, Execute := TRUE);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Stopping);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Error);
+ASSERT_EQUAL(WORD#16#0100, Move.ErrorID);
+Stop(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+Move(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_lost_abort_record_reports_the_axis_error
+(* As the lost-record test before, with an axis error pending when the power goes off: the power off
+   takes the axis to ErrorStop and ends the on-going commands with Error and that error (PLCopen
+   Part 1 §2.1; 'The Error output of applicable aborted FBs are SET'). A relative move and a halt
+   buffered behind it, whose records are lost, end with Error and 16#0600, as a recorded one would,
+   and not with CommandAborted. Catches a lost record that reports an abort by an axis error as a
+   plain abort (G348f review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    MoveA : MC_MoveAbsolute;
+    MoveB : MC_MoveAbsolute;
+    MoveC : MC_MoveAbsolute;
+    MoveD : MC_MoveRelative;
+    Queued : MC_Halt;
+END_VAR
+
+Axis.AxisId := UDINT#1217;
+Axis.InternalIndex := UINT#21;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+MoveA(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveB(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#11.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveC(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#12.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+MoveD(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#3.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveD.Active);
+Queued(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.Busy);
+ASSERT_FALSE(Queued.Active);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0600);
+Power(Axis := Axis, Enable := FALSE);
+MoveD(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#3.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveD.Error);
+ASSERT_EQUAL(WORD#16#0600, MoveD.ErrorID);
+ASSERT_FALSE(MoveD.CommandAborted);
+ASSERT_FALSE(MoveD.Busy);
+Queued(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Queued.Error);
+ASSERT_EQUAL(WORD#16#0600, Queued.ErrorID);
+ASSERT_FALSE(Queued.CommandAborted);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_retriggered_block_frees_its_previous_record
+(* A block re-triggered with mcAborting while its previous command waits in the queue aborts that
+   command and reports only its new one (PLCopen Part 1 §2.4.1: a rising edge of Execute starts a
+   new command), so the kernel keeps no record of the previous one for it. Three such re-triggers,
+   each followed by the aborted holder reading its own record, leave the kernel's three records
+   free. Catches records that pile up with each re-trigger until a later abort loses its record
+   (G348f review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    Holder : MC_MoveAbsolute;
+    Retriggered : MC_MoveAbsolute;
+    Probe : TRUST_MOTION_TestAxisQueueProbe;
+    Round : INT;
+END_VAR
+
+Axis.AxisId := UDINT#1218;
+Axis.InternalIndex := UINT#22;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+FOR Round := 1 TO 3 DO
+    Holder(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+    ASSERT_TRUE(Holder.Active);
+    Retriggered(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+    ASSERT_TRUE(Retriggered.Busy);
+    ASSERT_FALSE(Retriggered.Active);
+    Retriggered(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+    Retriggered(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#21.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+    ASSERT_TRUE(Retriggered.Active);
+    Holder(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+    ASSERT_TRUE(Holder.CommandAborted);
+    Holder(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+    Retriggered(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#21.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+    ASSERT_TRUE(Retriggered.Done);
+END_FOR;
+Probe(Axis := Axis);
+ASSERT_EQUAL(UINT#0, Probe.Aborted0CommandID);
+ASSERT_EQUAL(UINT#0, Probe.Aborted1CommandID);
+ASSERT_EQUAL(UINT#0, Probe.Aborted2CommandID);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_full_queue_error_does_not_stick_to_the_block
+(* A buffered move refused because the queue is full ends in Error with 16#0400. When the queue has
+   room again, the same block's next buffered move is accepted and waits Busy, without Error.
+   Catches a request whose earlier error is reported again for a command the kernel accepted, which
+   leaves that command running with no block to own it (G348f review). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    First : MC_MoveAbsolute;
+    Second : MC_MoveAbsolute;
+    Third : MC_MoveAbsolute;
+    Fourth : MC_MoveAbsolute;
+END_VAR
+
+Axis.AxisId := UDINT#1219;
+Axis.InternalIndex := UINT#23;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Second(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Third(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Fourth(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Fourth.Error);
+ASSERT_EQUAL(WORD#16#0400, Fourth.ErrorID);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Second(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Second.Active);
+Fourth(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Fourth(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Fourth.Busy);
+ASSERT_FALSE(Fourth.Error);
 END_TEST_PROGRAM
