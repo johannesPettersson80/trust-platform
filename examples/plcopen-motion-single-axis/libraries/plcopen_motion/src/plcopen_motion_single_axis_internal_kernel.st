@@ -338,6 +338,13 @@ VAR_OUTPUT
     ErrorID : WORD;
     CommandID : UINT;
 END_VAR
+(* Each request answers for itself: an error of an earlier request of the same block must not be
+   reported for a command this request has accepted. *)
+Accepted := FALSE;
+ActiveNow := FALSE;
+Error := FALSE;
+ErrorID := WORD#16#0000;
+CommandID := UINT#0;
 IF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
     Error := TRUE;
     ErrorID := WORD#16#0500;
@@ -659,11 +666,17 @@ VAR_OUTPUT
     ActiveBufferMode : MC_BUFFER_MODE;
     Queue0BufferMode : MC_BUFFER_MODE;
     Queue1BufferMode : MC_BUFFER_MODE;
+    Aborted0CommandID : UINT;
+    Aborted1CommandID : UINT;
+    Aborted2CommandID : UINT;
 END_VAR
 VAR
     Context : TRUST_MOTION_AxisContext;
 END_VAR
 Context(Axis := Axis);
+Aborted0CommandID := g_trust_motion_aborted0_command_id[Context.AxisIndex];
+Aborted1CommandID := g_trust_motion_aborted1_command_id[Context.AxisIndex];
+Aborted2CommandID := g_trust_motion_aborted2_command_id[Context.AxisIndex];
 ActiveCommandID := g_trust_motion_active_command_id[Context.AxisIndex];
 QueueDepth := g_trust_motion_queue_depth[Context.AxisIndex];
 Queue0CommandID := g_trust_motion_queue0_command_id[Context.AxisIndex];
