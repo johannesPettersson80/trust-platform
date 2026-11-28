@@ -107,8 +107,10 @@ ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cascade.ActiveModeId);
 ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Cmd, DELTA := REAL#0.001);
 END_TEST_PROGRAM
 
-(* Damper command saturation: a far-from-target pressure clamps to 100,
-   it does not overshoot. The LIMIT call inside Update is the gate. *)
+(* The damper command is 2 % per pascal of the suite's total error, held between 0 and 100 %.
+   Normal mode (15 Pa, room 2 at 10 Pa) with both rooms at 0 Pa: 15 + 10 = 25 Pa, 50 %; cleaning
+   mode (20 Pa and 15 Pa): 35 Pa, 70 %; both rooms at -40 Pa in normal mode: 55 + 50 = 105 Pa, held
+   at 100 %; both at 40 Pa: -25 - 30 = -55 Pa, held at 0 %. *)
 TEST_PROGRAM CleanroomDamperCommandSaturatesAtHighEnd
 VAR
     Cascade : PressureCascadeController;
@@ -118,11 +120,14 @@ END_VAR
 Cascade.Initialize();
 (* Normal mode target = 15; both rooms read 0 -> error sum = 25, *2 = 50 *)
 Cmd := Cascade.Update(ModeRequest := INT#1, Room1Pressure := REAL#0.0, Room2Pressure := REAL#0.0, DoorOpen := FALSE);
-ASSERT_TRUE(IN := Cmd <= REAL#100.0);
+ASSERT_NEAR(EXPECTED := REAL#50.0, ACTUAL := Cmd, DELTA := REAL#0.001);
 (* Cleaning mode target = 20; both rooms read 0 -> error sum = 35, *2 = 70 *)
 Cmd := Cascade.Update(ModeRequest := INT#2, Room1Pressure := REAL#0.0, Room2Pressure := REAL#0.0, DoorOpen := FALSE);
-ASSERT_TRUE(IN := Cmd <= REAL#100.0);
-ASSERT_TRUE(IN := Cmd >= REAL#0.0);
+ASSERT_NEAR(EXPECTED := REAL#70.0, ACTUAL := Cmd, DELTA := REAL#0.001);
+Cmd := Cascade.Update(ModeRequest := INT#1, Room1Pressure := REAL#-40.0, Room2Pressure := REAL#-40.0, DoorOpen := FALSE);
+ASSERT_NEAR(EXPECTED := REAL#100.0, ACTUAL := Cmd, DELTA := REAL#0.001);
+Cmd := Cascade.Update(ModeRequest := INT#1, Room1Pressure := REAL#40.0, Room2Pressure := REAL#40.0, DoorOpen := FALSE);
+ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Cmd, DELTA := REAL#0.001);
 END_TEST_PROGRAM
 
 (* DoorOpen on a healthy suite still triggers alarm in Room1 only.

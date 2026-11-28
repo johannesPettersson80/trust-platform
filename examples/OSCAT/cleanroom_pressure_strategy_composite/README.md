@@ -1,156 +1,177 @@
-# Cleanroom Pressure Cascade — Strategy + Composite
+# Cleanroom Pressure Cascade: Strategy and Composite
 
-A pharma cleanroom suite is a hierarchy: a `RoomSuite` contains two
-`RoomNode` rooms (gowning + production), each with its own door, sensor,
-and alarm. The supply-damper command is calibrated against three modes —
-Normal (positive bias), Cleaning (over-pressurised for fogging),
-Emergency (vent to neutral). The OOP version puts mode tuning behind a
-`IPressureStrategy` interface and the room hierarchy behind a
-`IRoomNode` composite, so the controller calls one strategy and one
-composite without knowing the room count or the mode logic.
+A cleanroom suite holds two rooms at different pressures, room 1 five pascal above room 2, and
+supplies them through one damper. Three modes set the target: normal, cleaning (5 Pa higher) and
+emergency (vented to 0 Pa). Run the classic version and the OOP version of the cascade and read how
+the OOP version puts each mode behind one interface and the rooms in a tree that the controller
+asks as a whole. You learn the Strategy and Composite patterns in Structured Text, and how a
+proportional damper command follows the pressure error.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (50 lines). Use it when:
+- Strategy: each mode is a function block behind `IPressureStrategy` that gives the target from
+  the base pressure; the controller picks one and asks it, so a new mode is a new function block.
+- Composite: a suite and a room both implement `IRoomNode`, so the controller asks the suite for
+  its pressure error and its alarms without knowing how many rooms it holds.
+- The damper command is proportional to the suite's total pressure error, 2 % per pascal, held
+  between 0 and 100 %; it moves with the error and has no integral to remove a lasting offset.
 
-- The suite has exactly the rooms it has today and will never grow.
-- One Normal mode and one Emergency mode at most — Cleaning is decorative.
-- Alarm aggregation is "OR these two booleans", not a tree walk.
-- Per-room target offsets, door rules, or hysteresis bands are uniform
-  across the suite.
+## What you need
 
-The OOP version costs about 4× the lines. It earns that cost when a
-third room appears, when modes acquire per-room overrides (Cleaning
-mode in the gowning room only), or when alarm counts must roll up
-through nested nodes for HMI display.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicCleanroomCascade.Update` (lines 6-32 of `non-oop/src/Main.st`)
-inlines mode arbitration, two hard-coded room-pressure checks, alarm
-counting, and damper math in one method. Adding a third room means
-editing the alarm-count `IF` block AND the `ErrorSum` accumulator AND
-the mode-target table — three places, every time. Adding a Cleaning
-mode that over-pressurises the gowning room only means an inner CASE
-inside the existing IF/ELSIF. By the third revision the method is the
-single most-edited file in the project.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IPressureStrategy {
-        <<interface>>
-        +ModeId : INT
-        +TargetPressure(BasePressurePa : REAL) REAL
-    }
-    class IRoomNode {
-        <<interface>>
-        +ChildCount : INT
-        +PressureError : REAL
-        +AlarmCount : INT
-        +GetChild(Index : INT) IRoomNode
-    }
-    IPressureStrategy <|.. NormalPressureStrategy
-    IPressureStrategy <|.. CleaningPressureStrategy
-    IPressureStrategy <|.. EmergencyPressureStrategy
-    IRoomNode <|.. RoomNode
-    IRoomNode <|.. RoomSuite
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/cleanroom_pressure_strategy_composite/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicCleanroomBranchesOnMode (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicCleanroomDamperFollowsTheTotalError (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5705ms)
+    ```
 
-    class PressureCascadeController {
-        +Initialize()
-        +Update(ModeRequest, Room1Pressure, Room2Pressure, DoorOpen) REAL
-    }
-    PressureCascadeController *-- NormalPressureStrategy
-    PressureCascadeController *-- CleaningPressureStrategy
-    PressureCascadeController *-- EmergencyPressureStrategy
-    PressureCascadeController *-- RoomSuite
-    PressureCascadeController o-- IPressureStrategy : ActiveStrategy
-    RoomSuite *-- "2" RoomNode
-```
+2. Read the classic cascade, `ClassicCleanroomCascade` in `non-oop/src/Main.st`. Its `Update`
+   picks the target with an `IF` on the mode (3 emergency, 0 Pa; 2 cleaning, 20 Pa; otherwise
+   normal, 15 Pa), counts the alarms of the two rooms, and computes the damper command:
 
-The strategies, the room-node interface, the two composite types, and
-`PressureCascadeController` are all defined in this example. No OSCAT
-library FBs are pulled in — the example is a pure pattern composition.
+    ```st
+    ErrorSum := (Target - Room1Pressure) + ((Target - REAL#5.0) - Room2Pressure);
+    Update := LIMIT(REAL#0.0, ErrorSum * REAL#2.0, REAL#100.0);
+    ```
 
-## What happens at runtime
+    A room alarms when its pressure is more than 10 Pa from its target, and room 1 also while its
+    door is open.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/cleanroom_pressure_strategy_composite/oop
+    PASS [1/8] TEST_PROGRAM::CleanroomStrategiesChangeTarget (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::CleanroomCompositeAggregatesRoomAlarms (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::CleanroomCascadeCyclesAllStrategiesOnOneInstance (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::CleanroomStrategiesInIsolationProduceCorrectTargets (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::CleanroomCompositeAggregatesAcrossBothChildren (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::CleanroomEmergencyDrivesZeroPressureOnSameCycle (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::CleanroomDamperCommandSaturatesAtHighEnd (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::CleanroomDoorOpenAlarmsRoom1Only (src/Tests.st) [0ms]
+    8 passed, 0 failed, 0 errors (6390ms)
+    ```
+
+4. Read the keystone, `PressureCascadeController.Update` in `oop/src/Main.st`. It picks the
+   strategy, asks it for the target, and passes the target to the suite:
+
+    ```st
+    ActiveModeIdValue := ActiveStrategy.ModeId;
+    Target := ActiveStrategy.TargetPressure(BasePressurePa := REAL#15.0);
+    Suite.UpdateSuite(Room1Pressure := Room1Pressure, Room2Pressure := Room2Pressure, TargetPressure := Target, DoorOpen := DoorOpen);
+    SupplyDamperCommandValue := LIMIT(REAL#0.0, Suite.PressureError * REAL#2.0, REAL#100.0);
+    ```
+
+    `RoomSuite` holds two `RoomNode`s and gives room 2 the target less 5 Pa; its `PressureError`
+    and `AlarmCount` are the sums of its rooms'.
+
+5. Read `CleanroomDamperCommandSaturatesAtHighEnd` in `oop/src/Tests.st`. With both rooms at 0 Pa
+   the command is 50 % in normal mode (15 + 10 Pa of error) and 70 % in cleaning mode; at -40 Pa it
+   is held at 100 %, and at 40 Pa at 0 %.
+
+## What happened
+
+**A mode is an object.** The classic `IF` holds every mode's target in the cascade. In the OOP
+version `NormalPressureStrategy`, `CleaningPressureStrategy` and `EmergencyPressureStrategy` each
+answer `TargetPressure`, and the controller holds the chosen one as an `IPressureStrategy`. A
+decontamination mode would be a fourth function block and one more branch where the mode is
+picked.
+
+**The rooms as a tree.** The controller asks `Suite` for one error and one alarm count. A second
+suite, or a building of suites, would implement `IRoomNode` too and sum its children; the
+controller would not change. In the classic version both rooms' formulas sit in the cascade.
+
+**A proportional command.** The command moves with the error: with room 1 at 10 Pa and room 2 at
+5 Pa, normal mode's error is 5 + 5 = 10 Pa and the damper 20 %, as the classic test checks. A
+lasting disturbance leaves a lasting error, which an integral term would remove; the chiller
+example, `../chiller_temperature_pid`, shows a PI controller. `AlarmOut` shows the alarms active
+now and clears when the rooms return. `Main` sets the controller up once, in its first scan.
 
 ```mermaid
 sequenceDiagram
     participant Main
     participant C as PressureCascadeController
-    participant S as ActiveStrategy
-    participant Suite as RoomSuite
-    participant R1 as Room1 (RoomNode)
-    participant R2 as Room2 (RoomNode)
+    participant S as ActiveStrategy (IPressureStrategy)
+    participant R as Suite (RoomSuite)
     Main->>C: Update(ModeRequest, Room1Pressure, Room2Pressure, DoorOpen)
-    C->>C: select ActiveStrategy by ModeRequest
-    C->>S: TargetPressure(BasePressurePa := 15.0)
-    S-->>C: Target
-    C->>Suite: UpdateSuite(Room1Pressure, Room2Pressure, Target, DoorOpen)
-    Suite->>R1: UpdateRoom(Actual, Target, DoorOpen)
-    Suite->>R2: UpdateRoom(Actual, Target - 5.0, FALSE)
-    Suite-->>C: AlarmCount (R1.Alarm + R2.Alarm)
-    C-->>Main: SupplyDamperCommand
+    C->>C: pick Normal, Cleaning or Emergency
+    C->>S: TargetPressure(BasePressurePa := 15)
+    S-->>C: target
+    C->>R: UpdateSuite(pressures, target, DoorOpen)
+    R-->>C: PressureError, AlarmCount
+    C-->>Main: damper command, 0 to 100 %
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Mode arbitration is one screen tall and only picks. *)
-IF ModeRequest = INT#3 THEN ActiveStrategy := Emergency;
-ELSIF ModeRequest = INT#2 THEN ActiveStrategy := Cleaning;
-ELSE ActiveStrategy := Normal;
-END_IF;
-ActiveModeIdValue := ActiveStrategy.ModeId;
-Target := ActiveStrategy.TargetPressure(BasePressurePa := REAL#15.0);
-Suite.UpdateSuite(Room1Pressure := Room1Pressure, Room2Pressure := Room2Pressure,
-    TargetPressure := Target, DoorOpen := DoorOpen);
-SupplyDamperCommandValue := LIMIT(REAL#0.0, Suite.PressureError * REAL#2.0, REAL#100.0);
-```
+- Make the classic damper respond more strongly: in `non-oop/src/Main.st`, change
+  `ErrorSum * REAL#2.0` to `ErrorSum * REAL#3.0` and run the classic tests again:
 
-The cascade does not know how the strategy computed the target, nor how
-many rooms the composite walked. Adding a fourth strategy is one new
-FB plus one ELSIF arm. Adding a third room is editing only `RoomSuite`.
+    ```bash
+    trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ClassicCleanroomDamperFollowsTheTotalError src/Tests.st:22 [0ms]
+        reason   : ASSERT_NEAR failed: expected 20, actual 30, delta 0.0010000000474974513, diff 10
+    1 passed, 1 failed, 0 errors (5837ms)
+    ```
 
-- [Strategy](../../../docs/guides/oop-concepts-in-st.md#strategy)
-- [Composite](../../../docs/guides/oop-concepts-in-st.md#composite)
+    The same 10 Pa of error now gives 30 %. Change it back afterwards.
+- Let the emergency mode keep the normal target: in `oop/src/Main.st`, change
+  `TargetPressure := REAL#0.0;` to `TargetPressure := BasePressurePa;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [4/8] TEST_PROGRAM::CleanroomStrategiesInIsolationProduceCorrectTargets src/Tests.st:68 [0ms]
+        reason   : ASSERT_NEAR failed: expected 0, actual 15, delta 0.0010000000474974513, diff 15
+    7 passed, 1 failed, 0 errors (6684ms)
+    ```
 
-## What this demo doesn't show
+    Only the strategy changed, and only the strategy's test fails. Change it back afterwards.
+- Add a decontamination mode: a function block that implements `IPressureStrategy` with its own
+  target, a mode number for it, and a test of its target.
 
-- **Per-room strategy variants.** Both rooms see the same target offset
-  (Room2 is always Target − 5 Pa). A real cleanroom has gowning- and
-  production-specific offsets that vary by mode.
-- **Door-open hysteresis.** `DoorOpen` is a hard alarm trigger. A real
-  pharma SOP debounces door events and only alarms after a configurable
-  open-time elapses (`OntimeMeter`).
-- **Recipe sequencing.** Modes are selected by an external integer
-  request. A real plant runs a Normal → Cleaning → Decontamination →
-  Normal recipe via Builder + State (see `pharma_filling_builder_state/oop`).
-- **Tree depth > 2.** The composite is two levels (Suite → Room). A
-  multi-suite plant would put `RoomSuite` inside `BuildingSuite`.
-- **Damper saturation alarm.** `SupplyDamperCommand` is clamped to
-  0..100 silently; saturation should drive a separate alarm class.
+## Reference
 
-## When NOT to use this
+- Patterns used: [Strategy](../../../docs/guides/oop-concepts-in-st.md#strategy) and
+  [Composite](../../../docs/guides/oop-concepts-in-st.md#composite), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements),
+  [polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- What the example leaves out: offsets per room and mode (room 2 is always 5 Pa below room 1), a
+  delay before an open door alarms, recipe-driven mode changes, a tree deeper than suite and room,
+  an alarm when the damper is held at a limit, and an integral term in the damper command.
+- When not to use this: one room with one mode, where an `IF` and one formula are shorter, or a
+  single level of rooms that will not grow.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interfaces, the three strategies, the room and the suite, the controller and `Main`, and
+  `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP device
+  (unit 160 at `127.0.0.1:1511`) and an MQTT broker at `127.0.0.1:1883`; its `runtime.toml` exposes
+  `Cascade.ActiveModeId`, `Cascade.SupplyDamperCommand` and `Cascade.AlarmCount` over OPC UA.
 
-- A single room with one fixed mode — `IF/ELSIF` and inline math is
-  shorter than four FBs.
-- An exclusively additive process with no hierarchy — Composite buys
-  nothing if there is only one level.
-- One mode with one tuning knob — pass the knob as a parameter, not a
-  Strategy.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -160,41 +181,3 @@ ST mechanics used:
 | `Cascade.DoorOpen` | `%IX0.0` | IN |
 | `Cascade.SupplyDamperRaw` | `%QW2` | OUT |
 | `Cascade.AlarmOut` | `%QX0.0` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-tcp` (slave 160 on
-`127.0.0.1:1511`), `mqtt` (broker `127.0.0.1:1883`, topics
-`cleanroom/cascade/cmd` in, `cleanroom/cascade/snapshot` out).
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:cleanroom-pressure-strategy-composite`):
-`Cascade.ActiveModeId`, `Cascade.SupplyDamperCommand`,
-`Cascade.AlarmCount`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/non-oop
-trust-dev test --project examples/OSCAT/cleanroom_pressure_strategy_composite/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Strategy + Composite. The OOP version moves decisions
-behind named function-block instances and an interface contract; the
-non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
