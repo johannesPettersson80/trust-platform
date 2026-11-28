@@ -212,6 +212,12 @@ fn walk(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// One line of `trust-dev test` as a README quotes it: `/` for the path separator, as Windows prints
+/// `src\Tests.st` and the README quotes the form of Linux and macOS, and the timings left out.
+fn output_line(line: &str) -> String {
+    without_timings(&line.replace('\\', "/"))
+}
+
 /// The lines of `trust-dev test` on `project`, a path from the repository's root or a copy.
 fn run_tests(project: &Path) -> Vec<String> {
     let output = Command::new(trust_dev_bin())
@@ -222,7 +228,7 @@ fn run_tests(project: &Path) -> Vec<String> {
         .expect("run trust-dev test");
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map(without_timings)
+        .map(output_line)
         .collect()
 }
 
@@ -295,8 +301,9 @@ fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
 #[test]
 fn quoted_runs_are_read_with_their_edits_and_timings_left_out() {
     // The parser this test program's walkthrough check relies on, on a README written for it.
-    // Catches a run whose output block is lost, an edit sentence that a line break hides, and a
-    // timing that would make every quoted line differ from the next run.
+    // Catches a run whose output block is lost, an edit sentence that a line break hides, a
+    // timing that would make every quoted line differ from the next run, and a Windows path that
+    // would differ from the README's on the Windows runner.
     let readme = "1. Run it:\n\n    ```bash\n    trust-dev test --project examples/OSCAT/x/oop\n    ```\n\n    \
                   ```text\n    PASS [1/1] TEST_PROGRAM::A (src/Tests.st) [3ms]\n    1 passed, 0 failed, \
                   0 errors (912ms)\n    ```\n\n- Keep it low: in `non-oop/src/Tests.st`, change\n  `In := REAL#12.0` to \
@@ -316,6 +323,11 @@ fn quoted_runs_are_read_with_their_edits_and_timings_left_out() {
             "PASS [1/1] TEST_PROGRAM::A (src/Tests.st) []",
             "1 passed, 0 failed, 0 errors ()"
         ]
+    );
+    assert_eq!(
+        output_line("FAIL [1/1] TEST_PROGRAM::A src\\Tests.st:12 [0ms]"),
+        "FAIL [1/1] TEST_PROGRAM::A src/Tests.st:12 []",
+        "a Windows path compares as the README quotes it"
     );
     let edit = runs[1].edit.as_ref().expect("the second run's edit");
     assert_eq!(
