@@ -81,3 +81,54 @@ PidOut2 := Loop.Update(Actual := REAL#4.0, Target := REAL#7.0);
 ASSERT_TRUE(IN := PiOut2 >= PiOut1);
 ASSERT_TRUE(IN := PidOut2 >= PidOut1);
 END_TEST_PROGRAM
+
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ClosedLoopOopPiHoldsThePressure
+(* In simulated time, at the task's 100 ms, from 4 bar: the PI (KP 1.5, KI 1.0) controller opens the valve, and
+   the loop settles at the 7 bar setpoint with the valve at 70 %, where the model's pressure
+   settles at 10 * 0.7 = 7 bar. With the loop's gain of 0.1 bar per % and lag of 5 s the closed
+   loop is a damped second-order one that settles in about 35 s, so at 120 s the pressure is
+   within 0.1 bar. Catches a controller left in manual and one without its integral, which would
+   settle far below the setpoint. *)
+VAR
+    Control : PressureControl;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Control.Initialize();
+END_IF;
+Control.Update(UsePid := FALSE);
+IF Cycle = 1200 THEN
+    ASSERT_NEAR(EXPECTED := REAL#7.0, ACTUAL := Control.PressureBar, DELTA := REAL#0.1);
+    ASSERT_NEAR(EXPECTED := REAL#70.0, ACTUAL := Control.ValveCommand, DELTA := REAL#1.0);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ClosedLoopOopPidHoldsThePressure
+(* In simulated time, at the task's 100 ms, from 4 bar: the PID (KP 1.5, TN 1 s, TV 0.2 s) controller opens the valve, and
+   the loop settles at the 7 bar setpoint with the valve at 70 %, where the model's pressure
+   settles at 10 * 0.7 = 7 bar. With the loop's gain of 0.1 bar per % and lag of 5 s the closed
+   loop is a damped second-order one that settles in about 35 s, so at 120 s the pressure is
+   within 0.1 bar. Catches a controller left in manual and one without its integral, which would
+   settle far below the setpoint. *)
+VAR
+    Control : PressureControl;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Control.Initialize();
+END_IF;
+Control.Update(UsePid := TRUE);
+IF Cycle = 1200 THEN
+    ASSERT_NEAR(EXPECTED := REAL#7.0, ACTUAL := Control.PressureBar, DELTA := REAL#0.1);
+    ASSERT_NEAR(EXPECTED := REAL#70.0, ACTUAL := Control.ValveCommand, DELTA := REAL#1.0);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
