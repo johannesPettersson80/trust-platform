@@ -34,7 +34,7 @@ VAR
     FaultValue : BOOL;
 END_VAR
 
-METHOD PUBLIC ConfigureRaw
+METHOD PUBLIC ReadStatus
 VAR_INPUT
     StatusWord : WORD;
     FaultRaw : WORD;
@@ -49,7 +49,7 @@ METHOD PUBLIC Run
 VAR_INPUT
     SpeedPct : REAL;
 END_VAR
-RunningValue := SpeedPct > REAL#0.0;
+RunningValue := SpeedPct <> REAL#0.0;
 END_METHOD
 
 METHOD PUBLIC Stop
@@ -84,7 +84,7 @@ VAR
     FaultValue : BOOL;
 END_VAR
 
-METHOD PUBLIC ConfigureRaw
+METHOD PUBLIC ReadStatus
 VAR_INPUT
     StatusWord : WORD;
     FaultRaw : WORD;
@@ -99,7 +99,7 @@ METHOD PUBLIC Run
 VAR_INPUT
     SpeedPct : REAL;
 END_VAR
-RunningValue := SpeedPct > REAL#0.0;
+RunningValue := SpeedPct <> REAL#0.0;
 END_METHOD
 
 METHOD PUBLIC Stop
@@ -140,6 +140,7 @@ INTERFACE ICraneState
         UpperLimit : BOOL;
         Overload : BOOL;
         DriveFault : BOOL;
+        ResetCommand : BOOL;
     END_VAR
     END_METHOD
 END_INTERFACE
@@ -154,6 +155,7 @@ VAR_INPUT
     UpperLimit : BOOL;
     Overload : BOOL;
     DriveFault : BOOL;
+    ResetCommand : BOOL;
 END_VAR
 IF DriveFault OR Overload THEN
     OnExecute := INT#90;
@@ -185,6 +187,7 @@ VAR_INPUT
     UpperLimit : BOOL;
     Overload : BOOL;
     DriveFault : BOOL;
+    ResetCommand : BOOL;
 END_VAR
 IF DriveFault OR Overload OR UpperLimit THEN
     OnExecute := INT#90;
@@ -221,6 +224,7 @@ VAR_INPUT
     UpperLimit : BOOL;
     Overload : BOOL;
     DriveFault : BOOL;
+    ResetCommand : BOOL;
 END_VAR
 IF DriveFault OR Overload THEN
     OnExecute := INT#90;
@@ -255,6 +259,7 @@ VAR_INPUT
     UpperLimit : BOOL;
     Overload : BOOL;
     DriveFault : BOOL;
+    ResetCommand : BOOL;
 END_VAR
 IF DriveFault OR Overload THEN
     OnExecute := INT#90;
@@ -289,8 +294,15 @@ VAR_INPUT
     UpperLimit : BOOL;
     Overload : BOOL;
     DriveFault : BOOL;
+    ResetCommand : BOOL;
 END_VAR
-OnExecute := INT#90;
+(* A fault holds until the operator resets it with its cause gone and no motion commanded, so the
+   crane never moves again on the reset alone. *)
+IF ResetCommand AND NOT DriveFault AND NOT Overload AND NOT LiftCommand AND NOT TravelCommand AND NOT LowerCommand THEN
+    OnExecute := INT#0;
+ELSE
+    OnExecute := INT#90;
+END_IF;
 END_METHOD
 
 PUBLIC PROPERTY StateId : INT
@@ -315,6 +327,7 @@ VAR
     Current : ICraneState;
     CurrentStateIdValue : INT;
     NormalizedFaultCodeValue : DWORD;
+    HoistRunMeter : OntimeMeter;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -322,15 +335,20 @@ HoistDrive := Hoist;
 TravelDrive := Travel;
 Current := Parked;
 CurrentStateIdValue := INT#0;
+HoistRunMeter.Initialize();
 END_METHOD
 
-METHOD PUBLIC InjectDriveStatus
+(* Each drive reports a status word and a fault code in its vendor's encoding; the adapters decode
+   them. *)
+METHOD PUBLIC ReadDriveStatus
 VAR_INPUT
     HoistStatus : WORD;
+    HoistFaultWord : WORD;
     TravelStatus : WORD;
+    TravelFaultWord : WORD;
 END_VAR
-Hoist.ConfigureRaw(StatusWord := HoistStatus, FaultRaw := WORD#16#0044);
-Travel.ConfigureRaw(StatusWord := TravelStatus, FaultRaw := WORD#16#0055);
+Hoist.ReadStatus(StatusWord := HoistStatus, FaultRaw := HoistFaultWord);
+Travel.ReadStatus(StatusWord := TravelStatus, FaultRaw := TravelFaultWord);
 END_METHOD
 
 METHOD PUBLIC ResolveState : ICraneState
@@ -357,6 +375,7 @@ VAR_INPUT
     LowerCommand : BOOL;
     UpperLimit : BOOL;
     Overload : BOOL;
+    ResetCommand : BOOL;
 END_VAR
 VAR
     DriveFault : BOOL;
@@ -368,19 +387,27 @@ IF HoistDrive.HasFault THEN
 ELSIF TravelDrive.HasFault THEN
     NormalizedFaultCodeValue := TravelDrive.FaultCode;
 END_IF;
-NextId := Current.OnExecute(LiftCommand := LiftCommand, TravelCommand := TravelCommand, LowerCommand := LowerCommand, UpperLimit := UpperLimit, Overload := Overload, DriveFault := DriveFault);
+NextId := Current.OnExecute(LiftCommand := LiftCommand, TravelCommand := TravelCommand, LowerCommand := LowerCommand, UpperLimit := UpperLimit, Overload := Overload, DriveFault := DriveFault, ResetCommand := ResetCommand);
 IF NextId <> CurrentStateIdValue THEN
     Current := ResolveState(StateId := NextId);
     CurrentStateIdValue := NextId;
 END_IF;
+(* One motion at a time: the drive of every other motion is stopped, also when a state hands over
+   to the next motion in one scan. Lowering runs the hoist with a negative speed. *)
 IF CurrentStateIdValue = INT#10 THEN
     HoistDrive.Run(SpeedPct := REAL#40.0);
+    TravelDrive.Stop();
 ELSIF CurrentStateIdValue = INT#20 THEN
+    HoistDrive.Stop();
     TravelDrive.Run(SpeedPct := REAL#35.0);
+ELSIF CurrentStateIdValue = INT#30 THEN
+    HoistDrive.Run(SpeedPct := REAL#-40.0);
+    TravelDrive.Stop();
 ELSE
     HoistDrive.Stop();
     TravelDrive.Stop();
 END_IF;
+HoistRunMeter.Update(Input := CurrentStateIdValue = INT#10 OR CurrentStateIdValue = INT#30);
 Update := CurrentStateIdValue;
 END_METHOD
 
@@ -401,25 +428,53 @@ GET
     HoistRunning := HoistDrive.IsRunning;
 END_GET
 END_PROPERTY
+
+(* The seconds the hoist has lifted or lowered, counted by the OSCAT OOP library's OntimeMeter, for
+   the crane's record of use. *)
+PUBLIC PROPERTY HoistRunSeconds : UDINT
+GET
+    HoistRunSeconds := HoistRunMeter.Seconds;
+END_GET
+END_PROPERTY
+
+(* How often the hoist has started. *)
+PUBLIC PROPERTY HoistStarts : UDINT
+GET
+    HoistStarts := HoistRunMeter.Cycles;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The crane program: it sets the controller up in its first scan, reads both drives' status and
+   fault words, runs the state machine and switches one contactor output per motion. *)
 PROGRAM Main
 VAR
     Crane : CraneController;
+    Configured : BOOL;
     LiftCommand : BOOL;
     TravelCommand : BOOL;
     LowerCommand : BOOL;
     UpperLimit : BOOL;
     Overload : BOOL;
-    HoistEnableOut : BOOL;
+    ResetCommand : BOOL;
+    HoistStatusWord : WORD;
+    HoistFaultWord : WORD;
+    TravelStatusWord : WORD;
+    TravelFaultWord : WORD;
+    HoistUpOut : BOOL;
+    HoistDownOut : BOOL;
     TravelEnableOut : BOOL;
     AlarmOut : BOOL;
 END_VAR
 
-Crane.Initialize();
-Crane.Update(LiftCommand := LiftCommand, TravelCommand := TravelCommand, LowerCommand := LowerCommand, UpperLimit := UpperLimit, Overload := Overload);
-HoistEnableOut := Crane.CurrentStateId = INT#10;
+IF NOT Configured THEN
+    Crane.Initialize();
+    Configured := TRUE;
+END_IF;
+Crane.ReadDriveStatus(HoistStatus := HoistStatusWord, HoistFaultWord := HoistFaultWord, TravelStatus := TravelStatusWord, TravelFaultWord := TravelFaultWord);
+Crane.Update(LiftCommand := LiftCommand, TravelCommand := TravelCommand, LowerCommand := LowerCommand, UpperLimit := UpperLimit, Overload := Overload, ResetCommand := ResetCommand);
+HoistUpOut := Crane.CurrentStateId = INT#10;
+HoistDownOut := Crane.CurrentStateId = INT#30;
 TravelEnableOut := Crane.CurrentStateId = INT#20;
 AlarmOut := Crane.CurrentStateId = INT#90;
 END_PROGRAM
