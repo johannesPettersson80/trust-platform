@@ -1,182 +1,175 @@
-# Maintenance Work-Order Stack — Component Composition
+# Maintenance Stack: A Work-Order Desk, Newest First
 
-A maintenance team logs work orders as they come in and services the most
-recent open task first (LIFO). The OOP version uses an `IDwordStack`
-interface backed by `DwordStack16`; application code talks to a small,
-named component surface (`Push`, `TryPop`, `Empty`, `Value`) instead of
-juggling pulse-style stack inputs.
+A maintenance team logs work orders as they come in and services the most recent one first. Run
+the classic version, a desk built on OSCAT's `STACK_16`, and the OOP version, a desk built on the
+OSCAT OOP library's `DwordStack16`, and watch tests in simulated time take the desk through a shift
+and fill it up. You learn how a stack hands out the newest entry first, why buttons are read on
+their rising edge, and what a full stack does with one more work order.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (12 lines). Use it when:
+- A stack is last in, first out: of the work orders waiting, the one logged last is handed out
+  first.
+- A button held for several scans must log one work order, not one per scan: the desk reacts to
+  the rising edge of its inputs.
+- A stack of 16 refuses a 17th entry; the desk reports the refusal until the next work order that
+  fits, and taking one out makes room.
 
-- The plant only has a single latched service flag (one work order at a
-  time, never queued).
-- The work-order list never grows past two or three items and the
-  application never needs to ask "is the queue empty?".
-- The maintenance step is a one-off — push, then immediately pop,
-  inside the same procedural ladder.
+## What you need
 
-The OOP version costs about 1.5× the lines. It earns that cost when work
-orders start being inspected (`Empty`, `Value`) outside the original
-ladder, when more than one stack is needed (per area, per shift), or
-when the storage is later swapped for a FIFO without rewriting the
-callers.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (lines 7-9) drives the OSCAT `STACK_16` block by
-toggling the four pulse-style inputs `DIN`, `E`, `RD`, `WD`, `RST` on
-each invocation, then reads `DOUT` immediately afterward. Pushing two
-work orders and popping one needs three FB calls, each with five named
-arguments, before the application can even ask whether the stack still
-has anything in it. Adding `Empty` or `Full` checks to the ladder means
-threading more pulses through the same call site; reordering the push
-and pop is a matter of editing the boolean inputs in the right
-sequence. By the second or third revision the call site reads as
-"toggle pulses and hope the order is right" rather than as "push then
-pop".
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/maintenance_stack/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IDwordStack {
-        <<interface>>
-        +Empty : BOOL
-        +Full : BOOL
-        +Value : DWORD
-        +Initialize()
-        +Reset()
-        +Push(Value) BOOL
-        +TryPop() BOOL
-    }
-    IComponent <|-- IDwordStack
-    IDwordStack <|.. DwordStack16
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/maintenance_stack/non-oop
+    PASS [1/2] TEST_PROGRAM::MaintenanceStackClassicReturnsNewestWorkOrderFirst (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::MaintenanceStackClassicHandsOutTheNewestWorkOrder (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5366ms)
+    ```
 
-    class Main {
-        +WorkStack : DwordStack16
-        +CurrentWorkOrder : DWORD
-    }
-    Main *-- DwordStack16
-```
+2. Read the classic program, `non-oop/src/Main.st`. Its function block `ClassicWorkOrderDesk`
+   empties the stack in its first call, takes the rising edges of `NewWorkOrder` and `TakeNext`
+   with `R_TRIG`, and calls the stack once a scan:
 
-`IDwordStack` and `DwordStack16` come from the OSCAT OOP library
-(`libraries/oscat/oop/src/memory.st`). The example itself contains only
-the `Main` program that wires the component into a maintenance flow —
-the teaching value lives in the call shape, not in any new FB.
+    ```st
+    WorkStack(DIN := WorkOrderId, E := TRUE, RD := TakeEdge.Q, WD := NewEdge.Q, RST := FALSE);
+    ```
 
-## What happens at runtime
+    On a take it hands out `DOUT`, or 0 when nothing was waiting; on a new work order it reports
+    a refusal when the stack was full. `Main` passes the buttons and shows the current work order
+    and whether work is waiting.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/maintenance_stack/oop
+    ```
+
+    ```text
+    Running 9 ST test(s) in examples/OSCAT/maintenance_stack/oop
+    PASS [1/9] TEST_PROGRAM::MaintenanceStackComponentReturnsNewestWorkOrderFirst (src/Tests.st) [0ms]
+    PASS [2/9] TEST_PROGRAM::MaintenanceStackPreservesLifoOrderAcrossOperations (src/Tests.st) [0ms]
+    PASS [3/9] TEST_PROGRAM::MaintenanceStackTryPopOnEmptyReturnsFalse (src/Tests.st) [0ms]
+    PASS [4/9] TEST_PROGRAM::MaintenanceStackRespectsCapacityBoundary (src/Tests.st) [0ms]
+    PASS [5/9] TEST_PROGRAM::MaintenanceStackResetClearsAllPriorItems (src/Tests.st) [0ms]
+    PASS [6/9] TEST_PROGRAM::MaintenanceStackInterleavedPushPopCyclesAreClean (src/Tests.st) [0ms]
+    PASS [7/9] TEST_PROGRAM::MaintenanceStackZeroValuePushRoundTrips (src/Tests.st) [0ms]
+    PASS [8/9] TEST_PROGRAM::MaintenanceStackHandsOutTheNewestWorkOrder (src/Tests.st) [0ms]
+    PASS [9/9] TEST_PROGRAM::MaintenanceStackRefusesASeventeenthWorkOrder (src/Tests.st) [0ms]
+    9 passed, 0 failed, 0 errors (7447ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `WorkOrderDesk` holds a `DwordStack16` and two
+   `R_TRIG`s; `Main` calls `Desk.Initialize` in its first scan and `Desk.Update` in every scan:
+
+    ```st
+    IF TakeEdge.Q THEN
+        IF WorkStack.TryPop() THEN
+            CurrentValue := WorkStack.Value;
+        ELSE
+            CurrentValue := DWORD#0;
+        END_IF;
+    END_IF;
+    IF NewEdge.Q THEN
+        RefusedValue := NOT WorkStack.Push(Value := WorkOrderId);
+    END_IF;
+    ```
+
+    `TryPop` returns FALSE on an empty stack and `Push` returns FALSE on a full one, so the desk
+    learns both from the calls themselves.
+
+5. Read `MaintenanceStackHandsOutTheNewestWorkOrder` in `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs once per 100 ms cycle in
+   simulated time, one event a cycle: work order `16#2001` in cycle 1, its button still pressed in
+   cycle 2, `16#2002` in cycle 4, and takes in cycles 6, 8 and 10.
+
+## What happened
+
+**Newest first.** The two work orders go onto the stack in the order they come; the take in
+cycle 6 hands out `16#2002`, the one in cycle 8 `16#2001`, and the one in cycle 10 finds nothing
+and hands out 0. Work is waiting until cycle 8 and not after.
+
+**One work order per press.** The button of `16#2001` is still pressed in cycle 2, and the desk
+logs it once, on the rising edge. The first Try-it reads the button's level instead, and a second
+`16#2001` is still waiting after cycle 8. A technician's button or an HMI command is pressed for
+many scans; only its edge is an event.
+
+**A full desk.** In `MaintenanceStackRefusesASeventeenthWorkOrder`, orders 1 to 16 fill the
+stack, order 17 is refused, and the take in cycle 35 hands out order 16, the newest stored, and
+makes room for order 19. The second Try-it drops what `Push` returns, and the refusal goes
+unreported.
+
+**Blocks or components.** The classic desk drives `STACK_16`'s inputs, `RD` and `WD`, and reads
+`EMPTY` and `FULL` around the call; the OOP desk calls `TryPop` and `Push` and reads their results.
+A second desk, for another area, is a second instance in either.
 
 ```mermaid
 sequenceDiagram
     participant Main
+    participant D as Desk (WorkOrderDesk)
     participant S as WorkStack (DwordStack16)
-    Main->>S: Initialize()
-    Main->>S: Reset()
-    Main->>S: Push(Value := 16#2001)
-    S-->>Main: TRUE (accepted)
-    Main->>S: Push(Value := 16#2002)
-    S-->>Main: TRUE (accepted)
-    Main->>S: TryPop()
-    S-->>Main: TRUE (had a value)
-    Main->>S: read Value
-    S-->>Main: 16#2002 (LIFO: newest first)
-    Note over Main: CurrentWorkOrder := 16#2002
+    Main->>D: Update(NewWorkOrder, WorkOrderId, TakeNext)
+    D->>S: TryPop(), on the rising edge of TakeNext
+    S-->>D: the newest work order, or FALSE when empty
+    D->>S: Push(WorkOrderId), on the rising edge of NewWorkOrder
+    S-->>D: FALSE when full
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Application code reads as named operations, not pulses *)
-WorkStack.Initialize();
-WorkStack.Reset();
-IF WorkStack.Push(Value := DWORD#16#2001) THEN
-END_IF;
-IF WorkStack.Push(Value := DWORD#16#2002) THEN
-END_IF;
-IF WorkStack.TryPop() THEN
-    CurrentWorkOrder := WorkStack.Value;
-END_IF;
-```
+- Log a work order for every scan its button is held: in `non-oop/src/Main.st`, change
+  `WD := NewEdge.Q` to `WD := NewWorkOrder` and run the classic tests again:
 
-`Push` returns `BOOL` so a full stack is observable at the call site
-instead of silently dropping the value. `TryPop` returns `BOOL` so an
-empty stack does not mean "Value contains stale garbage" — the caller
-gates the read. Swapping `DwordStack16` for a future `DwordFifo16`
-means changing the variable type and one call (`TryPop` -> `TryPop`,
-LIFO -> FIFO); the surrounding maintenance logic is unchanged.
+    ```bash
+    trust-dev test --project examples/OSCAT/maintenance_stack/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::MaintenanceStackClassicHandsOutTheNewestWorkOrder src/Tests.st:37 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 8, t = T#700ms)
+    1 passed, 1 failed, 0 errors (5156ms)
+    ```
 
-- [Component Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The button of `16#2001` was pressed for two scans, and a second copy is still waiting. Change
+    it back afterwards.
+- Ignore what `Push` returns: in `oop/src/Main.st`, change
+  `RefusedValue := NOT WorkStack.Push(Value := WorkOrderId);` to
+  `WorkStack.Push(Value := WorkOrderId);` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/maintenance_stack/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [9/9] TEST_PROGRAM::MaintenanceStackRefusesASeventeenthWorkOrder src/Tests.st:236 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 33, t = T#3200ms)
+    8 passed, 1 failed, 0 errors (7438ms)
+    ```
 
-## What this demo doesn't show
+    The seventeenth work order is lost without a word. Change it back afterwards.
+- Serve the oldest work order first instead: build the desk on the library's `DwordFifo32`, and
+  work out which orders the takes in cycles 6, 8 and 10 hand out before you change the test.
 
-- **Work-order metadata.** `DwordStack16` carries one DWORD per slot; a
-  real CMMS system would carry asset id, severity, due date, and
-  technician. The shape supports a sibling stack of indices into a
-  parallel record array; this demo doesn't exercise it.
-- **Persistence.** The stack is volatile RAM. A real maintenance queue
-  must survive a controller restart. `runtime.toml` declares
-  `retain.mode = "none"`; the contract for retain-bound queues is shown
-  in `production_queue/oop`.
-- **Multi-stack arbitration.** This demo has one `WorkStack`. A real
-  plant has per-area, per-shift, or per-priority stacks and a small
-  controller that picks which one to service first.
-- **Push/pop logging.** Operations leave no audit trail. For audit
-  patterns see `chemical_dosing_command/oop` (Command + audit FIFO).
+## Reference
 
-## When NOT to use this
-
-- A single latched maintenance flag (one work order, never queued) —
-  a `BOOL` is shorter.
-- Two known fixed work orders processed in a fixed order — write the
-  two service calls inline, no stack needed.
-- A FIFO model (oldest first) — pick `DwordFifo16` instead of
-  `DwordStack16`; the stack shape is wrong for that use case.
-
-## Integration map
-
-This compact showcase has no `io.toml` — process values are local
-variables in `src/Main.st`. There is no Modbus, MQTT, or OPC UA binding.
-
-`oop/runtime.toml` leaves the control endpoint to the platform default and
-configures the runtime only: `cycle_interval_ms = 100`, `retain.mode = "none"`,
-`watchdog.enabled = false`, `fault.policy = "halt"`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/maintenance_stack/non-oop
-trust-dev test --project examples/OSCAT/maintenance_stack/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Component Composition. The OOP version moves decisions
-behind named function-block instances and an interface contract; the
-non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  desk holds a stack and two edge detectors.
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: inputs bound to an HMI or a field bus (the programs keep the
+  buttons as variables), a display of the waiting orders, priorities, and keeping the orders
+  through a power cut.
+- When not to use this: work orders that must be served in the order they come, which want a
+  FIFO, or a list that may grow beyond a fixed size.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the desk and `Main`, and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or
+  outputs.

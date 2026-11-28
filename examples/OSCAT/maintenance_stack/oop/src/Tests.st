@@ -176,3 +176,70 @@ ASSERT_TRUE(IN := WorkStack.TryPop());
 ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := WorkStack.Value);
 ASSERT_TRUE(IN := WorkStack.Empty);
 END_TEST_PROGRAM
+
+(* The desk through a shift, one event a cycle of 100 ms: work order 16#2001 arrives in cycle 1
+   and its button is still pressed in cycle 2, 16#2002 arrives in cycle 4, and the technician takes
+   work in cycles 6, 8 and 10. The newest is handed out first: 16#2002, then 16#2001, then nothing
+   (0), and work is waiting until cycle 8 and not after. Catches a work order pushed in every scan
+   its button is held, which would leave a second 16#2001 waiting, and the oldest handed out
+   first. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM MaintenanceStackHandsOutTheNewestWorkOrder
+VAR
+    Desk : WorkOrderDesk;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Desk.Initialize();
+END_IF;
+Desk.Update(NewWorkOrder := Cycle = 1 OR Cycle = 2 OR Cycle = 4,
+            WorkOrderId := SEL(G := Cycle >= 4, IN0 := DWORD#16#2001, IN1 := DWORD#16#2002),
+            TakeNext := Cycle = 6 OR Cycle = 8 OR Cycle = 10);
+IF Cycle = 5 THEN
+    ASSERT_TRUE(IN := Desk.Waiting);
+ELSIF Cycle = 6 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#2002, ACTUAL := Desk.CurrentWorkOrder);
+ELSIF Cycle = 8 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := Desk.CurrentWorkOrder);
+    ASSERT_FALSE(IN := Desk.Waiting);
+ELSIF Cycle = 10 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Desk.CurrentWorkOrder);
+    ASSERT_FALSE(IN := Desk.Waiting);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* Sixteen work orders fill the desk and a seventeenth is refused: orders 1 to 17 arrive in the
+   odd cycles 1 to 33, work is taken in cycle 35, and order 19 arrives in cycle 37. The take hands
+   out order 16, the newest stored, and makes room, so order 19 fits. Catches a seventeenth order
+   that overwrites the newest, and a refusal that does not clear with the next order that fits. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM MaintenanceStackRefusesASeventeenthWorkOrder
+VAR
+    Desk : WorkOrderDesk;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Desk.Initialize();
+END_IF;
+Desk.Update(NewWorkOrder := (Cycle MOD 2 = 1) AND (Cycle <= 33 OR Cycle = 37),
+            WorkOrderId := INT_TO_DWORD((Cycle + 1) / 2),
+            TakeNext := Cycle = 35);
+IF Cycle = 31 THEN
+    ASSERT_TRUE(IN := Desk.Full);
+    ASSERT_FALSE(IN := Desk.Refused);
+ELSIF Cycle = 33 THEN
+    ASSERT_TRUE(IN := Desk.Refused);
+ELSIF Cycle = 35 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16, ACTUAL := Desk.CurrentWorkOrder);
+    ASSERT_FALSE(IN := Desk.Full);
+ELSIF Cycle = 37 THEN
+    ASSERT_FALSE(IN := Desk.Refused);
+    ASSERT_TRUE(IN := Desk.Full);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
