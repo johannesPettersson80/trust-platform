@@ -124,17 +124,11 @@
 
 
 
-    "examples/OSCAT/pump_pressure/README.md",
 
-    "examples/OSCAT/pump_pressure/non-oop/README.md",
 
-    "examples/OSCAT/pump_pressure/oop/README.md",
 
-    "examples/OSCAT/recipe_batch_stack/README.md",
 
-    "examples/OSCAT/recipe_batch_stack/non-oop/README.md",
 
-    "examples/OSCAT/recipe_batch_stack/oop/README.md",
 
     "examples/OSCAT/refinery_temperature_conditioning/README.md",
 
@@ -148,11 +142,8 @@
 
     "examples/OSCAT/robotic_palletizer_command_state/oop/README.md",
 
-    "examples/OSCAT/shift_order_queue/README.md",
 
-    "examples/OSCAT/shift_order_queue/non-oop/README.md",
 
-    "examples/OSCAT/shift_order_queue/oop/README.md",
 
     "examples/OSCAT/silo_loading_composite_mediator/README.md",
 
@@ -160,11 +151,8 @@
 
     "examples/OSCAT/silo_loading_composite_mediator/oop/README.md",
 
-    "examples/OSCAT/solar_lighting_clock/README.md",
 
-    "examples/OSCAT/solar_lighting_clock/non-oop/README.md",
 
-    "examples/OSCAT/solar_lighting_clock/oop/README.md",
 
     "examples/OSCAT/tank_farm_transfer_skid/README.md",
 

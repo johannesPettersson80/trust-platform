@@ -135,3 +135,75 @@ ASSERT_TRUE(IN := ShiftQueue.Push(Value := DWORD#16#8001));
 ASSERT_TRUE(IN := ShiftQueue.TryPop());
 ASSERT_EQUAL(EXPECTED := DWORD#16#8001, ACTUAL := ShiftQueue.Value);
 END_TEST_PROGRAM
+
+(* A shift in simulated time, one event a cycle of 100 ms: order 16#3001 comes in cycle 1 and the
+   idle line starts it at once; 16#3002 comes in cycle 3 and 16#3003 in cycle 5 and wait; the line
+   is done in cycle 7 and pulls 16#3002; the shift ends in cycle 9 with one order waiting and one in
+   progress, so two carry over; the line is done in cycles 11 and 13 and pulls 16#3003, then finds
+   nothing (0). Catches an idle line that does not pull a waiting order, orders worked in the wrong
+   order, a count that drifts, and a carry-over that forgets the order in progress. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ShiftOrderQueueRunsAShift
+VAR
+    Queue : ShiftOrderQueue;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Queue.Initialize(BacklogLimit := INT#8);
+END_IF;
+Queue.Update(NewOrder := Cycle = 1 OR Cycle = 3 OR Cycle = 5,
+             OrderId := SEL(G := Cycle >= 5, IN0 := SEL(G := Cycle >= 3, IN0 := DWORD#16#3001, IN1 := DWORD#16#3002), IN1 := DWORD#16#3003),
+             OrderDone := Cycle = 7 OR Cycle = 11 OR Cycle = 13,
+             ShiftEnd := Cycle = 9);
+IF Cycle = 1 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#3001, ACTUAL := Queue.CurrentOrder);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Queue.WaitingCount);
+ELSIF Cycle = 5 THEN
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Queue.WaitingCount);
+ELSIF Cycle = 7 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#3002, ACTUAL := Queue.CurrentOrder);
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Queue.WaitingCount);
+ELSIF Cycle = 9 THEN
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Queue.CarriedOver);
+ELSIF Cycle = 11 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#3003, ACTUAL := Queue.CurrentOrder);
+ELSIF Cycle = 13 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Queue.CurrentOrder);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Queue.WaitingCount);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* A backlog builds up while the line works its first order: orders 1 to 9 come in the odd cycles 1
+   to 17, the line starts order 1 and the other eight wait, which reaches the backlog limit of 8 at
+   cycle 17 and not before; the line is done in cycle 19 and pulls order 2, and the backlog clears.
+   Catches a backlog that counts the order in progress, and one that does not clear. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ShiftOrderQueueFlagsABacklog
+VAR
+    Queue : ShiftOrderQueue;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Queue.Initialize(BacklogLimit := INT#8);
+END_IF;
+Queue.Update(NewOrder := (Cycle MOD 2 = 1) AND Cycle <= 17,
+             OrderId := INT_TO_DWORD((Cycle + 1) / 2),
+             OrderDone := Cycle = 19,
+             ShiftEnd := FALSE);
+IF Cycle = 15 THEN
+    ASSERT_FALSE(IN := Queue.Backlog);
+    ASSERT_EQUAL(EXPECTED := INT#7, ACTUAL := Queue.WaitingCount);
+ELSIF Cycle = 17 THEN
+    ASSERT_TRUE(IN := Queue.Backlog);
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Queue.CurrentOrder);
+ELSIF Cycle = 19 THEN
+    ASSERT_FALSE(IN := Queue.Backlog);
+    ASSERT_EQUAL(EXPECTED := DWORD#2, ACTUAL := Queue.CurrentOrder);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
