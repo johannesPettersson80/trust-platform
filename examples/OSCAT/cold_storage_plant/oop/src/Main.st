@@ -41,7 +41,6 @@ VAR
     DemandValue : BOOL;
     AlarmValue : BOOL;
     TempFilter : Pt1Filter;
-    DoorCounter : DwordCounter;
 END_VAR
 
 METHOD PUBLIC Configure
@@ -53,8 +52,6 @@ RoomIdValue := RoomId;
 SetpointValue := SetpointC;
 TempFilter.Initialize();
 TempFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
-DoorCounter.Initialize();
-DoorCounter.Configure(StepSize := DWORD#1, MaxValue := DWORD#16#FFFFFFFF);
 END_METHOD
 
 METHOD PUBLIC UpdateRoom
@@ -71,9 +68,6 @@ DemandValue := (FilteredTemp > (SetpointValue + REAL#1.0)) AND NOT DoorOpen;
    on its own (energy loss), and an over-temperature is its own alarm.
    The product-temp check uses a +5 C deviation guard. *)
 AlarmValue := DoorOpen OR (FilteredTemp > (SetpointValue + REAL#5.0));
-IF DoorOpen THEN
-    DoorCounter.Update(Up := TRUE, Down := FALSE);
-END_IF;
 END_METHOD
 
 METHOD PUBLIC GetChild : IColdNode
@@ -179,7 +173,7 @@ END_FUNCTION_BLOCK
 (* Pattern role: EnergyLossSubscriber is a concrete implementation in the Composite, Observer, and Mediator example. *)
 FUNCTION_BLOCK EnergyLossSubscriber IMPLEMENTS IColdAlarmSubscriber
 VAR
-    DoorAlarmCountValue : INT;
+    AlarmCountValue : INT;
 END_VAR
 
 METHOD PUBLIC OnColdAlarm
@@ -188,12 +182,12 @@ VAR_INPUT
     RoomId : INT;
     AlarmCode : WORD;
 END_VAR
-DoorAlarmCountValue := DoorAlarmCountValue + INT#1;
+AlarmCountValue := AlarmCountValue + INT#1;
 END_METHOD
 
-PUBLIC PROPERTY DoorAlarmCount : INT
+PUBLIC PROPERTY AlarmCount : INT
 GET
-    DoorAlarmCount := DoorAlarmCountValue;
+    AlarmCount := AlarmCountValue;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
@@ -328,6 +322,8 @@ VAR
     MaintenanceSubscriber : MaintenanceStackSubscriber;
     MqttSubscriber : MqttColdAlarmSubscriber;
     RunningCompressorCountValue : INT;
+    FreezersAlarmedValue : BOOL;
+    ChillersAlarmedValue : BOOL;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -350,12 +346,16 @@ VAR_INPUT
 END_VAR
 Freezers.UpdateCluster(Temp1 := Freezer1Temp, Door1 := Freezer1Door, Temp2 := Freezer2Temp, Door2 := Freezer2Door);
 Chillers.UpdateCluster(Temp1 := Chiller1Temp, Door1 := Chiller1Door, Temp2 := Chiller2Temp, Door2 := Chiller2Door);
-IF Freezers.AlarmCount > INT#0 THEN
+(* A cluster's alarm is published when it begins, once however long it lasts: the subscribers
+   count alarms, not scans. *)
+IF (Freezers.AlarmCount > INT#0) AND NOT FreezersAlarmedValue THEN
     AlarmBus.Publish(AlarmClass := BYTE#3, RoomId := INT#100, AlarmCode := WORD#16#A501);
 END_IF;
-IF Chillers.AlarmCount > INT#0 THEN
+FreezersAlarmedValue := Freezers.AlarmCount > INT#0;
+IF (Chillers.AlarmCount > INT#0) AND NOT ChillersAlarmedValue THEN
     AlarmBus.Publish(AlarmClass := BYTE#2, RoomId := INT#200, AlarmCode := WORD#16#B501);
 END_IF;
+ChillersAlarmedValue := Chillers.AlarmCount > INT#0;
 RunningCompressorCountValue := Rack.Allocate(FreezerDemand := Freezers.DemandWeight, ChillerDemand := Chillers.DemandWeight, Compressor1Healthy := TRUE, Compressor2Healthy := TRUE, Compressor3Healthy := TRUE);
 Update := RunningCompressorCountValue;
 END_METHOD
@@ -413,9 +413,14 @@ VAR
     Compressor2Out : BOOL;
     Compressor3Out : BOOL;
     AlarmOut : BOOL;
+    Initialized : BOOL;
 END_VAR
 
-Plant.Initialize();
+(* Initialize configures the rooms and empties the maintenance stack: once, in the first scan. *)
+IF NOT Initialized THEN
+    Plant.Initialize();
+    Initialized := TRUE;
+END_IF;
 Plant.Update(Freezer1Temp := INT_TO_REAL(Freezer1TempRaw), Freezer1Door := Freezer1Door, Freezer2Temp := INT_TO_REAL(Freezer2TempRaw), Freezer2Door := Freezer2Door, Chiller1Temp := INT_TO_REAL(Chiller1TempRaw), Chiller1Door := Chiller1Door, Chiller2Temp := INT_TO_REAL(Chiller2TempRaw), Chiller2Door := Chiller2Door);
 Compressor1Out := Plant.RunningCompressorCount >= INT#1;
 Compressor2Out := Plant.RunningCompressorCount >= INT#2;
