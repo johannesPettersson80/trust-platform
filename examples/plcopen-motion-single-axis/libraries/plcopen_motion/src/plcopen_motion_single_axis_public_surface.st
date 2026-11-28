@@ -160,6 +160,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedPosition := Position;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHome, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -239,10 +242,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Active := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
-        CommandAborted := TRUE;
+        Done := FALSE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -424,6 +431,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedJerk := Jerk;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHalt, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -507,10 +517,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Active := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
-        CommandAborted := TRUE;
+        Done := FALSE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -594,6 +608,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDirection := Direction;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAbsolute, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -696,10 +713,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Active := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
-        CommandAborted := TRUE;
+        Done := FALSE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -781,6 +802,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedJerk := Jerk;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveRelative, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -882,10 +906,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Active := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
-        CommandAborted := TRUE;
+        Done := FALSE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -970,6 +998,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedJerk := Jerk;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAdditive, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -1072,10 +1103,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Active := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
-        CommandAborted := TRUE;
+        Done := FALSE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -1159,6 +1194,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDirection := Direction;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveVelocity, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -1267,11 +1305,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         InVelocity := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
         InVelocity := FALSE;
-        CommandAborted := TRUE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -1360,6 +1401,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDirection := Direction;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousAbsolute, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -1468,11 +1512,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         InEndVelocity := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        CommandAborted := TRUE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -1560,6 +1607,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedJerk := Jerk;
         WasActive := FALSE;
         Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousRelative, BufferMode := BufferMode);
+        (* The block's previous command, which this request may abort, is no longer its to report:
+           its record is freed for the commands that are. *)
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         IF Request.Error THEN
             AcceptedCommandID := UINT#0;
             Error := TRUE;
@@ -1670,11 +1720,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         InEndVelocity := FALSE;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        CommandAborted := TRUE;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     END_IF;
@@ -2306,6 +2359,9 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         ELSE
             Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteParameter, BufferMode := MC_BUFFER_MODE#mcBuffered);
+            (* The block's previous command, which this request may abort, is no longer its to report:
+               its record is freed for the commands that are. *)
+            TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
             IF Request.Error THEN
                 Error := TRUE;
                 ErrorID := Request.ErrorID;
@@ -2360,11 +2416,15 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         ErrorID := WORD#16#0000;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := WORD#16#0100;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        IF ErrorID = WORD#16#0000 THEN
+            ErrorID := WORD#16#0100;
+        END_IF;
         AcceptedCommandID := UINT#0;
     END_IF;
 ELSIF NOT Execute THEN
@@ -2429,6 +2489,9 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         ELSE
             Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteBoolParameter, BufferMode := MC_BUFFER_MODE#mcBuffered);
+            (* The block's previous command, which this request may abort, is no longer its to report:
+               its record is freed for the commands that are. *)
+            TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
             IF Request.Error THEN
                 Error := TRUE;
                 ErrorID := Request.ErrorID;
@@ -2483,11 +2546,15 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         ErrorID := WORD#16#0000;
     ELSE
         (* Neither active, queued nor recorded as aborted: the abort's record was lost while the
-           kernel's records were full, so the command ends as aborted. *)
+           kernel's records were full. The command ends as the recorded branch ends it, with the
+           axis error that an abort by a power off or ErrorStop carries, and aborted otherwise. *)
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := WORD#16#0100;
+        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        IF ErrorID = WORD#16#0000 THEN
+            ErrorID := WORD#16#0100;
+        END_IF;
         AcceptedCommandID := UINT#0;
     END_IF;
 ELSIF NOT Execute THEN
