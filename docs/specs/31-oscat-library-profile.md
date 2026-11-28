@@ -112,6 +112,12 @@ documented:
   formatting, and message behavior.
 
 Calendar operations SHALL use the documented Gregorian and ISO calendar rules.
+`CALENDAR_CALC` SHALL set `NIGHT` from the sunrise and sunset of the local day it
+reports, on every call that takes a new `UTC`, its first call and the first call of a
+new day included. Upstream OSCAT 3.33 compares the local time with `SUN_RISE` and
+`SUN_SET` before it works out the new day's values, so its first call compared it with
+00:00 and reported night at any hour, and the first call of a day used the day
+before's times; truST works out the day's values first.
 String operations SHALL honor the declared bounds and returned status/count
 contract rather than silently extending or truncating outside that contract.
 
