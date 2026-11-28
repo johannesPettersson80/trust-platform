@@ -138,3 +138,74 @@ ASSERT_TRUE(IN := RecipeStack.Push(Value := DWORD#16#E001));
 ASSERT_TRUE(IN := RecipeStack.TryPop());
 ASSERT_EQUAL(EXPECTED := DWORD#16#E001, ACTUAL := RecipeStack.Value);
 END_TEST_PROGRAM
+
+(* A batch run in simulated time, one event a cycle of 100 ms: the cell runs base recipe 16#A000, an
+   override to 16#A001 comes in cycle 2 with its button still pressed in cycle 3, an override to
+   16#A002 in cycle 5, and rollbacks in cycles 7, 9 and 11. The active recipe goes 16#A000, 16#A001,
+   16#A002, back to 16#A001 and back to 16#A000, and the last rollback finds nothing to roll back and
+   leaves 16#A000 with no override. Catches an override taken in every scan its button is held, a
+   rollback that returns to the override itself instead of the recipe under it, and a depth that
+   goes below zero. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM RecipeBatchStackRollsBackToTheRecipeUnderneath
+VAR
+    Recipes : RecipeOverrides;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Recipes.Initialize(BaseRecipeId := DWORD#16#A000);
+END_IF;
+Recipes.Update(ApplyOverride := Cycle = 2 OR Cycle = 3 OR Cycle = 5,
+               OverrideRecipeId := SEL(G := Cycle >= 5, IN0 := DWORD#16#A001, IN1 := DWORD#16#A002),
+               Rollback := Cycle = 7 OR Cycle = 9 OR Cycle = 11);
+IF Cycle = 1 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A000, ACTUAL := Recipes.ActiveRecipeId);
+ELSIF Cycle = 3 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A001, ACTUAL := Recipes.ActiveRecipeId);
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Recipes.OverrideDepth);
+ELSIF Cycle = 5 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A002, ACTUAL := Recipes.ActiveRecipeId);
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Recipes.OverrideDepth);
+ELSIF Cycle = 7 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A001, ACTUAL := Recipes.ActiveRecipeId);
+ELSIF Cycle = 9 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A000, ACTUAL := Recipes.ActiveRecipeId);
+ELSIF Cycle = 11 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#A000, ACTUAL := Recipes.ActiveRecipeId);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Recipes.OverrideDepth);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* Sixteen overrides fill the stack of recipes to return to, and a seventeenth is refused: overrides
+   to recipes 1 to 17 come in the odd cycles 1 to 33. The 17th leaves recipe 16 active at a depth of
+   16 and is reported; a rollback in cycle 35 returns to recipe 15. Catches a 17th override that
+   loses a recipe to return to, and a refusal that is not reported. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM RecipeBatchStackRefusesASeventeenthOverride
+VAR
+    Recipes : RecipeOverrides;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Recipes.Initialize(BaseRecipeId := DWORD#16#A000);
+END_IF;
+Recipes.Update(ApplyOverride := (Cycle MOD 2 = 1) AND Cycle <= 33,
+               OverrideRecipeId := INT_TO_DWORD((Cycle + 1) / 2),
+               Rollback := Cycle = 35);
+IF Cycle = 31 THEN
+    ASSERT_FALSE(IN := Recipes.Refused);
+    ASSERT_EQUAL(EXPECTED := INT#16, ACTUAL := Recipes.OverrideDepth);
+ELSIF Cycle = 33 THEN
+    ASSERT_TRUE(IN := Recipes.Refused);
+    ASSERT_EQUAL(EXPECTED := DWORD#16, ACTUAL := Recipes.ActiveRecipeId);
+    ASSERT_EQUAL(EXPECTED := INT#16, ACTUAL := Recipes.OverrideDepth);
+ELSIF Cycle = 35 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#15, ACTUAL := Recipes.ActiveRecipeId);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
