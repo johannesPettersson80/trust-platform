@@ -43,17 +43,11 @@
 
 
 
-    "examples/OSCAT/conveyor_pulse/README.md",
 
-    "examples/OSCAT/conveyor_pulse/non-oop/README.md",
 
-    "examples/OSCAT/conveyor_pulse/oop/README.md",
 
-    "examples/OSCAT/cooling_tower_facade_template/README.md",
 
-    "examples/OSCAT/cooling_tower_facade_template/non-oop/README.md",
 
-    "examples/OSCAT/cooling_tower_facade_template/oop/README.md",
 
     "examples/OSCAT/crane_hoist_adapter_state/README.md",
 
@@ -73,11 +67,8 @@
 
     "examples/OSCAT/district_pump_network_proxy_mediator/oop/README.md",
 
-    "examples/OSCAT/energy_normalization/README.md",
 
-    "examples/OSCAT/energy_normalization/non-oop/README.md",
 
-    "examples/OSCAT/energy_normalization/oop/README.md",
 
     "examples/OSCAT/filter_backwash_template/README.md",
 
@@ -85,11 +76,8 @@
 
     "examples/OSCAT/filter_backwash_template/oop/README.md",
 
-    "examples/OSCAT/greenhouse_temperature/README.md",
 
-    "examples/OSCAT/greenhouse_temperature/non-oop/README.md",
 
-    "examples/OSCAT/greenhouse_temperature/oop/README.md",
 
     "examples/OSCAT/hvac_air_handling_unit/README.md",
 

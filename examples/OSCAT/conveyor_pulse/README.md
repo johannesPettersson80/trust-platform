@@ -1,189 +1,157 @@
-# Conveyor Pulse — Component Composition
+# Conveyor Pulse: A Pulse Generator for a Belt
 
-A conveyor cell pulses an actuator on a fixed period — a paint-marker
-trigger, a tally light on a sortation lane, a periodic stamper. The job
-needs configurable on/off times and a single enable input that can be
-driven from the parent machine. The OOP version wraps the OSCAT
-`GEN_PULSE` timer behind a `PulseGenerator` component with named
-configuration and lifecycle methods.
+A conveyor's belt drive is stepped by a pulse train, half a second on and half a second off, while
+the conveyor is enabled. Run the classic version, which calls OSCAT's `GEN_PULSE`, and the OOP
+version, which uses the OSCAT OOP library's `PulseGenerator`, and watch a test in simulated time
+check the pulse train cycle by cycle. You learn how a pulse generator keeps its timing across scans, and why a disabled
+generator must switch its output off at once.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (10 lines). Use it when:
+- A pulse generator reads the PLC's clock and toggles its output on the first call after the low or
+  the high time has passed; it counts the next time from when the change was due, so a late call
+  does not shift the pulses after it.
+- It starts low when it is enabled, so the first pulse comes one low time after the enable.
+- Disabling it forces the output FALSE at once, in the middle of a pulse too, and enabling it
+  again starts a new train.
 
-- Exactly one pulse rung exists in the program and timing never changes.
-- The enable wire is a direct PLC input you want visible at the call site.
-- No future need to swap pulse for ramp, square, or random signal.
+## What you need
 
-The OOP version costs about 1.4× the lines for this single rung. It
-earns that cost when several actuator-timing channels exist
-(stamper/marker/buzzer), when timing must be reconfigurable from HMI,
-or when the same callsite must accept different generator types behind
-an interface.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`Main` (lines 1-10 of `non-oop/src/Main.st`) inlines the `GEN_PULSE`
-call with `ENQ`, `PTH`, and `PTL` arguments at every invocation. Adding
-a second pulse channel duplicates the entire FB declaration and the
-call statement — the per-channel timing literals (`T#500ms`) live next
-to the scan-time logic. Adding HMI-driven timing means lifting `PTH`
-and `PTL` to module variables and remembering to wire them through
-every call. Switching to a square-wave generator means rewriting every
-call site because `GEN_SQR` has different inputs (`PT/AM/OS/DC/DL`)
-than `GEN_PULSE` (`ENQ/PTH/PTL`). The procedural rung freezes the
-generator choice into the call shape.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/conveyor_pulse/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IPulseGenerator {
-        <<interface>>
-        +Enabled : BOOL
-        +Output : BOOL
-        +HighTime : TIME
-        +LowTime : TIME
-        +Configure(HighTime, LowTime)
-        +SetEnabled(Enabled)
-        +Update() BOOL
-    }
-    IComponent <|-- IPulseGenerator
-    IPulseGenerator <|.. PulseGenerator
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/conveyor_pulse/non-oop
+    PASS [1/2] TEST_PROGRAM::ConveyorPulseClassicRemainsLowWhenDisabled (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ConveyorPulseClassicRunsHalfASecondOnAndOff (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5186ms)
+    ```
 
-    class PulseGenerator {
-        +PulseFb : GEN_PULSE
-        +Initialize()
-        +Reset()
-    }
+2. Read the classic program, `non-oop/src/Main.st`. It calls the generator in every scan:
 
-    class Main {
-        +BeltPulse : PulseGenerator
-        +ConveyorEnabled : BOOL
-        +PulseCommand : BOOL
-    }
-    Main *-- PulseGenerator : BeltPulse
-```
+    ```st
+    BeltPulse(ENQ := ConveyorEnabled, PTH := T#500ms, PTL := T#500ms);
+    PulseCommand := BeltPulse.Q;
+    ```
 
-`PulseGenerator`, `IPulseGenerator`, `IComponent`, and the underlying
-`GEN_PULSE` timer come from the OSCAT OOP library. The `Main` program
-is defined in this example.
+    `ENQ` enables it, `PTH` is the high time and `PTL` the low time. `ConveyorEnabled` is FALSE in
+    the program, so `PulseCommand` stays FALSE until something enables the conveyor.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/conveyor_pulse/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/conveyor_pulse/oop
+    PASS [1/8] TEST_PROGRAM::ConveyorPulseComponentMatchesClassicDisabledState (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::ConveyorPulseRespondsToEnableTransitions (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::ConveyorPulseInitializeIsIdempotent (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::ConveyorPulseConfigureOverwritesTimes (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::ConveyorPulseResetClearsRunState (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::ConveyorPulseMultiInstanceIsolation (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::ConveyorPulseSnapshotReportsLifecycle (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::ConveyorPulseRunsHalfASecondOnAndOff (src/Tests.st) [0ms]
+    8 passed, 0 failed, 0 errors (7107ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. It configures the times, passes the enable and reads
+   the output:
+
+    ```st
+    BeltPulse.Initialize();
+    BeltPulse.Configure(HighTime := T#500ms, LowTime := T#500ms);
+    BeltPulse.SetEnabled(Enabled := ConveyorEnabled);
+    PulseCommand := BeltPulse.Update();
+    ```
+
+    `PulseGenerator` calls `GEN_PULSE` in `Update`; `Initialize` and `Configure` keep its running
+    state, so calling them in every scan does no harm. A disable, or `Reset`, stops the train.
+
+5. Read `ConveyorPulseRunsHalfASecondOnAndOff` at the end of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs once per 100 ms cycle in
+   simulated time; it enables the generator for 17 cycles and checks the output in each of 25.
+
+## What happened
+
+**Timing from the clock.** In the first enabled cycle the generator notes the time and starts low.
+At 500 ms its low time has passed and it goes high; at 1 s its high time has passed and it goes low.
+With 100 ms cycles the output is TRUE in cycles 6 to 10 and 16 to 17, the cycles for which
+(cycle - 1) / 5 in whole numbers is odd: the test checks exactly that.
+
+**Off at once.** At cycle 18, 1.7 s, the conveyor is disabled in the middle of the second pulse,
+and the output is FALSE in that cycle and in every one after it, as the second Try-it shows when
+the generator is never disabled. A belt must not take another step after its conveyor stops.
+
+**Blocks or components.** The classic program calls `GEN_PULSE` with all its inputs; the
+component takes its times through `Configure` and its enable through `SetEnabled`, and a second
+belt is a second instance, as `ConveyorPulseMultiInstanceIsolation` shows.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant Belt as BeltPulse (PulseGenerator)
-    participant Pulse as PulseFb (GEN_PULSE)
-    Main->>Belt: Initialize()
-    Main->>Belt: Configure(HighTime := 500ms, LowTime := 500ms)
-    loop every scan
-        Main->>Belt: SetEnabled(Enabled := ConveyorEnabled)
-        Main->>Belt: Update()
-        Belt->>Pulse: GEN_PULSE(ENQ, PTH, PTL)
-        Pulse-->>Belt: Q
-        Belt-->>Main: Output
-    end
+    participant P as BeltPulse (PulseGenerator)
+    participant G as GEN_PULSE
+    Main->>P: SetEnabled(ConveyorEnabled)
+    Main->>P: Update()
+    P->>G: ENQ, PTH := 500 ms, PTL := 500 ms
+    G-->>P: Q toggles when the low or the high time has passed
+    P-->>Main: the pulse command
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Configure once, drive every scan with the enable line *)
-BeltPulse.Initialize();
-BeltPulse.Configure(HighTime := T#500ms, LowTime := T#500ms);
-BeltPulse.SetEnabled(Enabled := ConveyorEnabled);
-PulseCommand := BeltPulse.Update();
-```
+- Run the classic test's generator at 300 ms each way: in `non-oop/src/Tests.st`, change
+  `RunPulse(ENQ := Cycle <= 17, PTH := T#500ms, PTL := T#500ms);` to
+  `RunPulse(ENQ := Cycle <= 17, PTH := T#300ms, PTL := T#300ms);` and run the classic tests again:
 
-The four-line scan body separates configuration (one-shot) from
-enable-driven activation (cyclic). Swapping `PulseGenerator` for
-`SquareSignalGenerator` (different waveform, same component contract)
-is a one-line type change in the VAR block. Adding a second channel is
-one extra `VAR` declaration plus four lines, not a re-derivation of the
-GEN_PULSE call shape.
+    ```bash
+    trust-dev test --project examples/OSCAT/conveyor_pulse/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ConveyorPulseClassicRunsHalfASecondOnAndOff src/Tests.st:26 [0ms]
+        reason   : ASSERT_EQUAL failed: expected FALSE, actual TRUE (cycle 4, t = T#300ms)
+    1 passed, 1 failed, 0 errors (5179ms)
+    ```
 
-- [Component Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The first pulse now comes at 300 ms, in cycle 4. Change it back afterwards.
+- Never disable the OOP test's generator: in `oop/src/Tests.st`, change
+  `BeltPulse.SetEnabled(Enabled := Cycle <= 17);` to `BeltPulse.SetEnabled(Enabled := TRUE);` and
+  run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/conveyor_pulse/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [8/8] TEST_PROGRAM::ConveyorPulseRunsHalfASecondOnAndOff src/Tests.st:190 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 18, t = T#1700ms)
+    7 passed, 1 failed, 0 errors (7105ms)
+    ```
 
-## What this demo doesn't show
+    The pulse goes on where the stopped conveyor needs it off. Change it back afterwards.
+- Give the belt a short step and a long pause, 200 ms on and 800 ms off, and work out from the
+  generator's rule in which cycles its output is TRUE before you write the test.
 
-- **Multiple channels.** Real conveyor cells have several timing
-  outputs (stamper, marker, audible). This demo wires one. The shape
-  scales by adding more `PulseGenerator` instances, but that is not
-  exercised here.
-- **HMI-driven retiming.** `Configure` is called once at startup with
-  literal times. A real cell would expose `HighTime`/`LowTime` as
-  HMI-writable records and call `Configure` whenever the operator
-  edits them. The component supports this; the demo doesn't.
-- **Generator polymorphism through `IPulseGenerator`.** `BeltPulse` is
-  declared with the concrete type `PulseGenerator`, not
-  `IPulseGenerator`. Holding it through the interface would unlock
-  swapping for a future `BurstPulseGenerator` without editing `Main`,
-  but the current demo binds the concrete type.
-- **Error recovery and `Reset()`.** The component exposes
-  `ClearError()` and `Reset()` lifecycle hooks; `Main` never invokes
-  them. Production code would call `Reset` on safe-state entry.
+## Reference
 
-## When NOT to use this
-
-- A single fixed-period rung that never changes.
-- A program that already has dozens of `GEN_PULSE` calls and adding the
-  component layer would only complicate review.
-- Embedded skids without HMI where literal times in the FB call are
-  the most readable form.
-
-## Integration map
-
-This compact showcase has no fieldbus driver. `BeltPulse.Output` is a
-local-variable PLC flag exposed to the test harness only.
-
-| Tag | Address | Direction |
-| --- | --- | --- |
-| `Conveyor.Enabled` | local | IN |
-| `Conveyor.PulseCommand` | local | OUT |
-
-Comms (from `oop/runtime.toml`): the platform default control endpoint
-(no `endpoint` is configured), log level `info`. No Modbus, MQTT, or OPC UA
-driver is configured for this showcase.
-
-OPC UA exposed records: none. Process values stay in `Main` locals so
-the ST tests can drive the component directly.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/conveyor_pulse/non-oop
-trust-dev test --project examples/OSCAT/conveyor_pulse/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Component Composition. The OOP version moves decisions
-behind named function-block instances and an interface contract; the
-non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: an input that enables the conveyor (the program keeps it FALSE), a
+  belt drive, and a count of the steps.
+- When not to use this: one belt with constant times, where the classic call is shorter; the
+  component earns its cost when several belts share the same handling.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`
+  and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or outputs.

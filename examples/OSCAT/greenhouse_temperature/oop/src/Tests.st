@@ -175,3 +175,31 @@ ASSERT_NEAR(EXPECTED := Original, ACTUAL := BackFromF, DELTA := REAL#0.05);
 (* Cold extreme: -40 C is the same in F as in C *)
 ASSERT_NEAR(EXPECTED := REAL#-40.0, ACTUAL := Converter.FahrenheitFromCelsius(Celsius := REAL#-40.0), DELTA := REAL#0.01);
 END_TEST_PROGRAM
+
+(* Limits whose high one is below the low one are rejected: the switch reports
+   ComponentErrorInvalidConfiguration and keeps the limits it had, so 20 C, inside the 18 to 28 C
+   band, keeps the ventilation on after 29 C, and 17 C turns it off. Catches a rejection that is
+   not reported, and inverted limits taken over, under which 20 C would turn the ventilation off.
+   The program sets its limits once and never shows this; it is the switch's own check. *)
+TEST_PROGRAM GreenhouseRejectsInvertedLimits
+VAR
+    VentilationSwitch : HysteresisSwitch;
+    Limits : RealRange;
+    Inverted : RealRange;
+    Status : ComponentStatus;
+END_VAR
+
+Limits.Low := REAL#18.0;
+Limits.High := REAL#28.0;
+Inverted.Low := REAL#28.0;
+Inverted.High := REAL#18.0;
+VentilationSwitch.Initialize();
+VentilationSwitch.SetLimits(Limits := Limits);
+VentilationSwitch.SetLimits(Limits := Inverted);
+Status := VentilationSwitch.Snapshot();
+ASSERT_TRUE(IN := Status.Error);
+ASSERT_EQUAL(EXPECTED := ComponentErrorInvalidConfiguration, ACTUAL := Status.ErrorId);
+ASSERT_TRUE(IN := VentilationSwitch.Update(MeasuredValue := REAL#29.0));
+ASSERT_TRUE(IN := VentilationSwitch.Update(MeasuredValue := REAL#20.0));
+ASSERT_FALSE(IN := VentilationSwitch.Update(MeasuredValue := REAL#17.0));
+END_TEST_PROGRAM

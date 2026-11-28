@@ -1,29 +1,27 @@
-(* Compact showcase: Main keeps the component call sequence visible for the ST tests. *)
+(* The greenhouse program: it converts the zone temperature for the operator panel and requests
+   ventilation above 28 C until the temperature falls below 18 C. The components are set up once,
+   in the first scan. *)
 PROGRAM Main
 VAR
     Converter : UnitConverter;
     VentilationSwitch : HysteresisSwitch;
     Limits : RealRange;
-    InvalidLimits : RealRange;
-    SwitchStatus : ComponentStatus;
+    Configured : BOOL;
     TemperatureCelsius : REAL := REAL#29.0;
     TemperatureKelvin : REAL;
+    TemperatureFahrenheit : REAL;
     VentilationRequest : BOOL;
-    ConfigurationRejected : BOOL;
 END_VAR
 
-Converter.Initialize();
+IF NOT Configured THEN
+    Converter.Initialize();
+    Limits.Low := REAL#18.0;
+    Limits.High := REAL#28.0;
+    VentilationSwitch.Initialize();
+    VentilationSwitch.SetLimits(Limits := Limits);
+    Configured := TRUE;
+END_IF;
 TemperatureKelvin := Converter.KelvinFromCelsius(Celsius := TemperatureCelsius);
-
-Limits.Low := REAL#18.0;
-Limits.High := REAL#28.0;
-InvalidLimits.Low := REAL#28.0;
-InvalidLimits.High := REAL#18.0;
-VentilationSwitch.Initialize();
-VentilationSwitch.SetLimits(Limits := InvalidLimits);
-SwitchStatus := VentilationSwitch.Snapshot();
-ConfigurationRejected := SwitchStatus.Error AND SwitchStatus.ErrorId = ComponentErrorInvalidConfiguration;
-VentilationSwitch.ClearError();
-VentilationSwitch.SetLimits(Limits := Limits);
+TemperatureFahrenheit := Converter.FahrenheitFromCelsius(Celsius := TemperatureCelsius);
 VentilationRequest := VentilationSwitch.Update(MeasuredValue := TemperatureCelsius);
 END_PROGRAM
