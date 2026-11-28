@@ -35,6 +35,7 @@ PLCopenMotionSingleAxis = { path = "../../libraries/plcopen_motion/single_axis_c
 4. Call `MC_Constants()` once during initialization before you use `PN_*` or `mcERR_*` members.
 5. Use the readback blocks continuously when your state machine depends on live status, position, or error state.
 6. The virtual axis has no motion profile yet, so the velocity, accelerations and jerk change no timing. A discrete move (`MC_MoveAbsolute`, `MC_MoveRelative`, `MC_MoveAdditive`) stays `Busy` while `Execute` is TRUE and ends with `Done` at the scan whose call has `Execute` FALSE, at once and with the axis at the target. Take `Execute` back to FALSE once the move has started, as the starter **PLCopen Motion** does, to let it end. A continuous move (`MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`) reports `InEndVelocity` as soon as it is active, before any travel, and at the scan whose call has `Execute` FALSE ends with the axis at its position and at standstill, where PLCopen Part 1 goes on at `EndVelocity`.
+7. Power the axis before you command it. A motion command (`MC_Home`, `MC_Stop`, `MC_Halt`, a move or a homing step block) on a Disabled axis ends in `Error` with `mcERR_NotPowered`, and on an axis in ErrorStop with `mcERR_InvalidState` until `MC_Reset` clears the error; neither moves the axis. `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` may home a Disabled axis, as PLCopen Part 5 allows: the axis stays Disabled, and `MC_FinishHoming` finishes only with a `Distance` of 0 (a relative move needs power). In ErrorStop they are refused until `MC_Reset`.
 
 ## How To Read The Function Block Interfaces
 
@@ -125,7 +126,7 @@ Type: `FUNCTION_BLOCK`
 - `Valid : BOOL`: TRUE when the readback outputs are valid this scan.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
-Usage notes: Call every scan. `Enable` is level-sensitive; the block is not a one-shot command.
+Usage notes: Call every scan. `Enable` is level-sensitive; the block is not a one-shot command. On the virtual axis the power stage follows `Enable` at once, on while the axis is ready for power (`ReadyForPowerOn` and `CommunicationReady`). `Enable` FALSE turns it off and takes the axis to Disabled; every on-going motion command, active or buffered, ends with `CommandAborted`, and a parameter write queued behind them ends with `Error` and `mcERR_InvalidState`. An axis in ErrorStop keeps that state until `MC_Reset`, and an axis error that no block has reported yet takes the axis to ErrorStop, where the commands end with `Error` and that error.
 
 ### `MC_Home`
 Run the basic PLCopen homing command and declare the homed position when the sequence completes.
@@ -143,7 +144,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Typical sequence is `MC_Power` -> `MC_Home` -> wait for `Done` -> move commands.
@@ -163,13 +164,21 @@ Type: `FUNCTION_BLOCK`
 
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use for emergency or immediate stop handling. It does not rely on
 buffered blending behavior. If the deterministic kernel reaches zero velocity
 on the accepting invocation, `Done` is TRUE and `Busy` is FALSE while the axis
-remains in `Stopping` until `Execute` goes FALSE.
+remains in `Stopping` until `Execute` goes FALSE. It aborts every ongoing command, active or
+buffered (`CommandAborted`). While the axis is in `Stopping` an aborting motion command is refused with
+`mcERR_InvalidState`, and a buffered one waits `Busy` and starts once the stop is released. With several
+stops held, the axis stays in `Stopping` until the last of them is released. Switching the power off is
+the only abort of a stop: it then reports `CommandAborted`, and the axis does not return to `Stopping` when
+the power comes back. An axis error while the stop holds the axis takes it to ErrorStop; `MC_Reset`
+returns it to `Stopping` while the stop still holds it. Releasing the last stop takes the axis to
+`Standstill` only from `Stopping`: an axis that went to Disabled (the power off) or to ErrorStop meanwhile
+stays there. The synchronization blocks are not stopped by `MC_Stop` yet.
 
 ### `MC_Halt`
 Request a halt while preserving buffered-motion semantics.
@@ -188,7 +197,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when you want a controlled halt that still participates in the PLCopen buffering model.
@@ -215,7 +224,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Keep calling the block every scan after the rising edge; monitor `Busy`, `Active`, and `Done`.
@@ -241,7 +250,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use buffered mode when you want this command to queue behind another motion command.
@@ -267,7 +276,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when the next target should be relative to the current commanded path rather than the actual position.
@@ -293,7 +302,7 @@ Type: `FUNCTION_BLOCK`
 - `InVelocity : BOOL`: TRUE when the commanded velocity is reached.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use `InVelocity` plus readback FBs when your state machine needs confirmation that the commanded velocity has been reached.
@@ -321,7 +330,7 @@ Type: `FUNCTION_BLOCK`
 - `InEndVelocity : BOOL`: TRUE when the commanded end-velocity condition is reached.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when segment-to-segment transitions need a non-zero end velocity.
@@ -348,7 +357,7 @@ Type: `FUNCTION_BLOCK`
 - `InEndVelocity : BOOL`: TRUE when the commanded end-velocity condition is reached.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use for relative segments that should leave the segment with a specific end velocity.
@@ -391,7 +400,7 @@ Type: `FUNCTION_BLOCK`
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
-Usage notes: Keep the block enabled while you want the override factors applied.
+Usage notes: Keep the block enabled while you want the override factors applied. It changes no axis state: a velocity factor of 0.0 stops the axis without bringing it to Standstill, and its state and its active command stay.
 
 ### `MC_ReadActualPosition`
 Read the actual position from the library axis state.
@@ -2024,7 +2033,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Usually one part of a larger homing recipe.
@@ -2051,7 +2060,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Choose the direction and switch mode so the step matches your machine hardware.
@@ -2079,7 +2088,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when a hard-stop or torque-detection style homing step is required.
@@ -2106,7 +2115,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when your axis hardware provides a dedicated reference pulse.
@@ -2131,7 +2140,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 
@@ -2151,7 +2160,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when an external mechanism has already established the absolute position.
@@ -2171,7 +2180,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 
@@ -2195,7 +2204,7 @@ Type: `FUNCTION_BLOCK`
 - `Done : BOOL`: TRUE when the requested command has completed successfully.
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Active : BOOL`: TRUE while this FB owns the currently active motion command.
-- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
+- `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use as the closing step after earlier homing steps locate the reference.
