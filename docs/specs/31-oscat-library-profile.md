@@ -124,7 +124,9 @@ contract rather than silently extending or truncating outside that contract.
 ### 2.4 Memory, pulse, logic, generator, and signal-processing behavior
 
 The Chapters 14 through 19 function blocks SHALL preserve state between scans
-per instance. Reset, load, clock, enable, and edge inputs SHALL change only the
+per instance. `FIFO_16`, `FIFO_32`, `STACK_16` and `STACK_32` SHALL start empty, with
+`EMPTY` TRUE, as upstream OSCAT declares it, so that a read before the first write or
+reset leaves them empty and returns nothing. Reset, load, clock, enable, and edge inputs SHALL change only the
 documented state. Separate instances SHALL NOT share retained scan state.
 
 Pulse, ramp, generator, filter, controller, and signal-processing blocks SHALL

@@ -666,3 +666,35 @@ Clock.Configure(LocationLatitude := REAL#59.3293, LocationLongitude := REAL#18.0
 Clock.Update(Utc := DT#2026-07-01-10:00:00);
 ASSERT_FALSE(IN := Clock.Night);
 END_TEST_PROGRAM
+
+(* Specification 31 2.4: the classic FIFOs and stacks start empty, as upstream OSCAT declares
+   them (EMPTY : BOOL := TRUE). A read before the first write leaves each empty with DOUT 0, and a
+   write then a read returns the value written. Catches EMPTY starting FALSE, which made the first
+   read take element -1 (a stack's pointer below zero) or an element never written (a FIFO's). *)
+TEST_PROGRAM oscat_fifos_and_stacks_start_empty
+VAR
+    Fifo16 : FIFO_16;
+    Fifo32 : FIFO_32;
+    Stack16 : STACK_16;
+    Stack32 : STACK_32;
+END_VAR
+
+ASSERT_TRUE(IN := Fifo16.EMPTY);
+ASSERT_TRUE(IN := Fifo32.EMPTY);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+ASSERT_TRUE(IN := Stack32.EMPTY);
+Fifo16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Fifo32(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Stack32(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+ASSERT_TRUE(IN := Fifo16.EMPTY);
+ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Fifo16.DOUT);
+ASSERT_TRUE(IN := Fifo32.EMPTY);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Stack16.DOUT);
+ASSERT_TRUE(IN := Stack32.EMPTY);
+Stack16(DIN := DWORD#16#2001, E := TRUE, RD := FALSE, WD := TRUE, RST := FALSE);
+Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := Stack16.DOUT);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+END_TEST_PROGRAM
