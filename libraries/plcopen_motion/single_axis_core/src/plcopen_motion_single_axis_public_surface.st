@@ -82,6 +82,24 @@ IF Enable THEN
 ELSE
     g_trust_motion_power_command[AxisIndex] := FALSE;
     Valid := FALSE;
+    IF g_trust_motion_power_stage[AxisIndex] THEN
+        (* The virtual axis is its own drive, so its power stage goes off at once, as it came on.
+           PLCopen Part 1 §2.1 and Figure 2 Notes 1 and 2: every on-going motion command is aborted
+           (CommandAborted) and the axis goes to Disabled, except from ErrorStop, which it keeps while
+           the error is pending; with an axis error pending, the axis goes to ErrorStop and the
+           commands end with that error. *)
+        g_trust_motion_power_stage[AxisIndex] := FALSE;
+        TRUST_MOTION_AbortAllCommands(AxisIndex := AxisIndex, ErrorID := g_trust_motion_axis_error[AxisIndex]);
+        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcErrorStop;
+        END_IF;
+        g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
+        g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
+        g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
+        g_trust_motion_constant_velocity[AxisIndex] := FALSE;
+        g_trust_motion_accelerating[AxisIndex] := FALSE;
+        g_trust_motion_decelerating[AxisIndex] := FALSE;
+    END_IF;
     IF (NOT g_trust_motion_power_stage[AxisIndex]) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcErrorStop) THEN
         g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDisabled;
     END_IF;
@@ -128,6 +146,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -255,6 +279,11 @@ IF Execute THEN
             Done := FALSE;
             Error := TRUE;
             ErrorID := WORD#16#0101;
+        ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+            Busy := FALSE;
+            Done := FALSE;
+            Error := TRUE;
+            ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
         ELSE
             Busy := FALSE;
             Done := TRUE;
@@ -270,15 +299,25 @@ IF Execute THEN
         IF NOT Error THEN
             Busy := FALSE;
             Done := TRUE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStopping;
+            (* An axis whose power went off is Disabled and stays so (PLCopen Part 1 §2.1). *)
+            IF g_trust_motion_power_stage[AxisIndex] THEN
+                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStopping;
+            END_IF;
         END_IF;
     END_IF;
 ELSIF LastExecute THEN
     IF NOT Error THEN
         Busy := FALSE;
         Done := TRUE;
-        g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
+        IF g_trust_motion_power_stage[AxisIndex] THEN
+            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
+        ELSIF g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcErrorStop THEN
+            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDisabled;
+        END_IF;
         g_trust_motion_decelerating[AxisIndex] := FALSE;
+    ELSE
+        Error := FALSE;
+        ErrorID := WORD#16#0000;
     END_IF;
 ELSE
     Done := FALSE;
@@ -331,6 +370,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -486,6 +531,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF (Acceleration < REAL#0.0) OR (Deceleration < REAL#0.0) OR (Jerk < REAL#0.0) THEN
         Error := TRUE;
         ErrorID := WORD#16#0001;
@@ -660,6 +711,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF (Acceleration < REAL#0.0) OR (Deceleration < REAL#0.0) OR (Jerk < REAL#0.0) THEN
         Error := TRUE;
         ErrorID := WORD#16#0001;
@@ -832,6 +889,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1007,6 +1070,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1191,6 +1260,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1377,6 +1452,12 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+        Error := TRUE;
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1611,14 +1692,15 @@ ELSE
         g_trust_motion_acc_factor[AxisIndex] := AccFactor;
         g_trust_motion_jerk_factor[AxisIndex] := JerkFactor;
         IF VelFactor = REAL#0.0 THEN
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStopping;
+            (* PLCopen Part 1 §3.18 Notes 5 and 7: a velocity factor of 0.0 stops the axis without
+               bringing it to Standstill, and the block does not influence the state diagram. The
+               virtual axis stops at once, with no deceleration ramp. *)
             g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
             g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
             g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
             g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-        g_trust_motion_accelerating[AxisIndex] := FALSE;
-        g_trust_motion_decelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := TRUE;
+            g_trust_motion_accelerating[AxisIndex] := FALSE;
+            g_trust_motion_decelerating[AxisIndex] := FALSE;
         END_IF;
     END_IF;
 END_IF;
