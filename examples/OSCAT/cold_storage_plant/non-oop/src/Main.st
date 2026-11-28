@@ -34,10 +34,21 @@ END_IF;
 IF (Chiller2Temp > REAL#3.0) AND NOT Chiller2Door THEN
     ChillerDemandValue := ChillerDemandValue + INT#1;
 END_IF;
-IF Freezer1Door AND (Freezer1Temp > REAL#-20.0) THEN
+(* A room alarms with its door open or 5 K above its setpoint: -20 °C for a freezer (-25 °C),
+   7 °C for a chiller (2 °C). *)
+IF Freezer1Door OR (Freezer1Temp > REAL#-20.0) THEN
     AlarmCountValue := AlarmCountValue + INT#1;
-    MqttPublishReadyValue := TRUE;
 END_IF;
+IF Freezer2Door OR (Freezer2Temp > REAL#-20.0) THEN
+    AlarmCountValue := AlarmCountValue + INT#1;
+END_IF;
+IF Chiller1Door OR (Chiller1Temp > REAL#7.0) THEN
+    AlarmCountValue := AlarmCountValue + INT#1;
+END_IF;
+IF Chiller2Door OR (Chiller2Temp > REAL#7.0) THEN
+    AlarmCountValue := AlarmCountValue + INT#1;
+END_IF;
+MqttPublishReadyValue := AlarmCountValue > INT#0;
 RunningCompressorCountValue := INT#0;
 IF FreezerDemandValue > INT#0 THEN
     RunningCompressorCountValue := RunningCompressorCountValue + INT#1;

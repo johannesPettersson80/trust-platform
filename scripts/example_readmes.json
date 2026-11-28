@@ -31,29 +31,17 @@
 
 
 
-    "examples/OSCAT/closed_loop_polymorphism/README.md",
 
-    "examples/OSCAT/closed_loop_polymorphism/non-oop/README.md",
 
-    "examples/OSCAT/closed_loop_polymorphism/oop/README.md",
 
-    "examples/OSCAT/cold_storage_alarm/README.md",
 
-    "examples/OSCAT/cold_storage_alarm/non-oop/README.md",
 
-    "examples/OSCAT/cold_storage_alarm/oop/README.md",
 
-    "examples/OSCAT/cold_storage_plant/README.md",
 
-    "examples/OSCAT/cold_storage_plant/non-oop/README.md",
 
-    "examples/OSCAT/cold_storage_plant/oop/README.md",
 
-    "examples/OSCAT/compressor_pressure_filter/README.md",
 
-    "examples/OSCAT/compressor_pressure_filter/non-oop/README.md",
 
-    "examples/OSCAT/compressor_pressure_filter/oop/README.md",
 
     "examples/OSCAT/conveyor_pulse/README.md",
 
