@@ -82,11 +82,8 @@
 
     "examples/OSCAT/hvac_air_handling_unit/oop/README.md",
 
-    "examples/OSCAT/irrigation_sun_clock/README.md",
 
-    "examples/OSCAT/irrigation_sun_clock/non-oop/README.md",
 
-    "examples/OSCAT/irrigation_sun_clock/oop/README.md",
 
     "examples/OSCAT/kiln_dryer_decorator_strategy/README.md",
 
@@ -94,11 +91,8 @@
 
     "examples/OSCAT/kiln_dryer_decorator_strategy/oop/README.md",
 
-    "examples/OSCAT/maintenance_stack/README.md",
 
-    "examples/OSCAT/maintenance_stack/non-oop/README.md",
 
-    "examples/OSCAT/maintenance_stack/oop/README.md",
 
     "examples/OSCAT/mixed_vendor_vfd_adapter/README.md",
 
@@ -112,11 +106,8 @@
 
     "examples/OSCAT/multi_product_batch_reactor/oop/README.md",
 
-    "examples/OSCAT/packaging_reject_pulse/README.md",
 
-    "examples/OSCAT/packaging_reject_pulse/non-oop/README.md",
 
-    "examples/OSCAT/packaging_reject_pulse/oop/README.md",
 
     "examples/OSCAT/pasteurizer_quality_chain/README.md",
 
@@ -130,11 +121,8 @@
 
     "examples/OSCAT/pharma_filling_builder_state/oop/README.md",
 
-    "examples/OSCAT/production_queue/README.md",
 
-    "examples/OSCAT/production_queue/non-oop/README.md",
 
-    "examples/OSCAT/production_queue/oop/README.md",
 
     "examples/OSCAT/pump_pressure/README.md",
 

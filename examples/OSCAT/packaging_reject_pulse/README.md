@@ -1,185 +1,173 @@
-# Packaging Reject Pulse — Component Composition
+# Packaging Reject Pulse: One Stroke per Defect
 
-A packaging line uses a vision check to find defective products and a
-solenoid-driven gate to push them off the conveyor. The solenoid needs
-a fixed-duration pulse when a defect is reported, with a minimum
-recovery interval before it can fire again. The OOP version wraps the
-classic `GEN_PULSE` timing FB inside `PulseGenerator`, separating "how
-the timing is configured" (Configure once) from "what is the current
-defect signal" (SetEnabled per scan) and "compute the output now"
-(Update). This is a compact showcase that uses one OSCAT OOP component
-without adding any custom function blocks.
+On a packaging line, a camera flags defective packages, and a reject solenoid pushes each one off
+the belt as it passes. Run the classic version, a reject station built on OSCAT's `TP_X` and
+`COUNT_DR`, and the OOP version, which counts with the OSCAT OOP library's `DwordCounter`, and
+watch tests in simulated time, 10 ms a cycle, follow the solenoid through defects short, long and
+close together. You learn why a reject is an edge-triggered pulse, what a retriggerable pulse does
+for packages close together, and why the task must be fast for a short pulse.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (10 lines). Use it when:
+- A reject fires once per defect, on the rising edge of the defect signal, for a fixed time: the
+  solenoid must neither follow the signal nor strike again while a long defect lasts.
+- `TP_X` is a retriggerable pulse: a defect that comes while a stroke runs starts the stroke again,
+  so two packages close together get one long stroke, and both are counted.
+- A 150 ms stroke needs a task well below it: at 10 ms the stroke is right to 10 ms, where a 50 ms
+  task would make it last 150 to 200 ms.
 
-- The line has one reject station with one fixed pulse duration.
-- Pulse timing is hard-coded in the program and never changes at
-  runtime (no recipe-driven dwell time, no calibration mode).
-- No second consumer reads the pulse state (no HMI, no historian, no
-  reject-counter).
-- Only one pulse generator instance is ever needed.
+## What you need
 
-The OOP version costs about 1.4× the lines and earns its cost on the
-first reuse — when a second reject station, a different actuator class
-(blow-off, ink-jet marker), or a recipe-driven dwell time appears.
-The classic `GEN_PULSE` is a single FB call with positional inputs;
-the OOP wrapper splits configuration, enable signal, and output
-computation into separate methods.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (10 lines) calls `RejectPulse(ENQ :=
-DefectDetected, PTH := T#150ms, PTL := T#500ms)` on every scan,
-threading the timing literals as positional arguments. Adding a second
-reject station means duplicating the call site with a fresh literal
-pair. Adding a recipe-driven dwell (small bottles dwell 80ms, large
-bottles dwell 150ms) means a `CASE OF Recipe` immediately around the
-call site. Adding pulse-state telemetry means reading `RejectPulse.Q`
-from a different scope, mixing producer and consumer in one block. By
-the third station the program is mostly a transcribed schematic.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/packaging_reject_pulse/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IPulseGenerator {
-        <<interface>>
-        +Configure(HighTime, LowTime)
-        +SetEnabled(Enabled)
-        +Update() BOOL
-        +Output : BOOL
-        +Enabled : BOOL
-        +HighTime : TIME
-        +LowTime : TIME
-    }
-    IComponent <|-- IPulseGenerator
-    IPulseGenerator <|.. PulseGenerator
+    ```text
+    Running 1 ST test(s) in examples/OSCAT/packaging_reject_pulse/non-oop
+    PASS [1/1] TEST_PROGRAM::PackagingRejectClassicFiresOncePerDefect (src/Tests.st) [0ms]
+    1 passed, 0 failed, 0 errors (5261ms)
+    ```
 
-    class PulseGenerator {
-        -PulseFb : GEN_PULSE
-    }
+2. Read the classic program, `non-oop/src/Main.st`. Its function block `ClassicRejectStation`
+   gives the defect signal to the pulse and to the counter in every scan:
 
-    class Main {
-        +RejectPulse : PulseGenerator
-        +DefectDetected : BOOL
-        +RejectSolenoid : BOOL
-    }
-    Main *-- PulseGenerator
-```
+    ```st
+    RejectPulse(IN := DefectDetected, PT := RejectTime);
+    RejectSolenoid := RejectPulse.Q;
+    Rejects(SetIn := FALSE, IN := DWORD#0, UP := DefectDetected, DN := FALSE, StepSize := DWORD#1, MX := DWORD#16#FFFFFFFF, RST := FALSE);
+    RejectCount := Rejects.CNT;
+    ```
 
-`PulseGenerator`, `GEN_PULSE`, and the `IComponent` lifecycle contract
-come from the OSCAT library. This example defines no FBs of its own;
-the lesson is the configure/enable/update separation and how each
-concern owns its method.
+    `TP_X` sets `Q` on a rising edge of `IN` and clears it `PT` later; `COUNT_DR` counts the rising
+    edges of `UP`. The task runs every 10 ms (`Configuration.st`).
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/packaging_reject_pulse/oop
+    ```
+
+    ```text
+    Running 5 ST test(s) in examples/OSCAT/packaging_reject_pulse/oop
+    PASS [1/5] TEST_PROGRAM::PackagingRejectStationStaysOffWithoutDefect (src/Tests.st) [0ms]
+    PASS [2/5] TEST_PROGRAM::PackagingRejectStationFiresOncePerDefect (src/Tests.st) [0ms]
+    PASS [3/5] TEST_PROGRAM::PackagingRejectStationRestartsForADefectDuringThePulse (src/Tests.st) [0ms]
+    PASS [4/5] TEST_PROGRAM::PackagingRejectStationTakesItsConfiguredTime (src/Tests.st) [0ms]
+    PASS [5/5] TEST_PROGRAM::PackagingRejectStationTwoStationsAreIndependent (src/Tests.st) [0ms]
+    5 passed, 0 failed, 0 errors (7156ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `RejectStation` takes its stroke time through
+   `Configure` and the defect signal through `Update`:
+
+    ```st
+    RejectPulse(IN := DefectDetected, PT := RejectTimeValue);
+    Rejects.Update(Up := DefectDetected, Down := FALSE);
+    Update := RejectPulse.Q;
+    ```
+
+    `Main` sets the station up in its first scan, with a stroke of 150 ms, and passes the defect
+    signal in every scan. The OSCAT OOP library has no pulse component, so the station holds the
+    classic `TP_X` itself.
+
+5. Read `PackagingRejectStationFiresOncePerDefect` in `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#10ms'}` and `TEST_FINISHED()` it runs once per 10 ms cycle in
+   simulated time: a defect in cycles 3 and 4, one in cycle 30, and a long one from cycle 60 to
+   100.
+
+## What happened
+
+**One stroke per defect.** The defect seen in cycles 3 and 4 fires the solenoid from cycle 3 to
+cycle 17 and it is off in cycle 18: 15 cycles, 150 ms. The one in cycle 30 fires it again. The long
+defect from cycle 60 fires it once, and it is off in cycle 80 while the defect is still seen. Three
+rejects are counted. The first Try-it lets the solenoid follow the defect signal, and it is off in
+cycle 17, after a stroke of 20 ms.
+
+**Packages close together.** In `PackagingRejectStationRestartsForADefectDuringThePulse` a second
+defect comes in cycle 10, 70 ms into the first stroke. `TP_X` starts the stroke again, so the
+solenoid stays on until cycle 24 and goes off in cycle 25, 150 ms after the second defect, and both
+packages are counted. The second Try-it counts strokes instead of defects, and the two packages
+count as one reject.
+
+**Why not a pulse generator.** This example used to drive the solenoid with OSCAT's `GEN_PULSE`
+while a defect was seen. A generator starts low, so its first stroke came one low time, 500 ms,
+after the defect, by when the package had passed, and it struck again every 650 ms for as long as
+the defect lasted. A reject is a pulse timer's job; the example `conveyor_pulse` shows the
+generator where it belongs.
+
+**Blocks or components.** The classic station wires `TP_X` and `COUNT_DR` with all their inputs;
+the OOP station takes its time through `Configure`, counts with `DwordCounter`, and a second
+station is a second instance, as `PackagingRejectStationTwoStationsAreIndependent` shows.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant P as RejectPulse (PulseGenerator)
-    participant Fb as GEN_PULSE (encapsulated)
-    Main->>P: Initialize()
-    Main->>P: Configure(HighTime := T#150ms, LowTime := T#500ms)
-    loop every scan
-        Main->>P: SetEnabled(Enabled := DefectDetected)
-        Main->>P: Update()
-        P->>Fb: ENQ := EnabledValue, PTH := HighTimeValue, PTL := LowTimeValue
-        Fb-->>P: Q
-        P-->>Main: Output (BOOL)
-    end
+    participant S as Station (RejectStation)
+    participant P as RejectPulse (TP_X)
+    participant C as Rejects (DwordCounter)
+    Main->>S: Update(DefectDetected), every 10 ms
+    S->>P: IN := DefectDetected, PT := 150 ms
+    P-->>S: Q from each rising edge for 150 ms
+    S->>C: Update(Up := DefectDetected)
+    S-->>Main: the solenoid; RejectCount
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Configuration is set once; per-scan the inspection result toggles enable
-   and Update() returns the current solenoid drive *)
-RejectPulse.Initialize();
-RejectPulse.Configure(HighTime := T#150ms, LowTime := T#500ms);
-RejectPulse.SetEnabled(Enabled := DefectDetected);
-RejectSolenoid := RejectPulse.Update();
-```
+- Let the classic solenoid follow the defect signal: in `non-oop/src/Main.st`, change
+  `RejectSolenoid := RejectPulse.Q;` to `RejectSolenoid := DefectDetected;` and run the classic
+  tests again:
 
-Three separate methods replace the one positional call — Configure
-owns the timing, SetEnabled owns the trigger, Update is a pure scan
-step that returns the current Q. Recipe variants change the timing
-without touching the inspection scan; inspection logic changes
-SetEnabled without touching the timing.
+    ```bash
+    trust-dev test --project examples/OSCAT/packaging_reject_pulse/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/1] TEST_PROGRAM::PackagingRejectClassicFiresOncePerDefect src/Tests.st:19 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 17, t = T#160ms)
+    0 passed, 1 failed, 0 errors (5241ms)
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The defect was seen for 20 ms, too short a stroke to push a package off. Change it back
+    afterwards.
+- Count strokes instead of defects: in `oop/src/Main.st`, change
+  `Rejects.Update(Up := DefectDetected, Down := FALSE);` to
+  `Rejects.Update(Up := RejectPulse.Q, Down := FALSE);` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/packaging_reject_pulse/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
-- [Properties](../../../docs/guides/oop-concepts-in-st.md#properties)
+    ```text
+    FAIL [3/5] TEST_PROGRAM::PackagingRejectStationRestartsForADefectDuringThePulse src/Tests.st:65 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 2, actual 1 (cycle 25, t = T#240ms)
+    4 passed, 1 failed, 0 errors (6989ms)
+    ```
 
-## What this demo doesn't show
+    Two packages went off in one stroke, and the count shows one. Change it back afterwards.
+- The camera sits 1.2 m before the solenoid on a belt running at 0.5 m/s: delay each defect by the
+  2.4 s the package takes to reach the solenoid, and work out in which cycle the stroke starts for
+  a defect seen in cycle 3.
 
-- **Multiple reject stations.** This showcase has one solenoid. A
-  multi-station line would instantiate one `PulseGenerator` per
-  station with shared `Configure`.
-- **Recipe-driven dwell.** Pulse times are local literals. A real
-  packaging line loads them from a recipe table per product.
-- **Reject counter.** The output is a boolean — there is no
-  `DwordCounter` accumulating reject events for SCADA.
-- **Operator override.** No "force-pulse for jam clearance" command;
-  no manual SetEnabled from HMI.
-- **Pulse-state telemetry.** `Output` and `Enabled` are computed but
-  not routed to MQTT, OPC UA, or a historian.
+## Reference
 
-## When NOT to use this
-
-- One reject station with one fixed dwell — the classic `GEN_PULSE`
-  call is shorter than the configure/enable/update split.
-- An actuator that does not need a pulse (a continuous diverter that
-  is just open/closed) — the wrapper buys nothing.
-- A program where the reject signal is already a clean pulse from an
-  upstream device; the timing wrapper is duplicate plumbing.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. There is no second
-station, no recipe, no counter, no HMI. The defect signal is a local
-boolean so the ST tests exercise the configure/enable/update sequence
-without external sensors.
-
-For composition combined with patterns inside a real-world plant, see
-`pharma_filling_builder_state/oop` (Builder + State for recipe-driven
-machines) or `boiler_room_heating_plant/oop` (full alarm-bus model).
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/packaging_reject_pulse/non-oop
-trust-dev test --project examples/OSCAT/packaging_reject_pulse/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Component Composition (compact showcase). The OOP version
-moves decisions behind named function-block instances and separates
-configuration from per-scan input; the non-oop version inlines those
-decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  station holds a pulse and a counter.
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: the delay from the camera to the solenoid, which the third Try-it
+  asks for; a check that the package really left the belt; and a stop when too many rejects come
+  in a row.
+- When not to use this: a reject driven by a shift register that tracks each package along the
+  belt, or a reject that a smart camera times itself.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the station and `Main`, and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or
+  outputs; both run their task every 10 ms.

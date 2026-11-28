@@ -333,7 +333,7 @@ fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
 
 /// The families whose READMEs are converted, by folder name: each left the pending list in
 /// `scripts/example_readmes.json` together with its walkthrough.
-const CONVERTED: [&str; 18] = [
+const CONVERTED: [&str; 22] = [
     "airport_baggage_command_observer",
     "battery_energy_storage_facade",
     "boiler_feedwater_alarm",
@@ -352,6 +352,10 @@ const CONVERTED: [&str; 18] = [
     "crane_hoist_adapter_state",
     "energy_normalization",
     "greenhouse_temperature",
+    "irrigation_sun_clock",
+    "maintenance_stack",
+    "packaging_reject_pulse",
+    "production_queue",
 ];
 
 #[test]

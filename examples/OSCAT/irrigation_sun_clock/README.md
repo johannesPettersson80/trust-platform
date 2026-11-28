@@ -1,202 +1,178 @@
-# Irrigation Sun Clock — Component Composition
+# Irrigation Sun Clock: Watering Between Sunset and Sunrise
 
-A drip-irrigation system for a Stockholm rooftop garden waters only at
-night, when evaporation losses are smallest. The scan must convert UTC
-to local civil time (with DST), compute solar elevation for the
-location, and decide whether the sun is below the horizon. The OOP
-version wraps the OSCAT `CALENDAR_CALC` machinery in `CalendarClock`,
-which exposes those derived quantities (`Night`, `LocalDateTime`,
-`Sunrise`, `Sunset`, `SolarElevation`, …) as named properties instead
-of leaving them inside an externally-mutated struct.
+A garden's irrigation may run only at night, when less water evaporates. Run the classic version,
+which feeds OSCAT's `CALENDAR_CALC` from its software clock `RTC_2`, and the OOP version, which
+uses the OSCAT OOP library's `RtcClock` and `CalendarClock`, and watch a test in simulated time take
+the controller's clock across sunset in Stockholm on 1 July 2026. You learn how OSCAT works out
+sunrise and sunset for a place and a date, how local time and summer time enter, and what a
+program's clock must do for the night flag to change.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (21 lines). Use it when:
+- `CALENDAR_CALC` turns a UTC time into local time, with the offset and summer time, and works out
+  the day's sunrise and sunset for a latitude and longitude; `NIGHT` is TRUE before sunrise and
+  after sunset, local time.
+- OSCAT's sun is simplified and "accurate within a few minutes": for Stockholm on 1 July it gives
+  03:37:58 and 22:04:56, where NOAA's solar equations give 03:35 and 22:06.
+- The calendar only moves when the time it is given moves: a program needs a running clock, set
+  once, and OSCAT's `RTC_2` runs on the PLC's millisecond timer when it is called at least once a
+  second.
 
-- The plant has one fixed location (latitude/longitude/timezone never
-  change) and one fixed schedule (always "water at night").
-- The CALENDAR struct is local and never read from elsewhere — there
-  is no HMI or telemetry consumer of `LocalDateTime` or `Sunrise`.
-- Configuration is hard-coded in `Main` and never re-applied at
-  runtime.
-- No second clock instance is needed (no separate location for a
-  rooftop and a courtyard plot).
+## What you need
 
-The OOP version costs roughly 1× the lines but earns its cost as soon
-as a second consumer of the same calendar data appears. The classic
-struct-mutation pattern (`CalendarCalculator(... XCAL := CalendarData,
-HOLIDAYS := Holidays)` and then read fields from `CalendarData`)
-forces every consumer to reach into the struct, while the OOP version
-exposes one named property per concern.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (21 lines) declares `CalendarData : CALENDAR`,
-`Holidays : ARRAY[0..29] OF HOLIDAY_DATA`, and `CalendarCalculator :
-CALENDAR_CALC` at scope, then calls the FB by mutating
-`CalendarData.UTC` before the call and reading the populated fields
-afterwards. The pattern works but it relies on convention: callers
-must know which fields are inputs (`UTC`, `LATITUDE`, `LONGITUDE`,
-`OFFSET`, `DST_EN`, `LANGUAGE`) and which become outputs (`YEAR`,
-`MONTH`, `DAY`, `LOCAL_DT`, `NIGHT`, …). Adding a second site means
-duplicating the struct and the FB call. Adding telemetry that exposes
-`Sunrise` to MQTT means a consumer reaches into `CalendarData` from
-outside the call site. By the second site or the second consumer the
-calendar struct has become a shared mutable state with no clear owner.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/irrigation_sun_clock/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class ICalendarClock {
-        <<interface>>
-        +Configure(Lat, Lon, Offset, Dst, Lang)
-        +Update(Utc : DT)
-        +Year : INT
-        +Month : INT
-        +Day : INT
-        +LocalDateTime : DT
-        +Sunrise : TOD
-        +Sunset : TOD
-        +SolarElevation : REAL
-        +Night : BOOL
-        +Holiday : BOOL
-    }
-    IComponent <|-- ICalendarClock
-    ICalendarClock <|.. CalendarClock
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/irrigation_sun_clock/non-oop
+    PASS [1/2] TEST_PROGRAM::IrrigationSunClockClassicCalculatesSummerDate (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::IrrigationSunClockClassicAllowsWateringAfterSunset (src/Tests.st) [6ms]
+    2 passed, 0 failed, 0 errors (7411ms)
+    ```
 
-    class CalendarClock {
-        -CalendarData : CALENDAR
-        -Holidays : ARRAY OF HOLIDAY_DATA
-        -CalendarFb : CALENDAR_CALC
-    }
+2. Read the classic program, `non-oop/src/Main.st`. In its first scan it fills in the site:
+   latitude 59.3293, longitude 18.0686, an offset of 60 minutes and summer time. Then, in every
+   scan:
 
-    class Main {
-        +Clock : CalendarClock
-    }
-    Main *-- CalendarClock
-```
+    ```st
+    Clock(SET_RTC := NOT Configured, SDT := DT#2026-07-01-19:55:00, SMS := INT#0, DEN := TRUE, OFS := INT#60);
+    Configured := TRUE;
+    CalendarData.UTC := Clock.UDT;
+    CalendarCalculator(SPE := TRUE, H := REAL#-0.8333333, XCAL := CalendarData, HOLIDAYS := Holidays);
+    WateringAllowed := CalendarData.NIGHT;
+    ```
 
-`CalendarClock`, `CALENDAR`, `CALENDAR_CALC`, `HOLIDAY_DATA`, and the
-`IComponent` lifecycle contract come from the OSCAT library. This
-example defines no FBs of its own; it shows the call sequence and how
-the wrapper hides the calendar struct.
+    `RTC_2` is set in the first scan, to the time a time server would give, and then runs. `H` is
+    the horizon in degrees: -0.8333 counts the sun as risen when its upper edge appears, through
+    the atmosphere's refraction.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/irrigation_sun_clock/oop
+    ```
+
+    ```text
+    Running 7 ST test(s) in examples/OSCAT/irrigation_sun_clock/oop
+    PASS [1/7] TEST_PROGRAM::IrrigationSunClockComponentMatchesClassicSummerDate (src/Tests.st) [0ms]
+    PASS [2/7] TEST_PROGRAM::IrrigationSunClockTracksDifferentDatesOnSameInstance (src/Tests.st) [0ms]
+    PASS [3/7] TEST_PROGRAM::IrrigationSunClockSweepsAcrossDaysWithoutStaleState (src/Tests.st) [0ms]
+    PASS [4/7] TEST_PROGRAM::IrrigationSunClockTwoSitesAreIndependent (src/Tests.st) [0ms]
+    PASS [5/7] TEST_PROGRAM::IrrigationSunClockAcceptsRuntimeReconfigure (src/Tests.st) [0ms]
+    PASS [6/7] TEST_PROGRAM::IrrigationSunClockSnapshotIsReadyAfterInitialize (src/Tests.st) [0ms]
+    PASS [7/7] TEST_PROGRAM::IrrigationSunClockAllowsWateringAfterSunset (src/Tests.st) [7ms]
+    7 passed, 0 failed, 0 errors (11073ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. It sets the clock and the calendar up once, then in
+   every scan advances the clock and gives the calendar its time:
+
+    ```st
+    ELSE
+        Rtc.Update();
+    END_IF;
+    Clock.Update(Utc := Rtc.UtcDateTime);
+    WateringAllowed := Clock.Night;
+    LocalDay := Clock.Day;
+    ```
+
+    `RtcClock` calls `RTC_2`, and `CalendarClock` calls `CALENDAR_CALC` and shows its fields as
+    properties: `Night`, `Sunrise`, `Sunset`, `Day` and the rest.
+
+5. Read `IrrigationSunClockAllowsWateringAfterSunset` at the end of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#1s'}`, the program's task interval, and `TEST_FINISHED()` it runs
+   once per second in simulated time from 19:55 UTC, 21:55 local time, for 1,201 cycles.
+
+## What happened
+
+**Local time and the sun.** 19:55 UTC is 21:55 in Stockholm: UTC plus the 60-minute offset plus an
+hour of summer time. The sun times come out in local time too, so they compare directly with the
+local time of day. The second Try-it switches summer time off in the OOP test, and the sun times
+move an hour earlier, out of the window the test allows.
+
+**A few minutes' accuracy.** OSCAT's sun takes its declination from one sine of the day of the
+year, a simplification its own description calls accurate within a few minutes. The test allows 5 minutes either way around
+NOAA's 03:35 and 22:06, and checks the night flag well away from sunset: no watering at 21:55:01
+and 21:59, watering at 22:15. The first Try-it moves the check from 21:59 to 22:09, past OSCAT's
+sunset at 22:04:56, and the test finds watering allowed there.
+
+**A running clock.** The program used to give the calendar one fixed instant, so nothing ever
+changed. `RTC_2` adds the PLC timer's milliseconds and steps its date and time a second at a time:
+it must be called at least once a second, which the program's task interval of 1 s does, and the
+test's cycles of 1 s too. Called less often, it falls behind.
+
+**Blocks or components.** The classic program fills in the `CALENDAR` structure itself and calls
+the two blocks. The OOP program configures `CalendarClock` with named arguments and reads named
+properties, and a second site is a second clock, as `IrrigationSunClockTwoSitesAreIndependent`
+shows.
 
 ```mermaid
 sequenceDiagram
     participant Main
+    participant R as Rtc (RtcClock)
     participant C as Clock (CalendarClock)
-    participant Fb as CALENDAR_CALC (encapsulated)
-    Main->>C: Initialize()
-    Main->>C: Configure(Lat, Lon, Offset, DstEnabled, LanguageIndex)
-    Main->>C: Update(Utc := DT#2026-07-01-02:00:00)
-    C->>Fb: SPE := TRUE, XCAL := CalendarData, HOLIDAYS := Holidays
-    Fb-->>C: populated CALENDAR struct
-    Main->>C: Night
-    C-->>Main: BOOL
-    Main->>C: Day
-    C-->>Main: INT
+    Main->>R: SetClock(19:55 UTC), first scan only
+    Main->>R: Update(), every scan
+    Main->>C: Update(Utc := Rtc.UtcDateTime)
+    C-->>Main: Night: before 03:37:58 or after 22:04:56 local
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Configure once, update every scan, read derived properties polymorphically *)
-Clock.Initialize();
-Clock.Configure(
-    LocationLatitude := REAL#59.3293,
-    LocationLongitude := REAL#18.0686,
-    OffsetMinutes := INT#60,
-    DstEnabled := TRUE,
-    LanguageIndex := INT#1
-);
-Clock.Update(Utc := DT#2026-07-01-02:00:00);
-WateringAllowed := Clock.Night;
-LocalDay := Clock.Day;
-```
+- Check the classic test's evening later: in `non-oop/src/Tests.st`, change
+  `ELSIF Cycle = 241 THEN` to `ELSIF Cycle = 841 THEN` and run the classic tests again:
 
-The wrapper hides the `CALENDAR` struct, the `HOLIDAYS` array, and the
-`SPE := TRUE` invocation contract of `CALENDAR_CALC`. Adding a second
-site is one new `CalendarClock` instance with its own `Configure` —
-not a duplicated struct.
+    ```bash
+    trust-dev test --project examples/OSCAT/irrigation_sun_clock/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::IrrigationSunClockClassicAllowsWateringAfterSunset src/Tests.st:59 [4ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 841, t = T#840s)
+    1 passed, 1 failed, 0 errors (7389ms)
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    Cycle 841 is 22:09 local time, after OSCAT's sunset, and watering is already allowed. Change it
+    back afterwards.
+- Switch summer time off in the OOP test: in `oop/src/Tests.st`, change
+  `OffsetMinutes := INT#60, DstEnabled := TRUE, LanguageIndex := INT#1);` to
+  `OffsetMinutes := INT#60, DstEnabled := FALSE, LanguageIndex := INT#1);` and run the OOP tests
+  again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/irrigation_sun_clock/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
-- [Properties](../../../docs/guides/oop-concepts-in-st.md#properties)
+    ```text
+    FAIL [7/7] TEST_PROGRAM::IrrigationSunClockAllowsWateringAfterSunset src/Tests.st:221 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 2, t = T#1s)
+    6 passed, 1 failed, 0 errors (11086ms)
+    ```
 
-## What this demo doesn't show
+    Without summer time, local time is UTC plus one hour, and sunrise moves to about 02:38, outside
+    the window. Change it back afterwards.
+- Water for a fixed time only: start a two-hour watering at sunset with a timer, and work out at
+  which local time it ends on 1 July before you write the test.
 
-- **Multiple sites.** This showcase has one Stockholm location. A
-  multi-site irrigation network would instantiate one `CalendarClock`
-  per location.
-- **Holiday calendar.** The holiday array is empty. A real installation
-  would load regional holidays so the schedule can pause on those days.
-- **Watering schedule object.** `WateringAllowed` is `Clock.Night`
-  directly — there is no `IrrigationSchedule` FB that combines night,
-  holiday, and weather. Adding that wrapper is the natural next step.
-- **Sun-driven shading or fertigation.** `Sunrise`, `Sunset`, and
-  `SolarElevation` are computed but not consumed. A real garden may
-  use them to drive shade nets or fertigation timers.
-- **DST-edge regression.** The classic and OOP versions agree on the
-  current sample but the demo does not exercise the DST changeover
-  (last Sunday of March/October in CET).
+## Reference
 
-## When NOT to use this
-
-- A single-site, single-purpose timer where the schedule never reads
-  solar geometry — a `TON` and a `TOD` literal are shorter.
-- A controller that runs without DST or location data (a heating cycle
-  on UTC time only) — the classic `CALENDAR_CALC` is overkill, the
-  wrapper doubly so.
-- A program in which holidays and sun geometry already live in an
-  external scheduler service — the wrapper would duplicate state.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. There is no
-multi-zone schedule, no weather override, no actuator drive, no MQTT
-publication. Date-times are local literals so the ST tests exercise
-the calendar wrapper without external time sources.
-
-For composition combined with patterns inside a real-world plant, see
-`boiler_room_heating_plant/oop` (full alarm-bus model) or
-`cold_storage_plant/oop` (multi-room composite tree).
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/irrigation_sun_clock/non-oop
-trust-dev test --project examples/OSCAT/irrigation_sun_clock/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Component Composition (compact showcase). The OOP version
-moves decisions behind named function-block instances and exposes
-derived values as properties; the non-oop version inlines those
-decisions in procedural ST and shares a mutable `CALENDAR` struct.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  program holds a clock and a calendar, each with one job.
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: setting the clock from a time server, or from `CURRENT_DT()`, which
+  reads the host's clock and warns that replay does not control it (specification 28 §5); a valve
+  output and a watering time; soil moisture and rain.
+- When not to use this: a site that waters on a fixed schedule all year, where a time switch is
+  enough; the sun clock earns its place when watering follows daylight through the seasons.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`
+  and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or outputs.

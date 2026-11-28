@@ -190,3 +190,40 @@ Status := Clock.Snapshot();
 ASSERT_TRUE(IN := Status.Ready);
 ASSERT_FALSE(IN := Status.Error);
 END_TEST_PROGRAM
+
+(* The watering window in simulated time, one second a cycle, the program's task interval: the
+   RtcClock is set to 19:55 UTC on 1 July 2026, 21:55 in Stockholm with summer time. NOAA's solar equations give
+   sunrise at 03:35 and sunset at 22:06 local time there that day, with the -0.8333 degree horizon
+   the program uses; OSCAT's simplified sun is "accurate within a few minutes", so the test allows
+   5 minutes either way. Watering is not allowed at 21:55:01 and 21:59 and is allowed at 22:15.
+   Catches a calendar that ignores summer time or the offset, which moves sunset by an hour or
+   two, sun times in UTC compared with local time, and a clock that does not run. *)
+{attribute 'test_cycle' := 'T#1s'}
+TEST_PROGRAM IrrigationSunClockAllowsWateringAfterSunset
+VAR
+    Rtc : RtcClock;
+    Clock : CalendarClock;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Rtc.SetClock(InitialDateTime := DT#2026-07-01-19:55:00, Milliseconds := INT#0, DstEnabled := TRUE, OffsetMinutes := INT#60);
+    Clock.Initialize();
+    Clock.Configure(LocationLatitude := REAL#59.3293, LocationLongitude := REAL#18.0686, OffsetMinutes := INT#60, DstEnabled := TRUE, LanguageIndex := INT#1);
+ELSE
+    Rtc.Update();
+END_IF;
+Clock.Update(Utc := Rtc.UtcDateTime);
+IF Cycle = 2 THEN
+    ASSERT_EQUAL(EXPECTED := DT#2026-07-01-19:55:01, ACTUAL := Rtc.UtcDateTime);
+    ASSERT_FALSE(IN := Clock.Night);
+    ASSERT_TRUE(IN := Clock.Sunrise >= TOD#03:30:00 AND Clock.Sunrise <= TOD#03:40:00);
+    ASSERT_TRUE(IN := Clock.Sunset >= TOD#22:01:00 AND Clock.Sunset <= TOD#22:11:00);
+ELSIF Cycle = 241 THEN
+    ASSERT_FALSE(IN := Clock.Night);
+ELSIF Cycle = 1201 THEN
+    ASSERT_TRUE(IN := Clock.Night);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
