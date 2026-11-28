@@ -514,7 +514,9 @@ extensions folder of a VS Code that has never run truST (the stable release,
 or the executable that `E2E_VSCODE` names; the download is tried three times
 with a pause between, since the update service's version lookup fails now and
 then, and a failure prints the error's whole value) and runs each session in its own
-window, with its own profile and Control Studio state folder, one truST data
+window, with its own profile and Control Studio state folder, on Linux where
+Xvfb is installed its own X server (`Xvfb -displayfd`, 1920×1080 at 24 bits, no
+TCP listener), started before the session and stopped after it, one truST data
 folder that is empty at the start, and no Rust toolchain: the runner removes
 Cargo and rustup from `PATH` and fails when a Rust compiler is still found.
 Before it removes them, a run that includes `rust-service` builds the price
@@ -618,7 +620,9 @@ processes to `<folder>/<session>/crashes/` (`--crash-reporter-directory`) and
 uploads nothing. A session whose VS Code ends with a signal fails, also after
 its journey passed, and its result names the dumps that folder holds
 (21 November 2026: VS Code ended with SIGTRAP after the `hmi-equipment` journey
-passed, and nothing showed what failed). A session whose edit of its copy
+passed, and nothing showed what failed). The session's own X server follows the
+same crash: CI ran every session on one X server and saw it, the builder ran
+each under its own and never did (28 November 2026). A session whose edit of its copy
 finds the example changed, so that the text it replaces is not there exactly
 once, fails instead of running on the unmodified project.
 
