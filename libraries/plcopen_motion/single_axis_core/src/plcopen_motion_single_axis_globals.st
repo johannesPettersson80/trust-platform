@@ -4,6 +4,8 @@ VAR_GLOBAL
     g_trust_motion_grouped : ARRAY[0..31] OF BOOL;
     g_trust_motion_power_command : ARRAY[0..31] OF BOOL;
     g_trust_motion_power_stage : ARRAY[0..31] OF BOOL;
+    g_trust_motion_stop_holds : ARRAY[0..31] OF UINT;
+    g_trust_motion_stop_epoch : ARRAY[0..31] OF UINT;
     g_trust_motion_axis_error : ARRAY[0..31] OF WORD;
     g_trust_motion_actual_position : ARRAY[0..31] OF REAL;
     g_trust_motion_set_position : ARRAY[0..31] OF REAL;
