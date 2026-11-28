@@ -52,8 +52,10 @@ fn across(start_ms: i64, check: impl Fn(&Program, u32)) {
 /// us or 0.01 s; `M_T` has counted 10 ms a scan since the first; `TP_X`'s pulse of 400 ms ends at
 /// the 41st scan; `GEN_SQ` of period 100 ms toggles every fifth scan from the sixth, so its output
 /// is TRUE while the number of toggles, (scan - 1) / 5, is even; `CYCLE_TIME` has measured 10 ms
-/// from the third scan as its last, least and greatest cycle; and `FT_PT1`'s lag of 1 s has closed
-/// 1 - 0.99^59 of its step at the 60th scan.
+/// from the third scan as its last, least and greatest cycle; `GEN_PULSE` with a high time of 30 ms
+/// and a low time of 20 ms starts low and is low for two scans and high for three, every five scans,
+/// as upstream OSCAT's (it waits the low time while low and the high time while high); and
+/// `FT_PT1`'s lag of 1 s has closed 1 - 0.99^59 of its step at the 60th scan.
 fn common(runtime: &Program, scan: u32) {
     if scan > 1 {
         assert_eq!(
@@ -93,6 +95,11 @@ fn common(runtime: &Program, scan: u32) {
         value(runtime, "MAIN.SQUARE.Q"),
         Value::Bool(even),
         "scan {scan}"
+    );
+    assert_eq!(
+        value(runtime, "MAIN.GENPULSE.Q"),
+        Value::Bool((scan - 1) % 5 >= 2),
+        "scan {scan}: GEN_PULSE high for 30 ms, low for 20 ms"
     );
     if scan >= 3 {
         for output in ["ct_last", "ct_min", "ct_max"] {

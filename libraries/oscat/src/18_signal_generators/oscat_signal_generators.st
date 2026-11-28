@@ -153,9 +153,9 @@ IF ENQ THEN
         Init := TRUE;
         NextMs := TxMs;
     END_IF;
-    IF T_PLC_ELAPSED(NOW := TxMs, LAST := NextMs) >= DWORD_TO_UDINT(TIME_TO_DWORD(SEL(G := Q, IN0 := PTH, IN1 := PTL))) THEN
+    IF T_PLC_ELAPSED(NOW := TxMs, LAST := NextMs) >= DWORD_TO_UDINT(TIME_TO_DWORD(SEL(G := Q, IN0 := PTL, IN1 := PTH))) THEN
         (* The next reference reading, modulo 2^32 as the timer wraps. *)
-        NextMs := ULINT_TO_DWORD((DWORD_TO_ULINT(NextMs) + UDINT_TO_ULINT(DWORD_TO_UDINT(TIME_TO_DWORD(SEL(G := Q, IN0 := PTH, IN1 := PTL))))) MOD ULINT#4294967296);
+        NextMs := ULINT_TO_DWORD((DWORD_TO_ULINT(NextMs) + UDINT_TO_ULINT(DWORD_TO_UDINT(TIME_TO_DWORD(SEL(G := Q, IN0 := PTL, IN1 := PTH))))) MOD ULINT#4294967296);
         Q := NOT Q;
     END_IF;
 ELSE
