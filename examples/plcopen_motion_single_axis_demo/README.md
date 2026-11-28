@@ -146,7 +146,8 @@ TRUE. The readback blocks, `MC_ReadStatus`, `MC_ReadAxisInfo`, `MC_ReadActualPos
 With `mcBuffered` the library queues it: `Busy` TRUE, `Active` FALSE. When the absolute move ends in step `52`, the
 queued move becomes active, and when it ends in step `53`, the axis would stand at 80 + 15 = 95. The software limit
 that steps `10` and `20` set and enabled stops it at `90.0`, and the program records that in
-`g_motion_demo_limit_clamp_verified`.
+`g_motion_demo_limit_clamp_verified` when the move ends, in step `53`; until the first sequence has run, the check
+is still FALSE.
 
 **The virtual axis.** The library's virtual axis has no motion profile yet: a move ends at once, at its target, in
 the scan whose call takes `Execute` back to FALSE (the library guide, usage rule 6). So each step from `50` to `62`

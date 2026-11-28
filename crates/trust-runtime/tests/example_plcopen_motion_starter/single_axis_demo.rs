@@ -80,14 +80,19 @@ fn read_globals(runtime: &Runtime) -> Read {
 
 /// Reads until a read shows `step`.
 fn read_in_step(runtime: &Runtime, step: &str) -> Read {
+    read_in_step_where(runtime, step, |_| true)
+}
+
+/// Reads until a read shows `step` and meets `also`.
+fn read_in_step_where(runtime: &Runtime, step: &str, also: impl Fn(&Read) -> bool) -> Read {
     for _ in 0..READS_FOR_A_STEP {
         let read = read_globals(runtime);
-        if read.value("g_motion_demo_current_step") == step {
+        if read.value("g_motion_demo_current_step") == step && also(&read) {
             return read;
         }
     }
     panic!(
-        "no read of {READS_FOR_A_STEP} showed step {step}\n{}",
+        "no read of {READS_FOR_A_STEP} showed step {step} as asked\n{}",
         runtime.diagnostics()
     );
 }
@@ -135,7 +140,12 @@ fn the_single_axis_demo_runs_its_sequence_as_its_readme_writes() {
         "the README quotes the status line {status}"
     );
 
-    let in_step_50 = read_in_step(&runtime, "50");
+    // The program sets the check when the relative move ends, in step 53, so the first pass through
+    // step 50 still shows it FALSE; a read counts once a sequence has completed. A fast runner read
+    // that first pass (macOS, 28 November 2026).
+    let in_step_50 = read_in_step_where(&runtime, "50", |read| {
+        read.count("g_motion_demo_completed_sequences") >= 1
+    });
     for (name, value) in [
         ("g_motion_demo_limit_clamp_verified", "true"),
         ("g_motion_demo_last_position", "90.0"),
@@ -207,7 +217,11 @@ fn the_single_axis_demo_try_its_change_what_its_readme_says() {
         "    Velocity := REAL#25.0,\n    Acceleration := REAL#0.0,",
         "    Velocity := REAL#25.0,\n    Acceleration := REAL#-1.0,",
     )]);
-    let read = read_in_step(&refused, "900");
+    // The program sets g_motion_demo_power_on from MC_Power before its sequence moves on, so the scan
+    // that enters step 900 still shows the power on, and the next one, which calls MC_Power with
+    // Enable FALSE, shows it off: a read counts from a later scan than the first read in step 900.
+    let entered = read_in_step(&refused, "900");
+    let read = read_in_step_where(&refused, "900", |read| read.scan > entered.scan);
     for (name, value) in [
         ("g_motion_demo_last_error", "1"),
         ("g_motion_demo_power_on", "false"),
