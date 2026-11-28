@@ -112,9 +112,9 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -265,9 +265,9 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -418,9 +418,9 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -581,9 +581,9 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -721,9 +721,9 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -820,6 +820,14 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+        (* No command until MC_Reset (PLCopen Part 1 §2.1): homing a faulted axis, after a failed
+           step for instance, would read as homed. *)
+        Error := TRUE;
+        ErrorID := WORD#16#0100;
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -837,6 +845,7 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
+                TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
             END_IF;
         END_IF;
     END_IF;
@@ -845,15 +854,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
+            TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
             Busy := TRUE;
             Active := TRUE;
         END_IF;
@@ -925,6 +935,14 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+        (* No command until MC_Reset (PLCopen Part 1 §2.1): homing a faulted axis, after a failed
+           step for instance, would read as homed. *)
+        Error := TRUE;
+        ErrorID := WORD#16#0100;
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -941,6 +959,7 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
+                TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
             END_IF;
         END_IF;
     END_IF;
@@ -949,15 +968,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
+            TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
             Busy := TRUE;
             Active := TRUE;
         END_IF;
@@ -1035,9 +1055,17 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
+    ELSIF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+        (* No command until MC_Reset (PLCopen Part 1 §2.1): homing a faulted axis, after a failed
+           step for instance, would read as homed. *)
+        Error := TRUE;
+        ErrorID := WORD#16#0100;
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        AcceptedCommandID := UINT#0;
+        WasActive := FALSE;
     ELSIF (Distance <> REAL#0.0) AND (TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000) THEN
-        (* Its relative move needs a powered axis without an error (Part 1 §2.1); without one it
-           only finishes the homing. *)
+        (* Its relative move needs power (Part 1 §2.1): without power it is refused; with a Distance
+           of 0 the block only finishes the homing. *)
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
@@ -1063,6 +1091,7 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
+                TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
                 g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := Acceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
                 g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := Deceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
                 g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := Jerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
@@ -1074,15 +1103,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        CommandAborted := TRUE;
-        Error := FALSE;
-        ErrorID := WORD#16#0000;
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Error := ErrorID <> WORD#16#0000;
+        CommandAborted := NOT Error;
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
     ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
+            TRUST_HOME_EndAbortedMotion(AxisIndex := AxisIndex);
             Busy := TRUE;
             Active := TRUE;
         END_IF;
@@ -1092,7 +1122,15 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         CommandAborted := FALSE;
         Error := FALSE;
         ErrorID := WORD#16#0000;
-        TRUST_HOME_FinalizeHoming(AxisIndex := AxisIndex, Position := g_trust_motion_actual_position[AxisIndex] + AcceptedDistance);
+        IF (AcceptedDistance <> REAL#0.0) AND (g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000) THEN
+            (* The relative move meets a pending axis error as every move does (PLCopen Part 1 §2.1). *)
+            Done := FALSE;
+            Error := TRUE;
+            ErrorID := g_trust_motion_axis_error[AxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+        ELSE
+            TRUST_HOME_FinalizeHoming(AxisIndex := AxisIndex, Position := g_trust_motion_actual_position[AxisIndex] + AcceptedDistance);
+        END_IF;
         TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
