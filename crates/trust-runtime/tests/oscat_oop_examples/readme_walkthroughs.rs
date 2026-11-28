@@ -248,41 +248,37 @@ pub(super) fn converted_families() -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
-    // Specification 25 §3.5: an example README walks through real runs, so each quoted line must
-    // come out of the command it follows. Catches a README whose quoted test names, counts or
-    // failure no longer match the projects, a quoted edit that no longer applies or no longer fails
-    // as quoted, and a converted family whose walkthrough leaves out one of its two projects.
-    let families = converted_families();
-    for family in &families {
-        let readme_path = oscat_examples_root().join(family).join("README.md");
-        let readme = std::fs::read_to_string(&readme_path).expect("the family's README");
-        let runs = quoted_runs(&readme);
-        let variants: BTreeSet<&str> = runs
-            .iter()
-            .filter_map(|run| run.project.rsplit('/').next())
-            .collect();
-        assert!(
-            variants.contains("non-oop") && variants.contains("oop"),
+/// What a family's README quotes and its runs do not print, one message for each line not found.
+fn family_failures(family: &str) -> Vec<String> {
+    let readme_path = oscat_examples_root().join(family).join("README.md");
+    let readme = std::fs::read_to_string(&readme_path).expect("the family's README");
+    let runs = quoted_runs(&readme);
+    let variants: BTreeSet<&str> = runs
+        .iter()
+        .filter_map(|run| run.project.rsplit('/').next())
+        .collect();
+    let mut failures = Vec::new();
+    if !(variants.contains("non-oop") && variants.contains("oop")) {
+        failures.push(format!(
             "{} quotes runs of both projects, not only {variants:?}",
             readme_path.display()
-        );
-        for run in &runs {
-            let copy = run
-                .edit
-                .as_ref()
-                .map(|edit| edited_copy(&run.project, edit));
-            let project = copy
-                .as_ref()
-                .map(|copy| copy.path().to_path_buf())
-                .unwrap_or_else(|| PathBuf::from(&run.project));
-            let output = run_tests(&project);
-            let mut remaining = output.iter();
-            for expected in &run.expected {
-                let expected = without_timings(expected);
-                assert!(
-                    remaining.any(|line| *line == expected),
+        ));
+    }
+    for run in &runs {
+        let copy = run
+            .edit
+            .as_ref()
+            .map(|edit| edited_copy(&run.project, edit));
+        let project = copy
+            .as_ref()
+            .map(|copy| copy.path().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(&run.project));
+        let output = run_tests(&project);
+        let mut remaining = output.iter();
+        for expected in &run.expected {
+            let expected = without_timings(expected);
+            if !remaining.any(|line| *line == expected) {
+                failures.push(format!(
                     "{}: the run of {}{} has no line `{expected}` after the lines before it; it \
                      printed:\n{}",
                     readme_path.display(),
@@ -292,10 +288,47 @@ fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
                         .map(|edit| format!(" with `{}` changed to `{}`", edit.old, edit.new))
                         .unwrap_or_default(),
                     output.join("\n")
-                );
+                ));
+                break;
             }
         }
     }
+    failures
+}
+
+#[test]
+fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
+    // Specification 25 §3.5: an example README walks through real runs, so each quoted line must
+    // come out of the command it follows. Catches a README whose quoted test names, counts or
+    // failure no longer match the projects, a quoted edit that no longer applies or no longer fails
+    // as quoted, and a converted family whose walkthrough leaves out one of its two projects. The
+    // families run on a few threads, as each run takes seconds, and every failure is reported.
+    let families = converted_families();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get().min(4))
+        .unwrap_or(1);
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(family) = families.get(index) else {
+                            return found;
+                        };
+                        found.extend(family_failures(family));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("a family's walkthrough check"))
+            .collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 #[test]
