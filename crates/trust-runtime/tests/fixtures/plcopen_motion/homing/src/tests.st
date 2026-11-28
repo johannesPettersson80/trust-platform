@@ -516,3 +516,200 @@ ASSERT_FALSE(StepDistanceCoded.CommandAborted);
 ReadStatus(Axis := Axis, Enable := TRUE);
 ASSERT_TRUE(ReadStatus.ErrorStop);
 END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_homing_static_blocks_home_an_unpowered_axis_and_keep_it_disabled
+(* PLCopen Part 5 §1.2: MC_HomeDirect, MC_HomeAbsolute and MC_FinishHoming 'can also be called in other
+   states than Homing making a home procedure possible without having power-stage set in the drive'.
+   On a Disabled axis MC_HomeDirect sets its position and MC_HomeAbsolute the absolute encoder's (0.0
+   here), each with the homed flag, and both leave the axis Disabled, so a move stays refused; MC_FinishHoming finishes without a relative move, and
+   refuses a move either way with mcERR_NotPowered, also on the scan after its refusal when an earlier
+   command of it was aborted. Catches a static homing block that takes an unpowered axis to
+   Standstill, through which moves would then be accepted, a relative move made without power, and a
+   refusal that shows the earlier command's abort on its next scan (G348g). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    HomeDirect : MC_HomeDirect;
+    HomeAbsolute : MC_HomeAbsolute;
+    Finish : MC_FinishHoming;
+    Move : MC_MoveAbsolute;
+    ReadStatus : MC_ReadStatus;
+    ReadInfo : MC_ReadAxisInfo;
+    ReadPosition : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#217;
+Axis.InternalIndex := UINT#17;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+HomeDirect(Axis := Axis, Execute := TRUE, SetPosition := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+HomeDirect(Axis := Axis, Execute := TRUE, SetPosition := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeDirect.Done);
+ASSERT_FALSE(HomeDirect.Error);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+ReadInfo(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadInfo.IsHomed);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#7.0);
+HomeAbsolute(Axis := Axis, Execute := TRUE, BufferMode := MC_BUFFER_MODE#mcAborting);
+HomeAbsolute(Axis := Axis, Execute := TRUE, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeAbsolute.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#0.0);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Error);
+ASSERT_EQUAL(WORD#16#0105, Move.ErrorID);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_EQUAL(WORD#16#0105, Finish.ErrorID);
+Finish(Axis := Axis, Execute := FALSE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#0.0 - REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_EQUAL(WORD#16#0105, Finish.ErrorID);
+Finish(Axis := Axis, Execute := FALSE, Distance := REAL#0.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#0.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#0.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Done);
+ASSERT_FALSE(Finish.Error);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Disabled);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#0.0);
+Finish(Axis := Axis, Execute := FALSE, Distance := REAL#0.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Move(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Power(Axis := Axis, Enable := TRUE);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Finish.Busy);
+Finish(Axis := Axis, Execute := FALSE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Power(Axis := Axis, Enable := FALSE);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_EQUAL(WORD#16#0105, Finish.ErrorID);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_FALSE(Finish.CommandAborted);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_homing_static_blocks_end_motion_at_once_and_refuse_errorstop
+(* PLCopen Part 1 §2.1: a change of state is reflected immediately when the command is issued, and in
+   ErrorStop no command is accepted until MC_Reset. MC_HomeAbsolute at Standstill homes the axis at
+   Standstill; MC_HomeDirect with mcAborting during a velocity move aborts the move and the axis is at
+   Standstill with velocity zero on that very call, then at its new position; in ErrorStop all three
+   static blocks are refused with mcERR_InvalidState, so a failed homing never reads as homed. Catches
+   an aborted motion's state left standing with no command, a homing of a faulted axis, and a static
+   block that leaves ErrorStop without a reset (G348g). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Power : MC_Power;
+    HomeAbsolute : MC_HomeAbsolute;
+    HomeDirect : MC_HomeDirect;
+    Finish : MC_FinishHoming;
+    Velocity : MC_MoveVelocity;
+    Move : MC_MoveAbsolute;
+    ReadStatus : MC_ReadStatus;
+    ReadInfo : MC_ReadAxisInfo;
+    ReadPosition : MC_ReadActualPosition;
+    ReadVelocity : MC_ReadActualVelocity;
+    ReadMotion : MC_ReadMotionState;
+END_VAR
+
+Axis.AxisId := UDINT#218;
+Axis.InternalIndex := UINT#18;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+HomeAbsolute(Axis := Axis, Execute := TRUE, BufferMode := MC_BUFFER_MODE#mcAborting);
+HomeAbsolute(Axis := Axis, Execute := TRUE, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeAbsolute.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+ReadInfo(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadInfo.IsHomed);
+HomeAbsolute(Axis := Axis, Execute := FALSE, BufferMode := MC_BUFFER_MODE#mcAborting);
+Velocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Velocity.Active);
+HomeDirect(Axis := Axis, Execute := TRUE, SetPosition := REAL#3.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+ReadVelocity(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadVelocity.Velocity = REAL#0.0);
+ReadMotion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_FALSE(ReadMotion.ConstantVelocity);
+HomeDirect(Axis := Axis, Execute := TRUE, SetPosition := REAL#3.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeDirect.Done);
+Velocity(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#10.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Velocity.CommandAborted);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.Standstill);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#3.0);
+HomeDirect(Axis := Axis, Execute := FALSE, SetPosition := REAL#3.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+HomeDirect(Axis := Axis, Execute := TRUE, SetPosition := REAL#4.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeDirect.Error);
+ASSERT_EQUAL(WORD#16#0100, HomeDirect.ErrorID);
+HomeAbsolute(Axis := Axis, Execute := TRUE, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HomeAbsolute.Error);
+ASSERT_EQUAL(WORD#16#0100, HomeAbsolute.ErrorID);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#0.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_EQUAL(WORD#16#0100, Finish.ErrorID);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#3.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_homing_blocks_report_a_pending_axis_error
+(* PLCopen Part 1 §2.1 and Figure 2 Note 1: an error in the axis takes it to ErrorStop, and the commands
+   end with that error. A step block whose command the power off aborts with an axis error pending
+   ends with Error and that error, not CommandAborted; MC_FinishHoming's relative move on a powered axis
+   with an axis error pending ends with that error and takes the axis to ErrorStop, as a move does,
+   without moving it. Catches a homing block that hides the axis error behind CommandAborted, and a
+   relative move that ignores a pending axis error (G348g). *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    ReferenceSignal : MC_REF_SIGNAL_REF;
+    Power : MC_Power;
+    Step : MC_StepAbsoluteSwitch;
+    Finish : MC_FinishHoming;
+    ReadStatus : MC_ReadStatus;
+    ReadPosition : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#219;
+Axis.InternalIndex := UINT#19;
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+ReferenceSignal.Signal := FALSE;
+Step(Axis := Axis, Execute := TRUE, Direction := MC_HOME_DIRECTION#mcPositiveDirection, SwitchMode := MC_SWITCH_MODE#mcOn, ReferenceSignal := ReferenceSignal, Velocity := REAL#1.0, SetPosition := REAL#0.0, TorqueLimit := REAL#0.0, TimeLimit := TIME#0ms, DistanceLimit := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Step.Busy);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Power(Axis := Axis, Enable := FALSE);
+Step(Axis := Axis, Execute := TRUE, Direction := MC_HOME_DIRECTION#mcPositiveDirection, SwitchMode := MC_SWITCH_MODE#mcOn, ReferenceSignal := ReferenceSignal, Velocity := REAL#1.0, SetPosition := REAL#0.0, TorqueLimit := REAL#0.0, TimeLimit := TIME#0ms, DistanceLimit := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Step.Error);
+ASSERT_EQUAL(WORD#16#0200, Step.ErrorID);
+ASSERT_FALSE(Step.CommandAborted);
+Seed(Axis := Axis, ResetDefaults := TRUE);
+Power(Axis := Axis, Enable := TRUE);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+Finish(Axis := Axis, Execute := TRUE, Distance := REAL#5.0, Velocity := REAL#2.0, Acceleration := REAL#1.0, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Finish.Error);
+ASSERT_EQUAL(WORD#16#0200, Finish.ErrorID);
+ASSERT_FALSE(Finish.Done);
+ReadStatus(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadStatus.ErrorStop);
+ReadPosition(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadPosition.Position = REAL#0.0);
+END_TEST_PROGRAM
