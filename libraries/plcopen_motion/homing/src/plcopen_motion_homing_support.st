@@ -136,18 +136,38 @@ g_trust_motion_is_homed[AxisIndex] := FALSE;
 TRUST_HOME_CompleteStep := TRUE;
 END_FUNCTION
 
+FUNCTION TRUST_HOME_EndAbortedMotion : BOOL
+VAR_INPUT
+    AxisIndex : UINT;
+END_VAR
+(* A static homing block that becomes active in a motion state has aborted that motion, and the axis
+   stops at once (the virtual axis has no ramp): it is at Standstill from this call on (PLCopen Part 1
+   §2.1, a change of state is reflected immediately). *)
+TRUST_HOME_EndAbortedMotion := (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcDiscreteMotion)
+    OR (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcContinuousMotion)
+    OR (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcSynchronizedMotion);
+IF TRUST_HOME_EndAbortedMotion THEN
+    g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
+    g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
+    g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
+    g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
+    g_trust_motion_constant_velocity[AxisIndex] := FALSE;
+    g_trust_motion_accelerating[AxisIndex] := FALSE;
+    g_trust_motion_decelerating[AxisIndex] := FALSE;
+END_IF;
+END_FUNCTION
+
 FUNCTION TRUST_HOME_FinalizeHoming : BOOL
 VAR_INPUT
     AxisIndex : UINT;
     Position : REAL;
 END_VAR
 (* PLCopen Part 5 §1.2: the static homing blocks take the axis from Homing to Standstill, and may also
-   run in other states, 'making a home procedure possible without having power-stage set in the
-   drive'. On a Disabled axis or one in ErrorStop they set the position and the homed flag and leave
-   the state, which only MC_Power or MC_Reset changes; elsewhere the axis ends at Standstill, as after
-   Homing or after the motion command that the block aborted. *)
+   run without power, 'making a home procedure possible without having power-stage set in the
+   drive'. They end Homing at Standstill; a Disabled axis stays Disabled, which only MC_Power changes,
+   and Stopping stays while MC_Stop holds it. *)
 TRUST_HOME_ApplyAxisPosition(AxisIndex := AxisIndex, Position := Position);
-IF (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcDisabled) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcErrorStop) THEN
+IF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcHoming THEN
     g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
     g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
     g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
