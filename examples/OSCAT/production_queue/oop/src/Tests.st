@@ -172,3 +172,70 @@ OrderQueue.Push(Value := DWORD#16#2001);
 OrderQueue.TryPop();
 ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := OrderQueue.Value);
 END_TEST_PROGRAM
+
+(* The queue through a shift, one event a cycle of 100 ms: order 16#1001 is released in cycle 1
+   and its button is still pressed in cycle 2, 16#1002 is released in cycle 4, and the cell starts
+   orders in cycles 6, 8 and 10. The oldest starts first: 16#1001, then 16#1002, then nothing (0),
+   and orders are waiting until cycle 8 and not after. Catches an order queued in every scan its
+   button is held, which would start 16#1001 twice, and the newest started first. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ProductionQueueStartsTheOldestOrder
+VAR
+    Queue : OrderQueue;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Queue.Initialize();
+END_IF;
+Queue.Update(ReleaseOrder := Cycle = 1 OR Cycle = 2 OR Cycle = 4,
+             OrderId := SEL(G := Cycle >= 4, IN0 := DWORD#16#1001, IN1 := DWORD#16#1002),
+             StartNext := Cycle = 6 OR Cycle = 8 OR Cycle = 10);
+IF Cycle = 5 THEN
+    ASSERT_TRUE(IN := Queue.Waiting);
+ELSIF Cycle = 6 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#1001, ACTUAL := Queue.CurrentOrder);
+ELSIF Cycle = 8 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#16#1002, ACTUAL := Queue.CurrentOrder);
+    ASSERT_FALSE(IN := Queue.Waiting);
+ELSIF Cycle = 10 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Queue.CurrentOrder);
+    ASSERT_FALSE(IN := Queue.Waiting);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* Sixteen orders fill the queue and a seventeenth is refused: orders 1 to 17 are released in the
+   odd cycles 1 to 33, the cell starts one in cycle 35, and order 19 is released in cycle 37. The
+   start takes order 1, the oldest, and makes room, so order 19 fits. Catches a seventeenth order
+   that overwrites a waiting one, and a refusal that does not clear with the next order that
+   fits. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ProductionQueueRefusesASeventeenthOrder
+VAR
+    Queue : OrderQueue;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Queue.Initialize();
+END_IF;
+Queue.Update(ReleaseOrder := (Cycle MOD 2 = 1) AND (Cycle <= 33 OR Cycle = 37),
+             OrderId := INT_TO_DWORD((Cycle + 1) / 2),
+             StartNext := Cycle = 35);
+IF Cycle = 31 THEN
+    ASSERT_TRUE(IN := Queue.Full);
+    ASSERT_FALSE(IN := Queue.Refused);
+ELSIF Cycle = 33 THEN
+    ASSERT_TRUE(IN := Queue.Refused);
+ELSIF Cycle = 35 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Queue.CurrentOrder);
+    ASSERT_FALSE(IN := Queue.Full);
+ELSIF Cycle = 37 THEN
+    ASSERT_FALSE(IN := Queue.Refused);
+    ASSERT_TRUE(IN := Queue.Full);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
