@@ -90,7 +90,6 @@ TEST_PROGRAM BessRackClampsStateOfChargeToValidRange
 VAR
     Rack : BatteryRack;
 END_VAR
-Rack.Initialize();
 
 (* Negative input: clamped to 0 *)
 Rack.Update(StateOfChargePct := REAL#-25.0);
@@ -159,10 +158,15 @@ Snapshot := Cabinet.Update(StateOfChargePct := REAL#50.0, GridPowerCommandKw := 
 Snapshot := Cabinet.Update(StateOfChargePct := REAL#50.0, GridPowerCommandKw := REAL#0.0, FireInputHealthy := FALSE);
 ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Snapshot.AlarmCount);
 
-(* Third trip without re-enable: still triggers a publish (Disable was already true but fire still latches) *)
+(* A fire input that stays unhealthy is the same trip: no new alarm *)
+Snapshot := Cabinet.Update(StateOfChargePct := REAL#50.0, GridPowerCommandKw := REAL#0.0, FireInputHealthy := FALSE);
+ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Snapshot.AlarmCount);
+ASSERT_TRUE(IN := Snapshot.FireIsolated);
+
+(* Healthy again, then unhealthy: a third trip, without re-enable *)
+Snapshot := Cabinet.Update(StateOfChargePct := REAL#50.0, GridPowerCommandKw := REAL#0.0, FireInputHealthy := TRUE);
 Snapshot := Cabinet.Update(StateOfChargePct := REAL#50.0, GridPowerCommandKw := REAL#0.0, FireInputHealthy := FALSE);
 ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Snapshot.AlarmCount);
-ASSERT_TRUE(IN := Snapshot.FireIsolated);
 END_TEST_PROGRAM
 
 (* Inverter without enable: any command rounds to zero. *)

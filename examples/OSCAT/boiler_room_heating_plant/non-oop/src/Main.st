@@ -12,9 +12,8 @@ END_TYPE
 
 FUNCTION_BLOCK ClassicBoilerRoom
 VAR
-    OutdoorFilter : Pt1Filter;
-    SupplyFilter : Pt1Filter;
     RunningCommand : BOOL;
+    PermissivesTrippedValue : BOOL;
     AlarmCountValue : INT;
     HighestClassValue : BYTE;
     MqttPublishReadyValue : BOOL;
@@ -24,10 +23,6 @@ VAR
 END_VAR
 
 METHOD PUBLIC Initialize
-OutdoorFilter.Initialize();
-OutdoorFilter.Configure(TimeConstant := T#10s, Gain := REAL#1.0);
-SupplyFilter.Initialize();
-SupplyFilter.Configure(TimeConstant := T#2s, Gain := REAL#1.0);
 AlarmCountValue := INT#0;
 HighestClassValue := BYTE#0;
 MqttPublishReadyValue := FALSE;
@@ -44,8 +39,6 @@ END_METHOD
 
 METHOD PUBLIC Update : ClassicBoilerRoomStatus
 VAR_INPUT
-    OutdoorTemp : REAL;
-    SupplyTemp : REAL;
     GasPressureOk : BOOL;
     LowWaterOk : BOOL;
     EStopHealthy : BOOL;
@@ -57,9 +50,14 @@ END_VAR
 StatusValue.OverallReady := GasPressureOk AND LowWaterOk AND EStopHealthy;
 DemandLoad := LIMIT(REAL#0.0, HeatDemand, REAL#100.0);
 IF NOT StatusValue.OverallReady THEN
-    AlarmCountValue := AlarmCountValue + INT#1;
-    HighestClassValue := BYTE#3;
-    MqttPublishReadyValue := TRUE;
+    (* A permissive trip stops the room and counts one alarm per trip; the room fires again only
+       after a new Start. *)
+    RunningCommand := FALSE;
+    IF NOT PermissivesTrippedValue THEN
+        AlarmCountValue := AlarmCountValue + INT#1;
+        HighestClassValue := BYTE#3;
+        MqttPublishReadyValue := TRUE;
+    END_IF;
     StatusValue.LeadBoilerLoad := REAL#0.0;
     StatusValue.LagBoilerActive := FALSE;
 ELSIF RunningCommand THEN
@@ -74,6 +72,7 @@ ELSE
     StatusValue.LeadBoilerLoad := REAL#0.0;
     StatusValue.LagBoilerActive := FALSE;
 END_IF;
+PermissivesTrippedValue := NOT StatusValue.OverallReady;
 StatusValue.ActiveAlarmCount := AlarmCountValue;
 StatusValue.HighestAlarmClass := HighestClassValue;
 StatusValue.MqttPublishReady := MqttPublishReadyValue;
@@ -85,8 +84,12 @@ PROGRAM Main
 VAR
     Room : ClassicBoilerRoom;
     Snapshot : ClassicBoilerRoomStatus;
+    Initialized : BOOL;
 END_VAR
-Room.Initialize();
-Room.Start();
-Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
+IF NOT Initialized THEN
+    Room.Initialize();
+    Room.Start();
+    Initialized := TRUE;
+END_IF;
+Snapshot := Room.Update(GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
 END_PROGRAM

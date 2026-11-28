@@ -27,11 +27,9 @@ ASSERT_EQUAL(EXPECTED := BYTE#3, ACTUAL := Snapshot.HighestAlarmClass);
 ASSERT_TRUE(IN := Room.MqttPublishReady);
 END_TEST_PROGRAM
 
-(* Multi-scan facade test: drives BoilerStation through alternating
-   healthy and alarmed states without re-Initializing between scans.
-   Catches bugs where the snapshot caches stale alarm counts, where
-   alarm conditions clear but ActiveAlarmCount stays sticky, or where
-   Update fails to re-evaluate the lead-boiler selection. *)
+(* Multi-scan facade test: drives BoilerStation through a healthy scan, a gas pressure fault and
+   its recovery without re-Initializing between scans. ActiveAlarmCount is the historian's count of
+   the alarms raised: none while healthy, one for the fault, and still one after the recovery. *)
 TEST_PROGRAM BoilerStationSnapshotTracksScanStateChanges
 VAR
     Room : BoilerStation;
@@ -46,6 +44,7 @@ Room.Start();
 (* Scan 1: healthy *)
 SnapshotHealthy := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
 ASSERT_TRUE(IN := SnapshotHealthy.OverallReady);
+ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := SnapshotHealthy.ActiveAlarmCount);
 (* The burner's start is the meter's first count, read as a number of cubic metres: 1.0, not
    the REAL whose bit pattern is DWORD#1 (IEC 61131-3 Table 25 makes DWORD_TO_REAL a binary
    transfer). *)
@@ -53,12 +52,11 @@ ASSERT_EQUAL(EXPECTED := REAL#1.0, ACTUAL := SnapshotHealthy.GasMeterReadingM3);
 
 (* Scan 2: gas pressure fault (Class A) *)
 SnapshotAlarmed := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, ReturnTemp := REAL#45.0, GasPressureOk := FALSE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
-ASSERT_TRUE(IN := SnapshotAlarmed.ActiveAlarmCount > INT#0);
+ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := SnapshotAlarmed.ActiveAlarmCount);
 
-(* Scan 3: gas pressure recovers; ActiveAlarmCount must reflect the
-   new state, not stay sticky at the previous count *)
+(* Scan 3: gas pressure recovers; no new alarm is raised *)
 SnapshotRecovered := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
-ASSERT_TRUE(IN := SnapshotRecovered.ActiveAlarmCount <= SnapshotAlarmed.ActiveAlarmCount);
+ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := SnapshotRecovered.ActiveAlarmCount);
 END_TEST_PROGRAM
 
 (* Stop() prevents firing regardless of demand. *)
@@ -77,6 +75,8 @@ ASSERT_TRUE(IN := SnapshotStarted.OverallReady);
 Room.Stop();
 SnapshotStopped := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
 ASSERT_FALSE(IN := SnapshotStopped.OverallReady);
+ASSERT_EQUAL(EXPECTED := REAL#0.0, ACTUAL := SnapshotStopped.LeadBoilerLoad);
+ASSERT_FALSE(IN := SnapshotStopped.LagBoilerActive);
 END_TEST_PROGRAM
 
 (* Low-water alarm is class A. *)
@@ -151,4 +151,71 @@ Snapshot3 := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#55.0, Retur
 ASSERT_TRUE(IN := Snapshot1.OverallReady);
 ASSERT_TRUE(IN := Snapshot2.OverallReady);
 ASSERT_TRUE(IN := Snapshot3.OverallReady);
+END_TEST_PROGRAM
+
+(* A permissive trip raises one alarm however long it lasts, stops both boilers, and the station
+   stays stopped when the permissives return until a new Start. At 0 °C outside the setpoint is
+   70 °C, and a supply of 70 °C raises no deviation alarm. Catches an alarm per scan, a trip that
+   leaves the snapshot's load (and so the boilers' enable outputs) on, and a restart without a
+   Start. *)
+TEST_PROGRAM BoilerStationTripRaisesOneAlarmAndNeedsANewStart
+VAR
+    Room : BoilerStation;
+    Snapshot : BoilerStationStatus;
+END_VAR
+
+Room.Initialize();
+Room.Start();
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
+ASSERT_TRUE(IN := Snapshot.LagBoilerActive);
+ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Snapshot.ActiveAlarmCount);
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := FALSE, HeatDemand := REAL#80.0);
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := FALSE, HeatDemand := REAL#80.0);
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := FALSE, HeatDemand := REAL#80.0);
+ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Snapshot.ActiveAlarmCount);
+ASSERT_EQUAL(EXPECTED := REAL#0.0, ACTUAL := Snapshot.LeadBoilerLoad);
+ASSERT_FALSE(IN := Snapshot.LagBoilerActive);
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
+ASSERT_FALSE(IN := Snapshot.OverallReady);
+ASSERT_EQUAL(EXPECTED := REAL#0.0, ACTUAL := Snapshot.LeadBoilerLoad);
+Room.Start();
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
+ASSERT_TRUE(IN := Snapshot.OverallReady);
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := REAL#70.0, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := FALSE, EStopHealthy := TRUE, HeatDemand := REAL#80.0);
+ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Snapshot.ActiveAlarmCount);
+END_TEST_PROGRAM
+
+(* The supply-deviation alarm in simulated time, at the task's 100 ms: at 0 °C outside the
+   setpoint is 70 °C. The supply falls from 70 to 40 °C at 1 s, returns to 70 °C at 10 s and falls
+   again at 20 s; the 2 s filter carries the deviation above 15 K about 1.4 s after each fall and
+   below 10 K about 2.2 s after the return. Two excursions raise two alarms of class 2. Catches an
+   alarm per scan (dozens by 10 s) and a band that never clears (one alarm at 30 s). *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM BoilerStationDeviationAlarmClearsAndRaisesAgain
+VAR
+    Room : BoilerStation;
+    Snapshot : BoilerStationStatus;
+    Cycle : INT;
+    Supply : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Room.Initialize();
+    Room.Start();
+END_IF;
+IF ((Cycle > 10) AND (Cycle <= 100)) OR (Cycle > 200) THEN
+    Supply := REAL#40.0;
+ELSE
+    Supply := REAL#70.0;
+END_IF;
+Snapshot := Room.Update(OutdoorTemp := REAL#0.0, SupplyTemp := Supply, ReturnTemp := REAL#45.0, GasPressureOk := TRUE, LowWaterOk := TRUE, EStopHealthy := TRUE, HeatDemand := REAL#50.0);
+IF Cycle = 100 THEN
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Snapshot.ActiveAlarmCount);
+    ASSERT_EQUAL(EXPECTED := BYTE#2, ACTUAL := Snapshot.HighestAlarmClass);
+END_IF;
+IF Cycle = 300 THEN
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Snapshot.ActiveAlarmCount);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM

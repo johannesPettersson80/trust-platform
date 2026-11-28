@@ -5,6 +5,7 @@ VAR
     MqttPublishReadyValue : BOOL;
     PowerCommandValue : REAL;
     FireIsolatedValue : BOOL;
+    FireTrippedValue : BOOL;
 END_VAR
 METHOD PUBLIC Enable
 EnabledValue := TRUE;
@@ -19,11 +20,18 @@ IF NOT FireInputHealthy THEN
     EnabledValue := FALSE;
     FireIsolatedValue := TRUE;
     PowerCommandValue := REAL#0.0;
-    AlarmCountValue := AlarmCountValue + INT#1;
-    MqttPublishReadyValue := TRUE;
-ELSIF EnabledValue THEN
-    FireIsolatedValue := FALSE;
-    PowerCommandValue := LIMIT(REAL#-250.0, GridPowerCommandKw, REAL#250.0);
+    (* One alarm per fire trip: an input that stays unhealthy raises no new one. *)
+    IF NOT FireTrippedValue THEN
+        AlarmCountValue := AlarmCountValue + INT#1;
+        MqttPublishReadyValue := TRUE;
+    END_IF;
+    FireTrippedValue := TRUE;
+ELSE
+    FireTrippedValue := FALSE;
+    IF EnabledValue THEN
+        FireIsolatedValue := FALSE;
+        PowerCommandValue := LIMIT(REAL#-250.0, GridPowerCommandKw, REAL#250.0);
+    END_IF;
 END_IF;
 Update := PowerCommandValue;
 END_METHOD
@@ -43,7 +51,11 @@ PROGRAM Main
 VAR
     Cabinet : ClassicBessCabinet;
     Power : REAL;
+    Initialized : BOOL;
 END_VAR
-Cabinet.Enable();
+IF NOT Initialized THEN
+    Cabinet.Enable();
+    Initialized := TRUE;
+END_IF;
 Power := Cabinet.Update(StateOfChargePct := REAL#70.0, GridPowerCommandKw := REAL#120.0, FireInputHealthy := TRUE);
 END_PROGRAM

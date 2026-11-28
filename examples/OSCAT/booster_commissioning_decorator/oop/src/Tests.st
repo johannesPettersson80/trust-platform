@@ -121,3 +121,21 @@ ASSERT_FALSE(IN := Cell.RealPumpRunning);
 Cell.Update(RealPressureBar := REAL#5.0, CommissioningMode := FALSE, LoopbackOnly := FALSE, PressureSetpoint := REAL#4.5);
 ASSERT_FALSE(IN := Cell.RealPumpRunning);
 END_TEST_PROGRAM
+
+(* Loopback holds the real pump in its safe state: a pump that runs live is stopped when loopback
+   starts, and the commanded speed is kept for the loopback's readback. *)
+TEST_PROGRAM CommissioningLoopbackStopsARunningRealPump
+VAR
+    RealPump : RealPumpDrive;
+    Wrapper : CommissioningOutputDriver;
+END_VAR
+
+Wrapper.Wrap(Pump := RealPump, LoopbackOnly := FALSE);
+Wrapper.Run(SpeedReference := REAL#60.0);
+ASSERT_TRUE(IN := RealPump.IsRunning);
+Wrapper.SetLoopback(Enabled := TRUE);
+ASSERT_FALSE(IN := RealPump.IsRunning);
+Wrapper.Run(SpeedReference := REAL#60.0);
+ASSERT_FALSE(IN := RealPump.IsRunning);
+ASSERT_TRUE(IN := Wrapper.IsRunning);
+END_TEST_PROGRAM

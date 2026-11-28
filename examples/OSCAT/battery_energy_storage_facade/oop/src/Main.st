@@ -85,12 +85,7 @@ END_FUNCTION_BLOCK
 FUNCTION_BLOCK BatteryRack
 VAR
     SocValue : REAL;
-    TempFilter : Pt1Filter;
 END_VAR
-METHOD PUBLIC Initialize
-TempFilter.Initialize();
-TempFilter.Configure(TimeConstant := T#2s, Gain := REAL#1.0);
-END_METHOD
 METHOD PUBLIC Update
 VAR_INPUT
     StateOfChargePct : REAL;
@@ -143,11 +138,11 @@ VAR
     Historian : BessHistorianSubscriber;
     Mqtt : BessMqttSubscriber;
     EnabledValue : BOOL;
+    FireTrippedValue : BOOL;
     SnapshotValue : BessSnapshot;
 END_VAR
 
 METHOD PUBLIC Initialize
-Rack.Initialize();
 AlarmBus.Subscribe(HistorianSub := Historian, MqttSub := Mqtt);
 END_METHOD
 
@@ -171,8 +166,13 @@ SnapshotValue.StateOfChargePct := Rack.StateOfChargePct;
 IF NOT FireInputHealthy THEN
     Disable();
     SnapshotValue.FireIsolated := TRUE;
-    AlarmBus.Publish(AlarmClass := BYTE#3, AlarmCode := WORD#16#A701);
+    (* One alarm per fire trip: an input that stays unhealthy publishes no new one. *)
+    IF NOT FireTrippedValue THEN
+        AlarmBus.Publish(AlarmClass := BYTE#3, AlarmCode := WORD#16#A701);
+    END_IF;
+    FireTrippedValue := TRUE;
 ELSE
+    FireTrippedValue := FALSE;
     SnapshotValue.FireIsolated := FALSE;
     Inverter.Command(Enabled := EnabledValue, PowerKw := GridPowerCommandKw);
 END_IF;
@@ -224,9 +224,17 @@ VAR
     Snapshot : BessSnapshot;
     InverterEnableOut : BOOL;
     FireIsolateOut : BOOL;
+    EnableEdge : R_TRIG;
+    Initialized : BOOL;
 END_VAR
-Cabinet.Initialize();
-IF EnableCommand THEN
+IF NOT Initialized THEN
+    Cabinet.Initialize();
+    Initialized := TRUE;
+END_IF;
+(* A rising edge of the operator's command enables the cabinet: after a fire trip a command that is
+   still held does not enable it again by itself. *)
+EnableEdge(CLK := EnableCommand);
+IF EnableEdge.Q THEN
     Cabinet.Enable();
 END_IF;
 Snapshot := Cabinet.Update(StateOfChargePct := INT_TO_REAL(SocRaw), GridPowerCommandKw := INT_TO_REAL(GridCommandRaw), FireInputHealthy := FireInputHealthy);
