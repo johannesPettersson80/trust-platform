@@ -1,169 +1,206 @@
-# Chemical Dosing Command — Command + Memento
+# Chemical Dosing: Command and Memento
 
-A water-treatment plant doses chlorine, alum, and anti-scalant into the
-header. Each chemical has its own flow ratio, pH window, and safety
-permissive. The OOP version wraps each dose action as a `IDosingCommand`
-object that knows its own safety check and its own audit record. The
-scheduler executes one queued command per scan; a `Memento` record
-captures the pre-dose pH/tank state so a rollback or post-mortem has
-deterministic data.
+A water-treatment skid doses chlorine, alum and anti-scalant, each with its own amount and the same
+safety checks: a valid analyser calibration, a pH between 4 and 9, and enough chemical in the tank.
+Run the classic version and the OOP version of the dosing scheduler and read how the OOP version
+makes each dose an object behind one interface and records the state before each dose. You learn
+the Command and Memento patterns in Structured Text, why a refused dose leaves the queue, and what
+happens when a program calls a method through an interface that holds no object.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (66 lines). Use it when:
+- Command: each dose is a function block of its own behind `IDosingCommand`, which knows its
+  amount, its id and its check (`CanExecute`); the scheduler queues one and executes it without
+  knowing which chemical it is.
+- Memento: before a dose runs, the command captures a `DosingMemento`, the pH, the tank level, the
+  amount and the command's id, and the scheduler keeps the last one for an audit or an
+  investigation.
+- A refused dose is final: it leaves the queue and the operator issues it again, so it never runs
+  later, after the conditions that refused it have changed unnoticed.
 
-- Only one chemical is dosed at this site (one CanExecute, one Execute).
-- No audit-trail requirement (no need to capture pre/post state).
-- Fixed dosing schedule that never queues — direct trigger handling.
+## What you need
 
-The OOP version costs about 4× the lines. It earns that cost when more
-than one chemical shares the same command/audit infrastructure, and
-when audit captures are required for batch tracing or rollback.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (66 lines) inlines all three chemicals'
-permissive checks into one ladder: chlorine's tank and pH window first,
-alum's wider tank threshold next, anti-scalant's third. Adding a fourth
-chemical (e.g. caustic for pH correction) means a new `ELSIF` arm with
-its own constants, plus a new audit-write block. By the second variant
-the scan body is the longest method in the program, the audit fields
-are scattered, and rollback is impossible because the pre-dose pH was
-never captured.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/chemical_dosing_command/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IDosingCommand {
-        <<interface>>
-        +CommandId : DWORD
-        +DoseAmountMl : REAL
-        +CanExecute(CalibrationValid, TankLevelMl, SafePH) BOOL
-        +CaptureMemento(BeforePH, TankLevelMl) DosingMemento
-        +Execute() BOOL
-        +Undo()
-    }
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/chemical_dosing_command/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicDosingBranchesOnCommandType (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicDosingRejectionIsFinalAndCountedOnce (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5782ms)
+    ```
 
-    IDosingCommand <|.. ChlorineDoseCommand
-    IDosingCommand <|.. AlumDoseCommand
-    IDosingCommand <|.. AntiScalantDoseCommand
+2. Read the classic scheduler, `ClassicDosingScheduler` in `non-oop/src/Main.st`. `Enqueue` takes a
+   command type into its one slot, and `ExecuteNext` picks the amount and the id with a `CASE` (1
+   chlorine, 120 ml, 16#C001; 2 alum, 250 ml, 16#C002; any other anti-scalant, 80 ml, 16#C003),
+   checks the calibration, the pH and the tank, and executes or refuses:
 
-    class DosingMemento {
-        CommandId : DWORD
-        BeforePH : REAL
-        TankLevelBeforeMl : REAL
-        DoseAmountMl : REAL
-    }
+    ```st
+    IF CalibrationValid AND SafePH AND (TankLevelMl >= RequiredVolume) THEN
+        LastBeforePHValue := CurrentPH;
+        LastCommandIdValue := CommandId;
+        ExecutedCountValue := ExecutedCountValue + INT#1;
+        ExecuteNext := TRUE;
+    ELSE
+        RejectedCountValue := RejectedCountValue + INT#1;
+        ExecuteNext := FALSE;
+    END_IF;
+    HasPending := FALSE;
+    ```
 
-    class DosingScheduler {
-        +Initialize()
-        +Enqueue(Cmd : IDosingCommand) BOOL
-        +ExecuteNext(CalibrationValid, TankLevelMl, CurrentPH) BOOL
-        +ReplayLast() DWORD
-    }
-    DosingScheduler o--> IDosingCommand : Pending
-    DosingScheduler *-- DwordFifo32 : AuditLog
-    DosingScheduler ..> DosingMemento : LastMemento
-```
+    With nothing queued it returns FALSE at once and counts no rejection.
 
-`DwordFifo32` comes from the OSCAT OOP library. The interface, three
-concrete commands, the memento record, and the scheduler are defined in
-this example.
+3. Run the OOP project's tests:
 
-## What happens at runtime
+    ```bash
+    trust-dev test --project examples/OSCAT/chemical_dosing_command/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/chemical_dosing_command/oop
+    PASS [1/8] TEST_PROGRAM::DosingSchedulerEnqueuesCommandObject (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::DosingSchedulerExecutesQueuedCommandWithMemento (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::DosingSchedulerRejectsBadCalibrationBeforeExecute (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::DosingSchedulerAccumulatesAuditCountsAcrossCommandTypes (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::DosingCommandIdsAreVendorDistinct (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::ChlorineCommandCanExecutePermissiveCheck (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::DosingSchedulerEmptyQueueExecuteNextReturnsFalse (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::DosingSchedulerMementoRecordsBeforePh (src/Tests.st) [0ms]
+    8 passed, 0 failed, 0 errors (7348ms)
+    ```
+
+4. Read the keystone, `DosingScheduler.ExecuteNext` in `oop/src/Main.st`. It asks the queued
+   command whether it may run, captures the memento before the dose, and executes:
+
+    ```st
+    LastCanExecuteValue := Pending.CanExecute(CalibrationValid := CalibrationValid, TankLevelMl := TankLevelMl, SafePH := SafePH);
+    IF LastCanExecuteValue THEN
+        LastMemento := Pending.CaptureMemento(BeforePH := CurrentPH, TankLevelMl := TankLevelMl);
+        LastExecuteResultValue := Pending.Execute();
+    ```
+
+    `Pending` is an `IDosingCommand` that holds a `ChlorineDoseCommand`, an `AlumDoseCommand` or an
+    `AntiScalantDoseCommand`. Before these lines a guard returns FALSE when nothing is queued, as
+    `Pending` then holds no object.
+
+5. Read `Main` at the end of `oop/src/Main.st`. It sets the scheduler up once, queues a chlorine
+   dose on a new press of `EnqueueChlorine`, executes on a new press of `ExecuteCommand`, and gives
+   `PumpStartOut` for that one scan when the dose was accepted; `RejectOut` shows a refused dose
+   until the next execute.
+
+## What happened
+
+**Each dose an object.** The classic `CASE` holds every chemical's amount and id in the
+scheduler, and a fourth chemical is another branch of it. In the OOP version each chemical is a
+function block that implements `IDosingCommand`: a caustic dose for pH correction would be a new
+function block with its own check, and the scheduler stays as it is. Both versions use the same
+amounts and ids.
+
+**The state before the dose.** `CaptureMemento` records the pH, the tank level, the amount and the
+id before `Execute`, so the record shows the conditions the dose was given in. The scheduler keeps
+the last memento (`LastBeforePH` reads its pH) and pushes each executed id onto `AuditLog`, a queue
+of 32 ids that nothing in the example reads back: once it is full it refuses further ids.
+
+**A refused dose leaves the queue.** A dose refused for a bad calibration, a pH outside 4 to 9 or
+a low tank counts one rejection and is dropped; the operator issues it again. Kept in the queue, it
+would run at the next execute, after the conditions that refused it may have changed unnoticed.
+
+**One dose per press.** `Main` reacts to the rising edges of its two commands, so a held button
+queues and doses once, not in every 100 ms scan, and the pump start is a pulse: the metering
+pump's own controller doses the amount. The classic program doses chlorine once, in its first
+scan.
 
 ```mermaid
 sequenceDiagram
     participant Main
     participant S as DosingScheduler
-    participant Cmd as IDosingCommand
-    participant Audit as AuditLog (DwordFifo32)
-
-    Main->>S: Enqueue(Cmd := Chlorine)
-    Main->>S: ExecuteNext(CalibrationValid, TankLevelMl, CurrentPH)
-    S->>S: SafePH := pH in [4, 9]
-    S->>Cmd: CanExecute(CalibrationValid, TankLevelMl, SafePH)
-    alt CanExecute = TRUE
-        S->>Cmd: CaptureMemento(BeforePH, TankLevelMl)
-        Cmd-->>S: DosingMemento (record)
-        S->>Cmd: Execute()
-        Cmd-->>S: TRUE
-        S->>Audit: Push(CommandId)
-        Note over S: HasPending := FALSE
-    else CanExecute = FALSE
-        Note over S: rejected — drop and increment RejectedCount
-        Note over S: HasPending := FALSE (so next Enqueue can take a different cmd)
+    participant C as Pending (IDosingCommand)
+    Main->>S: Enqueue(Chlorine), on a new press
+    Main->>S: ExecuteNext(calibration, tank, pH), on a new press
+    S->>C: CanExecute(calibration, tank, pH within 4 to 9)
+    alt allowed
+        S->>C: CaptureMemento(pH, tank)
+        S->>C: Execute()
+        S-->>Main: TRUE, the pump start for one scan
+    else refused
+        S-->>Main: FALSE, the command leaves the queue
     end
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Queue a chlorine dose; safety + memento + execution happen behind one call *)
-Scheduler.Enqueue(Cmd := Chlorine);
-Scheduler.ExecuteNext(CalibrationValid := TRUE,
-                      TankLevelMl := REAL#1000.0,
-                      CurrentPH := REAL#7.2);
+- Keep a refused dose in the queue: in `non-oop/src/Main.st`, change `HasPending := FALSE;` to
+  `HasPending := NOT ExecuteNext;` and run the classic tests again:
 
-(* In ExecuteNext: short-circuit guard for the empty queue,
-   then permissive check, capture pre-dose state, execute, audit. *)
-IF NOT HasPending THEN
-    LastCanExecuteValue := FALSE;
-    LastExecuteResultValue := FALSE;
-    ExecuteNext := FALSE;
-    RETURN;
-END_IF;
-LastCanExecuteValue := Pending.CanExecute(CalibrationValid := CalibrationValid,
-                                          TankLevelMl := TankLevelMl,
-                                          SafePH := SafePH);
-IF LastCanExecuteValue THEN
-    LastMemento := Pending.CaptureMemento(BeforePH := CurrentPH,
-                                          TankLevelMl := TankLevelMl);
-    LastExecuteResultValue := Pending.Execute();
-END_IF;
-```
+    ```bash
+    trust-dev test --project examples/OSCAT/chemical_dosing_command/non-oop
+    ```
 
-Adding a fourth chemical is a new `FUNCTION_BLOCK NewDoseCommand
-IMPLEMENTS IDosingCommand`. The scheduler is unchanged. The audit log,
-memento capture, and rejection counters all keep working.
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ClassicDosingRejectionIsFinalAndCountedOnce src/Tests.st:23 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE
+    1 passed, 1 failed, 0 errors (5801ms)
+    ```
 
-## Patterns used
+    The chlorine dose refused for the bad calibration ran at the next execute. Change it back
+    afterwards.
+- Take the empty-queue guard out: in `oop/src/Main.st`, change `IF NOT HasPending THEN` to
+  `IF FALSE THEN` and run the OOP tests again:
 
-- [Command](../../../docs/guides/oop-concepts-in-st.md#command)
-- [Memento](../../../docs/guides/oop-concepts-in-st.md#memento)
+    ```bash
+    trust-dev test --project examples/OSCAT/chemical_dosing_command/oop
+    ```
 
-ST mechanics used:
+    ```text
+    ERROR [7/8] TEST_PROGRAM::DosingSchedulerEmptyQueueExecuteNextReturnsFalse src/Main.st:264 [0ms]
+        reason   : null reference dereference
+    7 passed, 0 failed, 1 errors (7454ms)
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    With nothing queued, `Pending` holds no object, and the call through it stops the test with a
+    runtime error instead of an assertion: `ERROR`, not `FAIL`. Change it back afterwards.
+- Add a caustic dose for pH correction: a function block that implements `IDosingCommand` with its
+  own amount, id and check, and a test that the scheduler executes it.
 
-## What this demo doesn't show
+## Reference
 
-- **Post-dose pH measurement.** The memento captures `BeforePH` only.
-  A real plant captures both before and after to confirm the dose
-  achieved its target — that requires a second scan latch.
-- **Real pump dispatch.** Each command's `Execute` just sets a flag
-  and returns TRUE. Production dispatches a metering pump command on
-  Modbus or AS-i; this demo does not.
-- **Undo over real plant state.** `Undo` clears `Executed` but does
-  not reverse the dose (chemistry is irreversible). A real `Undo`
-  would log the over-dose for the next scan to compensate.
-- **Multi-stage queue.** `Pending` is a single slot, not a queue —
-  only one command waits for execution. A real scheduler would have a
-  priority queue per chemical class.
+- Patterns used: [Command](../../../docs/guides/oop-concepts-in-st.md#command) and
+  [Memento](../../../docs/guides/oop-concepts-in-st.md#memento), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements),
+  [polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition); the memento is a
+  `STRUCT`, `DosingMemento`.
+- What the example leaves out:
+    - the pH after the dose: the memento captures the state before it only;
+    - a real pump: `Execute` sets a flag, and `Main` gives the pump start;
+    - undo: each command has an `Undo` that clears its flag, but nothing calls it, and a dose cannot
+      be taken back;
+    - a queue of several commands: `Pending` is one slot, so `Enqueue` refuses a second command
+      until the first has run or been refused;
+    - replay: `ReplayLast` returns the last executed id and runs nothing; the airport example,
+      `../airport_baggage_command_observer`, explains what a replay needs.
+- When not to use this: one chemical without an audit, a dosing recipe that a batch sequencer
+  already owns, or doses that the scan gives unconditionally.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the memento, the interface, the three commands, the scheduler and `Main`, and `oop/src/Tests.st`,
+  the OOP project. The OOP project's `io.toml` declares the analysers as a Modbus RTU slave (51) on
+  a loopback device, `loop://water-treatment-analyzers`, and an MQTT broker at `127.0.0.1:1883`, and
+  switches the pump start off in its safe state; its `runtime.toml` exposes
+  `Dosing.ExecutedCount`, `Dosing.RejectedCount`, `Dosing.LastCommandId` and `Dosing.LastBeforePH`
+  over OPC UA.
 
-## When NOT to use this
-
-- One dose action only — no audit, no permissives that vary per chemical.
-- Recipe is pre-defined (no operator-driven enqueue) and the scan
-  drives every dose unconditionally.
-- The plant has its own batch sequencer (S88) that owns dose actions —
-  reimplementing the Command pattern would duplicate state.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -174,39 +211,3 @@ ST mechanics used:
 | `Dosing.TankLevelRaw` | `%IW4` | IN |
 | `Dosing.PumpStartOut` | `%QX0.0` | OUT |
 | `Dosing.RejectOut` | `%QX0.1` | OUT |
-
-Comms (from `oop/io.toml`): the showcase is configured for runtime
-control + logging only; production binds the dose flag to a Modbus/AS-i
-metering pump and the audit log to MQTT for the historian.
-
-OPC UA exposed records (where present): `Dosing.LastCommandId`,
-`Dosing.ExecutedCount`, `Dosing.RejectedCount`, `Dosing.LastBeforePH`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/chemical_dosing_command/non-oop
-trust-dev test --project examples/OSCAT/chemical_dosing_command/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Command + Memento. The OOP version moves decisions behind
-named function-block instances and an interface contract; the non-oop
-version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.

@@ -270,7 +270,14 @@ VAR_INPUT
     FlowOk : BOOL;
     EStopHealthy : BOOL;
 END_VAR
-OnExecute := INT#100;
+(* A finished wash waits, as Idle does, for the next start. *)
+IF NOT EStopHealthy THEN
+    OnExecute := INT#90;
+ELSIF StartCommand THEN
+    OnExecute := INT#10;
+ELSE
+    OnExecute := INT#100;
+END_IF;
 END_METHOD
 
 METHOD PUBLIC OnExit
@@ -399,11 +406,24 @@ IF NextId <> Current.StateId THEN
     TransitionCountValue := TransitionCountValue + INT#1;
     IF CurrentStateIdValue = INT#90 THEN
         AbortedValue := TRUE;
-    ELSIF CurrentStateIdValue = INT#100 THEN
-        CycleCounter.Update(Up := TRUE, Down := FALSE);
     END_IF;
 END_IF;
+(* The counter counts the rising edges of its input: each entry into Done is one wash. *)
+CycleCounter.Update(Up := CurrentStateIdValue = INT#100, Down := FALSE);
 Update := CurrentStateIdValue;
+END_METHOD
+
+METHOD PUBLIC Acknowledge
+(* The operator acknowledges an abort: the controller returns to Idle and the alarm clears. With the
+   emergency stop still unhealthy, Idle aborts again at the next update. *)
+IF CurrentStateIdValue = INT#90 THEN
+    Current.OnExit();
+    Current := Idle;
+    Current.OnEnter();
+    CurrentStateIdValue := Current.StateId;
+    TransitionCountValue := TransitionCountValue + INT#1;
+    AbortedValue := FALSE;
+END_IF;
 END_METHOD
 
 PUBLIC PROPERTY CurrentStateId : INT
@@ -445,6 +465,10 @@ VAR
     PumpEnableOut : BOOL;
     DrainValveOut : BOOL;
     AlarmOut : BOOL;
+    AcknowledgeCommand : BOOL;
+    StartEdge : R_TRIG;
+    StepEdge : R_TRIG;
+    AcknowledgeEdge : R_TRIG;
 END_VAR
 
 (* Initialize once on cold start; scanning Initialize every cycle would
@@ -453,7 +477,15 @@ IF NOT Initialized THEN
     Cip.Initialize();
     Initialized := TRUE;
 END_IF;
-Cip.Update(StartCommand := StartCommand, StepComplete := StepComplete, ConductivityUs := INT_TO_REAL(ConductivityRaw), CausticTempC := INT_TO_REAL(CausticTempRaw), FlowOk := FlowOk, EStopHealthy := EStopHealthy);
+(* Each command counts on its rising edge: a held start begins one wash, and a held or stuck step
+   input completes one step, not every step in the scans that follow. *)
+StartEdge(CLK := StartCommand);
+StepEdge(CLK := StepComplete);
+AcknowledgeEdge(CLK := AcknowledgeCommand);
+IF AcknowledgeEdge.Q THEN
+    Cip.Acknowledge();
+END_IF;
+Cip.Update(StartCommand := StartEdge.Q, StepComplete := StepEdge.Q, ConductivityUs := INT_TO_REAL(ConductivityRaw), CausticTempC := INT_TO_REAL(CausticTempRaw), FlowOk := FlowOk, EStopHealthy := EStopHealthy);
 PumpEnableOut := (Cip.CurrentStateId >= INT#10) AND (Cip.CurrentStateId < INT#90);
 DrainValveOut := Cip.CurrentStateId = INT#90;
 AlarmOut := Cip.Aborted;

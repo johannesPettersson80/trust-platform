@@ -298,6 +298,31 @@ fn every_converted_oscat_readme_quotes_the_runs_of_both_projects_as_they_go() {
     }
 }
 
+/// The families whose READMEs are converted, by folder name: each left the pending list in
+/// `scripts/example_readmes.json` together with its walkthrough.
+const CONVERTED: [&str; 9] = [
+    "airport_baggage_command_observer",
+    "battery_energy_storage_facade",
+    "boiler_feedwater_alarm",
+    "boiler_room_heating_plant",
+    "booster_commissioning_decorator",
+    "chemical_dosing_command",
+    "chiller_temperature_pid",
+    "cip_wash_state",
+    "cleanroom_pressure_strategy_composite",
+];
+
+#[test]
+fn the_converted_families_are_the_listed_ones() {
+    // Specification 25 §3.5: the walkthrough check runs for each family that has left the pending
+    // list. Catches a family taken off the list without its walkthrough, which the check would run
+    // on a README not written for it, and one put back on the list, whose walkthrough would go
+    // unchecked.
+    let mut converted = converted_families();
+    converted.sort();
+    assert_eq!(converted, CONVERTED);
+}
+
 #[test]
 fn quoted_runs_are_read_with_their_edits_and_timings_left_out() {
     // The parser this test program's walkthrough check relies on, on a README written for it.

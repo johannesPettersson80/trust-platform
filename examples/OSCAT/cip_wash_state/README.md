@@ -1,184 +1,202 @@
-# CIP Wash Skid — State
+# CIP Wash Skid: The State Pattern
 
-A dairy cleaning-in-place skid runs a fixed sequence: pre-rinse → caustic
-wash → intermediate rinse → acid wash → final rinse → done. Each step
-has its own permissives, completion criteria, and abort triggers. The
-OOP version moves each step into its own state FB; the controller owns
-only transition mechanics.
+A dairy's cleaning-in-place skid washes a circuit in a fixed sequence: pre-rinse, caustic wash at
+70 °C or more, intermediate rinse, acid wash and final rinse until the water's conductivity shows
+it clean. Run the classic version, a `CASE` on a state number, and the OOP version, where each step
+is a function block of its own, and read how a wash ends, aborts and starts again. You learn the
+State pattern in Structured Text, why a step must complete on a new signal, and why an abort waits
+for an operator.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (110 lines). Use it when:
+- State: each step is a function block behind `ICipState` that decides the next step from the
+  inputs, and the controller only performs the change; a new step is a new function block and one
+  line in `ResolveState`.
+- A finished wash returns to waiting for a start, and an abort, which opens the drain, holds until
+  the operator acknowledges it with the emergency stop healthy.
+- Commands count on their rising edge: a held start begins one wash, and a stuck step-complete input
+  completes one step, not every step in the scans after it.
 
-- The wash sequence is fixed and small (3-4 steps that never change).
-- Every step has the same simple "step complete → next" transition rule.
-- No per-step entry actions (no "open caustic valve" hook on entering
-  caustic wash).
-- Recipe variants are not expected (one product, one wash cycle).
+## What you need
 
-The OOP version costs about 4× the lines. It earns that cost when CIP
-recipes evolve — a soak step gets inserted, the abort rule changes for a
-specific phase, or a step needs an entry action that the others don't.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 20 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicCipController.Update` (lines 30-78 of `non-oop/src/Main.st`) is a
-single `CASE OF CurrentStateValue` covering all six wash steps inline.
-Adding a soak step between caustic and intermediate rinse means
-renumbering states from `INT#30` upward, editing the CASE branches that
-currently transition to those numbers, and re-checking transition arrows
-across the whole block. Adding a per-step entry action (e.g., "purge air
-from acid line on entering acid wash") means inserting an `IF
-CurrentStateValue <> NextId` guard inside the CASE — and remembering to
-do that for every step that needs it. Adding a step-specific abort rule
-("only this state can be force-aborted; the others must complete") means
-yet another flag tested at the top of every CASE arm. By the third or
-fourth recipe revision the CASE is the most-edited and most-error-prone
-block in the project.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/cip_wash_state/non-oop
+    ```
+
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/cip_wash_state/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicCipCaseAdvancesThroughSequence (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicCipWashesAgainAndWaitsForAnAcknowledgeAfterAnAbort (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6270ms)
+    ```
+
+2. Read the classic controller, `ClassicCipController` in `non-oop/src/Main.st`. Its `Update` holds
+   the whole sequence in one `CASE`: 0 idle, 10 pre-rinse, 20 caustic, 30 intermediate rinse, 40
+   acid, 50 final rinse, 90 aborted and 100 done. Each step advances on a step completion, the
+   caustic wash only at 70 °C or more, the final rinse once the conductivity is below 50 uS, and a
+   loss of flow or the emergency stop aborts. A finished wash waits for the next start:
+
+    ```st
+    INT#100:
+        (* A finished wash waits, as Idle does, for the next start. *)
+        IF StartCommand THEN
+            TransitionTo(NextId := INT#10);
+        END_IF;
+    ```
+
+    `Acknowledge` takes an aborted controller back to idle and clears its alarm.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/cip_wash_state/oop
+    ```
+
+    ```text
+    Running 13 ST test(s) in examples/OSCAT/cip_wash_state/oop
+    PASS [1/13] TEST_PROGRAM::CipStateObjectsAdvanceThroughSequence (src/Tests.st) [0ms]
+    PASS [2/13] TEST_PROGRAM::CipStateObjectsAbortFromActiveStep (src/Tests.st) [0ms]
+    PASS [3/13] TEST_PROGRAM::CipScanLoopWithInitGuardProgressesThroughSequence (src/Tests.st) [0ms]
+    PASS [4/13] TEST_PROGRAM::CipReinitializingEveryCycleResetsStateMachine (src/Tests.st) [0ms]
+    PASS [5/13] TEST_PROGRAM::CipIdleStateBranchesCovered (src/Tests.st) [0ms]
+    PASS [6/13] TEST_PROGRAM::CipCausticWashHoldsBelowTemperatureThreshold (src/Tests.st) [0ms]
+    PASS [7/13] TEST_PROGRAM::CipFinalRinseHoldsAboveConductivityThreshold (src/Tests.st) [0ms]
+    PASS [8/13] TEST_PROGRAM::CipDoneStateStartsTheNextWash (src/Tests.st) [0ms]
+    PASS [9/13] TEST_PROGRAM::CipAbortStateWaitsForAnAcknowledge (src/Tests.st) [0ms]
+    PASS [10/13] TEST_PROGRAM::CipCycleCountTracksOnlyCompletions (src/Tests.st) [0ms]
+    PASS [11/13] TEST_PROGRAM::CipFlowLossAbortsRinseStates (src/Tests.st) [0ms]
+    PASS [12/13] TEST_PROGRAM::CipFlowLossAbortsAcidWash (src/Tests.st) [0ms]
+    PASS [13/13] TEST_PROGRAM::CipTransitionCountMatchesStateChanges (src/Tests.st) [0ms]
+    13 passed, 0 failed, 0 errors (8522ms)
+    ```
+
+4. Read the keystone, `CipController.Update` in `oop/src/Main.st`. It asks the current state for
+   the next one and performs the change:
+
+    ```st
+    NextId := Current.OnExecute(StartCommand := StartCommand, StepComplete := StepComplete, ConductivityUs := ConductivityUs, CausticTempC := CausticTempC, FlowOk := FlowOk, EStopHealthy := EStopHealthy);
+    IF NextId <> Current.StateId THEN
+        Current.OnExit();
+        Current := ResolveState(NextId := NextId);
+        Current.OnEnter();
+    ```
+
+    `Current` is an `ICipState`; `CausticWashState`, for example, returns 90 on a loss of flow,
+    holds below 70 °C and returns 30 on a step completion. After the change the controller counts
+    the wash when the new state is done.
+
+5. Read `Main` at the end of `oop/src/Main.st`. It sets the controller up once, passes the rising
+   edges of `StartCommand` and `StepComplete`, calls `Acknowledge` on a new press of
+   `AcknowledgeCommand`, and drives the outputs from the state: the pump from pre-rinse to final
+   rinse, the drain valve while aborted, and the alarm while an abort is unacknowledged.
+
+## What happened
+
+**One function block per step.** The classic `CASE` grows with every step, and every step's
+rules sit in one method. In the OOP version each step answers `OnExecute` with the next state's
+number, and the controller only exits the old state, resolves the new one and enters it. A recipe
+that adds a second caustic wash is a new function block and a line in `ResolveState`.
+
+**The end of a wash.** Done waits as idle does: a new start begins the next wash, and each
+completion counts once. OSCAT's counter counts the rising edges of its input, so the controller
+gives it "the controller is in done" in every scan; given TRUE only on entering done, it would see
+TRUE, TRUE and never count the second wash, as the first Try-it shows.
+
+**An abort waits for the operator.** A loss of flow or the emergency stop aborts: the drain opens
+and the alarm comes on, and both stay through a start until the operator acknowledges. With the
+emergency stop still unhealthy, the controller aborts again at the next scan.
+
+**One step per signal.** `Main` passes the rising edge of `StepComplete`, so a step-complete input
+that sticks completes one step; on its level, a stuck input would run through the caustic wash and
+every step after it in consecutive scans.
 
 ```mermaid
-classDiagram
-    class ICipState {
-        <<interface>>
-        +StateId : INT
-        +OnEnter()
-        +OnExecute(StartCommand, StepComplete, ConductivityUs, CausticTempC, FlowOk, EStopHealthy) INT
-        +OnExit()
-        +CanAbort() BOOL
-    }
-    ICipState <|.. IdleState
-    ICipState <|.. PreRinseState
-    ICipState <|.. CausticWashState
-    ICipState <|.. IntermediateRinseState
-    ICipState <|.. AcidWashState
-    ICipState <|.. FinalRinseState
-    ICipState <|.. DoneState
-    ICipState <|.. AbortState
-
-    class CipController {
-        +Initialize()
-        +ResolveState(NextId) ICipState
-        +Update(StartCommand, StepComplete, ConductivityUs, CausticTempC, FlowOk, EStopHealthy) INT
-    }
-    CipController *-- IdleState
-    CipController *-- PreRinseState
-    CipController *-- CausticWashState
-    CipController *-- IntermediateRinseState
-    CipController *-- AcidWashState
-    CipController *-- FinalRinseState
-    CipController *-- DoneState
-    CipController *-- AbortState
-    CipController o-- ICipState : Current
-    CipController *-- DwordCounter : CycleCounter
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> PreRinse: start
+    PreRinse --> Caustic: step complete
+    Caustic --> IntermediateRinse: step complete at 70 °C or more
+    IntermediateRinse --> Acid: step complete
+    Acid --> FinalRinse: step complete
+    FinalRinse --> Done: conductivity below 50 uS
+    Done --> PreRinse: start
+    PreRinse --> Abort: no flow or emergency stop
+    Caustic --> Abort: no flow or emergency stop
+    IntermediateRinse --> Abort: no flow or emergency stop
+    Acid --> Abort: no flow or emergency stop
+    FinalRinse --> Abort: no flow or emergency stop
+    Idle --> Abort: emergency stop
+    Done --> Abort: emergency stop
+    Abort --> Idle: acknowledge
 ```
 
-`DwordCounter` comes from the OSCAT OOP library. The `ICipState`
-interface, the eight state FBs, and `CipController` are defined in this
-example.
+## Try it yourself
 
-The controller also declares a `Pt1Filter` for conductivity telemetry,
-but the current state decisions consume the raw `ConductivityUs` input
-(see "What this demo doesn't show" below).
+- Give the classic cycle counter TRUE in every scan: in `non-oop/src/Main.st`, change
+  `CycleCounter.Update(Up := CurrentStateValue = INT#100, Down := FALSE);` to
+  `CycleCounter.Update(Up := TRUE, Down := FALSE);` and run the classic tests again:
 
-State id numbering: `0=Idle, 10=PreRinse, 20=Caustic, 30=Intermediate,
-40=Acid, 50=FinalRinse, 90=Abort, 100=Done`. The numbering is
-deliberately gapped to allow inserting steps (e.g., a soak at `25`)
-without renumbering existing states.
+    ```bash
+    trust-dev test --project examples/OSCAT/cip_wash_state/non-oop
+    ```
 
-## What happens at runtime
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ClassicCipWashesAgainAndWaitsForAnAcknowledgeAfterAnAbort src/Tests.st:36 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 2, actual 1
+    ```
 
-```mermaid
-sequenceDiagram
-    participant Main
-    participant C as CipController
-    participant S as Current (ICipState)
-    Main->>C: Update(StartCommand, StepComplete, ConductivityUs, CausticTempC, FlowOk, EStopHealthy)
-    C->>S: OnExecute(... raw ConductivityUs ...)
-    S-->>C: NextId
-    alt NextId == Current.StateId
-        C-->>Main: CurrentStateId (no transition)
-    else NextId differs
-        C->>S: OnExit()
-        C->>C: ResolveState(NextId)
-        Note over C: Returns matching state instance
-        C->>S: OnEnter() (the new state)
-        opt entered Done
-            C->>C: CycleCounter.Update(Up := TRUE)
-        end
-    end
-```
+    The counter's input never falls, so the second wash is not counted. Change it back afterwards.
+- Raise the caustic wash's temperature to 80 °C: in `oop/src/Main.st`, change
+  `CausticTempC < REAL#70.0` to `CausticTempC < REAL#80.0` and run the OOP tests again:
 
-## The keystone
+    ```bash
+    trust-dev test --project examples/OSCAT/cip_wash_state/oop
+    ```
 
-```st
-(* CipController.Update — owns only the transition mechanics *)
-NextId := Current.OnExecute(StartCommand := StartCommand, ...);
-IF NextId <> Current.StateId THEN
-    Current.OnExit();
-    Current := ResolveState(NextId := NextId);
-    Current.OnEnter();
-    TransitionCountValue := TransitionCountValue + INT#1;
-END_IF;
-```
+    ```text
+    FAIL [1/13] TEST_PROGRAM::CipStateObjectsAdvanceThroughSequence src/Tests.st:9 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 30, actual 20
+    6 passed, 7 failed, 0 errors (8482ms)
+    ```
 
-The controller calls `OnExecute` polymorphically; each state decides for
-itself what its next id is based on the current inputs. `CausticWashState`
-checks `CausticTempC < REAL#70.0` (caustic must reach temperature before
-moving on); `FinalRinseState` checks `ConductivityUs < REAL#50.0`
-(conductivity must drop below 50 µS/cm to confirm rinse complete). Those
-step-specific rules live inside the relevant state FB, not in a central
-CASE.
+    The tests wash at 75 °C, so every wash now stays in the caustic step, 20. Change it back
+    afterwards.
+- Give each step a maximum time: a `TON` in each state that aborts when the step does not complete
+  in time, and a test with simulated time (specification 22, "Multi-cycle tests").
 
-## Patterns used
+## Reference
 
-- [State](../../../docs/guides/oop-concepts-in-st.md#state)
+- Patterns used: [State](../../../docs/guides/oop-concepts-in-st.md#state), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements),
+  [polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- What the example leaves out:
+    - actions on entering and leaving a step: `OnEnter` and `OnExit` are empty except in idle, and
+      `CanAbort`, which each state answers, is not consulted;
+    - step timeouts: the steps wait for `StepComplete` from outside;
+    - recipes: one fixed sequence; `../pharma_filling_builder_state` builds sequences from recipes;
+    - the filtered conductivity: the controller filters it for display, and the final rinse
+      compares the raw value.
+- When not to use this: a machine with two or three states, or a sequence whose steps all advance
+  on the same signal, where a `CASE` is shorter.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interface, the eight states, the controller and `Main`, and `oop/src/Tests.st`, the OOP
+  project. The OOP project's `io.toml` declares the conductivity meter as a Modbus RTU slave (41) on
+  a loopback device, `loop://cip-conductivity-meter`, and an MQTT broker at `127.0.0.1:1883`, and
+  switches the pump off in its safe state; its `runtime.toml` exposes `Cip.CurrentStateId`,
+  `Cip.TransitionCount`, `Cip.CycleCount` and `Cip.Aborted` over OPC UA.
 
-ST mechanics used:
-
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
-
-## What this demo doesn't show
-
-- **Per-state entry/exit actions.** `OnEnter` and `OnExit` are empty in
-  every state except `IdleState` (which only sets a flag). A real CIP
-  controller would open caustic-supply valves on entering
-  `CausticWashState` and close them on exit, drive the heater on entry,
-  and so on. The shape supports this; the demo doesn't exercise it.
-- **Step timeouts.** Real CIP steps have maximum durations; if a step
-  doesn't complete in time the system aborts. This demo relies on a
-  `StepComplete` boolean fed by the caller, with no timer in the state
-  itself. Adding step timers would mean each state owning its own
-  `OntimeMeter` or `TON`.
-- **Output mapping per state.** `Main` derives `PumpEnableOut`,
-  `DrainValveOut`, and `AlarmOut` from the controller's `CurrentStateId`
-  using a numeric range check. A more complete version would let each
-  state own a `PumpEnabled : BOOL` property and read that polymorphically.
-- **Recipe variants.** This demo is one fixed sequence (caustic followed
-  by acid). A real plant has product-specific recipes (some skip the
-  acid wash, others run two caustic cycles). For recipe-driven sequencing
-  see `pharma_filling_builder_state/oop` (Builder + State combined).
-- **Filtered conductivity for state decisions.** `ConductivityFilter` is
-  declared and updated, but `FinalRinseState` compares against the raw
-  `ConductivityUs` value. Switching the state to read the filtered value
-  would require widening the rinse step's minimum-time gate so the PT1
-  lag does not delay completion. The filter is currently exposed as a
-  smoothing channel for HMI/telemetry only.
-
-## When NOT to use this
-
-- A two-step start/stop machine (Idle → Run → Idle) — `IF` and `CASE`
-  are shorter.
-- A fixed cycle of three or four steps that has not changed in years.
-- Steps without per-state permissives or completion rules — if every
-  step has the same "next on signal" semantics, the procedural CASE is
-  clearer.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -186,47 +204,9 @@ ST mechanics used:
 | `Cip.StepComplete` | `%IX0.1` | IN |
 | `Cip.EStopHealthy` | `%IX0.2` | IN |
 | `Cip.FlowOk` | `%IX0.3` | IN |
+| `Cip.AcknowledgeCommand` | `%IX0.4` | IN |
 | `Cip.ConductivityRaw` | `%IW2` | IN |
 | `Cip.CausticTempRaw` | `%IW4` | IN |
 | `Cip.PumpEnableOut` | `%QX0.0` | OUT |
 | `Cip.DrainValveOut` | `%QX0.1` | OUT |
 | `Cip.AlarmOut` | `%QX0.2` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-rtu` (slave 41 on
-`loop://cip-conductivity-meter`, 19200/even), `mqtt` (broker
-`127.0.0.1:1883`, topics `dairy/cip/01/cmd` in,
-`dairy/cip/01/step_transition` out). Safe-state forces
-`Cip.PumpEnableOut := FALSE` on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:cip-wash-state`): `Cip.CurrentStateId`,
-`Cip.TransitionCount`, `Cip.CycleCount`, `Cip.Aborted`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/cip_wash_state/non-oop
-trust-dev test --project examples/OSCAT/cip_wash_state/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: State. The OOP version moves decisions behind named
-function-block instances and an interface contract; the non-oop version
-inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.

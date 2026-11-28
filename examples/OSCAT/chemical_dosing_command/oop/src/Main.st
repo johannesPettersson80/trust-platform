@@ -338,14 +338,28 @@ VAR
     TankLevelRaw : INT;
     PumpStartOut : BOOL;
     RejectOut : BOOL;
+    EnqueueEdge : R_TRIG;
+    ExecuteEdge : R_TRIG;
+    HadPending : BOOL;
+    Initialized : BOOL;
 END_VAR
 
-Dosing.Initialize();
-IF EnqueueChlorine THEN
+IF NOT Initialized THEN
+    Dosing.Initialize();
+    Initialized := TRUE;
+END_IF;
+(* One command per press: a held command neither queues nor doses again in the next scan. *)
+EnqueueEdge(CLK := EnqueueChlorine);
+ExecuteEdge(CLK := ExecuteCommand);
+IF EnqueueEdge.Q THEN
     Dosing.Enqueue(Cmd := Chlorine);
 END_IF;
-IF ExecuteCommand THEN
+(* The pump start is a pulse of one scan for an accepted dose, and the reject lamp shows a refused
+   command, not an empty queue, until the next execute. *)
+PumpStartOut := FALSE;
+IF ExecuteEdge.Q THEN
+    HadPending := Dosing.HasPendingCommand;
     PumpStartOut := Dosing.ExecuteNext(CalibrationValid := CalibrationValid, TankLevelMl := INT_TO_REAL(TankLevelRaw), CurrentPH := INT_TO_REAL(PHRaw) / REAL#10.0);
-    RejectOut := NOT PumpStartOut;
+    RejectOut := HadPending AND NOT PumpStartOut;
 END_IF;
 END_PROGRAM

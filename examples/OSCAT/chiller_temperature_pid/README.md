@@ -1,187 +1,190 @@
-# Chiller Temperature PID — Component Composition
+# Chiller Temperature PID: A Control Loop with OSCAT's PID
 
-A chiller return-temperature loop reads field telemetry in Celsius, runs
-it through a unit-conversion service, and drives a valve command through
-a PID controller. The OOP version keeps the stateless conversion service
-and the stateful control loop as two separate, named components — each
-with its own public surface — instead of weaving both into one
-procedural ladder.
+A chiller's valve holds its chilled water at 7 °C. Run the classic version, which calls OSCAT's
+`CTRL_PID`, and the OOP version, which composes the OSCAT OOP library's `PidController` and
+`UnitConverter`, each against the same simulated water loop, and watch the loop settle in a test
+that runs in simulated time. You learn what a PI controller does, why a cooling loop needs a
+negative gain, and how to test a control loop without a plant.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (27 lines). Use it when:
+- A PI controller moves its output by the error (proportional) and by the error's sum over time
+  (integral), so it settles where the error is zero: here, at the valve opening that holds the
+  water at its setpoint.
+- Cooling acts in reverse: OSCAT's controller takes the error as the setpoint minus the
+  temperature, so a valve that cools must open as that error turns negative, and the gain is
+  negative.
+- A test can run a loop for minutes of simulated time in a moment: each cycle advances the PLC's
+  clock by 100 ms, and the controller and the simulated loop follow it.
 
-- One chiller, one loop, one fixed conversion direction.
-- The conversion math is invoked exactly once per scan and the result is
-  consumed immediately.
-- Tuning gains, limits, supervision band, and offset are constants that
-  you set once in source and never override at runtime.
-- The team is comfortable reading the OSCAT classic FB call mechanics
-  (`CTRL_PID(ACT := ..., SET_POINT := ..., KP := ..., LL := ..., ...)`).
+## What you need
 
-The OOP version costs about the same in lines but reorganizes the
-responsibilities behind named methods. It earns that cost when a second
-chiller appears, when conversion is needed in more than one direction,
-or when commissioning needs `SetManual`/`Configure` calls separated from
-the per-scan `Update`.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (27 lines) calls `TEMPERATURE` and `CTRL_PID` as
-classic OSCAT FBs with positional-style named arguments — a flat
-sequence where every tuning parameter, every limit, and the per-scan
-inputs all show up at the same call site. Adding a second chiller means
-duplicating the entire `ChillerController(...)` arg list with a fresh
-instance name. Switching the loop to closed-loop after a manual warm-up
-phase means editing the `MAN := TRUE` literal inside the same call site
-where `ACT` and `SET_POINT` live. Adding a Fahrenheit reading from a
-backup probe means a second `TEMPERATURE` instance and a second `YK`
-hand-off. The classic call site grows wider with every requirement.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/chiller_temperature_pid/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IUnitConverter {
-        <<interface>>
-        +Initialize()
-        +KelvinFromCelsius(Celsius : REAL) REAL
-        +FahrenheitFromCelsius(Celsius : REAL) REAL
-        +CelsiusFromKelvin(Kelvin : REAL) REAL
-    }
-    class IPidController {
-        <<interface>>
-        +Initialize()
-        +Configure(Gains, Limits, SupervisionBand, Offset)
-        +SetManual(Manual : BOOL, ManualInput : REAL)
-        +Update(Actual : REAL, Target : REAL) REAL
-    }
-    IComponent <|-- IUnitConverter
-    IComponent <|-- IPidController
-    IUnitConverter <|.. UnitConverter
-    IPidController <|.. PidController
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/chiller_temperature_pid/non-oop
+    PASS [1/2] TEST_PROGRAM::ChillerTemperaturePidClassicConvertsAndControls (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ChillerClassicHoldsTheReturnTemperatureAtItsSetpoint (src/Tests.st) [5ms]
+    2 passed, 0 failed, 0 errors (5553ms)
+    ```
 
-    class Main {
-        +Converter : UnitConverter
-        +ChillerController : PidController
-        +Limits : RealRange
-        +Gains : PidGains
-    }
-    Main *-- UnitConverter
-    Main *-- PidController
-```
+2. Read the classic control, `ChillerTemperatureControl` in `non-oop/src/Main.st`, which `Main`
+   calls once per 100 ms scan. It converts the return temperature to kelvin for display, calls
+   `CTRL_PID` in automatic with a gain of -8 % per kelvin and an integral time of 20 s, and passes
+   the valve command to the simulated loop:
 
-`UnitConverter`, `PidController`, `RealRange`, `PidGains`, and the
-`IComponent` lifecycle contract come from the OSCAT OOP library. This
-example defines no FBs of its own — it shows how the two components
-compose at the call site.
+    ```st
+    ChillerController(
+        ACT := ReturnTemperatureCelsius,
+        SET_POINT := REAL#7.0,
+    ```
 
-## What happens at runtime
+    ```st
+        KP := REAL#-8.0,
+        TN := REAL#20.0,
+        TV := REAL#0.0,
+        LL := REAL#0.0,
+        LH := REAL#100.0
+    );
+    ValveCommandPercent := ChillerController.Y;
+    Loop(ValvePercent := ValveCommandPercent);
+    ```
+
+    `ChillerLoopModel`, at the top of the file, is the simulated loop: the water settles in a 20 s
+    lag towards 14 °C with the valve shut and towards 4 °C with it open.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/chiller_temperature_pid/oop
+    ```
+
+    ```text
+    Running 7 ST test(s) in examples/OSCAT/chiller_temperature_pid/oop
+    PASS [1/7] TEST_PROGRAM::ChillerTemperaturePidOopConvertAndControl (src/Tests.st) [0ms]
+    PASS [2/7] TEST_PROGRAM::ChillerComponentsHandleSequentialReturnTemperatures (src/Tests.st) [0ms]
+    PASS [3/7] TEST_PROGRAM::ChillerConverterRoundTripsAcrossUnits (src/Tests.st) [0ms]
+    PASS [4/7] TEST_PROGRAM::ChillerManualInputClampsToHighLimit (src/Tests.st) [0ms]
+    PASS [5/7] TEST_PROGRAM::ChillerConfigureRejectsInvertedLimits (src/Tests.st) [0ms]
+    PASS [6/7] TEST_PROGRAM::ChillerPidInstancesAreIsolated (src/Tests.st) [0ms]
+    PASS [7/7] TEST_PROGRAM::ChillerPidControllerHoldsTheReturnTemperatureAtItsSetpoint (src/Tests.st) [7ms]
+    7 passed, 0 failed, 0 errors (9755ms)
+    ```
+
+4. Read the OOP control, `ChillerTemperatureControl` in `oop/src/Main.st`. `Initialize` configures
+   the library's controller once, with the same gains and limits; `Update` runs the loop:
+
+    ```st
+    ReturnTemperatureCelsiusValue := Loop.ReturnTemperature;
+    ReturnTemperatureKelvinValue := Converter.KelvinFromCelsius(Celsius := ReturnTemperatureCelsiusValue);
+    ValveCommandPercentValue := Controller.Update(Actual := ReturnTemperatureCelsiusValue, Target := REAL#7.0);
+    Loop(ValvePercent := ValveCommandPercentValue);
+    ```
+
+    `Main` calls `Initialize` in its first scan and `Update` in every scan.
+
+5. Read `ChillerPidControllerHoldsTheReturnTemperatureAtItsSetpoint` at the end of
+   `oop/src/Tests.st`. Its attribute `{attribute 'test_cycle' := 'T#100ms'}` and its call of
+   `TEST_FINISHED()` make it run once per 100 ms cycle in simulated time; it calls the same
+   `ChillerTemperatureControl` as `Main` and checks, at 120 s, the temperature and the valve.
+
+## What happened
+
+**Where the loop settles.** The water settles at 14 °C less 10 K times the valve's fraction, so
+7 °C needs the valve 70 % open: 14 - 10 * 0.7 = 7. The integral keeps moving the valve until the
+error is zero, so both tests find 7 °C within 0.1 K and the valve within 1 % of 70 % at 120 s.
+With the integral time equal to the loop's 20 s lag, the closed loop is itself a first-order lag,
+of 20 / (8 * 0.1) = 25 s, and the 5 K error at the start shrinks to about 0.04 K in 120 s.
+
+**The sign of the gain.** At the start the water is at 12 °C: the error, setpoint minus
+temperature, is -5 K, and the gain of -8 % per kelvin turns it into 40 % of valve at once. With a
+positive gain the controller would close the valve as the water warms, and the water would end
+near 14 °C, as the first Try-it shows.
+
+**Library objects composed.** The OOP version's `ChillerTemperatureControl` holds a
+`UnitConverter`, a `PidController` and the loop model, and `Main` sees only `Initialize` and
+`Update`. The classic version calls OSCAT's `TEMPERATURE` and `CTRL_PID` with all their inputs in
+every call. The first tests of both projects check the controller in manual: at 45 % it gives
+45 %, and `ChillerManualInputClampsToHighLimit` shows a manual value above 100 % held at 100 %.
+
+**Set up once.** `Main` configures the OOP controller in its first scan, and the gains and limits
+stay; the integral lives in the controller and is cleared only by its `Reset`, which the example
+never calls.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant U as Converter (UnitConverter)
-    participant P as ChillerController (PidController)
-    Main->>U: KelvinFromCelsius(Celsius := 12.0)
-    U-->>Main: 285.15
-    Main->>P: Configure(Gains, Limits, SupervisionBand, Offset)
-    Main->>P: SetManual(Manual := TRUE, ManualInput := 45.0)
-    Main->>P: Update(Actual := 12.0, Target := 7.0)
-    Note over P: Manual mode: ignores PID error<br/>returns clamped manual input
-    P-->>Main: ValveCommandPercent
+    participant C as ChillerTemperatureControl
+    participant P as Controller (PidController)
+    participant L as Loop (ChillerLoopModel)
+    Main->>C: Initialize(), in the first scan
+    loop every 100 ms scan
+        Main->>C: Update()
+        C->>L: ReturnTemperature
+        C->>P: Update(Actual, Target := 7.0)
+        P-->>C: valve command, 0 to 100 %
+        C->>L: ValvePercent
+    end
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-ChillerController.Initialize();
-ChillerController.Configure(
-    Gains := Gains, Limits := Limits,
-    SupervisionBand := REAL#0.0, Offset := REAL#0.0
-);
-ChillerController.SetManual(Manual := TRUE, ManualInput := REAL#45.0);
-ValveCommandPercent := ChillerController.Update(
-    Actual := ReturnTemperatureCelsius,
-    Target := REAL#7.0
-);
-```
+- Make the classic controller direct acting: in `non-oop/src/Main.st`, change `KP := REAL#-8.0,`
+  to `KP := REAL#8.0,` and run the classic tests again:
 
-`Configure` and `SetManual` are commissioning-time calls; `Update` is
-the per-scan call. The split lets unit tests configure once and pump
-many `Update`s, and lets HMI commands flip `SetManual` without rebuilding
-the whole arg list.
+    ```bash
+    trust-dev test --project examples/OSCAT/chiller_temperature_pid/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ChillerClassicHoldsTheReturnTemperatureAtItsSetpoint src/Tests.st:43 [6ms]
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The valve closes as the water warms, and at 120 s the water is near 14 °C: the failure's reason
+    names the temperature, the cycle and the simulated time. Change it back afterwards.
+- Hold the OOP controller in manual at 45 %: in `oop/src/Main.st`, change
+  `Controller.Initialize();` to
+  `Controller.Initialize(); Controller.SetManual(Manual := TRUE, ManualInput := REAL#45.0);` and run
+  the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/chiller_temperature_pid/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [7/7] TEST_PROGRAM::ChillerPidControllerHoldsTheReturnTemperatureAtItsSetpoint src/Tests.st:188 [7ms]
+    ```
 
-## What this demo doesn't show
+    With the valve held at 45 % the water settles at 14 - 10 * 0.45 = 9.5 °C, and the reason shows
+    it near 9.5. Change it back afterwards.
+- Shorten the integral time to 5 s and watch the valve command in a test that records it every
+  second: the loop overshoots before it settles.
 
-- **Auto/manual transfer.** The example pins `Manual := TRUE` for
-  deterministic testing. A real loop would hand the bumpless transfer to
-  HMI commands and exercise both the `M_I` ramp and the integrator
-  pre-load.
-- **Ramped setpoint.** `Target` is a literal `REAL#7.0`. A real chiller
-  loop would feed a setpoint generator (slewing on operator changes) and
-  read it from a recipe block.
-- **Limit-status alarming.** `PidController.Limited` is exposed as a
-  property but the demo does not push it onto an alarm bus. See
-  `boiler_room_heating_plant/oop` for an alarm-class model.
-- **Multiple tags.** One chiller, one loop. Multi-loop reuse is the next
-  step but not exercised here.
+## Reference
 
-## When NOT to use this
-
-- A single static loop with no manual mode and no second probe — the
-  classic `CTRL_PID(...)` call is shorter.
-- Pure conversion math without retained state — a function (not a FB)
-  is the right shape.
-- One-shot ladder logic where the conversion result is used in exactly
-  one place; objects are over-structuring.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. Process values are
-literals (`REAL#12.0`, `REAL#7.0`) so the ST tests exercise the
-component contract — that conversions are stateless across calls and
-that manual mode returns its input clamped to limits — without external
-devices. There is no Modbus, no MQTT, no historian, no second loop. For
-component composition with full I/O and alarm fan-out see
-`boiler_room_heating_plant/oop` (alarm bus) or
-`cold_storage_plant/oop` (composite plant tree).
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/chiller_temperature_pid/non-oop
-trust-dev test --project examples/OSCAT/chiller_temperature_pid/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Component Composition (compact showcase). The OOP version
-moves decisions behind named function-block instances and a clean call
-sequence; the non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests". OSCAT's controllers:
+  the [OSCAT library guide](../../../docs/guides/OSCAT_LIBRARY_GUIDE.md).
+- What the example leaves out:
+    - a chiller: `ChillerLoopModel` is a first-order lag, simulated, with no compressor, no flow and
+      no load changes;
+    - a ramped setpoint, bumpless transfer between manual and automatic, and an alarm on the
+      controller's limits (`PidController.Limited`);
+    - more than one loop.
+- When not to use this: truST's own control library, `Control.PID`, and the control course teach
+  closed-loop control with plant models and Control Studio; this example shows OSCAT's controllers
+  in the classic and the OOP form.
+- Files: `non-oop/src/Main.st` (the loop model, the control and `Main`) and `non-oop/src/Tests.st`,
+  the classic project; `oop/src/Main.st` (the loop model, the control composed of library objects
+  and `Main`) and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or outputs.

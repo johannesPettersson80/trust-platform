@@ -23,8 +23,6 @@ IF NextId <> CurrentStateValue THEN
     TransitionCountValue := TransitionCountValue + INT#1;
     IF CurrentStateValue = INT#90 THEN
         AbortedValue := TRUE;
-    ELSIF CurrentStateValue = INT#100 THEN
-        CycleCounter.Update(Up := TRUE, Down := FALSE);
     END_IF;
 END_IF;
 END_METHOD
@@ -76,9 +74,25 @@ ELSE
             ELSIF ConductivityUs < REAL#50.0 THEN
                 TransitionTo(NextId := INT#100);
             END_IF;
+        INT#100:
+            (* A finished wash waits, as Idle does, for the next start. *)
+            IF StartCommand THEN
+                TransitionTo(NextId := INT#10);
+            END_IF;
     END_CASE;
 END_IF;
+(* The counter counts the rising edges of its input: each entry into Done is one wash. *)
+CycleCounter.Update(Up := CurrentStateValue = INT#100, Down := FALSE);
 Update := CurrentStateValue;
+END_METHOD
+
+METHOD PUBLIC Acknowledge
+(* The operator acknowledges an abort: the controller returns to Idle and the alarm clears. With the
+   emergency stop still unhealthy, the next update aborts again. *)
+IF CurrentStateValue = INT#90 THEN
+    TransitionTo(NextId := INT#0);
+    AbortedValue := FALSE;
+END_IF;
 END_METHOD
 
 PUBLIC PROPERTY CurrentStateId : INT
@@ -104,7 +118,11 @@ PROGRAM Main
 VAR
     Cip : ClassicCipController;
     StateId : INT;
+    Initialized : BOOL;
 END_VAR
-Cip.Initialize();
+IF NOT Initialized THEN
+    Cip.Initialize();
+    Initialized := TRUE;
+END_IF;
 StateId := Cip.Update(StartCommand := TRUE, StepComplete := FALSE, ConductivityUs := REAL#200.0, CausticTempC := REAL#75.0, FlowOk := TRUE, EStopHealthy := TRUE);
 END_PROGRAM

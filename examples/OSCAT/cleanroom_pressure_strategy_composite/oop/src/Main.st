@@ -218,8 +218,12 @@ VAR
     DoorOpen : BOOL;
     SupplyDamperRaw : INT;
     AlarmOut : BOOL;
+    Initialized : BOOL;
 END_VAR
-Cascade.Initialize();
+IF NOT Initialized THEN
+    Cascade.Initialize();
+    Initialized := TRUE;
+END_IF;
 SupplyDamperRaw := REAL_TO_INT(Cascade.Update(ModeRequest := ModeRequest, Room1Pressure := INT_TO_REAL(Room1PressureRaw), Room2Pressure := INT_TO_REAL(Room2PressureRaw), DoorOpen := DoorOpen));
 AlarmOut := Cascade.AlarmCount > INT#0;
 END_PROGRAM
