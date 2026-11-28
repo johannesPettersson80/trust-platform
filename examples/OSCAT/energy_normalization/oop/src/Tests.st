@@ -83,12 +83,13 @@ END_VAR
 Converter.Initialize();
 EnergyResult := Converter.WattHoursFromJoules(Joule := REAL#3600.0);
 SpeedResult := Converter.KilometersPerHourFromMetersPerSecond(Mps := REAL#10.0);
-CalorieResult := Converter.CaloriesFromJoules(Joule := REAL#4184.0);
+CalorieResult := Converter.CaloriesFromJoules(Joule := REAL#4186.8);
 
 ASSERT_NEAR(EXPECTED := REAL#1.0, ACTUAL := EnergyResult, DELTA := REAL#0.001);
 ASSERT_NEAR(EXPECTED := REAL#36.0, ACTUAL := SpeedResult, DELTA := REAL#0.001);
-(* 4184 J = 1000 calories (4.184 J per cal) *)
-ASSERT_NEAR(EXPECTED := REAL#1000.0, ACTUAL := CalorieResult, DELTA := REAL#1.0);
+(* OSCAT's ENERGY uses the International Table calorie, 4.1868 J, so 4186.8 J are 1000 cal.
+   Catches the thermochemical calorie, 4.184 J, which would give 1000.65 cal. *)
+ASSERT_NEAR(EXPECTED := REAL#1000.0, ACTUAL := CalorieResult, DELTA := REAL#0.01);
 END_TEST_PROGRAM
 
 (* Edge: zero input must yield zero output (no offset bias). *)
