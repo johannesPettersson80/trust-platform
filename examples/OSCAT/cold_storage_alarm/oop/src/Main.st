@@ -2,7 +2,7 @@
 PROGRAM Main
 VAR
     Converter : UnitConverter;
-    DoorAlarm : HysteresisSwitch;
+    WarmAlarm : HysteresisSwitch;
     AlarmLimits : RealRange;
     ChamberCelsius : REAL := REAL#0.0 - REAL#16.0;
     ChamberKelvin : REAL;
@@ -14,7 +14,7 @@ ChamberKelvin := Converter.KelvinFromCelsius(Celsius := ChamberCelsius);
 
 AlarmLimits.Low := REAL#0.0 - REAL#30.0;
 AlarmLimits.High := REAL#0.0 - REAL#18.0;
-DoorAlarm.Initialize();
-DoorAlarm.SetLimits(Limits := AlarmLimits);
-AlarmActive := DoorAlarm.Update(MeasuredValue := ChamberCelsius);
+WarmAlarm.Initialize();
+WarmAlarm.SetLimits(Limits := AlarmLimits);
+AlarmActive := WarmAlarm.Update(MeasuredValue := ChamberCelsius);
 END_PROGRAM
