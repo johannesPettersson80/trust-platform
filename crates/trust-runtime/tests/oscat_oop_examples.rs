@@ -136,10 +136,23 @@ struct TempProject {
 
 impl TempProject {
     fn new(name: &str) -> Self {
+        // The test thread's name carries the module path, `readme_walkthroughs::…`, and Windows
+        // allows no `:` in a file name: keep the characters every platform accepts.
+        let thread: String = std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let path = trust_test_support::unique_temp_path(&format!(
-            "trust-runtime-{name}-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "trust-runtime-{name}-{}-{thread}",
+            std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("src"))
