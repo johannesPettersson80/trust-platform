@@ -117,6 +117,20 @@ GET
     SeasonId := LastResult.SeasonId;
 END_GET
 END_PROPERTY
+
+(* The seconds the fan has run, counted by the OSCAT OOP library's OntimeMeter. *)
+PUBLIC PROPERTY FanRunSeconds : UDINT
+GET
+    FanRunSeconds := RuntimeMeter.Seconds;
+END_GET
+END_PROPERTY
+
+(* How often the fan has started. *)
+PUBLIC PROPERTY FanStarts : UDINT
+GET
+    FanStarts := RuntimeMeter.Cycles;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
 (* Scan role: Main wires the example objects and exposes the PLC call path under test. *)

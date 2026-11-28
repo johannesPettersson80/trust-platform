@@ -227,3 +227,44 @@ ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Tower.SeasonId);
 Tower.Update(SeasonRequest := INT#2, WaterTempC := REAL#20.0, OutdoorTempC := REAL#10.0, ConductivityUs := REAL#500.0);
 ASSERT_FALSE(IN := Tower.BasinHeater);
 END_TEST_PROGRAM
+
+(* In simulated time, at 100 ms a cycle: summer water at 32 C runs the fan from the first cycle to
+   the 30th, 20 C stops it from cycle 31 to 40, and 28 C runs it at stage 1 from cycle 41. The
+   cell's OntimeMeter adds, in each cycle the fan runs, the time since its call before, and nothing
+   in the first: 2.9 s by cycle 30, so 2 whole seconds, the same while the fan is stopped, and 3
+   from cycle 41, whose 100 ms complete the third second. The fan has started twice. Catches a
+   meter that counts while the fan is stopped, one that loses the part second when the fan stops,
+   and a start counted in every cycle. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM CoolingTowerCountsTheFanRunTime
+VAR
+    Tower : CoolingTowerCell;
+    Cycle : INT;
+    WaterTempC : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Tower.Initialize();
+END_IF;
+IF Cycle <= 30 THEN
+    WaterTempC := REAL#32.0;
+ELSIF Cycle <= 40 THEN
+    WaterTempC := REAL#20.0;
+ELSE
+    WaterTempC := REAL#28.0;
+END_IF;
+Tower.Update(SeasonRequest := INT#1, WaterTempC := WaterTempC, OutdoorTempC := REAL#20.0, ConductivityUs := REAL#1000.0);
+IF Cycle = 30 THEN
+    ASSERT_EQUAL(EXPECTED := UDINT#2, ACTUAL := Tower.FanRunSeconds);
+    ASSERT_EQUAL(EXPECTED := UDINT#1, ACTUAL := Tower.FanStarts);
+ELSIF Cycle = 40 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Tower.FanStage);
+    ASSERT_EQUAL(EXPECTED := UDINT#2, ACTUAL := Tower.FanRunSeconds);
+ELSIF Cycle = 41 THEN
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Tower.FanStage);
+    ASSERT_EQUAL(EXPECTED := UDINT#3, ACTUAL := Tower.FanRunSeconds);
+    ASSERT_EQUAL(EXPECTED := UDINT#2, ACTUAL := Tower.FanStarts);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
