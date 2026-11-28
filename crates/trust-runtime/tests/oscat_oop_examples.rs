@@ -92,6 +92,9 @@ impl ExampleGateEvent {
 
 include!("oscat_oop_examples/structural_expectations.rs");
 
+#[path = "oscat_oop_examples/readme_walkthroughs.rs"]
+mod readme_walkthroughs;
+
 fn examples_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -133,10 +136,23 @@ struct TempProject {
 
 impl TempProject {
     fn new(name: &str) -> Self {
+        // The test thread's name carries the module path, `readme_walkthroughs::…`, and Windows
+        // allows no `:` in a file name: keep the characters every platform accepts.
+        let thread: String = std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         let path = trust_test_support::unique_temp_path(&format!(
-            "trust-runtime-{name}-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "trust-runtime-{name}-{}-{thread}",
+            std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("src"))
@@ -459,6 +475,10 @@ fn oscat_examples_use_grouped_oop_non_oop_layout() {
         root.display()
     );
 
+    // A converted README follows the example standard instead (specification 25 §3.5), which
+    // scripts/check_example_readmes.py checks, and readme_walkthroughs runs what it quotes of both
+    // projects; the reference style's markers below hold for the families not converted yet.
+    let converted = readme_walkthroughs::converted_families();
     for example_dir in example_dirs {
         let readme = example_dir.join("README.md");
         let readme_text = repository_source_tree_read_to_string!(
@@ -467,14 +487,24 @@ fn oscat_examples_use_grouped_oop_non_oop_layout() {
             extension = "md",
         )
         .unwrap_or_else(|err| panic!("read {}: {err}", readme.display()));
-        for marker in [
-            "## Folder Layout",
-            "## What This Example Teaches",
-            "OOP pattern:",
-            "## How The Pair Teaches OOP",
-            "`non-oop/`",
-            "`oop/`",
-        ] {
+        let family = example_dir
+            .file_name()
+            .expect("a family")
+            .to_string_lossy()
+            .into_owned();
+        let markers: &[&str] = if converted.contains(&family) {
+            &["non-oop/", "oop/"]
+        } else {
+            &[
+                "## Folder Layout",
+                "## What This Example Teaches",
+                "OOP pattern:",
+                "## How The Pair Teaches OOP",
+                "`non-oop/`",
+                "`oop/`",
+            ]
+        };
+        for marker in markers {
             assert!(
                 readme_text.contains(marker),
                 "expected {} to contain {marker:?}",
