@@ -7,3 +7,11 @@ drivers = [
 [[io.safe_state]]
 address = "%QX0.0"
 value = "FALSE"
+
+[[io.safe_state]]
+address = "%QX0.1"
+value = "FALSE"
+
+[[io.safe_state]]
+address = "%QX0.3"
+value = "FALSE"

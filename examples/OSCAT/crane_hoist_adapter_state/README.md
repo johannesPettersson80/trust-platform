@@ -1,191 +1,238 @@
-# Crane Hoist Cell — Adapter + State
+# Crane Hoist Cell: Adapter and State
 
-An overhead-bridge crane runs two motion drives — an ABB hoist and a
-Siemens travel — that share one operator pendant (lift / travel /
-lower buttons), one upper-limit switch, and one overload sensor. Each
-vendor's status word encodes "running" and "faulted" at different bit
-positions, and each fault code lives in a different namespace. The
-operator workflow is itself a small state machine: Parked → Lifting,
-Travelling, Lowering — and any drive fault or overload forces Fault.
-The OOP version uses **Adapter** so the controller talks one
-`IHoistDrive` interface against both vendors, and **State** so each
-motion phase decides its own exit transitions.
+An overhead bridge crane runs an ABB hoist drive and a Siemens travel drive from one pendant, with
+lift, travel and lower buttons, an upper limit switch and an overload sensor. Each drive reports
+running and faulted in bits of its own and its fault codes in a namespace of its own. Run the
+classic version, one function block with a `CASE` over the motions, and the OOP version, in which
+adapters give both drives one interface and each motion is an object that decides its own exits,
+and watch a test in simulated time count the hoist's operating time with OSCAT's `ONTIME`. You
+learn how an adapter hides a vendor's encoding, how a state machine of objects moves, and why a
+fault must hold until a deliberate reset. This example teaches the patterns; a real crane's
+overload and limit protection belongs in safety-rated circuits, not only in a PLC program.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (50 lines). Use it
-when:
+- Adapter: `AbbHoistAdapter` and `SiemensTravelAdapter` decode their vendor's status word and fault
+  code behind one interface, `IHoistDrive`, so the controller asks both drives the same way.
+- State: each motion, parked, lifting, travelling, lowering and fault, is a function block that
+  returns the next state; the controller keeps the current one and swaps it when the number
+  changes.
+- A fault holds until a reset given with its cause gone and no motion held, so a reset alone never
+  moves the crane; and a state machine that is set up again in every scan holds nothing at all.
 
-- One drive vendor for the lifetime of the bridge.
-- The motion menu is tiny: lift-or-stop, no travel, no lower.
-- No need to normalize fault codes across drives.
+## What you need
 
-The OOP version costs about 8.5× the lines. It earns that cost when
-the bridge mixes vendors (typical refurbishment of older cranes), when
-the motion menu has more than two states, and when SCADA wants one
-fault-code namespace regardless of which drive faulted.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicCraneController.Update` (lines 8-35 of `non-oop/src/Main.st`)
-inlines vendor bit decoding (`AND DWORD#16#0008` for ABB fault) into
-the same method that handles the motion state machine. The controller
-hardcodes `DWORD#16#A0000044` for ABB fault — there is no Siemens
-fault path. Adding a lower state means another `ELSIF StateValue =
-INT#0 AND LowerCommand` arm and a new explicit transition out of it.
-Adding the Siemens travel decode means duplicating the bit-mask
-expressions for the second status word, and remembering to compose
-fault flags from both. By the third drive vendor or the third motion
-state the procedural cell is unmaintainable.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/non-oop
+    ```
+
+    ```text
+    Running 3 ST test(s) in examples/OSCAT/crane_hoist_adapter_state/non-oop
+    PASS [1/3] TEST_PROGRAM::ClassicCraneDecodesFaultAndStateInline (src/Tests.st) [0ms]
+    PASS [2/3] TEST_PROGRAM::ClassicCraneStopsAtTheUpperLimitAndResets (src/Tests.st) [0ms]
+    PASS [3/3] TEST_PROGRAM::ClassicCraneCountsTheHoistsOperatingTime (src/Tests.st) [0ms]
+    3 passed, 0 failed, 0 errors (5351ms)
+    ```
+
+2. Read the classic program, `non-oop/src/Main.st`. Its function block decodes the fault bit, bit 3,
+   of both status words, then moves between state 0, parked, 10, lifting, 20, travelling, 30,
+   lowering, and 90, a fault. Lifting ends like this:
+
+    ```st
+    10:
+        IF Fault OR UpperLimit THEN
+            StateId := 90;
+        ELSIF NOT LiftCommand THEN
+            IF TravelCommand THEN
+                StateId := 20;
+            ELSIF LowerCommand THEN
+                StateId := 30;
+            ELSE
+                StateId := 0;
+            END_IF;
+        END_IF;
+    ```
+
+    The block switches `HoistUp`, `HoistDown`, `TravelRun` and `Alarm` from the state, and
+    `ONTIME` counts the seconds the hoist lifts or lowers and how often it starts.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/oop
+    ```
+
+    ```text
+    Running 17 ST test(s) in examples/OSCAT/crane_hoist_adapter_state/oop
+    PASS [1/17] TEST_PROGRAM::CraneUsesStateObjectsForMotion (src/Tests.st) [0ms]
+    PASS [2/17] TEST_PROGRAM::CraneAdapterNormalizesDriveFault (src/Tests.st) [0ms]
+    PASS [3/17] TEST_PROGRAM::CraneTransitionsThroughMultipleMotionStatesOnOneInstance (src/Tests.st) [0ms]
+    PASS [4/17] TEST_PROGRAM::CraneLiftingStateExitsToEverySuccessor (src/Tests.st) [0ms]
+    PASS [5/17] TEST_PROGRAM::CraneLiftingForwardsToLowering (src/Tests.st) [0ms]
+    PASS [6/17] TEST_PROGRAM::CraneLiftingTrapsUpperLimit (src/Tests.st) [0ms]
+    PASS [7/17] TEST_PROGRAM::CraneTravellingForwardsBackToLifting (src/Tests.st) [0ms]
+    PASS [8/17] TEST_PROGRAM::CraneLoweringForwardsToTravelling (src/Tests.st) [0ms]
+    PASS [9/17] TEST_PROGRAM::CraneOverloadFromAnyMotionForcesFault (src/Tests.st) [0ms]
+    PASS [10/17] TEST_PROGRAM::CraneOverloadFromParkedFaults (src/Tests.st) [0ms]
+    PASS [11/17] TEST_PROGRAM::CraneFaultHoldsUntilAReset (src/Tests.st) [0ms]
+    PASS [12/17] TEST_PROGRAM::CraneAbbAdapterDecodesStatusWordIsolated (src/Tests.st) [0ms]
+    PASS [13/17] TEST_PROGRAM::CraneSiemensAdapterDecodesStatusWordIsolated (src/Tests.st) [0ms]
+    PASS [14/17] TEST_PROGRAM::CraneTravelFaultDrivesControllerFault (src/Tests.st) [0ms]
+    PASS [15/17] TEST_PROGRAM::CraneAllCommandsAtOncePicksLift (src/Tests.st) [0ms]
+    PASS [16/17] TEST_PROGRAM::CraneEmptyCommandsHoldParked (src/Tests.st) [0ms]
+    PASS [17/17] TEST_PROGRAM::CraneCountsTheHoistsOperatingTime (src/Tests.st) [0ms]
+    17 passed, 0 failed, 0 errors (8593ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`, from the top: the interface `IHoistDrive` and its two
+   adapters, the interface `ICraneState` and its five states, then `CraneController`. The fault
+   state decides the one way out of a fault:
+
+    ```st
+    IF ResetCommand AND NOT DriveFault AND NOT Overload AND NOT LiftCommand AND NOT TravelCommand AND NOT LowerCommand THEN
+        OnExecute := INT#0;
+    ELSE
+        OnExecute := INT#90;
+    END_IF;
+    ```
+
+    In every scan, `Main` passes both drives' status and fault words to `Crane.ReadDriveStatus`,
+    runs `Crane.Update` with the pendant, the limit, the overload and the reset, and switches one
+    output per motion. It calls `Crane.Initialize` only in its first scan.
+
+5. Read `CraneCountsTheHoistsOperatingTime` at the end of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#50ms'}`, the crane task's cycle time, and `TEST_FINISHED()` it
+   runs once per 50 ms cycle in simulated time: lift for 30 cycles, stop for 10, and lower from
+   cycle 41.
+
+## What happened
+
+**One interface for two vendors.** The ABB drive reports running in bit 2 (`16#0004`) and the
+Siemens drive in bit 10 (`16#0400`); both report a fault in bit 3 (`16#0008`). Each adapter puts its
+vendor's namespace in front of the drive's fault code, `16#A0000000` for ABB and `16#50000000` for
+Siemens, so an ABB fault `16#44` reads as `16#A0000044` and a Siemens fault `16#55` as
+`16#50000055`, as `CraneAdapterNormalizesDriveFault` and `CraneTravelFaultDrivesControllerFault`
+check.
+
+**States as objects.** Each state's `OnExecute` returns the next state's number: lifting returns 90
+on a drive fault, an overload or the upper limit, hands over to travelling or lowering in one scan
+when lift is released and another motion is held, and parks otherwise. The controller swaps
+`Current` when the number changes and runs one drive at a time, stopping the other also on a
+direct hand-over. Lowering runs the hoist with a negative speed and switches `HoistDownOut`.
+
+**A fault holds until a deliberate reset.** In `CraneFaultHoldsUntilAReset` the crane stays in
+fault while the drive still reports its fault, while the drives are healthy but nobody resets,
+and when the reset comes with lift held; only a reset with the cause gone and no motion held parks
+it, and a new lift command lifts. The second Try-it drops the last condition, and the reset parks
+the crane with lift held, ready to lift in the next scan. Reaching the upper limit is a fault too:
+after a reset with the limit still made, lift is refused and lowering allowed, as
+`ClassicCraneStopsAtTheUpperLimitAndResets` checks and the first Try-it breaks.
+
+**Setup in the first scan.** The program used to call `Crane.Initialize` in every scan, which put
+the crane back in parked each time: a fault vanished with its cause, and the states were in effect
+only parked's table. `Main` now sets the crane up once.
+
+**Counting the hoist's use.** `ONTIME` adds, in each cycle the hoist runs, the time since its call
+before, and nothing in its first call. By cycle 30 it has 1.45 s, so 1 whole second; parked, it
+adds nothing; lowering adds 50 ms a cycle from cycle 41, which completes the second second at
+cycle 51. The hoist has started twice. A crane's design life is counted in hours of use, which is
+why such a record is kept.
+
+**Blocks or objects.** The classic block decodes the drives and runs every motion in one `CASE`: a
+further vendor means more bit masks in the same block, and a further motion a branch and new exits
+in the others. In the OOP project a vendor is one more adapter, and a motion one more state, its
+number in `ResolveState` and its exits in the states that lead to it.
 
 ```mermaid
-classDiagram
-    class IHoistDrive {
-        <<interface>>
-        +IsRunning : BOOL
-        +HasFault : BOOL
-        +FaultCode : DWORD
-        +Run(SpeedPct)
-        +Stop()
-    }
-    IHoistDrive <|.. AbbHoistAdapter
-    IHoistDrive <|.. SiemensTravelAdapter
-
-    class ICraneState {
-        <<interface>>
-        +StateId : INT
-        +OnExecute(LiftCommand, TravelCommand, LowerCommand, UpperLimit, Overload, DriveFault) INT
-    }
-    ICraneState <|.. ParkedState
-    ICraneState <|.. LiftingState
-    ICraneState <|.. TravellingState
-    ICraneState <|.. LoweringState
-    ICraneState <|.. CraneFaultState
-
-    class CraneController {
-        +Initialize()
-        +InjectDriveStatus(HoistStatus, TravelStatus)
-        +Update(LiftCommand, TravelCommand, LowerCommand, UpperLimit, Overload) INT
-        +CurrentStateId : INT
-        +NormalizedFaultCode : DWORD
-        +HoistRunning : BOOL
-    }
-    CraneController *-- AbbHoistAdapter : Hoist
-    CraneController *-- SiemensTravelAdapter : Travel
-    CraneController o-- IHoistDrive : HoistDrive, TravelDrive
-    CraneController *-- ParkedState
-    CraneController *-- LiftingState
-    CraneController *-- TravellingState
-    CraneController *-- LoweringState
-    CraneController *-- CraneFaultState
-    CraneController o-- ICraneState : Current
+stateDiagram-v2
+    [*] --> Parked
+    Parked --> Lifting: lift, limit not made
+    Parked --> Travelling: travel
+    Parked --> Lowering: lower
+    Lifting --> Parked: lift released
+    Travelling --> Parked: travel released
+    Lowering --> Parked: lower released
+    Parked --> Fault: drive fault or overload
+    Lifting --> Fault: drive fault, overload or upper limit
+    Travelling --> Fault: drive fault or overload
+    Lowering --> Fault: drive fault or overload
+    Fault --> Parked: reset, cause gone, no motion held
 ```
 
-The `IHoistDrive` interface, both adapters, the `ICraneState`
-interface, the five state FBs, and `CraneController` are all defined
-in this example. The OSCAT library is not directly composed here — the
-example builds its own minimal contracts.
+The diagram leaves out the hand-overs from one motion to another in a single scan.
 
-State id numbering: `0=Parked, 10=Lifting, 20=Travelling, 30=Lowering,
-90=Fault`.
+## Try it yourself
 
-## What happens at runtime
+- Let the classic controller lift on through the upper limit: in `non-oop/src/Main.st`, change
+  `IF Fault OR UpperLimit THEN` to `IF Fault THEN` and run the classic tests again:
 
-```mermaid
-sequenceDiagram
-    participant Main
-    participant C as CraneController
-    participant H as HoistDrive (IHoistDrive)
-    participant T as TravelDrive (IHoistDrive)
-    participant S as Current (ICraneState)
-    Main->>C: Update(LiftCommand, TravelCommand, LowerCommand, ...)
-    C->>H: read HasFault, FaultCode
-    C->>T: read HasFault, FaultCode
-    C->>S: OnExecute(... DriveFault := H.HasFault OR T.HasFault ...)
-    S-->>C: NextId
-    alt NextId differs
-        C->>C: ResolveState(NextId)
-        Note over C: switch Current to the new state
-    end
-    alt NextId = Lifting
-        C->>H: Run(SpeedPct := 40)
-    else NextId = Travelling
-        C->>T: Run(SpeedPct := 35)
-    else
-        C->>H: Stop()
-        C->>T: Stop()
-    end
-    C-->>Main: CurrentStateId
-```
+    ```bash
+    trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/non-oop
+    ```
 
-## The keystone
+    ```text
+    FAIL [2/3] TEST_PROGRAM::ClassicCraneStopsAtTheUpperLimitAndResets src/Tests.st:28 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 90, actual 10
+    2 passed, 1 failed, 0 errors (5323ms)
+    ```
 
-```st
-(* CraneController.Update — vendor-neutral and state-driven *)
-DriveFault := HoistDrive.HasFault OR TravelDrive.HasFault;
-IF HoistDrive.HasFault THEN
-    NormalizedFaultCodeValue := HoistDrive.FaultCode;
-ELSIF TravelDrive.HasFault THEN
-    NormalizedFaultCodeValue := TravelDrive.FaultCode;
-END_IF;
-NextId := Current.OnExecute(LiftCommand := LiftCommand, TravelCommand := TravelCommand,
-    LowerCommand := LowerCommand, UpperLimit := UpperLimit, Overload := Overload, DriveFault := DriveFault);
-IF NextId <> CurrentStateIdValue THEN
-    Current := ResolveState(StateId := NextId);
-END_IF;
-```
+    The hoist goes on lifting into the limit, as this controller did before. Change it back
+    afterwards.
+- Let a reset clear a fault with a motion held: in `oop/src/Main.st`, change
+  `IF ResetCommand AND NOT DriveFault AND NOT Overload AND NOT LiftCommand AND NOT TravelCommand AND NOT LowerCommand THEN`
+  to `IF ResetCommand AND NOT DriveFault AND NOT Overload THEN` and run the OOP tests again:
 
-Vendor bit-decoding lives only in each adapter's `ConfigureRaw`. Each
-state decides its own exits (lift released → forward to travel-or-lower
-in one scan, see `LiftingState.OnExecute`). Adding a Hold state at
-`INT#40` is a new FB and one more `ResolveState` arm; no edit to the
-existing states. Replacing the Siemens travel with a Schneider drive is
-a new `SchneiderTravelAdapter IMPLEMENTS IHoistDrive` and one
-assignment in `Initialize` — no change to the state machine or the
-controller.
+    ```bash
+    trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [11/17] TEST_PROGRAM::CraneFaultHoldsUntilAReset src/Tests.st:150 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 90, actual 0
+    16 passed, 1 failed, 0 errors (8466ms)
+    ```
 
-- [Adapter](../../../docs/guides/oop-concepts-in-st.md#adapter)
-- [State](../../../docs/guides/oop-concepts-in-st.md#state)
+    The reset parks the crane with lift held, and the next scan would lift. Change it back
+    afterwards.
+- Many cranes let the operator lower a load after an overload. Change the states so that an
+  overload refuses lifting but allows lowering, without a fault, and work out the states for lift,
+  an overload while lifting, lower, the overload gone, and lift, before you write the test.
 
-ST mechanics used:
+## Reference
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+- Patterns used: [adapter](../../../docs/guides/oop-concepts-in-st.md#adapter) and
+  [state](../../../docs/guides/oop-concepts-in-st.md#state), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface),
+  [polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out:
+    - the safety functions themselves: a real crane's overload, limit and emergency stop act
+      through safety-rated circuits, and a program like this one reports and follows them;
+    - a speed reference and ramps: the controller passes 40 % to the hoist and 35 % to the travel
+      drive, and the adapters keep only whether the drive runs;
+    - a lower limit, end-of-travel limits and slack-rope detection;
+    - a pause when the operator reverses the hoist from lifting straight to lowering;
+    - a table that translates each vendor's fault codes into plant codes.
+- When not to use this: one drive vendor and one or two motions, where the classic block is
+  shorter; the patterns earn their cost on a refurbished crane that mixes vendors, or when a
+  further motion is likely.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interfaces, the adapters, the states, the controller and `Main`, and `oop/src/Tests.st`, the
+  OOP project. The OOP project's `io.toml` declares a Modbus RTU device (slave 111 on
+  `loop://crane-hoist-drive`) and a simulated EtherCAT master, and switches the hoist and travel
+  outputs off in its safe state; its `runtime.toml` starts an OPC UA server.
 
-## What this demo doesn't show
-
-- **Real drive polling.** `InjectDriveStatus` feeds the two status
-  words synthetically so tests can drive faults deterministically.
-  Production code would bind the ABB hoist and Siemens travel registers
-  through `io.toml` and `Configuration.st` instead.
-- **Speed ramping.** The lifting state issues `Run(SpeedPct := 40)`
-  and the travelling state `Run(SpeedPct := 35)` as fixed values. Real
-  cranes ramp speed against an operator-pendant analog input.
-- **Fault-code translation tables.** Each adapter prefixes the raw
-  word with a vendor namespace nibble (`0xA000_____` for ABB,
-  `0x5000_____` for Siemens). Real systems map these to a normalized
-  application code via lookup; this demo passes the raw word through.
-- **Per-motion safety chains.** The state machine treats `UpperLimit`
-  as a fault out of `LiftingState` only. A real crane has lower-limit,
-  end-of-travel, and slack-cable detection per motion, each with its
-  own fault routing.
-
-## When NOT to use this
-
-- Single-vendor crane with one motion (hoist only) and no future drive
-  swaps.
-- A bridge that already runs two-state IF-only logic (idle/lifting)
-  with a single fault flag — the procedural version is shorter.
-- Greenfield cell where the BOM is fixed and SCADA does not need a
-  unified fault namespace.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -194,44 +241,12 @@ ST mechanics used:
 | `Crane.LowerCommand` | `%IX0.2` | IN |
 | `Crane.UpperLimit` | `%IX0.3` | IN |
 | `Crane.Overload` | `%IX0.4` | IN |
-| `Crane.HoistEnableOut` | `%QX0.0` | OUT |
+| `Crane.ResetCommand` | `%IX0.5` | IN |
+| `Crane.HoistStatusWord` | `%IW2` | IN |
+| `Crane.HoistFaultWord` | `%IW4` | IN |
+| `Crane.TravelStatusWord` | `%IW6` | IN |
+| `Crane.TravelFaultWord` | `%IW8` | IN |
+| `Crane.HoistUpOut` | `%QX0.0` | OUT |
 | `Crane.TravelEnableOut` | `%QX0.1` | OUT |
 | `Crane.AlarmOut` | `%QX0.2` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-rtu` (slave 111 on
-`loop://crane-hoist-drive`, 19200/even, 250 ms timeout) and
-`ethercat` (simulated master, 1000 µs cycle). Safe-state forces
-`Crane.HoistEnableOut := FALSE` on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:crane-hoist-adapter-state`): `Crane.CurrentStateId`,
-`Crane.NormalizedFaultCode`, `Crane.HoistRunning`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/non-oop
-trust-dev test --project examples/OSCAT/crane_hoist_adapter_state/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Adapter + State. The OOP version moves decisions behind
-named function-block instances and an interface contract; the non-oop
-version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `Crane.HoistDownOut` | `%QX0.3` | OUT |

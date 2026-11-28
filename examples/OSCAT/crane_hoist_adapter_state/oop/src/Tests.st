@@ -4,7 +4,7 @@ VAR
 END_VAR
 
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 ASSERT_TRUE(IN := Crane.HoistRunning);
 ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
@@ -16,7 +16,7 @@ VAR
 END_VAR
 
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0008, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0008, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 ASSERT_EQUAL(EXPECTED := DWORD#16#A0000044, ACTUAL := Crane.NormalizedFaultCode);
 END_TEST_PROGRAM
@@ -31,7 +31,7 @@ VAR
 END_VAR
 
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 
 (* Lift command -> Lifting state *)
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
@@ -53,7 +53,7 @@ END_VAR
 
 (* Lifting -> Travelling (lift off, travel on) *)
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := TRUE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 END_TEST_PROGRAM
@@ -64,7 +64,7 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := TRUE, UpperLimit := FALSE, Overload := FALSE));
 END_TEST_PROGRAM
@@ -75,7 +75,7 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 (* UpperLimit hit while lifting -> Fault *)
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := TRUE, Overload := FALSE));
@@ -87,7 +87,7 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 (* Travel first *)
 ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := TRUE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 (* Drop travel, raise lift *)
@@ -100,7 +100,7 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 (* Lower first *)
 ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := TRUE, UpperLimit := FALSE, Overload := FALSE));
 (* Drop lower, raise travel *)
@@ -117,7 +117,7 @@ END_VAR
 
 (* During Lifting *)
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := TRUE));
 END_TEST_PROGRAM
@@ -128,22 +128,28 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := TRUE));
 END_TEST_PROGRAM
 
-(* Fault state is terminal: any further Update returns 90 even when
-   inputs return to safe. *)
-TEST_PROGRAM CraneFaultStateIsTerminal
+(* A fault holds until the operator resets it with its cause gone and no motion commanded: a reset
+   while the hoist drive still reports its fault is refused, healthy drives alone leave the crane in
+   fault, a reset while lift is held is refused, and a reset with both gone parks the crane, which
+   then lifts on a new command. Catches a fault that clears itself, a reset that restarts a held
+   motion, and a fault that no reset clears. *)
+TEST_PROGRAM CraneFaultHoldsUntilAReset
 VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0008, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0008, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
-(* Even with healthy inputs, the fault state holds *)
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE, ResetCommand := TRUE));
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0000, HoistFaultWord := WORD#16#0000, TravelStatus := WORD#16#0000, TravelFaultWord := WORD#16#0000);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
+ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE, ResetCommand := TRUE));
+ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE, ResetCommand := TRUE));
+ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 END_TEST_PROGRAM
 
 (* Per-adapter isolation: AbbHoistAdapter alone, no controller. ABB
@@ -154,23 +160,23 @@ VAR
 END_VAR
 
 (* Idle: no running, no fault *)
-Abb.ConfigureRaw(StatusWord := WORD#16#0000, FaultRaw := WORD#16#0000);
+Abb.ReadStatus(StatusWord := WORD#16#0000, FaultRaw := WORD#16#0000);
 ASSERT_FALSE(IN := Abb.IsRunning);
 ASSERT_FALSE(IN := Abb.HasFault);
 
 (* Running bit set *)
-Abb.ConfigureRaw(StatusWord := WORD#16#0004, FaultRaw := WORD#16#0000);
+Abb.ReadStatus(StatusWord := WORD#16#0004, FaultRaw := WORD#16#0000);
 ASSERT_TRUE(IN := Abb.IsRunning);
 ASSERT_FALSE(IN := Abb.HasFault);
 
 (* Fault bit set *)
-Abb.ConfigureRaw(StatusWord := WORD#16#0008, FaultRaw := WORD#16#0044);
+Abb.ReadStatus(StatusWord := WORD#16#0008, FaultRaw := WORD#16#0044);
 ASSERT_FALSE(IN := Abb.IsRunning);
 ASSERT_TRUE(IN := Abb.HasFault);
 ASSERT_EQUAL(EXPECTED := DWORD#16#A0000044, ACTUAL := Abb.FaultCode);
 
 (* Both bits at once: running and faulted (status word ambiguous) *)
-Abb.ConfigureRaw(StatusWord := WORD#16#000C, FaultRaw := WORD#16#0011);
+Abb.ReadStatus(StatusWord := WORD#16#000C, FaultRaw := WORD#16#0011);
 ASSERT_TRUE(IN := Abb.IsRunning);
 ASSERT_TRUE(IN := Abb.HasFault);
 ASSERT_EQUAL(EXPECTED := DWORD#16#A0000011, ACTUAL := Abb.FaultCode);
@@ -185,21 +191,21 @@ VAR
 END_VAR
 
 (* Idle *)
-Sie.ConfigureRaw(StatusWord := WORD#16#0000, FaultRaw := WORD#16#0000);
+Sie.ReadStatus(StatusWord := WORD#16#0000, FaultRaw := WORD#16#0000);
 ASSERT_FALSE(IN := Sie.IsRunning);
 ASSERT_FALSE(IN := Sie.HasFault);
 
 (* Running bit (0x0400 — Siemens-specific) *)
-Sie.ConfigureRaw(StatusWord := WORD#16#0400, FaultRaw := WORD#16#0000);
+Sie.ReadStatus(StatusWord := WORD#16#0400, FaultRaw := WORD#16#0000);
 ASSERT_TRUE(IN := Sie.IsRunning);
 ASSERT_FALSE(IN := Sie.HasFault);
 
 (* ABB bit (0x0004) does NOT register on Siemens adapter *)
-Sie.ConfigureRaw(StatusWord := WORD#16#0004, FaultRaw := WORD#16#0000);
+Sie.ReadStatus(StatusWord := WORD#16#0004, FaultRaw := WORD#16#0000);
 ASSERT_FALSE(IN := Sie.IsRunning);
 
 (* Siemens fault uses 0x0008 like ABB but its FaultCode prefix is 0x5000_____ *)
-Sie.ConfigureRaw(StatusWord := WORD#16#0008, FaultRaw := WORD#16#0055);
+Sie.ReadStatus(StatusWord := WORD#16#0008, FaultRaw := WORD#16#0055);
 ASSERT_TRUE(IN := Sie.HasFault);
 ASSERT_EQUAL(EXPECTED := DWORD#16#50000055, ACTUAL := Sie.FaultCode);
 END_TEST_PROGRAM
@@ -212,7 +218,7 @@ VAR
 END_VAR
 Crane.Initialize();
 (* Hoist healthy, travel faulted *)
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0008);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0008, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Crane.Update(LiftCommand := FALSE, TravelCommand := TRUE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE));
 (* Fault code must be travel-side namespace (0x5000_____), not hoist *)
 ASSERT_EQUAL(EXPECTED := DWORD#16#50000055, ACTUAL := Crane.NormalizedFaultCode);
@@ -224,7 +230,7 @@ VAR
     Crane : CraneController;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.Update(LiftCommand := TRUE, TravelCommand := TRUE, LowerCommand := TRUE, UpperLimit := FALSE, Overload := FALSE));
 END_TEST_PROGRAM
 
@@ -235,10 +241,47 @@ VAR
     I : INT;
 END_VAR
 Crane.Initialize();
-Crane.InjectDriveStatus(HoistStatus := WORD#16#0004, TravelStatus := WORD#16#0400);
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0004, HoistFaultWord := WORD#16#0044, TravelStatus := WORD#16#0400, TravelFaultWord := WORD#16#0055);
 FOR I := 1 TO 10 DO
     Crane.Update(LiftCommand := FALSE, TravelCommand := FALSE, LowerCommand := FALSE, UpperLimit := FALSE, Overload := FALSE);
 END_FOR;
 ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Crane.CurrentStateId);
 ASSERT_FALSE(IN := Crane.HoistRunning);
+END_TEST_PROGRAM
+
+(* In simulated time, at 50 ms a cycle, the crane task's cycle time: lift for 30 cycles, stop for
+   10 and lower from cycle 41. The hoist's OntimeMeter adds, in each cycle the hoist runs, the time
+   since its call before, and nothing in its first call: 1.45 s by cycle 30, so 1 whole second;
+   nothing while the crane is parked; then 50 ms a cycle of lowering, so 500 ms at cycle 41 and the
+   second second complete at cycle 51. Lowering runs the hoist as lifting does, and the hoist has
+   started twice. Catches lowering that does not run the hoist and a meter that counts while the
+   crane is parked. *)
+{attribute 'test_cycle' := 'T#50ms'}
+TEST_PROGRAM CraneCountsTheHoistsOperatingTime
+VAR
+    Crane : CraneController;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Crane.Initialize();
+END_IF;
+Crane.ReadDriveStatus(HoistStatus := WORD#16#0000, HoistFaultWord := WORD#16#0000, TravelStatus := WORD#16#0000, TravelFaultWord := WORD#16#0000);
+Crane.Update(LiftCommand := Cycle <= 30, TravelCommand := FALSE, LowerCommand := Cycle > 40, UpperLimit := FALSE, Overload := FALSE);
+IF Cycle = 30 THEN
+    ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Crane.CurrentStateId);
+    ASSERT_EQUAL(EXPECTED := UDINT#1, ACTUAL := Crane.HoistRunSeconds);
+    ASSERT_EQUAL(EXPECTED := UDINT#1, ACTUAL := Crane.HoistStarts);
+ELSIF Cycle = 40 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Crane.CurrentStateId);
+    ASSERT_FALSE(IN := Crane.HoistRunning);
+    ASSERT_EQUAL(EXPECTED := UDINT#1, ACTUAL := Crane.HoistRunSeconds);
+ELSIF Cycle = 60 THEN
+    ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Crane.CurrentStateId);
+    ASSERT_TRUE(IN := Crane.HoistRunning);
+    ASSERT_EQUAL(EXPECTED := UDINT#2, ACTUAL := Crane.HoistRunSeconds);
+    ASSERT_EQUAL(EXPECTED := UDINT#2, ACTUAL := Crane.HoistStarts);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
