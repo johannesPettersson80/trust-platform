@@ -1,191 +1,172 @@
-# Shift Order Queue — Composition
+# Shift Order Queue: The Line Pulls Its Next Order
 
-A production line buffers shift orders that arrive from MES planning. The
-line consumes them in arrival order — the first order in is the first
-order produced. The behaviour is naturally FIFO. This compact showcase
-wires `DwordFifo16` from the OSCAT OOP library directly inside `Main` so
-the call sequence the ST tests verify is the whole program.
+A production line takes its orders from MES planning. They queue in the order they come, and the
+line works one at a time and pulls the next one itself as soon as it has none. Run the classic
+version, built on OSCAT's `FIFO_16`, and the OOP version, built on the OSCAT OOP library's
+`DwordFifo16`, and watch tests in simulated time run a shift and build up a backlog. You learn how
+a line pulls work from a queue, what a queue should count, and what carries over when the shift
+ends.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (11 lines). Use it when:
+- A line that pulls its work starts the oldest waiting order as soon as it has none: when it is
+  idle and an order comes, and when it is done with one and another is waiting.
+- The queue counts the orders waiting, not the one in progress, and flags a backlog when 8 are
+  waiting, so planning sees the line falling behind.
+- At the shift's end, the orders that carry over to the next shift are the waiting ones and the one
+  in progress. The example `production_queue` builds the same FIFO the other way round: the cell
+  asks for its next order.
 
-- One order slot — the next order overwrites the previous one with no
-  buffer.
-- Orders arrive at the same rate as production consumes them, so a queue
-  never has more than one entry.
-- Queue plumbing is never reused on another tag (no second queue for
-  rework orders, no separate queue for tooling-change requests).
+## What you need
 
-The OOP version uses `DwordFifo16` without adding custom function blocks
-of its own. It earns its cost on the first reuse — when a second tag
-needs the same arrival-order buffer, you instantiate two named components
-instead of duplicating the underlying `FIFO_16` raw call sequence.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (11 lines) drives the raw `FIFO_16` FB through the
-OSCAT pulse contract: every call passes `DIN`, `E`, `RD`, `WD`, `RST`
-even when only one matters. The reader has to know that `WD := TRUE`
-means "write the value", that `RD := TRUE` means "pop", that you must
-keep `E := TRUE` between calls or the queue is disabled, and that the
-output `DOUT` only reflects the popped value when `RD := TRUE`. Adding a
-second queue means duplicating this whole protocol; adding a guard for
-"don't push if full" means reading `ShiftQueue.FULL` between every push.
-By the second usage the call sites read more like a transcribed
-schematic than reusable component code.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/shift_order_queue/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IDwordQueue {
-        <<interface>>
-        +Initialize()
-        +Reset()
-        +Push(Value : DWORD) BOOL
-        +TryPop() BOOL
-        +Empty : BOOL
-        +Full : BOOL
-        +Value : DWORD
-    }
-    IComponent <|-- IDwordQueue
-    IDwordQueue <|.. DwordFifo16
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/shift_order_queue/non-oop
+    PASS [1/2] TEST_PROGRAM::ShiftOrderQueueClassicReturnsFirstOrderFirst (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ShiftOrderQueueClassicRunsAShift (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5195ms)
+    ```
 
-    class DwordFifo16 {
-        +QueueFb : FIFO_16
-        +Capacity : UINT (16)
-    }
+2. Read the classic program, `non-oop/src/Main.st`. Its function block `ClassicShiftOrderQueue`
+   takes the rising edges of `NewOrder`, `OrderDone` and `ShiftEnd`. A done order frees the line,
+   a new order goes into the FIFO, and then the line pulls:
 
-    class Main {
-        +ShiftQueue : DwordFifo16
-        +NextShiftOrder : DWORD
-    }
-    Main *-- DwordFifo16
-```
+    ```st
+    IF CurrentOrder = DWORD#0 AND NOT Orders.EMPTY THEN
+        Orders(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+        CurrentOrder := Orders.DOUT;
+        WaitingCount := WaitingCount - 1;
+    END_IF;
+    IF ShiftEndEdge.Q THEN
+        CarriedOver := WaitingCount + BOOL_TO_INT(CurrentOrder <> DWORD#0);
+    END_IF;
+    ```
 
-`DwordFifo16` and the `IDwordQueue` interface come from the OSCAT OOP
-library. `FIFO_16` is the underlying raw OSCAT function block; the OOP
-wrapper hides the pulse-and-enable protocol behind named methods. This
-example defines no FBs of its own — it shows the call sequence and how
-the component integrates.
+    Order number 0 means no order. `FIFO_16` reports only empty and full, so the block counts the
+    waiting orders itself.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/shift_order_queue/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/shift_order_queue/oop
+    PASS [1/8] TEST_PROGRAM::ShiftOrderQueueComponentReturnsFirstOrderFirst (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::ShiftOrderQueuePreservesFifoOrderForMultipleShifts (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::ShiftOrderQueueEmptyAfterReset (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::ShiftOrderQueueRefusesOverflow (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::ShiftOrderQueuePushPopInterleavingKeepsOrder (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::ShiftOrderQueueResetClearsResidualState (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::ShiftOrderQueueRunsAShift (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::ShiftOrderQueueFlagsABacklog (src/Tests.st) [0ms]
+    8 passed, 0 failed, 0 errors (7537ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `ShiftOrderQueue` does the same with `Push` and
+   `TryPop`; its line pulls with:
+
+    ```st
+    IF CurrentValue = DWORD#0 THEN
+        IF Orders.TryPop() THEN
+            CurrentValue := Orders.Value;
+            WaitingValue := WaitingValue - INT#1;
+        END_IF;
+    END_IF;
+    ```
+
+    `Main` calls `Queue.Initialize(BacklogLimit := INT#8)` in its first scan and `Queue.Update` in
+    every scan.
+
+5. Read `ShiftOrderQueueRunsAShift` in `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs once per 100 ms cycle in
+   simulated time, one event a cycle: orders `16#3001`, `16#3002` and `16#3003` in cycles 1, 3
+   and 5, the line done in cycles 7, 11 and 13, and the shift's end in cycle 9.
+
+## What happened
+
+**The line pulls.** `16#3001` comes in cycle 1 to an idle line and starts at once. `16#3002` and
+`16#3003` wait, two orders. The line is done in cycle 7 and pulls `16#3002`. In cycles 11 and 13 it
+pulls `16#3003`, then finds nothing and shows 0. The second Try-it pulls only on a done order: the
+idle line never starts `16#3001` (12289), and the order it should be working stays counted as
+waiting, which brings the backlog on one order early.
+
+**What carries over.** The shift ends in cycle 9 with one order waiting and one in progress, and
+two carry over. The first Try-it counts only the waiting one.
+
+**A backlog.** In `ShiftOrderQueueFlagsABacklog`, nine orders come while the line works the first:
+eight wait at cycle 17, which reaches the limit, and the backlog clears in cycle 19, when the line
+is done and pulls the next.
 
 ```mermaid
 sequenceDiagram
-    participant Main
-    participant SQ as ShiftQueue (DwordFifo16)
-    Main->>SQ: Initialize()
-    Main->>SQ: Reset()
-    Main->>SQ: Push(Value := 0x3001)
-    SQ-->>Main: TRUE (first order enqueued)
-    Main->>SQ: Push(Value := 0x3002)
-    SQ-->>Main: TRUE (second order enqueued)
-    Main->>SQ: TryPop()
-    alt Empty was FALSE
-        SQ-->>Main: TRUE
-        Main->>SQ: Value
-        SQ-->>Main: 0x3001 (oldest order)
-    else Empty was TRUE
-        SQ-->>Main: FALSE (no order to consume)
-    end
+    participant MES
+    participant Q as Queue (ShiftOrderQueue)
+    participant L as Line
+    MES->>Q: NewOrder (rising edge), OrderId
+    Q->>L: CurrentOrder, the oldest waiting, as soon as the line has none
+    L->>Q: OrderDone (rising edge)
+    Q-->>MES: WaitingCount, Backlog, CarriedOver at ShiftEnd
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Push orders as they arrive; pop in arrival order. *)
-ShiftQueue.Initialize();
-ShiftQueue.Reset();
-IF ShiftQueue.Push(Value := DWORD#16#3001) THEN
-END_IF;
-IF ShiftQueue.Push(Value := DWORD#16#3002) THEN
-END_IF;
-IF ShiftQueue.TryPop() THEN
-    NextShiftOrder := ShiftQueue.Value;
-END_IF;
-```
+- Carry over only the waiting orders: in `non-oop/src/Main.st`, change
+  `CarriedOver := WaitingCount + BOOL_TO_INT(CurrentOrder <> DWORD#0);` to
+  `CarriedOver := WaitingCount;` and run the classic tests again:
 
-`Push` returns FALSE on overflow (capacity 16); `TryPop` returns FALSE on
-underflow. Both are safe to call unconditionally — the component owns
-the guard. The raw `FIFO_16` pulse contract (`DIN`, `E`, `RD`, `WD`,
-`RST`) disappears behind two named methods.
+    ```bash
+    trust-dev test --project examples/OSCAT/shift_order_queue/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ShiftOrderQueueClassicRunsAShift src/Tests.st:41 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 2, actual 1 (cycle 9, t = T#800ms)
+    1 passed, 1 failed, 0 errors (5203ms)
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The order in progress is forgotten at the handover. Change it back afterwards.
+- Pull only when an order is done: in `oop/src/Main.st`, change `IF CurrentValue = DWORD#0 THEN` to
+  `IF DoneEdge.Q THEN` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/shift_order_queue/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [7/8] TEST_PROGRAM::ShiftOrderQueueRunsAShift src/Tests.st:161 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 12289, actual 0 (cycle 1, t = T#0s)
+    FAIL [8/8] TEST_PROGRAM::ShiftOrderQueueFlagsABacklog src/Tests.st:199 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 15, t = T#1400ms)
+    6 passed, 2 failed, 0 errors (7376ms)
+    ```
 
-## What this demo doesn't show
+    An idle line waits for a done signal that never comes. Change it back afterwards.
+- Give the line a minimum gap between orders, for a changeover of 2 s, and work out in which
+  cycle of the first test it pulls `16#3002`.
 
-- **Capacity-full handling.** `Push` returns FALSE on overflow but `Main`
-  uses `IF ... THEN END_IF` and discards the result. A real shift-order
-  queue would log the overflow ("planning is over-committing the line")
-  or backpressure the source.
-- **Underflow as a UI signal.** `TryPop` on an empty queue returns FALSE;
-  `Main` simply skips the assignment. A real HMI would surface "no
-  pending orders" so operators don't think the line is broken.
-- **Order metadata.** Pushed values are bare 32-bit codes (`0x3001`,
-  `0x3002`). A real MES integration pairs each ID with a recipe, due
-  date, lot count, and customer.
-- **Multi-queue composition.** One queue is the whole program. A real
-  line often pairs an order queue (FIFO) with a fault stack (LIFO) and a
-  rework queue (FIFO). The same `DwordFifo16` and `DwordStack16` would
-  compose cleanly.
+## Reference
 
-## When NOT to use this
-
-- One-order, one-slot line — a single `DWORD` variable is shorter than
-  two FBs.
-- Orders that must be consumed in priority order, not arrival order:
-  use a sorted structure or a priority queue, not `DwordFifo16`.
-- Plant that already has an MES order-management library you must use;
-  bringing in `DwordFifo16` would duplicate plumbing.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. There is no MES, no
-operator HMI, no priority handling, no MQTT order bus, no historian.
-Process values are local literals so the ST tests exercise the FIFO
-behaviour without external devices.
-
-For composition combined with state machines and queues inside a real
-plant see `cip_wash_state/oop` (State pattern with cycle counter) or
-`pharma_filling_builder_state/oop` (Builder + State pairing recipes
-with queues).
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/shift_order_queue/non-oop
-trust-dev test --project examples/OSCAT/shift_order_queue/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composition (compact showcase). The OOP version moves the
-pulse-and-enable protocol behind a named component object with a tidy
-public surface; the non-oop version inlines the raw `FIFO_16` calls in
-procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  queue holds a FIFO and three edge detectors.
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: the connection to MES and the line (the programs keep the signals as
+  variables), order priorities, and keeping the queue through a power cut.
+- When not to use this: a line whose sequence MES sends step by step, or orders that wait more
+  than 16 deep.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the queue and `Main`, and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or
+  outputs.
