@@ -32,28 +32,35 @@ VAR
     CommandId : DWORD;
     SafePH : BOOL;
 END_VAR
+(* An empty queue is not a rejection. *)
+IF NOT HasPending THEN
+    ExecuteNext := FALSE;
+    RETURN;
+END_IF;
 CASE PendingCommandType OF
     INT#1:
         RequiredVolume := REAL#120.0;
         CommandId := DWORD#16#C001;
     INT#2:
         RequiredVolume := REAL#250.0;
-        CommandId := DWORD#16#A001;
+        CommandId := DWORD#16#C002;
 ELSE
     RequiredVolume := REAL#80.0;
-    CommandId := DWORD#16#5001;
+    CommandId := DWORD#16#C003;
 END_CASE;
 SafePH := (CurrentPH >= REAL#4.0) AND (CurrentPH <= REAL#9.0);
-IF HasPending AND CalibrationValid AND SafePH AND (TankLevelMl >= RequiredVolume) THEN
+IF CalibrationValid AND SafePH AND (TankLevelMl >= RequiredVolume) THEN
     LastBeforePHValue := CurrentPH;
     LastCommandIdValue := CommandId;
     ExecutedCountValue := ExecutedCountValue + INT#1;
-    HasPending := FALSE;
     ExecuteNext := TRUE;
 ELSE
     RejectedCountValue := RejectedCountValue + INT#1;
     ExecuteNext := FALSE;
 END_IF;
+(* A rejection is final, as an execution: the command leaves the queue, and the operator issues it
+   again. *)
+HasPending := FALSE;
 END_METHOD
 
 PUBLIC PROPERTY ExecutedCount : INT
@@ -79,7 +86,13 @@ PROGRAM Main
 VAR
     Scheduler : ClassicDosingScheduler;
     PumpStart : BOOL;
+    Dosed : BOOL;
 END_VAR
-Scheduler.Enqueue(CommandType := INT#1);
-PumpStart := Scheduler.ExecuteNext(CalibrationValid := TRUE, TankLevelMl := REAL#1000.0, CurrentPH := REAL#7.2);
+(* The demonstration doses chlorine once, in the first scan; the pump start is a pulse of that scan. *)
+PumpStart := FALSE;
+IF NOT Dosed THEN
+    Scheduler.Enqueue(CommandType := INT#1);
+    PumpStart := Scheduler.ExecuteNext(CalibrationValid := TRUE, TankLevelMl := REAL#1000.0, CurrentPH := REAL#7.2);
+    Dosed := TRUE;
+END_IF;
 END_PROGRAM
