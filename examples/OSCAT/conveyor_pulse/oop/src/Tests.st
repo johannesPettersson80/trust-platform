@@ -163,3 +163,33 @@ ASSERT_TRUE(IN := Snap.Ready);
 ASSERT_FALSE(IN := Snap.Error);
 ASSERT_EQUAL(EXPECTED := WORD#0, ACTUAL := Snap.ErrorId);
 END_TEST_PROGRAM
+
+(* In simulated time, at 100 ms a cycle: enabled from the first cycle, the 500 ms generator starts
+   low, goes high at 500 ms and low again at 1 s, so its output is TRUE in cycles 6 to 10 and 16 to
+   17 and FALSE in the others; disabled from cycle 18 (1.7 s), in the middle of a pulse, it is FALSE
+   at once and stays so. Catches a pulse of the wrong length and an output left on after the
+   conveyor stops. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM ConveyorPulseRunsHalfASecondOnAndOff
+VAR
+    BeltPulse : PulseGenerator;
+    Cycle : INT;
+    Pulse : BOOL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    BeltPulse.Initialize();
+    BeltPulse.Configure(HighTime := T#500ms, LowTime := T#500ms);
+END_IF;
+BeltPulse.SetEnabled(Enabled := Cycle <= 17);
+Pulse := BeltPulse.Update();
+IF Cycle <= 17 THEN
+    ASSERT_EQUAL(EXPECTED := (((Cycle - 1) / 5) MOD 2) = 1, ACTUAL := Pulse);
+ELSE
+    ASSERT_FALSE(IN := Pulse);
+END_IF;
+IF Cycle = 25 THEN
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
