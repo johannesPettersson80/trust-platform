@@ -1,3 +1,6 @@
+(* The wind alarm program: it shows the anemometer's wind speed as a Beaufort force with OSCAT's
+   MS_TO_BFT and raises the wind alarm with HYST: on above 8 m/s, off again below 3 m/s, so a wind
+   that drops back to 5 m/s after a gust keeps the alarm on. *)
 PROGRAM Main
 VAR
     WindAlarm : HYST;

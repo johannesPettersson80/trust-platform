@@ -152,3 +152,52 @@ ASSERT_TRUE(IN := WindAlarm.Window);
 (* Drop below low limit: alarm clears *)
 ASSERT_FALSE(IN := WindAlarm.Update(MeasuredValue := REAL#1.0));
 END_TEST_PROGRAM
+
+(* A gust in simulated time, at the task's 100 ms: the wind blows 2 m/s for 1 s, gusts to 10 m/s for
+   1 s from cycle 11, drops to 5 m/s for 2 s from cycle 21 and to 2 m/s from cycle 41. The alarm is
+   off in the calm, on from cycle 11, still on at 5 m/s in cycle 40, inside the 3 to 8 m/s band, and
+   off from cycle 41. The forces are (v * 1.196172)^(2/3), rounded: 2 m/s is 1.79, force 2; 10 m/s
+   is 5.23, force 5; 5 m/s is 3.29, force 3. Catches an alarm without its band, which would clear
+   at 5 m/s, and a Beaufort force that is not rounded. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM WindSpeedAlarmHoldsThroughTheGust
+VAR
+    Converter : UnitConverter;
+    WindAlarm : HysteresisSwitch;
+    GustLimits : RealRange;
+    Cycle : INT;
+    Wind : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Converter.Initialize();
+    GustLimits.Low := REAL#3.0;
+    GustLimits.High := REAL#8.0;
+    WindAlarm.Initialize();
+    WindAlarm.SetLimits(Limits := GustLimits);
+END_IF;
+IF Cycle <= 10 THEN
+    Wind := REAL#2.0;
+ELSIF Cycle <= 20 THEN
+    Wind := REAL#10.0;
+ELSIF Cycle <= 40 THEN
+    Wind := REAL#5.0;
+ELSE
+    Wind := REAL#2.0;
+END_IF;
+WindAlarm.Update(MeasuredValue := Wind);
+IF Cycle = 10 THEN
+    ASSERT_FALSE(IN := WindAlarm.Q);
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := Wind));
+ELSIF Cycle = 11 THEN
+    ASSERT_TRUE(IN := WindAlarm.Q);
+    ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := Wind));
+ELSIF Cycle = 40 THEN
+    ASSERT_TRUE(IN := WindAlarm.Q);
+    ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := Wind));
+ELSIF Cycle = 41 THEN
+    ASSERT_FALSE(IN := WindAlarm.Q);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
