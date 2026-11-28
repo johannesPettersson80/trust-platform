@@ -2,6 +2,29 @@
 
 This file tracks implementation decisions made where PLCopen profiles or source documents leave room for interpretation.
 
+## 2026-11-28 - MC_Stop: holding the axis, its only abort, and buffered commands while stopping
+
+- Area: PLCopen Motion Part 1 single-axis profile, `MC_Stop`
+- PLCopen context: Part 1 v2.0 §3.3 ("While the axis is in state 'Stopping', no other FB can perform
+  any motion on the same axis"; Note 2: "As long as 'Execute' is high, the axis remains in the state
+  'Stopping' and may not be executing any other motion command"; `CommandAborted`: "aborted by switching
+  off power (only possibility to abort)"; the example's `MC_MoveVelocity`, issued while the stop is held,
+  reports an error) and Table 4 (`MC_Stop` "can be followed by a buffered command", activated by
+  "Done AND NOT Execute").
+- Decision:
+  - While the axis is in Stopping an aborting motion command is refused with `mcERR_InvalidState`, and a
+    buffered one (`mcBuffered`) is accepted, waits `Busy` without moving the axis and starts once the stop
+    is released.
+  - Several `MC_Stop` instances may hold one axis: it stays in Stopping until the last of them is
+    released. An instance that is no longer called keeps its hold.
+  - Switching the power off ends every stop's hold: each held `MC_Stop` reports `CommandAborted`, and the
+    axis is not taken back to Stopping when the power returns.
+  - An axis error while a stop holds the axis takes it to ErrorStop (§2.1); `MC_Reset` then returns it to
+    Stopping while a stop still holds it, and to Standstill otherwise.
+- Reason: read together, §3.3 and Table 4 say that the axis executes no other motion while it stops and
+  that a buffered command waits for the stop's release; the standard speaks of one stop, and one
+  operator's release must not lift another's stop.
+
 ## 2026-04-11 - PLCopen motion profile choices
 
 - Area: PLCopen Motion Parts 1 / 4 / 5 profile behavior

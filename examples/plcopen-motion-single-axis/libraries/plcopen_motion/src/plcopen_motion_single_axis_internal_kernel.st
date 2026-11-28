@@ -194,7 +194,8 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 TRUST_MOTION_PromoteQueuedCommand := FALSE;
-IF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] >= UINT#1) THEN
+(* A buffered command waits while a stop holds the axis in Stopping (PLCopen Part 1 §3.3, Table 4). *)
+IF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] >= UINT#1) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcStopping) THEN
     g_trust_motion_active_command_id[AxisIndex] := g_trust_motion_queue0_command_id[AxisIndex];
     g_trust_motion_active_command_kind[AxisIndex] := g_trust_motion_queue0_command_kind[AxisIndex];
     g_trust_motion_active_buffer_mode[AxisIndex] := g_trust_motion_queue0_buffer_mode[AxisIndex];
@@ -242,6 +243,22 @@ g_trust_motion_active_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trust
 g_trust_motion_active_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
 END_FUNCTION
 
+FUNCTION TRUST_MOTION_EndStopHolds : BOOL
+VAR_INPUT
+    AxisIndex : UINT;
+END_VAR
+(* Every MC_Stop's hold of the axis ends at once: switching the power off is the only abort of a stop
+   (PLCopen Part 1 §3.3), and an axis set up afresh has no stop. A stop that held the axis sees the
+   epoch change and reports CommandAborted. *)
+g_trust_motion_stop_holds[AxisIndex] := UINT#0;
+IF g_trust_motion_stop_epoch[AxisIndex] = UINT#65535 THEN
+    g_trust_motion_stop_epoch[AxisIndex] := UINT#0;
+ELSE
+    g_trust_motion_stop_epoch[AxisIndex] := g_trust_motion_stop_epoch[AxisIndex] + UINT#1;
+END_IF;
+TRUST_MOTION_EndStopHolds := TRUE;
+END_FUNCTION
+
 FUNCTION TRUST_MOTION_AbortAllCommands : BOOL
 VAR_INPUT
     AxisIndex : UINT;
@@ -260,16 +277,32 @@ END_FUNCTION
 FUNCTION TRUST_MOTION_RefusedByAxisState : WORD
 VAR_INPUT
     AxisIndex : UINT;
+    BufferMode : MC_BUFFER_MODE;
 END_VAR
 (* The error with which a motion command is refused in the axis's state, or 16#0000. PLCopen Part 1
    §2.1: in Disabled the movement of the axis is not influenced by the FBs (mcERR_NotPowered), and in
-   ErrorStop no further motion command is accepted until a reset (mcERR_InvalidState). *)
-IF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcDisabled THEN
-    TRUST_MOTION_RefusedByAxisState := WORD#16#0105;
-ELSIF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+   ErrorStop no further motion command is accepted until a reset (mcERR_InvalidState); §3.3: while the
+   axis is in Stopping, no other FB can perform any motion on it, so an aborting command is refused
+   (mcERR_InvalidState), and Table 4: MC_Stop can be followed by a buffered command, which waits in
+   the queue until the stop's release ('Done AND NOT Execute'). *)
+TRUST_MOTION_RefusedByAxisState := TRUST_MOTION_RefusedStopByAxisState(AxisIndex := AxisIndex);
+IF (TRUST_MOTION_RefusedByAxisState = WORD#16#0000) AND (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcStopping) AND (BufferMode <> MC_BUFFER_MODE#mcBuffered) THEN
     TRUST_MOTION_RefusedByAxisState := WORD#16#0100;
+END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_MOTION_RefusedStopByAxisState : WORD
+VAR_INPUT
+    AxisIndex : UINT;
+END_VAR
+(* The error with which MC_Stop is refused in the axis's state, or 16#0000: in Disabled and in
+   ErrorStop, as every motion command (PLCopen Part 1 §2.1); in Stopping a stop is accepted again. *)
+IF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcDisabled THEN
+    TRUST_MOTION_RefusedStopByAxisState := WORD#16#0105;
+ELSIF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+    TRUST_MOTION_RefusedStopByAxisState := WORD#16#0100;
 ELSE
-    TRUST_MOTION_RefusedByAxisState := WORD#16#0000;
+    TRUST_MOTION_RefusedStopByAxisState := WORD#16#0000;
 END_IF;
 END_FUNCTION
 
@@ -322,7 +355,7 @@ ELSIF BufferMode = MC_BUFFER_MODE#mcAborting THEN
     g_trust_motion_active_buffer_mode[AxisIndex] := BufferMode;
     Accepted := TRUE;
     ActiveNow := TRUE;
-ELSIF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] = UINT#0) THEN
+ELSIF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] = UINT#0) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcStopping) THEN
     CommandID := TRUST_MOTION_NextCommandId(AxisIndex := AxisIndex);
     g_trust_motion_active_command_id[AxisIndex] := CommandID;
     g_trust_motion_active_command_kind[AxisIndex] := Kind;
@@ -450,6 +483,7 @@ IF NOT g_trust_motion_axis_initialized[AxisIndex] THEN
     g_trust_motion_grouped[AxisIndex] := FALSE;
     g_trust_motion_power_command[AxisIndex] := FALSE;
     g_trust_motion_power_stage[AxisIndex] := FALSE;
+    TRUST_MOTION_EndStopHolds(AxisIndex := AxisIndex);
     g_trust_motion_axis_error[AxisIndex] := WORD#16#0000;
     g_trust_motion_actual_position[AxisIndex] := REAL#0.0;
     g_trust_motion_set_position[AxisIndex] := REAL#0.0;

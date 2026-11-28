@@ -170,8 +170,15 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Use for emergency or immediate stop handling. It does not rely on
 buffered blending behavior. If the deterministic kernel reaches zero velocity
 on the accepting invocation, `Done` is TRUE and `Busy` is FALSE while the axis
-remains in `Stopping` until `Execute` goes FALSE. When the power goes off, the axis goes to
-Disabled, and `MC_Stop` held or released leaves it there.
+remains in `Stopping` until `Execute` goes FALSE. It aborts every ongoing command, active or
+buffered (`CommandAborted`). While the axis is in `Stopping` an aborting motion command is refused with
+`mcERR_InvalidState`, and a buffered one waits `Busy` and starts once the stop is released. With several
+stops held, the axis stays in `Stopping` until the last of them is released. Switching the power off is
+the only abort of a stop: it then reports `CommandAborted`, and the axis does not return to `Stopping` when
+the power comes back. An axis error while the stop holds the axis takes it to ErrorStop; `MC_Reset`
+returns it to `Stopping` while the stop still holds it. Releasing the last stop takes the axis to
+`Standstill` only from `Stopping`: an axis that went to Disabled (the power off) or to ErrorStop meanwhile
+stays there. The synchronization blocks are not stopped by `MC_Stop` yet.
 
 ### `MC_Halt`
 Request a halt while preserving buffered-motion semantics.
