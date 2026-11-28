@@ -75,9 +75,9 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
-    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -221,9 +221,9 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
-    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -366,9 +366,9 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
-    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -520,9 +520,9 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
-    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -655,9 +655,9 @@ IF Execute AND (NOT LastExecute) THEN
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
-    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000 THEN
+    ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
@@ -1007,11 +1007,11 @@ IF Execute AND (NOT LastExecute) THEN
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF (Distance <> REAL#0.0) AND (TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex) <> WORD#16#0000) THEN
+    ELSIF (Distance <> REAL#0.0) AND (TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000) THEN
         (* Its relative move needs power (Part 1 §2.1): without power it is refused; with a Distance
            of 0 the block only finishes the homing. *)
         Error := TRUE;
-        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex);
+        ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
         TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
