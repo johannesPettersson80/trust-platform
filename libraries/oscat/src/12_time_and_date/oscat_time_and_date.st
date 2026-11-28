@@ -1232,7 +1232,6 @@ IF XCAL.UTC <> last THEN
     XCAL.LOCAL_DATE := DT_TO_DATE(XCAL.LOCAL_DT);
     XCAL.LOCAL_TOD := DT_TO_TOD(XCAL.LOCAL_DT);
     dtemp := DAY_OF_DATE(XCAL.LOCAL_DATE);
-    XCAL.NIGHT := XCAL.LOCAL_TOD < XCAL.SUN_RISE OR XCAL.LOCAL_TOD > XCAL.SUN_SET;
 
     tmp := HOUR(XCAL.LOCAL_TOD);
     IF tmp <> last_hour THEN
@@ -1266,6 +1265,9 @@ IF XCAL.UTC <> last THEN
         XCAL.SUN_HEIGTH := sun.SUN_DECLINATION;
         XCAL.WORK_WEEK := WORK_WEEK(XCAL.LOCAL_DATE);
     END_IF;
+    (* Night from the sun times of the local day, which the block above has worked out on the day's
+       first call (specification 31 2.3). *)
+    XCAL.NIGHT := XCAL.LOCAL_TOD < XCAL.SUN_RISE OR XCAL.LOCAL_TOD > XCAL.SUN_SET;
 
     IF SPE THEN
         plast := last;
