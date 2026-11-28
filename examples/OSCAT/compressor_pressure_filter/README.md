@@ -1,179 +1,168 @@
-# Compressor Pressure Filter — Showcase
+# Compressor Pressure Filter: A First-Order Filter Before an Alarm
 
-A reciprocating air compressor produces a pulsing discharge pressure
-that needs first-order low-pass filtering before any alarm decision —
-otherwise the deadband would chatter on every piston stroke. This
-showcase chains `Pt1Filter` (configured first-order lag) into
-`HysteresisSwitch` (deadband alarm) directly in `Main` — no custom
-function blocks, just the call sequence the ST tests verify.
+A piston compressor's discharge pressure pulses with every stroke, so the high-pressure alarm must
+see a smoothed value or it would chatter on every pulse. Run the classic version, which chains
+OSCAT's `FT_PT1` into `HYST`, and the OOP version, which chains the OSCAT OOP library's `Pt1Filter`
+into `HysteresisSwitch`, and watch a test in simulated time feed both a pulsing pressure. You learn
+what a first-order filter does to a signal, and how its time constant decides what reaches an
+alarm.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (14 lines). Use it when:
+- A first-order filter moves its output part of the way to each new reading, the elapsed time
+  divided by its time constant: with 1 s and a reading every 100 ms, a tenth of the way.
+- Pulses much faster than the time constant pass only as their average and a small ripple, so the
+  alarm sees 9 bar where every second raw reading is 11 bar.
+- The alarm's hysteresis band, on above 10 bar and off below 4 bar, decides when it clears; a low
+  limit far below the normal pressure keeps the alarm on until the pressure is relieved.
 
-- One compressor, one pressure tap, one filter time constant.
-- The filtered value is consumed by exactly one alarm threshold pair.
-- Filter time constant and alarm limits are constants in source.
-- You will never reuse the filter+alarm pair on a second tag (no
-  vibration channel, no flow channel, no second compressor).
+## What you need
 
-The OOP version uses the OSCAT library FBs without adding custom types
-of its own. It earns its cost on the first reuse — when a second tag
-needs the same filter + deadband pattern, you instantiate two of each
-FB instead of duplicating the `FT_PT1(...)` and `HYST(...)` call body.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (14 lines) inlines the filter and the alarm into
-a straight-line program. Adding a second compressor doubles the
-declarations and the body. Adding a vibration channel that uses a
-different filter time constant means two more variables, two more
-positional-style call sites, and any future change to the alarm shape
-must be applied in two places. By the second tag the program reads
-more like a transcribed schematic than a reusable block.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/compressor_pressure_filter/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class Pt1Filter {
-        +Initialize()
-        +Configure(TimeConstant : TIME, Gain : REAL)
-        +Update(Sample : REAL) REAL
-    }
-    class HysteresisSwitch {
-        +Initialize()
-        +SetLimits(Limits : RealRange)
-        +Update(MeasuredValue : REAL) BOOL
-        +Q : BOOL
-        +Window : BOOL
-    }
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/compressor_pressure_filter/non-oop
+    PASS [1/2] TEST_PROGRAM::CompressorPressureFilterClassicFiltersBeforeAlarm (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::CompressorPressureFilterClassicKeepsThePulsesFromTheAlarm (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5342ms)
+    ```
 
-    class Main {
-        +PressureFilter : Pt1Filter
-        +PressureAlarm : HysteresisSwitch
-        +AlarmLimits : RealRange
-    }
-    Main *-- Pt1Filter
-    Main *-- HysteresisSwitch
-```
+2. Read the classic program, `non-oop/src/Main.st`. It filters the raw pressure with a time
+   constant of 1 s and gives the filtered value to the alarm:
 
-`Pt1Filter`, `HysteresisSwitch`, and `RealRange` come from the OSCAT
-OOP library. This example defines no FBs of its own — it shows the call
-sequence and how the two FBs compose.
+    ```st
+    PressureFilter(in := RawPressureBar, T := T#1s, K := REAL#1.0);
+    FilteredPressureBar := PressureFilter.out;
+    PressureAlarm(In := FilteredPressureBar, HIGH_LIMIT := REAL#10.0, LOW_LIMIT := REAL#4.0);
+    AlarmActive := PressureAlarm.Q;
+    ```
 
-## What happens at runtime
+    `FT_PT1` returns the reading itself on its first call; after that it moves by the difference
+    times the elapsed time over `T`.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/compressor_pressure_filter/oop
+    ```
+
+    ```text
+    Running 6 ST test(s) in examples/OSCAT/compressor_pressure_filter/oop
+    PASS [1/6] TEST_PROGRAM::CompressorPressureFilterOopFilterBeforeAlarm (src/Tests.st) [0ms]
+    PASS [2/6] TEST_PROGRAM::CompressorAlarmTracksMultiplePressureReadings (src/Tests.st) [0ms]
+    PASS [3/6] TEST_PROGRAM::CompressorAlarmHoldsThroughDeadband (src/Tests.st) [0ms]
+    PASS [4/6] TEST_PROGRAM::CompressorTwoTagsAreIsolated (src/Tests.st) [0ms]
+    PASS [5/6] TEST_PROGRAM::CompressorFilterKeepsThePistonPulsesFromTheAlarm (src/Tests.st) [0ms]
+    PASS [6/6] TEST_PROGRAM::CompressorInvertedLimitsRaiseError (src/Tests.st) [0ms]
+    6 passed, 0 failed, 0 errors (7796ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. It makes the whole call sequence in every scan:
+
+    ```st
+    PressureFilter.Initialize();
+    PressureFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
+    FilteredPressureBar := PressureFilter.Update(Sample := RawPressureBar);
+    AlarmLimits.Low := REAL#4.0;
+    AlarmLimits.High := REAL#10.0;
+    PressureAlarm.Initialize();
+    PressureAlarm.SetLimits(Limits := AlarmLimits);
+    AlarmActive := PressureAlarm.Update(MeasuredValue := FilteredPressureBar);
+    ```
+
+    `Initialize`, `Configure` and `SetLimits` keep the filter's output and the switch's state, so
+    calling them in every scan does no harm.
+
+5. Read `CompressorFilterKeepsThePistonPulsesFromTheAlarm` in `oop/src/Tests.st`. Its attribute
+   `{attribute 'test_cycle' := 'T#100ms'}` and its call of `TEST_FINISHED()` make it run once per
+   100 ms cycle in simulated time; the raw pressure is 7 bar and 11 bar in turn, and the alarm must
+   stay off in every one of its 100 cycles.
+
+## What happened
+
+**The filter passes the average.** With a time constant of 1 s and a reading every 100 ms, the
+filter moves a tenth of the way to each reading. After an 11 bar reading it stands at
+0.9 times its value before plus 1.1, and after a 7 bar reading at 0.9 times its value before plus
+0.7; the two settle at 9.1 bar and 8.9 bar. The alarm at 10 bar never sees more than 9.1 bar, while
+every second raw reading is 11 bar, as both Try-its show.
+
+**The band decides the clear.** The alarm goes on above 10 bar and off below 4 bar, and between the
+two it keeps its state, as `CompressorAlarmHoldsThroughDeadband` shows: on at 12 bar, still on at
+8 and 5 bar, off at 3 bar, still off at 7 bar. A compressor that runs at 7 bar keeps the alarm on
+after a high-pressure event until its pressure is relieved below 4 bar; a band from 9 to 10 bar
+would clear it on the way back to normal.
+
+**Blocks or components.** The classic program calls `FT_PT1` and `HYST` with all their inputs. The
+OOP components take their configuration through methods and check it:
+`CompressorInvertedLimitsRaiseError` gives a high limit below the low one and gets `Error`. A
+second pressure tap is a second instance of each, as `CompressorTwoTagsAreIsolated` shows.
 
 ```mermaid
 sequenceDiagram
     participant Main
     participant F as PressureFilter (Pt1Filter)
     participant A as PressureAlarm (HysteresisSwitch)
-    Main->>F: Configure(TimeConstant := T#1s, Gain := 1.0)
-    Main->>F: Update(Sample := 11.0)
-    F-->>Main: FilteredPressureBar
-    Main->>A: SetLimits(Low := 4.0, High := 10.0)
-    Main->>A: Update(MeasuredValue := FilteredPressureBar)
-    alt above HighLimit (10.0)
-        A-->>Main: TRUE
-    else inside band
-        A-->>Main: prior Q
-    else below LowLimit (4.0)
-        A-->>Main: FALSE
-    end
+    Main->>F: Update(raw pressure)
+    F-->>Main: a tenth of the way to the reading, every 100 ms at 1 s
+    Main->>A: Update(filtered pressure)
+    A-->>Main: on above 10 bar, off below 4 bar
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Smooth the pulsing pressure first; alarm on the smoothed value. *)
-PressureFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
-FilteredPressureBar := PressureFilter.Update(Sample := RawPressureBar);
+- Shorten the classic test's filter to one cycle: in `non-oop/src/Tests.st`, change
+  `PulseFilter(in := Raw, T := T#1s` to `PulseFilter(in := Raw, T := T#100ms` and run the classic
+  tests again:
 
-AlarmLimits.Low := REAL#4.0;
-AlarmLimits.High := REAL#10.0;
-PressureAlarm.SetLimits(Limits := AlarmLimits);
-AlarmActive := PressureAlarm.Update(MeasuredValue := FilteredPressureBar);
-```
+    ```bash
+    trust-dev test --project examples/OSCAT/compressor_pressure_filter/non-oop
+    ```
 
-The filter and the alarm have separate concerns and separate
-state. Configuration runs once at startup; both `Update` calls run
-every scan with the live samples. The hysteresis band on the alarm
-prevents the filtered value from chattering between TRUE and FALSE
-when it sits right around the trip line.
+    ```text
+    FAIL [2/2] TEST_PROGRAM::CompressorPressureFilterClassicKeepsThePulsesFromTheAlarm src/Tests.st:34 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 2, t = T#100ms)
+    1 passed, 1 failed, 0 errors (5345ms)
+    ```
 
-## Patterns used
+    With a time constant equal to the cycle the filter moves all the way to each reading, and the
+    first 11 bar reading, at 100 ms, raises the alarm. Change it back afterwards.
+- Give the OOP test's alarm the raw pressure: in `oop/src/Tests.st`, change
+  `PressureAlarm.Update(MeasuredValue := Filtered)` to `PressureAlarm.Update(MeasuredValue := Raw)`
+  and run the OOP tests again:
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```bash
+    trust-dev test --project examples/OSCAT/compressor_pressure_filter/oop
+    ```
 
-ST mechanics used:
+    ```text
+    FAIL [5/6] TEST_PROGRAM::CompressorFilterKeepsThePistonPulsesFromTheAlarm src/Tests.st:135 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 2, t = T#100ms)
+    5 passed, 1 failed, 0 errors (7828ms)
+    ```
 
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The first pulse to 11 bar raises the alarm. Change it back afterwards.
+- Move the low limit to 9 bar and give the test a pressure that rises to 12 bar and returns to
+  7 bar: the alarm now clears on the way back.
 
-## What this demo doesn't show
+## Reference
 
-- **Filter time-constant tuning at runtime.** `Configure` is called
-  once with `T#1s`. Real plants tune time constants from HMI based on
-  duty (idle vs. loaded compressor).
-- **Filter wall-clock dependency.** `Pt1Filter` reads system time to
-  compute its delta. Tests that try to drive the filter through a
-  multi-step sample sequence quickly see jitter; the existing tests
-  bypass the filter in subsequent assertions and feed the alarm
-  directly.
-- **Multiple compressors.** One filter + one alarm. The shape composes
-  cleanly to N compressors but the demo does not exercise it.
-- **Alarm queue.** Just a boolean. A production install would push an
-  alarm code to a `DwordFifo16` for HMI consumption (see
-  `boiler_feedwater_alarm/oop`).
-- **Sensor health / range.** No broken-sensor detection upstream of
-  the filter.
-
-## When NOT to use this
-
-- One compressor without pulsation — the filter is dead weight, a raw
-  `IF/ELSIF` is shorter.
-- A two-step alarm without hysteresis — the deadband is the only
-  reason `HysteresisSwitch` exists.
-- Plant has its own alarm bus library you must use; bringing
-  `HysteresisSwitch` would duplicate plumbing.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. There is no second
-compressor, no vibration tap, no alarm queue, no HMI sink. Process
-values are local literals so the ST tests exercise the filter +
-deadband composition without external devices.
-
-For composition combined with patterns inside a real-world plant, see
-`boiler_room_heating_plant/oop` (full alarm-bus model) or
-`cold_storage_plant/oop` (multi-room composite tree with maintenance +
-MQTT subscribers).
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/compressor_pressure_filter/non-oop
-trust-dev test --project examples/OSCAT/compressor_pressure_filter/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composition (compact showcase). The OOP version moves
-decisions behind named function-block instances and a clean call
-sequence; the non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: a pressure that changes in the program (it reads a constant
+  11 bar), a high-pressure trip that stops the compressor, and a delay or acknowledgement of the
+  alarm.
+- When not to use this: one pressure tap with constant limits, where the classic program is
+  shorter; the components earn their cost when a second tag needs the same filter and band.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`
+  and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or outputs.

@@ -101,26 +101,44 @@ ASSERT_TRUE(IN := AlarmA.Update(MeasuredValue := REAL#7.0));
 ASSERT_FALSE(IN := AlarmB.Update(MeasuredValue := REAL#7.0));
 END_TEST_PROGRAM
 
-(* Pt1Filter unity gain: with Gain=1.0, a steady-state input of X
-   eventually settles at X. We do NOT assert on a single Update call
-   because of the wall-clock dependency, but we can verify that
-   passing a constant value through Update returns a non-NaN REAL
-   inside the closed band [0, Sample]. *)
-TEST_PROGRAM CompressorFilterReturnsRealValueWithinBand
+(* The piston pulses the discharge pressure between 7 and 11 bar from one 100 ms cycle to the next,
+   9 bar on average, in simulated time. The 1 s filter moves a tenth of the way to each reading, so
+   it settles between about 8.9 and 9.1 bar, and the alarm at 10 bar stays off in every cycle,
+   though every second raw reading is above 10 bar. Catches an alarm fed the raw pressure and a
+   filter that does not smooth. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM CompressorFilterKeepsThePistonPulsesFromTheAlarm
 VAR
     PressureFilter : Pt1Filter;
-    Sample : REAL;
-    Out : REAL;
+    PressureAlarm : HysteresisSwitch;
+    AlarmLimits : RealRange;
+    Cycle : INT;
+    Raw : REAL;
+    Filtered : REAL;
 END_VAR
 
-Sample := REAL#11.0;
-PressureFilter.Initialize();
-PressureFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
-Out := PressureFilter.Update(Sample := Sample);
-(* Without an assumption on dt, the filter output is in [0, Sample]
-   for a positive step input from rest *)
-ASSERT_TRUE(IN := Out >= REAL#0.0);
-ASSERT_TRUE(IN := Out <= Sample);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    PressureFilter.Initialize();
+    PressureFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
+    AlarmLimits.Low := REAL#4.0;
+    AlarmLimits.High := REAL#10.0;
+    PressureAlarm.Initialize();
+    PressureAlarm.SetLimits(Limits := AlarmLimits);
+END_IF;
+IF (Cycle MOD 2) = 1 THEN
+    Raw := REAL#7.0;
+ELSE
+    Raw := REAL#11.0;
+END_IF;
+Filtered := PressureFilter.Update(Sample := Raw);
+ASSERT_FALSE(IN := PressureAlarm.Update(MeasuredValue := Filtered));
+IF Cycle > 50 THEN
+    ASSERT_TRUE(IN := ABS(Filtered - REAL#9.0) < REAL#0.3);
+END_IF;
+IF Cycle = 100 THEN
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
 (* Inverted limits raise Error. Commissioning slip guard. *)
