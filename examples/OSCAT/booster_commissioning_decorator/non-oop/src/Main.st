@@ -26,15 +26,12 @@ END_IF;
 
 IF PressureValue < PressureSetpoint THEN
     LastCommandedSpeedValue := REAL#50.0;
-    IF NOT LoopbackOnly THEN
-        RealPumpRunningValue := TRUE;
-    END_IF;
 ELSE
     LastCommandedSpeedValue := REAL#0.0;
-    IF NOT LoopbackOnly THEN
-        RealPumpRunningValue := FALSE;
-    END_IF;
 END_IF;
+(* Loopback holds the real pump stopped: it never runs on a commissioning command, also when it was
+   running as loopback started. *)
+RealPumpRunningValue := (NOT LoopbackOnly) AND (LastCommandedSpeedValue > REAL#0.0);
 Update := LastCommandedSpeedValue;
 END_METHOD
 
@@ -55,7 +52,11 @@ PROGRAM Main
 VAR
     Cell : ClassicCommissioningBooster;
     Speed : REAL;
+    Initialized : BOOL;
 END_VAR
-Cell.Initialize();
+IF NOT Initialized THEN
+    Cell.Initialize();
+    Initialized := TRUE;
+END_IF;
 Speed := Cell.Update(RealPressureBar := REAL#9.0, CommissioningMode := TRUE, LoopbackOnly := TRUE, PressureSetpoint := REAL#4.5);
 END_PROGRAM

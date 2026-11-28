@@ -175,6 +175,11 @@ METHOD PUBLIC SetLoopback
 VAR_INPUT
     Enabled : BOOL;
 END_VAR
+(* Loopback holds the real pump in its safe state: one that runs is stopped when loopback starts,
+   since no later Stop reaches it while loopback lasts. *)
+IF Enabled AND (NOT LoopbackOnlyValue) THEN
+    RealPump.Stop();
+END_IF;
 LoopbackOnlyValue := Enabled;
 END_METHOD
 
@@ -288,9 +293,13 @@ VAR
     RealPressureRaw : INT;
     PumpSpeedRaw : INT;
     TestLampOut : BOOL;
+    Initialized : BOOL;
 END_VAR
 
-Cell.Initialize();
+IF NOT Initialized THEN
+    Cell.Initialize();
+    Initialized := TRUE;
+END_IF;
 PumpSpeedRaw := REAL_TO_INT(Cell.Update(RealPressureBar := INT_TO_REAL(RealPressureRaw) / REAL#10.0, CommissioningMode := CommissioningMode, LoopbackOnly := LoopbackOnly, PressureSetpoint := REAL#4.5));
 TestLampOut := CommissioningMode;
 END_PROGRAM
