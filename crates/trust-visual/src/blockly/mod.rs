@@ -12,6 +12,8 @@
 
 mod blocks;
 #[cfg(test)]
+mod lowering_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::direct_io::with_external_globals;

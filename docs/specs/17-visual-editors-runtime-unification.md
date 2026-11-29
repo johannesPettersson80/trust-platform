@@ -86,6 +86,58 @@ state, 100 ms later. A transition that fires resets the timers of its state with
 the exit actions, so a self-transition starts them again. The state's
 transitions are checked after its timers run, in the same scan.
 
+### 3.3 Blockly
+
+The companion of a Blockly program runs its top-level block chains in order,
+once per call, and the task calls it once per scan. Its variables belong to the
+function block, so they keep their values from scan to scan: a program takes
+one step per scan. A loop runs within the call, so a loop over the whole
+program never ends its scan; IEC 61131-3 §7.3.3.4.1 makes a `WHILE` or `REPEAT`
+whose end cannot be guaranteed an error, and the runtime stops such a scan with
+an execution-limit fault.
+
+Each block becomes this Structured Text:
+
+| Block | Structured Text |
+|---|---|
+| `controls_if` | `IF c0 THEN … ELSIF c1 THEN … ELSE … END_IF;`: the conditions `IF0`, `IF1`… and the statements `DO0`, `DO1`… and `ELSE`, as many as its `extraState` (`elseIfCount`, `hasElse`) or its inputs name; an empty condition reads `FALSE` |
+| `controls_whileUntil` | `WHILE c DO … END_WHILE;`, in `UNTIL` mode `WHILE NOT (c) DO` |
+| `controls_for` | `FOR v := from TO to BY by DO … END_FOR;`; an empty `FROM` or `TO` reads `0`, an empty `BY` `1` |
+| `controls_flow_statements` | `EXIT;` for `BREAK`, `CONTINUE;` for `CONTINUE` (IEC 61131-3 §7.3.3.4.6 and §7.3.3.4.5) |
+| `logic_compare` | `(a = b)`, and `<>`, `<`, `<=`, `>`, `>=` |
+| `logic_operation` | `(a AND b)`, `(a OR b)` |
+| `logic_negate` | `(NOT a)` |
+| `logic_boolean`, `math_number`, `text` | `TRUE` or `FALSE`, the number, the string |
+| `math_arithmetic` | `(a + b)`, and `-`, `*`, `/`, `**` |
+| `math_change` | `v := (v + delta);`; an empty `DELTA` reads `0` |
+| `variables_set`, `variables_get` | `v := value;`, `v` |
+| `io_digital_write`, `io_digital_read` | an assignment to the address, the address, each lowered to its global (§3) |
+| `comment` | `(* text *)` |
+
+- An empty operand of `logic_operation` does not change the result, as in
+  Blockly's own generators: it reads `TRUE` in `AND` and `FALSE` in `OR`, and
+  with both empty the block reads `FALSE`. An empty `logic_negate` reads
+  `(NOT TRUE)`.
+- `controls_for` counts as Blockly does when its `FROM`, `TO` and `BY` are
+  numbers: down when `FROM` is greater than `TO`, by the size of `BY` either
+  way, so `from 10 to 1 by 1` is `FOR i := 10 TO 1 BY -1`. With a value that
+  is not a number it counts as IEC 61131-3 §7.3.3.4.2 does, by `BY` as given.
+  The control variable takes the type of `FROM`, and §7.3.3.4.2 allows only an
+  integer one. A `BY` of 0 never ends the loop (§7.3.3.4.1), so that block
+  becomes a comment and a warning.
+- `EXIT` and `CONTINUE` belong inside a loop: outside one, the block becomes a
+  comment and a warning.
+- An untyped variable takes the type of the first value assigned to it. By a
+  `variables_set` or as the `FROM` of a `controls_for`, that is `BOOL` for a
+  comparison, a logic operation, a negation, a Boolean or an input, `REAL` for
+  a number with a decimal point, and `INT` for other numbers and for
+  arithmetic; by a `math_change`, the type of the sum, `REAL` when its `DELTA`
+  is `REAL` and `INT` otherwise. A variable that nothing assigns is `BOOL`.
+- Any other block, such as the toolbox's `timer_ton`, `counter_ctu`,
+  `controls_forEach`, the further math blocks and the Functions category,
+  becomes a comment and a warning: the companion lists its warnings in a
+  comment above the function block, and the editor shows them.
+
 ## 4. Command Routing Contract
 
 The visual editors have no runtime actions of their own (§5). A visual program
