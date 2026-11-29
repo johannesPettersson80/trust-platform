@@ -1,5 +1,9 @@
 import React from "react";
-import type { CommFieldSchema, CommProtocolSchema } from "../../communication/schemaForm";
+import type {
+  CommFieldSchema,
+  CommListItemField,
+  CommProtocolSchema,
+} from "../../communication/schemaForm";
 
 // Shared schema-driven form bits used by the editable inspector (and the add flow): a protocol
 // schema and a params object as the editable text values the form shows. The form posts those
@@ -50,20 +54,6 @@ function parseArray(raw: string): { ok: true; value: unknown[] } | { ok: false; 
   }
 }
 
-function firstTemplate(field: CommFieldSchema, items: unknown[]): unknown {
-  const fromItems = items.find((item) => item !== undefined && item !== null);
-  if (fromItems !== undefined) {
-    return cloneValue(fromItems);
-  }
-  if (Array.isArray(field.default) && field.default.length > 0) {
-    return cloneValue(field.default[0]);
-  }
-  if (/connections/i.test(field.id)) {
-    return undefined;
-  }
-  return "";
-}
-
 function cloneValue(value: unknown): unknown {
   if (Array.isArray(value) || isPlainObject(value)) {
     return JSON.parse(JSON.stringify(value)) as unknown;
@@ -79,133 +69,6 @@ function labelForKey(key: string): string {
   return key
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-function itemName(field: CommFieldSchema): string {
-  switch (field.id) {
-    case "connect":
-      return "peer address";
-    case "producer_instances":
-      return "ST producer block";
-    case "wan_allow_write":
-      return "WAN write rule";
-    case "link_transports":
-      return "link transport";
-    case "cpu_affinity":
-      return "CPU index";
-    default:
-      break;
-  }
-  if (field.id === "expose") {
-    return "global";
-  }
-  if (field.id === "modules") {
-    return "module";
-  }
-  if (field.id === "mock_inputs") {
-    return "mock frame";
-  }
-  if (field.id === "selected_channels") {
-    return "channel";
-  }
-  const label = field.label.toLowerCase();
-  if (label.endsWith("ies")) {
-    return label.slice(0, -3) + "y";
-  }
-  if (label.endsWith("s")) {
-    return label.slice(0, -1);
-  }
-  return label || "item";
-}
-
-function sentenceFieldLabel(field: CommFieldSchema): string {
-  const label = field.label.trim();
-  if (!label) {
-    return "items";
-  }
-  const [firstWord = ""] = label.split(/\s+/, 1);
-  if (/^[A-Z0-9]+$/.test(firstWord) && /[A-Z]/.test(firstWord)) {
-    return label;
-  }
-  return label.charAt(0).toLowerCase() + label.slice(1);
-}
-
-function optionLabel(field: CommFieldSchema, value: string): string {
-  if ((field.type === "bool" || field.type === "boolean") && (value === "true" || value === "false")) {
-    return value === "true" ? "On" : "Off";
-  }
-  if (field.id === "scheduler") {
-    switch (value) {
-      case "fifo":
-        return "FIFO";
-      case "rr":
-        return "Round robin";
-      case "other":
-        return "Default";
-      default:
-        return value;
-    }
-  }
-  if (field.id === "source") {
-    switch (value) {
-      case "heartbeat":
-        return "Heartbeat";
-      case "st-fb":
-        return "ST producer";
-      default:
-        return value;
-    }
-  }
-  if (field.id === "fence_mode") {
-    switch (value) {
-      case "fenced":
-        return "Fenced";
-      case "unfenced":
-        return "Unfenced";
-      default:
-        return value;
-    }
-  }
-  if (field.id === "profile") {
-    switch (value) {
-      case "dev":
-        return "Development";
-      case "plant":
-        return "Plant";
-      case "wan":
-        return "WAN";
-      default:
-        return value;
-    }
-  }
-  if (field.id === "on_error") {
-    switch (value) {
-      case "fault":
-        return "Stop with fault";
-      case "warn":
-        return "Warn and continue";
-      case "ignore":
-        return "Ignore";
-      default:
-        return value;
-    }
-  }
-  return value;
-}
-
-function emptyArrayMessage(field: CommFieldSchema, canAdd: boolean): string {
-  if (/connections/i.test(field.id)) {
-    return "No connections yet. Use Discover or Browse to add one instead of typing JSON.";
-  }
-  if (field.id === "expose") {
-    return canAdd
-      ? "No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually."
-      : "No globals selected yet.";
-  }
-  const label = sentenceFieldLabel(field);
-  return canAdd
-    ? `No ${label} yet. Add an item below.`
-    : `No ${label} yet.`;
 }
 
 function valueKind(value: unknown): "number" | "boolean" | "text" {
@@ -239,8 +102,12 @@ function parseEditedValue(raw: string, previous: unknown): unknown {
   }
 }
 
-function objectKeys(item: JsonObject, template: JsonObject): string[] {
-  return Array.from(new Set([...Object.keys(template), ...Object.keys(item)]));
+// The described properties in their order (each property of a one-of group, beside the one the item
+// starts with; specification 25 §5.9), then the template's and the item's own.
+function objectKeys(item: JsonObject, template: JsonObject, itemFields: CommListItemField[]): string[] {
+  return Array.from(
+    new Set([...itemFields.map((property) => property.id), ...Object.keys(template), ...Object.keys(item)])
+  );
 }
 
 function BooleanControl({
@@ -278,11 +145,15 @@ function JsonArrayField({
 }) {
   const parsed = parseArray(value);
   const items = parsed.value;
-  const template = firstTemplate(field, items);
-  const canAdd = template !== undefined;
+  // The catalog's words and seed of the list (specification 11): adding appends its item template,
+  // and a list whose items come only from Discover or Browse has none, so it offers no Add.
+  const list = field.list;
+  const noun = list?.item_noun ?? field.label;
+  const template = list?.item_template;
+  const canAdd = template !== undefined && template !== null;
   const updateItems = (next: unknown[]) => onChange(JSON.stringify(next));
   const addItem = () => {
-    if (template === undefined) {
+    if (!canAdd) {
       return;
     }
     updateItems([...items, cloneValue(template)]);
@@ -314,15 +185,16 @@ function JsonArrayField({
   return (
     <div className="trust-array" data-field-type="json_array">
       {items.length === 0 ? (
-        <div className="trust-array__empty">{emptyArrayMessage(field, canAdd)}</div>
+        <div className="trust-array__empty">{list?.empty_text}</div>
       ) : (
         items.map((item, index) => (
           <JsonArrayItem
             key={index}
             index={index}
-            itemLabel={itemName(field)}
+            itemLabel={noun}
             item={item}
             template={template}
+            itemFields={list?.item_fields ?? []}
             onRemove={() => removeItem(index)}
             onChange={(next) => updateItem(index, next)}
           />
@@ -330,7 +202,7 @@ function JsonArrayField({
       )}
       {canAdd && (
         <button type="button" className="trust-button trust-array__add" onClick={addItem}>
-          Add {itemName(field)}
+          Add {noun}
         </button>
       )}
     </div>
@@ -342,6 +214,7 @@ function JsonArrayItem({
   itemLabel,
   item,
   template,
+  itemFields,
   onRemove,
   onChange,
 }: {
@@ -349,12 +222,15 @@ function JsonArrayItem({
   itemLabel: string;
   item: unknown;
   template: unknown;
+  itemFields: CommListItemField[];
   onRemove: () => void;
   onChange: (next: unknown) => void;
 }) {
   if (isPlainObject(item)) {
     const objectTemplate = isPlainObject(template) ? template : {};
-    const keys = objectKeys(item, objectTemplate);
+    const keys = objectKeys(item, objectTemplate, itemFields);
+    const propertyLabel = (key: string) =>
+      itemFields.find((property) => property.id === key)?.label ?? labelForKey(key);
     return (
       <div className="trust-array__item">
         <div className="trust-array__item-header">
@@ -369,11 +245,11 @@ function JsonArrayItem({
             const kind = valueKind(current);
             return (
               <label key={key} className="trust-array__property">
-                <span>{labelForKey(key)}</span>
+                <span>{propertyLabel(key)}</span>
                 {kind === "boolean" ? (
                   <BooleanControl
                     checked={Boolean(current)}
-                    label={labelForKey(key)}
+                    label={propertyLabel(key)}
                     onChange={(checked) => onChange({ ...item, [key]: checked })}
                   />
                 ) : (
@@ -448,7 +324,7 @@ export function Field({
         <select value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
           {field.options.map((o) => (
             <option key={o} value={o}>
-              {optionLabel(field, o)}
+              {field.option_labels?.[o] ?? o}
             </option>
           ))}
         </select>

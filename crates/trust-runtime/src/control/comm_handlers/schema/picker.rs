@@ -153,8 +153,8 @@ pub(super) struct ListTexts {
     item_noun: String,
     /// What shows while the list is empty.
     empty_text: String,
-    /// The item that adding appends when the list holds no item to copy; null when items come
-    /// only from Discover or Browse.
+    /// The item that adding appends, whatever the list holds; null when items come only from
+    /// Discover or Browse.
     item_template: Value,
     /// The type of each item of a list of numbers.
     #[serde(skip_serializing_if = "Option::is_none")]

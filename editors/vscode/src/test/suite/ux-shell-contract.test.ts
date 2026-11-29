@@ -3774,16 +3774,23 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
         fieldSrc.includes("trust-array__empty"),
       "json_array list editor must render visible rows/empty states"
     );
-    assert.ok(
-      fieldSrc.includes('field.id === "expose"') &&
-        fieldSrc.includes("No globals selected yet.") &&
-        fieldSrc.includes('return "global"'),
-      "exposed-global fields must use user-facing copy instead of generic JSON-array wording"
-    );
-    assert.ok(
-      !fieldSrc.includes("No expose globals yet") && !fieldSrc.includes("Add expose global"),
-      "exposed-global fields must not regress to the old generic wording"
-    );
+    // The list editor's words and seed and the options' labels come from the Rust catalog
+    // (specification 25 §5.9); network-canvas-schema-fields.test.ts renders them.
+    for (const copy of [
+      "No globals selected yet",
+      "No connections yet",
+      "Add an item below",
+      'return "global"',
+      '"Stop with fault"',
+      '"Round robin"',
+      "No expose globals yet",
+      "Add expose global",
+    ]) {
+      assert.ok(
+        !fieldSrc.includes(copy),
+        `SchemaFields keeps no copy of the catalog's list texts or option labels: found ${copy}`
+      );
+    }
     assert.ok(
       fieldSrc.includes('const parsed = JSON.parse(raw || "[]")') ||
         fieldSrc.includes('JSON.parse(raw || "[]")'),
@@ -3799,12 +3806,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
         !fieldSrc.includes('<option value="false">false</option>') &&
         !fieldSrc.includes('<option value="true">true</option>'),
       "boolean protocol fields must render native checkboxes with On/Off labels, not dropdowns or raw true/false"
-    );
-    assert.ok(
-      fieldSrc.includes("function sentenceFieldLabel") &&
-        fieldSrc.includes("/^[A-Z0-9]+$/.test(firstWord)") &&
-        fieldSrc.includes("const label = sentenceFieldLabel(field);"),
-      "generic array empty states must preserve acronym field labels such as TLS ALPN and CPU affinity"
     );
     assert.ok(
       runtimeFieldsSrc.includes("Existing saved passwords are not shown here.") &&
