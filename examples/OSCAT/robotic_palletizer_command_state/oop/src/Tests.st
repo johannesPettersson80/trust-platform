@@ -1,153 +1,239 @@
-TEST_PROGRAM PalletizerCompletesThroughCommandObjects
+(* In simulated time, at the task's 20 ms, with a cell that the test plays: the robot reports done 10
+   scans after it sees the start and drops done 2 scans after it sees the start drop; a picked box
+   leaves the infeed and the next comes 15 scans later; the full pallet leaves 5 scans into the
+   exchange and the empty one is ready 10 scans after that. The first pick starts in cycle 2 and is
+   done in cycle 12; the place waits until the robot has dropped that done, in cycle 14, and is done
+   in cycle 24. The fourth box is placed in cycle 102, when the pallet exchange starts, and the empty
+   pallet is ready in cycle 117: one pallet complete. Cycles from a simulation of the same scans.
+   Catches a job that finishes without the robot, a place started while the robot still reports the
+   pick done, and a pallet exchanged after every box, all as this example had them. *)
+{attribute 'test_cycle' := 'T#20ms'}
+TEST_PROGRAM PalletizerFillsAPalletByHandshake
 VAR
-    Cell : PalletizerController;
+    Palletizer : PalletizerController;
+    Cycle : INT;
+    RobotDone : BOOL;
+    BoxPresent : BOOL := TRUE;
+    PalletReady : BOOL := TRUE;
+    JobScans : INT;
+    DropScans : INT;
+    Picks : INT;
+    RejectScans : INT;
+    BoxDue : INT;
+    IndexScans : INT;
+    PalletDue : INT;
+    FailedPick : INT;
 END_VAR
 
-Cell.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Cell.CompletedPallets);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Palletizer.Initialize();
+END_IF;
+(* The robot: done 10 scans after it sees the start, dropped 2 scans after it sees the start drop. *)
+IF Palletizer.RobotStart THEN
+    JobScans := JobScans + 1;
+    DropScans := 0;
+    IF (JobScans >= 10) AND NOT RobotDone THEN
+        RobotDone := TRUE;
+        IF Palletizer.RobotJob = INT#1 THEN
+            Picks := Picks + 1;
+            IF Picks <> FailedPick THEN
+                BoxPresent := FALSE;
+                BoxDue := Cycle + 15;
+            END_IF;
+        END_IF;
+    END_IF;
+ELSE
+    JobScans := 0;
+    IF RobotDone THEN
+        DropScans := DropScans + 1;
+        IF DropScans >= 2 THEN
+            RobotDone := FALSE;
+        END_IF;
+    END_IF;
+END_IF;
+(* The reject pusher clears the box in 3 scans; a new box comes 15 scans after one has gone. *)
+IF Palletizer.Reject THEN
+    RejectScans := RejectScans + 1;
+    IF (RejectScans >= 3) AND BoxPresent THEN
+        BoxPresent := FALSE;
+        BoxDue := Cycle + 15;
+    END_IF;
+ELSE
+    RejectScans := 0;
+END_IF;
+IF (BoxDue > 0) AND (Cycle >= BoxDue) THEN
+    BoxPresent := TRUE;
+    BoxDue := 0;
+END_IF;
+(* The pallet conveyor: the full pallet leaves 5 scans into the exchange, the empty one is ready 10 later. *)
+IF Palletizer.PalletIndex THEN
+    IndexScans := IndexScans + 1;
+    IF IndexScans = 5 THEN
+        PalletReady := FALSE;
+        PalletDue := Cycle + 10;
+    END_IF;
+ELSE
+    IndexScans := 0;
+END_IF;
+IF (PalletDue > 0) AND (Cycle >= PalletDue) THEN
+    PalletReady := TRUE;
+    PalletDue := 0;
+END_IF;
+Palletizer.Update(BoxPresent := BoxPresent, PalletReady := PalletReady, RobotHealthy := TRUE, PickVacuumOk := Picks <> FailedPick,
+                  RobotDone := RobotDone, FaultReset := FALSE);
+IF Cycle = 1 THEN
+    ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Palletizer.StateId);
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Palletizer.RobotJob);
+    ASSERT_FALSE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 2 THEN
+    ASSERT_TRUE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 12 THEN
+    ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Palletizer.StateId);
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Palletizer.RobotJob);
+    ASSERT_FALSE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 13 THEN
+    ASSERT_FALSE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 14 THEN
+    ASSERT_TRUE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 23 THEN
+    ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Palletizer.StateId);
+ELSIF Cycle = 24 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.StateId);
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Palletizer.BoxesOnPallet);
+ELSIF Cycle = 102 THEN
+    ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Palletizer.StateId);
+    ASSERT_TRUE(IN := Palletizer.PalletIndex);
+    ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Palletizer.BoxesOnPallet);
+ELSIF Cycle = 116 THEN
+    ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Palletizer.StateId);
+ELSIF Cycle = 117 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.StateId);
+    ASSERT_EQUAL(EXPECTED := DINT#1, ACTUAL := Palletizer.CompletedPallets);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.BoxesOnPallet);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-TEST_PROGRAM PalletizerRejectsWhenPickCommandFails
+(* In simulated time, at the task's 20 ms, with the same cell. The first pick ends without vacuum in
+   cycle 12: the pusher rejects the box, which is gone in cycle 15. The next box is picked and its
+   place starts in cycle 43; the robot faults in cycle 50, which stops the job. A reset in cycle 55,
+   with the robot still faulted, changes nothing; the one in cycle 65, with the robot healthy again,
+   returns to waiting. Cycles from a simulation of the same scans. Catches a box placed although the
+   gripper never held it, a fault that holds for ever, as this example's did, and a reset while the
+   robot is still faulted. *)
+{attribute 'test_cycle' := 'T#20ms'}
+TEST_PROGRAM PalletizerRejectsAndHoldsAFault
 VAR
-    Cell : PalletizerController;
+    Palletizer : PalletizerController;
+    Cycle : INT;
+    RobotDone : BOOL;
+    BoxPresent : BOOL := TRUE;
+    PalletReady : BOOL := TRUE;
+    JobScans : INT;
+    DropScans : INT;
+    Picks : INT;
+    RejectScans : INT;
+    BoxDue : INT;
+    IndexScans : INT;
+    PalletDue : INT;
+    FailedPick : INT := 1;
 END_VAR
 
-Cell.Initialize();
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#40, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := FALSE));
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Cell.LastCommandId);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Palletizer.Initialize();
+END_IF;
+(* The robot: done 10 scans after it sees the start, dropped 2 scans after it sees the start drop. *)
+IF Palletizer.RobotStart THEN
+    JobScans := JobScans + 1;
+    DropScans := 0;
+    IF (JobScans >= 10) AND NOT RobotDone THEN
+        RobotDone := TRUE;
+        IF Palletizer.RobotJob = INT#1 THEN
+            Picks := Picks + 1;
+            IF Picks <> FailedPick THEN
+                BoxPresent := FALSE;
+                BoxDue := Cycle + 15;
+            END_IF;
+        END_IF;
+    END_IF;
+ELSE
+    JobScans := 0;
+    IF RobotDone THEN
+        DropScans := DropScans + 1;
+        IF DropScans >= 2 THEN
+            RobotDone := FALSE;
+        END_IF;
+    END_IF;
+END_IF;
+(* The reject pusher clears the box in 3 scans; a new box comes 15 scans after one has gone. *)
+IF Palletizer.Reject THEN
+    RejectScans := RejectScans + 1;
+    IF (RejectScans >= 3) AND BoxPresent THEN
+        BoxPresent := FALSE;
+        BoxDue := Cycle + 15;
+    END_IF;
+ELSE
+    RejectScans := 0;
+END_IF;
+IF (BoxDue > 0) AND (Cycle >= BoxDue) THEN
+    BoxPresent := TRUE;
+    BoxDue := 0;
+END_IF;
+(* The pallet conveyor: the full pallet leaves 5 scans into the exchange, the empty one is ready 10 later. *)
+IF Palletizer.PalletIndex THEN
+    IndexScans := IndexScans + 1;
+    IF IndexScans = 5 THEN
+        PalletReady := FALSE;
+        PalletDue := Cycle + 10;
+    END_IF;
+ELSE
+    IndexScans := 0;
+END_IF;
+IF (PalletDue > 0) AND (Cycle >= PalletDue) THEN
+    PalletReady := TRUE;
+    PalletDue := 0;
+END_IF;
+Palletizer.Update(BoxPresent := BoxPresent, PalletReady := PalletReady, RobotHealthy := NOT ((Cycle >= 50) AND (Cycle < 60)),
+                  PickVacuumOk := Picks <> FailedPick, RobotDone := RobotDone, FaultReset := (Cycle = 55) OR (Cycle = 65));
+IF Cycle = 12 THEN
+    ASSERT_EQUAL(EXPECTED := INT#40, ACTUAL := Palletizer.StateId);
+    ASSERT_TRUE(IN := Palletizer.Reject);
+    ASSERT_FALSE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 15 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.StateId);
+    ASSERT_FALSE(IN := Palletizer.Reject);
+ELSIF Cycle = 43 THEN
+    ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Palletizer.StateId);
+    ASSERT_TRUE(IN := Palletizer.RobotStart);
+ELSIF Cycle = 50 THEN
+    ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Palletizer.StateId);
+    ASSERT_FALSE(IN := Palletizer.RobotStart);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.RobotJob);
+ELSIF Cycle = 55 THEN
+    ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Palletizer.StateId);
+ELSIF Cycle = 65 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Palletizer.StateId);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-(* Multi-pallet integration test: drives the same Cell through two
-   complete pallet cycles. Catches bugs where the per-pallet state
-   sticks at the previous Place/Index state, or where CompletedPallets
-   fails to grow on subsequent successful cycles. *)
-TEST_PROGRAM PalletizerCompletesMultiplePalletsOnOneInstance
+(* The handshake on its own: with the robot's done still high from its last job, a new run waits; the
+   start comes once done has dropped, and done finishes the job. Catches a start that does not wait
+   for the robot to drop its done. *)
+TEST_PROGRAM RobotHandshakeWaitsForTheRobotToDropDone
 VAR
-    Cell : PalletizerController;
+    Handshake : RobotHandshake;
 END_VAR
 
-Cell.Initialize();
-
-(* Pallet 1: complete the pick/place/index cycle *)
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Cell.CompletedPallets);
-
-(* Pallet 2: same instance, drive a second complete cycle *)
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_TRUE(IN := Cell.CompletedPallets >= DWORD#2);
-END_TEST_PROGRAM
-
-(* WaitBox idle: with no box present, the controller stays at WaitBox
-   and never starts a command. LastCommandId must remain 0. *)
-TEST_PROGRAM PalletizerWaitsForBoxAndPallet
-VAR
-    Cell : PalletizerController;
-END_VAR
-
-Cell.Initialize();
-(* No box: stays at WaitBox *)
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.Update(BoxPresent := FALSE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.LastCommandId);
-(* Box present but pallet not ready: stays at WaitBox *)
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := FALSE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.LastCommandId);
-(* Both ready: advances to Pick on next cycle *)
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-END_TEST_PROGRAM
-
-(* PlaceCommand failure routes to fault, not reject. RejectState is
-   for vacuum-loss at pick; PlaceCommand failure is a hard fault that
-   needs operator intervention. Verifies the per-command failure
-   semantics are distinct. *)
-TEST_PROGRAM PalletizerPlaceFailureGoesToFault
-VAR
-    Cell : PalletizerController;
-END_VAR
-
-Cell.Initialize();
-(* Drive into Place state *)
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Cell.CurrentStateId);
-(* In Place, robot dies: must go to Fault (90), not Reject (40) *)
-ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := FALSE, PickVacuumOk := TRUE));
-ASSERT_TRUE(IN := Cell.Faulted);
-ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Cell.LastCommandId);
-END_TEST_PROGRAM
-
-(* Reject path drives back to WaitBox: after a vacuum-loss reject,
-   the cell ejects the box and returns to idle ready for the next box. *)
-TEST_PROGRAM PalletizerRejectClearsToWaitBox
-VAR
-    Cell : PalletizerController;
-END_VAR
-
-Cell.Initialize();
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cell.CurrentStateId);
-(* Vacuum loss: reject *)
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := FALSE);
-ASSERT_EQUAL(EXPECTED := INT#40, ACTUAL := Cell.CurrentStateId);
-(* RejectCommand returns Done := TRUE; reject state advances back to WaitBox *)
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.Update(BoxPresent := FALSE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-(* No completed pallet from a reject *)
-ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Cell.CompletedPallets);
-END_TEST_PROGRAM
-
-(* Per-FB isolation: two PalletizerController instances must keep
-   independent state and counters. *)
-TEST_PROGRAM PalletizerInstancesAreIndependent
-VAR
-    CellA : PalletizerController;
-    CellB : PalletizerController;
-END_VAR
-
-CellA.Initialize();
-CellB.Initialize();
-
-(* Drive CellA to Pick *)
-CellA.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := CellA.CurrentStateId);
-
-(* CellB stays at WaitBox - independent of CellA *)
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := CellB.CurrentStateId);
-
-(* Drive CellB independently to Place *)
-CellB.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-CellB.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := CellB.CurrentStateId);
-
-(* CellA still at Pick - the LastCommandId on each is independent *)
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := CellA.CurrentStateId);
-END_TEST_PROGRAM
-
-(* Complete state restart-friendly: when a new box and pallet appear
-   in the same scan that completes the previous pallet, the controller
-   must advance straight from Complete (100) into Pick (10), not lose
-   the trigger by returning to WaitBox (0) for one wasted cycle. *)
-TEST_PROGRAM PalletizerCompleteStateForwardsTriggerToPick
-VAR
-    Cell : PalletizerController;
-END_VAR
-
-Cell.Initialize();
-(* Drive through to Complete *)
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Cell.CompletedPallets);
-(* Next box and pallet ready in same scan as Complete - forward to Pick (10) *)
-ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Cell.Update(BoxPresent := TRUE, PalletReady := TRUE, RobotHealthy := TRUE, PickVacuumOk := TRUE));
+Handshake(Run := TRUE, RobotDone := TRUE);
+ASSERT_FALSE(IN := Handshake.Start);
+Handshake(Run := TRUE, RobotDone := FALSE);
+ASSERT_TRUE(IN := Handshake.Start);
+Handshake(Run := TRUE, RobotDone := TRUE);
+ASSERT_TRUE(IN := Handshake.Done);
+ASSERT_FALSE(IN := Handshake.Start);
+Handshake(Run := FALSE, RobotDone := TRUE);
+ASSERT_FALSE(IN := Handshake.Done);
 END_TEST_PROGRAM

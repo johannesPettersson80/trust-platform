@@ -1,192 +1,183 @@
-# Robotic Palletizer — Command + State
+# Robotic Palletizer: A Handshake with the Robot
 
-A six-axis robot picks bottle cases off a conveyor and stacks them on a
-pallet. Each pallet position is one cycle through the same script: wait for
-a box, pick, place, index the pallet, and either repeat or eject a bad
-box. The OOP version separates the *what* of each cycle step (Pick, Place,
-IndexPallet, RejectBox) from the *when* (the state graph that decides
-which command runs next based on commands' Done/Failed reports plus
-sensors). State objects own the transition graph; Command objects own the
-robot motion and its success/failure semantics.
+A palletizing cell has a robot pick each box from the infeed and place it on a pallet, and a pallet
+conveyor exchanges the full pallet for an empty one. Run the classic version, one function block
+with a state number, and the OOP version, a command per job and an object per state. Then watch
+tests in simulated time play the robot, the infeed and the pallet conveyor through a full pallet, a
+missed pick and a robot fault. You learn how a PLC hands a job to a robot and waits for it, why a new
+job waits until the robot has dropped the done of the last one, and how commands and states share
+the work.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (68 lines). Use it when:
+- The PLC gives the robot a job number and a start; the robot reports done; the start drops. A new
+  job starts only once the robot has dropped its done again, or the done of the last job would
+  finish the new one at once. This example had no handshake: each job was done in the scan it
+  started, and its program turned the robot on in every scan of a pick or a place.
+- Four boxes make a pallet; then the pallet conveyor runs until the full pallet has left and an empty
+  one is ready. This example counted every box as a pallet and exchanged the pallet after each.
+- A pick that ends without vacuum on the gripper has the pusher reject the box instead, and a robot
+  fault holds until a reset with the robot healthy again. This example's fault state could never be
+  left, and its program set the cell up again in every scan, so it never got past its first pick.
 
-- One robot, one part type, one pallet pattern that never changes.
-- "Failure" means a single fault state — no per-command reject vs.
-  retry vs. fault distinction.
-- No need for the operator to inject ad-hoc commands (jog, calibrate,
-  abort) outside the cycle.
+## What you need
 
-The OOP version costs ~7× the lines. It earns that cost when commands
-diverge in failure semantics (a vacuum loss is reject, a place-fault is
-abort, an index-fault is just retry), when new commands have to be
-inserted (calibration, dunnage placement), and when the state graph has
-to reroute commands without rewriting every transition.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicPalletizer.Update` (lines 14-46 of `non-oop/src/Main.st`) is one
-`CASE OF CurrentStateValue` where every arm sets `LastCommandIdValue` and
-inlines the command's success/failure rule with a literal `IF` against
-the same plant inputs (`RobotHealthy`, `PickVacuumOk`). Adding a "place
-must verify torque before declaring done" rule means editing the place
-arm to test a new input, then editing the place arm's failure transition
-to point somewhere new. Adding a Reject step that is its own command
-("eject the box, cycle the chute") means new state numbers, new CASE
-arms, and renumbering existing transitions. Adding a maintenance command
-("home all axes after every 20 pallets") means another CASE arm plus a
-counter in the same method. By the third operator-injected command the
-CASE block is the most-edited block in the project.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IRobotCommand {
-        <<interface>>
-        +CommandId : INT
-        +Done : BOOL
-        +Failed : BOOL
-        +Execute(RobotHealthy, PickVacuumOk) BOOL
-        +Reset()
-    }
-    class IPalletizerState {
-        <<interface>>
-        +StateId : INT
-        +OnExecute(BoxPresent, PalletReady, LastCommandDone, LastCommandFailed) INT
-    }
-    IRobotCommand <|.. PickCommand
-    IRobotCommand <|.. PlaceCommand
-    IRobotCommand <|.. IndexPalletCommand
-    IRobotCommand <|.. RejectBoxCommand
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/robotic_palletizer_command_state/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicPalletizerFillsAPalletByHandshake (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicPalletizerRejectsAndHoldsAFault (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (5566ms)
+    ```
 
-    IPalletizerState <|.. WaitBoxState
-    IPalletizerState <|.. PickState
-    IPalletizerState <|.. PlaceState
-    IPalletizerState <|.. IndexState
-    IPalletizerState <|.. RejectState
-    IPalletizerState <|.. FaultState
-    IPalletizerState <|.. CompletePalletState
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicPalletizer` keeps its state in `StateId`:
+   wait for a box 0, pick 10, place 20, exchange the pallet 30, reject the box 40, fault 90. In a pick
+   or a place it starts the robot's job once the robot has dropped its done, and the job is done when
+   the robot reports done again:
 
-    class PalletizerController {
-        +Initialize()
-        +ResolveState(StateId) IPalletizerState
-        +CommandForState(StateId) IRobotCommand
-        +Update(BoxPresent, PalletReady, RobotHealthy, PickVacuumOk) INT
-    }
-    PalletizerController *-- WaitBoxState
-    PalletizerController *-- PickState
-    PalletizerController *-- PlaceState
-    PalletizerController *-- IndexState
-    PalletizerController *-- RejectState
-    PalletizerController *-- FaultState
-    PalletizerController *-- CompletePalletState
-    PalletizerController *-- PickCommand
-    PalletizerController *-- PlaceCommand
-    PalletizerController *-- IndexPalletCommand
-    PalletizerController *-- RejectBoxCommand
-    PalletizerController o-- IPalletizerState : Current
-    PalletizerController o-- IRobotCommand : CurrentCommand
-    PalletizerController *-- DwordCounter : Counter
-```
+    ```st
+    RobotStart := ((StateId = INT#10) OR (StateId = INT#20)) AND Started AND NOT JobDone;
+    ```
 
-`DwordCounter` comes from the OSCAT OOP library. The two interfaces, the
-seven state FBs, the four command FBs, and `PalletizerController` are
-defined in this example.
+    `RobotJob` tells the robot which job, 1 for a pick and 2 for a place.
 
-State id numbering: `0=WaitBox, 10=Pick, 20=Place, 30=Index, 40=Reject,
-90=Fault, 100=Complete`. Numbers are gapped to allow inserting commands
-(e.g., a Calibrate at 25) without renumbering.
+3. Run the OOP project's tests:
 
-## What happens at runtime
+    ```bash
+    trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/oop
+    ```
+
+    ```text
+    Running 3 ST test(s) in examples/OSCAT/robotic_palletizer_command_state/oop
+    PASS [1/3] TEST_PROGRAM::PalletizerFillsAPalletByHandshake (src/Tests.st) [0ms]
+    PASS [2/3] TEST_PROGRAM::PalletizerRejectsAndHoldsAFault (src/Tests.st) [0ms]
+    PASS [3/3] TEST_PROGRAM::RobotHandshakeWaitsForTheRobotToDropDone (src/Tests.st) [0ms]
+    3 passed, 0 failed, 0 errors (9069ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `PickCommand` and `PlaceCommand` each drive the robot
+   through a `RobotHandshake`:
+
+    ```st
+    IF NOT Run THEN
+        Started := FALSE;
+        Done := FALSE;
+    ELSIF NOT Started THEN
+        Started := NOT RobotDone;
+    ELSIF RobotDone THEN
+        Done := TRUE;
+    END_IF;
+    Start := Started AND NOT Done;
+    ```
+
+    `IndexPalletCommand` runs the pallet conveyor and `RejectBoxCommand` the pusher; all four
+    implement `IRobotCommand`. Each state implements `IPalletizerState` and names the next state from
+    its command's result. `PalletizerController` runs the command of its state, counts the boxes and
+    pallets, and resets a state's command when it enters it. `Main` sets the cell up in its first scan.
+
+5. Read `PalletizerFillsAPalletByHandshake` at the start of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#20ms'}`, the task's cycle, and `TEST_FINISHED()`, it runs for 117
+   cycles, 2.34 s of simulated time. It plays the cell:
+   - the robot reports done 10 scans after it sees the start, and drops done 2 scans after it sees
+     the start drop;
+   - a picked box leaves the infeed, and the next comes 15 scans later;
+   - the full pallet leaves 5 scans into the exchange, and an empty one is ready 10 scans after that.
+
+## What happened
+
+**A full pallet.** The first pick starts in cycle 2 and is done in cycle 12. The place waits through
+cycle 13, while the robot still reports the pick done, and starts in cycle 14, when the robot has
+dropped it. The place is done in cycle 24, with one box on the pallet. The fourth box is placed in
+cycle 102, when the pallet exchange starts, and the empty pallet is ready in cycle 117: one pallet
+complete. The first Try-it finishes each job without waiting for the robot, and the cell runs ahead
+of it.
+
+**A missed pick and a fault.** In the second test the first pick ends without vacuum in cycle 12: the
+pusher rejects the box, which has gone in cycle 15. The next box is picked, and its place starts in
+cycle 43. The robot faults in cycle 50, which stops the job. A reset in cycle 55, with the robot
+still faulted, changes nothing; the one in cycle 65, with the robot healthy again, returns to
+waiting.
 
 ```mermaid
 sequenceDiagram
-    participant Main
-    participant C as PalletizerController
-    participant Cmd as CurrentCommand (IRobotCommand)
-    participant S as Current (IPalletizerState)
-    Main->>C: Update(BoxPresent, PalletReady, RobotHealthy, PickVacuumOk)
-    alt CurrentStateId is non-zero
-        C->>C: CurrentCommand := CommandForState(CurrentStateId)
-        C->>Cmd: Execute(RobotHealthy, PickVacuumOk)
-        Cmd-->>C: Done : BOOL
-        C->>Cmd: Failed
-        Cmd-->>C: Failed : BOOL
-    end
-    C->>S: OnExecute(BoxPresent, PalletReady, CommandDone, CommandFailed)
-    S-->>C: NextStateId
-    alt NextStateId differs
-        C->>C: ResolveState(NextStateId)
-        opt entered Complete (id=100)
-            C->>C: Counter.Update(Up := FALSE) (drop edge)
-            C->>C: Counter.Update(Up := TRUE) (count)
-        end
-    end
-    C-->>Main: CurrentStateId
+    participant PLC as PLC (place command)
+    participant R as Robot
+    PLC->>R: job 2, start, once the robot has dropped done
+    R-->>PLC: done
+    PLC->>R: start off
+    R-->>PLC: done off
+    Note over PLC,R: only now may the next job start
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* State decides routing; Command decides "did the robot motion succeed". *)
-IF CurrentStateIdValue <> INT#0 THEN
-    CurrentCommand := CommandForState(StateId := CurrentStateIdValue);
-    CommandDone := CurrentCommand.Execute(RobotHealthy := RobotHealthy,
-        PickVacuumOk := PickVacuumOk);
-    CommandFailed := CurrentCommand.Failed;
-END_IF;
-NextStateId := Current.OnExecute(BoxPresent := BoxPresent,
-    PalletReady := PalletReady,
-    LastCommandDone := CommandDone, LastCommandFailed := CommandFailed);
-IF NextStateId <> CurrentStateIdValue THEN
-    Current := ResolveState(StateId := NextStateId);
-END_IF;
-```
+- Finish each job without waiting for the robot, as this example did: in `non-oop/src/Main.st`,
+  change `ELSIF RobotDone THEN` to `ELSIF TRUE THEN` and run the classic tests again:
 
-Adding a Calibrate command is a new `IRobotCommand`, a new
-`IPalletizerState`, and one arm in `CommandForState`/`ResolveState`. The
-success/failure semantics live with the command, not the state graph.
+    ```bash
+    trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicPalletizerFillsAPalletByHandshake src/Tests.st:89 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 20, actual 0 (cycle 12, t = T#220ms)
+    FAIL [2/2] TEST_PROGRAM::ClassicPalletizerRejectsAndHoldsAFault src/Tests.st:195 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 40, actual 10 (cycle 12, t = T#220ms)
+    0 passed, 2 failed, 0 errors (5434ms)
+    ```
 
-- [Command](../../../docs/guides/oop-concepts-in-st.md#command)
-- [State](../../../docs/guides/oop-concepts-in-st.md#state)
+    Each job is done a scan after its start, long before the robot has moved, and the box the robot
+    never held reads as a missed pick. Change it back afterwards.
+- Count every box as a pallet, as this example did: in `oop/src/Main.st`, change
+  `BoxesPerPallet : INT := 4;` to `BoxesPerPallet : INT := 1;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [1/3] TEST_PROGRAM::PalletizerFillsAPalletByHandshake src/Tests.st:102 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 0, actual 30 (cycle 24, t = T#460ms)
+    2 passed, 1 failed, 0 errors (9185ms)
+    ```
 
-## What this demo doesn't show
+    The pallet goes after its first box. Change it back afterwards.
+- Add a time limit to the robot's jobs: a job that is not done within 1 s is a fault. Work out in
+  which cycle the first test's first pick would trip with a limit of 0.1 s.
 
-- **Real motion.** `PickCommand.Execute` returns `Done := RobotHealthy
-  AND PickVacuumOk` in one scan. A real Pick command has a multi-scan
-  motion-finished handshake to the EtherCAT slave, plus interlocks, plus
-  vacuum-decay verification.
-- **Operator-injected commands.** The shape supports a "Calibrate"
-  command outside the normal cycle but no `OperatorRequest` input is
-  wired into the controller. A real cell would expose a queue of
-  operator commands the controller can interleave between cycles.
-- **Per-command tuning.** All commands take the same `(RobotHealthy,
-  PickVacuumOk)` inputs. A real cell would parameterise each command
-  with its own tuning record (max torque, dwell time, retract distance).
-- **Pattern variants.** One pallet pattern is hard-wired
-  (`IndexPalletCommand` always returns Done in one scan). A real
-  palletizer drives a pattern generator that knows current row/column.
+## Reference
 
-## When NOT to use this
+- Patterns used: [command](../../../docs/guides/oop-concepts-in-st.md#command) and
+  [state](../../../docs/guides/oop-concepts-in-st.md#state), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out:
+  - the pallet's pattern, the place each box takes on a layer;
+  - a time limit on the robot's jobs;
+  - getting a box off the gripper when the robot faults while holding it;
+  - the robot's own safety, which its controller and the cell's safety circuit carry.
+- When not to use this: a cell whose robot runs the whole pattern on its own, where the PLC only
+  reports boxes and pallets ready.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the cell's inputs, the handshake, the commands, the states, the controller and `Main`, and
+  `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a simulated EtherCAT
+  master and an MQTT broker at `127.0.0.1:1883`, and its safe state drops the robot's start and job,
+  the pusher and the pallet exchange; its `runtime.toml` starts an OPC UA server.
 
-- One-product, one-pattern cell that has run unchanged for years.
-- No operator-injected commands needed (no calibrate, no jog).
-- Single fault response — every failure goes to the same alarm and the
-  whole cycle aborts.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -194,45 +185,9 @@ ST mechanics used:
 | `Cell.PalletReady` | `%IX0.1` | IN |
 | `Cell.RobotHealthy` | `%IX0.2` | IN |
 | `Cell.PickVacuumOk` | `%IX0.3` | IN |
+| `Cell.RobotDone` | `%IX0.4` | IN |
+| `Cell.FaultReset` | `%IX0.5` | IN |
 | `Cell.RobotMoveOut` | `%QX0.0` | OUT |
 | `Cell.RejectOut` | `%QX0.1` | OUT |
-
-Comms (from `oop/io.toml`): `ethercat` (simulated master, 1 ms cycle),
-`mqtt` (broker `127.0.0.1:1883`, topics
-`packaging/palletizer/01/cmd` in, `packaging/palletizer/01/event` out).
-Safe-state forces `Cell.RobotMoveOut := FALSE` on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:robotic-palletizer-command-state`):
-`Cell.CurrentStateId`, `Cell.CompletedPallets`, `Cell.LastCommandId`,
-`Cell.Faulted`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/non-oop
-trust-dev test --project examples/OSCAT/robotic_palletizer_command_state/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Command + State. The OOP version pairs each cycle step with
-a Command object that owns its success/failure rule, and a State object
-that owns the routing graph; the non-oop version inlines both inside one
-`CASE` block per state.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `Cell.PalletIndexOut` | `%QX0.2` | OUT |
+| `Cell.RobotJobOut` | `%QW2` | OUT |

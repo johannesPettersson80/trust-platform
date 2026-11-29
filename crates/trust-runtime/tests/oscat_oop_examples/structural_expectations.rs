@@ -3,9 +3,10 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
         "multi_product_batch_reactor",
         &[
             "INTERFACE IBatchSequencer",
-            "FUNCTION_BLOCK AcidSequencer IMPLEMENTS IBatchSequencer",
-            "FUNCTION_BLOCK PolymerSequencer IMPLEMENTS IBatchSequencer",
-            "FUNCTION_BLOCK BaseWashSequencer IMPLEMENTS IBatchSequencer",
+            "FUNCTION_BLOCK RecipeSequencer IMPLEMENTS IBatchSequencer",
+            "FUNCTION_BLOCK AcidSequencer EXTENDS RecipeSequencer",
+            "FUNCTION_BLOCK PolymerSequencer EXTENDS RecipeSequencer",
+            "FUNCTION_BLOCK BaseWashSequencer EXTENDS RecipeSequencer",
             "METHOD PUBLIC Build : IBatchSequencer",
             "ActiveSequencer : IBatchSequencer",
         ],
