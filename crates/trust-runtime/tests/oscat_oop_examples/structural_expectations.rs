@@ -26,7 +26,7 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
             "INTERFACE IPump",
             "FUNCTION_BLOCK PumpDrive IMPLEMENTS IPump",
             "FUNCTION_BLOCK LeadLagMediator",
-            "Lead : IPump",
+            "Pumps : ARRAY[1..3] OF IPump",
             "INTERFACE IAlarmSubscriber",
             "FUNCTION_BLOCK AlarmBus",
             "HistorianAlarmSubscriber IMPLEMENTS IAlarmSubscriber",

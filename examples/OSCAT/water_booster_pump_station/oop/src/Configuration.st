@@ -14,5 +14,7 @@ VAR_CONFIG
     Station.Pump2Enable AT %QX0.1 : BOOL;
     Station.Pump3Enable AT %QX0.2 : BOOL;
     Station.AlarmOut AT %QX0.3 : BOOL;
+    Station.SpeedCommandRaw AT %QW2 : INT;
+    Station.AlarmCodeOut AT %QW4 : WORD;
 END_VAR
 END_CONFIGURATION
