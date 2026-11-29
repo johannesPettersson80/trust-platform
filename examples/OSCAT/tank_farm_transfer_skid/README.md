@@ -1,89 +1,117 @@
-# Tank Farm Transfer Skid — Composite + Iterator
+# Tank Farm: Alarms That Are Acknowledged, Not Erased
 
-A solvent tank farm has two areas; each area has two storage tanks. The
-operator at the central console must be able to stop "everything in
-area 2" without knowing how many tanks live there, acknowledge every
-alarm beneath any node, and read aggregated stopped/alarm counts at the
-farm level. The OOP version exposes a uniform `IPlantNode` interface so
-leaves (tanks) and composites (areas, the whole farm) accept the same
-operations; callers walk the tree through `ChildCount` and
-`GetChild(Index)` without hard-coded references.
+A tank farm of two areas, two tanks each, raises a high-level alarm per tank, and the operator can
+stop the transfers of one area. Run the classic version, one function block around OSCAT's `HYST`,
+and the OOP version, a composite of farm, areas and tanks that an iterator walks, and watch tests in
+simulated time raise, acknowledge and clear alarms. You learn the difference between an active and
+an unacknowledged alarm, why an acknowledgement never erases an alarm, and how a command given to a
+node of a tree reaches every tank below it.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (59 lines). Use it when:
+- An alarm is active while its tank is high, and unacknowledged from the moment it comes until the
+  operator acknowledges it: an acknowledgement silences the horn but leaves an active alarm on, and
+  an alarm that clears before anyone acknowledges it stays unacknowledged. This example's
+  acknowledgement erased the alarms.
+- A high alarm comes above 90 % and goes below 85 %; this example's band reached down to 5 %, so an
+  alarm stayed on until the tank was nearly empty.
+- An area stop holds both tanks of that area until a reset. It is an operating stop: an emergency
+  stop belongs to the plant's hardwired safety, not to a PLC command.
 
-- The plant has exactly two areas with two tanks each, frozen at design
-  time.
-- All operator commands target the whole farm (no per-area emergency
-  stop, no per-tank acknowledgment).
-- Adding a third tank means rewriting the controller (acceptable if it
-  hasn't happened in five years).
+## What you need
 
-The OOP version costs ~7× the lines. It earns that cost when plant
-structure changes (a new area is added, a tank is taken out of service),
-when commands must target arbitrary subtrees (stop area 2, acknowledge
-all alarms under tank 3), and when the same farm-walking code must
-recurse through any depth.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`TankFarmClassic` (lines 1-52 of `non-oop/src/Main.st`) declares each
-tank as a separate flat field (`Area1Tank1Stopped`, `Area1Tank2Stopped`,
-`Area2Tank1Stopped`, ...). `EmergencyStopArea` is a CASE that names each
-tank explicitly: stopping area 1 sets `Area1Tank1Stopped` and
-`Area1Tank2Stopped`. Adding a third tank to area 2 means another field
-in the FB, another `IF` arm in `EmergencyStopArea`, another increment in
-`StoppedCount`, and another condition in every consumer. Adding an
-"acknowledge area" operation (currently it's only acknowledge-all) means
-duplicating the whole CASE. By the second new tank the FB is mostly
-boilerplate referring to specific tanks by name.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IPlantNode {
-        <<interface>>
-        +NodeId : INT
-        +ChildCount : INT
-        +StoppedCount : INT
-        +AlarmCount : INT
-        +GetChild(Index) IPlantNode
-        +EmergencyStop()
-        +AcknowledgeAll()
-    }
-    IComponent <|-- IPlantNode
-    IPlantNode <|.. TankNode
-    IPlantNode <|.. AreaNode
-    IPlantNode <|.. FarmNode
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/tank_farm_transfer_skid/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicTankFarmAcknowledgesAlarmsTheRightWay (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicTankFarmStopsOneAreaUntilReset (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6400ms)
+    ```
 
-    class TankNode {
-        +ChildCount = 0
-        +LevelFilter : Pt1Filter
-        +HighAlarm : HysteresisSwitch
-        +UpdateLevel(LevelPct : REAL)
-    }
-    class AreaNode {
-        +ChildCount = 2
-        +Tank1, Tank2 : TankNode
-    }
-    class FarmNode {
-        +ChildCount = 2
-        +Area1, Area2 : AreaNode
-        +EmergencyStopArea(AreaIndex : INT)
-    }
-    AreaNode *-- TankNode
-    FarmNode *-- AreaNode
-```
+2. Read the classic program, `non-oop/src/Main.st`. `TankFarmClassic` marks a new alarm
+   unacknowledged when it comes, and lets the acknowledgement clear only that mark:
 
-`Pt1Filter`, `HysteresisSwitch`, and the `IComponent` contract come from
-the OSCAT OOP library. `IPlantNode`, `TankNode`, `AreaNode`, and
-`FarmNode` are defined in this example. Note that `TankNode.GetChild`
-returns `THIS` (a leaf is its own child); the iterator caller is
-expected to stop descending when `ChildCount = 0`.
+    ```st
+    IF High[Index].Q AND NOT AlarmActive[Index] THEN
+        AlarmUnacked[Index] := TRUE;
+    END_IF;
+    AlarmActive[Index] := High[Index].Q;
+    IF AcknowledgeEdge.Q THEN
+        AlarmUnacked[Index] := FALSE;
+    END_IF;
+    ```
 
-## What happens at runtime
+    `High` holds one `HYST` per tank, on above 90 % and off below 85 %. An area stop sets the stop of
+    both its tanks, and only the reset clears them.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/oop
+    ```
+
+    ```text
+    Running 4 ST test(s) in examples/OSCAT/tank_farm_transfer_skid/oop
+    PASS [1/4] TEST_PROGRAM::TankFarmAcknowledgesAlarmsTheRightWay (src/Tests.st) [0ms]
+    PASS [2/4] TEST_PROGRAM::TankFarmStopsOneAreaUntilReset (src/Tests.st) [0ms]
+    PASS [3/4] TEST_PROGRAM::TankFarmIteratorVisitsEveryTankOnce (src/Tests.st) [0ms]
+    PASS [4/4] TEST_PROGRAM::TankFarmAcknowledgesOneTankAlone (src/Tests.st) [0ms]
+    4 passed, 0 failed, 0 errors (8145ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `TankNode`, `AreaNode` and `FarmNode` all implement
+   `IPlantNode`: each answers its counts and takes `StopTransfers`, `ResetStops` and `Acknowledge`,
+   and an area or the farm passes each command on to its children. A tank's high alarm is the OSCAT
+   OOP library's `HysteresisSwitch`. `Main` walks the tree, the iterator, to count the tanks in
+   alarm:
+
+    ```st
+    FOR AreaNumber := INT#1 TO Farm.ChildCount DO
+        Area := Farm.GetChild(Index := AreaNumber);
+        FOR TankNumber := INT#1 TO Area.ChildCount DO
+            Tank := Area.GetChild(Index := TankNumber);
+            TanksInAlarm := TanksInAlarm + Tank.ActiveAlarmCount;
+        END_FOR;
+    END_FOR;
+    ```
+
+    The alarm lamp is on while an alarm is active, the horn while one is unacknowledged.
+
+5. Read `TankFarmAcknowledgesAlarmsTheRightWay` at the start of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs for 60 cycles, 6 s of
+   simulated time, raising tank 1 from cycle 10 to cycle 29 and tank 4 from cycle 40 to cycle 49.
+
+## What happened
+
+**Active and acknowledged.** Tank 1 rises above 90 % in cycle 10: a new alarm, active and
+unacknowledged. The farm is acknowledged in cycle 20: the alarm is still active, as the tank is
+still high, but acknowledged, so the horn stops and the lamp stays on. Tank 1 falls below 85 % in
+cycle 30: back to normal. This example's acknowledgement erased the alarms, and its test said so:
+two alarms before, none after. The first Try-it announces an active alarm afresh in every scan,
+and one scan after the acknowledgement it is unacknowledged again.
+
+**Cleared, not yet acknowledged.** Tank 4 rises in cycle 40 and falls back in cycle 50 before anyone
+has acknowledged it: no longer active, but still unacknowledged, so the operator still learns of
+it, until the acknowledgement in cycle 60.
+
+**The band.** The second Try-it puts back this example's low limit of 5 %, and tank 1, back at 50 %
+in cycle 30, is still in alarm.
+
+**One area stopped.** Area 2 is stopped in cycle 5: its two tanks stop, area 1's go on, and they stay
+stopped until the reset in cycle 15. This example's stop never let go, and its alarms were fixed in
+the code rather than measured: the program never passed the tanks a level.
 
 ```mermaid
 sequenceDiagram
@@ -91,127 +119,76 @@ sequenceDiagram
     participant F as Farm (FarmNode)
     participant A as Area (AreaNode)
     participant T as Tank (TankNode)
-    Main->>F: EmergencyStopArea(AreaIndex := 2)
-    F->>F: GetChild(Index := 2)
-    F-->>F: Area2 (IPlantNode)
-    F->>A: EmergencyStop()
-    A->>T: EmergencyStop() (Tank1)
-    A->>T: EmergencyStop() (Tank2)
-    Note over Main,T: Recursive aggregation for counts
-    Main->>F: StoppedCount
-    F->>A: StoppedCount (Area1)
-    A->>T: StoppedCount (Tank1)
-    T-->>A: 0 or 1
-    A->>T: StoppedCount (Tank2)
-    T-->>A: 0 or 1
-    A-->>F: sum
-    F->>A: StoppedCount (Area2)
-    Note over A,T: same recursion
-    A-->>F: sum
-    F-->>Main: total
+    Main->>F: UpdateLevels(levels)
+    Main->>F: StopArea(2), Acknowledge(), ResetStops()
+    F->>A: StopTransfers(), Acknowledge(), ResetStops()
+    A->>T: StopTransfers(), Acknowledge(), ResetStops()
+    Main->>A: GetChild(index), walking the tree
+    T-->>Main: ActiveAlarmCount
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Iterator: walk the tree through ChildCount/GetChild without
-   knowing the concrete shape. Composite: same call works at any
-   level. *)
-TotalTankAlarms := INT#0;
-FOR AreaIndex := INT#1 TO Farm.ChildCount DO
-    Area := Farm.GetChild(Index := AreaIndex);
-    FOR TankIndex := INT#1 TO Area.ChildCount DO
-        Tank := Area.GetChild(Index := TankIndex);
-        TotalTankAlarms := TotalTankAlarms + Tank.AlarmCount;
-    END_FOR;
-END_FOR;
-```
+- Announce the classic alarm in every scan: in `non-oop/src/Main.st`, change
+  `IF High[Index].Q AND NOT AlarmActive[Index] THEN` to `IF High[Index].Q THEN` and run the classic
+  tests again:
 
-Adding a third tank in `AreaNode` is one new field plus one arm in
-`GetChild`. The Main scan loop is unchanged. Adding a "Region" composite
-that owns farms is a new FB implementing `IPlantNode`; the same Main
-walk works one level deeper.
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicTankFarmAcknowledgesAlarmsTheRightWay src/Tests.st:31 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 29, t = T#2800ms)
+    1 passed, 1 failed, 0 errors (6251ms)
+    ```
 
-- [Composite](../../../docs/guides/oop-concepts-in-st.md#composite)
-- [Iterator](../../../docs/guides/oop-concepts-in-st.md#iterator)
+    The horn comes back the scan after the acknowledgement. Change it back afterwards.
+- Put back the old band in the OOP tank: in `oop/src/Main.st`, change `Limits.Low := REAL#85.0;` to
+  `Limits.Low := REAL#5.0;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [1/4] TEST_PROGRAM::TankFarmAcknowledgesAlarmsTheRightWay src/Tests.st:39 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 0, actual 1 (cycle 30, t = T#2900ms)
+    3 passed, 1 failed, 0 errors (8154ms)
+    ```
 
-## What this demo doesn't show
+    At 50 % the tank is still in alarm. Change it back afterwards.
+- Add a third area with one tank, and work out what `Farm.ChildCount` and the walk must change to
+  reach it.
 
-- **Variable-arity composites.** `AreaNode` always has exactly two
-  tanks; `FarmNode` always has exactly two areas. A real composite tree
-  uses an array of children sized at runtime. The shape supports it; the
-  example uses fixed fields for clarity.
-- **Per-tank tuning.** `TankNode.Initialize` sets the same alarm limits
-  (5 % low, 90 % high) for every tank. A real plant would have
-  per-tank engineering ranges fed in at Configure time.
-- **Snapshot/restore for the whole tree.** `Snapshot` is implemented at
-  each node but the demo doesn't aggregate snapshots into a tree-wide
-  health record.
-- **Heterogeneous nodes.** Every leaf is a `TankNode`. A real plant has
-  tanks, transfer pumps, and valve clusters as different leaf types.
-  The interface supports it; the demo doesn't exercise it.
+## Reference
 
-## When NOT to use this
+- Patterns used: [composite](../../../docs/guides/oop-concepts-in-st.md#composite), walked by an
+  iterator, the `GetChild` loop in `Main`, with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: the transfers themselves, the pumps and valves that a stop halts;
+  alarm priorities, shelving and a time stamp per alarm, which an alarm system keeps; and the
+  plant's emergency stop, which belongs to its safety.
+- When not to use this: a farm whose alarms the operator station manages, with the PLC only
+  reporting levels.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interface, the tank, the area, the farm and `Main`, and `oop/src/Tests.st`, the OOP project.
+  The OOP project's `io.toml` declares an MQTT broker at `127.0.0.1:1883`, and its safe state
+  switches the area-stopped output off; its `runtime.toml` starts an OPC UA server.
 
-- A two-area, two-tanks-per-area plant frozen at design time — the
-  procedural version is shorter.
-- Operator commands always target "everything" — no Iterator needed when
-  there are no subtrees.
-- Plant where every leaf is identical and behaviour never changes —
-  Composite is overkill if a simple counter does the job.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
 | `Farm.AreaStopCommand` | `%IX0.0` | IN |
+| `Farm.AcknowledgeCommand` | `%IX0.1` | IN |
+| `Farm.ResetCommand` | `%IX0.2` | IN |
 | `Farm.AreaIndex` | `%IW2` | IN |
+| `Farm.Level1Raw` | `%IW4` | IN |
+| `Farm.Level2Raw` | `%IW6` | IN |
+| `Farm.Level3Raw` | `%IW8` | IN |
+| `Farm.Level4Raw` | `%IW10` | IN |
 | `Farm.AreaStoppedOut` | `%QX0.0` | OUT |
-
-Comms (from `oop/io.toml`): `mqtt` (broker `127.0.0.1:1883`,
-topics `tankfarm/cmd` in, `tankfarm/alarm` out). Safe-state forces
-`Farm.AreaStoppedOut := FALSE` on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:tank-farm`): `Farm.ChildCountValue`,
-`Farm.StoppedCountValue`, `Farm.AlarmCountValue`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/non-oop
-trust-dev test --project examples/OSCAT/tank_farm_transfer_skid/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composite + Iterator. The OOP version unifies leaf and
-composite behind one `IPlantNode` interface so callers walk the tree
-through `ChildCount` and `GetChild(Index)`; the non-oop version names
-each tank explicitly in flat fields and inlines tree walks as repeated
-boolean OR operations.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `Farm.AlarmLampOut` | `%QX0.1` | OUT |
+| `Farm.AlarmHornOut` | `%QX0.2` | OUT |

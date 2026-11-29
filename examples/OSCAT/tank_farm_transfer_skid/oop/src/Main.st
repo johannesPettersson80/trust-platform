@@ -1,102 +1,78 @@
-(* Pattern role: IPlantNode is the contract boundary for the Composite and Iterator example. *)
-INTERFACE IPlantNode EXTENDS IComponent
+(* Composite: a tank, an area of tanks and the farm of areas answer the same questions and take the
+   same commands, so a command given to a node reaches every tank below it. *)
+INTERFACE IPlantNode
     PROPERTY NodeId : INT
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY ChildCount : INT
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY StoppedCount : INT
     GET
     END_GET
     END_PROPERTY
-
-    PROPERTY AlarmCount : INT
+    PROPERTY ActiveAlarmCount : INT
     GET
     END_GET
     END_PROPERTY
-
+    PROPERTY UnackedAlarmCount : INT
+    GET
+    END_GET
+    END_PROPERTY
     METHOD GetChild : IPlantNode
     VAR_INPUT
         Index : INT;
     END_VAR
     END_METHOD
-
-    METHOD EmergencyStop
+    METHOD StopTransfers
     END_METHOD
-
-    METHOD AcknowledgeAll
+    METHOD ResetStops
+    END_METHOD
+    METHOD Acknowledge
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: TankNode is a concrete implementation in the Composite and Iterator example. *)
+(* A tank: its high alarm, the OSCAT OOP library's HysteresisSwitch, is on above 90 % and off below
+   85 %. A new alarm is unacknowledged until it is acknowledged, and stays so even when the tank falls
+   back; an acknowledgement never clears an alarm whose tank is still high. A stop holds the tank's
+   transfers until a reset. *)
 FUNCTION_BLOCK TankNode IMPLEMENTS IPlantNode
 VAR
     NodeIdValue : INT;
     StoppedValue : BOOL;
-    AlarmValue : BOOL;
-    AckCountValue : INT;
-    ReadyValue : BOOL;
-    ErrorValue : BOOL;
-    ErrorIdValue : WORD;
-    StatusValue : BYTE;
-    LevelFilter : Pt1Filter;
+    ActiveValue : BOOL;
+    UnackedValue : BOOL;
     HighAlarm : HysteresisSwitch;
-    AlarmLimits : RealRange;
 END_VAR
 
 METHOD PUBLIC Configure
 VAR_INPUT
     NodeId : INT;
-    HighAlarmActive : BOOL;
+END_VAR
+VAR
+    Limits : RealRange;
 END_VAR
 NodeIdValue := NodeId;
-AlarmValue := HighAlarmActive;
-END_METHOD
-
-METHOD PUBLIC Initialize
-ReadyValue := TRUE;
-LevelFilter.Initialize();
-LevelFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
-AlarmLimits.Low := REAL#5.0;
-AlarmLimits.High := REAL#90.0;
+Limits.Low := REAL#85.0;
+Limits.High := REAL#90.0;
 HighAlarm.Initialize();
-HighAlarm.SetLimits(Limits := AlarmLimits);
-ClearError();
-END_METHOD
-
-METHOD PUBLIC Reset
-StoppedValue := FALSE;
-AckCountValue := INT#0;
-ClearError();
-END_METHOD
-
-METHOD PUBLIC ClearError
-ErrorValue := FALSE;
-ErrorIdValue := WORD#0;
-StatusValue := BYTE#0;
-END_METHOD
-
-METHOD PUBLIC Snapshot : ComponentStatus
-VAR
-    Result : ComponentStatus;
-END_VAR
-Result.Ready := ReadyValue;
-Result.Error := ErrorValue;
-Result.ErrorId := ErrorIdValue;
-Result.Status := StatusValue;
-Snapshot := Result;
+HighAlarm.SetLimits(Limits := Limits);
 END_METHOD
 
 METHOD PUBLIC UpdateLevel
 VAR_INPUT
     LevelPct : REAL;
 END_VAR
-AlarmValue := HighAlarm.Update(MeasuredValue := LevelFilter.Update(Sample := LevelPct));
+VAR
+    High : BOOL;
+END_VAR
+High := HighAlarm.Update(MeasuredValue := LevelPct);
+IF High AND NOT ActiveValue THEN
+    UnackedValue := TRUE;
+END_IF;
+ActiveValue := High;
 END_METHOD
 
 METHOD PUBLIC GetChild : IPlantNode
@@ -106,15 +82,16 @@ END_VAR
 GetChild := THIS;
 END_METHOD
 
-METHOD PUBLIC EmergencyStop
+METHOD PUBLIC StopTransfers
 StoppedValue := TRUE;
 END_METHOD
 
-METHOD PUBLIC AcknowledgeAll
-IF AlarmValue THEN
-    AckCountValue := AckCountValue + INT#1;
-END_IF;
-AlarmValue := FALSE;
+METHOD PUBLIC ResetStops
+StoppedValue := FALSE;
+END_METHOD
+
+METHOD PUBLIC Acknowledge
+UnackedValue := FALSE;
 END_METHOD
 
 PUBLIC PROPERTY NodeId : INT
@@ -131,100 +108,48 @@ END_PROPERTY
 
 PUBLIC PROPERTY StoppedCount : INT
 GET
-    IF StoppedValue THEN
-        StoppedCount := INT#1;
-    ELSE
-        StoppedCount := INT#0;
-    END_IF;
+    StoppedCount := BOOL_TO_INT(StoppedValue);
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY AlarmCount : INT
+PUBLIC PROPERTY ActiveAlarmCount : INT
 GET
-    IF AlarmValue THEN
-        AlarmCount := INT#1;
-    ELSE
-        AlarmCount := INT#0;
-    END_IF;
+    ActiveAlarmCount := BOOL_TO_INT(ActiveValue);
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Ready : BOOL
+PUBLIC PROPERTY UnackedAlarmCount : INT
 GET
-    Ready := ReadyValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Error : BOOL
-GET
-    Error := ErrorValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY ErrorId : WORD
-GET
-    ErrorId := ErrorIdValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Status : BYTE
-GET
-    Status := StatusValue;
+    UnackedAlarmCount := BOOL_TO_INT(UnackedValue);
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: AreaNode is a concrete implementation in the Composite and Iterator example. *)
+(* An area of two tanks: it passes each command to both and adds up their counts. *)
 FUNCTION_BLOCK AreaNode IMPLEMENTS IPlantNode
 VAR
     NodeIdValue : INT;
     Tank1 : TankNode;
     Tank2 : TankNode;
-    ReadyValue : BOOL;
-    ErrorValue : BOOL;
-    ErrorIdValue : WORD;
-    StatusValue : BYTE;
 END_VAR
 
 METHOD PUBLIC Configure
 VAR_INPUT
     NodeId : INT;
-    Tank1Alarm : BOOL;
-    Tank2Alarm : BOOL;
+    FirstTankId : INT;
 END_VAR
 NodeIdValue := NodeId;
-Tank1.Configure(NodeId := NodeId * INT#10 + INT#1, HighAlarmActive := Tank1Alarm);
-Tank2.Configure(NodeId := NodeId * INT#10 + INT#2, HighAlarmActive := Tank2Alarm);
+Tank1.Configure(NodeId := FirstTankId);
+Tank2.Configure(NodeId := FirstTankId + INT#1);
 END_METHOD
 
-METHOD PUBLIC Initialize
-ReadyValue := TRUE;
-Tank1.Initialize();
-Tank2.Initialize();
-ClearError();
-END_METHOD
-
-METHOD PUBLIC Reset
-Tank1.Reset();
-Tank2.Reset();
-ClearError();
-END_METHOD
-
-METHOD PUBLIC ClearError
-ErrorValue := FALSE;
-ErrorIdValue := WORD#0;
-StatusValue := BYTE#0;
-END_METHOD
-
-METHOD PUBLIC Snapshot : ComponentStatus
-VAR
-    Result : ComponentStatus;
+METHOD PUBLIC UpdateLevels
+VAR_INPUT
+    Level1 : REAL;
+    Level2 : REAL;
 END_VAR
-Result.Ready := ReadyValue;
-Result.Error := ErrorValue;
-Result.ErrorId := ErrorIdValue;
-Result.Status := StatusValue;
-Snapshot := Result;
+Tank1.UpdateLevel(LevelPct := Level1);
+Tank2.UpdateLevel(LevelPct := Level2);
 END_METHOD
 
 METHOD PUBLIC GetChild : IPlantNode
@@ -238,14 +163,19 @@ ELSE
 END_IF;
 END_METHOD
 
-METHOD PUBLIC EmergencyStop
-Tank1.EmergencyStop();
-Tank2.EmergencyStop();
+METHOD PUBLIC StopTransfers
+Tank1.StopTransfers();
+Tank2.StopTransfers();
 END_METHOD
 
-METHOD PUBLIC AcknowledgeAll
-Tank1.AcknowledgeAll();
-Tank2.AcknowledgeAll();
+METHOD PUBLIC ResetStops
+Tank1.ResetStops();
+Tank2.ResetStops();
+END_METHOD
+
+METHOD PUBLIC Acknowledge
+Tank1.Acknowledge();
+Tank2.Acknowledge();
 END_METHOD
 
 PUBLIC PROPERTY NodeId : INT
@@ -266,78 +196,53 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY AlarmCount : INT
+PUBLIC PROPERTY ActiveAlarmCount : INT
 GET
-    AlarmCount := Tank1.AlarmCount + Tank2.AlarmCount;
+    ActiveAlarmCount := Tank1.ActiveAlarmCount + Tank2.ActiveAlarmCount;
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Ready : BOOL
+PUBLIC PROPERTY UnackedAlarmCount : INT
 GET
-    Ready := ReadyValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Error : BOOL
-GET
-    Error := ErrorValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY ErrorId : WORD
-GET
-    ErrorId := ErrorIdValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Status : BYTE
-GET
-    Status := StatusValue;
+    UnackedAlarmCount := Tank1.UnackedAlarmCount + Tank2.UnackedAlarmCount;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: FarmNode is a concrete implementation in the Composite and Iterator example. *)
+(* The farm of two areas, tanks 1 and 2 in area 1 and tanks 3 and 4 in area 2. *)
 FUNCTION_BLOCK FarmNode IMPLEMENTS IPlantNode
 VAR
     Area1 : AreaNode;
     Area2 : AreaNode;
-    ReadyValue : BOOL;
-    ErrorValue : BOOL;
-    ErrorIdValue : WORD;
-    StatusValue : BYTE;
 END_VAR
 
 METHOD PUBLIC Initialize
-ReadyValue := TRUE;
-Area1.Initialize();
-Area2.Initialize();
-Area1.Configure(NodeId := INT#1, Tank1Alarm := TRUE, Tank2Alarm := FALSE);
-Area2.Configure(NodeId := INT#2, Tank1Alarm := FALSE, Tank2Alarm := TRUE);
-ClearError();
+Area1.Configure(NodeId := INT#10, FirstTankId := INT#1);
+Area2.Configure(NodeId := INT#20, FirstTankId := INT#3);
 END_METHOD
 
-METHOD PUBLIC Reset
-Area1.Reset();
-Area2.Reset();
-ClearError();
-END_METHOD
-
-METHOD PUBLIC ClearError
-ErrorValue := FALSE;
-ErrorIdValue := WORD#0;
-StatusValue := BYTE#0;
-END_METHOD
-
-METHOD PUBLIC Snapshot : ComponentStatus
-VAR
-    Result : ComponentStatus;
+METHOD PUBLIC UpdateLevels
+VAR_INPUT
+    Level1 : REAL;
+    Level2 : REAL;
+    Level3 : REAL;
+    Level4 : REAL;
 END_VAR
-Result.Ready := ReadyValue;
-Result.Error := ErrorValue;
-Result.ErrorId := ErrorIdValue;
-Result.Status := StatusValue;
-Snapshot := Result;
+Area1.UpdateLevels(Level1 := Level1, Level2 := Level2);
+Area2.UpdateLevels(Level1 := Level3, Level2 := Level4);
+END_METHOD
+
+METHOD PUBLIC StopArea
+VAR_INPUT
+    AreaIndex : INT;
+END_VAR
+VAR
+    Area : IPlantNode;
+END_VAR
+IF AreaIndex = INT#1 OR AreaIndex = INT#2 THEN
+    Area := GetChild(Index := AreaIndex);
+    Area.StopTransfers();
+END_IF;
 END_METHOD
 
 METHOD PUBLIC GetChild : IPlantNode
@@ -351,25 +256,19 @@ ELSE
 END_IF;
 END_METHOD
 
-METHOD PUBLIC EmergencyStop
-Area1.EmergencyStop();
-Area2.EmergencyStop();
+METHOD PUBLIC StopTransfers
+Area1.StopTransfers();
+Area2.StopTransfers();
 END_METHOD
 
-METHOD PUBLIC AcknowledgeAll
-Area1.AcknowledgeAll();
-Area2.AcknowledgeAll();
+METHOD PUBLIC ResetStops
+Area1.ResetStops();
+Area2.ResetStops();
 END_METHOD
 
-METHOD PUBLIC EmergencyStopArea
-VAR_INPUT
-    AreaIndex : INT;
-END_VAR
-VAR
-    Area : IPlantNode;
-END_VAR
-Area := GetChild(Index := AreaIndex);
-Area.EmergencyStop();
+METHOD PUBLIC Acknowledge
+Area1.Acknowledge();
+Area2.Acknowledge();
 END_METHOD
 
 PUBLIC PROPERTY NodeId : INT
@@ -390,61 +289,73 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY AlarmCount : INT
+PUBLIC PROPERTY ActiveAlarmCount : INT
 GET
-    AlarmCount := Area1.AlarmCount + Area2.AlarmCount;
+    ActiveAlarmCount := Area1.ActiveAlarmCount + Area2.ActiveAlarmCount;
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Ready : BOOL
+PUBLIC PROPERTY UnackedAlarmCount : INT
 GET
-    Ready := ReadyValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Error : BOOL
-GET
-    Error := ErrorValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY ErrorId : WORD
-GET
-    ErrorId := ErrorIdValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY Status : BYTE
-GET
-    Status := StatusValue;
+    UnackedAlarmCount := Area1.UnackedAlarmCount + Area2.UnackedAlarmCount;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The farm's program: it sets the farm up in its first scan, passes it the four levels, in percent,
+   in every scan, stops the area the operator names, and acknowledges and resets on the operator's
+   rising edges. Walking the tree, the iterator, it counts the tanks in alarm; the alarm lamp is on
+   while any alarm is active, and the horn while any is unacknowledged. *)
 PROGRAM Main
 VAR
     Farm : FarmNode;
+    Configured : BOOL;
     Area : IPlantNode;
     Tank : IPlantNode;
+    AreaNumber : INT;
+    TankNumber : INT;
     AreaStopCommand : BOOL;
     AreaIndex : INT;
-    TankIndex : INT;
-    TotalTankAlarms : INT;
+    AcknowledgeCommand : BOOL;
+    ResetCommand : BOOL;
+    Level1Raw : INT;
+    Level2Raw : INT;
+    Level3Raw : INT;
+    Level4Raw : INT;
+    AcknowledgeEdge : R_TRIG;
+    ResetEdge : R_TRIG;
+    TanksInAlarm : INT;
     AreaStoppedOut : BOOL;
+    AlarmLampOut : BOOL;
+    AlarmHornOut : BOOL;
 END_VAR
 
-Farm.Initialize();
-IF AreaStopCommand THEN
-    Farm.EmergencyStopArea(AreaIndex := AreaIndex);
+IF NOT Configured THEN
+    Farm.Initialize();
+    Configured := TRUE;
 END_IF;
-TotalTankAlarms := INT#0;
-FOR AreaIndex := INT#1 TO Farm.ChildCount DO
-    Area := Farm.GetChild(Index := AreaIndex);
-    FOR TankIndex := INT#1 TO Area.ChildCount DO
-        Tank := Area.GetChild(Index := TankIndex);
-        TotalTankAlarms := TotalTankAlarms + Tank.AlarmCount;
+Farm.UpdateLevels(Level1 := INT_TO_REAL(Level1Raw), Level2 := INT_TO_REAL(Level2Raw), Level3 := INT_TO_REAL(Level3Raw),
+                  Level4 := INT_TO_REAL(Level4Raw));
+IF AreaStopCommand THEN
+    Farm.StopArea(AreaIndex := AreaIndex);
+END_IF;
+AcknowledgeEdge(CLK := AcknowledgeCommand);
+IF AcknowledgeEdge.Q THEN
+    Farm.Acknowledge();
+END_IF;
+ResetEdge(CLK := ResetCommand);
+IF ResetEdge.Q THEN
+    Farm.ResetStops();
+END_IF;
+TanksInAlarm := INT#0;
+FOR AreaNumber := INT#1 TO Farm.ChildCount DO
+    Area := Farm.GetChild(Index := AreaNumber);
+    FOR TankNumber := INT#1 TO Area.ChildCount DO
+        Tank := Area.GetChild(Index := TankNumber);
+        TanksInAlarm := TanksInAlarm + Tank.ActiveAlarmCount;
     END_FOR;
 END_FOR;
 AreaStoppedOut := Farm.StoppedCount > INT#0;
+AlarmLampOut := TanksInAlarm > INT#0;
+AlarmHornOut := Farm.UnackedAlarmCount > INT#0;
 END_PROGRAM
