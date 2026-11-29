@@ -132,9 +132,10 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
         "mixed_vendor_vfd_adapter",
         &[
             "INTERFACE IMotorDrive EXTENDS IComponent",
-            "FUNCTION_BLOCK AbbAcs580Adapter IMPLEMENTS IMotorDrive",
-            "FUNCTION_BLOCK DanfossFc302Adapter EXTENDS AbbAcs580Adapter",
-            "FUNCTION_BLOCK SiemensG120Adapter EXTENDS AbbAcs580Adapter",
+            "FUNCTION_BLOCK VendorDriveAdapter IMPLEMENTS IMotorDrive",
+            "FUNCTION_BLOCK AbbAcs580Adapter EXTENDS VendorDriveAdapter",
+            "FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter",
+            "FUNCTION_BLOCK SiemensG120Adapter EXTENDS VendorDriveAdapter",
             "Drive1 : IMotorDrive",
             "Drive2 : IMotorDrive",
             "Drive3 : IMotorDrive",
