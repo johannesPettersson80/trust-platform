@@ -115,27 +115,103 @@ ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := CarbonResult.LastStep);
 ASSERT_EQUAL(EXPECTED := INT#420, ACTUAL := CarbonResult.RequiredSeconds);
 END_TEST_PROGRAM
 
-(* BackwashController routes correctly between media. Test that
-   FilterType = 1 dispatches to Sand and FilterType = 2 to Carbon. *)
-TEST_PROGRAM BackwashControllerRoutesByFilterType
+(* A sand filter's backwash through the controller, in simulated time at the task's 100 ms: the start
+   comes in cycle 2, the flow is good, and the turbidity is 6 NTU until 330 s of the sequence, then
+   1 NTU. The controller drains until 60 s (step 10, cycle 300), backwashes until 300 s (step 20,
+   cycle 1000) and rinses (step 30, cycle 3100). Its filter, 0.1 s over 5 s, moves 2 % of the way
+   to 1 NTU per scan from cycle 3302: 1 + 5 * 0.98^79 = 2.01 NTU in cycle 3380, still rinsing, and
+   1 + 5 * 0.98^80 = 1.99 in cycle 3381, below the 2 NTU limit, ready for service. Catches a
+   controller without its own clock and a rinse that ends on the raw turbidity, 80 scans early. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM BackwashControllerRunsASandFilterThroughItsSteps
 VAR
     Backwash : BackwashController;
-    SandResult : BackwashResult;
-    CarbonResult : BackwashResult;
+    Cycle : INT;
+    Turbidity : REAL;
 END_VAR
 
-Backwash.Initialize();
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Backwash.Initialize();
+END_IF;
+IF Cycle < 3302 THEN
+    Turbidity := REAL#6.0;
+ELSE
+    Turbidity := REAL#1.0;
+END_IF;
+Backwash.Update(FilterType := INT#1, StartBackwash := Cycle = 2, TurbidityNtu := Turbidity, FlowOk := TRUE);
+IF Cycle = 300 THEN
+    ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Backwash.LastStep);
+ELSIF Cycle = 1000 THEN
+    ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Backwash.LastStep);
+    ASSERT_EQUAL(EXPECTED := INT#300, ACTUAL := Backwash.LastRequiredSeconds);
+ELSIF Cycle = 3100 OR Cycle = 3380 THEN
+    ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Backwash.LastStep);
+ELSIF Cycle = 3381 THEN
+    ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Backwash.LastStep);
+    ASSERT_TRUE(IN := Backwash.ReadyForService);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
 
-SandResult := Backwash.Update(FilterType := INT#1, ElapsedSeconds := INT#360, TurbidityNtu := REAL#1.5, FlowOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#300, ACTUAL := SandResult.RequiredSeconds);
-ASSERT_TRUE(IN := SandResult.ReadyForService);
+(* A carbon filter's backwash takes longer and rinses to a stricter limit: at 360 s of the sequence
+   (cycle 3602) it is still backwashing where sand would rinse, at 430 s it rinses, and with the
+   turbidity at 0.4 NTU from 450 s (cycle 4502) its filter reaches 0.4 + 5.6 * 0.98^110 = 1.007 NTU
+   in cycle 4611, above the 1 NTU limit, and 0.4 + 5.6 * 0.98^111 = 0.995 in cycle 4612, ready.
+   Catches the controller running the carbon filter on sand's template. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM BackwashControllerRunsACarbonFilterLonger
+VAR
+    Backwash : BackwashController;
+    Cycle : INT;
+    Turbidity : REAL;
+END_VAR
 
-CarbonResult := Backwash.Update(FilterType := INT#2, ElapsedSeconds := INT#360, TurbidityNtu := REAL#1.5, FlowOk := TRUE);
-ASSERT_EQUAL(EXPECTED := INT#420, ACTUAL := CarbonResult.RequiredSeconds);
-ASSERT_FALSE(IN := CarbonResult.ReadyForService);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Backwash.Initialize();
+END_IF;
+IF Cycle < 4502 THEN
+    Turbidity := REAL#6.0;
+ELSE
+    Turbidity := REAL#0.4;
+END_IF;
+Backwash.Update(FilterType := INT#2, StartBackwash := Cycle = 2, TurbidityNtu := Turbidity, FlowOk := TRUE);
+IF Cycle = 3602 THEN
+    ASSERT_EQUAL(EXPECTED := INT#20, ACTUAL := Backwash.LastStep);
+    ASSERT_EQUAL(EXPECTED := INT#420, ACTUAL := Backwash.LastRequiredSeconds);
+ELSIF Cycle = 4302 OR Cycle = 4611 THEN
+    ASSERT_EQUAL(EXPECTED := INT#30, ACTUAL := Backwash.LastStep);
+ELSIF Cycle = 4612 THEN
+    ASSERT_EQUAL(EXPECTED := INT#100, ACTUAL := Backwash.LastStep);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
 
-(* Properties expose the latest result *)
-ASSERT_EQUAL(EXPECTED := INT#420, ACTUAL := Backwash.LastRequiredSeconds);
+(* A loss of flow during the backwash, in cycle 1000, stops the sequence in a fault (step 90); the
+   fault holds when the flow comes back in cycle 1100, and the next start, in cycle 1200, begins
+   again with the drain. Catches a fault that clears itself and a restart that takes up the old
+   time. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM BackwashControllerStopsOnALossOfFlow
+VAR
+    Backwash : BackwashController;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Backwash.Initialize();
+END_IF;
+Backwash.Update(FilterType := INT#1, StartBackwash := Cycle = 2 OR Cycle = 1200, TurbidityNtu := REAL#6.0,
+                FlowOk := Cycle < 1000 OR Cycle >= 1100);
+IF Cycle = 1000 OR Cycle = 1150 THEN
+    ASSERT_EQUAL(EXPECTED := INT#90, ACTUAL := Backwash.LastStep);
+    ASSERT_FALSE(IN := Backwash.ReadyForService);
+ELSIF Cycle = 1210 THEN
+    ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Backwash.LastStep);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
 (* Carbon filter rinse threshold is stricter (1.0 NTU vs 2.0 NTU). A

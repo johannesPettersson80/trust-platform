@@ -67,11 +67,8 @@
 
 
 
-    "examples/OSCAT/filter_backwash_template/README.md",
 
-    "examples/OSCAT/filter_backwash_template/non-oop/README.md",
 
-    "examples/OSCAT/filter_backwash_template/oop/README.md",
 
 
 
@@ -160,11 +157,8 @@
 
     "examples/OSCAT/tank_farm_transfer_skid/oop/README.md",
 
-    "examples/OSCAT/tank_level_pid/README.md",
 
-    "examples/OSCAT/tank_level_pid/non-oop/README.md",
 
-    "examples/OSCAT/tank_level_pid/oop/README.md",
 
 
 
@@ -190,11 +184,8 @@
 
     "examples/OSCAT/warehouse_conveyor_merge_mediator/oop/README.md",
 
-    "examples/OSCAT/wastewater_aeration/README.md",
 
-    "examples/OSCAT/wastewater_aeration/non-oop/README.md",
 
-    "examples/OSCAT/wastewater_aeration/oop/README.md",
 
     "examples/OSCAT/water_booster_pump_station/README.md",
 

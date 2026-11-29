@@ -1,191 +1,163 @@
-# Tank Level PID — Composition
+# Tank Level PID: A Level Loop That Settles
 
-A storage tank's level is held at a target setpoint by modulating an
-inlet or outlet valve. The controller reads tank level (0–100 %) and
-writes a valve command (0–100 %). During commissioning the operator
-needs to put the loop in manual to bump the valve and watch the
-response, then switch to auto for production. The OOP version wraps the
-classic OSCAT `CTRL_PID` block in a `PidController` component so the
-configuration record, the manual/auto switch, and the per-scan update
-are three explicit method calls instead of one 12-parameter FB call.
+A process tank's level is held at 75 % by its inlet valve, while a gravity outlet drains it. Run
+the classic version, which wires OSCAT's `CTRL_PID`, and the OOP version, which uses the OSCAT OOP
+library's `PidController`, and watch a test in simulated time fill a simulated tank from 42 % to
+its target. You learn where a level loop settles, what the integral does that the gain cannot,
+and how a too-fast integral makes the level overshoot.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (26 lines). Use it when:
+- The tank settles at 1.25 times the valve's opening, so 75 % needs 60 %: the controller's
+  integral moves the valve until there, whatever the gain.
+- The gain alone cannot do it: without the integral the level stops where the gain's push equals
+  what the tank needs, about 54 %.
+- A fast integral overshoots: with an integral time of 1 s the level rises to almost 80 % before it
+  settles; 10 s brings it up with less than 1 % of overshoot.
 
-- The PID gains are fixed at design time and never tuned in production.
-- No manual/auto switching is needed (loop runs in auto forever).
-- One loop in the whole project; the 12-argument FB call is not
-  duplicated anywhere else.
+## What you need
 
-The OOP version uses `PidController` without adding custom function
-blocks of its own. It earns its cost the moment commissioning needs to
-change tunings without rewriting the call site, when manual/auto
-switching is needed, or when a second loop must reuse the same
-configuration shape.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (26 lines) calls `CTRL_PID` with 12 named
-arguments per cycle, mixing tuning constants (`KP`, `TN`, `TV`),
-operating limits (`LL`, `LH`), and per-scan inputs (`ACT`, `SET_POINT`,
-`MAN`, `M_I`) at the same call. Every commissioning change to gains
-edits the same call site that the cyclic update uses; flipping
-manual/auto means flipping `MAN` and `M_I` directly in the line that
-also reads the level. Adding a second loop means duplicating the whole
-12-argument signature. By the second loop the PID call site is the
-longest line in every program and the easiest to mis-edit.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_level_pid/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IPidController {
-        <<interface>>
-        +Configure(Gains, Limits, SupervisionBand, Offset)
-        +SetManual(Manual : BOOL, ManualInput : REAL)
-        +Update(Actual : REAL, Target : REAL) REAL
-        +Output : REAL
-        +Limited : BOOL
-        +Manual : BOOL
-        +Kp, Tn, Tv : REAL
-    }
-    IComponent <|-- IPidController
-    IPidController <|.. PidController
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/tank_level_pid/non-oop
+    PASS [1/2] TEST_PROGRAM::TankLevelPidClassicUsesOscatPidDirectly (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::TankLevelPidClassicHoldsTheTargetLevel (src/Tests.st) [6ms]
+    2 passed, 0 failed, 0 errors (5492ms)
+    ```
 
-    class PidController {
-        +CtrlPidFb : CTRL_PID
-        +SetKp, SetIntegralTime, SetDerivativeTime
-        +SetSupervisionBand, SetOffset, SetLimits
-        +ApplyGains(Gains : PidGains)
-    }
+2. Read the classic program, `non-oop/src/Main.st`. `TankLevelModel` is the simulated tank:
 
-    class Main {
-        +TankController : PidController
-        +Limits : RealRange
-        +Gains : PidGains
-        +LevelPercent, TargetLevelPercent : REAL
-        +ValveCommandPercent : REAL
-        +CommandLimited : BOOL
-    }
-    Main *-- PidController
-```
+    ```st
+    LevelPercent := LevelPercent + (REAL#1.25 * LIMIT(REAL#0.0, ValvePercent, REAL#100.0) - LevelPercent) * REAL#0.1 / REAL#20.0;
+    ```
 
-`PidController`, `RealRange`, `PidGains`, and the `IPidController`
-interface come from the OSCAT OOP library. `CTRL_PID` is the underlying
-classic OSCAT function block; the OOP wrapper hides the 12-argument
-contract behind named methods. This example defines no FBs of its own
-— it shows the call sequence and how the component integrates.
+    Called once per 100 ms scan, it moves the level a two-hundredth of the way to 1.25 times the
+    valve's opening: a first-order lag of 20 s. `ClassicTankLevelControl` advances the tank with the
+    last command and runs `CTRL_PID` in automatic (`KP := 2.0`, `TN := 10.0`, limits 0 to 100 %)
+    towards the target.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_level_pid/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/tank_level_pid/oop
+    PASS [1/8] TEST_PROGRAM::TankLevelPidComponentMatchesClassicPid (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::TankLevelPidStaysInManualOverrideAcrossCycles (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::TankLevelPidClampsOutputAtHighLimit (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::TankLevelPidClampsOutputAtLowLimit (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::TankLevelPidManualOutputRespectsLimits (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::TankLevelPidInstancesAreIndependent (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::TankLevelPidGainsCanBeRetunedMidRun (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::TankLevelPidHoldsTheTargetLevel (src/Tests.st) [7ms]
+    8 passed, 0 failed, 0 errors (8536ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `TankLevelControl` configures its `PidController` in
+   `Initialize`, with the gains in a `PidGains` record, and `Update` runs the loop:
+
+    ```st
+    Tank(ValvePercent := CommandValue, StartPercent := REAL#42.0);
+    LevelValue := Tank.LevelPercent;
+    CommandValue := TankController.Update(Actual := LevelValue, Target := TargetLevelPercent);
+    ```
+
+    `Main` calls `Initialize` in its first scan and `Update` in every scan, with a target of 75 %.
+
+5. Read `TankLevelPidHoldsTheTargetLevel` at the end of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs the loop for 1,200
+   cycles, 120 s of simulated time, and keeps the highest level it saw.
+
+## What happened
+
+**The loop settles where the tank says.** After 120 s the level is at 75 % within 0.1 and the valve
+at 60 % within 1: the only opening at which 1.25 times the valve equals the target. On the way, the
+level rises to 75.9 % and comes back, worked out from the tank's and the controller's equations
+before the test was written. This example used to hold the controller in manual at 35 % against a
+level that never moved.
+
+**What the integral does.** The second Try-it gives the OOP controller an integral time of 1,000 s,
+so slow that it hardly acts: the level is at 55.3 % after 120 s. With the gain alone it would
+settle where 2 × (75 − L) × 1.25 = L, at 53.6 %, because the gain needs an error to push at all;
+the slow integral has added less than 2 % in two minutes.
+
+**A fast integral.** The first Try-it shortens the classic integral time to 1 s, as this example
+had it: the level overshoots past 77 %, to almost 80 %, before it settles. The test keeps the
+highest level and fails on it.
+
+**Blocks or components.** The classic control passes the gains to `CTRL_PID` in every call; the
+OOP control configures its controller once, and its tests show the controller's manual mode, its
+limits and a retune while it runs.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant PID as TankController (PidController)
-    Main->>PID: Initialize()
-    Main->>PID: Configure(Gains, Limits, SupervisionBand, Offset)
-    Main->>PID: SetManual(Manual := TRUE, ManualInput := 35.0)
-    Note over PID: commissioning bump-test mode
-    Main->>PID: Update(Actual := 42.0, Target := 75.0)
-    PID-->>Main: ValveCommandPercent (clamped to Limits)
-    Main->>PID: Limited
-    PID-->>Main: BOOL (was the command clamped?)
+    participant C as Control (TankLevelControl)
+    participant P as TankController (PidController)
+    participant T as Tank (TankLevelModel)
+    Main->>C: Update(TargetLevelPercent := 75)
+    C->>T: the last valve command
+    T-->>C: the level
+    C->>P: Update(level, 75)
+    P-->>C: the inlet valve's opening
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Three named calls replace the 12-argument FB invocation. *)
-TankController.Initialize();
-TankController.Configure(Gains := Gains, Limits := Limits,
-    SupervisionBand := REAL#0.0, Offset := REAL#0.0);
-TankController.SetManual(Manual := TRUE, ManualInput := REAL#35.0);
-ValveCommandPercent := TankController.Update(
-    Actual := LevelPercent, Target := TargetLevelPercent);
-CommandLimited := TankController.Limited;
-```
+- Make the classic integral fast: in `non-oop/src/Main.st`, change `TN := REAL#10.0,` to
+  `TN := REAL#1.0,` and run the classic tests again:
 
-The configuration record (`PidGains`, `RealRange`) lives separately from
-the per-scan call. Manual/auto is one method call, not a flag mixed in
-with the level reading. Adding a second loop is a second
-`PidController` field with its own configuration. Tuning lives where
-commissioning expects it — in the configure record, not in the cyclic
-update.
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_level_pid/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [2/2] TEST_PROGRAM::TankLevelPidClassicHoldsTheTargetLevel src/Tests.st:44 [5ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 1200, t = T#119900ms)
+    1 passed, 1 failed, 0 errors (5461ms)
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The level went above 77 % on its way to 75 %. Change it back afterwards.
+- Take the OOP controller's integral away: in `oop/src/Main.st`, change `Gains.Tn := REAL#10.0;` to
+  `Gains.Tn := REAL#1000.0;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/tank_level_pid/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [8/8] TEST_PROGRAM::TankLevelPidHoldsTheTargetLevel src/Tests.st:242 [7ms]
+        reason   : ASSERT_NEAR failed: expected 75, actual 55.30177307128906, delta 0.10000000149011612, diff 19.698226928710938 (cycle 1200, t = T#119900ms)
+    7 passed, 1 failed, 0 errors (8515ms)
+    ```
 
-## What this demo doesn't show
+    The gain alone leaves the level far below its target. Change it back afterwards.
+- Drain the tank harder: let the outlet halve the level the tank settles at for the same opening,
+  and work out the opening for 75 % before you check whether the valve can still reach it.
 
-- **Bumpless transfer.** Switching from manual to auto can produce a
-  step in the output unless the controller initialises its integrator
-  to match the manual command. The wrapper exposes `SetManual` but the
-  showcase does not exercise the bumpless transition path.
-- **Anti-windup.** When the output saturates (Limited = TRUE), a
-  well-tuned controller stops integrating. The component delegates this
-  to `CTRL_PID`; the showcase doesn't exercise the wind-up scenario.
-- **Cascade loops.** A real tank-level controller often has an outer
-  level loop trimming an inner flow loop's setpoint. One PID is the
-  whole program here.
-- **Gain scheduling.** Tank dynamics change with level (low level =
-  small surface area, fast change). The wrapper supports per-call gain
-  changes via `SetKp` etc., but the showcase keeps a single fixed gain.
+## Reference
 
-## When NOT to use this
-
-- One-shot fixed valve command (no closed loop) — a constant assignment
-  is shorter than a PID.
-- Single fixed-tuning loop that has run unchanged for years — the
-  classic 12-argument call is acceptable when nothing ever edits it.
-- Plant that already imports a vendor PID library; bringing in
-  `PidController` would duplicate plumbing.
-
-## Why this is a showcase
-
-The compact showcase is intentionally minimal. There is no Modbus loop
-to a transmitter, no MQTT publish of the controller state, no
-historian, no anti-windup demonstration, no bumpless-transfer demo.
-Process values are local literals so the ST tests exercise the
-configuration + manual/auto + clamp behaviour without external devices.
-
-For a PID composed inside a larger plant with strategy-driven tuning
-see `hvac_air_handling_unit/oop` (each Strategy owns its own filter and
-gain); for cascade control see `boiler_room_heating_plant/oop`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/tank_level_pid/non-oop
-trust-dev test --project examples/OSCAT/tank_level_pid/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composition (compact showcase). The OOP version moves the
-12-argument `CTRL_PID` call behind a named component object with a
-configure record and named methods; the non-oop version inlines all
-12 parameters at the same call site as the cyclic update.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  control holds a controller and the simulated tank.
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: a real level transmitter and valve (the tank is a model in the
+  program), high and low level alarms, a dry-run interlock, and a bumpless switch to manual.
+- When not to use this: a tank kept between two switches by an on-off pump, where a PID is not
+  needed.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the tank, the control and `Main`, and `oop/src/Tests.st`, the OOP project. Neither project binds
+  inputs or outputs. The tank is a simulation.

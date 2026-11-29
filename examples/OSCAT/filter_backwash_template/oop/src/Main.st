@@ -10,13 +10,11 @@ END_TYPE
 (* Composition role: BaseBackwashTemplate owns the collaborating objects used by this Template Method example. *)
 FUNCTION_BLOCK BaseBackwashTemplate
 VAR
-    TurbidityFilter : Pt1Filter;
     LastResult : BackwashResult;
 END_VAR
 
 METHOD PUBLIC Initialize
-TurbidityFilter.Initialize();
-TurbidityFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
+LastResult.LastStep := INT#0;
 END_METHOD
 
 METHOD PUBLIC RequiredBackwashSeconds : INT
@@ -33,15 +31,7 @@ VAR_INPUT
     TurbidityNtu : REAL;
     FlowOk : BOOL;
 END_VAR
-VAR
-    FilteredTurbidity : REAL;
-END_VAR
 LastResult.RequiredSeconds := RequiredBackwashSeconds();
-(* Filter is updated for telemetry/snapshot but the rinse-limit decision
-   uses the raw value: PT1 dynamics with a 1-second time constant don't
-   track sub-millisecond test cycles, so a fresh "high turbidity" sample
-   would be masked by stale filter state. *)
-FilteredTurbidity := TurbidityFilter.Update(Sample := TurbidityNtu);
 IF NOT FlowOk THEN
     LastResult.LastStep := INT#90;
     LastResult.ReadyForService := FALSE;
@@ -89,25 +79,50 @@ FUNCTION_BLOCK BackwashController
 VAR
     Sand : SandFilterBackwash;
     Carbon : CarbonFilterBackwash;
+    TurbidityFilter : Pt1Filter;
+    StartEdge : R_TRIG;
+    Clock : TON;
+    Running : BOOL;
     LastResultValue : BackwashResult;
+    FilteredValue : REAL;
 END_VAR
 
 METHOD PUBLIC Initialize
 Sand.Initialize();
 Carbon.Initialize();
+TurbidityFilter.Initialize();
+TurbidityFilter.Configure(TimeConstant := T#5s, Gain := REAL#1.0);
 END_METHOD
 
+(* A start, on the rising edge of StartBackwash, runs the sequence by its own clock; the medium's
+   template gets the elapsed time and the turbidity smoothed with 5 s, so that one clear sample does
+   not end the rinse. The template's step 100 or 90 ends the run and holds until the next start. *)
 METHOD PUBLIC Update : BackwashResult
 VAR_INPUT
     FilterType : INT;
-    ElapsedSeconds : INT;
+    StartBackwash : BOOL;
     TurbidityNtu : REAL;
     FlowOk : BOOL;
 END_VAR
-IF FilterType = INT#2 THEN
-    LastResultValue := Carbon.RunTemplate(ElapsedSeconds := ElapsedSeconds, TurbidityNtu := TurbidityNtu, FlowOk := FlowOk);
-ELSE
-    LastResultValue := Sand.RunTemplate(ElapsedSeconds := ElapsedSeconds, TurbidityNtu := TurbidityNtu, FlowOk := FlowOk);
+VAR
+    ElapsedSeconds : INT;
+END_VAR
+StartEdge(CLK := StartBackwash);
+IF StartEdge.Q THEN
+    Running := TRUE;
+END_IF;
+Clock(IN := Running, PT := T#1h);
+FilteredValue := TurbidityFilter.Update(Sample := TurbidityNtu);
+IF Running THEN
+    ElapsedSeconds := DINT_TO_INT(DWORD_TO_DINT(TIME_TO_DWORD(Clock.ET)) / DINT#1000);
+    IF FilterType = INT#2 THEN
+        LastResultValue := Carbon.RunTemplate(ElapsedSeconds := ElapsedSeconds, TurbidityNtu := FilteredValue, FlowOk := FlowOk);
+    ELSE
+        LastResultValue := Sand.RunTemplate(ElapsedSeconds := ElapsedSeconds, TurbidityNtu := FilteredValue, FlowOk := FlowOk);
+    END_IF;
+    IF LastResultValue.LastStep = INT#90 OR LastResultValue.LastStep = INT#100 THEN
+        Running := FALSE;
+    END_IF;
 END_IF;
 Update := LastResultValue;
 END_METHOD
@@ -129,22 +144,34 @@ GET
     ReadyForService := LastResultValue.ReadyForService;
 END_GET
 END_PROPERTY
+
+PUBLIC PROPERTY FilteredTurbidity : REAL
+GET
+    FilteredTurbidity := FilteredValue;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The filter's program: it sets the controller up in its first scan and passes it the start
+   command, the flow switch and the turbidity, in tenths of an NTU, in every scan. *)
 PROGRAM Main
 VAR
     Backwash : BackwashController;
+    Configured : BOOL;
     FilterType : INT;
-    ElapsedSecondsRaw : INT;
+    StartBackwash : BOOL;
+    FlowOk : BOOL;
     TurbidityRaw : INT;
     Result : BackwashResult;
     BackwashValveOut : BOOL;
     RinseValveOut : BOOL;
 END_VAR
 
-Backwash.Initialize();
-Result := Backwash.Update(FilterType := FilterType, ElapsedSeconds := ElapsedSecondsRaw, TurbidityNtu := INT_TO_REAL(TurbidityRaw) / REAL#10.0, FlowOk := TRUE);
+IF NOT Configured THEN
+    Backwash.Initialize();
+    Configured := TRUE;
+END_IF;
+Result := Backwash.Update(FilterType := FilterType, StartBackwash := StartBackwash, TurbidityNtu := INT_TO_REAL(TurbidityRaw) / REAL#10.0, FlowOk := FlowOk);
 BackwashValveOut := Result.LastStep = INT#20;
 RinseValveOut := Result.LastStep = INT#30;
 END_PROGRAM
