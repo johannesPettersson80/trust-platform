@@ -8,7 +8,11 @@ VAR_CONFIG
     Cell.PalletReady AT %IX0.1 : BOOL;
     Cell.RobotHealthy AT %IX0.2 : BOOL;
     Cell.PickVacuumOk AT %IX0.3 : BOOL;
+    Cell.RobotDone AT %IX0.4 : BOOL;
+    Cell.FaultReset AT %IX0.5 : BOOL;
     Cell.RobotMoveOut AT %QX0.0 : BOOL;
     Cell.RejectOut AT %QX0.1 : BOOL;
+    Cell.PalletIndexOut AT %QX0.2 : BOOL;
+    Cell.RobotJobOut AT %QW2 : INT;
 END_VAR
 END_CONFIGURATION
