@@ -10,6 +10,8 @@ VAR_CONFIG
     Reactor.LidClosedB AT %IX0.3 : BOOL;
     Reactor.EStopHealthy AT %IX0.4 : BOOL;
     Reactor.PressureReliefIntact AT %IX0.5 : BOOL;
+    Reactor.SampleOk AT %IX0.6 : BOOL;
+    Reactor.AlarmReset AT %IX0.7 : BOOL;
     Reactor.RecipeIdRaw AT %IW2 : INT;
     Reactor.ProductTempRaw AT %IW4 : INT;
     Reactor.PhRaw AT %IW6 : INT;
