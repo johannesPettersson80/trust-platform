@@ -698,3 +698,93 @@ Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
 ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := Stack16.DOUT);
 ASSERT_TRUE(IN := Stack16.EMPTY);
 END_TEST_PROGRAM
+
+(* HysteresisSwitch and DerivativeFilter decide with the classic HYST and FT_DERIV (specification 31
+   section 1), over a sweep at 100 ms and through a reset, with values worked out by hand. The switch,
+   limits 10 and 20, fed 5, 15, 25, 15, 5, 25: off, off in the window, on, on in the window, off, on,
+   equal to a HYST fed the same; reset in the seventh scan and fed 15, it is off in the window, as a
+   HYST that starts there is. The derivative, gain 2, fed 0, 1, 3, 6: 0 at its first sample, then
+   (1 - 0) / 0.1 s x 2 = 20, 40 and 60, equal to an FT_DERIV fed the same; reset in the fifth scan
+   and fed 10, it gives 0, its first sample again, then 20 for 11. Catches a component that decides
+   on its own and parts from its classic block, and a reset that keeps the old state. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM oscat_oop_switch_and_derivative_follow_their_classic_blocks
+VAR
+    Switch : HysteresisSwitch;
+    ClassicSwitch : HYST;
+    FreshSwitch : HYST;
+    Derivative : DerivativeFilter;
+    ClassicDerivative : FT_DERIV;
+    Limits : RealRange;
+    Cycle : INT;
+    Input : REAL;
+    ExpectedQ : BOOL;
+    Sample : REAL;
+    ExpectedRate : REAL;
+    Output : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Limits.Low := REAL#10.0;
+    Limits.High := REAL#20.0;
+    Switch.Initialize();
+    Switch.SetLimits(Limits := Limits);
+    Derivative.Initialize();
+    Derivative.Configure(Gain := REAL#2.0);
+END_IF;
+CASE Cycle OF
+    1:
+        Input := REAL#5.0;
+        ExpectedQ := FALSE;
+        Sample := REAL#0.0;
+        ExpectedRate := REAL#0.0;
+    2:
+        Input := REAL#15.0;
+        ExpectedQ := FALSE;
+        Sample := REAL#1.0;
+        ExpectedRate := REAL#20.0;
+    3:
+        Input := REAL#25.0;
+        ExpectedQ := TRUE;
+        Sample := REAL#3.0;
+        ExpectedRate := REAL#40.0;
+    4:
+        Input := REAL#15.0;
+        ExpectedQ := TRUE;
+        Sample := REAL#6.0;
+        ExpectedRate := REAL#60.0;
+    5:
+        Input := REAL#5.0;
+        ExpectedQ := FALSE;
+    6:
+        Input := REAL#25.0;
+        ExpectedQ := TRUE;
+END_CASE;
+IF Cycle <= 6 THEN
+    ClassicSwitch(In := Input, HIGH_LIMIT := REAL#20.0, LOW_LIMIT := REAL#10.0);
+    ASSERT_EQUAL(EXPECTED := ExpectedQ, ACTUAL := Switch.Update(MeasuredValue := Input));
+    ASSERT_EQUAL(EXPECTED := ClassicSwitch.Q, ACTUAL := Switch.Q);
+    ASSERT_EQUAL(EXPECTED := ClassicSwitch.WIN, ACTUAL := Switch.Window);
+ELSIF Cycle = 7 THEN
+    Switch.Reset();
+    FreshSwitch(In := REAL#15.0, HIGH_LIMIT := REAL#20.0, LOW_LIMIT := REAL#10.0);
+    ASSERT_FALSE(IN := Switch.Update(MeasuredValue := REAL#15.0));
+    ASSERT_TRUE(IN := Switch.Window);
+    ASSERT_EQUAL(EXPECTED := FreshSwitch.Q, ACTUAL := Switch.Q);
+END_IF;
+IF Cycle <= 4 THEN
+    ClassicDerivative(in := Sample, K := REAL#2.0, run := TRUE);
+    Output := Derivative.Update(Sample := Sample);
+    ASSERT_NEAR(EXPECTED := ExpectedRate, ACTUAL := Output, DELTA := REAL#0.001);
+    ASSERT_NEAR(EXPECTED := ClassicDerivative.out, ACTUAL := Output, DELTA := REAL#0.001);
+ELSIF Cycle = 5 THEN
+    Derivative.Reset();
+    ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Derivative.Update(Sample := REAL#10.0), DELTA := REAL#0.001);
+ELSIF Cycle = 6 THEN
+    ASSERT_NEAR(EXPECTED := REAL#20.0, ACTUAL := Derivative.Update(Sample := REAL#11.0), DELTA := REAL#0.001);
+END_IF;
+IF Cycle = 7 THEN
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
