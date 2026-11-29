@@ -175,3 +175,66 @@ ASSERT_EQUAL(EXPECTED := REAL#56.0, ACTUAL := Pt2.out);
 Pt2(in := REAL#56.0, T := T#2s, D := REAL#1.0, K := REAL#1.0);
 ASSERT_EQUAL(EXPECTED := REAL#56.0, ACTUAL := Pt2.out);
 END_TEST_PROGRAM
+
+(* CTRL_PID computes again after a reset: KP 1, TN 1 s, no derivative, limits -100 to 100, at 100 ms,
+   with the actual value 0. With the set point 1 the first scan initialises and gives 0.0, the second
+   the proportional 1.0 and the first integral step, (1 + 1) / 2 x 0.1 s, so 1.1. A reset in the third
+   scan holds the output at 1.1 and clears the integral. With the set point 2 from then on, the fourth
+   scan gives 2.0 and an integral step from the last error the integrator saw, (2 + 1) / 2 x 0.1 s, so
+   2.15, and the fifth 2.35. Worked out by hand. Catches a controller that holds 1.1 for good after
+   its first reset, as FT_PIDWL did, like upstream OSCAT, when it called its integrator without RST. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM oscat_control_modules_ctrl_pid_computes_again_after_a_reset
+VAR
+    Ctrl : CTRL_PID;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+Ctrl(ACT := REAL#0.0, SET_POINT := SEL(Cycle >= 3, REAL#1.0, REAL#2.0), SUP := REAL#0.0, OFS := REAL#0.0, M_I := REAL#0.0, MAN := FALSE,
+     RST := Cycle = 3, KP := REAL#1.0, TN := REAL#1.0, TV := REAL#0.0, LL := REAL#-100.0, LH := REAL#100.0);
+IF Cycle = 1 THEN
+    ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Ctrl.Y, DELTA := REAL#0.0001);
+ELSIF Cycle = 2 THEN
+    ASSERT_NEAR(EXPECTED := REAL#1.1, ACTUAL := Ctrl.Y, DELTA := REAL#0.0001);
+ELSIF Cycle = 3 THEN
+    ASSERT_NEAR(EXPECTED := REAL#1.1, ACTUAL := Ctrl.Y, DELTA := REAL#0.0001);
+ELSIF Cycle = 4 THEN
+    ASSERT_NEAR(EXPECTED := REAL#2.15, ACTUAL := Ctrl.Y, DELTA := REAL#0.0001);
+ELSIF Cycle = 5 THEN
+    ASSERT_NEAR(EXPECTED := REAL#2.35, ACTUAL := Ctrl.Y, DELTA := REAL#0.0001);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* HEAT_METER counts again after a reset: supply 60 °C, return 40 °C, 1000 l/h, at 100 ms. The reset in
+   cycle 11 sets the count to 0, and the heat counted in cycles 17 to 21 equals the heat counted in
+   cycles 6 to 10, the same flow over the same time. Catches a meter that counts nothing after its
+   first reset, as HEAT_METER did, like upstream OSCAT, when it called its integrator without RST. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM oscat_heat_meter_counts_again_after_a_reset
+VAR
+    Meter : HEAT_METER;
+    Energy : REAL;
+    Cycle : INT;
+    At5 : REAL;
+    At10 : REAL;
+    At16 : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+Meter(TF := REAL#60.0, TR := REAL#40.0, LPH := REAL#1000.0, E := TRUE, RST := Cycle = 11, Y := Energy);
+IF Cycle = 5 THEN
+    At5 := Energy;
+ELSIF Cycle = 10 THEN
+    At10 := Energy;
+    ASSERT_TRUE(IN := At10 > At5);
+ELSIF Cycle = 11 THEN
+    ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Energy, DELTA := REAL#0.000001);
+ELSIF Cycle = 16 THEN
+    At16 := Energy;
+ELSIF Cycle = 21 THEN
+    ASSERT_NEAR(EXPECTED := At10 - At5, ACTUAL := Energy - At16, DELTA := (At10 - At5) * REAL#0.00001);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
