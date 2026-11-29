@@ -112,13 +112,21 @@ documented:
   formatting, and message behavior.
 
 Calendar operations SHALL use the documented Gregorian and ISO calendar rules.
+`CALENDAR_CALC` SHALL set `NIGHT` from the sunrise and sunset of the local day it
+reports, on every call that takes a new `UTC`, its first call and the first call of a
+new day included. Upstream OSCAT 3.33 compares the local time with `SUN_RISE` and
+`SUN_SET` before it works out the new day's values, so its first call compared it with
+00:00 and reported night at any hour, and the first call of a day used the day
+before's times; truST works out the day's values first.
 String operations SHALL honor the declared bounds and returned status/count
 contract rather than silently extending or truncating outside that contract.
 
 ### 2.4 Memory, pulse, logic, generator, and signal-processing behavior
 
 The Chapters 14 through 19 function blocks SHALL preserve state between scans
-per instance. Reset, load, clock, enable, and edge inputs SHALL change only the
+per instance. `FIFO_16`, `FIFO_32`, `STACK_16` and `STACK_32` SHALL start empty, with
+`EMPTY` TRUE, as upstream OSCAT declares it, so that a read before the first write or
+reset leaves them empty and returns nothing. Reset, load, clock, enable, and edge inputs SHALL change only the
 documented state. Separate instances SHALL NOT share retained scan state.
 
 Pulse, ramp, generator, filter, controller, and signal-processing blocks SHALL

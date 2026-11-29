@@ -17,6 +17,7 @@ import * as net from "net";
 import * as os from "os";
 import * as path from "path";
 import { downloadAndUnzipVSCode, resolveCliPathFromVSCodeExecutablePath, runTests } from "@vscode/test-electron";
+import { SessionDisplay, startSessionDisplay } from "./display";
 import { crashDumps, withCrashDumps } from "./crashes";
 import { describeError, withRetries } from "./download";
 
@@ -273,6 +274,7 @@ async function main(): Promise<number> {
     // Control Studio journals its operations in $XDG_STATE_HOME/trust (specification 35, A8.3): each session has its own.
     const state = path.join(scratch, `state-${session.name}`);
     let runtime: child.ChildProcess | undefined;
+    let display: SessionDisplay | undefined;
     console.log(`== ${session.name} (${new Date().toISOString()})`);
     try {
       fs.cpSync(path.join(REPO, "examples", session.example), project, { recursive: true });
@@ -287,6 +289,10 @@ async function main(): Promise<number> {
           { ...process.env, XDG_DATA_HOME: data, XDG_STATE_HOME: state }, !session.noWeb);
         console.log(`   runtime on the ${session.runtime}, process ${runtime.pid}`);
       }
+      // An X server of the session's own, where Xvfb is installed: no session runs on a display that an earlier one used
+      // (specification 22; checklist W50).
+      display = await startSessionDisplay();
+      if (display) console.log(`   display ${display.display}`);
       await runTests({
         vscodeExecutablePath: vscodeExecutable,
         extensionDevelopmentPath: host,
@@ -302,6 +308,7 @@ async function main(): Promise<number> {
           "--disable-gpu", "--use-gl=angle", "--use-angle=swiftshader", "--in-process-gpu", "--no-sandbox",
         ],
         extensionTestsEnv: {
+          ...(display ? { DISPLAY: display.display } : {}),
           E2E_SESSION: session.name,
           E2E_JOURNEY: session.journey,
           E2E_SHOTS: shots,
@@ -327,6 +334,7 @@ async function main(): Promise<number> {
       });
     } finally {
       if (runtime) await stopRuntime(runtime);
+      display?.stop();
     }
     const last = results[results.length - 1];
     console.log(`   ${last.passed ? "passed" : `FAILED: ${last.error}`} (${last.seconds} s)`);

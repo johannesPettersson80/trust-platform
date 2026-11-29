@@ -25,6 +25,7 @@ export function run(): Promise<void> {
   // The runtime display keeps the language of the page it drew; each test starts in English.
   mocha.suite.afterEach(() => setSpeech({}, "en"));
   require("./acceptance-crashes.test");
+  require("./acceptance-display.test");
   require("./acceptance-download.test");
   require("./attached-runtime.test");
   require("./debug-channel-lines.test");

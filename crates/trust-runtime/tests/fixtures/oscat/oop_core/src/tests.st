@@ -630,3 +630,71 @@ DriverValue.Configure(ToggleMode := FALSE, Timeout := T#0s);
 ClassicDriver(SET_REQ := TRUE, IN := FALSE, RST := FALSE, Toggle_Mode := FALSE, Timeout := T#0s);
 ASSERT_TRUE(IN := DriverValue.Update(SetRequest := TRUE, Input := FALSE) = ClassicDriver.Q);
 END_TEST_PROGRAM
+
+(* Specification 31 2.3: CALENDAR_CALC's NIGHT uses the sunrise and sunset of the day it reports,
+   from its first call. In Stockholm (59.3293 N, 18.0686 E, UTC+1 with summer time) on
+   1 July 2026 the sun rises at 03:35 and sets at 22:06 local time (NOAA's solar equations, with
+   the -0.8333 degree horizon CALENDAR_CALC is given). A first call at 10:00 UTC, 12:00 local,
+   is day; a first call at 21:00 UTC, 23:00 local, is night; the OOP CalendarClock agrees. Catches
+   NIGHT worked out before the day's sun times, which reported night at noon on the first call
+   because it compared 12:00 with sunrise and sunset of 00:00. *)
+TEST_PROGRAM oscat_calendar_night_follows_the_days_sun_from_the_first_call
+VAR
+    NoonCalendar : CALENDAR;
+    EveningCalendar : CALENDAR;
+    Holidays : ARRAY[0..29] OF HOLIDAY_DATA;
+    NoonCalculator : CALENDAR_CALC;
+    EveningCalculator : CALENDAR_CALC;
+    Clock : CalendarClock;
+END_VAR
+
+NoonCalendar.UTC := DT#2026-07-01-10:00:00;
+NoonCalendar.DST_EN := TRUE;
+NoonCalendar.OFFSET := INT#60;
+NoonCalendar.LATITUDE := REAL#59.3293;
+NoonCalendar.LONGITUDE := REAL#18.0686;
+NoonCalculator(SPE := FALSE, H := REAL#-0.8333333, XCAL := NoonCalendar, HOLIDAYS := Holidays);
+ASSERT_FALSE(IN := NoonCalendar.NIGHT);
+
+EveningCalendar := NoonCalendar;
+EveningCalendar.UTC := DT#2026-07-01-21:00:00;
+EveningCalculator(SPE := FALSE, H := REAL#-0.8333333, XCAL := EveningCalendar, HOLIDAYS := Holidays);
+ASSERT_TRUE(IN := EveningCalendar.NIGHT);
+
+Clock.Initialize();
+Clock.Configure(LocationLatitude := REAL#59.3293, LocationLongitude := REAL#18.0686, OffsetMinutes := INT#60, DstEnabled := TRUE, LanguageIndex := INT#1);
+Clock.Update(Utc := DT#2026-07-01-10:00:00);
+ASSERT_FALSE(IN := Clock.Night);
+END_TEST_PROGRAM
+
+(* Specification 31 2.4: the classic FIFOs and stacks start empty, as upstream OSCAT declares
+   them (EMPTY : BOOL := TRUE). A read before the first write leaves each empty with DOUT 0, and a
+   write then a read returns the value written. Catches EMPTY starting FALSE, which made the first
+   read take element -1 (a stack's pointer below zero) or an element never written (a FIFO's). *)
+TEST_PROGRAM oscat_fifos_and_stacks_start_empty
+VAR
+    Fifo16 : FIFO_16;
+    Fifo32 : FIFO_32;
+    Stack16 : STACK_16;
+    Stack32 : STACK_32;
+END_VAR
+
+ASSERT_TRUE(IN := Fifo16.EMPTY);
+ASSERT_TRUE(IN := Fifo32.EMPTY);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+ASSERT_TRUE(IN := Stack32.EMPTY);
+Fifo16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Fifo32(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+Stack32(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+ASSERT_TRUE(IN := Fifo16.EMPTY);
+ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Fifo16.DOUT);
+ASSERT_TRUE(IN := Fifo32.EMPTY);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Stack16.DOUT);
+ASSERT_TRUE(IN := Stack32.EMPTY);
+Stack16(DIN := DWORD#16#2001, E := TRUE, RD := FALSE, WD := TRUE, RST := FALSE);
+Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
+ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := Stack16.DOUT);
+ASSERT_TRUE(IN := Stack16.EMPTY);
+END_TEST_PROGRAM
