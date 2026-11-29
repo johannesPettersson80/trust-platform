@@ -579,6 +579,8 @@ VAR
     HighLimitValue : REAL;
     QValue : BOOL;
     WindowValue : BOOL;
+    HystFb : HYST;
+    InitialHyst : HYST;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -586,7 +588,10 @@ ReadyValue := TRUE;
 ClearError();
 END_METHOD
 
+(* HYST has no reset input: a copy of an instance that was never called starts it afresh, its
+   variables and its state included (docs/IEC_DECISIONS.md, 2026-11-11). *)
 METHOD PUBLIC Reset
+HystFb := InitialHyst;
 QValue := FALSE;
 WindowValue := FALSE;
 ClearError();
@@ -632,15 +637,11 @@ IF NOT ReadyValue THEN
     ReadyValue := TRUE;
 END_IF;
 MeasuredValueValue := MeasuredValue;
-IF MeasuredValueValue < LowLimitValue THEN
-    QValue := FALSE;
-    WindowValue := FALSE;
-ELSIF MeasuredValueValue > HighLimitValue THEN
-    QValue := TRUE;
-    WindowValue := FALSE;
-ELSE
-    WindowValue := TRUE;
-END_IF;
+(* The classic HYST decides, as specification 31 section 1 requires of the OOP package; SetLimits
+   refuses a high limit below the low one, so HYST's inverted mode is never reached. *)
+HystFb(In := MeasuredValueValue, HIGH_LIMIT := HighLimitValue, LOW_LIMIT := LowLimitValue);
+QValue := HystFb.Q;
+WindowValue := HystFb.WIN;
 Update := QValue;
 END_METHOD
 
