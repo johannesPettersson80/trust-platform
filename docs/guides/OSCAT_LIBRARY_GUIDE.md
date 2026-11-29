@@ -85,12 +85,6 @@ OSCAT = { path = "../../libraries/oscat", version = "0.1.0" }
 9. The upstream Chapter 19 function `OVERRIDE` ships as `OVERRIDE_3` in truST,
    because `OVERRIDE` is a reserved OOP keyword in the language and the parser
    stays strict.
-10. `FT_PIDWL`, which `CTRL_PID` uses, and `HEAT_METER` pass `RST` to their
-    inner integrator in every call. Upstream OSCAT calls the integrator with
-    `RST := TRUE` in a reset and leaves `RST` out of the next calls, and a
-    function block keeps an input that a call leaves out: the integrator stayed
-    in reset, so after its first reset `CTRL_PID` held its output for good and
-    `HEAT_METER` counted nothing.
 
 ## Validation And Coverage
 

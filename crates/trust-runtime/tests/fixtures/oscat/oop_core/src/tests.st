@@ -698,3 +698,46 @@ Stack16(DIN := DWORD#0, E := TRUE, RD := TRUE, WD := FALSE, RST := FALSE);
 ASSERT_EQUAL(EXPECTED := DWORD#16#2001, ACTUAL := Stack16.DOUT);
 ASSERT_TRUE(IN := Stack16.EMPTY);
 END_TEST_PROGRAM
+
+(* The OOP PidController computes again after Reset: KP 1, TN 1 s, no derivative, limits -100 to 100,
+   at 100 ms, with the actual value 0. With the target 1 the first Update gives 0.0 and the second 1.1.
+   Reset and an Update in the third scan hold 1.1 and clear the integral. With the target 2 the fourth
+   Update gives 2.15 and the fifth 2.35, as CTRL_PID does in chapter 23's test. Catches a controller
+   that holds its output for good after Reset, as PidController did while CTRL_PID's FT_PIDWL lacked
+   upstream's line that clears its integrator's reset. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM oscat_oop_pid_controller_computes_again_after_reset
+VAR
+    Pid : PidController;
+    Limits : RealRange;
+    Cycle : INT;
+    Output : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Limits.Low := REAL#-100.0;
+    Limits.High := REAL#100.0;
+    Pid.Initialize();
+    Pid.SetKp(Kp := REAL#1.0);
+    Pid.SetIntegralTime(Tn := REAL#1.0);
+    Pid.SetDerivativeTime(Tv := REAL#0.0);
+    Pid.SetLimits(Limits := Limits);
+END_IF;
+IF Cycle = 3 THEN
+    Pid.Reset();
+END_IF;
+Output := Pid.Update(Actual := REAL#0.0, Target := SEL(Cycle >= 3, REAL#1.0, REAL#2.0));
+IF Cycle = 1 THEN
+    ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Output, DELTA := REAL#0.0001);
+ELSIF Cycle = 2 THEN
+    ASSERT_NEAR(EXPECTED := REAL#1.1, ACTUAL := Output, DELTA := REAL#0.0001);
+ELSIF Cycle = 3 THEN
+    ASSERT_NEAR(EXPECTED := REAL#1.1, ACTUAL := Output, DELTA := REAL#0.0001);
+ELSIF Cycle = 4 THEN
+    ASSERT_NEAR(EXPECTED := REAL#2.15, ACTUAL := Output, DELTA := REAL#0.0001);
+ELSIF Cycle = 5 THEN
+    ASSERT_NEAR(EXPECTED := REAL#2.35, ACTUAL := Output, DELTA := REAL#0.0001);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM

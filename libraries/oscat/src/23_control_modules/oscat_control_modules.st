@@ -592,12 +592,12 @@ VAR
 END_VAR
 IF rst THEN
 	piwl(rst := TRUE);
+	piwl.RST := FALSE;
 ELSE
-	(* truST passes RST: upstream leaves it out here, and the integrator kept the TRUE of a reset. *)
 	IF TN = 0.0 THEN
-		piwl(in := IN * KP, KP := 1.0, KI := 0.0, LIM_L := LIM_L, LIM_H := LIM_H, RST := FALSE);
+		piwl(in := IN * KP, KP := 1.0, KI := 0.0, LIM_L := LIM_L, LIM_H := LIM_H);
 	ELSE
-		piwl(in := IN * KP, KP := 1.0, KI := 1.0 / TN, LIM_L := LIM_L, LIM_H := LIM_H, RST := FALSE);
+		piwl(in := IN * KP, KP := 1.0, KI := 1.0 / TN, LIM_L := LIM_L, LIM_H := LIM_H);
 	END_IF;
 	diff(IN := IN, K := KP * TV);
 	Y := piwl.Y + diff.out;
@@ -1410,13 +1410,13 @@ VAR
 END_VAR
 IF rst THEN
 	int1(rst := TRUE);
+	int1.rst := FALSE;
 	C := 0.0;
 	Y := 0.0;
 ELSIF e THEN
 	X := (WATER_DENSITY(SEL(return_meter, TF, TR), FALSE) * (WATER_ENTHALPY(TF) - WATER_ENTHALPY(TR)) * (1.0 - content) + CP * Density * content * (TF-TR));
 END_IF;
-(* truST passes RST: upstream leaves it out here, and the integrator kept the TRUE of a reset. *)
-int1(run := NOT pulse_mode AND e, in := X * LPH * 2.77777777777E-4, rst := rst);
+int1(run := NOT pulse_mode AND e, in := X * LPH * 2.77777777777E-4);
 IF pulse_mode THEN
 	IF NOT edge AND E THEN Y := Y + X * LPH; END_IF;
 ELSE
