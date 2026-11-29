@@ -1,21 +1,19 @@
-(* Pattern role: IOvenProfile is the contract boundary for the Strategy and Observer example. *)
+(* Strategy: what the oven needs from a product's profile, its number, its setpoint and its conveyor
+   speed. *)
 INTERFACE IOvenProfile
     PROPERTY ProfileId : INT
     GET
     END_GET
     END_PROPERTY
-
-    METHOD HeatCommand : REAL
-    VAR_INPUT
-        ZoneTemp : REAL;
-    END_VAR
-    END_METHOD
-
+    PROPERTY Setpoint : REAL
+    GET
+    END_GET
+    END_PROPERTY
     METHOD ConveyorSpeed : REAL
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: IOvenEventSubscriber is the contract boundary for the Strategy and Observer example. *)
+(* What the event bus needs from a subscriber: a method to call on each new event. *)
 INTERFACE IOvenEventSubscriber
     METHOD OnOvenEvent
     VAR_INPUT
@@ -26,24 +24,8 @@ INTERFACE IOvenEventSubscriber
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: BreadProfile is a concrete implementation in the Strategy and Observer example. *)
+(* Bread bakes at 185 °C with the conveyor at 35 %. *)
 FUNCTION_BLOCK BreadProfile IMPLEMENTS IOvenProfile
-VAR
-    Filter : Pt1Filter;
-END_VAR
-
-METHOD PUBLIC Initialize
-Filter.Initialize();
-Filter.Configure(TimeConstant := T#3s, Gain := REAL#1.0);
-END_METHOD
-
-METHOD PUBLIC HeatCommand : REAL
-VAR_INPUT
-    ZoneTemp : REAL;
-END_VAR
-HeatCommand := LIMIT(REAL#0.0, (REAL#185.0 - Filter.Update(Sample := ZoneTemp)) * REAL#1.5, REAL#100.0);
-END_METHOD
-
 METHOD PUBLIC ConveyorSpeed : REAL
 ConveyorSpeed := REAL#35.0;
 END_METHOD
@@ -53,26 +35,16 @@ GET
     ProfileId := INT#1;
 END_GET
 END_PROPERTY
+
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := REAL#185.0;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: PizzaProfile is a concrete implementation in the Strategy and Observer example. *)
+(* Pizza bakes at 235 °C with the conveyor at 55 %. *)
 FUNCTION_BLOCK PizzaProfile IMPLEMENTS IOvenProfile
-VAR
-    Filter : Pt1Filter;
-END_VAR
-
-METHOD PUBLIC Initialize
-Filter.Initialize();
-Filter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
-END_METHOD
-
-METHOD PUBLIC HeatCommand : REAL
-VAR_INPUT
-    ZoneTemp : REAL;
-END_VAR
-HeatCommand := LIMIT(REAL#0.0, (REAL#235.0 - Filter.Update(Sample := ZoneTemp)) * REAL#2.0, REAL#100.0);
-END_METHOD
-
 METHOD PUBLIC ConveyorSpeed : REAL
 ConveyorSpeed := REAL#55.0;
 END_METHOD
@@ -82,9 +54,15 @@ GET
     ProfileId := INT#2;
 END_GET
 END_PROPERTY
+
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := REAL#235.0;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: OvenHistorianSubscriber is a concrete implementation in the Strategy and Observer example. *)
+(* A subscriber that counts the events, as a historian would. *)
 FUNCTION_BLOCK OvenHistorianSubscriber IMPLEMENTS IOvenEventSubscriber
 VAR
     EventCountValue : INT;
@@ -106,10 +84,10 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: OvenMqttSubscriber is a concrete implementation in the Strategy and Observer example. *)
+(* A subscriber that keeps the last event's code for the MQTT driver, which publishes the outputs. *)
 FUNCTION_BLOCK OvenMqttSubscriber IMPLEMENTS IOvenEventSubscriber
 VAR
-    PublishReadyValue : BOOL;
+    LastCodeValue : WORD;
 END_VAR
 
 METHOD PUBLIC OnOvenEvent
@@ -118,30 +96,32 @@ VAR_INPUT
     EventCode : WORD;
     ProfileId : INT;
 END_VAR
-PublishReadyValue := TRUE;
+LastCodeValue := EventCode;
 END_METHOD
 
-PUBLIC PROPERTY PublishReady : BOOL
+PUBLIC PROPERTY LastCode : WORD
 GET
-    PublishReady := PublishReadyValue;
+    LastCode := LastCodeValue;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: OvenEventBus owns the collaborating objects used by this Strategy and Observer example. *)
+(* Observer: the bus calls every subscriber on each new event, and knows them only as
+   IOvenEventSubscriber; it takes up to four. *)
 FUNCTION_BLOCK OvenEventBus
 VAR
-    Historian : IOvenEventSubscriber;
-    Mqtt : IOvenEventSubscriber;
+    Subscribers : ARRAY[1..4] OF IOvenEventSubscriber;
+    SubscriberCount : INT;
 END_VAR
 
 METHOD PUBLIC Subscribe
 VAR_INPUT
-    HistorianSub : IOvenEventSubscriber;
-    MqttSub : IOvenEventSubscriber;
+    Subscriber : IOvenEventSubscriber;
 END_VAR
-Historian := HistorianSub;
-Mqtt := MqttSub;
+IF SubscriberCount < INT#4 THEN
+    SubscriberCount := SubscriberCount + INT#1;
+    Subscribers[SubscriberCount] := Subscriber;
+END_IF;
 END_METHOD
 
 METHOD PUBLIC Publish
@@ -150,30 +130,49 @@ VAR_INPUT
     EventCode : WORD;
     ProfileId : INT;
 END_VAR
-Historian.OnOvenEvent(EventClass := EventClass, EventCode := EventCode, ProfileId := ProfileId);
-Mqtt.OnOvenEvent(EventClass := EventClass, EventCode := EventCode, ProfileId := ProfileId);
+VAR
+    Index : INT;
+END_VAR
+FOR Index := INT#1 TO SubscriberCount DO
+    Subscribers[Index].OnOvenEvent(EventClass := EventClass, EventCode := EventCode, ProfileId := ProfileId);
+END_FOR;
 END_METHOD
 END_FUNCTION_BLOCK
 
-(* Composition role: TunnelOvenController owns the collaborating objects used by this Strategy and Observer example. *)
+(* The oven's zone: the product selects the profile, and the OSCAT OOP library's PidController
+   heats the zone to the profile's setpoint (KP 2 % per K, TN 30 s). The overtemperature switch cuts
+   the heat while it is open, and each time it opens the bus publishes one event, 16#A601. *)
 FUNCTION_BLOCK TunnelOvenController
 VAR
     Bread : BreadProfile;
     Pizza : PizzaProfile;
     ActiveProfile : IOvenProfile;
+    Zone : PidController;
     Bus : OvenEventBus;
     Historian : OvenHistorianSubscriber;
     Mqtt : OvenMqttSubscriber;
+    OvertempEdge : R_TRIG;
     ActiveProfileIdValue : INT;
     ZoneHeatCommandValue : REAL;
     ConveyorSpeedValue : REAL;
+    OvertempValue : BOOL;
 END_VAR
 
 METHOD PUBLIC Initialize
-Bread.Initialize();
-Pizza.Initialize();
-Bus.Subscribe(HistorianSub := Historian, MqttSub := Mqtt);
+VAR
+    Limits : RealRange;
+    Gains : PidGains;
+END_VAR
+Bus.Subscribe(Subscriber := Historian);
+Bus.Subscribe(Subscriber := Mqtt);
 ActiveProfile := Bread;
+Limits.Low := REAL#0.0;
+Limits.High := REAL#100.0;
+Gains.Kp := REAL#2.0;
+Gains.Tn := REAL#30.0;
+Gains.Tv := REAL#0.0;
+Zone.Initialize();
+Zone.Configure(Gains := Gains, Limits := Limits, SupervisionBand := REAL#0.0, Offset := REAL#0.0);
 END_METHOD
 
 METHOD PUBLIC SelectProfile
@@ -195,10 +194,14 @@ VAR_INPUT
     Overtemp : BOOL;
 END_VAR
 SelectProfile(ProductId := ProductId);
-ZoneHeatCommandValue := ActiveProfile.HeatCommand(ZoneTemp := ZoneTemp);
+ZoneHeatCommandValue := Zone.Update(Actual := ZoneTemp, Target := ActiveProfile.Setpoint);
 ConveyorSpeedValue := ActiveProfile.ConveyorSpeed();
+OvertempValue := Overtemp;
 IF Overtemp THEN
     ZoneHeatCommandValue := REAL#0.0;
+END_IF;
+OvertempEdge(CLK := Overtemp);
+IF OvertempEdge.Q THEN
     Bus.Publish(EventClass := BYTE#3, EventCode := WORD#16#A601, ProfileId := ActiveProfile.ProfileId);
 END_IF;
 Update := ZoneHeatCommandValue;
@@ -222,23 +225,31 @@ GET
 END_GET
 END_PROPERTY
 
+PUBLIC PROPERTY OvertempActive : BOOL
+GET
+    OvertempActive := OvertempValue;
+END_GET
+END_PROPERTY
+
 PUBLIC PROPERTY QualityEventCount : INT
 GET
     QualityEventCount := Historian.EventCount;
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY MqttPublishReady : BOOL
+PUBLIC PROPERTY LastEventCode : WORD
 GET
-    MqttPublishReady := Mqtt.PublishReady;
+    LastEventCode := Mqtt.LastCode;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The oven's program: it sets the oven up in its first scan and passes it the product, the zone
+   temperature, in °C, and the overtemperature switch in every scan. *)
 PROGRAM Main
 VAR
     Oven : TunnelOvenController;
+    Configured : BOOL;
     ProductId : INT;
     ZoneTempRaw : INT;
     OvertempInput : BOOL;
@@ -247,8 +258,11 @@ VAR
     AlarmOut : BOOL;
 END_VAR
 
-Oven.Initialize();
+IF NOT Configured THEN
+    Oven.Initialize();
+    Configured := TRUE;
+END_IF;
 HeatCommandRaw := REAL_TO_INT(Oven.Update(ProductId := ProductId, ZoneTemp := INT_TO_REAL(ZoneTempRaw), Overtemp := OvertempInput));
 ConveyorSpeedRaw := REAL_TO_INT(Oven.ConveyorSpeed);
-AlarmOut := Oven.QualityEventCount > INT#0;
+AlarmOut := Oven.OvertempActive;
 END_PROGRAM

@@ -1,158 +1,188 @@
-# District Pump Network — Proxy + Mediator
+# District Pump Network: Remote Demands That Go Stale
 
-A district heating supply pump runs against an aggregated demand from
-three customer stations: one local (wired straight into the PLC) and
-two remote (delivered over MQTT with quality flags and age timestamps).
-The OOP version puts every station behind a `IStationProxy` that hides
-"local vs. remote" and "fresh vs. stale", and a single `DemandMediator`
-walks all three proxies through the same call site to compute the
-aggregated demand and pump command.
+A district pump station supplies its own area and two neighbouring districts, north and east,
+whose demands arrive over a link. Run the classic version, one function block, and the OOP
+version, in which a proxy stands in for each remote station and a mediator adds the demands, and
+watch a test in simulated time lose north's link and let east's go quiet. You learn when a remote
+value counts as stale, why a stale demand keeps its last good value instead of dropping to zero,
+and how a proxy hides the link from the code that uses the value.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (80 lines). Use it when:
+- A remote demand is fresh while its quality is good and it is at most 30 s old; a link that stops
+  sending ages its value until it counts as stale.
+- A stale demand keeps its last fresh value and raises the stale alarm: this example used to drop
+  it to zero, and a district whose link failed lost its supply. In a water network, too little
+  pressure is the worse failure: it can draw contamination in, where too much is handled by
+  pressure-reducing valves.
+- The proxy answers for the remote station: the mediator asks every station for its demand the
+  same way and never sees the link.
 
-- Three stations and they will not grow.
-- The two staleness rules (quality flag + age) are the only acceptance
-  criteria you will ever need.
-- Local-vs-remote distinction collapses to "is this signal an MQTT
-  topic or a wired tag" once.
-- No second mediator coordinates a different group of stations.
+## What you need
 
-The OOP version costs about 3× the lines. It earns that cost when a
-fourth station appears, when a third acceptance rule is added (e.g.,
-range-check on demand), or when the local station gains its own
-quality contract that differs from the remote ones.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicDistrictPumpNetwork.Update` (lines 9-42 of `non-oop/src/Main.st`)
-inlines two near-identical `IF QualityGood AND AgeSeconds <= 30 THEN
-TotalDemand := TotalDemand + Demand ELSE StaleCount + 1 END_IF` blocks
-back-to-back. Adding a fourth station means a third copy of the same
-block. Adding a "demand sanity-check" rule (reject if `Demand <
-0`) means editing every copy of the block. By the third or fourth
-station the `Update` method is the most-edited file in the project.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IStationProxy {
-        <<interface>>
-        +StationId : INT
-        +DemandM3H : REAL
-        +IsStale : BOOL
-        +QualityGood : BOOL
-        +UpdateProxy(DemandM3H, QualityGoodInput, AgeSeconds)
-    }
-    IStationProxy <|.. LocalStationProxy
-    IStationProxy <|.. RemoteStationProxy
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/district_pump_network_proxy_mediator/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicDistrictHoldsAStaleDemand (src/Tests.st) [1ms]
+    PASS [2/2] TEST_PROGRAM::ClassicDistrictStopsWithoutSuction (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6283ms)
+    ```
 
-    class DemandMediator {
-        +Initialize()
-        +Update(LocalDemand, NorthDemand, NorthQuality, NorthAge,
-                EastDemand, EastQuality, EastAge, SuctionHealthy) REAL
-    }
-    DemandMediator *-- LocalStationProxy : Local
-    DemandMediator *-- RemoteStationProxy : NorthRemote
-    DemandMediator *-- RemoteStationProxy : EastRemote
-```
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicDistrictPumpNetwork` takes a remote
+   demand only while it is fresh:
 
-The interface, the two concrete proxies, and `DemandMediator` are all
-defined in this example. No OSCAT library FBs are pulled in — the
-example is a pure pattern composition.
+    ```st
+    IF NorthQualityGood AND NorthAgeSeconds <= INT#30 THEN
+        NorthHeldM3H := NorthDemandM3H;
+    ELSE
+        RemoteStaleCount := RemoteStaleCount + INT#1;
+    END_IF;
+    ```
 
-`LocalStationProxy.IsStale` is hard-coded `FALSE`: a wired tag never
-goes stale (or the PLC's own scan would freeze first). `RemoteStationProxy`
-encapsulates the staleness rule (`NOT QualityGood OR AgeSeconds > 30`)
-inside the proxy itself — the mediator does not know what "stale" means.
+    `NorthHeldM3H` keeps the last fresh value. The pump's speed is 2 % per m³/h of the total, up to
+    100 %, and without suction pressure the pump stops with a class A alarm.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/oop
+    ```
+
+    ```text
+    Running 10 ST test(s) in examples/OSCAT/district_pump_network_proxy_mediator/oop
+    PASS [1/10] TEST_PROGRAM::DistrictHoldsAStaleDemand (src/Tests.st) [2ms]
+    PASS [2/10] TEST_PROGRAM::DistrictMediatorBalancesHealthyRemoteDemand (src/Tests.st) [0ms]
+    PASS [3/10] TEST_PROGRAM::DistrictProxyCountsANeverFreshRemoteAsNothing (src/Tests.st) [0ms]
+    PASS [4/10] TEST_PROGRAM::DistrictMediatorTripsOnLocalSuctionLoss (src/Tests.st) [0ms]
+    PASS [5/10] TEST_PROGRAM::DistrictProxyTracksFreshAndStaleStateAcrossScans (src/Tests.st) [0ms]
+    PASS [6/10] TEST_PROGRAM::DistrictProxyAgeBoundaryAtExactThirty (src/Tests.st) [0ms]
+    PASS [7/10] TEST_PROGRAM::DistrictRemoteProxyStalenessRuleInIsolation (src/Tests.st) [0ms]
+    PASS [8/10] TEST_PROGRAM::DistrictLocalProxyIsNeverStale (src/Tests.st) [0ms]
+    PASS [9/10] TEST_PROGRAM::DistrictSuctionTripOverridesHealthyAggregate (src/Tests.st) [0ms]
+    PASS [10/10] TEST_PROGRAM::DistrictPumpSpeedSaturatesAtHundredPercent (src/Tests.st) [0ms]
+    10 passed, 0 failed, 0 errors (7418ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `LocalStationProxy` and `RemoteStationProxy` implement
+   `IStationProxy`. The remote proxy takes a new demand only while it is fresh:
+
+    ```st
+    StaleValue := (NOT QualityGoodInput) OR (AgeSeconds > INT#30);
+    IF NOT StaleValue THEN
+        DemandValue := DemandM3H;
+    END_IF;
+    ```
+
+    `DemandMediator.AcceptProxy` adds each station's demand and counts the stale ones, knowing them
+    only as `IStationProxy`. `Main` sets the mediator up in its first scan.
+
+5. Read `DistrictHoldsAStaleDemand` at the start of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs for 460 cycles, 46 s of
+   simulated time: north's link fails from cycle 100 to cycle 199, and east's messages stop after
+   cycle 150, so that its age counts up 1 s per 10 cycles.
+
+## What happened
+
+**Fresh demands.** The local demand is 20 m³/h, north's 15 and east's 10: 45 m³/h, and the pump runs
+at 90 %.
+
+**North's link fails.** In cycle 100 north's quality goes bad and its value reads 0. The station
+keeps north's 15 m³/h, the speed stays at 90 %, and one remote counts as stale. North comes back in
+cycle 200 with 18 m³/h: 48 m³/h, 96 %. This example used to drop a stale demand, and its test said
+so: in cycle 100 the pump would have slowed to 60 %. The second Try-it takes the proxy's hold away,
+and the link's 0 goes straight into the total.
+
+**East goes quiet.** East's messages stop after cycle 150 and its last value stays. Its age reaches
+30 s in cycle 450, still fresh, and 31 s in cycle 460, stale; its 10 m³/h still counts. The first
+Try-it allows 60 s, and the stale alarm does not come in time.
+
+**Blocks or components.** The classic block repeats the freshness rule for each remote. The OOP
+proxy owns it once, and the mediator adds whatever the proxies answer: a third remote station is
+one more proxy and one more `AcceptProxy` call.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant M as DemandMediator
+    participant M as Network (DemandMediator)
     participant L as Local (LocalStationProxy)
-    participant N as NorthRemote (RemoteStationProxy)
-    participant E as EastRemote (RemoteStationProxy)
-    Main->>M: Update(LocalDemand, NorthDemand+Quality+Age, EastDemand+Quality+Age, SuctionHealthy)
-    M->>L: UpdateProxy(LocalDemand, TRUE, 0)
-    M->>N: UpdateProxy(NorthDemand, NorthQuality, NorthAge)
-    M->>E: UpdateProxy(EastDemand, EastQuality, EastAge)
-    M->>M: TotalDemand := 0; StaleCount := 0
-    M->>L: AcceptProxy(Local, CountStale := FALSE)
-    Note over M: Local always counts (never stale)
-    M->>N: AcceptProxy(NorthRemote, CountStale := TRUE)
-    M->>E: AcceptProxy(EastRemote, CountStale := TRUE)
-    alt SuctionHealthy = FALSE
-        M-->>Main: PumpSpeed := 0 (Class A trip)
-    else
-        M-->>Main: PumpSpeed := LIMIT(0, TotalDemand * 2.0, 100)
-    end
+    participant R as NorthRemote, EastRemote (RemoteStationProxy)
+    Main->>M: Update(demands, quality, age, suction)
+    M->>R: UpdateProxy(demand, quality, age)
+    R->>R: fresh: take the demand; stale: keep the last fresh one
+    M->>L: DemandM3H
+    M->>R: DemandM3H, IsStale
+    M-->>Main: total, speed 2 % per m³/h, stale count
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Three station updates, one mediator, one accept loop. *)
-Local.UpdateProxy(DemandM3H := LocalDemandM3H, QualityGoodInput := TRUE, AgeSeconds := INT#0);
-NorthRemote.UpdateProxy(DemandM3H := NorthDemandM3H, QualityGoodInput := NorthQualityGood, AgeSeconds := NorthAgeSeconds);
-EastRemote.UpdateProxy(DemandM3H := EastDemandM3H, QualityGoodInput := EastQualityGood, AgeSeconds := EastAgeSeconds);
+- Let the classic station wait 60 s for east: in `non-oop/src/Main.st`, change
+  `IF EastQualityGood AND EastAgeSeconds <= INT#30 THEN` to
+  `IF EastQualityGood AND EastAgeSeconds <= INT#60 THEN` and run the classic tests again:
 
-TotalDemandM3HValue := REAL#0.0;
-RemoteStaleCountValue := INT#0;
-AcceptProxy(Station := Local, CountStale := FALSE);
-AcceptProxy(Station := NorthRemote, CountStale := TRUE);
-AcceptProxy(Station := EastRemote, CountStale := TRUE);
-```
+    ```bash
+    trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/non-oop
+    ```
 
-`AcceptProxy` is one private method that tests `Station.IsStale`,
-adds to `TotalDemand` if fresh, increments `StaleCount` if stale and
-`CountStale` is set. The `LocalStationProxy.IsStale` always returns
-FALSE so the local station is always counted. Adding a fourth station
-is one more `Update` call plus one more `AcceptProxy`.
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicDistrictHoldsAStaleDemand src/Tests.st:44 [1ms]
+        reason   : ASSERT_EQUAL failed: expected 1, actual 0 (cycle 460, t = T#45900ms)
+    1 passed, 1 failed, 0 errors (6207ms)
+    ```
 
-## Patterns used
+    East's silent link counts as fresh for half a minute longer. Change it back afterwards.
+- Take the OOP proxy's hold away: in `oop/src/Main.st`, change `IF NOT StaleValue THEN` to
+  `IF TRUE THEN` and run the OOP tests again:
 
-- [Proxy](../../../docs/guides/oop-concepts-in-st.md#proxy)
-- [Mediator](../../../docs/guides/oop-concepts-in-st.md#mediator)
+    ```bash
+    trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/oop
+    ```
 
-ST mechanics used:
+    ```text
+    FAIL [1/10] TEST_PROGRAM::DistrictHoldsAStaleDemand src/Tests.st:38 [0ms]
+        reason   : ASSERT_NEAR failed: expected 45, actual 30, delta 0.0010000000474974513, diff 15 (cycle 100, t = T#9900ms)
+    FAIL [3/10] TEST_PROGRAM::DistrictProxyCountsANeverFreshRemoteAsNothing src/Tests.st:72 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 40.0, actual 90.0
+    FAIL [7/10] TEST_PROGRAM::DistrictRemoteProxyStalenessRuleInIsolation src/Tests.st:156 [0ms]
+        reason   : ASSERT_NEAR failed: expected 7.5, actual 0, delta 0.0010000000474974513, diff 7.5
+    7 passed, 3 failed, 0 errors (7385ms)
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The failed link's 0 reaches the total, and the pump slows from 90 to 60 %. Change it back
+    afterwards.
+- Add a west station with its own proxy and work out the speed when north and west both fail with
+  12 m³/h each held.
 
-## What this demo doesn't show
+## Reference
 
-- **Persistent last-good fallback.** When a remote goes stale, its
-  contribution is dropped. A real district pump might fall back to the
-  last-good demand value with an exponential decay. The proxy is the
-  right place to put that, but the demo does not implement it.
-- **Backpressure / rate limiting.** Demand changes are passed through
-  unfiltered. A real install slews the pump command to avoid water
-  hammer.
-- **Schema validation on the MQTT payload.** `NorthQualityGood` and
-  `NorthAgeSeconds` arrive pre-decoded. A real proxy would parse the
-  raw payload, range-check it, and report parse errors itself.
-- **Per-station alarm classes.** `RemoteStaleCount` is a single counter.
-  An ISA-18.2 install would emit a per-station alarm code with priority.
-- **Mediator-of-mediators.** A single mediator coordinates three
-  stations. A multi-zone district has zone-level mediators feeding
-  a plant-level mediator.
+- Patterns used: [proxy](../../../docs/guides/oop-concepts-in-st.md#proxy) and
+  [mediator](../../../docs/guides/oop-concepts-in-st.md#mediator), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: a pressure loop on the network, which a real station would run on
+  top of the demand; a limit on how long a stale demand is held; and the link itself, whose driver
+  delivers the value, its quality and its age.
+- When not to use this: a station that serves only its own area, which needs no remote demand.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interface, the proxies, the mediator and `Main`, and `oop/src/Tests.st`, the OOP project. Both
+  projects bind the same inputs and outputs. The OOP project's `io.toml` declares an MQTT broker at
+  `127.0.0.1:1883`, for the remote demands, and a Modbus TCP device at `127.0.0.1:1515`, and its
+  safe state sets the pump's speed to 0; its `runtime.toml` starts an OPC UA server.
 
-## When NOT to use this
-
-- One station, no remotes — the procedural body is shorter.
-- Two stations with identical acceptance rules — passing a `BOOL
-  CountStale` flag to a small helper FB is shorter than two proxy types.
-- All stations are local; staleness is impossible — the proxy abstraction
-  buys nothing.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -166,41 +196,3 @@ ST mechanics used:
 | `Network.SuctionHealthy` | `%IX0.2` | IN |
 | `Network.PumpSpeedRaw` | `%QW2` | OUT |
 | `Network.StaleAlarmOut` | `%QX0.0` | OUT |
-
-Comms (from `oop/io.toml`): `mqtt` (broker `127.0.0.1:1883`, topics
-`district/pumps/remote/demand` in, `district/pumps/local/snapshot` out),
-`modbus-tcp` (slave 61 on `127.0.0.1:1515`).
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:district-pump-network-proxy-mediator`):
-`Network.TotalDemandM3H`, `Network.PumpSpeedPct`,
-`Network.RemoteStaleCount`, `Network.ClassAAlarm`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/non-oop
-trust-dev test --project examples/OSCAT/district_pump_network_proxy_mediator/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Proxy + Mediator. The OOP version moves decisions behind
-named function-block instances and an interface contract; the non-oop
-version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
