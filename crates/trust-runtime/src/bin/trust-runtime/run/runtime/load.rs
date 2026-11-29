@@ -72,7 +72,7 @@ fn load_runtime(
 /// Refuses a project whose program uses the output that `[runtime.identify] output` names, or
 /// whose output lies beyond the output image, before anything runs (specification 11, "Identify",
 /// load). `run`, `play` and every restart that reloads the program make this check, and so do
-/// `validate`, `check` and `ide serve`.
+/// `check` and `ide serve`; `validate` makes it through `trust_runtime::bundle::validate`.
 fn refuse_program_use_of_identify_output(
     bundle: &RuntimeBundle,
     runtime: &trust_runtime::CompiledRuntime,
@@ -82,20 +82,6 @@ fn refuse_program_use_of_identify_output(
     };
     trust_runtime::io::check_runtime_identify_output(output, runtime, &bundle.io)?;
     Ok(())
-}
-
-/// The identify load check of a loaded project bundle without starting it, for `validate`: the
-/// program is loaded only when the bundle has an identify output to check.
-fn check_bundle_identify_output(bundle: &RuntimeBundle) -> anyhow::Result<()> {
-    if bundle.runtime.identify_output.is_none() {
-        return Ok(());
-    }
-    let runtime = trust_runtime::CompiledRuntime::load_deployed(
-        bundle.image.clone(),
-        bundle.runtime.resource_name.clone(),
-        bundle.runtime.max_statements_per_scan,
-    )?;
-    refuse_program_use_of_identify_output(bundle, &runtime)
 }
 
 /// The program of `sources`, built for this computer with the toolchain, installed on the first

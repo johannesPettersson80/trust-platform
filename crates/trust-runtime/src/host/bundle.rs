@@ -5,6 +5,10 @@ use std::path::PathBuf;
 use crate::config::load_system_io_config;
 use crate::error::RuntimeError;
 
+/// The checks a project passes before a start, made without starting it.
+#[path = "bundle_validate.rs"]
+pub mod validate;
+
 const PROJECT_FOLDER_NOT_FOUND: &str =
     "project folder not found (run `trust-runtime` to launch setup, or pass --project <dir>)";
 
