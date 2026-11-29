@@ -14,7 +14,7 @@ Shipped scope:
 - OOP companion package under `libraries/oscat/oop`
 - matching runtime chapter fixtures under
   `crates/trust-runtime/tests/fixtures/oscat/core/src/<chapter>/tests.st`
-- full shipped core fixture currently validated as `137` tests / `0` failures /
+- full shipped core fixture currently validated as `138` tests / `0` failures /
   `0` errors via `trust-runtime test --project crates/trust-runtime/tests/fixtures/oscat/core --timeout 120 --ci`
 - ST-only negative public-surface sentinel under
   `crates/trust-runtime/tests/fixtures/oscat/negative_public_surface`, which
