@@ -14,5 +14,6 @@ VAR_CONFIG
     System.Diverter1Out AT %QX0.1 : BOOL;
     System.Diverter2Out AT %QX0.2 : BOOL;
     System.Diverter3Out AT %QX0.3 : BOOL;
+    System.FeederOut AT %QX0.4 : BOOL;
 END_VAR
 END_CONFIGURATION

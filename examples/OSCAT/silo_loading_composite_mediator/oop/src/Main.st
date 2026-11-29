@@ -1,25 +1,26 @@
-(* Pattern role: ISiloNode is the contract boundary for the Composite and Mediator example. *)
+(* Composite: a single silo and the farm of silos answer the same questions, so the mediator can walk
+   the farm's children without knowing what they are. *)
 INTERFACE ISiloNode
     PROPERTY SiloId : INT
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY ChildCount : INT
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY Requesting : BOOL
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY HighLevel : BOOL
     GET
     END_GET
     END_PROPERTY
-
+    PROPERTY LevelPct : REAL
+    GET
+    END_GET
+    END_PROPERTY
     METHOD GetChild : ISiloNode
     VAR_INPUT
         Index : INT;
@@ -27,22 +28,29 @@ INTERFACE ISiloNode
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: SiloNode is a concrete implementation in the Composite and Mediator example. *)
+(* One silo: whether it asks for material, its level, and the OSCAT OOP library's HysteresisSwitch,
+   which marks it full above 90 % and ready again below 85 %. *)
 FUNCTION_BLOCK SiloNode IMPLEMENTS ISiloNode
 VAR
     SiloIdValue : INT;
     RequestingValue : BOOL;
+    LevelValue : REAL;
     HighLevelValue : BOOL;
-    LevelFilter : Pt1Filter;
+    FullSwitch : HysteresisSwitch;
 END_VAR
 
 METHOD PUBLIC Configure
 VAR_INPUT
     Id : INT;
 END_VAR
+VAR
+    Limits : RealRange;
+END_VAR
 SiloIdValue := Id;
-LevelFilter.Initialize();
-LevelFilter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
+Limits.Low := REAL#85.0;
+Limits.High := REAL#90.0;
+FullSwitch.Initialize();
+FullSwitch.SetLimits(Limits := Limits);
 END_METHOD
 
 METHOD PUBLIC UpdateSilo
@@ -51,7 +59,8 @@ VAR_INPUT
     LevelPct : REAL;
 END_VAR
 RequestingValue := Request;
-HighLevelValue := LevelFilter.Update(Sample := LevelPct) >= REAL#90.0;
+LevelValue := LevelPct;
+HighLevelValue := FullSwitch.Update(MeasuredValue := LevelPct);
 END_METHOD
 
 METHOD PUBLIC GetChild : ISiloNode
@@ -84,9 +93,15 @@ GET
     HighLevel := HighLevelValue;
 END_GET
 END_PROPERTY
+
+PUBLIC PROPERTY LevelPct : REAL
+GET
+    LevelPct := LevelValue;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: SiloFarm is a concrete implementation in the Composite and Mediator example. *)
+(* The farm of three silos, itself a node: it asks while any silo asks. *)
 FUNCTION_BLOCK SiloFarm IMPLEMENTS ISiloNode
 VAR
     Silo1 : SiloNode;
@@ -147,41 +162,64 @@ END_PROPERTY
 
 PUBLIC PROPERTY HighLevel : BOOL
 GET
-    HighLevel := Silo1.HighLevel OR Silo2.HighLevel OR Silo3.HighLevel;
+    HighLevel := Silo1.HighLevel AND Silo2.HighLevel AND Silo3.HighLevel;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY LevelPct : REAL
+GET
+    LevelPct := (Silo1.LevelPct + Silo2.LevelPct + Silo3.LevelPct) / REAL#3.0;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: TransferPathMediator owns the collaborating objects used by this Composite and Mediator example. *)
+(* Mediator: the silos do not know one another; the mediator owns the conveying line. When nothing
+   is conveying, the emptiest silo that asks and is not full gets the route. When that silo is full
+   or no longer asks, the feeder stops and the blower purges the line for 10 s with the diverter
+   still set; only then is the route free, so that no diverter moves with material in the line. *)
 FUNCTION_BLOCK TransferPathMediator
 VAR
     ActiveSilo : ISiloNode;
     ActiveSiloIdValue : INT;
-    BlowerRunningValue : BOOL;
-    BlockedCountValue : INT;
+    PurgingValue : BOOL;
+    Purge : TON;
 END_VAR
 
 METHOD PUBLIC Grant : INT
 VAR_INPUT
-    Farm : SiloFarm;
+    Farm : ISiloNode;
 END_VAR
 VAR
     Candidate : ISiloNode;
     Index : INT;
+    Found : BOOL;
+    LowestLevel : REAL;
 END_VAR
-ActiveSiloIdValue := INT#0;
-BlowerRunningValue := FALSE;
-BlockedCountValue := INT#0;
-FOR Index := INT#1 TO Farm.ChildCount DO
-    Candidate := Farm.GetChild(Index := Index);
-    IF Candidate.Requesting AND Candidate.HighLevel THEN
-        BlockedCountValue := BlockedCountValue + INT#1;
-    ELSIF Candidate.Requesting AND (ActiveSiloIdValue = INT#0) THEN
-        ActiveSilo := Candidate;
-        ActiveSiloIdValue := Candidate.SiloId;
-        BlowerRunningValue := TRUE;
+IF ActiveSiloIdValue <> INT#0 AND NOT PurgingValue THEN
+    IF ActiveSilo.HighLevel OR NOT ActiveSilo.Requesting THEN
+        PurgingValue := TRUE;
     END_IF;
-END_FOR;
+END_IF;
+Purge(IN := PurgingValue, PT := T#10s);
+IF Purge.Q THEN
+    PurgingValue := FALSE;
+    ActiveSiloIdValue := INT#0;
+END_IF;
+IF ActiveSiloIdValue = INT#0 THEN
+    FOR Index := INT#1 TO Farm.ChildCount DO
+        Candidate := Farm.GetChild(Index := Index);
+        IF Candidate.Requesting AND NOT Candidate.HighLevel THEN
+            IF NOT Found OR Candidate.LevelPct < LowestLevel THEN
+                ActiveSilo := Candidate;
+                LowestLevel := Candidate.LevelPct;
+                Found := TRUE;
+            END_IF;
+        END_IF;
+    END_FOR;
+    IF Found THEN
+        ActiveSiloIdValue := ActiveSilo.SiloId;
+    END_IF;
+END_IF;
 Grant := ActiveSiloIdValue;
 END_METHOD
 
@@ -191,20 +229,26 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY BlowerRunning : BOOL
+PUBLIC PROPERTY Purging : BOOL
 GET
-    BlowerRunning := BlowerRunningValue;
+    Purging := PurgingValue;
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY BlockedCount : INT
+PUBLIC PROPERTY BlowerRunning : BOOL
 GET
-    BlockedCount := BlockedCountValue;
+    BlowerRunning := ActiveSiloIdValue <> INT#0;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY FeederRunning : BOOL
+GET
+    FeederRunning := ActiveSiloIdValue <> INT#0 AND NOT PurgingValue;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: SiloLoadingSystem owns the collaborating objects used by this Composite and Mediator example. *)
+(* The loading system: the farm and the mediator. *)
 FUNCTION_BLOCK SiloLoadingSystem
 VAR
     Farm : SiloFarm;
@@ -234,23 +278,31 @@ GET
 END_GET
 END_PROPERTY
 
+PUBLIC PROPERTY Purging : BOOL
+GET
+    Purging := Mediator.Purging;
+END_GET
+END_PROPERTY
+
 PUBLIC PROPERTY BlowerRunning : BOOL
 GET
     BlowerRunning := Mediator.BlowerRunning;
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY BlockedCount : INT
+PUBLIC PROPERTY FeederRunning : BOOL
 GET
-    BlockedCount := Mediator.BlockedCount;
+    FeederRunning := Mediator.FeederRunning;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The loader's program: it sets the system up in its first scan and passes it the silos' requests
+   and levels, in percent, in every scan; the feeder has its own output. *)
 PROGRAM Main
 VAR
     System : SiloLoadingSystem;
+    Configured : BOOL;
     Silo1Request : BOOL;
     Silo2Request : BOOL;
     Silo3Request : BOOL;
@@ -261,11 +313,17 @@ VAR
     Diverter1Out : BOOL;
     Diverter2Out : BOOL;
     Diverter3Out : BOOL;
+    FeederOut : BOOL;
 END_VAR
 
-System.Initialize();
-System.Update(Request1 := Silo1Request, Level1 := INT_TO_REAL(Silo1LevelRaw), Request2 := Silo2Request, Level2 := INT_TO_REAL(Silo2LevelRaw), Request3 := Silo3Request, Level3 := INT_TO_REAL(Silo3LevelRaw));
+IF NOT Configured THEN
+    System.Initialize();
+    Configured := TRUE;
+END_IF;
+System.Update(Request1 := Silo1Request, Level1 := INT_TO_REAL(Silo1LevelRaw), Request2 := Silo2Request,
+              Level2 := INT_TO_REAL(Silo2LevelRaw), Request3 := Silo3Request, Level3 := INT_TO_REAL(Silo3LevelRaw));
 BlowerOut := System.BlowerRunning;
+FeederOut := System.FeederRunning;
 Diverter1Out := System.ActiveSiloId = INT#1;
 Diverter2Out := System.ActiveSiloId = INT#2;
 Diverter3Out := System.ActiveSiloId = INT#3;

@@ -1,168 +1,117 @@
-TEST_PROGRAM SiloMediatorGrantsOnlyFirstEligibleSilo
-VAR
-    System : SiloLoadingSystem;
+(* The tests' silos, not a plant: called once per 100 ms scan, the silo whose diverter is set gains
+   0.125 % of its volume for each scan the feeder ran before, 1.25 % a second; 0.125 is exact in
+   binary, so the sums are too. *)
+FUNCTION_BLOCK SiloModel
+VAR_INPUT
+    FeederRan : BOOL;
+    Diverter1 : BOOL;
+    Diverter2 : BOOL;
+    Diverter3 : BOOL;
+END_VAR
+VAR_OUTPUT
+    Level1 : REAL := REAL#80.0;
+    Level2 : REAL := REAL#50.0;
+    Level3 : REAL := REAL#60.0;
 END_VAR
 
-System.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#40.0, Request2 := TRUE, Level2 := REAL#30.0, Request3 := FALSE, Level3 := REAL#20.0));
-ASSERT_TRUE(IN := System.BlowerRunning);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.BlockedCount);
-END_TEST_PROGRAM
+IF FeederRan AND Diverter1 THEN
+    Level1 := Level1 + REAL#0.125;
+ELSIF FeederRan AND Diverter2 THEN
+    Level2 := Level2 + REAL#0.125;
+ELSIF FeederRan AND Diverter3 THEN
+    Level3 := Level3 + REAL#0.125;
+END_IF;
+END_FUNCTION_BLOCK
 
-TEST_PROGRAM SiloMediatorSkipsHighLevelRequester
+(* In simulated time, at the task's 100 ms: silos 1 and 2 ask for material, at 80 and 50 %. Silo 2,
+   the emptiest, gets the route in cycle 1 and fills by 0.125 % a scan: 90 % in cycle 321, not yet
+   full, and 90.125 % in cycle 322, full, so the feeder stops and the blower purges with diverter 2
+   still set until cycle 421. In cycle 422 the route is free and silo 1 gets it; it passes 90 % in
+   cycle 503, purges, and in cycle 603 the blower stops, as silo 2, still above 85 %, is not ready.
+   Worked out by hand from the loader's rules and the model. Catches a diverter moved with material
+   in the line, a full silo filled on, and the fuller silo served first. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM SiloLoaderPurgesBeforeItSwitches
 VAR
-    System : SiloLoadingSystem;
+    Loader : SiloLoadingSystem;
+    Silos : SiloModel;
+    Cycle : INT;
 END_VAR
 
-System.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#40.0, Request3 := FALSE, Level3 := REAL#20.0));
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.BlockedCount);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Loader.Initialize();
+END_IF;
+Silos(FeederRan := Loader.FeederRunning, Diverter1 := Loader.ActiveSiloId = INT#1, Diverter2 := Loader.ActiveSiloId = INT#2,
+      Diverter3 := Loader.ActiveSiloId = INT#3);
+Loader.Update(Request1 := TRUE, Level1 := Silos.Level1, Request2 := TRUE, Level2 := Silos.Level2, Request3 := FALSE,
+              Level3 := Silos.Level3);
+IF Cycle = 1 OR Cycle = 321 THEN
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Loader.ActiveSiloId);
+    ASSERT_TRUE(IN := Loader.FeederRunning AND Loader.BlowerRunning AND (Loader.ActiveSiloId = INT#2));
+ELSIF Cycle = 322 OR Cycle = 421 THEN
+    ASSERT_TRUE(IN := Loader.Purging AND Loader.BlowerRunning AND (Loader.ActiveSiloId = INT#2));
+    ASSERT_FALSE(IN := Loader.FeederRunning OR (Loader.ActiveSiloId = INT#1));
+ELSIF Cycle = 422 THEN
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Loader.ActiveSiloId);
+    ASSERT_TRUE(IN := Loader.FeederRunning AND (Loader.ActiveSiloId = INT#1) AND NOT (Loader.ActiveSiloId = INT#2));
+ELSIF Cycle = 503 THEN
+    ASSERT_TRUE(IN := Loader.Purging AND (Loader.ActiveSiloId = INT#1));
+ELSIF Cycle = 603 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Loader.ActiveSiloId);
+    ASSERT_FALSE(IN := Loader.BlowerRunning);
+    ASSERT_NEAR(EXPECTED := REAL#90.125, ACTUAL := Silos.Level2, DELTA := REAL#0.0001);
+    ASSERT_NEAR(EXPECTED := REAL#90.125, ACTUAL := Silos.Level1, DELTA := REAL#0.0001);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-(* Multi-cycle mediator-rotation test: drives the same system through
-   varying requests and levels. Catches bugs where ActiveSilo sticks
-   at the previously granted silo, where BlockedCount accumulates
-   incorrectly, or where the blower stays running when no silo is
-   eligible. *)
-TEST_PROGRAM SiloMediatorReevaluatesRequestsAcrossScans
+(* Silo 3 asks, at 60 %, and stops asking in cycle 51 while it is filling: the feeder stops at once
+   and the line purges until cycle 150, as it does for a full silo. Catches a dropped request that
+   stops the blower with material in the line. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM SiloLoaderPurgesWhenARequestDrops
 VAR
-    System : SiloLoadingSystem;
+    Loader : SiloLoadingSystem;
+    Silos : SiloModel;
+    Cycle : INT;
 END_VAR
 
-System.Initialize();
-
-(* Scan 1: silo 1 eligible *)
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#40.0, Request2 := FALSE, Level2 := REAL#30.0, Request3 := FALSE, Level3 := REAL#20.0));
-ASSERT_TRUE(IN := System.BlowerRunning);
-
-(* Scan 2: silo 1 stops requesting, silo 3 takes over *)
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := System.Update(Request1 := FALSE, Level1 := REAL#40.0, Request2 := FALSE, Level2 := REAL#30.0, Request3 := TRUE, Level3 := REAL#20.0));
-
-(* Scan 3: no requests - blower stops, no active silo *)
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.Update(Request1 := FALSE, Level1 := REAL#40.0, Request2 := FALSE, Level2 := REAL#30.0, Request3 := FALSE, Level3 := REAL#20.0));
-ASSERT_FALSE(IN := System.BlowerRunning);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Loader.Initialize();
+END_IF;
+Silos(FeederRan := Loader.FeederRunning, Diverter1 := Loader.ActiveSiloId = INT#1, Diverter2 := Loader.ActiveSiloId = INT#2,
+      Diverter3 := Loader.ActiveSiloId = INT#3);
+Loader.Update(Request1 := FALSE, Level1 := Silos.Level1, Request2 := FALSE, Level2 := Silos.Level2, Request3 := Cycle <= 50,
+              Level3 := Silos.Level3);
+IF Cycle = 50 THEN
+    ASSERT_TRUE(IN := Loader.FeederRunning AND (Loader.ActiveSiloId = INT#3));
+ELSIF Cycle = 51 OR Cycle = 150 THEN
+    ASSERT_TRUE(IN := Loader.Purging AND Loader.BlowerRunning AND (Loader.ActiveSiloId = INT#3));
+    ASSERT_FALSE(IN := Loader.FeederRunning);
+ELSIF Cycle = 151 THEN
+    ASSERT_FALSE(IN := Loader.BlowerRunning OR (Loader.ActiveSiloId = INT#3));
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-(* No requests at all: BlowerRunning stays FALSE, BlockedCount = 0,
-   ActiveSiloId = 0. Empty-input edge case. *)
-TEST_PROGRAM SiloMediatorIdleWhenNoRequests
-VAR
-    System : SiloLoadingSystem;
-END_VAR
-System.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.Update(Request1 := FALSE, Level1 := REAL#10.0, Request2 := FALSE, Level2 := REAL#20.0, Request3 := FALSE, Level3 := REAL#30.0));
-ASSERT_FALSE(IN := System.BlowerRunning);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.BlockedCount);
-END_TEST_PROGRAM
-
-(* All three silos requesting and ALL above 90 % - all blocked,
-   ActiveSiloId = 0, BlowerRunning = FALSE, BlockedCount = 3.
-   Edge case: every requester is locked out, no fallback. *)
-TEST_PROGRAM SiloMediatorBlocksAllWhenEveryRequesterHigh
-VAR
-    System : SiloLoadingSystem;
-END_VAR
-System.Initialize();
-(* Drive level signals through the Pt1 filter long enough to reach high-level *)
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#95.0, Request3 := TRUE, Level3 := REAL#95.0);
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#95.0, Request3 := TRUE, Level3 := REAL#95.0);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#95.0, Request3 := TRUE, Level3 := REAL#95.0));
-ASSERT_FALSE(IN := System.BlowerRunning);
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := System.BlockedCount);
-END_TEST_PROGRAM
-
-(* Boundary test on the 90 % high-level threshold. Use raw inputs that
-   the filter can settle on. Note: Pt1Filter applies smoothing, so the
-   filtered level lags the raw input. The first few cycles may not yet
-   have crossed 90 even with raw=95, so we drive several cycles to
-   settle. Once settled, exactly 90.0 should be blocked (>=) and just
-   below should pass through. *)
-TEST_PROGRAM SiloHighLevelThresholdBoundary
-VAR
-    System : SiloLoadingSystem;
-END_VAR
-System.Initialize();
-(* Drive several cycles at 89.0 to settle filter below 90 *)
-System.Update(Request1 := TRUE, Level1 := REAL#89.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-System.Update(Request1 := TRUE, Level1 := REAL#89.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-(* At 89: silo 1 should be eligible *)
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#89.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0));
-END_TEST_PROGRAM
-
-(* SiloNode in isolation - direct level/request setting. *)
-TEST_PROGRAM SiloNodeReportsRequestingAndHighLevel
+(* One silo on its own: full above 90 %, and still full at 87 %, inside the band, until it is below
+   85 %. Catches a silo that is ready again as soon as it drops below 90 %, which would start and stop
+   the line for every few kilograms. *)
+TEST_PROGRAM SiloNodeStaysFullUntilBelowEightyFive
 VAR
     Silo : SiloNode;
 END_VAR
-Silo.Configure(Id := INT#7);
 
-(* No request: Requesting reports FALSE *)
-Silo.UpdateSilo(Request := FALSE, LevelPct := REAL#50.0);
-ASSERT_FALSE(IN := Silo.Requesting);
-ASSERT_EQUAL(EXPECTED := INT#7, ACTUAL := Silo.SiloId);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Silo.ChildCount);
-
-(* Request rising *)
-Silo.UpdateSilo(Request := TRUE, LevelPct := REAL#30.0);
-ASSERT_TRUE(IN := Silo.Requesting);
+Silo.Configure(Id := INT#2);
+Silo.UpdateSilo(Request := TRUE, LevelPct := REAL#90.0);
 ASSERT_FALSE(IN := Silo.HighLevel);
-END_TEST_PROGRAM
-
-(* SiloFarm in isolation: GetChild returns the right node by index;
-   ChildCount = 3; the OR-aggregated properties reflect any-child state. *)
-TEST_PROGRAM SiloFarmGetChildAndAggregateProperties
-VAR
-    Farm : SiloFarm;
-    Child : ISiloNode;
-END_VAR
-Farm.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Farm.ChildCount);
-
-(* All idle - aggregate Requesting/HighLevel = FALSE *)
-Farm.UpdateFarm(Request1 := FALSE, Level1 := REAL#10.0, Request2 := FALSE, Level2 := REAL#20.0, Request3 := FALSE, Level3 := REAL#30.0);
-ASSERT_FALSE(IN := Farm.Requesting);
-
-(* Request silo 2: aggregate Requesting = TRUE *)
-Farm.UpdateFarm(Request1 := FALSE, Level1 := REAL#10.0, Request2 := TRUE, Level2 := REAL#20.0, Request3 := FALSE, Level3 := REAL#30.0);
-ASSERT_TRUE(IN := Farm.Requesting);
-
-(* GetChild(2) returns the silo with id 2 *)
-Child := Farm.GetChild(Index := INT#2);
-ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Child.SiloId);
-Child := Farm.GetChild(Index := INT#1);
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Child.SiloId);
-END_TEST_PROGRAM
-
-(* BlockedCount must reset every cycle, never accumulate across scans. *)
-TEST_PROGRAM SiloBlockedCountResetsPerCycle
-VAR
-    System : SiloLoadingSystem;
-END_VAR
-System.Initialize();
-(* Drive filter up so silo 1 is genuinely high *)
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-(* Silo 1 is high and requesting -> blocked once this cycle *)
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.BlockedCount);
-
-(* Next cycle: silo 1 stops requesting -> BlockedCount must drop back to 0 *)
-System.Update(Request1 := FALSE, Level1 := REAL#95.0, Request2 := FALSE, Level2 := REAL#0.0, Request3 := FALSE, Level3 := REAL#0.0);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := System.BlockedCount);
-END_TEST_PROGRAM
-
-(* First eligible wins: even when silo 2 and silo 3 both request and
-   silo 1 is high-blocked, silo 2 is granted (lower index wins). *)
-TEST_PROGRAM SiloFirstIndexEligibleAlwaysWins
-VAR
-    System : SiloLoadingSystem;
-END_VAR
-System.Initialize();
-(* Settle filter for silo 1 high *)
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#10.0, Request3 := TRUE, Level3 := REAL#20.0);
-System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#10.0, Request3 := TRUE, Level3 := REAL#20.0);
-(* Silo 1 high blocked; silo 2 wins; silo 3 requests but path is taken *)
-ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := System.Update(Request1 := TRUE, Level1 := REAL#95.0, Request2 := TRUE, Level2 := REAL#10.0, Request3 := TRUE, Level3 := REAL#20.0));
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := System.BlockedCount);
+Silo.UpdateSilo(Request := TRUE, LevelPct := REAL#90.5);
+ASSERT_TRUE(IN := Silo.HighLevel);
+Silo.UpdateSilo(Request := TRUE, LevelPct := REAL#87.0);
+ASSERT_TRUE(IN := Silo.HighLevel);
+Silo.UpdateSilo(Request := TRUE, LevelPct := REAL#84.5);
+ASSERT_FALSE(IN := Silo.HighLevel);
+ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Silo.SiloId);
 END_TEST_PROGRAM
