@@ -9,7 +9,7 @@ Converter.Initialize();
 
 ASSERT_TRUE(IN := Context.LoadConstants());
 ASSERT_EQUAL(EXPECTED := MS_TO_BFT(MS := REAL#10.0), ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := REAL#10.0));
-ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#4, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#90.0));
+ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#3, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#90.0));
 END_TEST_PROGRAM
 
 (* Multi-call converter+context test: drives the same Context and
@@ -31,9 +31,9 @@ ASSERT_EQUAL(EXPECTED := MS_TO_BFT(MS := REAL#10.0), ACTUAL := Converter.Beaufor
 ASSERT_EQUAL(EXPECTED := MS_TO_BFT(MS := REAL#20.0), ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := REAL#20.0));
 
 (* Three compass headings -> three direction strings *)
-ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#0, N := INT#4, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#0.0));
-ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#4, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#90.0));
-ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#180, N := INT#4, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#180.0));
+ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#0, N := INT#3, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#0.0));
+ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#3, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#90.0));
+ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#180, N := INT#3, L := INT#1), ACTUAL := Context.DirectionName(Degrees := REAL#180.0));
 END_TEST_PROGRAM
 
 (* Multi-call regression: a long burst of converter calls returns
