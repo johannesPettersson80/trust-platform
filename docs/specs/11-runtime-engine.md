@@ -5054,8 +5054,12 @@ label in the singular, with its acronyms kept in capitals and its other words
 in lower case, such as `allowed client` for `Allowed clients` and `TLS ALPN`
 for `TLS ALPN`. The `connections` lists of `opcua_client` and `ads` read
 `No connections yet. Use Discover or Browse to add one instead of typing JSON.`,
-`expose` reads
+the `ads_server` `expose` reads
 `No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually.`,
+since an empty list publishes no symbol, the `opcua` `expose` reads
+`No patterns: the server publishes every variable, at most Max nodes. Use Choose globals to pick some, or add a pattern manually.`,
+since a server without patterns publishes every variable ("OPC UA server
+surface, security, and cold start"),
 and every other list reads `No <label> yet. Add an item below.`, with the
 label's first letter in lower case unless its first word is an acronym. A list
 whose items the catalog describes (below) starts a new item from that

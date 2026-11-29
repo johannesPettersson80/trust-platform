@@ -417,8 +417,9 @@ pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
         string_array_field(
             "expose",
             "Exposed globals",
-            json!(["global.*"]),
-            "Choose project globals to expose, or add a pattern such as global.*.",
+            json!([]),
+            "Patterns over the names the server publishes: globals such as TankLevel and program \
+             variables such as Main.Speed. With none, every variable is published, at most Max nodes.",
         ),
         enum_field(
             "security_policy",

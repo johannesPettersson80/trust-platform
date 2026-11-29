@@ -306,6 +306,11 @@ const CONNECTIONS_EMPTY: &str =
 const EXPOSE_EMPTY: &str =
     "No globals selected yet. Use Choose globals to pick project variables, or add a pattern manually.";
 
+/// The empty text of an OPC UA server's patterns: with none, the server publishes every variable,
+/// at most `max_nodes` (specification 11, "OPC UA server surface, security, and cold start").
+const OPCUA_EXPOSE_EMPTY: &str =
+    "No patterns: the server publishes every variable, at most Max nodes. Use Choose globals to pick some, or add a pattern manually.";
+
 /// Gives `protocol` its picker entry, its `enum` fields the labels of their options, and its
 /// `json_array` fields their list texts.
 pub(super) fn describe(protocol: &mut CommProtocolSchema) {
@@ -322,7 +327,7 @@ pub(super) fn describe(protocol: &mut CommProtocolSchema) {
             );
         }
         if field.field_type == "json_array" {
-            let list = list_texts(field, item_description(protocol_id, id));
+            let list = list_texts(protocol_id, field, item_description(protocol_id, id));
             field.list = Some(list);
         }
     }
@@ -354,10 +359,15 @@ fn lists_connections(field: &CommFieldSchema) -> bool {
     field.id.to_ascii_lowercase().contains("connections")
 }
 
-/// The list texts of `field`, whose items `description` describes. A described list starts a
-/// new item from its description: an empty string for a number, or every property as an empty
-/// string, of each group only the first. Any other list copies the first item of its default.
-fn list_texts(field: &CommFieldSchema, description: ItemDescription) -> ListTexts {
+/// The list texts of `field` of `protocol_id`, whose items `description` describes. A described
+/// list starts a new item from its description: an empty string for a number, or every property as
+/// an empty string, of each group only the first. Any other list copies the first item of its
+/// default.
+fn list_texts(
+    protocol_id: &str,
+    field: &CommFieldSchema,
+    description: ItemDescription,
+) -> ListTexts {
     let connections = lists_connections(field);
     let first_default = field
         .default
@@ -384,6 +394,8 @@ fn list_texts(field: &CommFieldSchema, description: ItemDescription) -> ListText
     };
     let empty_text = if connections {
         CONNECTIONS_EMPTY.to_owned()
+    } else if field.id == "expose" && protocol_id == "opcua" {
+        OPCUA_EXPOSE_EMPTY.to_owned()
     } else if field.id == "expose" {
         EXPOSE_EMPTY.to_owned()
     } else {

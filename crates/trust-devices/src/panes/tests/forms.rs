@@ -408,10 +408,12 @@ fn connection_lists_and_invalid_values_keep_their_texts() {
         connections.empty_text,
         "No connections yet. Use Discover or Browse to add one instead of typing JSON."
     );
+    // Without a pattern an OPC UA server publishes every variable (specification 11), which its
+    // empty list says.
     assert_eq!(
         list(&new_form(&catalog, "opcua", true), "expose").empty_text,
-        "No globals selected yet. Use Choose globals to pick project variables, or add a \
-         pattern manually."
+        "No patterns: the server publishes every variable, at most Max nodes. Use Choose globals \
+         to pick some, or add a pattern manually."
     );
 
     // An existing connection is the template of another one, and an invalid list says so.

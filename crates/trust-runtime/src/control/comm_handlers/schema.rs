@@ -653,7 +653,11 @@ mod tests {
         );
         assert_eq!(
             opcua_expose.get("help").and_then(serde_json::Value::as_str),
-            Some("Choose project globals to expose, or add a pattern such as global.*.")
+            Some(
+                "Patterns over the names the server publishes: globals such as TankLevel and \
+                 program variables such as Main.Speed. With none, every variable is published, at \
+                 most Max nodes."
+            )
         );
 
         let opcua_client = by_id("opcua_client");
