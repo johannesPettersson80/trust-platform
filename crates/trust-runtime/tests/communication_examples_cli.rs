@@ -188,8 +188,8 @@ fn normalize_runtime_endpoint_for_platform(project: &Path) {
     });
 }
 
-#[test]
-fn communication_examples_build_and_validate() {
+/// The names of the example folders under `examples/communication`, sorted.
+fn communication_example_names() -> Vec<String> {
     let root = communication_examples_root();
     let mut examples: Vec<String> = std::fs::read_dir(&root)
         .unwrap_or_else(|err| panic!("read communication examples root {}: {err}", root.display()))
@@ -203,14 +203,39 @@ fn communication_examples_build_and_validate() {
         })
         .collect();
     examples.sort();
-
     assert!(
         !examples.is_empty(),
         "no communication example directories found under {}",
         root.display()
     );
+    examples
+}
 
-    for name in examples {
+/// The communication folder README is the index of its examples (specification 25 §3.5): its table
+/// links each example folder once, and no other. The links name the folders on GitHub, since the
+/// documentation's Connectivity page includes the README, where a relative link would not resolve.
+/// Catches an example added without its row, a row left for a folder that is gone, and a row that
+/// names a folder twice.
+#[test]
+fn the_communication_index_links_every_example_once() {
+    const FOLDERS: &str =
+        "](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/";
+    let index = std::fs::read_to_string(communication_examples_root().join("README.md"))
+        .expect("the communication index");
+    let mut linked: Vec<String> = index
+        .lines()
+        .filter(|line| line.starts_with("| ["))
+        .filter_map(|line| line.split(FOLDERS).nth(1))
+        .filter_map(|rest| rest.split(')').next())
+        .map(str::to_string)
+        .collect();
+    linked.sort();
+    assert_eq!(linked, communication_example_names());
+}
+
+#[test]
+fn communication_examples_build_and_validate() {
+    for name in communication_example_names() {
         let fixture = communication_project_path(&name);
         assert!(
             fixture.is_dir(),

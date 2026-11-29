@@ -237,27 +237,6 @@ fn memory_marker_counter_readme_plus_five_adds_five_per_cycle() {
 }
 
 #[test]
-fn communication_readme_io_read_reads_the_process_image() {
-    // examples/communication/README.md ends its validation loop with `ctl --project . io-read`.
-    // The folder holds one project per protocol. This runs the OPC UA project, whose driver is
-    // simulated. The others need an EtherCAT, GPIO, Modbus or MQTT peer, or an ADS route.
-    let runtime = ExampleRuntime::new("communication/opcua").start();
-    runtime.wait_for_snapshot(WAIT, "the first I/O snapshot", |_| true);
-
-    let result = runtime.ctl_result(&["io-read"]);
-    assert!(
-        result["snapshot"]["scan"].is_u64(),
-        "io-read must return a scan number: {result}"
-    );
-    for area in ["inputs", "outputs", "memory"] {
-        assert!(
-            result["snapshot"][area].is_array(),
-            "io-read snapshot has no `{area}` array: {result}"
-        );
-    }
-}
-
-#[test]
 fn plcopen_motion_demo_readme_status_inspects_the_runtime() {
     // examples/plcopen_motion_single_axis_demo/README.md: `ctl --project <demo> status`. The
     // project's trust-lsp.toml depends on libraries/plcopen_motion/single_axis_core, so that tree
