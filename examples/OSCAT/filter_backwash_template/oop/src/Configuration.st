@@ -4,8 +4,9 @@ RESOURCE FilterBackwashTemplateOop ON PLC
     PROGRAM Backwash WITH MainTask : Main;
 END_RESOURCE
 VAR_CONFIG
-    Backwash.FilterType AT %IW0 : INT;
-    Backwash.ElapsedSecondsRaw AT %IW2 : INT;
+    Backwash.StartBackwash AT %IX0.0 : BOOL;
+    Backwash.FlowOk AT %IX0.1 : BOOL;
+    Backwash.FilterType AT %IW2 : INT;
     Backwash.TurbidityRaw AT %IW4 : INT;
     Backwash.BackwashValveOut AT %QX0.0 : BOOL;
     Backwash.RinseValveOut AT %QX0.1 : BOOL;
