@@ -12,7 +12,6 @@ import {
 } from "../../networkCanvas/discoverySession";
 import { LatestRefreshCoordinator } from "../../networkCanvas/refreshCoordinator";
 import { becameVisible } from "../../networkCanvas/panelVisibility";
-import { adsConnectionIdentityParts } from "../../networkCanvas/webview/adsConnectionSummary";
 
 function readSrc(relativePath: string): string {
   return fs.readFileSync(
@@ -307,14 +306,9 @@ suite("Network Canvas GitHub issues #94-#97", function () {
       851,
       "port editing must not mutate scan evidence",
     );
-    assert.deepStrictEqual(
-      adsConnectionIdentityParts({
-        ams_net_id: "5.23.91.12.1.1",
-        ams_port: 301,
-      }),
-      ["AMS Net ID 5.23.91.12.1.1", "ADS port 301"],
-      "reopening a saved ADS connection must display its selected port",
-    );
+    // A reopened ADS connection shows its selected port in the server's ADS summary: the Rust test
+    // `connections_say_when_they_need_attention_and_an_ads_client_sums_up_its_devices`
+    // (crates/trust-devices/src/canvas/local_tests.rs) checks port 301 beside 851.
   });
 
   test("#97 visual browse flow groups discovered ADS ports", () => {

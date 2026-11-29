@@ -274,6 +274,7 @@ export function buildGraph(
           params: ep.params,
           browseTarget: ep.browseTarget,
           adsSummary: ep.adsSummary,
+          summary: ep.summary,
           category: ep.category,
           profile: ep.profile,
           display_name: ep.display_name,

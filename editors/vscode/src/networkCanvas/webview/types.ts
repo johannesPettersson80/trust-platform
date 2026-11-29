@@ -1,6 +1,6 @@
 // Data contract sent from the extension panel to the React Flow webview.
 import type { RuntimeNodeControl } from "./runtimeNodeControls";
-import type { CanvasAdsClientSummary } from "../fleetModel";
+import type { CanvasAdsClientSummary, CanvasSummaryRow } from "../fleetModel";
 
 // One canvas, fed from the graph that `trust-lsp.devicesTopology` answers.
 
@@ -89,6 +89,8 @@ export interface NCEndpoint {
   attention?: boolean;
   // The ADS client's summary (server's answer).
   adsSummary?: CanvasAdsClientSummary;
+  // The summary of its settings (server's answer).
+  summary?: readonly CanvasSummaryRow[];
   live?: {
     value?: unknown;
     last_seen_ms?: number;

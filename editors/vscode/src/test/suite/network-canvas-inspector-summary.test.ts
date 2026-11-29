@@ -1,0 +1,172 @@
+import * as assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
+import * as React from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+const { JSDOM } = require("jsdom") as {
+  JSDOM: new (html: string, options: { url: string }) => any;
+};
+const { buildSync } = require("esbuild") as {
+  buildSync(options: Record<string, unknown>): void;
+};
+
+// The canvas's node inspector draws a connection's settings summary as the server answers it
+// (`summary` of `trust-lsp.devicesTopology`, crates/trust-devices/src/canvas; specification 25
+// §5.15). The expected values are the literals of that contract, never values read back from the
+// component; the rows' words are proven by the Rust tests
+// `a_server_connection_carries_the_panels_settings_summary` and `server_summaries_say_where_and_what`.
+
+/** The node inspector, bundled the way the extension ships its webview. */
+function loadInspector(): React.ComponentType<Record<string, unknown>> {
+  const extensionRoot = path.resolve(__dirname, "..", "..", "..");
+  const temp = fs.mkdtempSync(path.join(extensionRoot, "node_modules", ".trust-node-inspector-test-"));
+  const outfile = path.join(temp, "node-inspector.cjs");
+  try {
+    buildSync({
+      entryPoints: [path.join(extensionRoot, "src", "networkCanvas", "webview", "NodeInspector.tsx")],
+      outfile,
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      external: ["react", "react-dom", "vscode"],
+      logLevel: "silent",
+    });
+    return require(outfile).NodeInspector as React.ComponentType<Record<string, unknown>>;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Renders the inspector with `props`, runs `check` on what it drew, and unmounts it. */
+async function withInspector(
+  props: Record<string, unknown>,
+  check: (container: any) => void,
+): Promise<void> {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+    url: "https://node-inspector.test/",
+  });
+  const globals = globalThis as any;
+  const previous = [globals.window, globals.document, globals.IS_REACT_ACT_ENVIRONMENT];
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const NodeInspector = loadInspector();
+  const root: Root = createRoot(dom.window.document.getElementById("root"));
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(NodeInspector, {
+          reachable: false,
+          onClose: () => undefined,
+          onFocus: () => undefined,
+          post: () => undefined,
+          ...props,
+        }),
+      );
+    });
+    check(dom.window.document.getElementById("root"));
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    [globals.window, globals.document, globals.IS_REACT_ACT_ENVIRONMENT] = previous;
+    dom.window.close();
+  }
+}
+
+/** Each row the summary shows: its label and value. */
+function shownRows(container: any): string[][] {
+  const body = container.querySelector(".trust-section--grow");
+  return Array.from(body.children).map((row: any) =>
+    Array.from(row.children).map((cell: any) => cell.textContent),
+  );
+}
+
+/** The catalog entry the inspector needs to treat `protocol` as a known protocol. */
+function catalogOf(protocol: string, title: string): Record<string, unknown> {
+  return {
+    schema_version: 4,
+    protocols: [
+      {
+        id: protocol,
+        driver: protocol,
+        title,
+        purpose: "",
+        lifecycle_effect: "restart_required",
+        supports_test: false,
+        supports_multi_instance: false,
+        actions: [],
+        fields: [],
+      },
+    ],
+  };
+}
+
+suite("Network canvas — the inspector's settings summary", () => {
+  // Would catch the inspector wording its own summary again, dropping or reordering a row the
+  // server sent, or squeezing a value of several lines into one line.
+  test("draws the server's summary rows in their order and words", async () => {
+    await withInspector(
+      {
+        node: {
+          id: "endpoint:RESOURCE:opcua_client",
+          type: "endpoint",
+          data: {
+            protocol: "opcua_client",
+            name: "Line A",
+            kind: "peer",
+            role: "client",
+            health: "connected",
+            detail: "Polling",
+            summary: [
+              { label: "Name", value: "Line A", wide: false },
+              {
+                label: "Connections",
+                value: "line-a · opc.tcp://10.0.0.5:4840\n- Level ← ns=2;s=Level",
+                wide: true,
+              },
+              { label: "State", value: "Connected · Polling", tone: "ok", wide: false },
+            ],
+          },
+        },
+        schema: catalogOf("opcua_client", "OPC UA client"),
+      },
+      (container) => {
+        assert.deepStrictEqual(shownRows(container), [
+          ["Name", "Line A"],
+          ["Connections", "line-a · opc.tcp://10.0.0.5:4840\n- Level ← ns=2;s=Level"],
+          ["State", "Connected · Polling"],
+        ]);
+        const connections = container.querySelector(".trust-section--grow").children[1];
+        assert.strictEqual(
+          connections.children[1].style.whiteSpace,
+          "pre-line",
+          "a value of several lines keeps its lines",
+        );
+      },
+    );
+  });
+
+  // Would catch rows made up from the configuration when the server sent none.
+  test("shows no further details while the server sends no summary", async () => {
+    await withInspector(
+      {
+        node: {
+          id: "endpoint:RESOURCE:opcua",
+          type: "endpoint",
+          data: { protocol: "opcua", name: "OPC UA server", kind: "service", health: "connected", detail: "" },
+        },
+        schema: catalogOf("opcua", "OPC UA server"),
+        params: { listen: "127.0.0.1:4840", expose: ["global.TankLevel"] },
+      },
+      (container) => {
+        assert.strictEqual(
+          container.querySelector(".trust-section--grow").textContent,
+          "No further details.",
+        );
+      },
+    );
+  });
+});

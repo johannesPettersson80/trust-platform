@@ -2,9 +2,10 @@
 //! computer headed `This computer`, `Computer <IP>`, `Computer <host name>` or the configured label
 //! of a target that did not answer, with its reachability as its health; each runtime with its
 //! product name and its health rolled up from its own and its connections' health words; each
-//! connection with its product name, whether the search dims it, and the target its browse pane
-//! opens; the faults; and the summary. The health rules, headings and names are the panel
-//! engine's own (`view::health`, `view::computers`, `view::runtimes` and `view::connections`).
+//! connection with its product name, whether the search dims it, the target its browse pane
+//! opens and the summary of its settings; the faults; and the summary. The health rules,
+//! headings, names and settings summaries are the panel engine's own (`view::health`,
+//! `view::computers`, `view::runtimes` and `view::connections`).
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -16,11 +17,13 @@ use super::local::{CanvasBanner, CanvasFailure};
 use super::views::{self, AdsClientSummaryView};
 use super::wire;
 use crate::inputs::Facts;
+use crate::panes::forms::Catalog;
 use crate::request::RunMode;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
 use crate::view::health::{self, Health};
 use crate::view::lifecycle::Owner;
+use crate::view::types::Row;
 use crate::view::{address, computers, connections, runtimes};
 
 /// The fleet view: the computers with their containers, runtimes and connections, the links, the
@@ -194,6 +197,12 @@ pub struct FleetEndpointView {
     /// The ADS client's summary (specification 25 §5.13).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ads_summary: Option<AdsClientSummaryView>,
+    /// The summary of its settings, as the panel's inspector shows it (specification 25 §5.15):
+    /// its name, where a server listens and what proves it, its settings and its state. None for
+    /// a protocol that the catalog does not describe, and for an ADS client, whose summary is
+    /// `ads_summary`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub summary: Vec<Row>,
 }
 
 /// A link.
@@ -255,6 +264,7 @@ pub(super) fn project(
     run_mode: RunMode,
     query: &str,
     failure: Option<&CanvasFailure>,
+    catalog: Option<&Catalog>,
 ) -> CanvasFleet {
     // The runtime a Connect found without a token, or with one it refused, offers Set auth token
     // (specification 25 §5.5); the Connect classifies it by the refusal's code (`workspace_permission`).
@@ -271,7 +281,7 @@ pub(super) fn project(
     let hosts: Vec<FleetHostView> = topology
         .hosts
         .iter()
-        .map(|host| host_view(host, this_computer, &facts, &search, auth_endpoint))
+        .map(|host| host_view(host, this_computer, &facts, &search, auth_endpoint, catalog))
         .collect();
     let runtime_count: usize = hosts.iter().map(|host| host.runtime_count).sum();
     let endpoint_count: usize = hosts.iter().map(|host| host.endpoint_count).sum();
@@ -342,18 +352,21 @@ fn host_view(
     facts: &Facts,
     search: &Search,
     auth_endpoint: Option<&str>,
+    catalog: Option<&Catalog>,
 ) -> FleetHostView {
     let heading = computers::heading(host, this_computer, None);
     let haystack = lower(&[&host.hostname, &host.os, &host.arch, &host.ips.join(" ")]);
     let bare: Vec<FleetRuntimeView> = host
         .runtimes
         .iter()
-        .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint))
+        .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint, catalog))
         .collect();
     let containers: Vec<FleetContainerView> = host
         .containers
         .iter()
-        .map(|container| container_view(container, facts, search, &haystack, auth_endpoint))
+        .map(|container| {
+            container_view(container, facts, search, &haystack, auth_endpoint, catalog)
+        })
         .collect();
     let all = || {
         bare.iter()
@@ -383,6 +396,7 @@ fn container_view(
     search: &Search,
     host: &str,
     auth_endpoint: Option<&str>,
+    catalog: Option<&Catalog>,
 ) -> FleetContainerView {
     let haystack = format!(
         "{host} {}",
@@ -396,7 +410,7 @@ fn container_view(
         runtimes: container
             .runtimes
             .iter()
-            .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint))
+            .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint, catalog))
             .collect(),
     }
 }
@@ -407,6 +421,7 @@ fn runtime_view(
     search: &Search,
     parent: &str,
     auth_endpoint: Option<&str>,
+    catalog: Option<&Catalog>,
 ) -> FleetRuntimeView {
     let haystack = format!(
         "{parent} {}",
@@ -421,7 +436,7 @@ fn runtime_view(
     let endpoints: Vec<FleetEndpointView> = runtime
         .endpoints
         .iter()
-        .map(|endpoint| endpoint_view(endpoint, search, &haystack, &runtime.health))
+        .map(|endpoint| endpoint_view(endpoint, search, &haystack, &runtime.health, catalog))
         .collect();
     let control_endpoint = runtime
         .control_endpoint
@@ -510,6 +525,7 @@ fn endpoint_view(
     search: &Search,
     runtime: &str,
     runtime_health: &str,
+    catalog: Option<&Catalog>,
 ) -> FleetEndpointView {
     let haystack = format!(
         "{runtime} {}",
@@ -548,6 +564,11 @@ fn endpoint_view(
                 runtime_health,
             )
         }),
+        summary: catalog
+            .filter(|_| endpoint.protocol != "ads")
+            .and_then(|catalog| catalog.protocol(endpoint.protocol.trim()))
+            .map(|schema| connections::settings_summary(endpoint, schema))
+            .unwrap_or_default(),
     }
 }
 

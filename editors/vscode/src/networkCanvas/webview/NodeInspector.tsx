@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AdsClientSummary } from "./AdsClientSummary";
 import type { AdsClientSummaryModel } from "./adsClientSummaryModel";
-import { adsConnectionIdentityParts } from "./adsConnectionSummary";
 import { healthColor, roleWord } from "./nodes";
 import { protocolColor, protocolName } from "./protocolMeta";
 import { t, tint } from "./theme";
@@ -9,17 +8,13 @@ import { healthStatusLabel } from "./statusPresentation";
 import { Field, valuesFor } from "./SchemaFields";
 import { browseAction } from "./browseActions";
 import { runtimeNodeControlLayout, type RuntimeNodeControl } from "./runtimeNodeControls";
-import {
-  formatExposedGlobals,
-  serverEndpointSummaryRows,
-} from "./serverEndpointSummary";
 import { LOCAL_RUNTIME_NODE_ID } from "./types";
 import type {
   CommApplyResponse,
-  CommFieldSchema,
   CommProtocolSchema,
   CommSchemaResponse,
 } from "../../communication/schemaForm";
+import type { CanvasSummaryRow } from "../fleetModel";
 import { visibleSchemaFields } from "../../communication/schemaForm";
 import { RemoveBrickActions } from "./RemoveBrickActions";
 import { iconBtn, PANEL_STYLE } from "./inspectorChrome";
@@ -118,226 +113,6 @@ function runtimeModeLabel(mode: string, speedText = ""): string {
   }
 }
 
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-function connectionSummary(value: unknown): string {
-  let connections: unknown[] = [];
-  if (Array.isArray(value)) {
-    connections = value;
-  } else if (typeof value === "string" && value.trim().startsWith("[")) {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      connections = Array.isArray(parsed) ? parsed : [];
-    } catch {
-      connections = [];
-    }
-  }
-  if (connections.length === 0) {
-    return "";
-  }
-  return connections
-    .map((connection, index) => {
-      if (!isRecordValue(connection)) {
-        return `connection ${index + 1}`;
-      }
-      const name = str(connection.name) || `connection ${index + 1}`;
-      const endpoint =
-        str(connection.endpoint_url) ||
-        str(connection.host) ||
-        str(connection.address) ||
-        str(connection.broker);
-      const points = Array.isArray(connection.points) ? connection.points : [];
-      const mappings = points
-        .filter(isRecordValue)
-        .map((point) => pointMapping(point as Record<string, unknown>))
-        .filter(Boolean);
-      const head = [
-        name,
-        endpoint,
-        ...adsConnectionIdentityParts(connection),
-      ].filter(Boolean).join(" · ");
-      return mappings.length === 0 ? head : `${head}\n${mappings.map((mapping) => `- ${mapping}`).join("\n")}`;
-    })
-    .join("\n");
-}
-
-function parseArrayValue(raw: unknown, value: string): unknown[] {
-  if (Array.isArray(raw)) {
-    return raw;
-  }
-  if (typeof value === "string" && value.trim().startsWith("[")) {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
-
-function formatAdsServerAllowedClients(
-  raw: unknown,
-  value: string,
-  params?: Record<string, unknown>
-): string {
-  const summary = parseArrayValue(params?.clients_summary, "");
-  if (summary.length > 0) {
-    return summary.map((client) => str(client)).filter(Boolean).join("; ");
-  }
-
-  const clients = parseArrayValue(raw, value);
-  if (clients.length === 0) {
-    return "None";
-  }
-  return clients
-    .map((client, index) => {
-      if (!isRecordValue(client)) {
-        return str(client) || `client ${index + 1}`;
-      }
-      const netId = str(client.ams_net_id) || str(client.net_id) || `client ${index + 1}`;
-      const source =
-        str(client.source_ip) ||
-        str(client.source_cidr);
-      if (source) {
-        return `${netId} (from ${source})`;
-      }
-      if (client.unpinned === true) {
-        return `${netId} (unpinned lab client)`;
-      }
-      return netId;
-    })
-    .filter(Boolean)
-    .join("; ");
-}
-
-function formatEthercatModules(raw: unknown, value: string): string {
-  const modules = parseArrayValue(raw, value);
-  if (modules.length === 0) {
-    return "None";
-  }
-  const labels = modules.map((module, index) => {
-    if (!isRecordValue(module)) {
-      return `module ${index + 1}`;
-    }
-    const model = str(module.model) || `module ${index + 1}`;
-    const slot = str(module.slot);
-    const channelCount = Number(module.channels);
-    const channels = Number.isFinite(channelCount) ? plural(channelCount, "channel") : "";
-    return [model, slot ? `slot ${slot}` : "", channels]
-      .filter(Boolean)
-      .join(" · ");
-  });
-  return labels.join("; ");
-}
-
-function formatEthercatChannels(raw: unknown, value: string): string {
-  const channels = parseArrayValue(raw, value).map((channel) => str(channel)).filter(Boolean);
-  if (channels.length === 0) {
-    return "None";
-  }
-  return `${plural(channels.length, "channel")}: ${channels.join(", ")}`;
-}
-
-function formatEthercatMockInputs(raw: unknown, value: string): string {
-  const frames = parseArrayValue(raw, value);
-  return frames.length === 0 ? "None" : plural(frames.length, "mock frame");
-}
-
-function formatOnError(value: string): string {
-  switch (value) {
-    case "fault":
-      return "Stop with fault";
-    case "warn":
-      return "Warn and continue";
-    case "ignore":
-      return "Ignore";
-    default:
-      return value;
-  }
-}
-
-// §0.5 #9 / S-14: render which ST symbol/address each external point becomes ("what do I type after
-// adding this?") instead of a bare "N nodes" count. `var` is the ST name; the external ref is
-// protocol-specific (node_id / symbol / register / topic / channel).
-function pointMapping(point: Record<string, unknown>): string {
-  const scalar = (value: unknown): string =>
-    value === undefined || value === null ? "" : String(value).trim();
-  const stName = scalar(point.var) || scalar(point.address) || scalar(point.name);
-  const address = scalar(point.address);
-  const external =
-    scalar(point.node_id) ||
-    scalar(point.symbol) ||
-    (point.register !== undefined ? `register ${scalar(point.register)}` : "") ||
-    scalar(point.topic) ||
-    scalar(point.channel) ||
-    scalar(point.tag) ||
-    (point.index !== undefined ? `index ${scalar(point.index)}` : "");
-  const meta = [scalar(point.type), scalar(point.access) || scalar(point.direction)]
-    .filter(Boolean)
-    .join(" · ");
-  if (!stName && !external) {
-    return "";
-  }
-  let left = stName || "(unnamed)";
-  if (address && address !== stName) {
-    left += ` (${address})`;
-  }
-  let result = left;
-  if (external) {
-    result += ` ← ${external}`;
-  }
-  if (meta) {
-    result += ` · ${meta}`;
-  }
-  return result;
-}
-
-function summaryValueFor(
-  protocol: string,
-  field: CommFieldSchema,
-  value: string,
-  raw: unknown,
-  params?: Record<string, unknown>
-): string {
-  if (field.id === "connections") {
-    return connectionSummary(raw ?? value);
-  }
-  if (protocol === "ads_server" && field.id === "clients") {
-    return formatAdsServerAllowedClients(raw, value, params);
-  }
-  if ((protocol === "ads_server" || protocol === "opcua") && field.id === "expose") {
-    return formatExposedGlobals(raw, value);
-  }
-  if (protocol === "ethercat") {
-    if (field.id === "modules") {
-      return formatEthercatModules(raw, value);
-    }
-    if (field.id === "selected_channels") {
-      return formatEthercatChannels(raw, value);
-    }
-    if (field.id === "mock_inputs") {
-      return formatEthercatMockInputs(raw, value);
-    }
-    if (field.id === "timeout_ms" || field.id === "cycle_warn_ms") {
-      return value ? `${value} ms` : "";
-    }
-    if (field.id === "on_error") {
-      return formatOnError(value);
-    }
-  }
-  if (field.type === "json_array" && (!value.trim() || value.trim() === "[]")) {
-    return "None";
-  }
-  return value;
-}
-
 function endpointStatusRow(health: string, detail: string): string {
   const label = healthStatusLabel(health);
   const withoutConfigFile = normalizedConfiguredDetail(detail);
@@ -345,65 +120,6 @@ function endpointStatusRow(health: string, detail: string): string {
     return label;
   }
   return `${label} · ${withoutConfigFile}`;
-}
-
-const SUMMARY_FIELD_IDS: Record<string, ReadonlySet<string>> = {
-  ads_server: new Set([
-    "enabled",
-    "listen",
-    "ams_net_id",
-    "ads_port",
-    "insecure_transport",
-    "writes_enabled",
-    "expose",
-    "writable",
-    "allow_unpinned_clients",
-    "clients",
-  ]),
-  opcua: new Set([
-    "enabled",
-    "listen",
-    "endpoint_path",
-    "namespace_uri",
-    "expose",
-    "security_policy",
-    "security_mode",
-    "allow_anonymous",
-  ]),
-};
-
-function includeSummaryField(protocol: string, field: CommFieldSchema): boolean {
-  return SUMMARY_FIELD_IDS[protocol]?.has(field.id) ?? true;
-}
-
-function summaryLabelFor(protocol: string, field: CommFieldSchema): string {
-  if (field.id === "connections") {
-    return "Connections";
-  }
-  if (field.id === "writes_enabled") {
-    return "Writes enabled";
-  }
-  if ((protocol === "ads_server" || protocol === "opcua") && field.id === "expose") {
-    return "Exposed globals";
-  }
-  if (/^enable[_\s-]/i.test(field.id) || /^enable\s+/i.test(field.label)) {
-    return "Enabled";
-  }
-  if (/(^|[_\s-])config[_\s-]?path$/i.test(field.id) || /config path/i.test(field.label)) {
-    if (protocol === "opcua_client") {
-      return "Connection file";
-    }
-    return "Config file";
-  }
-  if (/poll[_\s-]?interval/i.test(field.id) || /poll interval/i.test(field.label)) {
-    return "Polling";
-  }
-  return field.label
-    .replace(/\bOPC UA client\s+/i, "")
-    .replace(/\bOPC UA server\s+/i, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^./, (char) => char.toUpperCase());
 }
 
 // The compact node band shows the role as terse nomenclature (CLIENT / PUB/SUB). In the roomier
@@ -624,24 +340,10 @@ function SummaryView({
     accent = protocolColor(protocol);
     health = str(d.health);
     if (!adsSummary) {
-      rows.push(["Name", str(d.name)]);
-      const values = valuesFor(protoSchema, params);
-      for (const row of serverEndpointSummaryRows(protocol, params, d.live)) {
+      // The summary of its settings is the server's (`trust-lsp.devicesTopology`), as the panel's
+      // inspector words it (specification 25 §5.15).
+      for (const row of (d.summary as readonly CanvasSummaryRow[] | undefined) ?? []) {
         rows.push([row.label, row.value]);
-      }
-      for (const field of protoSchema.fields) {
-        if (!includeSummaryField(protocol, field)) {
-          continue;
-        }
-        const v = field.secret
-          ? (values[field.id] ? "••• (set)" : "—")
-          : summaryValueFor(protocol, field, values[field.id], params?.[field.id], params);
-        if (v) {
-          rows.push([summaryLabelFor(protocol, field), v]);
-        }
-      }
-      if (d.detail) {
-        rows.push(["State", endpointStatusRow(health, str(d.detail))]);
       }
     }
   } else {
@@ -714,7 +416,8 @@ function SummaryView({
           <p className="trust-empty" style={{ padding: 0, textAlign: "left" }}>No further details.</p>
         ) : (
           shown.map(([k, v]) => {
-            const longValue = k === "Connections" && String(v).includes("\n");
+            // A value of several lines, such as a list of connections, takes the whole width.
+            const longValue = String(v).includes("\n");
             return (
             <div key={k} style={{ display: "grid", gridTemplateColumns: longValue ? "1fr" : "132px 1fr", gap: longValue ? 4 : 10, fontSize: 12, lineHeight: 1.55, marginBottom: longValue ? 12 : 7 }}>
               <span style={{ color: t.textMuted, overflowWrap: "anywhere" }}>{k}</span>

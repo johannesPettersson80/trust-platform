@@ -30,10 +30,6 @@ import {
 } from "../../communication/schemaForm";
 import { protocolColor, protocolName } from "../../networkCanvas/webview/protocolMeta";
 import { t } from "../../networkCanvas/webview/theme";
-import {
-  formatExposedGlobals,
-  serverEndpointSummaryRows,
-} from "../../networkCanvas/webview/serverEndpointSummary";
 import { visibleFaultsForValidationState } from "../../networkCanvas/webview/faults";
 
 /** The extension's lifecycle while the simulator runs. */
@@ -949,69 +945,10 @@ suite("Network Canvas", function () {
     assert.strictEqual(external?.data.sub, "OPC UA client");
   });
 
-  test("server endpoint summaries answer where the server is and what it exposes", () => {
-    assert.strictEqual(
-      formatExposedGlobals(["global.TankLevel", "global.PumpRunning"]),
-      "2 globals: global.TankLevel, global.PumpRunning"
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows("opcua", {
-        listen: "127.0.0.1:4840",
-        endpoint_path: "/trust",
-      }),
-      [{ label: "Server endpoint", value: "opc.tcp://127.0.0.1:4840/trust" }]
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows(
-        "ads_server",
-        {
-          listen: "127.0.0.1:48898",
-          ams_net_id: "127.0.0.1.1.1",
-          ads_port: 851,
-        },
-        { value: { connected_clients: 2 }, last_seen_ms: 12 }
-      ),
-      [
-        {
-          label: "Server endpoint",
-          value: "127.0.0.1:48898 · AMS Net ID 127.0.0.1.1.1 · ADS port 851",
-        },
-        { label: "Connected clients", value: "2 clients connected" },
-        { label: "Verification", value: "Self-test available; no external client verified" },
-      ]
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows(
-        "ads_server",
-        {
-          listen: "127.0.0.1:48898",
-          ams_net_id: "127.0.0.1.1.1",
-          ads_port: 851,
-        },
-        {
-          value: {
-            connected_clients: 0,
-            proof_status: "external_client_verified",
-            external_client_verified: true,
-            external_client_kind: "loopback-ads-client",
-            external_client_name: "trust-runtime-doctor",
-          },
-          last_seen_ms: 12,
-        }
-      ),
-      [
-        {
-          label: "Server endpoint",
-          value: "127.0.0.1:48898 · AMS Net ID 127.0.0.1.1.1 · ADS port 851",
-        },
-        { label: "Connected clients", value: "0 clients connected" },
-        {
-          label: "Verification",
-          value: "Verified by loopback-ads-client trust-runtime-doctor",
-        },
-      ]
-    );
-  });
+  // A server's summary (where it listens, what it exposes, its clients and what verifies them) is
+  // the server's, as the panel's inspector words it (specification 25 §5.15): the Rust tests
+  // `server_summaries_say_where_and_what` (crates/trust-devices/src/view/tests/connections.rs)
+  // and `a_server_connection_carries_the_panels_settings_summary` (crates/trust-devices/src/canvas).
 
   test("ADS server live client count survives topology to endpoint node data", async () => {
     const topology: FleetTopologyResponse = {

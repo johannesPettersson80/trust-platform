@@ -10,6 +10,7 @@ use trust_runtime_client::{ControlError, TargetProbe};
 
 use super::add::{self, CanvasAddGroup};
 use super::ads_tags::{self, PortSelection};
+use super::catalog;
 use super::fleet::{self, CanvasFleet};
 use super::local::{
     self, CanvasFailure, CanvasManaged, CanvasSession, CanvasSetup, CanvasSimulator,
@@ -193,11 +194,13 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     }
     let topology_error = banner(&merged.issues);
     let configured = configured_connections(&merged);
+    let catalog = catalog::of(request.schema.as_ref());
     let mut fleet = fleet::project(
         &merged,
         request.run_mode,
         &request.search_query,
         request.failure.as_ref(),
+        catalog.as_ref(),
     );
     let mut faults = local::faults(&merged, request.failure.as_ref(), &request.setup);
     faults.append(&mut fleet.faults);
@@ -228,7 +231,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         fleet: (!fleet.hosts.is_empty()).then_some(fleet),
         topology_error,
         discovered,
-        add_groups: add::groups(request.schema.as_ref()),
+        add_groups: add::groups(catalog.as_ref()),
     }
 }
 
