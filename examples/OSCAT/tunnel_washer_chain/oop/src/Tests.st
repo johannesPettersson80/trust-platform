@@ -1,180 +1,91 @@
-TEST_PROGRAM WasherChainStopsAtAutoDose
+(* In simulated time, at the task's 100 ms, five batches finish, one every 2 s, each holding BatchDone
+   for five scans: a clean batch (soil 40 %, detergent 4 mS/cm, rinse 0.5 mS/cm) in cycle 10, with
+   no operator there, is released; heavy soil with weak detergent (80 %, 2 mS/cm) in cycle 30 is dosed; a dirty rinse
+   (2 mS/cm) in cycle 50 is rinsed again; heavy soil with strong detergent (80 %, 4 mS/cm) in cycle
+   70 is held for the operator who has come, and the same in cycle 90, after the operator has
+   left, is rejected. Each decision holds until the next batch, and each batch counts once, however long
+   BatchDone stays on. Catches a clean batch rejected for want of an operator, as this example had
+   it, and a batch decided in every scan. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM WasherDecidesEachBatchOnce
 VAR
     Washer : TunnelWasherQualityController;
+    Cycle : INT;
+    Soil : REAL := REAL#40.0;
+    Detergent : REAL := REAL#4.0;
+    Rinse : REAL := REAL#0.5;
 END_VAR
 
-Washer.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Washer.Evaluate(SoilLevel := REAL#80.0, Conductivity := REAL#2.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE));
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.AutoDoseCount);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Washer.Initialize();
+END_IF;
+IF Cycle = 30 THEN
+    Soil := REAL#80.0;
+    Detergent := REAL#2.0;
+ELSIF Cycle = 50 THEN
+    Soil := REAL#40.0;
+    Detergent := REAL#4.0;
+    Rinse := REAL#2.0;
+ELSIF Cycle = 70 THEN
+    Soil := REAL#80.0;
+    Rinse := REAL#0.5;
+END_IF;
+Washer.Update(BatchDone := (Cycle MOD INT#20) >= INT#10 AND (Cycle MOD INT#20) < INT#15, SoilLevel := Soil, Conductivity := Detergent,
+              RinseConductivity := Rinse, OperatorAvailable := Cycle >= 60 AND Cycle < 90);
+IF Cycle = 10 OR Cycle = 29 THEN
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Washer.Decision);
+ELSIF Cycle = 30 THEN
+    ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Washer.Decision);
+ELSIF Cycle = 50 THEN
+    ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Washer.Decision);
+ELSIF Cycle = 70 THEN
+    ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Washer.Decision);
+ELSIF Cycle = 90 THEN
+    ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := Washer.Decision);
+ELSIF Cycle = 100 THEN
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.DecisionCount(Decision := INT#1));
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.DecisionCount(Decision := INT#2));
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.DecisionCount(Decision := INT#3));
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.DecisionCount(Decision := INT#4));
+    ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.DecisionCount(Decision := INT#5));
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-TEST_PROGRAM WasherChainFallsThroughToReject
+(* Each handler on its own, with the reject handler behind it: a handler takes the batches it is
+   for, at its limits too, and passes the others on, here to the reject handler, 5. Catches a
+   handler that takes a batch it is not for, and limits off by one. *)
+TEST_PROGRAM WasherHandlersTakeTheirBatchesAndPassTheRest
 VAR
-    Washer : TunnelWasherQualityController;
-END_VAR
-
-Washer.Initialize();
-ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#4.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE));
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.RejectCount);
-END_TEST_PROGRAM
-
-(* Stale-flag regression test: drives multiple events through one
-   Washer instance with different paths. Catches the bug where a
-   handler keeps reporting "I handled it" after the first event
-   because HandledValue is not reset on entry to Handle. *)
-TEST_PROGRAM WasherChainHandlerFlagsResetBetweenEvaluations
-VAR
-    Washer : TunnelWasherQualityController;
-END_VAR
-
-Washer.Initialize();
-
-(* Event 1: AutoDose path - high soil, low conductivity *)
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Washer.Evaluate(SoilLevel := REAL#80.0, Conductivity := REAL#2.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE));
-
-(* Event 2: must fall through to RejectBatch. Without the per-call
-   reset of HandledValue, this returns INT#1 because AutoDose.Handled
-   is still TRUE from Event 1. *)
-ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#4.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE));
-
-(* Event 3: ExtendRinse path *)
-ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#4.0, RinseConductivity := REAL#2.0, OperatorAvailable := FALSE));
-
-(* Event 4: must fall through to Reject again *)
-ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#4.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE));
-
-(* Counters: 1 auto-dose, 2 rejects across the four events *)
-ASSERT_EQUAL(EXPECTED := DWORD#1, ACTUAL := Washer.AutoDoseCount);
-ASSERT_EQUAL(EXPECTED := DWORD#2, ACTUAL := Washer.RejectCount);
-END_TEST_PROGRAM
-
-(* AutoDoseHandler in isolation: tests the AND of two conditions. *)
-TEST_PROGRAM AutoDoseHandlerHandlesOnlyHighSoilLowConductivity
-VAR
-    Handler : AutoDoseHandler;
-    Terminal : RejectBatchHandler;
+    Release : ReleaseBatchHandler;
+    AutoDose : AutoDoseHandler;
+    ExtendRinse : ExtendRinseHandler;
+    OperatorHold : OperatorHoldHandler;
+    Reject : RejectBatchHandler;
     Event : WasherQualityEvent;
 END_VAR
-Handler.SetNext(NextHandler := Terminal);
 
-(* Both conditions met: handles *)
-Event.SoilLevel := REAL#80.0;
-Event.Conductivity := REAL#2.0;
-Event.RinseConductivity := REAL#0.5;
-Event.OperatorAvailable := FALSE;
-Handler.Handle(Event := Event);
-ASSERT_TRUE(IN := Handler.Handled);
-
-(* Soil too low: passes through *)
-Event.SoilLevel := REAL#50.0;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-
-(* Conductivity too high: passes through *)
-Event.SoilLevel := REAL#80.0;
-Event.Conductivity := REAL#5.0;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-
-(* Boundary: soil exactly 70 - strict greater-than required *)
+Release.SetNext(NextHandler := Reject);
+AutoDose.SetNext(NextHandler := Reject);
+ExtendRinse.SetNext(NextHandler := Reject);
+OperatorHold.SetNext(NextHandler := Reject);
 Event.SoilLevel := REAL#70.0;
-Event.Conductivity := REAL#2.0;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-
-(* Boundary: conductivity exactly 3 - strict less-than required *)
-Event.SoilLevel := REAL#80.0;
-Event.Conductivity := REAL#3.0;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-END_TEST_PROGRAM
-
-(* ExtendRinseHandler: triggers on RinseConductivity > 1.5. *)
-TEST_PROGRAM ExtendRinseHandlerHandlesAboveRinseThreshold
-VAR
-    Handler : ExtendRinseHandler;
-    Terminal : RejectBatchHandler;
-    Event : WasherQualityEvent;
-END_VAR
-Handler.SetNext(NextHandler := Terminal);
-
-(* Above threshold: handles *)
-Event.RinseConductivity := REAL#2.0;
-Handler.Handle(Event := Event);
-ASSERT_TRUE(IN := Handler.Handled);
-
-(* At threshold (strict greater-than): passes through *)
+Event.Conductivity := REAL#4.0;
 Event.RinseConductivity := REAL#1.5;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-
-(* Below threshold: passes through *)
-Event.RinseConductivity := REAL#0.5;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-END_TEST_PROGRAM
-
-(* OperatorHoldHandler: triggers when OperatorAvailable. *)
-TEST_PROGRAM OperatorHoldHandlerHandlesWhenOperatorAvailable
-VAR
-    Handler : OperatorHoldHandler;
-    Terminal : RejectBatchHandler;
-    Event : WasherQualityEvent;
-END_VAR
-Handler.SetNext(NextHandler := Terminal);
-
+ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Release.Handle(Event := Event));
+ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := AutoDose.Handle(Event := Event));
+ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := ExtendRinse.Handle(Event := Event));
+Event.SoilLevel := REAL#80.0;
+Event.Conductivity := REAL#2.9;
+ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := Release.Handle(Event := Event));
+ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := AutoDose.Handle(Event := Event));
+Event.Conductivity := REAL#3.0;
+ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := AutoDose.Handle(Event := Event));
+Event.RinseConductivity := REAL#1.6;
+ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := ExtendRinse.Handle(Event := Event));
 Event.OperatorAvailable := TRUE;
-Handler.Handle(Event := Event);
-ASSERT_TRUE(IN := Handler.Handled);
-
+ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := OperatorHold.Handle(Event := Event));
 Event.OperatorAvailable := FALSE;
-Handler.Handle(Event := Event);
-ASSERT_FALSE(IN := Handler.Handled);
-END_TEST_PROGRAM
-
-(* RejectBatchHandler: always handles regardless of event. *)
-TEST_PROGRAM RejectBatchHandlerAlwaysHandles
-VAR
-    Handler : RejectBatchHandler;
-    Event : WasherQualityEvent;
-END_VAR
-Event.SoilLevel := REAL#0.0;
-Event.Conductivity := REAL#0.0;
-Event.RinseConductivity := REAL#0.0;
-Event.OperatorAvailable := FALSE;
-ASSERT_TRUE(IN := Handler.Handle(Event := Event));
-ASSERT_TRUE(IN := Handler.Handled);
-
-(* Even with all conditions favoring upstream handlers, terminal still handles *)
-Event.SoilLevel := REAL#100.0;
-Event.Conductivity := REAL#1.0;
-Event.RinseConductivity := REAL#5.0;
-Event.OperatorAvailable := TRUE;
-ASSERT_TRUE(IN := Handler.Handle(Event := Event));
-END_TEST_PROGRAM
-
-(* Counter accumulation across many events. *)
-TEST_PROGRAM WasherCountersAccumulateCorrectlyAcrossManyEvents
-VAR
-    Washer : TunnelWasherQualityController;
-END_VAR
-Washer.Initialize();
-
-(* 3 auto-dose events *)
-Washer.Evaluate(SoilLevel := REAL#80.0, Conductivity := REAL#2.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE);
-Washer.Evaluate(SoilLevel := REAL#85.0, Conductivity := REAL#1.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE);
-Washer.Evaluate(SoilLevel := REAL#90.0, Conductivity := REAL#0.5, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE);
-ASSERT_EQUAL(EXPECTED := DWORD#3, ACTUAL := Washer.AutoDoseCount);
-
-(* 2 reject events *)
-Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#5.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE);
-Washer.Evaluate(SoilLevel := REAL#30.0, Conductivity := REAL#5.0, RinseConductivity := REAL#0.5, OperatorAvailable := FALSE);
-ASSERT_EQUAL(EXPECTED := DWORD#3, ACTUAL := Washer.AutoDoseCount);
-ASSERT_EQUAL(EXPECTED := DWORD#2, ACTUAL := Washer.RejectCount);
-
-(* ExtendRinse and OperatorHold do not increment AutoDose or Reject *)
-Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#5.0, RinseConductivity := REAL#2.0, OperatorAvailable := FALSE);
-Washer.Evaluate(SoilLevel := REAL#40.0, Conductivity := REAL#5.0, RinseConductivity := REAL#0.5, OperatorAvailable := TRUE);
-ASSERT_EQUAL(EXPECTED := DWORD#3, ACTUAL := Washer.AutoDoseCount);
-ASSERT_EQUAL(EXPECTED := DWORD#2, ACTUAL := Washer.RejectCount);
+ASSERT_EQUAL(EXPECTED := INT#5, ACTUAL := OperatorHold.Handle(Event := Event));
 END_TEST_PROGRAM

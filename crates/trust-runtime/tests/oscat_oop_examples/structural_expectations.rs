@@ -271,10 +271,12 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
         "tunnel_washer_chain",
         &[
             "INTERFACE IWasherQualityHandler",
+            "FUNCTION_BLOCK ReleaseBatchHandler IMPLEMENTS IWasherQualityHandler",
             "FUNCTION_BLOCK AutoDoseHandler IMPLEMENTS IWasherQualityHandler",
             "FUNCTION_BLOCK ExtendRinseHandler IMPLEMENTS IWasherQualityHandler",
             "FUNCTION_BLOCK OperatorHoldHandler IMPLEMENTS IWasherQualityHandler",
             "FUNCTION_BLOCK RejectBatchHandler IMPLEMENTS IWasherQualityHandler",
+            "Release.SetNext(NextHandler := AutoDose)",
             "AutoDose.SetNext(NextHandler := ExtendRinse)",
             "ExtendRinse.SetNext(NextHandler := OperatorHold)",
             "OperatorHold.SetNext(NextHandler := RejectBatch)",
