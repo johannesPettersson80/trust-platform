@@ -121,3 +121,22 @@ ASSERT_NEAR(EXPECTED := REAL#1.0, ACTUAL := Dut.YAE, DELTA := REAL#0.0001);
 ASSERT_NEAR(EXPECTED := REAL#4.8481322570E-6, ACTUAL := Dut.YPC, DELTA := REAL#1.0E-9);
 ASSERT_NEAR(EXPECTED := REAL#1.5812776724E-5, ACTUAL := Dut.YLJ, DELTA := REAL#1.0E-8);
 END_TEST_FUNCTION_BLOCK
+
+(* DEG_TO_DIR names 4, 8 or 16 points for N = 1, 2 and 3, in English (L = 1), values worked out by
+   hand from the nearest point: with 4 points 100 degrees is E and 230 is W; with 8, 135 is SE and 300
+   is NW; with 16, 22 is NNE, 200 is SSW and 350 is N. An N outside 1 to 3, 4 or 0, names 16 points as
+   N = 3 does (specification 31 section 2.3), so 200 is SSW, where upstream's formula answers N for
+   N = 4. Catches a point count that does not follow N, a rounding to the wrong neighbour, and an N
+   outside the documented range that answers N for every angle. *)
+TEST_PROGRAM oscat_deg_to_dir_names_four_eight_and_sixteen_points
+ASSERT_TRUE(IN := OSCAT_BASIC_Constants());
+ASSERT_EQUAL(EXPECTED := 'E', ACTUAL := DEG_TO_DIR(DEG := INT#100, N := INT#1, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'W', ACTUAL := DEG_TO_DIR(DEG := INT#230, N := INT#1, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'SE', ACTUAL := DEG_TO_DIR(DEG := INT#135, N := INT#2, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'NW', ACTUAL := DEG_TO_DIR(DEG := INT#300, N := INT#2, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'NNE', ACTUAL := DEG_TO_DIR(DEG := INT#22, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'SSW', ACTUAL := DEG_TO_DIR(DEG := INT#200, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'N', ACTUAL := DEG_TO_DIR(DEG := INT#350, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'SSW', ACTUAL := DEG_TO_DIR(DEG := INT#200, N := INT#4, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'SSW', ACTUAL := DEG_TO_DIR(DEG := INT#200, N := INT#0, L := INT#1));
+END_TEST_PROGRAM

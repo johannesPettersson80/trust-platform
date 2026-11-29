@@ -85,6 +85,9 @@ OSCAT = { path = "../../libraries/oscat", version = "0.1.0" }
 9. The upstream Chapter 19 function `OVERRIDE` ships as `OVERRIDE_3` in truST,
    because `OVERRIDE` is a reserved OOP keyword in the language and the parser
    stays strict.
+10. `DEG_TO_DIR` names 4, 8 or 16 compass points for `N` = 1, 2 and 3, as
+    upstream documents, and 16 points for any other `N`, where upstream's
+    formula answers `N` for every angle when `N` is 4 or more.
 
 ## Validation And Coverage
 
@@ -97,7 +100,7 @@ Primary conformance evidence for the current port is the ST core fixture:
 
 Current conformance status of the full core fixture:
 
-- `136` tests
+- `137` tests
 - `0` failures
 - `0` errors
 
