@@ -1,6 +1,7 @@
 //! The blocks of specification 17 §3.3 beyond the first set: `controls_if`'s `ELSIF` and `ELSE`
 //! branches, `logic_operation`, `logic_negate`, `controls_for`, `controls_flow_statements`,
-//! `math_change` and `comment`. Every expected text is worked out by hand from that section.
+//! `math_change`, `comment`, and the `TON` and `CTU` instances of `timer_ton` and `counter_ctu`.
+//! Every expected text is worked out by hand from that section.
 
 use super::generate;
 use crate::Json;
@@ -350,4 +351,191 @@ fn math_change_adds_to_its_variable_and_a_comment_is_a_comment() {
          count := (count + 1);\ncount := (count + 0);\nlevel := (level + 0.5);\n(* count * ) here *)"
     );
     assert_eq!(warnings, Vec::<String>::new());
+}
+
+/// A `timer_ton` block named `name` with the variable `q` in `Q` and its inputs (`IN`, `PT`).
+fn timer(id: &str, name: &str, q: &str, inputs: &[(&str, String)]) -> String {
+    block(
+        id,
+        "timer_ton",
+        &format!(r#""NAME": "{name}", "Q": {{ "id": "var-{q}" }}"#),
+        inputs,
+    )
+}
+
+/// A `counter_ctu` block named `name` with the variable `q` in `Q` and its inputs (`CU`, `R`,
+/// `PV`).
+fn counter(id: &str, name: &str, q: &str, inputs: &[(&str, String)]) -> String {
+    block(
+        id,
+        "counter_ctu",
+        &format!(r#""NAME": "{name}", "Q": {{ "id": "var-{q}" }}"#),
+        inputs,
+    )
+}
+
+#[test]
+fn a_timer_calls_its_ton_instance_and_copies_its_q() {
+    // §3.3: name(IN := in, PT := pt); and q := name.Q;, with name : TON; declared after the
+    // variables; PT a whole number of milliseconds as a TIME literal; the Q variable typed BOOL;
+    // an empty IN reads FALSE and an empty PT T#0ms. Catches the earlier lowering (a comment and
+    // an unknown-block warning), an instance left undeclared, and PT read as seconds.
+    let blink = timer(
+        "t1",
+        "blink",
+        "blink_q",
+        &[
+            ("PT", number("pt", "500")),
+            (
+                "IN",
+                block("not", "logic_negate", "", &[("BOOL", get("q", "blink_q"))]),
+            ),
+        ],
+    );
+    let idle = timer("t2", "idle", "idle_q", &[]);
+    let (body, warnings) = generated(&workspace(
+        &[then(&blink, &idle)],
+        &[("blink_q", ""), ("idle_q", "")],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  blink_q : BOOL;\n  idle_q : BOOL;\n  blink : TON;\n  idle : TON;\nEND_VAR\n\n\
+         (* Generated from Blockly *)\n\n\
+         blink(IN := (NOT blink_q), PT := T#500ms);\nblink_q := blink.Q;\n\
+         idle(IN := FALSE, PT := T#0ms);\nidle_q := idle.Q;"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_timer_converts_a_computed_preset_from_milliseconds() {
+    // §3.3 with specification 07 §2.3 and §2.4: an INT value becomes
+    // DWORD_TO_TIME(INT_TO_DWORD(pt)), and a REAL one, a decimal number among them, is rounded to
+    // an integer first, DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT(pt))). Catches a REAL preset
+    // passed through REAL_TO_DWORD, which transfers its bits, and a computed preset written as a
+    // TIME literal.
+    let scaled = block(
+        "mul",
+        "math_arithmetic",
+        r#""OP": "MULTIPLY""#,
+        &[("A", get("d", "delay")), ("B", number("k", "1.5"))],
+    );
+    let program = then(
+        &timer("t1", "a", "a_q", &[("PT", get("pt1", "delay"))]),
+        &then(
+            &timer("t2", "b", "b_q", &[("PT", scaled)]),
+            &timer("t3", "c", "c_q", &[("PT", number("half", "2.5"))]),
+        ),
+    );
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("delay", "INT"),
+            ("a_q", "BOOL"),
+            ("b_q", "BOOL"),
+            ("c_q", "BOOL"),
+        ],
+    ));
+    let calls: Vec<&str> = body
+        .lines()
+        .filter(|line| line.contains("(IN :="))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "a(IN := FALSE, PT := DWORD_TO_TIME(INT_TO_DWORD(delay)));",
+            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT((delay * 1.5)))));",
+            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT(2.5))));",
+        ]
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_counter_calls_its_ctu_instance_and_copies_its_q() {
+    // §3.3: name(CU := cu, R := r, PV := pv); and q := name.Q;, with name : CTU; declared; an
+    // empty CU or R reads FALSE and an empty PV 0; PV is an INT (IEC 61131-3 Table 45), so a REAL
+    // one becomes REAL_TO_INT(pv). Catches the earlier comment, CU and R swapped, and a REAL
+    // passed to the INT preset.
+    let presses = counter(
+        "c1",
+        "presses",
+        "done",
+        &[
+            ("PV", number("five", "5")),
+            ("CU", get("b", "button")),
+            ("R", get("r", "clear")),
+        ],
+    );
+    let rounded = counter("c2", "half", "half_q", &[("PV", number("pv", "2.5"))]);
+    let idle = counter("c3", "idle", "idle_q", &[]);
+    let (body, warnings) = generated(&workspace(
+        &[then(&presses, &then(&rounded, &idle))],
+        &[
+            ("button", "BOOL"),
+            ("clear", "BOOL"),
+            ("done", ""),
+            ("half_q", ""),
+            ("idle_q", ""),
+        ],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  button : BOOL;\n  clear : BOOL;\n  done : BOOL;\n  half_q : BOOL;\n  idle_q : BOOL;\
+         \n  presses : CTU;\n  half : CTU;\n  idle : CTU;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
+         presses(CU := button, R := clear, PV := 5);\ndone := presses.Q;\n\
+         half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(2.5));\nhalf_q := half.Q;\n\
+         idle(CU := FALSE, R := FALSE, PV := 0);\nidle_q := idle.Q;"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn blocks_of_one_name_call_one_instance_and_a_name_must_fit() {
+    // §3.3: blocks with one NAME call that one instance, declared once; a NAME that is no
+    // identifier (IEC 61131-3 §6.1.2: a space, a trailing underscore, a keyword), that a variable
+    // has (compared without case, §6.1.2), or that names an instance of the other block makes its
+    // block a comment and a warning. Catches a second declaration of one instance, which does not
+    // compile, a name the compiler would refuse, and a block dropped without a word.
+    let program = then(
+        &timer("t1", "pulse", "lamp", &[("PT", number("p1", "100"))]),
+        &then(
+            &timer("t2", "pulse", "lamp", &[("PT", number("p2", "200"))]),
+            &then(
+                &counter("c1", "pulse", "lamp", &[]),
+                &then(
+                    &timer("t3", "my timer", "lamp", &[]),
+                    &then(
+                        &timer("t4", "timer_", "lamp", &[]),
+                        &then(
+                            &counter("c2", "IF", "lamp", &[]),
+                            &timer("t5", "LAMP", "lamp", &[]),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let (body, warnings) = generated(&workspace(&[program], &[("lamp", "")]));
+    assert_eq!(
+        body,
+        "\nVAR\n  lamp : BOOL;\n  pulse : TON;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
+         pulse(IN := FALSE, PT := T#100ms);\nlamp := pulse.Q;\n\
+         pulse(IN := FALSE, PT := T#200ms);\nlamp := pulse.Q;\n\
+         (* The CTU block's name pulse already names a TON *)\n\
+         (* The TON block's name is no identifier: 'my timer' *)\n\
+         (* The TON block's name is no identifier: 'timer_' *)\n\
+         (* The CTU block's name is no identifier: 'IF' *)\n\
+         (* The TON block's name LAMP is also a variable's name *)"
+    );
+    assert_eq!(
+        warnings,
+        [
+            "The CTU block's name pulse already names a TON",
+            "The TON block's name is no identifier: 'my timer'",
+            "The TON block's name is no identifier: 'timer_'",
+            "The CTU block's name is no identifier: 'IF'",
+            "The TON block's name LAMP is also a variable's name",
+        ]
+    );
 }

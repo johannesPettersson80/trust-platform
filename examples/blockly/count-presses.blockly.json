@@ -1,0 +1,81 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "counter_ctu",
+        "id": "press_counter",
+        "x": 60,
+        "y": 60,
+        "fields": {
+          "NAME": "presses",
+          "Q": {
+            "id": "var_done"
+          }
+        },
+        "inputs": {
+          "PV": {
+            "block": {
+              "type": "math_number",
+              "id": "target_count",
+              "fields": {
+                "NUM": 5
+              }
+            }
+          },
+          "CU": {
+            "block": {
+              "type": "io_digital_read",
+              "id": "count_input",
+              "fields": {
+                "ADDRESS": "%IX0.0"
+              }
+            }
+          },
+          "R": {
+            "block": {
+              "type": "io_digital_read",
+              "id": "reset_input",
+              "fields": {
+                "ADDRESS": "%IX0.1"
+              }
+            }
+          }
+        },
+        "next": {
+          "block": {
+            "type": "io_digital_write",
+            "id": "done_output",
+            "fields": {
+              "ADDRESS": "%QX0.0"
+            },
+            "inputs": {
+              "VALUE": {
+                "block": {
+                  "type": "variables_get",
+                  "id": "done_value",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_done"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "done",
+      "id": "var_done"
+    }
+  ],
+  "metadata": {
+    "name": "count-presses",
+    "description": "Up-counter: %QX0.0 lights at the fifth press of %IX0.0, and %IX0.1 resets the count",
+    "mode": "hardware"
+  }
+}

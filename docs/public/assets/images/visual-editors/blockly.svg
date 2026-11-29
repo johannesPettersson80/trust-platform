@@ -33,14 +33,15 @@
   <g font-family="SFMono-Regular, Consolas, Liberation Mono, monospace" font-size="18">
     <text x="798" y="270" fill="#93c5fd">PROGRAM</text>
     <text x="888" y="270" fill="#e2e8f0">LedBlink</text>
-    <text x="798" y="306" fill="#c4b5fd">VAR</text>
-    <text x="826" y="342" fill="#e2e8f0">timer : TON;</text>
-    <text x="826" y="378" fill="#e2e8f0">ledState : BOOL;</text>
-    <text x="798" y="414" fill="#c4b5fd">END_VAR</text>
-    <text x="798" y="462" fill="#e2e8f0">timer(IN := TRUE, PT := T#500ms);</text>
-    <text x="798" y="498" fill="#e2e8f0">IF timer.Q THEN</text>
+    <text x="798" y="302" fill="#c4b5fd">VAR</text>
+    <text x="826" y="334" fill="#e2e8f0">timer : TON;</text>
+    <text x="826" y="366" fill="#e2e8f0">ledState : BOOL;</text>
+    <text x="798" y="398" fill="#c4b5fd">END_VAR</text>
+    <text x="798" y="438" fill="#e2e8f0">timer(IN := NOT timer.Q,</text>
+    <text x="863" y="470" fill="#e2e8f0">PT := T#500ms);</text>
+    <text x="798" y="502" fill="#e2e8f0">IF timer.Q THEN</text>
     <text x="826" y="534" fill="#e2e8f0">ledState := NOT ledState;</text>
-    <text x="798" y="570" fill="#e2e8f0">END_IF;</text>
+    <text x="798" y="566" fill="#e2e8f0">END_IF;</text>
   </g>
   <g font-family="Inter, Segoe UI, Arial, sans-serif">
     <rect x="92" y="596" width="300" height="38" rx="19" fill="#dcfce7"/>

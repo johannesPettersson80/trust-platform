@@ -53,7 +53,7 @@ export function registerPLCBlocks() {
         .setCheck('Number')
         .appendField('TON')
         .appendField(new Blockly.FieldTextInput('timer1'), 'NAME')
-        .appendField('PT');
+        .appendField('PT (ms)');
       this.appendValueInput('IN')
         .setCheck('Boolean')
         .appendField('IN');

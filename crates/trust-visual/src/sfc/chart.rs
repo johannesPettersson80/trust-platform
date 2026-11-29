@@ -17,6 +17,7 @@ use super::validate::{Issue, IssueKind};
 use super::{branch_ids, Workspace};
 use crate::js::{strict_eq, string, trim, truthy};
 use crate::json::number_text;
+use crate::naming::is_st_identifier;
 use crate::Json;
 
 /// An action qualifier (IEC 61131-3 Table 59).
@@ -110,7 +111,7 @@ impl Step<'_> {
     /// 61131-3 Table 54): its name is an identifier. A keyword (`ON`, `STEP`) is no variable name,
     /// so such a step has only its flag.
     pub(super) fn readable(&self) -> bool {
-        is_identifier(&self.name)
+        is_st_identifier(&self.name)
     }
 }
 
@@ -346,7 +347,7 @@ fn read_entry<'j>(entry: &'j Json, step: &Step<'_>) -> Result<Entry<'j>, Issue> 
         .and_then(Json::as_str)
         .map(trim)
         .unwrap_or_default();
-    if !is_identifier(name) {
+    if !is_st_identifier(name) {
         let message = if name.is_empty() {
             format!("Step {} has an action without a name.", step.name)
         } else {
@@ -509,11 +510,6 @@ fn single_token(text: &str) -> Option<TokenKind> {
         [token] if usize::from(token.range.len()) == text.len() => Some(token.kind),
         _ => None,
     }
-}
-
-/// Whether `text` is one Structured Text identifier: not a keyword, nothing around it.
-pub(super) fn is_identifier(text: &str) -> bool {
-    single_token(text) == Some(TokenKind::Ident)
 }
 
 /// Whether `text` is one `TIME` duration literal that is not negative (IEC 61131-3 Table 8).
@@ -689,7 +685,7 @@ pub(super) fn check(
     for step in &steps {
         let message = if step.name.is_empty() {
             format!("Step {} has no name.", string(step.id))
-        } else if is_identifier(&step.flag()) {
+        } else if is_st_identifier(&step.flag()) {
             continue;
         } else {
             format!(

@@ -1,0 +1,137 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "timer_ton",
+        "id": "blink_timer",
+        "x": 60,
+        "y": 60,
+        "fields": {
+          "NAME": "timer",
+          "Q": {
+            "id": "var_timer_q"
+          }
+        },
+        "inputs": {
+          "PT": {
+            "block": {
+              "type": "math_number",
+              "id": "half_period_ms",
+              "fields": {
+                "NUM": 500
+              }
+            }
+          },
+          "IN": {
+            "block": {
+              "type": "logic_negate",
+              "id": "restart",
+              "inputs": {
+                "BOOL": {
+                  "block": {
+                    "type": "variables_get",
+                    "id": "timer_done",
+                    "fields": {
+                      "VAR": {
+                        "id": "var_timer_q"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "next": {
+          "block": {
+            "type": "controls_if",
+            "id": "on_timer_done",
+            "inputs": {
+              "IF0": {
+                "block": {
+                  "type": "variables_get",
+                  "id": "timer_done_check",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_timer_q"
+                    }
+                  }
+                }
+              },
+              "DO0": {
+                "block": {
+                  "type": "variables_set",
+                  "id": "toggle_led",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_led_state"
+                    }
+                  },
+                  "inputs": {
+                    "VALUE": {
+                      "block": {
+                        "type": "logic_negate",
+                        "id": "inverted_led",
+                        "inputs": {
+                          "BOOL": {
+                            "block": {
+                              "type": "variables_get",
+                              "id": "led_now",
+                              "fields": {
+                                "VAR": {
+                                  "id": "var_led_state"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "io_digital_write",
+                "id": "led_output",
+                "fields": {
+                  "ADDRESS": "%QX0.0"
+                },
+                "inputs": {
+                  "VALUE": {
+                    "block": {
+                      "type": "variables_get",
+                      "id": "led_value",
+                      "fields": {
+                        "VAR": {
+                          "id": "var_led_state"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "timer_q",
+      "id": "var_timer_q"
+    },
+    {
+      "name": "led_state",
+      "id": "var_led_state"
+    }
+  ],
+  "metadata": {
+    "name": "simple-led-blink",
+    "description": "LED blink: a TON that its own Q restarts toggles %QX0.0 every time its 500 ms pass",
+    "mode": "hardware"
+  }
+}

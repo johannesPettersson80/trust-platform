@@ -10,13 +10,15 @@
 //! an `IF` with its `ELSIF` and `ELSE` branches, the pre-tested `controls_whileUntil` a `WHILE`
 //! (its `UNTIL` mode negates the condition), `controls_for` a `FOR`, `controls_flow_statements`
 //! an `EXIT` or a `CONTINUE` inside a loop, `variables_set` an assignment, `math_change` an
-//! addition to a variable, `io_digital_write` an assignment to a direct address and `comment` a
-//! comment; the value blocks (`logic_compare`, `logic_operation`, `logic_negate`,
+//! addition to a variable, `io_digital_write` an assignment to a direct address, `timer_ton` and
+//! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`) and `comment` a comment; the
+//! value blocks (`logic_compare`, `logic_operation`, `logic_negate`,
 //! `math_arithmetic`, `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`)
 //! become expressions. A declared variable without a type takes the type of the first value
 //! assigned to it (`BOOL` for a comparison, a logic operation, a negation, a Boolean or an input,
-//! `REAL` for a number with a decimal point, `INT` for other numbers and for arithmetic, and the
-//! type of the sum for a `math_change`), and `BOOL` when nothing gives it one. An unknown block
+//! `REAL` for a number with a decimal point, `INT` for other numbers and for arithmetic, the type
+//! of the sum for a `math_change`, and `BOOL` as a timer's or counter's `Q`), and `BOOL` when
+//! nothing gives it one. An unknown block
 //! becomes a comment and a warning; a chain that leads back to itself stops with a warning.
 
 use std::collections::{HashMap, HashSet};
@@ -27,6 +29,10 @@ use crate::js::trim;
 use crate::json::number_text;
 use crate::naming::{comment_text, sanitize_identifier, st_string};
 use crate::{Json, Problem};
+
+mod instances;
+
+use instances::Standard;
 
 /// How deeply blocks may nest before the conversion stops with a warning. Inline blocks cannot
 /// nest deeper than the JSON reader allows; only chains joined by `next` ids can.
@@ -58,6 +64,8 @@ const LOGIC_OPERATORS: [(&str, &str); 2] = [("AND", "AND"), ("OR", "OR")];
 pub(super) struct Conversion {
     /// The variables in declaration order with their types.
     pub variables: Vec<(String, String)>,
+    /// The function block instances in declaration order with their types.
+    pub instances: Vec<(String, &'static str)>,
     /// The statements of the top-level chains, in order; a statement may span several lines.
     pub body: Vec<String>,
     /// The blocks the conversion could not express.
@@ -93,6 +101,11 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
     }
     Ok(Conversion {
         variables: converter.variables,
+        instances: converter
+            .instances
+            .iter()
+            .map(|(name, standard)| (name.clone(), standard.type_name()))
+            .collect(),
         body,
         errors: converter.errors,
     })
@@ -243,6 +256,8 @@ struct Converter<'a> {
     /// How many loops hold the block being converted, so that `EXIT` and `CONTINUE` stay inside
     /// one.
     loop_depth: usize,
+    /// The function block instances that the blocks name, in the order they first name them.
+    instances: Vec<(String, Standard)>,
     errors: Vec<String>,
 }
 
@@ -376,15 +391,19 @@ impl<'a> Converter<'a> {
             if !path.insert(identity) {
                 continue;
             }
-            let assigned = match block.str_at("type") {
-                Some("variables_set") => {
-                    Some(self.expression_type(named_input_block(block, &["VALUE"])))
-                }
+            let (target, assigned) = match block.str_at("type") {
+                Some("variables_set") => (
+                    "VAR",
+                    Some(self.expression_type(named_input_block(block, &["VALUE"]))),
+                ),
                 // An empty `FROM` reads 0.
-                Some("controls_for") => Some(match named_input_block(block, &["FROM"]) {
-                    Some(from) => self.expression_type(Some(from)),
-                    None => Some("INT".to_owned()),
-                }),
+                Some("controls_for") => (
+                    "VAR",
+                    Some(match named_input_block(block, &["FROM"]) {
+                        Some(from) => self.expression_type(Some(from)),
+                        None => Some("INT".to_owned()),
+                    }),
+                ),
                 Some("math_change") => {
                     let delta = self.expression_type(named_input_block(block, &["DELTA"]));
                     let sum = if delta.as_deref() == Some("REAL") {
@@ -392,12 +411,14 @@ impl<'a> Converter<'a> {
                     } else {
                         "INT"
                     };
-                    Some(Some(sum.to_owned()))
+                    ("VAR", Some(Some(sum.to_owned())))
                 }
-                _ => None,
+                // The variable in `Q` takes the instance's output `Q`.
+                Some("timer_ton" | "counter_ctu") => ("Q", Some(Some("BOOL".to_owned()))),
+                _ => ("VAR", None),
             };
             if let Some(Some(ty)) = assigned {
-                let name = self.variable_name(field(block, "VAR"));
+                let name = self.variable_name(field(block, target));
                 if self.variable_type(&name).is_none_or(str::is_empty) {
                     self.set_variable(name, ty);
                 }
@@ -531,6 +552,8 @@ impl<'a> Converter<'a> {
                 format!("{address} := {value};")
             }
             "io_digital_read" => field_text(block, "ADDRESS", "%IX0.0"),
+            "timer_ton" => self.instance_call(block, Standard::Ton),
+            "counter_ctu" => self.instance_call(block, Standard::Ctu),
             "math_change" => {
                 let name = self.variable_name(field(block, "VAR"));
                 let delta = self.plugged_code(block, "DELTA", "0");

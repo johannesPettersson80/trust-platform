@@ -27,6 +27,31 @@ from scan to scan, so the program takes one step per scan and never waits inside
   connection
 - **Outputs:** `%QX0.0`
 
+### 3. LED Blink
+
+- **Files:** `simple-led-blink.blockly.json`, with `simple-led-blink.st` and
+  `simple-led-blink.visual.runtime.st`
+- **Description:** A timer toggles the LED on `%QX0.0` each time its 500 ms pass
+- **Outputs:** `%QX0.0`
+
+The `TON` block named `timer` starts while its own `Q` is FALSE. When its 500 ms have passed, `Q` is
+TRUE for one scan: the `if` toggles `led_state`, and in the next scan `NOT timer_q` turns the timer
+off, which resets it, so it starts again one scan later. Each half period therefore lasts 500 ms and
+two scans of the 20 ms task, 540 ms.
+
+### 4. Count Presses
+
+- **Files:** `count-presses.blockly.json`, with `count-presses.st` and
+  `count-presses.visual.runtime.st`
+- **Description:** The LED on `%QX0.0` lights at the fifth press of `%IX0.0`, and `%IX0.1` resets the
+  count
+- **Inputs:** `%IX0.0` (count), `%IX0.1` (reset)
+- **Outputs:** `%QX0.0`
+
+The `CTU` block named `presses` counts the rising edges of `%IX0.0`, so a press counts once however
+long it is held, and its `Q` turns TRUE when the count reaches the 5 in `PV`. `%IX0.1` sets the count
+back to 0 and turns `Q` off.
+
 ## How to Use
 
 ### 1. Open in VS Code
@@ -121,11 +146,13 @@ The converter turns these blocks into Structured Text:
 - **Variables:** set and get a variable, and `change by`. A variable keeps its value from scan to
   scan.
 - **Math:** numbers, text, and the arithmetic `+`, `-`, `*`, `/` and `**`.
+- **Timers and counters:** `TON`, the on-delay timer, and `CTU`, the up-counter. The block's name
+  names the timer or counter, which keeps its state from scan to scan; give each block its own name.
+  `PT` counts milliseconds, and the variable in `Q` gets the output.
 - **Comments:** a comment block becomes a comment.
 
-The toolbox also offers timer, counter, `for each` and further math blocks, and functions, which the
-converter does not translate yet: each becomes a comment in the generated Structured Text, with a
-warning.
+The toolbox also offers `for each` and further math blocks, and functions, which the converter does
+not translate yet: each becomes a comment in the generated Structured Text, with a warning.
 
 ## Address Mapping
 
