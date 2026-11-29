@@ -415,7 +415,7 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
             "FUNCTION_BLOCK TemperatureZoneController",
             "Filter : Pt1Filter",
             "Controller : PidController",
-            "AlarmSwitch : HysteresisSwitch",
+            "Cabinet : ZoneModel",
             "ZoneA : TemperatureZoneController",
             "ZoneB : TemperatureZoneController",
         ],

@@ -166,11 +166,8 @@
 
     "examples/OSCAT/tank_level_pid/oop/README.md",
 
-    "examples/OSCAT/temperature_zone_composition/README.md",
 
-    "examples/OSCAT/temperature_zone_composition/non-oop/README.md",
 
-    "examples/OSCAT/temperature_zone_composition/oop/README.md",
 
     "examples/OSCAT/tunnel_oven_strategy_observer/README.md",
 
@@ -184,11 +181,8 @@
 
     "examples/OSCAT/tunnel_washer_chain/oop/README.md",
 
-    "examples/OSCAT/ventilation_filter/README.md",
 
-    "examples/OSCAT/ventilation_filter/non-oop/README.md",
 
-    "examples/OSCAT/ventilation_filter/oop/README.md",
 
     "examples/OSCAT/warehouse_conveyor_merge_mediator/README.md",
 
@@ -208,17 +202,11 @@
 
     "examples/OSCAT/water_booster_pump_station/oop/README.md",
 
-    "examples/OSCAT/weather_station_conversion/README.md",
 
-    "examples/OSCAT/weather_station_conversion/non-oop/README.md",
 
-    "examples/OSCAT/weather_station_conversion/oop/README.md",
 
-    "examples/OSCAT/wind_speed_alarm/README.md",
 
-    "examples/OSCAT/wind_speed_alarm/non-oop/README.md",
 
-    "examples/OSCAT/wind_speed_alarm/oop/README.md",
 
     "examples/blockly/README.md",
 

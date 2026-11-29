@@ -127,3 +127,22 @@ ASSERT_NEAR(EXPECTED := REAL#10.0, ACTUAL := Mps, DELTA := REAL#0.01);
 KmhRoundTrip := Converter.KilometersPerHourFromMetersPerSecond(Mps := Mps);
 ASSERT_NEAR(EXPECTED := REAL#36.0, ACTUAL := KmhRoundTrip, DELTA := REAL#0.01);
 END_TEST_PROGRAM
+
+(* The components against values worked out by hand: 7 m/s gives (7 * 1.196172)^(2/3) = 4.12,
+   force 4, a moderate breeze (5.5 to 7.9 m/s); 25 m/s gives 9.63, force 10, a storm; the context
+   names sixteen points, so 225 degrees is SW and 292 is WNW. Catches components that only agree
+   with the classic functions, whatever those give. *)
+TEST_PROGRAM WeatherStationComponentsGiveWorkedValues
+VAR
+    Context : AutomationContext;
+    Converter : UnitConverter;
+END_VAR
+
+Context.Initialize();
+Converter.Initialize();
+ASSERT_TRUE(IN := Context.LoadConstants());
+ASSERT_EQUAL(EXPECTED := INT#4, ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := REAL#7.0));
+ASSERT_EQUAL(EXPECTED := INT#10, ACTUAL := Converter.BeaufortFromMetersPerSecond(Mps := REAL#25.0));
+ASSERT_EQUAL(EXPECTED := 'SW', ACTUAL := Context.DirectionName(Degrees := REAL#225.0));
+ASSERT_EQUAL(EXPECTED := 'WNW', ACTUAL := Context.DirectionName(Degrees := REAL#292.0));
+END_TEST_PROGRAM

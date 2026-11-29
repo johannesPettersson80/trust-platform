@@ -1,182 +1,153 @@
-# Weather Station Conversion — Showcase
+# Weather Station Conversion: Beaufort Force and Compass Points
 
-A weather station produces telemetry that needs OSCAT scientific
-constants, compass-direction lookup, and wind-speed conversion (m/s
-to Beaufort). The OOP version groups constants and direction helpers
-behind one `AutomationContext` service object and conversion math
-behind one `UnitConverter` service. Both are stateless services with
-named lifecycle methods, so a future grow path (more conversions, a
-language switch on direction names) does not litter the scan body.
+A weather station's anemometer gives the wind speed in m/s and its vane the heading in degrees,
+and the display wants the Beaufort force and a compass point. Run the classic version, which calls
+OSCAT's `MS_TO_BFT` and `DEG_TO_DIR`, and the OOP version, which uses the OSCAT OOP library's
+`UnitConverter` and `AutomationContext`, and check them against values worked out by hand. You
+learn how the Beaufort force follows from the wind speed, how a heading becomes one of four,
+eight or sixteen compass points, and why a test must not compare a function with itself.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (13 lines). Use it when:
+- The Beaufort force is the empirical formula (v / 0.836)^(2/3), rounded: 10 m/s gives 5.23,
+  force 5, a fresh breeze; the rounding puts the edges of the forces where the Beaufort table has
+  them, 8.0 m/s for force 5.
+- `DEG_TO_DIR`'s `N` counts "digits": 1 gives N, E, S and W, 2 eight points, 3 sixteen, each
+  covering 360° divided by their number around its direction.
+- A test of a conversion needs numbers worked out apart from the code: comparing a function with
+  itself, as this example's test used to, passes whatever the function gives.
 
-- The station does one or two fixed conversions and the call sites
-  are scattered already — wrapping them in a service object is more
-  ceremony than the program needs.
-- No future plan to localize direction names or to add more units
-  (kPa, hPa, knots).
-- The classic OSCAT helpers (`MS_TO_BFT`, `DEG_TO_DIR`,
-  `OSCAT_BASIC_Constants`) are already used elsewhere in the project
-  and consistency matters.
+## What you need
 
-The OOP version is the same length but earns its keep when conversion
-calls multiply: every conversion stays behind a method on a named
-service rather than as a free-standing helper invocation.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`non-oop/src/Main.st` (13 lines) calls `OSCAT_BASIC_Constants()`,
-`MS_TO_BFT(...)`, and `DEG_TO_DIR(...)` as free-standing functions.
-There is no service handle; every caller depends on the global helper
-namespace. Adding a `BFT_TO_MS` reverse function spreads more free
-functions across the project. Switching the direction string language
-from English to German requires editing every `DEG_TO_DIR` call site
-to add a language argument — there is no service-level configuration
-step.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/weather_station_conversion/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class AutomationContext {
-        +Initialize()
-        +LoadConstants() BOOL
-        +SetDefaultLanguage(Lang : INT)
-        +DirectionName(Degrees : REAL) STRING[3]
-        +DirectionDegrees(Degrees : REAL) INT
-        +ConstantsLoaded : BOOL
-    }
-    class UnitConverter {
-        +Initialize()
-        +KelvinFromCelsius(C : REAL) REAL
-        +FahrenheitFromCelsius(C : REAL) REAL
-        +CelsiusFromKelvin(K : REAL) REAL
-        +MetersPerSecondFromKilometersPerHour(Kmh : REAL) REAL
-        +BeaufortFromMetersPerSecond(Mps : REAL) INT
-    }
+    ```text
+    Running 1 ST test(s) in examples/OSCAT/weather_station_conversion/non-oop
+    PASS [1/1] TEST_PROGRAM::WeatherStationConversionClassicConvertsWindData (src/Tests.st) [0ms]
+    1 passed, 0 failed, 0 errors (4971ms)
+    ```
 
-    class Main {
-        +Context : AutomationContext
-        +Converter : UnitConverter
-    }
-    Main *-- AutomationContext
-    Main *-- UnitConverter
-```
+2. Read the classic program, `non-oop/src/Main.st`. It loads OSCAT's constants, which hold the
+   compass names, and converts:
 
-`AutomationContext` and `UnitConverter` come from the OSCAT OOP
-library. This example defines no FBs of its own — it shows the call
-sequence and how the two services compose.
+    ```st
+    BeaufortIndex := MS_TO_BFT(MS := WindMetersPerSecond);
+    WindDirection := DEG_TO_DIR(DEG := WindDegrees, N := INT#3, L := INT#1);
+    ```
 
-## What happens at runtime
+    `MS_TO_BFT` computes `(MS * 1.196172)^0.666667` and rounds it; `DEG_TO_DIR` with three digits
+    picks one of sixteen names in English (`L := 1`).
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/weather_station_conversion/oop
+    ```
+
+    ```text
+    Running 8 ST test(s) in examples/OSCAT/weather_station_conversion/oop
+    PASS [1/8] TEST_PROGRAM::WeatherStationConversionOopConvertWindData (src/Tests.st) [0ms]
+    PASS [2/8] TEST_PROGRAM::WeatherStationConvertsMultipleWindReadingsOnSameInstance (src/Tests.st) [0ms]
+    PASS [3/8] TEST_PROGRAM::WeatherStationConverterReturnsStableValuesOnRepeatedInput (src/Tests.st) [0ms]
+    PASS [4/8] TEST_PROGRAM::WeatherStationConverterTemperatureRoundTrips (src/Tests.st) [0ms]
+    PASS [5/8] TEST_PROGRAM::WeatherStationContextInitializeLoadsConstants (src/Tests.st) [0ms]
+    PASS [6/8] TEST_PROGRAM::WeatherStationConverterHandlesEdgeWindSpeeds (src/Tests.st) [0ms]
+    PASS [7/8] TEST_PROGRAM::WeatherStationConverterKmhRoundTrips (src/Tests.st) [0ms]
+    PASS [8/8] TEST_PROGRAM::WeatherStationComponentsGiveWorkedValues (src/Tests.st) [0ms]
+    8 passed, 0 failed, 0 errors (7882ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. It sets the context and the converter up in its first
+   scan, then converts in every scan with `Converter.BeaufortFromMetersPerSecond` and
+   `Context.DirectionName`, which names sixteen points.
+
+5. Read `WeatherStationConversionClassicConvertsWindData` in `non-oop/src/Tests.st`: each
+   assertion's expected value is worked out in the comment above it.
+
+## What happened
+
+**The Beaufort force.** 0.2 m/s gives 0.39 and rounds to force 0, calm; 10 m/s gives 5.23, force 5;
+32.7 m/s gives 11.52, force 12, a hurricane. On the OOP side, 7 m/s gives 4.12, force 4, and
+25 m/s gives 9.63, force 10. The second Try-it raises 7 to 8 m/s, where the formula gives 4.51 and
+rounds up: 8.0 m/s is where the table's force 5 begins.
+
+**Compass points.** With sixteen points of 22.5° each, 90° is E, 225° is SW, 292° is WNW, and 350°
+is within 11.25° of north and rounds to N. With four points, 100° is E. The first Try-it asks for
+225° with four points, and it becomes W: with four points, a heading halfway between two of them
+goes to the next one round.
+
+**Testing a conversion.** The classic test used to assert that `MS_TO_BFT(10)` equals
+`MS_TO_BFT(10)`, which passes for any formula. It now checks values worked out from the formula
+and the compass, so a wrong factor or a wrong number of points fails it.
+
+**Blocks or components.** The classic program calls the functions directly. The OOP converter and
+context wrap them in named methods; the context loads OSCAT's constants when it is first asked, and
+returns an empty name if it cannot.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant Ctx as Context (AutomationContext)
-    participant Conv as Converter (UnitConverter)
-
-    Main->>Ctx: Initialize()
-    Main->>Ctx: LoadConstants()
-    Note over Ctx: ConstantsLoaded := TRUE
-    Main->>Conv: Initialize()
-    Main->>Conv: BeaufortFromMetersPerSecond(Mps := 10.0)
-    Conv-->>Main: Beaufort scale (0-12)
-    Main->>Ctx: DirectionName(Degrees := 90.0)
-    Ctx-->>Main: "E" (compass direction string)
+    participant U as Converter (UnitConverter)
+    participant X as Context (AutomationContext)
+    Main->>U: BeaufortFromMetersPerSecond(10 m/s)
+    U-->>Main: 5, a fresh breeze
+    Main->>X: DirectionName(90 degrees)
+    X-->>Main: E, one of sixteen points
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Two stateless service objects share the conversion surface. *)
-Context.Initialize();
-Context.LoadConstants();
-Converter.Initialize();
-BeaufortIndex := Converter.BeaufortFromMetersPerSecond(Mps := WindMetersPerSecond);
-WindDirection := Context.DirectionName(Degrees := REAL#90.0);
-```
+- Ask for four compass points: in `non-oop/src/Tests.st`, change
+  `DEG_TO_DIR(DEG := INT#225, N := INT#3, L := INT#1)` to
+  `DEG_TO_DIR(DEG := INT#225, N := INT#1, L := INT#1)` and run the classic tests again:
 
-`AutomationContext` exposes constants (`Math`, `Phys`) and direction
-helpers under one namespace. `UnitConverter` exposes a stable
-conversion surface (m/s → Beaufort, °C → K, kWh → J, etc.). Each new
-conversion is a new method on the converter; each language is one
-`SetDefaultLanguage` call followed by `DirectionName` lookups against
-the active table. The classic helpers stay underneath as the
-implementation backing.
+    ```bash
+    trust-dev test --project examples/OSCAT/weather_station_conversion/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/1] TEST_PROGRAM::WeatherStationConversionClassicConvertsWindData src/Tests.st:19 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 'SW', actual 'W'
+    0 passed, 1 failed, 0 errors (4818ms)
+    ```
 
-- [Composition (the underlying mechanism)](../../../docs/guides/oop-concepts-in-st.md#composition)
+    South-west is not one of four points. Change it back afterwards.
+- Raise the OOP test's moderate breeze to 8 m/s: in `oop/src/Tests.st`, change
+  `Converter.BeaufortFromMetersPerSecond(Mps := REAL#7.0)` to
+  `Converter.BeaufortFromMetersPerSecond(Mps := REAL#8.0)` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/weather_station_conversion/oop
+    ```
 
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [8/8] TEST_PROGRAM::WeatherStationComponentsGiveWorkedValues src/Tests.st:144 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 4, actual 5
+    7 passed, 1 failed, 0 errors (8057ms)
+    ```
 
-## What this demo doesn't show
+    8 m/s is a fresh breeze, force 5. Change it back afterwards.
+- Find the wind speed where force 8, a gale, begins: solve (v / 0.836)^(2/3) = 7.5 for v, then
+  check it with `MS_TO_BFT` just below and above.
 
-- **Language switching.** `AutomationContext.SetDefaultLanguage`
-  exists in the library but the showcase calls only English direction
-  names. Real telemetry feeds would set language from a configuration
-  channel.
-- **Sensor-quality propagation.** Each helper returns a clean value;
-  no quality bit is carried forward when the source reading is stale.
-- **Unit ambiguity reporting.** Beaufort scale clamps at 12 silently;
-  production telemetry would log a "wind exceeds scale" event.
-- **Multi-station fan-out.** One context instance is shown; cluster
-  weather networks would have one context per station with shared
-  constants.
+## Reference
 
-## Why this is a showcase, not a real machine
-
-The compact showcase is intentionally minimal. There is no language
-switch, no sensor-quality propagation, no over-scale logging, no
-multi-station fan-out. Process values are local literals so the ST
-tests exercise the conversion services without external feeds.
-
-For composition combined with patterns inside a real-world plant, see
-`weather_protected_facade/oop` (lookup tables behind a Facade) or
-`hvac_air_handling_unit/oop` (Strategy with per-mode constant
-lookups).
-
-## When NOT to use this
-
-- A station that calls one helper one time and exposes the result —
-  the service object is more ceremony than benefit.
-- Code that already commits to classic OSCAT free functions and would
-  pay a rewrite cost to adopt the OOP services.
-- A scan body that already has every conversion inlined and the team
-  has not asked for refactoring.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/weather_station_conversion/non-oop
-trust-dev test --project examples/OSCAT/weather_station_conversion/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composition (compact showcase). The OOP version moves
-constants, direction helpers, and unit conversion behind named
-service objects with explicit `Initialize`, `LoadConstants`, and
-named conversion methods; the non-oop version calls
-`OSCAT_BASIC_Constants`, `MS_TO_BFT`, and `DEG_TO_DIR` as free-
-standing helpers.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the call sequence. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+- Patterns used: [composition](../../../docs/guides/oop-concepts-in-st.md#composition): the
+  program holds a converter and a context.
+- What the example leaves out: real anemometer and vane inputs (the programs convert constants),
+  gusts and averaging over ten minutes, as weather services report the wind, and a vane's offset
+  from north.
+- When not to use this: a display that shows the wind in m/s only, where no conversion is needed.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`
+  and `oop/src/Tests.st`, the OOP project. Neither project binds inputs or outputs.
