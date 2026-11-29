@@ -1,4 +1,4 @@
-(* Pattern role: IStationProxy is the contract boundary for the Proxy and Mediator example. *)
+(* What the mediator needs from a station, local or remote: its demand and whether it is stale. *)
 INTERFACE IStationProxy
     PROPERTY StationId : INT
     GET
@@ -29,7 +29,7 @@ INTERFACE IStationProxy
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: LocalStationProxy is a concrete implementation in the Proxy and Mediator example. *)
+(* The local station's own demand, read in this PLC's scan: never stale. *)
 FUNCTION_BLOCK LocalStationProxy IMPLEMENTS IStationProxy
 VAR
     DemandValue : REAL;
@@ -69,7 +69,9 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: RemoteStationProxy is a concrete implementation in the Proxy and Mediator example. *)
+(* Proxy: stands in for a remote station whose demand arrives over a link. The demand is fresh
+   while its quality is good and it is at most 30 s old; while it is stale, the proxy answers with
+   the last fresh demand and reports itself stale. *)
 FUNCTION_BLOCK RemoteStationProxy IMPLEMENTS IStationProxy
 VAR
     StationIdValue : INT;
@@ -92,10 +94,12 @@ VAR_INPUT
     QualityGoodInput : BOOL;
     AgeSeconds : INT;
 END_VAR
-DemandValue := DemandM3H;
 QualityGoodValue := QualityGoodInput;
 LastAgeSecondsValue := AgeSeconds;
 StaleValue := (NOT QualityGoodInput) OR (AgeSeconds > INT#30);
+IF NOT StaleValue THEN
+    DemandValue := DemandM3H;
+END_IF;
 END_METHOD
 
 PUBLIC PROPERTY StationId : INT
@@ -129,7 +133,9 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: DemandMediator owns the collaborating objects used by this Proxy and Mediator example. *)
+(* Mediator: the stations do not know one another; the mediator adds their demands, held or fresh,
+   counts the stale remotes for the alarm, and sets the pump's speed, 2 % per m³/h up to 100 %. Without
+   suction pressure the pump stops: a class A alarm. *)
 FUNCTION_BLOCK DemandMediator
 VAR
     Local : LocalStationProxy;
@@ -149,14 +155,10 @@ END_METHOD
 METHOD PRIVATE AcceptProxy
 VAR_INPUT
     Station : IStationProxy;
-    CountStale : BOOL;
 END_VAR
+TotalDemandM3HValue := TotalDemandM3HValue + Station.DemandM3H;
 IF Station.IsStale THEN
-    IF CountStale THEN
-        RemoteStaleCountValue := RemoteStaleCountValue + INT#1;
-    END_IF;
-ELSE
-    TotalDemandM3HValue := TotalDemandM3HValue + Station.DemandM3H;
+    RemoteStaleCountValue := RemoteStaleCountValue + INT#1;
 END_IF;
 END_METHOD
 
@@ -177,9 +179,9 @@ EastRemote.UpdateProxy(DemandM3H := EastDemandM3H, QualityGoodInput := EastQuali
 
 TotalDemandM3HValue := REAL#0.0;
 RemoteStaleCountValue := INT#0;
-AcceptProxy(Station := Local, CountStale := FALSE);
-AcceptProxy(Station := NorthRemote, CountStale := TRUE);
-AcceptProxy(Station := EastRemote, CountStale := TRUE);
+AcceptProxy(Station := Local);
+AcceptProxy(Station := NorthRemote);
+AcceptProxy(Station := EastRemote);
 
 ClassAAlarmValue := NOT SuctionHealthy;
 IF ClassAAlarmValue THEN
@@ -215,10 +217,12 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The station's program: it sets the mediator up in its first scan and passes it the demands, in
+   m³/h, their quality and age, and the suction switch in every scan. *)
 PROGRAM Main
 VAR
     Network : DemandMediator;
+    Configured : BOOL;
     LocalDemandRaw : INT;
     NorthDemandRaw : INT;
     EastDemandRaw : INT;
@@ -230,7 +234,10 @@ VAR
     PumpSpeedRaw : INT;
     StaleAlarmOut : BOOL;
 END_VAR
-Network.Initialize();
+IF NOT Configured THEN
+    Network.Initialize();
+    Configured := TRUE;
+END_IF;
 Network.Update(LocalDemandM3H := INT_TO_REAL(LocalDemandRaw), NorthDemandM3H := INT_TO_REAL(NorthDemandRaw), NorthQualityGood := NorthQualityGood, NorthAgeSeconds := NorthAgeSeconds, EastDemandM3H := INT_TO_REAL(EastDemandRaw), EastQualityGood := EastQualityGood, EastAgeSeconds := EastAgeSeconds, SuctionHealthy := SuctionHealthy);
 PumpSpeedRaw := REAL_TO_INT(Network.PumpSpeedPct);
 StaleAlarmOut := Network.RemoteStaleCount > INT#0;
