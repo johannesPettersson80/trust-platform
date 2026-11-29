@@ -139,7 +139,10 @@ The Chapters 20 through 24 public functions and function blocks SHALL implement
 the conversion, calibration, threshold, alarm, calculation, controller, and
 driver behavior stated in the classic guide. Stateful blocks SHALL retain only
 their own instance state and SHALL honor the documented initialization, reset,
-limit, and alarm transitions.
+limit, and alarm transitions. A reset SHALL clear only the state it documents,
+and the block SHALL work again in the first scan its reset input is FALSE, as
+upstream OSCAT's `FT_PIDWL`, which `CTRL_PID` uses, and `HEAT_METER` do: each
+clears its inner integrator's reset right after it resets it.
 
 ### 2.6 Buffer and list behavior
 
