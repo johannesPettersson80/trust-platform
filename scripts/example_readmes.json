@@ -106,11 +106,8 @@
 
     "examples/OSCAT/pasteurizer_quality_chain/oop/README.md",
 
-    "examples/OSCAT/pharma_filling_builder_state/README.md",
 
-    "examples/OSCAT/pharma_filling_builder_state/non-oop/README.md",
 
-    "examples/OSCAT/pharma_filling_builder_state/oop/README.md",
 
 
 
@@ -136,20 +133,14 @@
 
 
 
-    "examples/OSCAT/silo_loading_composite_mediator/README.md",
-
-    "examples/OSCAT/silo_loading_composite_mediator/non-oop/README.md",
-
-    "examples/OSCAT/silo_loading_composite_mediator/oop/README.md",
 
 
 
 
-    "examples/OSCAT/tank_farm_transfer_skid/README.md",
 
-    "examples/OSCAT/tank_farm_transfer_skid/non-oop/README.md",
 
-    "examples/OSCAT/tank_farm_transfer_skid/oop/README.md",
+
+
 
 
 

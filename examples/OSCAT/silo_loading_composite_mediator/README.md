@@ -1,180 +1,173 @@
-# Silo Loading System — Composite + Mediator
+# Silo Loading: One Line, Three Silos, Purge Before You Switch
 
-A bulk-powder transfer skid feeds three silos from a single pneumatic
-blower with one shared diverter path. Several silos can request material
-on the same scan, but the physical transfer path can only serve one at a
-time, and any silo above 90 % must be skipped to prevent overfill. The
-OOP version models the silo farm as a `Composite` (each silo and the
-farm itself implement the same `ISiloNode` traversal contract) and pushes
-the "who gets the blower this scan" decision into a `Mediator` that
-treats the silos as opaque peers.
+A pneumatic conveying line fills three silos: a blower moves the air, a feeder puts the material
+in, and a diverter at the end sends it to one silo. Run the classic version, one function block
+around OSCAT's `HYST`, and the OOP version, in which the silos form a composite and a mediator owns
+the line, and watch tests in simulated time fill two silos one after the other. You learn why a
+diverter never moves with material in the line, why the emptiest silo goes first, and how a band
+keeps a full silo from asking again for every few kilograms.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (51 lines). Use it when:
+- When a silo is full or stops asking, the feeder stops first and the blower purges the line for
+  10 s; only then is the route free. This example switched its diverter while material was still
+  in the line, which blocks it or spills.
+- The emptiest silo that asks and is not full gets the line, so the silo that needs material most
+  is served first; a fixed order, as this example had, serves the first silo again and again.
+- A silo is full above 90 % and ready again only below 85 %, `HYST`'s band, so it does not restart
+  the line as soon as it falls below 90 %.
 
-- The skid has a fixed number of silos that will never grow.
-- All silos use identical level instrumentation and the same high-level
-  threshold.
-- No future grouping (no "buffer silos vs. day silos") is anticipated.
+## What you need
 
-The OOP version costs about 5× the lines. It earns that cost when the
-silo count grows, sub-groups appear (a sub-farm of mineral silos with
-their own blower share), or arbitration policy needs to evolve without
-rewriting the per-silo update calls.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicSiloLoadingSystem.Update` (lines 8-36 of `non-oop/src/Main.st`)
-is three near-identical IF/ELSIF blocks — one per silo — each duplicating
-the high-level-blocked branch and the "first eligible wins" arbitration.
-Adding a fourth silo means copy-pasting another block and remembering to
-extend the `ActiveSiloIdValue = INT#0` chain through the new arm.
-Changing the priority order (e.g., the largest silo first) means
-manually reordering the blocks. Adding a sub-farm (silos 4-6 share a
-second blower) requires duplicating the entire FB and then somehow
-keeping the shared "any silo high-level" alarm wired to both. By the
-second silo addition the procedural version has more branches than
-process logic.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class ISiloNode {
-        <<interface>>
-        +SiloId : INT
-        +ChildCount : INT
-        +Requesting : BOOL
-        +HighLevel : BOOL
-        +GetChild(Index) ISiloNode
-    }
-    ISiloNode <|.. SiloNode
-    ISiloNode <|.. SiloFarm
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/silo_loading_composite_mediator/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicSiloLoaderPurgesBeforeItSwitches (src/Tests.st) [2ms]
+    PASS [2/2] TEST_PROGRAM::ClassicSiloLoaderPurgesWhenARequestDrops (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6215ms)
+    ```
 
-    class SiloNode {
-        +Configure(Id)
-        +UpdateSilo(Request, LevelPct)
-        +LevelFilter : Pt1Filter
-    }
-    class SiloFarm {
-        +Initialize()
-        +UpdateFarm(Request1..3, Level1..3)
-    }
-    SiloFarm *-- SiloNode : Silo1, Silo2, Silo3
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicSiloLoader` starts the purge when the
+   active silo is full or no longer asks, and frees the route only when the purge has run:
 
-    class TransferPathMediator {
-        +Grant(Farm) INT
-        +ActiveSiloId : INT
-        +BlowerRunning : BOOL
-        +BlockedCount : INT
-    }
-
-    class SiloLoadingSystem {
-        +Initialize()
-        +Update(Request1..3, Level1..3) INT
-    }
-    SiloLoadingSystem *-- SiloFarm
-    SiloLoadingSystem *-- TransferPathMediator
-    TransferPathMediator o-- ISiloNode : ActiveSilo
-```
-
-`Pt1Filter` comes from the OSCAT OOP library (used inside each leaf for
-level smoothing). The `ISiloNode` interface, both concretes, the
-`TransferPathMediator`, and the `SiloLoadingSystem` controller are
-defined in this example.
-
-## What happens at runtime
-
-```mermaid
-sequenceDiagram
-    participant Main
-    participant Sys as SiloLoadingSystem
-    participant F as SiloFarm
-    participant M as TransferPathMediator
-    participant N as ISiloNode (child)
-    Main->>Sys: Update(Request1..3, Level1..3)
-    Sys->>F: UpdateFarm(...)
-    F->>F: Silo1.UpdateSilo / Silo2 / Silo3
-    Sys->>M: Grant(Farm)
-    loop child 1..ChildCount
-        M->>F: GetChild(Index)
-        F-->>M: ISiloNode candidate
-        alt Requesting AND HighLevel
-            M->>M: BlockedCount += 1
-        else Requesting AND no active yet
-            M->>M: ActiveSilo := Candidate, BlowerRunning := TRUE
-        end
-    end
-    M-->>Sys: ActiveSiloId
-```
-
-## The keystone
-
-```st
-(* TransferPathMediator.Grant — treats every child uniformly *)
-ActiveSiloIdValue := INT#0;
-BlowerRunningValue := FALSE;
-BlockedCountValue := INT#0;
-FOR Index := INT#1 TO Farm.ChildCount DO
-    Candidate := Farm.GetChild(Index := Index);
-    IF Candidate.Requesting AND Candidate.HighLevel THEN
-        BlockedCountValue := BlockedCountValue + INT#1;
-    ELSIF Candidate.Requesting AND (ActiveSiloIdValue = INT#0) THEN
-        ActiveSilo := Candidate;
-        ActiveSiloIdValue := Candidate.SiloId;
-        BlowerRunningValue := TRUE;
+    ```st
+    Purge(IN := Purging, PT := T#10s);
+    IF Purge.Q THEN
+        Purging := FALSE;
+        ActiveSilo := INT#0;
     END_IF;
-END_FOR;
+    ```
+
+    A free route goes to the emptiest ready silo, found by the function `EmptiestSilo`. The blower
+    runs while a silo has the route, the feeder only while it is not purging, and the diverter of
+    the active silo stays set through the purge.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/oop
+    ```
+
+    ```text
+    Running 3 ST test(s) in examples/OSCAT/silo_loading_composite_mediator/oop
+    PASS [1/3] TEST_PROGRAM::SiloLoaderPurgesBeforeItSwitches (src/Tests.st) [3ms]
+    PASS [2/3] TEST_PROGRAM::SiloLoaderPurgesWhenARequestDrops (src/Tests.st) [0ms]
+    PASS [3/3] TEST_PROGRAM::SiloNodeStaysFullUntilBelowEightyFive (src/Tests.st) [0ms]
+    3 passed, 0 failed, 0 errors (8269ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `SiloNode` and `SiloFarm` both implement `ISiloNode`:
+   a silo answers for itself, with the OSCAT OOP library's `HysteresisSwitch` for full, and the farm
+   answers for its three silos. `TransferPathMediator.Grant` walks the farm's children to find the
+   emptiest ready silo:
+
+    ```st
+    Candidate := Farm.GetChild(Index := Index);
+    IF Candidate.Requesting AND NOT Candidate.HighLevel THEN
+        IF NOT Found OR Candidate.LevelPct < LowestLevel THEN
+    ```
+
+    It holds the active silo, starts the purge and frees the route as the classic block does.
+    `Main` sets the system up in its first scan and gives the feeder its own output.
+
+5. Read `SiloLoaderPurgesBeforeItSwitches` in `oop/src/Tests.st`. Its `SiloModel` is the tests'
+   silos: the silo whose diverter is set gains 0.125 % for each scan the feeder ran, a step that is
+   exact in binary. With `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` the test
+   runs for 603 cycles, a minute of simulated time.
+
+## What happened
+
+**The emptiest first.** Silos 1 and 2 ask, at 80 and 50 %. Silo 2, the emptiest, gets the line in
+cycle 1 and fills by 1.25 % a second: 90 % in cycle 321, not yet full, as `HYST` needs more than
+90 %, and 90.125 % in cycle 322, full. The second Try-it serves the fullest silo instead, and silo 1
+gets the line in cycle 1.
+
+**Purge, then switch.** In cycle 322 the feeder stops, and the blower purges the line with
+diverter 2 still set until cycle 421. In cycle 422 the route is free and silo 1 gets it; it passes
+90 % in cycle 503, purges, and in cycle 603 the blower stops, as silo 2, still above 85 %, is not
+ready. A request that drops while a silo fills purges the line too: silo 3 stops asking in cycle
+51, and its line purges until cycle 150. The first Try-it sets the purge time to 0, and the route
+is free in the same scan, with the line still full. This example used to check a fixed order in
+every scan: the diverter swung to silo 1 the moment it asked, in the middle of silo 2's load, and
+nothing purged the line.
+
+**The band.** A silo's switch is on above 90 % and off only below 85 %: at 87 % the silo is still
+full, and it asks again at 84.5 %.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Conveying: the emptiest ready silo gets the route
+    Conveying --> Purging: full, or no longer asks; feeder off
+    Purging --> Idle: 10 s; blower off, route free
 ```
 
-Adding a fourth silo is a one-line edit: bump `ChildCount` and add a
-`Silo4` instance to `SiloFarm`. The mediator's `Grant` body is unchanged
-because it iterates by `ChildCount`, not by silo number. The blocked-vs-
-eligible policy lives in one place (the IF/ELSIF inside `Grant`), so a
-plant-wide policy revision changes the mediator only.
+## Try it yourself
 
-## Patterns used
+- Take the classic purge time away: in `non-oop/src/Main.st`, change
+  `Purge(IN := Purging, PT := T#10s);` to `Purge(IN := Purging, PT := T#0s);` and run the classic
+  tests again:
 
-- [Composite](../../../docs/guides/oop-concepts-in-st.md#composite)
-- [Mediator](../../../docs/guides/oop-concepts-in-st.md#mediator)
+    ```bash
+    trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/non-oop
+    ```
 
-ST mechanics used:
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicSiloLoaderPurgesBeforeItSwitches src/Tests.st:49 [1ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 322, t = T#32100ms)
+    FAIL [2/2] TEST_PROGRAM::ClassicSiloLoaderPurgesWhenARequestDrops src/Tests.st:83 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 51, t = T#5s)
+    0 passed, 2 failed, 0 errors (6271ms)
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    The route is free while material is still in the line. Change it back afterwards.
+- Serve the fullest OOP silo first: in `oop/src/Main.st`, change
+  `IF NOT Found OR Candidate.LevelPct < LowestLevel THEN` to
+  `IF NOT Found OR Candidate.LevelPct > LowestLevel THEN` and run the OOP tests again:
 
-## What this demo doesn't show
+    ```bash
+    trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/oop
+    ```
 
-- **Multi-level Composite.** `SiloFarm.GetChild` returns leaves only.
-  A real multi-site bulk-powder plant would have `SiloFarm` containing
-  `Building1Farm` and `Building2Farm`, each itself a Composite — recursing
-  through `ISiloNode.ChildCount` would walk the whole tree. This demo
-  flattens to one level.
-- **Diverter feedback / closed-loop confirmation.** The mediator picks
-  an active silo and asserts `BlowerRunning`, but there is no diverter
-  position feedback or "command timed out" fault. Real systems wait for
-  the diverter limit-switch before energizing the blower.
-- **Blower starve / pressure protection.** A real transfer path checks
-  blower pressure before granting a new silo. The library has
-  `Pt1Filter` for the level signal but no pressure model in this demo.
-- **Level filter for HighLevel decisions.** Each `SiloNode` filters the
-  level into `LevelFilter` and the property tests the filtered value.
-  In real plants the high-level decision usually consumes both raw and
-  filtered values (raw to trip immediately above an upper hard limit,
-  filtered for soft-limit enforcement). This demo uses one threshold.
+    ```text
+    FAIL [1/3] TEST_PROGRAM::SiloLoaderPurgesBeforeItSwitches src/Tests.st:50 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 2, actual 1 (cycle 1, t = T#0s)
+    2 passed, 1 failed, 0 errors (8125ms)
+    ```
 
-## When NOT to use this
+    Silo 1, at 80 %, gets the line before silo 2, at 50 %. Change it back afterwards.
+- Work out in which cycle silo 3, at 60 %, would be full if it asked alone, then check it with a
+  test.
 
-- One-silo skid where arbitration is meaningless.
-- Two silos with identical priority that always feed in lockstep — a
-  single FB with two parameter blocks is shorter.
-- Plants where the blower is dedicated per silo (no shared resource);
-  the Mediator role disappears.
+## Reference
 
-## Integration map
+- Patterns used: [composite](../../../docs/guides/oop-concepts-in-st.md#composite) and
+  [mediator](../../../docs/guides/oop-concepts-in-st.md#mediator), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: the line's pressure, which tells a real loader whether the line is
+  clear or blocking; a start delay between the blower and the feeder; the source of the material,
+  a truck or a railcar; and the silos' own overfill switches, which belong to their safety.
+- When not to use this: a line with one silo, where no route has to be chosen.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interface, the silo, the farm, the mediator, the system and `Main`, and `oop/src/Tests.st`,
+  the OOP project; each `Tests.st` holds the tests' silos. The OOP project's `io.toml` declares a
+  Modbus TCP device at `127.0.0.1:1507` and an MQTT broker at `127.0.0.1:1883`, and its safe state
+  stops the blower and the feeder; its `runtime.toml` starts an OPC UA server.
+
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -188,41 +181,4 @@ ST mechanics used:
 | `System.Diverter1Out` | `%QX0.1` | OUT |
 | `System.Diverter2Out` | `%QX0.2` | OUT |
 | `System.Diverter3Out` | `%QX0.3` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-tcp` (slave 90 on `127.0.0.1:1507`),
-`mqtt` (broker `127.0.0.1:1883`, topics `bulk/silo/cmd` in,
-`bulk/silo/transfer` out). Safe-state forces `System.BlowerOut := FALSE`
-on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:silo-loading-composite-mediator`):
-`System.ActiveSiloId`, `System.BlowerRunning`, `System.BlockedCount`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/non-oop
-trust-dev test --project examples/OSCAT/silo_loading_composite_mediator/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Composite + Mediator. The OOP version moves decisions
-behind named function-block instances and an interface contract; the
-non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `System.FeederOut` | `%QX0.4` | OUT |

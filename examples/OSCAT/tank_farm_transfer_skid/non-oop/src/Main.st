@@ -1,59 +1,69 @@
+(* The classic tank farm, one function block called once per 100 ms scan: two areas of two tanks,
+   tanks 1 and 2 in area 1, tanks 3 and 4 in area 2. Each tank's high alarm, OSCAT's HYST, is on
+   above 90 % and off below 85 %. A new alarm is unacknowledged until the operator acknowledges it,
+   and stays so even when its tank falls back; an acknowledgement never clears an alarm whose tank
+   is still high. An area stop stops the transfers of both its tanks until a reset. This stop is an
+   operating stop; an emergency stop belongs to the plant's hardwired safety. *)
 FUNCTION_BLOCK TankFarmClassic
-VAR
-    Area1Tank1Stopped : BOOL;
-    Area1Tank2Stopped : BOOL;
-    Area2Tank1Stopped : BOOL;
-    Area2Tank2Stopped : BOOL;
-    Area1Tank1Alarm : BOOL := TRUE;
-    Area1Tank2Alarm : BOOL := FALSE;
-    Area2Tank1Alarm : BOOL := FALSE;
-    Area2Tank2Alarm : BOOL := TRUE;
-END_VAR
-
-METHOD PUBLIC EmergencyStopArea
 VAR_INPUT
-    AreaIndex : INT;
+    Levels : ARRAY[1..4] OF REAL;
+    StopArea1 : BOOL;
+    StopArea2 : BOOL;
+    ResetStops : BOOL;
+    Acknowledge : BOOL;
 END_VAR
-IF AreaIndex = INT#1 THEN
-    Area1Tank1Stopped := TRUE;
-    Area1Tank2Stopped := TRUE;
-ELSIF AreaIndex = INT#2 THEN
-    Area2Tank1Stopped := TRUE;
-    Area2Tank2Stopped := TRUE;
+VAR_OUTPUT
+    Stopped : ARRAY[1..4] OF BOOL;
+    AlarmActive : ARRAY[1..4] OF BOOL;
+    AlarmUnacked : ARRAY[1..4] OF BOOL;
+    ActiveCount : INT;
+    UnackedCount : INT;
+END_VAR
+VAR
+    High : ARRAY[1..4] OF HYST;
+    AcknowledgeEdge : R_TRIG;
+    Index : INT;
+END_VAR
+
+AcknowledgeEdge(CLK := Acknowledge);
+ActiveCount := INT#0;
+UnackedCount := INT#0;
+FOR Index := INT#1 TO INT#4 DO
+    High[Index](In := Levels[Index], HIGH_LIMIT := REAL#90.0, LOW_LIMIT := REAL#85.0);
+    IF High[Index].Q AND NOT AlarmActive[Index] THEN
+        AlarmUnacked[Index] := TRUE;
+    END_IF;
+    AlarmActive[Index] := High[Index].Q;
+    IF AcknowledgeEdge.Q THEN
+        AlarmUnacked[Index] := FALSE;
+    END_IF;
+    ActiveCount := ActiveCount + BOOL_TO_INT(AlarmActive[Index]);
+    UnackedCount := UnackedCount + BOOL_TO_INT(AlarmUnacked[Index]);
+END_FOR;
+IF StopArea1 THEN
+    Stopped[1] := TRUE;
+    Stopped[2] := TRUE;
 END_IF;
-END_METHOD
-
-METHOD PUBLIC AcknowledgeAll
-Area1Tank1Alarm := FALSE;
-Area1Tank2Alarm := FALSE;
-Area2Tank1Alarm := FALSE;
-Area2Tank2Alarm := FALSE;
-END_METHOD
-
-PUBLIC PROPERTY StoppedCount : INT
-GET
-    StoppedCount := INT#0;
-    IF Area1Tank1Stopped THEN StoppedCount := StoppedCount + INT#1; END_IF;
-    IF Area1Tank2Stopped THEN StoppedCount := StoppedCount + INT#1; END_IF;
-    IF Area2Tank1Stopped THEN StoppedCount := StoppedCount + INT#1; END_IF;
-    IF Area2Tank2Stopped THEN StoppedCount := StoppedCount + INT#1; END_IF;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY AlarmCount : INT
-GET
-    AlarmCount := INT#0;
-    IF Area1Tank1Alarm THEN AlarmCount := AlarmCount + INT#1; END_IF;
-    IF Area1Tank2Alarm THEN AlarmCount := AlarmCount + INT#1; END_IF;
-    IF Area2Tank1Alarm THEN AlarmCount := AlarmCount + INT#1; END_IF;
-    IF Area2Tank2Alarm THEN AlarmCount := AlarmCount + INT#1; END_IF;
-END_GET
-END_PROPERTY
+IF StopArea2 THEN
+    Stopped[3] := TRUE;
+    Stopped[4] := TRUE;
+END_IF;
+IF ResetStops THEN
+    FOR Index := INT#1 TO INT#4 DO
+        Stopped[Index] := FALSE;
+    END_FOR;
+END_IF;
 END_FUNCTION_BLOCK
 
 PROGRAM Main
 VAR
     Farm : TankFarmClassic;
+    Levels : ARRAY[1..4] OF REAL;
+    StopArea1 : BOOL;
+    StopArea2 : BOOL;
+    ResetStops : BOOL;
+    Acknowledge : BOOL;
 END_VAR
-Farm.EmergencyStopArea(AreaIndex := INT#2);
+
+Farm(Levels := Levels, StopArea1 := StopArea1, StopArea2 := StopArea2, ResetStops := ResetStops, Acknowledge := Acknowledge);
 END_PROGRAM
