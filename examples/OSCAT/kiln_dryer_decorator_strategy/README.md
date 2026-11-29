@@ -1,177 +1,183 @@
-# Kiln Dryer — Decorator + Strategy
+# Kiln Dryer: A Measuring Chain and a Profile per Product
 
-A wood kiln dries softwood and hardwood batches with two recipes that
-differ in target moisture, heat curve, and fan setpoint. The moisture
-sensor is noisy and occasionally reports out-of-range values that must
-be clamped before the controller acts on them. The OOP version layers
-two patterns: `Decorator` builds the moisture-conditioning pipeline as
-named wrappers around a single `IMoistureSource`, and `Strategy` puts
-each product recipe behind `IDryingStrategy`. The kiln controller
-reads from one source and dispatches to one strategy; both can be
-swapped without touching it.
+A lumber kiln heats according to the wood's moisture, and softwood and hardwood dry by different
+profiles. Run the classic version, one function block around OSCAT's `FT_PT1`, and the OOP
+version, in which decorators build the moisture measuring chain and a strategy per product
+works out the heat, and watch a test in simulated time put a step and a bad reading through the
+chain. You learn how a chain of decorators checks and smooths a measurement, why a bad reading
+must not reach the heater, and how a strategy swaps the profile without an `IF` in the controller.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (52 lines). Use it when:
+- The moisture reading passes a chain: a range check marks a reading outside 0 to 100 % bad, and
+  a filter smooths the good ones over 1 s. A bad reading keeps the last good value: this example
+  used to pass it on, and one glitch put the heat at 100 %.
+- The filter moves a tenth of the way to a new reading per 100 ms scan: after a step from 20 % to
+  30 % it reads 26.51 % ten scans later.
+- Each product's profile is a strategy behind one interface: softwood heats 3 % per % of moisture
+  above 12 %, hardwood 2 % per % above 8 %, up to 80 %.
 
-- The kiln dries one fixed product family (one heat curve, one fan
-  setpoint) for the lifetime of the asset.
-- The moisture sensor is trusted (calibrated, low-noise, no out-of-band
-  reading is physically possible).
-- No second consumer wants the conditioned moisture (no historian, no
-  HMI trend, no alarm rule).
-- Recipe variants are not expected — softwood and hardwood are not
-  both produced on the same line.
+## What you need
 
-The OOP version costs about 5× the lines. It earns that cost when
-sensor conditioning is reused (PID, alarm, historian, SCADA all see
-the same conditioned signal) and when product families differ in heat
-curve, fan setpoint, or target moisture in a way that a plain
-parameter cannot capture.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 10 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicKilnDryer.Update` (lines 7-34 of `non-oop/src/Main.st`) inlines
-the clamp + quality flag and the per-product heat-curve formula in one
-method. Adding PT1 filtering to reject sensor noise means a new
-`Pt1Filter` field at FB scope and an `IF Quality = good` gate inside
-`Update` — and remembering to do that on every consumer that reads
-`Moisture`. Adding a third product (engineered panels) means a third
-`ELSIF` arm with its own clamp curve, target moisture, and fan
-setpoint. By the third recipe the central method has duplicated the
-clamp logic and the per-product math.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IMoistureSource {
-        <<interface>>
-        +Value : REAL
-        +Quality : BYTE
-        +Update()
-    }
-    class IDryingStrategy {
-        <<interface>>
-        +ProfileId : INT
-        +HeatCommand(MoisturePct) REAL
-        +FanSpeed(MoisturePct) REAL
-    }
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/kiln_dryer_decorator_strategy/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicKilnDryerFiltersAndHoldsABadReading (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicKilnDryerSwitchesProfileWithTheProduct (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6492ms)
+    ```
 
-    IMoistureSource <|.. RawMoistureInput
-    IMoistureSource <|.. MoistureClampDecorator
-    IMoistureSource <|.. MoistureFilterDecorator
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicKilnDryer` checks the reading and
+   filters only a good one:
 
-    IDryingStrategy <|.. SoftwoodStrategy
-    IDryingStrategy <|.. HardwoodStrategy
+    ```st
+    IF RawMoisturePct < REAL#0.0 OR RawMoisturePct > REAL#100.0 THEN
+        MoistureQuality := BYTE#0;
+    ELSE
+        MoistureQuality := BYTE#2;
+        MoistureFilter(in := RawMoisturePct, T := T#1s, K := REAL#1.0);
+        Moisture := MoistureFilter.out;
+    END_IF;
+    ```
 
-    MoistureClampDecorator o-- IMoistureSource : Inner
-    MoistureFilterDecorator o-- IMoistureSource : Inner
-    MoistureFilterDecorator *-- Pt1Filter
+    A bad reading leaves `Moisture` as it was. Then the product picks the profile's numbers in an
+    `IF`.
 
-    class KilnDryerController {
-        +Initialize()
-        +Update(ProductId, RawMoisturePct) REAL
-    }
-    KilnDryerController *-- RawMoistureInput
-    KilnDryerController *-- MoistureClampDecorator
-    KilnDryerController *-- MoistureFilterDecorator
-    KilnDryerController o-- IMoistureSource : Moisture
-    KilnDryerController *-- SoftwoodStrategy
-    KilnDryerController *-- HardwoodStrategy
-    KilnDryerController o-- IDryingStrategy : ActiveStrategy
-```
+3. Run the OOP project's tests:
 
-`Pt1Filter` comes from the OSCAT OOP library. The two interfaces, the
-two decorators, the two strategies, and `KilnDryerController` are
-defined in this example.
+    ```bash
+    trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/oop
+    ```
 
-## What happens at runtime
+    ```text
+    Running 5 ST test(s) in examples/OSCAT/kiln_dryer_decorator_strategy/oop
+    PASS [1/5] TEST_PROGRAM::KilnDryerFiltersAndHoldsABadReading (src/Tests.st) [0ms]
+    PASS [2/5] TEST_PROGRAM::KilnDryerSwitchesProfileWithTheProduct (src/Tests.st) [0ms]
+    PASS [3/5] TEST_PROGRAM::KilnDecoratorAndStrategyReevaluateAcrossScans (src/Tests.st) [0ms]
+    PASS [4/5] TEST_PROGRAM::KilnStrategiesRespectTargetAndCeilings (src/Tests.st) [0ms]
+    PASS [5/5] TEST_PROGRAM::KilnDecoratorChainsAreIndependent (src/Tests.st) [0ms]
+    5 passed, 0 failed, 0 errors (9041ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `RawMoistureInput`, `MoistureClampDecorator` and
+   `MoistureFilterDecorator` all implement `IMoistureSource`, and each decorator wraps the one
+   before it. `KilnDryerController.Initialize` builds the chain:
+
+    ```st
+    Clamped.Wrap(Source := Raw);
+    Filtered.Wrap(Source := Clamped);
+    Moisture := Filtered;
+    ```
+
+    The controller reads only `Moisture`, the end of the chain. The filter decorator smooths a good
+    reading with the OSCAT OOP library's `Pt1Filter` and keeps its last value while the reading is
+    bad. `SoftwoodStrategy` and `HardwoodStrategy` implement `IDryingStrategy`, and the product
+    selects which one `ActiveStrategy` refers to. `Main` builds the chain in its first scan.
+
+5. Read `KilnDryerFiltersAndHoldsABadReading` at the start of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` it runs once per 100 ms cycle in
+   simulated time: softwood at 20 % moisture, 30 % from cycle 11, and one bad reading of 150 % in
+   cycle 60.
+
+## What happened
+
+**The filter.** The filter gives 20 % on its first call, so the heat is (20 − 12) × 3 = 24 %. From
+the step it moves a tenth of the way per scan: 30 − 10 × 0.9^10 = 26.51 % in cycle 20, heat
+43.54 %. The second Try-it ends the chain at the clamp, which leaves the filter out, and the
+moisture is already at 30 % in cycle 20.
+
+**A bad reading.** In cycle 59 the filter reads 30 − 10 × 0.9^49 = 29.94 %, heat 53.83 %. The
+reading of 150 % in cycle 60 is outside the range: the quality is 0, the moisture keeps its value
+and the heat stays at 53.83 %; in cycle 61 the reading is good again. This example's filter
+decorator used to pass a bad reading on unfiltered, the clamped 100 %, and the heat went to
+100 %; its classic version had no filter at all. The first Try-it lets every reading through, and
+the glitch pulls the filtered moisture up enough to set the heat to 89.85 %.
+
+**Strategies.** At 30 % moisture hardwood heats (30 − 8) × 2 = 44 % with the fans at 30 %, and
+softwood (30 − 12) × 3 = 54 % with the fans at 45 %. The classic block chooses the numbers in an
+`IF`; the OOP controller calls whichever strategy `ActiveStrategy` refers to, so a third wood is a
+third strategy and the controller does not change.
 
 ```mermaid
 sequenceDiagram
-    participant Main
-    participant K as KilnDryerController
-    participant Raw as Raw (RawMoistureInput)
-    participant CL as Clamped (MoistureClampDecorator)
-    participant FL as Filtered (MoistureFilterDecorator)
-    participant ST as ActiveStrategy (IDryingStrategy)
-    Main->>K: Update(ProductId, RawMoisturePct)
-    K->>Raw: SetRaw(MoisturePct)
-    K->>K: ActiveStrategy := Soft or Hard
-    K->>FL: Update()
-    FL->>CL: Update()
-    CL->>Raw: Update()
-    CL-->>FL: clamped value + quality
-    FL-->>K: filtered value + quality
-    K->>ST: HeatCommand(MoisturePct := Moisture.Value)
-    K->>ST: FanSpeed(MoisturePct := Moisture.Value)
-    ST-->>K: heat, fan
-    K-->>Main: HeatCommand
+    participant C as Dryer (KilnDryerController)
+    participant F as Filtered (MoistureFilterDecorator)
+    participant K as Clamped (MoistureClampDecorator)
+    participant R as Raw (RawMoistureInput)
+    participant S as ActiveStrategy (IDryingStrategy)
+    C->>F: Update()
+    F->>K: Update()
+    K->>R: Update()
+    K-->>F: value, quality 0 outside 0 to 100 %
+    F-->>C: filtered value, or the last good one
+    C->>S: HeatCommand(moisture), FanSpeed(moisture)
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* Decorators are wired once in Initialize; each Update walks the chain *)
-Clamped.Wrap(Source := Raw);
-Filtered.Wrap(Source := Clamped);
-Moisture := Filtered;
-ActiveStrategy := Softwood;
-(* ... in Update ... *)
-Raw.SetRaw(MoisturePct := RawMoisturePct);
-IF ProductId = INT#2 THEN ActiveStrategy := Hardwood; ELSE ActiveStrategy := Softwood; END_IF;
-Moisture.Update();
-HeatCommandValue := ActiveStrategy.HeatCommand(MoisturePct := Moisture.Value);
-FanSpeedValue := ActiveStrategy.FanSpeed(MoisturePct := Moisture.Value);
-```
+- Let every classic reading through: in `non-oop/src/Main.st`, change
+  `IF RawMoisturePct < REAL#0.0 OR RawMoisturePct > REAL#100.0 THEN` to `IF FALSE THEN` and run
+  the classic tests again:
 
-`Moisture.Update()` walks the chain: `Filtered` calls `Clamped` calls
-`Raw`. Adding a third conditioning step (e.g., `MoistureSpikeReject`)
-is a new FB implementing `IMoistureSource` plus one line in
-`Initialize` to wrap it around the existing chain. Adding a third
-product is a new FB implementing `IDryingStrategy` plus one new branch
-in the strategy selection. The controller is unchanged either way.
+    ```bash
+    trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicKilnDryerFiltersAndHoldsABadReading src/Tests.st:31 [0ms]
+        reason   : ASSERT_NEAR failed: expected 53.83000183105469, actual 89.84539031982422, delta 0.019999999552965164, diff 36.01538848876953 (cycle 60, t = T#5900ms)
+    1 passed, 1 failed, 0 errors (6284ms)
+    ```
 
-- [Decorator](../../../docs/guides/oop-concepts-in-st.md#decorator)
-- [Strategy](../../../docs/guides/oop-concepts-in-st.md#strategy)
+    One glitch of 150 % moves the heat from 54 to 90 %. Change it back afterwards.
+- End the OOP chain at the clamp: in `oop/src/Main.st`, change `Moisture := Filtered;` to
+  `Moisture := Clamped;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [1/5] TEST_PROGRAM::KilnDryerFiltersAndHoldsABadReading src/Tests.st:32 [0ms]
+        reason   : ASSERT_NEAR failed: expected 26.510000228881836, actual 30, delta 0.009999999776482582, diff 3.489999771118164 (cycle 20, t = T#1900ms)
+    4 passed, 1 failed, 0 errors (9041ms)
+    ```
 
-## What this demo doesn't show
+    Without the filter decorator the moisture jumps with every reading. Change it back afterwards.
+- Add a decorator that converts a probe's resistance to moisture before the clamp, and put it in
+  the chain without changing the controller.
 
-- **Sensor diagnostics.** `Quality` is one of two values (good/bad);
-  there is no per-decorator status code, no spike rejection counter,
-  no calibration drift detection.
-- **Product-specific timeouts.** Strategies decide the heat curve and
-  fan speed; they do not own a "max dry time" before the batch fails.
-- **Multi-zone kiln.** This demo treats the kiln as a single conditioned
-  zone. A real kiln has supply, return, and ambient sensors with their
-  own decorators.
-- **Recipe loading.** Strategies are hard-coded; a production kiln
-  loads heat curves from a recipe table or downloads them from MES.
-- **Trim / boost overlays.** The strategy returns a single heat
-  command. A real kiln may overlay a trim from a downstream PID or a
-  demand-response cap.
+## Reference
 
-## When NOT to use this
+- Patterns used: [decorator](../../../docs/guides/oop-concepts-in-st.md#decorator) and
+  [strategy](../../../docs/guides/oop-concepts-in-st.md#strategy), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: a real drying schedule, which sets the kiln's temperature and
+  humidity by moisture stage over days; an alarm when the reading stays bad; the moisture of
+  several probes; and the kiln's temperature control itself.
+- When not to use this: a kiln whose supplier delivers the drying controller, or a single product
+  with one probe, where the classic block is shorter.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interfaces, the source, the decorators, the strategies, the controller and `Main`, and
+  `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP device at
+  `127.0.0.1:1513` and an MQTT broker at `127.0.0.1:1883`, and its safe state sets the heat to 0;
+  its `runtime.toml` starts an OPC UA server.
 
-- One product, one trusted sensor, one fan speed for the lifetime of
-  the asset — the procedural version is shorter.
-- Sensor conditioning is owned by a separate signal-engineering
-  service that already publishes filtered values — wrapping again
-  duplicates work.
-- A controller whose only product variation is a single setpoint —
-  pass the setpoint as a parameter, do not introduce a strategy.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -179,42 +185,3 @@ ST mechanics used:
 | `Dryer.MoistureRaw` | `%IW2` | IN |
 | `Dryer.HeatCommandRaw` | `%QW0` | OUT |
 | `Dryer.FanSpeedRaw` | `%QW2` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-tcp` (slave 180 on
-`127.0.0.1:1513`, `timeout_ms = 500`), `mqtt` (broker
-`127.0.0.1:1883`, topics `kiln/dryer/01/cmd` in,
-`kiln/dryer/01/snapshot` out).
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:kiln-dryer-decorator-strategy`):
-`Dryer.ActiveProfileId`, `Dryer.HeatCommand`,
-`Dryer.ConditionedMoisture`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/non-oop
-trust-dev test --project examples/OSCAT/kiln_dryer_decorator_strategy/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Decorator + Strategy. The OOP version moves decisions
-behind named function-block instances and an interface contract; the
-non-oop version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.

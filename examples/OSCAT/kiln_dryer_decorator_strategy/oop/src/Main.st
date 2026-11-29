@@ -56,7 +56,8 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: MoistureClampDecorator is a concrete implementation in the Decorator and Strategy example. *)
+(* Decorator: limits a reading to 0 to 100 % and marks one outside that range bad, quality 0;
+   a good reading keeps its source's quality, 2. *)
 FUNCTION_BLOCK MoistureClampDecorator IMPLEMENTS IMoistureSource
 VAR
     Inner : IMoistureSource;
@@ -94,7 +95,8 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: MoistureFilterDecorator is a concrete implementation in the Decorator and Strategy example. *)
+(* Decorator: smooths a good reading with the OSCAT OOP library's Pt1Filter over 1 s, and keeps its
+   last good value while the reading is bad, so that a bad reading never reaches the strategy. *)
 FUNCTION_BLOCK MoistureFilterDecorator IMPLEMENTS IMoistureSource
 VAR
     Inner : IMoistureSource;
@@ -114,8 +116,6 @@ METHOD PUBLIC Update
 Inner.Update();
 IF Inner.Quality = BYTE#2 THEN
     ValueValue := Filter.Update(Sample := Inner.Value);
-ELSE
-    ValueValue := Inner.Value;
 END_IF;
 QualityValue := Inner.Quality;
 END_METHOD
@@ -233,16 +233,21 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The dryer's program: it builds the measuring chain in its first scan and passes the product
+   and the moisture, in tenths of a percent, in every scan. *)
 PROGRAM Main
 VAR
     Dryer : KilnDryerController;
+    Configured : BOOL;
     ProductId : INT;
     MoistureRaw : INT;
     HeatCommandRaw : INT;
     FanSpeedRaw : INT;
 END_VAR
-Dryer.Initialize();
+IF NOT Configured THEN
+    Dryer.Initialize();
+    Configured := TRUE;
+END_IF;
 HeatCommandRaw := REAL_TO_INT(Dryer.Update(ProductId := ProductId, RawMoisturePct := INT_TO_REAL(MoistureRaw) / REAL#10.0));
 FanSpeedRaw := REAL_TO_INT(Dryer.FanSpeed);
 END_PROGRAM
