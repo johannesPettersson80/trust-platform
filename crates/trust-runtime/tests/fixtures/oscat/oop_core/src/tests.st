@@ -25,7 +25,7 @@ ASSERT_FALSE(IN := Status.Error);
 ASSERT_TRUE(IN := ContextObject.ConstantsLoaded);
 ASSERT_EQUAL(EXPECTED := OSCAT_VERSION(IN := FALSE), ACTUAL := ContextObject.Version);
 ASSERT_NEAR(EXPECTED := MATH.PI2, ACTUAL := ContextObject.Pi2, DELTA := REAL#0.0001);
-ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#4, L := INT#1), ACTUAL := DirectionName);
+ASSERT_EQUAL(EXPECTED := DEG_TO_DIR(DEG := INT#90, N := INT#3, L := INT#1), ACTUAL := DirectionName);
 ASSERT_EQUAL(EXPECTED := DIR_TO_DEG(DIR := 'E', L := INT#1), ACTUAL := DirectionDegrees);
 END_TEST_PROGRAM
 

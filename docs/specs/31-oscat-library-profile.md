@@ -124,6 +124,10 @@ a caller slower than once a second, such as a task of 10 s, keeps time. Upstream
 OSCAT 3.33 adds at most one second a call: its clock falls behind, and its
 millisecond count grows until the `INT` overflows, which truST's checked arithmetic
 reports as a fault.
+`DEG_TO_DIR` SHALL name 4, 8 or 16 compass points for `N` = 1, 2 and 3, as upstream
+documents, and 16 points for any other `N`. Upstream's formula answers `N` for every
+angle when `N` is 4 or more; truST keeps the 16 points that its port gives, and the
+OSCAT OOP library's `AutomationContext.DirectionName` passes the documented 3.
 String operations SHALL honor the declared bounds and returned status/count
 contract rather than silently extending or truncating outside that contract.
 

@@ -58,6 +58,8 @@ IF L = 0 THEN
 ELSE
     ly := MIN(L, LANGUAGE.LMAX);
 END_IF;
+(* N = 1, 2 or 3 names 4, 8 or 16 points, as upstream documents; any other N names 16 points here,
+   where upstream's formula answers 'N' for N >= 4 (specification 31 section 2.3). *)
 CASE N OF
     1:
         DirectionIndex := (((DEG + 45) / 90) MOD 4) * 4;
