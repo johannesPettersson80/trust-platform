@@ -1,205 +1,197 @@
-# Warehouse Conveyor Merge — Mediator
+# Warehouse Conveyor Merge: One Carton at a Time, Lanes in Turn
 
-Three infeed conveyors meet at one shared merge point. Only one lane
-can hand a parcel off at a time, so the merge controller must arbitrate
-between the lanes: lane 2 has priority, but a jammed lane is skipped
-and a downstream-not-ready signal blocks all grants. The OOP version
-makes each lane a named object behind one interface and lets the
-`MergeMediator` coordinate them — adding lane 4 is one new instance
-plus one new arbitration call, not a fourth `ELSIF`.
+Three infeed lanes bring cartons to one outfeed conveyor, and the merge where they meet can take
+one carton at a time. Run the classic version, one function block with the standard timers and
+edge detectors, and the OOP version, in which a mediator decides which lane sends and each lane
+counts its cartons with the OSCAT OOP library's `DwordCounter`, and watch tests in simulated time
+send cartons through at the task's 50 ms. You learn why a lane keeps the merge until its carton
+has passed, how lanes in turn share the outfeed, and what a jam and a stopped outfeed do to the
+merge.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (42 lines). Use it when:
+- A grant lets one carton go and holds until the carton has passed the photo-eye after the
+  merge: handing the merge to another lane any earlier would cut the carton off.
+- Lanes in turn share the outfeed: a fixed priority, as this example had, gives every carton to
+  the first lane that has one and starves the lane at the end of the order.
+- A gap of 0.5 s after each carton keeps the cartons apart; a jammed lane is passed over, and a
+  stopped outfeed stops the release without losing the grant.
 
-- The merge has exactly two or three lanes and that count is fixed.
-- Priority order is hard-coded forever (no dynamic priority by SKU,
-  no time-of-day shift).
-- There is no per-lane jam counter, no per-lane request statistics,
-  and no per-lane reset path.
+## What you need
 
-The OOP version costs about 4× the lines. It earns that cost when more
-lanes get added (each lane is a new instance, not a new branch), when
-per-lane state grows (jam counters, request rates, lane-specific reset
-behaviour), or when the priority rule starts depending on the lane
-themselves rather than the merge body.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicMerge.Update` (lines 6-29 of `non-oop/src/Main.st`) inlines
-three almost-identical branches: each lane has its own `IF
-LaneNJam THEN JamCountValue := JamCountValue + 1; END_IF` and its own
-`ELSIF DownstreamReady AND LaneNRequest AND NOT LaneNJam THEN`
-arbitration arm. Adding a fourth lane is a copy-paste of all three
-fragments. Adding a per-lane `Granted` output that latches between
-scans means six new state flags wired into every branch. Changing the
-priority rule means hand-editing the `IF/ELSIF` chain order and double-
-checking that the dropped grant case still falls through correctly.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IInfeedConveyor {
-        <<interface>>
-        +LaneId : INT
-        +Requesting : BOOL
-        +Jammed : BOOL
-        +Granted : BOOL
-        +UpdateLane(Request, Jam)
-        +Grant(Enable)
-    }
-    IInfeedConveyor <|.. InfeedConveyor
+    ```text
+    Running 3 ST test(s) in examples/OSCAT/warehouse_conveyor_merge_mediator/non-oop
+    PASS [1/3] TEST_PROGRAM::ClassicMergeServesTheLanesInTurn (src/Tests.st) [0ms]
+    PASS [2/3] TEST_PROGRAM::ClassicMergeDoesNotCutACartonOff (src/Tests.st) [0ms]
+    PASS [3/3] TEST_PROGRAM::ClassicMergeSkipsAJammedLaneAndWaitsForTheOutfeed (src/Tests.st) [0ms]
+    3 passed, 0 failed, 0 errors (6285ms)
+    ```
 
-    class InfeedConveyor {
-        +Configure(LaneId)
-    }
+2. Read the classic program, `non-oop/src/Main.st`. After the gap, `ClassicMerge` looks for the
+   next ready lane in turn after the last one:
 
-    class MergeMediator {
-        +Initialize()
-        +Update(Lane1..3Request, Lane1..3Jam, DownstreamReady) INT
-        +ActiveLaneId : INT
-        +GrantedCount : DWORD
-        +JamCount : INT
-    }
-    MergeMediator *-- InfeedConveyor : Lane1
-    MergeMediator *-- InfeedConveyor : Lane2
-    MergeMediator *-- InfeedConveyor : Lane3
-    MergeMediator *-- DwordCounter : GrantedCounter
-```
+    ```st
+    FOR Offset := INT#1 TO INT#3 DO
+        Candidate := (LastLane + Offset - INT#1) MOD INT#3 + INT#1;
+        IF GrantedLane = INT#0 AND LaneReady(Candidate, Lane1Waiting, Lane2Waiting, Lane3Waiting, Lane1Jam, Lane2Jam, Lane3Jam) THEN
+            GrantedLane := Candidate;
+        END_IF;
+    END_FOR;
+    ```
 
-`DwordCounter` comes from the OSCAT OOP library. `IInfeedConveyor`,
-`InfeedConveyor`, and `MergeMediator` are defined in this example.
+    After lane 3 the turn comes back to lane 1. An `F_TRIG` on the exit eye ends the grant when the
+    carton has passed, a `TON` times the gap, and an `R_TRIG` per lane counts each jam once. A lane
+    is ready when a carton waits at its merge point and it is not jammed.
 
-## What happens at runtime
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/oop
+    ```
+
+    ```text
+    Running 4 ST test(s) in examples/OSCAT/warehouse_conveyor_merge_mediator/oop
+    PASS [1/4] TEST_PROGRAM::MergeServesTheLanesInTurn (src/Tests.st) [1ms]
+    PASS [2/4] TEST_PROGRAM::MergeDoesNotCutACartonOff (src/Tests.st) [0ms]
+    PASS [3/4] TEST_PROGRAM::MergeSkipsAJammedLaneAndWaitsForTheOutfeed (src/Tests.st) [1ms]
+    PASS [4/4] TEST_PROGRAM::InfeedConveyorReleasesOnlyWhileGrantedAndClear (src/Tests.st) [0ms]
+    4 passed, 0 failed, 0 errors (7643ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. Each `InfeedConveyor` knows its photo-eye, its jam and
+   its cartons; `MergeMediator` holds the three lanes as `IInfeedConveyor` in an array, tries them
+   in turn with `TryGrant`, and in every scan gives each lane its grant, once:
+
+    ```st
+    FOR Index := INT#1 TO INT#3 DO
+        Lanes[Index].Grant(Granted := Index = GrantedLaneValue, OutfeedReady := DownstreamReady);
+    END_FOR;
+    ```
+
+    A lane releases while it is granted, the outfeed is ready and it is not jammed. `Main` sets the
+    merge up in its first scan.
+
+5. Read `MergeServesTheLanesInTurn` in `oop/src/Tests.st`. Its `MergeExitModel` is the tests'
+   photo-eye after the merge: a released carton is on it while its release has run for 21 to 26
+   scans. With `{attribute 'test_cycle' := 'T#50ms'}` and `TEST_FINISHED()` the test runs for 200
+   cycles, 10 s of simulated time, with a carton always waiting on every lane.
+
+## What happened
+
+**One carton at a time, lanes in turn.** The first gap ends in cycle 11 and lane 1 goes. Its carton
+is on the eye from cycle 32 to cycle 37 and has passed in cycle 38, which ends the grant. After the
+gap of 10 scans lane 2 goes, in cycle 48, then lane 3 in cycle 85 and lane 1 in cycle 122: one
+carton every 37 scans, 1.85 s. By cycle 200 each lane has sent two. When lane 1's carton arrives
+while lane 3's is crossing, lane 1 waits until cycle 48. Every cycle was worked out by hand from
+the merge's rules and the eye. This example used to check a fixed priority in every scan, lane 2
+first: a carton in the merge was cut off as soon as a lane before it in the order had one, and lane
+3 got nothing while the others had cartons. The first Try-it starts every turn at lane 1, and lane
+1 gets the second carton too.
+
+**Jams and a stopped outfeed.** A jammed lane is passed over: lane 3 goes in lane 2's place in cycle
+48. When the outfeed stops, from cycle 130, the granted lane's release stops and its grant holds;
+its carton passes 20 scans late, in cycle 169, and lane 3 goes 10 scans after. The second Try-it
+lets a lane release onto the stopped outfeed. Each jam counts once. The example's jam count used to
+show the lanes jammed in that scan, and its granted count counted scans, not cartons.
+
+**Blocks or components.** The classic block keeps the three lanes' signals in its own inputs. The
+OOP merge knows each lane only through `IInfeedConveyor`: a fourth lane is one more
+`InfeedConveyor` and a larger array, and the merge's rules do not change.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant M as MergeMediator
-    participant L1 as Lane1
-    participant L2 as Lane2
-    participant L3 as Lane3
-    participant C as GrantedCounter
-
-    Main->>M: Update(Lane1Request, Lane2Request, Lane3Request, ..., DownstreamReady)
-    M->>C: Update(Up := FALSE)
-    Note over M,C: Drop UP edge so next grant counts
-    M->>L1: UpdateLane(Request, Jam)
-    M->>L2: UpdateLane(Request, Jam)
-    M->>L3: UpdateLane(Request, Jam)
-    M->>L2: TryGrant first (priority)
-    alt L2 wins
-        L2-->>M: Grant(TRUE)
-        M->>C: Update(Up := TRUE)
-    else L2 jammed or not requesting
-        M->>L1: TryGrant
-        alt L1 wins
-            L1-->>M: Grant(TRUE)
-        else L1 fails
-            M->>L3: TryGrant
-        end
-    end
-    M-->>Main: ActiveLaneId
+    participant M as Merge (MergeMediator)
+    participant L as Lanes (IInfeedConveyor)
+    Main->>M: Update(photo-eyes, jams, outfeed ready, exit eye)
+    M->>L: UpdateLane(waiting, jam), each lane
+    M->>M: the carton has passed: grant ends; after the gap, the next ready lane in turn
+    M->>L: Grant(granted, outfeed ready), each lane
+    L-->>Main: releasing
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* MergeMediator.Update — owns priority and downstream gating *)
-ActiveLaneIdValue := INT#0;
-JamCountValue := INT#0;
-GrantedCounter.Update(Up := FALSE, Down := FALSE);  (* drop UP edge *)
-Lane1.UpdateLane(Request := Lane1Request, Jam := Lane1Jam);
-Lane2.UpdateLane(Request := Lane2Request, Jam := Lane2Jam);
-Lane3.UpdateLane(Request := Lane3Request, Jam := Lane3Jam);
-TryGrant(Lane := Lane2, DownstreamReady := DownstreamReady);  (* priority *)
-TryGrant(Lane := Lane1, DownstreamReady := DownstreamReady);
-TryGrant(Lane := Lane3, DownstreamReady := DownstreamReady);
-```
+- Give the classic merge a fixed priority: in `non-oop/src/Main.st`, change
+  `Candidate := (LastLane + Offset - INT#1) MOD INT#3 + INT#1;` to `Candidate := Offset;` and run
+  the classic tests again:
 
-`TryGrant` is one private method that takes any `IInfeedConveyor`. It
-checks the lane is requesting, not jammed, downstream is ready, and no
-other lane has been granted yet. Adding a fourth lane is one new
-instance and one new `TryGrant` call. The `DwordCounter` UP edge has
-to be dropped each scan so consecutive grants emit fresh rising edges.
+    ```bash
+    trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/3] TEST_PROGRAM::ClassicMergeServesTheLanesInTurn src/Tests.st:49 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 2, actual 1 (cycle 48, t = T#2350ms)
+    FAIL [3/3] TEST_PROGRAM::ClassicMergeSkipsAJammedLaneAndWaitsForTheOutfeed src/Tests.st:106 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 3, actual 1 (cycle 48, t = T#2350ms)
+    1 passed, 2 failed, 0 errors (6216ms)
+    ```
 
-- [Mediator](../../../docs/guides/oop-concepts-in-st.md#mediator)
+    Every turn starts at lane 1, which sends again while the others wait. Change it back
+    afterwards.
+- Let an OOP lane release onto a stopped outfeed: in `oop/src/Main.st`, change
+  `ReleasingValue := Granted AND OutfeedReady AND NOT JammedValue;` to
+  `ReleasingValue := Granted AND NOT JammedValue;` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [3/4] TEST_PROGRAM::MergeSkipsAJammedLaneAndWaitsForTheOutfeed src/Tests.st:120 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 140, t = T#6950ms)
+    FAIL [4/4] TEST_PROGRAM::InfeedConveyorReleasesOnlyWhileGrantedAndClear src/Tests.st:146 [0ms]
+        reason   : ASSERT_FALSE expected FALSE, got TRUE
+    2 passed, 2 failed, 0 errors (7452ms)
+    ```
 
-## What this demo doesn't show
+    The lane pushes its carton into a merge whose outfeed stands still. Change it back afterwards.
+- Shorten the gap to 0.25 s and work out the cycles in which the three lanes go, before you change
+  the tests to match.
 
-- **Sliding-window throughput.** A real WMS tracks parcels per minute
-  per lane and rebalances priority dynamically. This demo uses a fixed
-  priority of lane 2 first.
-- **Jam recovery sequence.** Jams are counted but not resolved; a real
-  controller would drive a reverse-and-clear cycle on the jammed lane.
-- **Pickup commit.** The `Granted` flag latches inside the lane FB but
-  there is no PLC-side commit handshake to the parcel.
-- **Multi-merge interlocks.** Real warehouses have several merges
-  feeding one main belt; this demo handles a single merge node only.
+## Reference
 
-## When NOT to use this
+- Patterns used: [mediator](../../../docs/guides/oop-concepts-in-st.md#mediator), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: each lane's own release control, which stops its belt when the
+  next carton reaches the merge point; a timeout when a carton never reaches the eye; preference
+  for a lane whose buffer is full; and resetting the counters.
+- When not to use this: a merge that the conveyor supplier's zone controllers run, or a single
+  infeed, which needs no merge.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interface, the lane, the merge and `Main`, and `oop/src/Tests.st`, the OOP project; each
+  `Tests.st` holds the tests' photo-eye. The OOP project's `io.toml` declares a Modbus TCP device at
+  `127.0.0.1:1510` and an MQTT broker at `127.0.0.1:1883`, and its safe state stops all three
+  releases; its `runtime.toml` starts an OPC UA server.
 
-- A two-lane merge with no growth path: a single `IF` is shorter.
-- Strict round-robin with no jam handling: a counter modulo number of
-  lanes is shorter than the mediator pattern.
-- Static priority that never changes and no per-lane statistics — the
-  procedural version is fine.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
-| `Merge.Lane1Request` | `%IX0.0` | IN |
-| `Merge.Lane2Request` | `%IX0.1` | IN |
-| `Merge.Lane3Request` | `%IX0.2` | IN |
+| `Merge.Lane1Waiting` | `%IX0.0` | IN |
+| `Merge.Lane2Waiting` | `%IX0.1` | IN |
+| `Merge.Lane3Waiting` | `%IX0.2` | IN |
 | `Merge.DownstreamReady` | `%IX0.3` | IN |
-| `Merge.Lane1GrantOut` | `%QX0.0` | OUT |
-| `Merge.Lane2GrantOut` | `%QX0.1` | OUT |
-| `Merge.Lane3GrantOut` | `%QX0.2` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-tcp` (unit 150 on `127.0.0.1:1510`),
-`mqtt` (broker `127.0.0.1:1883`, topics `warehouse/merge/cmd` in,
-`warehouse/merge/event` out).
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:warehouse-conveyor-merge`): `Merge.ActiveLaneId`,
-`Merge.GrantedCount`, `Merge.JamCount`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/non-oop
-trust-dev test --project examples/OSCAT/warehouse_conveyor_merge_mediator/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Mediator. The OOP version moves arbitration into a named
-mediator object that talks to lanes through an interface; the non-oop
-version inlines per-lane branches directly in the merge body.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `Merge.Lane1Jam` | `%IX0.4` | IN |
+| `Merge.Lane2Jam` | `%IX0.5` | IN |
+| `Merge.Lane3Jam` | `%IX0.6` | IN |
+| `Merge.ExitEye` | `%IX0.7` | IN |
+| `Merge.Lane1Release` | `%QX0.0` | OUT |
+| `Merge.Lane2Release` | `%QX0.1` | OUT |
+| `Merge.Lane3Release` | `%QX0.2` | OUT |
