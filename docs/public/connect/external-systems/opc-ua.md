@@ -13,6 +13,16 @@ symbols are exposed, and how clients connect and authenticate.
 Use MQTT or Modbus instead when the integration is clearly pub/sub telemetry or
 register-oriented device exchange.
 
+## Which variables are published
+
+The server publishes the configuration's globals by their declared names and
+each program instance's own variables as `Instance.Variable`, such as `App.Speed`
+for the variable `Speed` of the program instance `App`. `[runtime.opcua] expose`
+narrows them with glob patterns, `expose = ["App.*", "TankLevel"]`; without
+patterns every variable is published, at most `max_nodes` of them. Instances of
+function blocks and classes, and the members of instances and structures, are
+not published. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
+
 ## Example and commissioning guide
 
 --8<-- "examples/communication/opcua/README.md:3"

@@ -733,6 +733,15 @@ Validation constraints:
 | `security_policy` | must be `none`, `basic256sha256`, or `aes128sha256rsaoaep` | `security_policy = "basic256sha256"` |
 | `security_mode` | must be `none`, `sign`, or `sign_and_encrypt` | `security_mode = "sign_and_encrypt"` |
 
+`expose` lists glob patterns over the names the server publishes: a global by its
+declared name, such as `TankLevel`, and a program instance's own variable as
+`Instance.Variable`, such as `App.Speed` for the variable `Speed` of the program
+instance `App`. An instance of a function block or a class, and the members of
+instances and structures, are not published. With patterns, only the variables
+a pattern matches are published; `expose = []` publishes every variable, at most
+`max_nodes` of them. An empty `[runtime.ads] expose`, by contrast, publishes
+nothing.
+
 ## Validation Workflow
 
 Use this loop whenever you edit `runtime.toml`:
