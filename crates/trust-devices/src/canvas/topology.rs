@@ -1,13 +1,14 @@
 //! `trust-lsp.devicesTopology` (specification 25 §5.5 and §5.6): the canvas sends what the runtime
 //! that serves its live data, the open project's configuration and every other configured runtime
 //! answered, and gets back the merged topology and the fleet view it draws, with what the merged
-//! topology says about the ADS devices that its last search found. Nothing here reads a file, a
-//! socket or a clock.
+//! topology says about the ADS devices that its last search found and the add picker's groups of
+//! its catalog. Nothing here reads a file, a socket or a clock.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trust_runtime_client::{ControlError, TargetProbe};
 
+use super::add::{self, CanvasAddGroup};
 use super::ads_tags::{self, PortSelection};
 use super::fleet::{self, CanvasFleet};
 use super::local::{
@@ -110,6 +111,9 @@ pub struct CanvasTopology {
     /// Each ADS device of `discovered`: whether a configured connection already serves it, and
     /// the tags already imported from it per ADS port.
     pub discovered: Vec<DiscoveredAds>,
+    /// The add picker's groups for the request's catalog (specification 25 §5.9); `None` while the
+    /// canvas holds no catalog.
+    pub add_groups: Option<Vec<CanvasAddGroup>>,
 }
 
 /// What the merged topology says about one result of the last search.
@@ -224,6 +228,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         fleet: (!fleet.hosts.is_empty()).then_some(fleet),
         topology_error,
         discovered,
+        add_groups: add::groups(request.schema.as_ref()),
     }
 }
 

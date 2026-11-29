@@ -91,12 +91,26 @@ export interface DiscoveredAdsFacts {
   readonly host?: { readonly endpoint: string; readonly label: string };
 }
 
+/** A group of the add picker, as the server groups the catalog (specification 25 §5.9). */
+export interface CanvasAddGroup {
+  readonly label: string;
+  readonly advanced: boolean;
+  readonly entries: ReadonlyArray<{
+    readonly protocol: string;
+    readonly title: string;
+    readonly badge: string;
+    readonly purpose: string;
+  }>;
+}
+
 /** The server's merged topology and fleet view. */
 export interface CanvasTopologyAnswer {
   readonly local?: FleetTopologyResponse;
   readonly fleet?: CanvasFleet;
   readonly topology_error?: string;
   readonly discovered: readonly DiscoveredAdsFacts[];
+  /** The add picker's groups; none while the canvas holds no catalog. */
+  readonly add_groups?: readonly CanvasAddGroup[];
 }
 
 /** What the canvas tells the user after an action. */
@@ -138,6 +152,9 @@ export async function requestCanvasTopology(
     discovered: Array.isArray(answer.discovered)
       ? (answer.discovered as DiscoveredAdsFacts[])
       : [],
+    add_groups: Array.isArray(answer.add_groups)
+      ? (answer.add_groups as CanvasAddGroup[])
+      : undefined,
   };
 }
 

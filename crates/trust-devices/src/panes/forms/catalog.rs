@@ -184,6 +184,18 @@ impl Catalog {
         }
     }
 
+    /// The catalog of the `comm.schema` answer `served`, which takes the words of the picker and
+    /// the forms that it lacks from the tool's own catalog `own` (specification 25 §5.14); `None`
+    /// when `served` holds no list of protocols.
+    #[must_use]
+    pub fn served_with_words_of(served: &Value, own: Option<&Self>) -> Option<Self> {
+        let served = Self::parse(served)?;
+        Some(match own {
+            Some(own) => served.with_words_of(own),
+            None => served,
+        })
+    }
+
     /// The protocol `id`.
     #[must_use]
     pub fn protocol(&self, id: &str) -> Option<&CatalogProtocol> {
