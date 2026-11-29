@@ -182,7 +182,8 @@ END_TEST_PROGRAM
    scan holds the output at 1.1 and clears the integral. With the set point 2 from then on, the fourth
    scan gives 2.0 and an integral step from the last error the integrator saw, (2 + 1) / 2 x 0.1 s, so
    2.15, and the fifth 2.35. Worked out by hand. Catches a controller that holds 1.1 for good after
-   its first reset, as FT_PIDWL did, like upstream OSCAT, when it called its integrator without RST. *)
+   its first reset, as FT_PIDWL did while the port lacked upstream's line that clears its
+   integrator's reset after the reset call. *)
 {attribute 'test_cycle' := 'T#100ms'}
 TEST_PROGRAM oscat_control_modules_ctrl_pid_computes_again_after_a_reset
 VAR
@@ -207,10 +208,13 @@ ELSIF Cycle = 5 THEN
 END_IF;
 END_TEST_PROGRAM
 
-(* HEAT_METER counts again after a reset: supply 60 °C, return 40 °C, 1000 l/h, at 100 ms. The reset in
-   cycle 11 sets the count to 0, and the heat counted in cycles 17 to 21 equals the heat counted in
-   cycles 6 to 10, the same flow over the same time. Catches a meter that counts nothing after its
-   first reset, as HEAT_METER did, like upstream OSCAT, when it called its integrator without RST. *)
+(* HEAT_METER counts again after a reset, as upstream OSCAT does: supply 60 °C, return 40 °C, 1000 l/h,
+   at 100 ms, so it counts the same heat, one step, in every scan. The reset is held for cycles 11 to
+   13: each of them starts the count again and counts its own scan, one step; in cycle 14, the first
+   free scan, the count is two steps; and in cycles 20 to 24 it counts five steps again, as in cycles
+   6 to 10. Catches a meter that counts nothing after its first reset, as HEAT_METER did while the
+   port lacked upstream's line that clears its integrator's reset, and one that adds the whole held
+   reset at once when it is released. *)
 {attribute 'test_cycle' := 'T#100ms'}
 TEST_PROGRAM oscat_heat_meter_counts_again_after_a_reset
 VAR
@@ -219,22 +223,26 @@ VAR
     Cycle : INT;
     At5 : REAL;
     At10 : REAL;
-    At16 : REAL;
+    At19 : REAL;
+    Step : REAL;
 END_VAR
 
 Cycle := Cycle + 1;
-Meter(TF := REAL#60.0, TR := REAL#40.0, LPH := REAL#1000.0, E := TRUE, RST := Cycle = 11, Y := Energy);
+Meter(TF := REAL#60.0, TR := REAL#40.0, LPH := REAL#1000.0, E := TRUE, RST := (Cycle >= 11) AND (Cycle <= 13), Y := Energy);
 IF Cycle = 5 THEN
     At5 := Energy;
 ELSIF Cycle = 10 THEN
     At10 := Energy;
-    ASSERT_TRUE(IN := At10 > At5);
-ELSIF Cycle = 11 THEN
-    ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Energy, DELTA := REAL#0.000001);
-ELSIF Cycle = 16 THEN
-    At16 := Energy;
-ELSIF Cycle = 21 THEN
-    ASSERT_NEAR(EXPECTED := At10 - At5, ACTUAL := Energy - At16, DELTA := (At10 - At5) * REAL#0.00001);
+    Step := (At10 - At5) / REAL#5.0;
+    ASSERT_TRUE(IN := Step > REAL#0.0);
+ELSIF (Cycle = 11) OR (Cycle = 13) THEN
+    ASSERT_NEAR(EXPECTED := Step, ACTUAL := Energy, DELTA := Step * REAL#0.00001);
+ELSIF Cycle = 14 THEN
+    ASSERT_NEAR(EXPECTED := Step * REAL#2.0, ACTUAL := Energy, DELTA := Step * REAL#0.00001);
+ELSIF Cycle = 19 THEN
+    At19 := Energy;
+ELSIF Cycle = 24 THEN
+    ASSERT_NEAR(EXPECTED := Step * REAL#5.0, ACTUAL := Energy - At19, DELTA := Step * REAL#0.0001);
     TEST_FINISHED();
 END_IF;
 END_TEST_PROGRAM
