@@ -1,91 +1,58 @@
+(* The component against the classic blocks: at 2.5 mg/l the oxygen is high, so neither the
+   component nor NOT HYST asks for air, and neither blower runs. The test used to assert aeration at
+   2.5 mg/l. Catches a component that reads the demand the wrong way round. *)
 TEST_PROGRAM WastewaterAerationOopGatePulseWithDemand
 VAR
-    OxygenDemand : HysteresisSwitch;
-    AerationPulse : PulseGenerator;
-    DemandLimits : RealRange;
-    ClassicDemand : HYST;
+    Aeration : AerationControl;
+    ClassicHigh : HYST;
     ClassicPulse : GEN_PULSE;
-    DemandActive : BOOL;
 END_VAR
 
-DemandLimits.Low := REAL#1.0;
-DemandLimits.High := REAL#2.0;
-OxygenDemand.Initialize();
-OxygenDemand.SetLimits(Limits := DemandLimits);
-AerationPulse.Initialize();
-AerationPulse.Configure(HighTime := T#2s, LowTime := T#3s);
-
-ClassicDemand(In := REAL#2.5, HIGH_LIMIT := REAL#2.0, LOW_LIMIT := REAL#1.0);
-DemandActive := OxygenDemand.Update(MeasuredValue := REAL#2.5);
-ClassicPulse(ENQ := ClassicDemand.Q, PTH := T#2s, PTL := T#3s);
-AerationPulse.SetEnabled(Enabled := DemandActive);
-
-ASSERT_TRUE(IN := DemandActive = ClassicDemand.Q);
-ASSERT_TRUE(IN := AerationPulse.Update() = ClassicPulse.Q);
+Aeration.Initialize();
+Aeration.Update(DissolvedOxygen := REAL#2.5);
+ClassicHigh(In := REAL#2.5, HIGH_LIMIT := REAL#2.0, LOW_LIMIT := REAL#1.0);
+ClassicPulse(ENQ := NOT ClassicHigh.Q, PTH := T#2s, PTL := T#3s);
+ASSERT_FALSE(IN := Aeration.OxygenDemand);
+ASSERT_TRUE(IN := Aeration.OxygenDemand = NOT ClassicHigh.Q);
+ASSERT_TRUE(IN := Aeration.BlowerCommand = ClassicPulse.Q);
 END_TEST_PROGRAM
 
-(* Multi-cycle DO-demand gating test: drives the same components
-   through high oxygen (demand off) -> low oxygen (demand on) -> back
-   to high. Verifies the alarm switch transitions and the pulse
-   generator follows the demand state across cycles. *)
+(* The demand follows the oxygen band: high oxygen, 2.5 mg/l, no demand; inside the band, 1.5 mg/l,
+   still none; low oxygen, 0.5 mg/l, demand; back inside the band, 1.5 mg/l, the demand holds. The
+   test used to assert demand on high oxygen. Catches demand without its band, which would turn
+   off again at 1.5 mg/l. *)
 TEST_PROGRAM WastewaterAerationGatesPulseAcrossDemandTransitions
 VAR
-    OxygenDemand : HysteresisSwitch;
-    AerationPulse : PulseGenerator;
-    DemandLimits : RealRange;
+    Aeration : AerationControl;
 END_VAR
 
-DemandLimits.Low := REAL#1.0;
-DemandLimits.High := REAL#2.0;
-OxygenDemand.Initialize();
-OxygenDemand.SetLimits(Limits := DemandLimits);
-AerationPulse.Initialize();
-AerationPulse.Configure(HighTime := T#2s, LowTime := T#3s);
-
-(* High DO (above HIGH_LIMIT) -> demand TRUE, pulse enabled *)
-AerationPulse.SetEnabled(Enabled := OxygenDemand.Update(MeasuredValue := REAL#2.5));
-ASSERT_TRUE(IN := AerationPulse.Enabled);
-
-(* In window -> demand retains, pulse stays enabled *)
-AerationPulse.SetEnabled(Enabled := OxygenDemand.Update(MeasuredValue := REAL#1.5));
-ASSERT_TRUE(IN := AerationPulse.Enabled);
-
-(* Low DO (below LOW_LIMIT) -> demand FALSE, pulse disabled *)
-AerationPulse.SetEnabled(Enabled := OxygenDemand.Update(MeasuredValue := REAL#0.5));
-ASSERT_FALSE(IN := AerationPulse.Enabled);
+Aeration.Initialize();
+Aeration.Update(DissolvedOxygen := REAL#2.5);
+ASSERT_FALSE(IN := Aeration.OxygenDemand);
+Aeration.Update(DissolvedOxygen := REAL#1.5);
+ASSERT_FALSE(IN := Aeration.OxygenDemand);
+Aeration.Update(DissolvedOxygen := REAL#0.5);
+ASSERT_TRUE(IN := Aeration.OxygenDemand);
+Aeration.Update(DissolvedOxygen := REAL#1.5);
+ASSERT_TRUE(IN := Aeration.OxygenDemand);
 END_TEST_PROGRAM
 
-(* Multi-call regression: drive the demand high, then sustain across
-   many scans. The HysteresisSwitch Q should stay latched and the
-   pulse stays enabled. Catches bugs where Update would re-evaluate
-   the latch without crossing a limit. *)
+(* Once the oxygen has been low, the demand holds for many scans inside the band, until the oxygen is
+   above 2 mg/l. Catches a demand that is worked out again without the band. *)
 TEST_PROGRAM WastewaterAerationDemandStaysLatchedAcrossScans
 VAR
-    OxygenDemand : HysteresisSwitch;
-    AerationPulse : PulseGenerator;
-    DemandLimits : RealRange;
+    Aeration : AerationControl;
     I : INT;
 END_VAR
 
-DemandLimits.Low := REAL#1.0;
-DemandLimits.High := REAL#2.0;
-OxygenDemand.Initialize();
-OxygenDemand.SetLimits(Limits := DemandLimits);
-AerationPulse.Initialize();
-AerationPulse.Configure(HighTime := T#2s, LowTime := T#3s);
-
-(* Cross HIGH limit once *)
-OxygenDemand.Update(MeasuredValue := REAL#2.5);
-AerationPulse.SetEnabled(Enabled := OxygenDemand.Q);
-
-(* Hold inside window for many scans - Q should stay latched TRUE *)
+Aeration.Initialize();
+Aeration.Update(DissolvedOxygen := REAL#0.5);
 FOR I := 1 TO 20 DO
-    OxygenDemand.Update(MeasuredValue := REAL#1.5);
-    AerationPulse.SetEnabled(Enabled := OxygenDemand.Q);
+    Aeration.Update(DissolvedOxygen := REAL#1.5);
 END_FOR;
-ASSERT_TRUE(IN := OxygenDemand.Q);
-ASSERT_TRUE(IN := AerationPulse.Enabled);
-ASSERT_TRUE(IN := OxygenDemand.Window);
+ASSERT_TRUE(IN := Aeration.OxygenDemand);
+Aeration.Update(DissolvedOxygen := REAL#2.1);
+ASSERT_FALSE(IN := Aeration.OxygenDemand);
 END_TEST_PROGRAM
 
 (* Boundary test: exact limit values. The implementation uses strict
@@ -152,4 +119,49 @@ OxygenDemand.SetLimits(Limits := DemandLimits);
 OxygenDemand.Update(MeasuredValue := REAL#-5.0);
 ASSERT_FALSE(IN := OxygenDemand.Q);
 ASSERT_FALSE(IN := OxygenDemand.Window);
+END_TEST_PROGRAM
+
+(* A day of the basin in simulated time, at the task's 100 ms: the dissolved oxygen is 2.5 mg/l for
+   1 s, 1.5 mg/l until 6 s, 0.8 mg/l until 20 s, then 2.2 mg/l. High oxygen turns the demand off, and
+   1.5 mg/l keeps it off inside the band. At 0.8 mg/l from cycle 61 the demand is on and the blower
+   starts with its 3 s pause: on from cycle 91 (9 s) to cycle 110 and off in cycle 111 (11 s), on
+   again from cycle 141 (14 s). At 2.2 mg/l in cycle 201 (20 s) the demand is off and the blower
+   stops at once, in the middle of a pulse. Catches aeration that runs on high oxygen, as this
+   example's did, pulses of the wrong lengths, and a blower that runs on after the demand. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM WastewaterAerationPulsesWhileOxygenIsLow
+VAR
+    Aeration : AerationControl;
+    Cycle : INT;
+    Oxygen : REAL;
+END_VAR
+
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Aeration.Initialize();
+END_IF;
+IF Cycle <= 10 THEN
+    Oxygen := REAL#2.5;
+ELSIF Cycle <= 60 THEN
+    Oxygen := REAL#1.5;
+ELSIF Cycle <= 200 THEN
+    Oxygen := REAL#0.8;
+ELSE
+    Oxygen := REAL#2.2;
+END_IF;
+Aeration.Update(DissolvedOxygen := Oxygen);
+IF Cycle = 10 OR Cycle = 60 THEN
+    ASSERT_FALSE(IN := Aeration.OxygenDemand);
+ELSIF Cycle = 61 THEN
+    ASSERT_TRUE(IN := Aeration.OxygenDemand);
+    ASSERT_FALSE(IN := Aeration.BlowerCommand);
+ELSIF Cycle = 90 OR Cycle = 111 THEN
+    ASSERT_FALSE(IN := Aeration.BlowerCommand);
+ELSIF Cycle = 91 OR Cycle = 110 OR Cycle = 141 OR Cycle = 200 THEN
+    ASSERT_TRUE(IN := Aeration.BlowerCommand);
+ELSIF Cycle = 201 THEN
+    ASSERT_FALSE(IN := Aeration.OxygenDemand);
+    ASSERT_FALSE(IN := Aeration.BlowerCommand);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
