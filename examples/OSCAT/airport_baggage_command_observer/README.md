@@ -188,8 +188,9 @@ sequenceDiagram
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project;
   `oop/src/Main.st`, the interfaces, the commands, the subscribers, the bus, the diverter and
   `Main`, and `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP
-  device (unit 190 at `127.0.0.1:1514`) and an MQTT broker at `127.0.0.1:1883`, and its
-  `runtime.toml` an OPC UA server.
+  device (unit 190 at `127.0.0.1:1514`) and an MQTT broker at `127.0.0.1:1883`, and its safe
+  state drops the diverter's left, right and reject commands; its `runtime.toml` starts an OPC UA
+  server.
 
 ### Integration map
 

@@ -166,7 +166,7 @@ sequenceDiagram
   the batch record, the interface, the handlers, the controller and `Main`, and `oop/src/Tests.st`,
   the OOP project. The OOP project's `io.toml` declares a Modbus RTU device (slave 131 on
   `loop://washer-conductivity`) and an MQTT broker at `127.0.0.1:1883`, and its safe state stops the
-  dosing pump; its `runtime.toml` starts an OPC UA server.
+  dosing pump and drops the reject, release, rinse and hold commands; its `runtime.toml` starts an OPC UA server.
 
 ### Integration map
 

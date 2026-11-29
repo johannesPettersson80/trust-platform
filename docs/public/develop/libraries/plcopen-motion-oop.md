@@ -22,7 +22,9 @@ this package's object surface:
   an `itfAxisCommand`. A command starts on the rising edge of its `Execute`, as
   the classic `MC_MoveAbsolute` does.
 - `Release` runs the active command's block with `Execute` FALSE and copies its
-  outputs into the command object. The package's virtual axis has no motion
+  outputs into the command object. It also releases a `Stop` that still holds
+  the axis under a later command, so the axis leaves Stopping. The package's
+  virtual axis has no motion
   profile yet: a discrete move such as `MoveAbsolute`'s ends at the cycle that
   takes its `Execute` to FALSE, at once and with the axis at the target, and it
   stays `Busy` while `Execute` stays TRUE. So step 21's first `Release` ends the

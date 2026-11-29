@@ -129,7 +129,7 @@ fn assert_trust_dev_test_rejects_absent_surfaces(
 
 #[test]
 fn plcopen_motion_oop_single_axis_st_unit_tests_pass() {
-    assert_trust_dev_test_passes(fixture_path("oop_single_axis"), 14);
+    assert_trust_dev_test_passes(fixture_path("oop_single_axis"), 15);
 }
 
 #[test]

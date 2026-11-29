@@ -11,3 +11,7 @@ value = "FALSE"
 [[io.safe_state]]
 address = "%QX0.2"
 value = "FALSE"
+
+[[io.safe_state]]
+address = "%QW2"
+value = "100"

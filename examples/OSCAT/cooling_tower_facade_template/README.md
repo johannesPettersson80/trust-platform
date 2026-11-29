@@ -194,13 +194,14 @@ sequenceDiagram
       the fan's stage in every scan in which it crosses;
     - ramping between the stages, and a bleed controlled to a conductivity setpoint;
     - several cells with lead and lag by run time, which `FanRunSeconds` would feed;
-    - alarms, and a safe state for the outputs, which `io.toml` does not declare.
+    - alarms.
 - When not to use this: a tower that runs one season, where the classic block is shorter, or
   seasons that differ in one setpoint, which is then a parameter rather than a template.
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the record, the templates, the cell and `Main`, and `oop/src/Tests.st`, the OOP project. The OOP
   project's `io.toml` declares a Modbus TCP device (unit 170 at `127.0.0.1:1512`) and an MQTT
-  broker at `127.0.0.1:1883`, and its `runtime.toml` starts an OPC UA server.
+  broker at `127.0.0.1:1883`, and its safe state stops the fans, the basin heater and the bleed;
+  its `runtime.toml` starts an OPC UA server.
 
 ### Integration map
 

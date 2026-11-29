@@ -144,6 +144,10 @@ It also exposes control and motion methods:
 
 `Release` runs the active command's classic block with `Execute` FALSE and
 copies the block's outputs into the command object (`Busy`, `Done`, `Error`).
+A stop holds the axis in Stopping while its block's `Execute` is TRUE, also when
+a later command became the active one, such as a move that the stopping axis
+refuses with `mcERR_InvalidState` or a buffered move waiting for the stop;
+`Release` then releases the stop too, and the axis leaves Stopping.
 The single-axis kernel behind this package has no motion profile yet: a discrete
 move (`MoveAbsolute`, `MoveRelative`, `MoveAdditive`) ends at the cycle that
 takes its `Execute` to FALSE, at once and with the axis at the target, and while

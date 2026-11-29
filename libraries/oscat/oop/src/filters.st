@@ -117,9 +117,8 @@ VAR
     StatusValue : BYTE;
     OutputValue : REAL;
     GainValue : REAL := REAL#1.0;
-    LastSample : REAL;
-    LastTime : DWORD;
-    Initialized : BOOL;
+    DerivFb : FT_DERIV;
+    InitialDeriv : FT_DERIV;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -127,8 +126,10 @@ ReadyValue := TRUE;
 ClearError();
 END_METHOD
 
+(* FT_DERIV has no reset input: a copy of an instance that was never called starts it afresh, so
+   that the next sample is its first (docs/IEC_DECISIONS.md, 2026-11-11). *)
 METHOD PUBLIC Reset
-Initialized := FALSE;
+DerivFb := InitialDeriv;
 OutputValue := REAL#0.0;
 ClearError();
 END_METHOD
@@ -162,23 +163,9 @@ METHOD PUBLIC Update : REAL
 VAR_INPUT
     Sample : REAL;
 END_VAR
-VAR
-    NowTime : DWORD;
-    DeltaUs : REAL;
-END_VAR
-NowTime := T_PLC_US();
-DeltaUs := UDINT_TO_REAL(T_PLC_ELAPSED(NOW := NowTime, LAST := LastTime));
-IF NOT Initialized THEN
-    Initialized := TRUE;
-    LastSample := Sample;
-    OutputValue := REAL#0.0;
-ELSIF DeltaUs > REAL#0.0 THEN
-    OutputValue := (Sample - LastSample) / DeltaUs * REAL#1000000.0 * GainValue;
-    LastSample := Sample;
-ELSE
-    OutputValue := REAL#0.0;
-END_IF;
-LastTime := NowTime;
+(* The classic FT_DERIV differentiates, as specification 31 section 1 requires of the OOP package. *)
+DerivFb(in := Sample, K := GainValue, run := TRUE);
+OutputValue := DerivFb.out;
 Update := OutputValue;
 END_METHOD
 

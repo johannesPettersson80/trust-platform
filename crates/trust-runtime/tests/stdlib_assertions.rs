@@ -1,6 +1,6 @@
 use trust_runtime::error::RuntimeError;
 use trust_runtime::stdlib::StandardLibrary;
-use trust_runtime::value::Value;
+use trust_runtime::value::{DateTimeValue, TimeOfDayValue, Value};
 
 #[test]
 fn assertion_functions_pass_when_conditions_hold() {
@@ -135,6 +135,31 @@ fn assertion_failure_messages_use_user_facing_value_strings() {
         lib.call("ASSERT_EQUAL", &[Value::Char(b'A'), Value::Char(b'B')])
             .unwrap_err(),
         "ASSERT_EQUAL failed: expected 'A', actual 'B'",
+    );
+    // Dates and times as IEC literals (specification 07): midnight against 13 078 374 ms, which
+    // is 03:37:58.374, and 2026-07-01-19:31:00, 1 782 934 260 000 ms after the epoch, against
+    // the epoch. Catches the raw ticks these messages used to show.
+    assert_assertion_message(
+        lib.call(
+            "ASSERT_EQUAL",
+            &[
+                Value::Tod(TimeOfDayValue::new(0)),
+                Value::Tod(TimeOfDayValue::new(13_078_374)),
+            ],
+        )
+        .unwrap_err(),
+        "ASSERT_EQUAL failed: expected TOD#00:00:00.000, actual TOD#03:37:58.374",
+    );
+    assert_assertion_message(
+        lib.call(
+            "ASSERT_EQUAL",
+            &[
+                Value::Dt(DateTimeValue::new(1_782_934_260_000)),
+                Value::Dt(DateTimeValue::new(0)),
+            ],
+        )
+        .unwrap_err(),
+        "ASSERT_EQUAL failed: expected DT#2026-07-01-19:31:00.000, actual DT#1970-01-01-00:00:00.000",
     );
 }
 
