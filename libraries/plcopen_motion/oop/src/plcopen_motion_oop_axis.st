@@ -2,6 +2,9 @@ FUNCTION_BLOCK MC_OopAxis IMPLEMENTS itfAxis
 VAR
     AxisData : AXIS_REF;
     ActiveKind : TRUST_OOP_ACTIVE_COMMAND_KIND := TRUST_OOP_ACTIVE_COMMAND_KIND#trustOopCommandNone;
+    (* TRUE from Stop until Release: StopFb's Execute is TRUE and holds the axis in Stopping, also
+       when a later command became the active one. *)
+    StopHeld : BOOL;
 
     Constants : MC_Constants;
     PowerFb : MC_Power;
@@ -419,6 +422,14 @@ CASE ActiveKind OF
 ELSE
     Updated := TRUE;
 END_CASE;
+(* A stop holds the axis in Stopping while its Execute is TRUE (PLCopen Part 1 v2.0 section 3.3,
+   Note 2), also under a later command: a move that the stopping axis refused, or a buffered one
+   that waits for the stop. Release ends the held stop too, so that the axis leaves Stopping. *)
+IF StopHeld AND (ActiveKind <> TRUST_OOP_ACTIVE_COMMAND_KIND#trustOopCommandStop) THEN
+    StopFb(Axis := AxisData, Execute := FALSE, Deceleration := LastStopDeceleration, Jerk := LastStopJerk);
+    Updated := UpdateStopCommand();
+END_IF;
+StopHeld := FALSE;
 ActiveKind := TRUST_OOP_ACTIVE_COMMAND_KIND#trustOopCommandNone;
 Ignored := Refresh();
 Release := WORD#16#0000;
@@ -538,6 +549,7 @@ END_VAR
 LastStopDeceleration := Deceleration;
 LastStopJerk := Jerk;
 StopFb(Axis := AxisData, Execute := TRUE, Deceleration := Deceleration, Jerk := Jerk);
+StopHeld := TRUE;
 ActiveKind := TRUST_OOP_ACTIVE_COMMAND_KIND#trustOopCommandStop;
 Ignored := Refresh();
 Updated := UpdateStopCommand();
