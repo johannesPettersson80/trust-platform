@@ -315,6 +315,13 @@ VAR
     Diverter3Out : BOOL;
     FeederOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ActiveSiloId : INT;
+    BlowerRunning : BOOL;
+    FeederRunning : BOOL;
+END_VAR
 
 IF NOT Configured THEN
     System.Initialize();
@@ -327,4 +334,7 @@ FeederOut := System.FeederRunning;
 Diverter1Out := System.ActiveSiloId = INT#1;
 Diverter2Out := System.ActiveSiloId = INT#2;
 Diverter3Out := System.ActiveSiloId = INT#3;
+ActiveSiloId := System.ActiveSiloId;
+BlowerRunning := System.BlowerRunning;
+FeederRunning := System.FeederRunning;
 END_PROGRAM

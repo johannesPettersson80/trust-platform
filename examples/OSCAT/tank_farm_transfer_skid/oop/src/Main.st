@@ -329,6 +329,13 @@ VAR
     AlarmLampOut : BOOL;
     AlarmHornOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ChildCount : INT;
+    StoppedCount : INT;
+    ActiveAlarmCount : INT;
+END_VAR
 
 IF NOT Configured THEN
     Farm.Initialize();
@@ -358,4 +365,7 @@ END_FOR;
 AreaStoppedOut := Farm.StoppedCount > INT#0;
 AlarmLampOut := TanksInAlarm > INT#0;
 AlarmHornOut := Farm.UnackedAlarmCount > INT#0;
+ChildCount := Farm.ChildCount;
+StoppedCount := Farm.StoppedCount;
+ActiveAlarmCount := Farm.ActiveAlarmCount;
 END_PROGRAM

@@ -592,6 +592,7 @@ VAR
 END_VAR
 IF rst THEN
 	piwl(rst := TRUE);
+	piwl.RST := FALSE;
 ELSE
 	IF TN = 0.0 THEN
 		piwl(in := IN * KP, KP := 1.0, KI := 0.0, LIM_L := LIM_L, LIM_H := LIM_H);
@@ -1409,6 +1410,7 @@ VAR
 END_VAR
 IF rst THEN
 	int1(rst := TRUE);
+	int1.rst := FALSE;
 	C := 0.0;
 	Y := 0.0;
 ELSIF e THEN

@@ -166,6 +166,13 @@ VAR
     BackwashValveOut : BOOL;
     RinseValveOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    LastStep : INT;
+    LastRequiredSeconds : INT;
+    ReadyForService : BOOL;
+END_VAR
 
 IF NOT Configured THEN
     Backwash.Initialize();
@@ -174,4 +181,7 @@ END_IF;
 Result := Backwash.Update(FilterType := FilterType, StartBackwash := StartBackwash, TurbidityNtu := INT_TO_REAL(TurbidityRaw) / REAL#10.0, FlowOk := FlowOk);
 BackwashValveOut := Result.LastStep = INT#20;
 RinseValveOut := Result.LastStep = INT#30;
+LastStep := Backwash.LastStep;
+LastRequiredSeconds := Backwash.LastRequiredSeconds;
+ReadyForService := Backwash.ReadyForService;
 END_PROGRAM

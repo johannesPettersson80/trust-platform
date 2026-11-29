@@ -575,6 +575,13 @@ VAR
     BatchCompleteOut : BOOL;
     AlarmOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    State : INT;
+    RecipeId : INT;
+    BatchComplete : BOOL;
+END_VAR
 
 IF NOT Initialized THEN
     Reactor.Initialize();
@@ -588,4 +595,7 @@ CoolingValveRaw := REAL_TO_INT(Reactor.CoolingValve);
 AgitatorSpeedRaw := REAL_TO_INT(Reactor.AgitatorSpeed);
 BatchCompleteOut := Reactor.BatchComplete;
 AlarmOut := Reactor.AlarmActive;
+State := Reactor.State;
+RecipeId := Reactor.RecipeId;
+BatchComplete := Reactor.BatchComplete;
 END_PROGRAM

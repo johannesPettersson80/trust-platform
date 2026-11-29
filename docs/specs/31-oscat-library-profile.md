@@ -118,6 +118,16 @@ new day included. Upstream OSCAT 3.33 compares the local time with `SUN_RISE` an
 `SUN_SET` before it works out the new day's values, so its first call compared it with
 00:00 and reported night at any hour, and the first call of a day used the day
 before's times; truST works out the day's values first.
+`RTC_MS`, which `RTC_2` and the OSCAT OOP library's `RtcClock` use, SHALL add every
+whole second that has passed since its last call, and keep the rest in `XMS`, so that
+a caller slower than once a second, such as a task of 10 s, keeps time. Upstream
+OSCAT 3.33 adds at most one second a call: its clock falls behind, and its
+millisecond count grows until the `INT` overflows, which truST's checked arithmetic
+reports as a fault.
+`DEG_TO_DIR` SHALL name 4, 8 or 16 compass points for `N` = 1, 2 and 3, as upstream
+documents, and 16 points for any other `N`. Upstream's formula answers `N` for every
+angle when `N` is 4 or more; truST keeps the 16 points that its port gives, and the
+OSCAT OOP library's `AutomationContext.DirectionName` passes the documented 3.
 String operations SHALL honor the declared bounds and returned status/count
 contract rather than silently extending or truncating outside that contract.
 
@@ -139,7 +149,10 @@ The Chapters 20 through 24 public functions and function blocks SHALL implement
 the conversion, calibration, threshold, alarm, calculation, controller, and
 driver behavior stated in the classic guide. Stateful blocks SHALL retain only
 their own instance state and SHALL honor the documented initialization, reset,
-limit, and alarm transitions.
+limit, and alarm transitions. A reset SHALL clear only the state it documents,
+and the block SHALL work again in the first scan its reset input is FALSE, as
+upstream OSCAT's `FT_PIDWL`, which `CTRL_PID` uses, and `HEAT_METER` do: each
+clears its inner integrator's reset right after it resets it.
 
 ### 2.6 Buffer and list behavior
 

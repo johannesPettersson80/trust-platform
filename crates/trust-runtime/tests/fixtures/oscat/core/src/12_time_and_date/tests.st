@@ -382,3 +382,60 @@ END_TEST_PROGRAM
 TEST_PROGRAM oscat_multime_scales_a_time_of_hours
 ASSERT_EQUAL(EXPECTED := DWORD#21600000, ACTUAL := TIME_TO_DWORD(MULTIME(t := T#3h, M := REAL#2.0)));
 END_TEST_PROGRAM
+
+(* RTC_MS keeps time when it is called every 10 s: set to 2026-01-01 00:00:00 in the first scan, it
+   reads 00:01:00 and 0 ms six calls later. Catches the clock that adds at most one second a call, as
+   upstream OSCAT's does: it would read 00:00:06, and its millisecond count, 9 000 more at each call,
+   would overflow its INT before then. *)
+{attribute 'test_cycle' := 'T#10s'}
+TEST_PROGRAM oscat_rtc_ms_keeps_time_called_every_ten_seconds
+VAR
+    Clock : RTC_MS;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+Clock(SET_RTC := Cycle = 1, SDT := DT#2026-01-01-00:00:00, SMS := INT#0);
+IF Cycle = 7 THEN
+    ASSERT_EQUAL(EXPECTED := DT#2026-01-01-00:01:00, ACTUAL := Clock.XDT);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Clock.XMS);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* RTC_MS keeps time when it is called once a minute: 00:02:00 and 0 ms two calls after it is set.
+   Catches a clock that adds at most one second a call. *)
+{attribute 'test_cycle' := 'T#60s'}
+TEST_PROGRAM oscat_rtc_ms_keeps_time_called_every_minute
+VAR
+    Clock : RTC_MS;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+Clock(SET_RTC := Cycle = 1, SDT := DT#2026-01-01-00:00:00, SMS := INT#0);
+IF Cycle = 3 THEN
+    ASSERT_EQUAL(EXPECTED := DT#2026-01-01-00:02:00, ACTUAL := Clock.XDT);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Clock.XMS);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM
+
+(* RTC_MS carries its milliseconds into seconds when it is called every 300 ms: 300, 600 and 900 ms
+   after it is set, then 00:00:01 and 200 ms at the fourth call. Catches a clock that drops the rest
+   of a second, or that adds a second before a whole one has passed. *)
+{attribute 'test_cycle' := 'T#300ms'}
+TEST_PROGRAM oscat_rtc_ms_carries_milliseconds_into_seconds
+VAR
+    Clock : RTC_MS;
+    Cycle : INT;
+END_VAR
+
+Cycle := Cycle + 1;
+Clock(SET_RTC := Cycle = 1, SDT := DT#2026-01-01-00:00:00, SMS := INT#0);
+IF Cycle = 5 THEN
+    ASSERT_EQUAL(EXPECTED := DT#2026-01-01-00:00:01, ACTUAL := Clock.XDT);
+    ASSERT_EQUAL(EXPECTED := INT#200, ACTUAL := Clock.XMS);
+    TEST_FINISHED();
+END_IF;
+END_TEST_PROGRAM

@@ -404,6 +404,13 @@ VAR
     RejectOut : BOOL;
     FaultOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    CurrentStateId : INT;
+    RejectCount : DWORD;
+    RecipeValid : BOOL;
+END_VAR
 
 IF NOT Configured THEN
     Filler.Initialize();
@@ -416,4 +423,7 @@ Filler.Update(StartCommand := StartCommand, VialPresent := VialPresent, FillDone
 PumpRunOut := Filler.CurrentStateId = INT#20;
 RejectOut := Filler.CurrentStateId = INT#40;
 FaultOut := Filler.CurrentStateId = INT#90;
+CurrentStateId := Filler.CurrentStateId;
+RejectCount := Filler.RejectCount;
+RecipeValid := Filler.RecipeValid;
 END_PROGRAM

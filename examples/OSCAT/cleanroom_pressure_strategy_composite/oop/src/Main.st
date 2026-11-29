@@ -220,10 +220,20 @@ VAR
     AlarmOut : BOOL;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ActiveModeId : INT;
+    SupplyDamperCommand : REAL;
+    AlarmCount : INT;
+END_VAR
 IF NOT Initialized THEN
     Cascade.Initialize();
     Initialized := TRUE;
 END_IF;
 SupplyDamperRaw := REAL_TO_INT(Cascade.Update(ModeRequest := ModeRequest, Room1Pressure := INT_TO_REAL(Room1PressureRaw), Room2Pressure := INT_TO_REAL(Room2PressureRaw), DoorOpen := DoorOpen));
 AlarmOut := Cascade.AlarmCount > INT#0;
+ActiveModeId := Cascade.ActiveModeId;
+SupplyDamperCommand := Cascade.SupplyDamperCommand;
+AlarmCount := Cascade.AlarmCount;
 END_PROGRAM

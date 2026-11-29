@@ -321,6 +321,13 @@ VAR
     DivertValveOut : BOOL;
     AlarmOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    BatchAborted : BOOL;
+    LastHandlerId : INT;
+    RequiredTemperature : REAL;
+END_VAR
 
 IF NOT Configured THEN
     Pasteurizer.Initialize();
@@ -332,4 +339,7 @@ Result := Pasteurizer.Update(RecipeId := RecipeId, ProductTemp := INT_TO_REAL(Pr
 ForwardValveOut := Result.Forward;
 DivertValveOut := Result.Divert;
 AlarmOut := Result.Alarm;
+BatchAborted := Pasteurizer.BatchAborted;
+LastHandlerId := Pasteurizer.LastHandlerId;
+RequiredTemperature := Result.RequiredTemperature;
 END_PROGRAM

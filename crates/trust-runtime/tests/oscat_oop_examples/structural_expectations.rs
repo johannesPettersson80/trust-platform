@@ -514,3 +514,31 @@ fn every_oscat_output_that_drives_an_actuator_has_a_safe_state() {
         );
     }
 }
+
+/// The OSCAT folder README is the index of the pairs (specification 25 §3.5): its table links each
+/// example folder's README once, and no other. Catches an example added without its row, a row
+/// left for a folder that is gone, and a row that names a folder twice.
+#[test]
+fn the_oscat_index_links_every_example_once() {
+    let index =
+        std::fs::read_to_string(oscat_examples_root().join("README.md")).expect("the OSCAT index");
+    let mut linked: Vec<String> = index
+        .lines()
+        .filter(|line| line.starts_with("| ["))
+        .filter_map(|line| line.split("](./").nth(1))
+        .filter_map(|rest| rest.split("/README.md)").next())
+        .map(str::to_string)
+        .collect();
+    linked.sort();
+    let mut folders: Vec<String> = oscat_example_dirs()
+        .iter()
+        .map(|dir| {
+            dir.file_name()
+                .expect("an example folder")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    folders.sort();
+    assert_eq!(linked, folders);
+}
