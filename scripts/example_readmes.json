@@ -52,11 +52,6 @@
 
 
 
-    "examples/OSCAT/dairy_separator_adapter_state/README.md",
-
-    "examples/OSCAT/dairy_separator_adapter_state/non-oop/README.md",
-
-    "examples/OSCAT/dairy_separator_adapter_state/oop/README.md",
 
 
 
@@ -70,41 +65,6 @@
 
 
 
-    "examples/OSCAT/hvac_air_handling_unit/README.md",
-
-    "examples/OSCAT/hvac_air_handling_unit/non-oop/README.md",
-
-    "examples/OSCAT/hvac_air_handling_unit/oop/README.md",
-
-
-
-
-
-
-
-
-
-
-    "examples/OSCAT/mixed_vendor_vfd_adapter/README.md",
-
-    "examples/OSCAT/mixed_vendor_vfd_adapter/non-oop/README.md",
-
-    "examples/OSCAT/mixed_vendor_vfd_adapter/oop/README.md",
-
-    "examples/OSCAT/multi_product_batch_reactor/README.md",
-
-    "examples/OSCAT/multi_product_batch_reactor/non-oop/README.md",
-
-    "examples/OSCAT/multi_product_batch_reactor/oop/README.md",
-
-
-
-
-    "examples/OSCAT/pasteurizer_quality_chain/README.md",
-
-    "examples/OSCAT/pasteurizer_quality_chain/non-oop/README.md",
-
-    "examples/OSCAT/pasteurizer_quality_chain/oop/README.md",
 
 
 
@@ -118,17 +78,36 @@
 
 
 
-    "examples/OSCAT/refinery_temperature_conditioning/README.md",
 
-    "examples/OSCAT/refinery_temperature_conditioning/non-oop/README.md",
 
-    "examples/OSCAT/refinery_temperature_conditioning/oop/README.md",
 
-    "examples/OSCAT/robotic_palletizer_command_state/README.md",
 
-    "examples/OSCAT/robotic_palletizer_command_state/non-oop/README.md",
 
-    "examples/OSCAT/robotic_palletizer_command_state/oop/README.md",
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

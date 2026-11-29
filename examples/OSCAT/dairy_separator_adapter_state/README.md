@@ -1,197 +1,205 @@
-# Dairy Separator — Adapter + State
+# Dairy Separator: Spin Up, Separate, Clean, and Stop on a Fault
 
-A dairy cream separator runs a high-speed bowl (6000+ RPM) through a
-multi-phase production cycle: idle → spin-up → production →
-intermittent discharge → optional CIP wash → fault recovery.
-Vibration and drive status come from one of two VFD families (ABB or
-Siemens), each with its own status-word bit layout and fault-code
-namespace. The OOP version uses **Adapter** so the controller talks
-one `ISeparatorDrive` interface regardless of vendor, and **State** so
-each phase owns its own transition rules.
+A dairy separator spins its bowl at more than 6000 rpm to separate cream from skim milk. Run the
+classic version, one function block with a state number, and the OOP version, in which an adapter
+per drive maker reads the drive's status word and an object per state picks the next one. Then watch
+tests in simulated time spin the bowl up, produce, discharge, clean, stop, fault and reset. You learn
+which bits of the ABB and Siemens status words mean running and a fault, why a separator is cleaned
+at full speed, and why a reset must never restart the bowl.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (127 lines). Use it
-when:
+- The ABB Drives profile and the PROFIdrive status word ZSW1 both put running at bit 2 (RDY_REF,
+  operation enabled) and a fault at bit 3 (TRIPPED, fault present). This example read its Siemens
+  drive's running from bit 10, which in ZSW1 only says that a comparison speed is reached, so a bowl
+  spinning up read as stopped.
+- A separator is cleaned in place at full speed with the feed closed, so cleaning starts from
+  production, or once the bowl is at speed, never at rest. This example opened the CIP valve at rest,
+  and its OOP version stopped the drive to clean. Its classic program opened the discharge and CIP
+  valves straight from the operator's requests, in every state.
+- A fault stops the drive and keeps its cause in the fault code until a reset, once the cause has
+  gone. The reset leaves the separator idle until start is pressed again. This example could never
+  leave its fault state, nor stop the bowl with the start command, and neither of its programs had an
+  output to run the drive.
 
-- One drive vendor is locked in for the lifetime of the skid.
-- The phase set is small and never changes (idle/spinning/done).
-- No CIP integration needed (clean-out is manual).
+## What you need
 
-The OOP version costs about 4.4× the lines. It earns that cost when
-two or more drive vendors must be supported, when CIP is intertwined
-with production, when vibration trip logic is shared across phases,
-and when SCADA wants one fault-code namespace.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicDairySeparator.Update` (lines 11-86 of `non-oop/src/Main.st`)
-mixes vendor decoding (`UseSiemens` IF picks bit 0x0400 vs 0x0004,
-fault prefix `0x5000_____` vs `0xD000_____`) with the phase state
-machine (one `ELSIF StateValue = N` per phase) inside one method.
-Adding a third vendor means another `IF UseSiemens` arm and a
-duplicated decode block; adding a Cooldown phase means another `ELSIF
-StateValue = INT#50` arm and re-checking that the fault transition
-list still includes it. Vibration trip logic is duplicated at the top
-of each state arm. By the third commissioning revision the procedural
-method is long, branchy, and the most-edited file in the project.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/non-oop
+    ```
+
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/dairy_separator_adapter_state/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicSeparatorSpinsUpProducesCleansAndStops (src/Tests.st) [0ms]
+    PASS [2/2] TEST_PROGRAM::ClassicSeparatorFaultHoldsUntilReset (src/Tests.st) [0ms]
+    2 passed, 0 failed, 0 errors (6369ms)
+    ```
+
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicDairySeparator` reads both makers'
+   status words with the same bits:
+
+    ```st
+    DriveRunning := (StatusWord AND WORD#16#0004) <> WORD#0;
+    DriveFault := (StatusWord AND WORD#16#0008) <> WORD#0;
+    ```
+
+    It keeps its state in `StateId`: idle 0, spin-up 10, production 20, discharge 30, cleaning 40
+    and fault 90. The bowl is at speed while the drive runs and the speed sensor reads at least
+    6000 rpm. A press of start, the rising edge that the standard function block `R_TRIG` detects,
+    spins the bowl up, and the start command off stops it. Each valve opens only in its own state,
+    and the drive runs in spin-up, production, discharge and cleaning.
+
+3. Run the OOP project's tests:
+
+    ```bash
+    trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/oop
+    ```
+
+    ```text
+    Running 3 ST test(s) in examples/OSCAT/dairy_separator_adapter_state/oop
+    PASS [1/3] TEST_PROGRAM::SeparatorSpinsUpProducesCleansAndStops (src/Tests.st) [0ms]
+    PASS [2/3] TEST_PROGRAM::SeparatorFaultHoldsUntilReset (src/Tests.st) [0ms]
+    PASS [3/3] TEST_PROGRAM::AdaptersReadTheirMakersBits (src/Tests.st) [0ms]
+    3 passed, 0 failed, 0 errors (8405ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. Each drive maker has an adapter implementing
+   `ISeparatorDrive`, which names the bits as its maker does:
+
+    ```st
+    VAR CONSTANT
+        ZSW1_OPERATION_ENABLED : WORD := WORD#16#0004;
+        ZSW1_FAULT_PRESENT : WORD := WORD#16#0008;
+    END_VAR
+    ```
+
+    A run command goes to the drive, but only the status word says whether the drive runs. Each
+    state, `IdleState` to `FaultState`, implements `ISeparatorState` and names the next state.
+    `SeparatorController` knows the drive and the states only by their interfaces. It runs the drive
+    and opens the valve of its state, and it keeps the code of the fault that stopped it.
+    `Main` sets the separator up in its first scan.
+
+5. Read `SeparatorSpinsUpProducesCleansAndStops` at the start of `oop/src/Tests.st`. With
+   `{attribute 'test_cycle' := 'T#50ms'}`, the task's cycle, and `TEST_FINISHED()`, it runs for 140
+   cycles, 7 s of simulated time. It plays a Siemens drive: while the run command is on, the bowl
+   gains 100 rpm a scan.
+
+## What happened
+
+**Spin-up, production, discharge, cleaning, stop.** Cleaning and a discharge are selected at rest in
+cycles 1 to 5: no valve opens. Start is pressed in cycle 10, and the bowl spins up. In cycle 40 it
+turns at 3000 rpm and the drive runs, its status word 16#0337 with bit 2 set but not bit 10. In cycle
+70 it reaches 6000 rpm, and production opens the feed valve. A discharge request in cycles 100 to 103
+discharges with the feed closed. Cleaning selected from cycle 120 closes the feed and opens the CIP
+valve, with the drive still running. The start command off in cycle 140 stops the drive and closes
+every valve. The second Try-it puts back this example's Siemens bit, and the drive reads as stopped
+while the bowl spins up.
+
+**A fault holds until a reset, and the reset does not restart.** The second test plays an ABB drive
+with start held from cycle 1: production from cycle 2.
+- A vibration of 9.5 mm/s in cycle 10 is a fault: the drive stops, the feed closes, and the fault
+  code is ABB's tag with F1, 16#D00000F1. The vibration has gone from cycle 11, but the fault holds
+  until the reset in cycle 15. The separator then stays idle although start is still held; it takes
+  a new press, in cycle 21.
+- In cycle 30 the bowl drops to 5800 rpm while producing: a loss of speed, 16#D00000F2.
+- In cycle 40 the drive trips at rest, 16#0238, with ABB's fault 16#2310, overcurrent: 16#D0002310.
+  A reset in cycle 45, while the drive is still tripped, changes nothing.
+
+The first Try-it starts on the level of the start command, and the reset in cycle 15 restarts the
+bowl by itself.
+
+**The makers' fault numbers.** `AdaptersReadTheirMakersBits` decodes each maker's words. A Siemens
+drive reports fault F07801, motor overcurrent, as the number 7801, 16#1E79, and its adapter tags it
+16#50001E79. A run command alone does not make a drive run.
 
 ```mermaid
-classDiagram
-    class ISeparatorDrive {
-        <<interface>>
-        +IsRunning : BOOL
-        +IsAtSpeed : BOOL
-        +HasFault : BOOL
-        +BowlSpeedRpm : REAL
-        +VibrationMmS : REAL
-        +FaultCode : DWORD
-        +Decode(StatusWord, SpeedFeedbackRpm, VibrationMmSRaw, FaultRaw)
-        +Run(SpeedSetpointRpm)
-        +Stop()
-    }
-    ISeparatorDrive <|.. AbbSeparatorDriveAdapter
-    ISeparatorDrive <|.. SiemensSeparatorDriveAdapter
-
-    class ISeparatorState {
-        <<interface>>
-        +StateId : INT
-        +OnExecute(StartCommand, DischargeRequest, CipMode, AtSpeed, DriveFault, VibrationHigh) INT
-    }
-    ISeparatorState <|.. IdleState
-    ISeparatorState <|.. SpinUpState
-    ISeparatorState <|.. ProductionState
-    ISeparatorState <|.. DischargeState
-    ISeparatorState <|.. CipState
-    ISeparatorState <|.. FaultState
-
-    class SeparatorController {
-        +Initialize()
-        +InjectDriveStatus(UseSiemens, StatusWord, SpeedFeedbackRpm, VibrationMmSRaw, FaultRaw)
-        +Update(StartCommand, DischargeRequest, CipMode, UseSiemens) INT
-        +StateId : INT
-        +FeedValveOpen : BOOL
-        +DischargeValveOpen : BOOL
-        +CipValveOpen : BOOL
-        +BowlRunning : BOOL
-        +NormalizedFaultCode : DWORD
-    }
-    SeparatorController *-- AbbSeparatorDriveAdapter : AbbDrive
-    SeparatorController *-- SiemensSeparatorDriveAdapter : SiemensDrive
-    SeparatorController o-- ISeparatorDrive : Drive
-    SeparatorController *-- IdleState
-    SeparatorController *-- SpinUpState
-    SeparatorController *-- ProductionState
-    SeparatorController *-- DischargeState
-    SeparatorController *-- CipState
-    SeparatorController *-- FaultState
-    SeparatorController o-- ISeparatorState : Current
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> SpinUp: start pressed
+    SpinUp --> Production: at speed
+    SpinUp --> Cleaning: at speed, cleaning selected
+    Production --> Discharge: discharge requested
+    Discharge --> Production: request over
+    Production --> Cleaning: cleaning selected
+    Cleaning --> Production: cleaning over
+    Production --> Idle: start off, as from spin-up, discharge and cleaning
+    Production --> Fault: speed lost, or a drive fault or high vibration from any state
+    Fault --> Idle: reset, once the cause has gone
 ```
 
-The two interfaces, both adapter FBs, the six state FBs, and
-`SeparatorController` are all defined in this example. The OSCAT
-library is not directly composed here.
+## Try it yourself
 
-State id numbering: `0=Idle, 10=SpinUp, 20=Production, 30=Discharge,
-40=Cip, 90=Fault`.
+- Start on the level of the start command in the classic block: in `non-oop/src/Main.st`, change
+  `IF StartPressed.Q THEN` to `IF StartCommand THEN` and run the classic tests again:
 
-## What happens at runtime
+    ```bash
+    trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/non-oop
+    ```
 
-```mermaid
-sequenceDiagram
-    participant Main
-    participant C as SeparatorController
-    participant D as Drive (ISeparatorDrive)
-    participant S as Current (ISeparatorState)
-    Main->>C: InjectDriveStatus(UseSiemens, StatusWord, SpeedFeedbackRpm, VibrationMmSRaw, FaultRaw)
-    C->>D: Decode(...)
-    Main->>C: Update(StartCommand, DischargeRequest, CipMode, UseSiemens)
-    C->>C: SelectDrive (ABB or Siemens)
-    C->>S: OnExecute(... AtSpeed := D.IsAtSpeed, DriveFault := D.HasFault, VibrationHigh := D.VibrationMmS > 8.0 ...)
-    S-->>C: NextStateId
-    alt NextStateId differs from Current.StateId
-        C->>C: ResolveState(NextStateId)
-        Note over C: switch Current
-    end
-    alt SpinUp
-        C->>D: Run(SpeedSetpointRpm := 6500)
-    else Production
-        C->>D: Run(SpeedSetpointRpm := 6500); FeedValveOpen := TRUE
-    else Discharge
-        C->>D: Run(SpeedSetpointRpm := 6200); DischargeValveOpen := TRUE
-    else CIP
-        C->>D: Stop(); CipValveOpen := TRUE
-    end
-    C-->>Main: StateId
-```
+    ```text
+    FAIL [2/2] TEST_PROGRAM::ClassicSeparatorFaultHoldsUntilReset src/Tests.st:121 [0ms]
+        reason   : ASSERT_EQUAL failed: expected 0, actual 20 (cycle 19, t = T#900ms)
+    1 passed, 1 failed, 0 errors (6589ms)
+    ```
 
-## The keystone
+    The reset in cycle 15 restarts the bowl, and by cycle 19 it produces again without anyone
+    pressing start. Change it back afterwards.
+- Put back this example's Siemens running bit in the OOP adapter: in `oop/src/Main.st`, change
+  `ZSW1_OPERATION_ENABLED : WORD := WORD#16#0004;` to
+  `ZSW1_OPERATION_ENABLED : WORD := WORD#16#0400;` and run the OOP tests again:
 
-```st
-(* SeparatorController.Update — vendor-neutral state dispatch *)
-SelectDrive(UseSiemens := UseSiemens);
-NextStateId := Current.OnExecute(StartCommand := StartCommand,
-    DischargeRequest := DischargeRequest, CipMode := CipMode,
-    AtSpeed := Drive.IsAtSpeed,
-    DriveFault := Drive.HasFault,
-    VibrationHigh := Drive.VibrationMmS > REAL#8.0);
-IF NextStateId <> Current.StateId THEN
-    Current := ResolveState(StateId := NextStateId);
-END_IF;
-```
+    ```bash
+    trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/oop
+    ```
 
-Vendor decoding lives only inside each adapter's `Decode`. Each state
-inspects `AtSpeed`, `DriveFault`, and `VibrationHigh` through the
-interface. Adding a Cooldown phase is a new FB plus one
-`ResolveState` arm — no edit to the existing five states. Replacing
-the Siemens drive with a Schneider drive is a new
-`SchneiderSeparatorDriveAdapter IMPLEMENTS ISeparatorDrive` and one
-assignment in `SelectDrive`.
+    ```text
+    FAIL [1/3] TEST_PROGRAM::SeparatorSpinsUpProducesCleansAndStops src/Tests.st:45 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE (cycle 40, t = T#1950ms)
+    FAIL [3/3] TEST_PROGRAM::AdaptersReadTheirMakersBits src/Tests.st:168 [0ms]
+        reason   : ASSERT_TRUE expected TRUE, got FALSE
+    1 passed, 2 failed, 0 errors (8388ms)
+    ```
 
-## Patterns used
+    Bit 10 is the comparison speed: a drive spinning the bowl up reads as stopped. Change it back
+    afterwards.
+- Add a time limit to the spin-up: a bowl that has not reached its speed within 2 s is a fault.
+  Work out in which cycle the first test's bowl would trip.
 
-- [Adapter](../../../docs/guides/oop-concepts-in-st.md#adapter)
-- [State](../../../docs/guides/oop-concepts-in-st.md#state)
+## Reference
 
-ST mechanics used:
+- Patterns used: [adapter](../../../docs/guides/oop-concepts-in-st.md#adapter) and
+  [state](../../../docs/guides/oop-concepts-in-st.md#state), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- The bits: the ABB Drives profile (status word bits 2, RDY_REF, and 3, TRIPPED) and the PROFIdrive
+  status word ZSW1 of the Siemens drive (bits 2, operation enabled, 3, fault present, and 10,
+  comparison speed reached). The fault numbers: ABB's 2310, overcurrent, and Siemens's F07801, motor
+  overcurrent.
+- What the example leaves out:
+  - each maker's control word, of which the run command here is one bit;
+  - a time limit on the spin-up;
+  - the water that pushes the product out before cleaning, and the discharges a cleaning program
+    makes;
+  - watching the coasting bowl until it stands still, which an interlock on the bowl's hood needs.
+- When not to use this: a separator whose maker supplies its own control unit, as most do, where the
+  PLC only sends commands and reads states.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interfaces, the adapters, the states, the controller and `Main`, and `oop/src/Tests.st`, the
+  OOP project. Both programs read the bowl's speed in rpm from a speed sensor and the vibration in
+  tenths of a mm/s. The OOP project's `io.toml` declares a Modbus RTU link (unit 41 on
+  `/dev/ttyUSB4`) and an MQTT broker at `127.0.0.1:1883`, and its safe state closes the three valves
+  and drops the drive's run command; its `runtime.toml` starts an OPC UA server.
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
-
-## What this demo doesn't show
-
-- **Real drive polling.** `InjectDriveStatus` feeds the status word
-  and speed feedback synthetically. Production code would bind the
-  vendor's Modbus registers to each adapter through `io.toml` and
-  `Configuration.st`.
-- **Speed ramping.** `Run(SpeedSetpointRpm := 6500)` is a step
-  command. Real separator drives ramp speed (5–10 minutes typical) to
-  protect bowl mechanics; this demo's adapter simulates instant
-  attainment by pinning `BowlSpeedRpmValue` to the setpoint.
-- **CIP recipe.** `CipState` exists but its body is one transition
-  rule (CIP off → Idle). A full CIP wash would chain pre-rinse →
-  caustic → rinse → acid through internal substates; that is
-  `cip_wash_state/oop`'s job.
-- **Vibration trending.** The vibration trip is a single threshold
-  (`> 8.0 mm/s`). A real skid uses RMS over a window plus a slower
-  alarm threshold. The demo trips on the raw instantaneous reading.
-- **Multi-bowl banks.** This demo wires one separator. A creamery
-  typically runs two or three in parallel with rebalanced production
-  load.
-
-## When NOT to use this
-
-- Single-vendor skid with one fixed phase sequence.
-- A bowl that runs continuously without a discharge cycle (no
-  intermittent solids ejection).
-- Greenfield project where CIP is performed manually and not
-  PLC-orchestrated.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -199,6 +207,7 @@ ST mechanics used:
 | `Separator.DischargeRequest` | `%IX0.1` | IN |
 | `Separator.CipMode` | `%IX0.2` | IN |
 | `Separator.UseSiemensDrive` | `%IX0.3` | IN |
+| `Separator.FaultReset` | `%IX0.4` | IN |
 | `Separator.StatusWordRaw` | `%IW2` | IN |
 | `Separator.SpeedFeedbackRaw` | `%IW4` | IN |
 | `Separator.VibrationRaw` | `%IW6` | IN |
@@ -206,42 +215,4 @@ ST mechanics used:
 | `Separator.FeedValveOut` | `%QX0.0` | OUT |
 | `Separator.DischargeValveOut` | `%QX0.1` | OUT |
 | `Separator.CipValveOut` | `%QX0.2` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-rtu` (slave 41 on `/dev/ttyUSB4`,
-19200/even, 500 ms timeout), `mqtt` (broker `127.0.0.1:1883`,
-topics `dairy/separator/01/cmd` in,
-`dairy/separator/01/event` out).
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:dairy-separator-adapter-state`):
-`Separator.StateId`, `Separator.BowlRunning`,
-`Separator.FeedValveOpen`, `Separator.NormalizedFaultCode`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/non-oop
-trust-dev test --project examples/OSCAT/dairy_separator_adapter_state/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Adapter + State. The OOP version moves decisions behind
-named function-block instances and an interface contract; the non-oop
-version inlines those decisions in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.
+| `Separator.DriveRunOut` | `%QX0.3` | OUT |
