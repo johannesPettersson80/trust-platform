@@ -103,7 +103,7 @@ Primary conformance evidence for the current port is the ST core fixture:
 
 Current conformance status of the full core fixture:
 
-- `133` tests
+- `136` tests
 - `0` failures
 - `0` errors
 
