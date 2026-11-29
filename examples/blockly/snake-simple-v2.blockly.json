@@ -4,74 +4,112 @@
     "blocks": [
       {
         "type": "variables_set",
-        "id": "block_1",
+        "id": "block_34",
         "x": 100,
         "y": 50,
         "fields": {
           "VAR": {
-            "id": "var_position"
+            "id": "var_ticks"
           }
         },
         "inputs": {
           "VALUE": {
             "block": {
-              "type": "math_number",
-              "id": "block_2",
+              "type": "math_arithmetic",
+              "id": "block_33",
               "fields": {
-                "NUM": 0
+                "OP": "ADD"
+              },
+              "inputs": {
+                "A": {
+                  "block": {
+                    "type": "variables_get",
+                    "id": "block_31",
+                    "fields": {
+                      "VAR": {
+                        "id": "var_ticks"
+                      }
+                    }
+                  }
+                },
+                "B": {
+                  "block": {
+                    "type": "math_number",
+                    "id": "block_32",
+                    "fields": {
+                      "NUM": 1
+                    }
+                  }
+                }
               }
             }
           }
         },
         "next": {
           "block": {
-            "type": "variables_set",
-            "id": "block_3",
-            "fields": {
-              "VAR": {
-                "id": "var_direction"
-              }
-            },
+            "type": "controls_if",
+            "id": "block_38",
             "inputs": {
-              "VALUE": {
+              "IF0": {
                 "block": {
-                  "type": "math_number",
-                  "id": "block_4",
+                  "type": "logic_compare",
+                  "id": "block_37",
                   "fields": {
-                    "NUM": 1
+                    "OP": "GTE"
+                  },
+                  "inputs": {
+                    "A": {
+                      "block": {
+                        "type": "variables_get",
+                        "id": "block_35",
+                        "fields": {
+                          "VAR": {
+                            "id": "var_ticks"
+                          }
+                        }
+                      }
+                    },
+                    "B": {
+                      "block": {
+                        "type": "math_number",
+                        "id": "block_36",
+                        "fields": {
+                          "NUM": 10
+                        }
+                      }
+                    }
                   }
                 }
-              }
-            },
-            "next": {
-              "block": {
-                "type": "controls_whileUntil",
-                "id": "block_5",
-                "fields": {
-                  "MODE": "WHILE"
-                },
-                "inputs": {
-                  "BOOL": {
-                    "block": {
-                      "type": "logic_boolean",
-                      "id": "block_6",
-                      "fields": {
-                        "BOOL": "TRUE"
+              },
+              "DO0": {
+                "block": {
+                  "type": "variables_set",
+                  "id": "block_2",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_ticks"
+                    }
+                  },
+                  "inputs": {
+                    "VALUE": {
+                      "block": {
+                        "type": "math_number",
+                        "id": "block_1",
+                        "fields": {
+                          "NUM": 0
+                        }
                       }
                     }
                   },
-                  "DO": {
+                  "next": {
                     "block": {
-                      "type": "io_digital_write",
-                      "id": "block_7",
-                      "fields": {
-                        "ADDRESS": "%QX0.0"
-                      },
+                      "type": "controls_if",
+                      "id": "block_10",
                       "inputs": {
-                        "VALUE": {
+                        "IF0": {
                           "block": {
                             "type": "logic_compare",
-                            "id": "block_8",
+                            "id": "block_5",
                             "fields": {
                               "OP": "EQ"
                             },
@@ -79,20 +117,64 @@
                               "A": {
                                 "block": {
                                   "type": "variables_get",
-                                  "id": "block_9",
+                                  "id": "block_3",
                                   "fields": {
                                     "VAR": {
-                                      "id": "var_position"
+                                      "id": "var_backward"
                                     }
                                   }
                                 }
                               },
                               "B": {
                                 "block": {
-                                  "type": "math_number",
-                                  "id": "block_10",
+                                  "type": "logic_boolean",
+                                  "id": "block_4",
                                   "fields": {
-                                    "NUM": 0
+                                    "BOOL": "FALSE"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "DO0": {
+                          "block": {
+                            "type": "variables_set",
+                            "id": "block_9",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_position"
+                              }
+                            },
+                            "inputs": {
+                              "VALUE": {
+                                "block": {
+                                  "type": "math_arithmetic",
+                                  "id": "block_8",
+                                  "fields": {
+                                    "OP": "ADD"
+                                  },
+                                  "inputs": {
+                                    "A": {
+                                      "block": {
+                                        "type": "variables_get",
+                                        "id": "block_6",
+                                        "fields": {
+                                          "VAR": {
+                                            "id": "var_position"
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "B": {
+                                      "block": {
+                                        "type": "math_number",
+                                        "id": "block_7",
+                                        "fields": {
+                                          "NUM": 1
+                                        }
+                                      }
+                                    }
                                   }
                                 }
                               }
@@ -102,16 +184,13 @@
                       },
                       "next": {
                         "block": {
-                          "type": "io_digital_write",
-                          "id": "block_11",
-                          "fields": {
-                            "ADDRESS": "%QX0.1"
-                          },
+                          "type": "controls_if",
+                          "id": "block_18",
                           "inputs": {
-                            "VALUE": {
+                            "IF0": {
                               "block": {
                                 "type": "logic_compare",
-                                "id": "block_12",
+                                "id": "block_13",
                                 "fields": {
                                   "OP": "EQ"
                                 },
@@ -119,20 +198,64 @@
                                   "A": {
                                     "block": {
                                       "type": "variables_get",
-                                      "id": "block_13",
+                                      "id": "block_11",
                                       "fields": {
                                         "VAR": {
-                                          "id": "var_position"
+                                          "id": "var_backward"
                                         }
                                       }
                                     }
                                   },
                                   "B": {
                                     "block": {
-                                      "type": "math_number",
-                                      "id": "block_14",
+                                      "type": "logic_boolean",
+                                      "id": "block_12",
                                       "fields": {
-                                        "NUM": 1
+                                        "BOOL": "TRUE"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "DO0": {
+                              "block": {
+                                "type": "variables_set",
+                                "id": "block_17",
+                                "fields": {
+                                  "VAR": {
+                                    "id": "var_position"
+                                  }
+                                },
+                                "inputs": {
+                                  "VALUE": {
+                                    "block": {
+                                      "type": "math_arithmetic",
+                                      "id": "block_16",
+                                      "fields": {
+                                        "OP": "MINUS"
+                                      },
+                                      "inputs": {
+                                        "A": {
+                                          "block": {
+                                            "type": "variables_get",
+                                            "id": "block_14",
+                                            "fields": {
+                                              "VAR": {
+                                                "id": "var_position"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "B": {
+                                          "block": {
+                                            "type": "math_number",
+                                            "id": "block_15",
+                                            "fields": {
+                                              "NUM": 1
+                                            }
+                                          }
+                                        }
                                       }
                                     }
                                   }
@@ -142,24 +265,21 @@
                           },
                           "next": {
                             "block": {
-                              "type": "io_digital_write",
-                              "id": "block_15",
-                              "fields": {
-                                "ADDRESS": "%QX0.2"
-                              },
+                              "type": "controls_if",
+                              "id": "block_24",
                               "inputs": {
-                                "VALUE": {
+                                "IF0": {
                                   "block": {
                                     "type": "logic_compare",
-                                    "id": "block_16",
+                                    "id": "block_21",
                                     "fields": {
-                                      "OP": "EQ"
+                                      "OP": "GTE"
                                     },
                                     "inputs": {
                                       "A": {
                                         "block": {
                                           "type": "variables_get",
-                                          "id": "block_17",
+                                          "id": "block_19",
                                           "fields": {
                                             "VAR": {
                                               "id": "var_position"
@@ -170,9 +290,31 @@
                                       "B": {
                                         "block": {
                                           "type": "math_number",
-                                          "id": "block_18",
+                                          "id": "block_20",
                                           "fields": {
-                                            "NUM": 2
+                                            "NUM": 7
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "DO0": {
+                                  "block": {
+                                    "type": "variables_set",
+                                    "id": "block_23",
+                                    "fields": {
+                                      "VAR": {
+                                        "id": "var_backward"
+                                      }
+                                    },
+                                    "inputs": {
+                                      "VALUE": {
+                                        "block": {
+                                          "type": "logic_boolean",
+                                          "id": "block_22",
+                                          "fields": {
+                                            "BOOL": "TRUE"
                                           }
                                         }
                                       }
@@ -182,24 +324,21 @@
                               },
                               "next": {
                                 "block": {
-                                  "type": "io_digital_write",
-                                  "id": "block_19",
-                                  "fields": {
-                                    "ADDRESS": "%QX0.3"
-                                  },
+                                  "type": "controls_if",
+                                  "id": "block_30",
                                   "inputs": {
-                                    "VALUE": {
+                                    "IF0": {
                                       "block": {
                                         "type": "logic_compare",
-                                        "id": "block_20",
+                                        "id": "block_27",
                                         "fields": {
-                                          "OP": "EQ"
+                                          "OP": "LTE"
                                         },
                                         "inputs": {
                                           "A": {
                                             "block": {
                                               "type": "variables_get",
-                                              "id": "block_21",
+                                              "id": "block_25",
                                               "fields": {
                                                 "VAR": {
                                                   "id": "var_position"
@@ -210,504 +349,362 @@
                                           "B": {
                                             "block": {
                                               "type": "math_number",
-                                              "id": "block_22",
+                                              "id": "block_26",
                                               "fields": {
-                                                "NUM": 3
+                                                "NUM": 0
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "DO0": {
+                                      "block": {
+                                        "type": "variables_set",
+                                        "id": "block_29",
+                                        "fields": {
+                                          "VAR": {
+                                            "id": "var_backward"
+                                          }
+                                        },
+                                        "inputs": {
+                                          "VALUE": {
+                                            "block": {
+                                              "type": "logic_boolean",
+                                              "id": "block_28",
+                                              "fields": {
+                                                "BOOL": "FALSE"
                                               }
                                             }
                                           }
                                         }
                                       }
                                     }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "io_digital_write",
+                "id": "block_42",
+                "fields": {
+                  "ADDRESS": "%QX0.0"
+                },
+                "inputs": {
+                  "VALUE": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "block_41",
+                      "fields": {
+                        "OP": "EQ"
+                      },
+                      "inputs": {
+                        "A": {
+                          "block": {
+                            "type": "variables_get",
+                            "id": "block_39",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_position"
+                              }
+                            }
+                          }
+                        },
+                        "B": {
+                          "block": {
+                            "type": "math_number",
+                            "id": "block_40",
+                            "fields": {
+                              "NUM": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "io_digital_write",
+                    "id": "block_46",
+                    "fields": {
+                      "ADDRESS": "%QX0.1"
+                    },
+                    "inputs": {
+                      "VALUE": {
+                        "block": {
+                          "type": "logic_compare",
+                          "id": "block_45",
+                          "fields": {
+                            "OP": "EQ"
+                          },
+                          "inputs": {
+                            "A": {
+                              "block": {
+                                "type": "variables_get",
+                                "id": "block_43",
+                                "fields": {
+                                  "VAR": {
+                                    "id": "var_position"
+                                  }
+                                }
+                              }
+                            },
+                            "B": {
+                              "block": {
+                                "type": "math_number",
+                                "id": "block_44",
+                                "fields": {
+                                  "NUM": 1
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "io_digital_write",
+                        "id": "block_50",
+                        "fields": {
+                          "ADDRESS": "%QX0.2"
+                        },
+                        "inputs": {
+                          "VALUE": {
+                            "block": {
+                              "type": "logic_compare",
+                              "id": "block_49",
+                              "fields": {
+                                "OP": "EQ"
+                              },
+                              "inputs": {
+                                "A": {
+                                  "block": {
+                                    "type": "variables_get",
+                                    "id": "block_47",
+                                    "fields": {
+                                      "VAR": {
+                                        "id": "var_position"
+                                      }
+                                    }
+                                  }
+                                },
+                                "B": {
+                                  "block": {
+                                    "type": "math_number",
+                                    "id": "block_48",
+                                    "fields": {
+                                      "NUM": 2
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "next": {
+                          "block": {
+                            "type": "io_digital_write",
+                            "id": "block_54",
+                            "fields": {
+                              "ADDRESS": "%QX0.3"
+                            },
+                            "inputs": {
+                              "VALUE": {
+                                "block": {
+                                  "type": "logic_compare",
+                                  "id": "block_53",
+                                  "fields": {
+                                    "OP": "EQ"
                                   },
-                                  "next": {
+                                  "inputs": {
+                                    "A": {
+                                      "block": {
+                                        "type": "variables_get",
+                                        "id": "block_51",
+                                        "fields": {
+                                          "VAR": {
+                                            "id": "var_position"
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "B": {
+                                      "block": {
+                                        "type": "math_number",
+                                        "id": "block_52",
+                                        "fields": {
+                                          "NUM": 3
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "io_digital_write",
+                                "id": "block_58",
+                                "fields": {
+                                  "ADDRESS": "%QX0.4"
+                                },
+                                "inputs": {
+                                  "VALUE": {
                                     "block": {
-                                      "type": "io_digital_write",
-                                      "id": "block_23",
+                                      "type": "logic_compare",
+                                      "id": "block_57",
                                       "fields": {
-                                        "ADDRESS": "%QX0.4"
+                                        "OP": "EQ"
                                       },
                                       "inputs": {
-                                        "VALUE": {
+                                        "A": {
                                           "block": {
-                                            "type": "logic_compare",
-                                            "id": "block_24",
+                                            "type": "variables_get",
+                                            "id": "block_55",
                                             "fields": {
-                                              "OP": "EQ"
-                                            },
-                                            "inputs": {
-                                              "A": {
-                                                "block": {
-                                                  "type": "variables_get",
-                                                  "id": "block_25",
-                                                  "fields": {
-                                                    "VAR": {
-                                                      "id": "var_position"
-                                                    }
+                                              "VAR": {
+                                                "id": "var_position"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "B": {
+                                          "block": {
+                                            "type": "math_number",
+                                            "id": "block_56",
+                                            "fields": {
+                                              "NUM": 4
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "next": {
+                                  "block": {
+                                    "type": "io_digital_write",
+                                    "id": "block_62",
+                                    "fields": {
+                                      "ADDRESS": "%QX0.5"
+                                    },
+                                    "inputs": {
+                                      "VALUE": {
+                                        "block": {
+                                          "type": "logic_compare",
+                                          "id": "block_61",
+                                          "fields": {
+                                            "OP": "EQ"
+                                          },
+                                          "inputs": {
+                                            "A": {
+                                              "block": {
+                                                "type": "variables_get",
+                                                "id": "block_59",
+                                                "fields": {
+                                                  "VAR": {
+                                                    "id": "var_position"
                                                   }
                                                 }
-                                              },
-                                              "B": {
-                                                "block": {
-                                                  "type": "math_number",
-                                                  "id": "block_26",
-                                                  "fields": {
-                                                    "NUM": 4
-                                                  }
+                                              }
+                                            },
+                                            "B": {
+                                              "block": {
+                                                "type": "math_number",
+                                                "id": "block_60",
+                                                "fields": {
+                                                  "NUM": 5
                                                 }
                                               }
                                             }
                                           }
                                         }
-                                      },
-                                      "next": {
-                                        "block": {
-                                          "type": "io_digital_write",
-                                          "id": "block_27",
-                                          "fields": {
-                                            "ADDRESS": "%QX0.5"
-                                          },
-                                          "inputs": {
-                                            "VALUE": {
-                                              "block": {
-                                                "type": "logic_compare",
-                                                "id": "block_28",
-                                                "fields": {
-                                                  "OP": "EQ"
-                                                },
-                                                "inputs": {
-                                                  "A": {
-                                                    "block": {
-                                                      "type": "variables_get",
-                                                      "id": "block_29",
-                                                      "fields": {
-                                                        "VAR": {
-                                                          "id": "var_position"
-                                                        }
+                                      }
+                                    },
+                                    "next": {
+                                      "block": {
+                                        "type": "io_digital_write",
+                                        "id": "block_66",
+                                        "fields": {
+                                          "ADDRESS": "%QX0.6"
+                                        },
+                                        "inputs": {
+                                          "VALUE": {
+                                            "block": {
+                                              "type": "logic_compare",
+                                              "id": "block_65",
+                                              "fields": {
+                                                "OP": "EQ"
+                                              },
+                                              "inputs": {
+                                                "A": {
+                                                  "block": {
+                                                    "type": "variables_get",
+                                                    "id": "block_63",
+                                                    "fields": {
+                                                      "VAR": {
+                                                        "id": "var_position"
                                                       }
                                                     }
-                                                  },
-                                                  "B": {
-                                                    "block": {
-                                                      "type": "math_number",
-                                                      "id": "block_30",
-                                                      "fields": {
-                                                        "NUM": 5
-                                                      }
+                                                  }
+                                                },
+                                                "B": {
+                                                  "block": {
+                                                    "type": "math_number",
+                                                    "id": "block_64",
+                                                    "fields": {
+                                                      "NUM": 6
                                                     }
                                                   }
                                                 }
                                               }
                                             }
-                                          },
-                                          "next": {
-                                            "block": {
-                                              "type": "io_digital_write",
-                                              "id": "block_31",
-                                              "fields": {
-                                                "ADDRESS": "%QX0.6"
-                                              },
-                                              "inputs": {
-                                                "VALUE": {
-                                                  "block": {
-                                                    "type": "logic_compare",
-                                                    "id": "block_32",
-                                                    "fields": {
-                                                      "OP": "EQ"
-                                                    },
-                                                    "inputs": {
-                                                      "A": {
-                                                        "block": {
-                                                          "type": "variables_get",
-                                                          "id": "block_33",
-                                                          "fields": {
-                                                            "VAR": {
-                                                              "id": "var_position"
-                                                            }
-                                                          }
-                                                        }
-                                                      },
-                                                      "B": {
-                                                        "block": {
-                                                          "type": "math_number",
-                                                          "id": "block_34",
-                                                          "fields": {
-                                                            "NUM": 6
-                                                          }
-                                                        }
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              },
-                                              "next": {
+                                          }
+                                        },
+                                        "next": {
+                                          "block": {
+                                            "type": "io_digital_write",
+                                            "id": "block_70",
+                                            "fields": {
+                                              "ADDRESS": "%QX0.7"
+                                            },
+                                            "inputs": {
+                                              "VALUE": {
                                                 "block": {
-                                                  "type": "io_digital_write",
-                                                  "id": "block_35",
+                                                  "type": "logic_compare",
+                                                  "id": "block_69",
                                                   "fields": {
-                                                    "ADDRESS": "%QX0.7"
+                                                    "OP": "EQ"
                                                   },
                                                   "inputs": {
-                                                    "VALUE": {
+                                                    "A": {
                                                       "block": {
-                                                        "type": "logic_compare",
-                                                        "id": "block_36",
+                                                        "type": "variables_get",
+                                                        "id": "block_67",
                                                         "fields": {
-                                                          "OP": "EQ"
-                                                        },
-                                                        "inputs": {
-                                                          "A": {
-                                                            "block": {
-                                                              "type": "variables_get",
-                                                              "id": "block_37",
-                                                              "fields": {
-                                                                "VAR": {
-                                                                  "id": "var_position"
-                                                                }
-                                                              }
-                                                            }
-                                                          },
-                                                          "B": {
-                                                            "block": {
-                                                              "type": "math_number",
-                                                              "id": "block_38",
-                                                              "fields": {
-                                                                "NUM": 7
-                                                              }
-                                                            }
+                                                          "VAR": {
+                                                            "id": "var_position"
                                                           }
                                                         }
                                                       }
-                                                    }
-                                                  },
-                                                  "next": {
-                                                    "block": {
-                                                      "type": "controls_if",
-                                                      "id": "block_39",
-                                                      "inputs": {
-                                                        "IF0": {
-                                                          "block": {
-                                                            "type": "logic_compare",
-                                                            "id": "block_40",
-                                                            "fields": {
-                                                              "OP": "EQ"
-                                                            },
-                                                            "inputs": {
-                                                              "A": {
-                                                                "block": {
-                                                                  "type": "variables_get",
-                                                                  "id": "block_41",
-                                                                  "fields": {
-                                                                    "VAR": {
-                                                                      "id": "var_direction"
-                                                                    }
-                                                                  }
-                                                                }
-                                                              },
-                                                              "B": {
-                                                                "block": {
-                                                                  "type": "math_number",
-                                                                  "id": "block_42",
-                                                                  "fields": {
-                                                                    "NUM": 1
-                                                                  }
-                                                                }
-                                                              }
-                                                            }
-                                                          }
-                                                        },
-                                                        "DO0": {
-                                                          "block": {
-                                                            "type": "variables_set",
-                                                            "id": "block_43",
-                                                            "fields": {
-                                                              "VAR": {
-                                                                "id": "var_position"
-                                                              }
-                                                            },
-                                                            "inputs": {
-                                                              "VALUE": {
-                                                                "block": {
-                                                                  "type": "math_arithmetic",
-                                                                  "id": "block_44",
-                                                                  "fields": {
-                                                                    "OP": "ADD"
-                                                                  },
-                                                                  "inputs": {
-                                                                    "A": {
-                                                                      "block": {
-                                                                        "type": "variables_get",
-                                                                        "id": "block_45",
-                                                                        "fields": {
-                                                                          "VAR": {
-                                                                            "id": "var_position"
-                                                                          }
-                                                                        }
-                                                                      }
-                                                                    },
-                                                                    "B": {
-                                                                      "block": {
-                                                                        "type": "math_number",
-                                                                        "id": "block_46",
-                                                                        "fields": {
-                                                                          "NUM": 1
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            },
-                                                            "next": {
-                                                              "block": {
-                                                                "type": "controls_if",
-                                                                "id": "block_47",
-                                                                "inputs": {
-                                                                  "IF0": {
-                                                                    "block": {
-                                                                      "type": "logic_compare",
-                                                                      "id": "block_48",
-                                                                      "fields": {
-                                                                        "OP": "GT"
-                                                                      },
-                                                                      "inputs": {
-                                                                        "A": {
-                                                                          "block": {
-                                                                            "type": "variables_get",
-                                                                            "id": "block_49",
-                                                                            "fields": {
-                                                                              "VAR": {
-                                                                                "id": "var_position"
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        },
-                                                                        "B": {
-                                                                          "block": {
-                                                                            "type": "math_number",
-                                                                            "id": "block_50",
-                                                                            "fields": {
-                                                                              "NUM": 7
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  },
-                                                                  "DO0": {
-                                                                    "block": {
-                                                                      "type": "variables_set",
-                                                                      "id": "block_51",
-                                                                      "fields": {
-                                                                        "VAR": {
-                                                                          "id": "var_position"
-                                                                        }
-                                                                      },
-                                                                      "inputs": {
-                                                                        "VALUE": {
-                                                                          "block": {
-                                                                            "type": "math_number",
-                                                                            "id": "block_52",
-                                                                            "fields": {
-                                                                              "NUM": 7
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      },
-                                                                      "next": {
-                                                                        "block": {
-                                                                          "type": "variables_set",
-                                                                          "id": "block_53",
-                                                                          "fields": {
-                                                                            "VAR": {
-                                                                              "id": "var_direction"
-                                                                            }
-                                                                          },
-                                                                          "inputs": {
-                                                                            "VALUE": {
-                                                                              "block": {
-                                                                                "type": "math_number",
-                                                                                "id": "block_54",
-                                                                                "fields": {
-                                                                                  "NUM": -1
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            }
-                                                          }
-                                                        }
-                                                      },
-                                                      "next": {
-                                                        "block": {
-                                                          "type": "controls_if",
-                                                          "id": "block_55",
-                                                          "inputs": {
-                                                            "IF0": {
-                                                              "block": {
-                                                                "type": "logic_compare",
-                                                                "id": "block_56",
-                                                                "fields": {
-                                                                  "OP": "EQ"
-                                                                },
-                                                                "inputs": {
-                                                                  "A": {
-                                                                    "block": {
-                                                                      "type": "variables_get",
-                                                                      "id": "block_57",
-                                                                      "fields": {
-                                                                        "VAR": {
-                                                                          "id": "var_direction"
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  },
-                                                                  "B": {
-                                                                    "block": {
-                                                                      "type": "math_number",
-                                                                      "id": "block_58",
-                                                                      "fields": {
-                                                                        "NUM": -1
-                                                                      }
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            },
-                                                            "DO0": {
-                                                              "block": {
-                                                                "type": "variables_set",
-                                                                "id": "block_59",
-                                                                "fields": {
-                                                                  "VAR": {
-                                                                    "id": "var_position"
-                                                                  }
-                                                                },
-                                                                "inputs": {
-                                                                  "VALUE": {
-                                                                    "block": {
-                                                                      "type": "math_arithmetic",
-                                                                      "id": "block_60",
-                                                                      "fields": {
-                                                                        "OP": "MINUS"
-                                                                      },
-                                                                      "inputs": {
-                                                                        "A": {
-                                                                          "block": {
-                                                                            "type": "variables_get",
-                                                                            "id": "block_61",
-                                                                            "fields": {
-                                                                              "VAR": {
-                                                                                "id": "var_position"
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        },
-                                                                        "B": {
-                                                                          "block": {
-                                                                            "type": "math_number",
-                                                                            "id": "block_62",
-                                                                            "fields": {
-                                                                              "NUM": 1
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  }
-                                                                },
-                                                                "next": {
-                                                                  "block": {
-                                                                    "type": "controls_if",
-                                                                    "id": "block_63",
-                                                                    "inputs": {
-                                                                      "IF0": {
-                                                                        "block": {
-                                                                          "type": "logic_compare",
-                                                                          "id": "block_64",
-                                                                          "fields": {
-                                                                            "OP": "LT"
-                                                                          },
-                                                                          "inputs": {
-                                                                            "A": {
-                                                                              "block": {
-                                                                                "type": "variables_get",
-                                                                                "id": "block_65",
-                                                                                "fields": {
-                                                                                  "VAR": {
-                                                                                    "id": "var_position"
-                                                                                  }
-                                                                                }
-                                                                              }
-                                                                            },
-                                                                            "B": {
-                                                                              "block": {
-                                                                                "type": "math_number",
-                                                                                "id": "block_66",
-                                                                                "fields": {
-                                                                                  "NUM": 0
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      },
-                                                                      "DO0": {
-                                                                        "block": {
-                                                                          "type": "variables_set",
-                                                                          "id": "block_67",
-                                                                          "fields": {
-                                                                            "VAR": {
-                                                                              "id": "var_position"
-                                                                            }
-                                                                          },
-                                                                          "inputs": {
-                                                                            "VALUE": {
-                                                                              "block": {
-                                                                                "type": "math_number",
-                                                                                "id": "block_68",
-                                                                                "fields": {
-                                                                                  "NUM": 0
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          },
-                                                                          "next": {
-                                                                            "block": {
-                                                                              "type": "variables_set",
-                                                                              "id": "block_69",
-                                                                              "fields": {
-                                                                                "VAR": {
-                                                                                  "id": "var_direction"
-                                                                                }
-                                                                              },
-                                                                              "inputs": {
-                                                                                "VALUE": {
-                                                                                  "block": {
-                                                                                    "type": "math_number",
-                                                                                    "id": "block_70",
-                                                                                    "fields": {
-                                                                                      "NUM": 1
-                                                                                    }
-                                                                                  }
-                                                                                }
-                                                                              }
-                                                                            }
-                                                                          }
-                                                                        }
-                                                                      }
-                                                                    }
-                                                                  }
-                                                                }
-                                                              }
-                                                            }
-                                                          }
+                                                    },
+                                                    "B": {
+                                                      "block": {
+                                                        "type": "math_number",
+                                                        "id": "block_68",
+                                                        "fields": {
+                                                          "NUM": 7
                                                         }
                                                       }
                                                     }
@@ -742,13 +739,17 @@
       "id": "var_position"
     },
     {
-      "name": "direction",
-      "id": "var_direction"
+      "name": "backward",
+      "id": "var_backward"
+    },
+    {
+      "name": "ticks",
+      "id": "var_ticks"
     }
   ],
   "metadata": {
     "name": "snake-simple-v2",
-    "description": "Snake/Knight Rider effect with bidirectional LED sweep - visible block structure",
+    "description": "Snake/Knight Rider effect: one lit output walks from %QX0.0 to %QX0.7 and back, one place every ten scans",
     "mode": "hardware"
   }
 }
