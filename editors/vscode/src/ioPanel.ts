@@ -3,7 +3,6 @@ import * as vscode from "vscode";
 import { affectsTrustConfiguration, getTrustConfiguration } from "./configuration";
 import { liveValueActionTarget } from "./liveValueActionTarget";
 import { projectRequest } from "./projectRequest";
-import { runtimeSourceOptionsForTarget } from "./runtimeSourceOptions";
 
 import type { AdsStatusSummary } from "./adsStatusSummary";
 import {
@@ -755,51 +754,11 @@ async function startDebugging(programOverride?: string): Promise<void> {
   }
 }
 
-async function startAttachDebugging(
-  endpoint: string,
-  authToken?: string
-): Promise<boolean> {
-  const folder = vscode.workspace.workspaceFolders?.[0];
-  const runtimeOptions = runtimeSourceOptionsForTarget();
-  const config: vscode.DebugConfiguration = {
-    type: DEBUG_TYPE,
-    request: "attach",
-    name: "Attach Structured Text",
-    endpoint,
-    authToken,
-    internalConsoleOptions: "neverOpen",
-    ...runtimeOptions,
-  };
-  if (folder) {
-    config.cwd = folder.uri.fsPath;
-  }
-  try {
-    const started = await vscode.debug.startDebugging(folder, config);
-    if (!started) {
-      panel?.webview.postMessage({
-        type: "status",
-        payload: "Attach failed to start.",
-        treatment: "error",
-      });
-    }
-    return started;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    panel?.webview.postMessage({
-      type: "status",
-      payload: `Attach failed: ${message}`,
-      treatment: "error",
-    });
-    return false;
-  }
-}
-
 
 async function setRuntimeMode(mode: unknown): Promise<void> {
   await runtimeLifecycleService.setRuntimeMode(mode);
   void sendRuntimeStatus();
 }
-
 
 
 async function handleRuntimePrimary(): Promise<void> {

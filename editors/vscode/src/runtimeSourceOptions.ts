@@ -13,7 +13,8 @@ export type RuntimeSourceOptions = {
 export function runtimeSourceOptionsForTarget(
   target?: vscode.Uri
 ): RuntimeSourceOptions {
-  const config = getTrustConfiguration();
+  // The settings of the target's folder, which a multi-root workspace may set apart from the others.
+  const config = getTrustConfiguration(target);
   const folder = target
     ? vscode.workspace.getWorkspaceFolder(target)
     : vscode.workspace.workspaceFolders?.[0];
