@@ -5044,8 +5044,10 @@ and `profile` reads `Development` (`dev`), `Plant` (`plant`), and `WAN`
 
 Every `json_array` field carries `list`, the words and the seed of its list
 editor: the `item_noun` that names one item, the `empty_text` shown while the
-list is empty, and the `item_template` that adding an item appends when the
-list holds no item to copy. The nouns of `connect`, `producer_instances`,
+list is empty, and the `item_template` that adding an item appends, whatever
+the list holds, so that a new item never copies another's values. A form shows
+these words, the option labels above and the item properties' labels below,
+and keeps no copy of them. The nouns of `connect`, `producer_instances`,
 `wan_allow_write`, `link_transports`, `cpu_affinity`, `expose`, `modules`,
 `mock_inputs`, and `selected_channels` are `peer address`,
 `ST producer block`, `WAN write rule`, `link transport`, `CPU index`,
