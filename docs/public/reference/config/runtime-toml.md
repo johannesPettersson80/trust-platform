@@ -742,6 +742,12 @@ published. With patterns, only the variables a pattern matches are published;
 `expose = []` publishes every variable, at most `max_nodes` of them, the globals
 first. An empty `[runtime.ads_server] expose`, by contrast, publishes nothing.
 
+A pattern that matches no variable the server can publish publishes nothing; most
+often its name is misspelt or stale. The runtime warns of each such pattern once
+the server has read the program's variables, with the event
+`opcua_expose_unmatched`, and `trust-runtime validate` prints a `warning:` line
+for it before `Project ok`. The project still starts.
+
 ## Validation Workflow
 
 Use this loop whenever you edit `runtime.toml`:

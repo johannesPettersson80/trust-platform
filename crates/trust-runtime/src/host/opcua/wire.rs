@@ -1,9 +1,15 @@
+/// Starts the OPC UA server of `config`, which publishes the variables of `snapshot_provider`'s
+/// snapshots. `report_unmatched` receives, once, the patterns of `config.expose` that match none of
+/// the variables the server can publish, from the first snapshot the server reads: at its start, or
+/// after the program's first scan (specification 11, "OPC UA server surface, security, and cold
+/// start").
 #[cfg(feature = "opcua-wire")]
 pub fn start_wire_server(
     resource_name: &str,
     config: &OpcUaRuntimeConfig,
     snapshot_provider: Arc<dyn Fn() -> Option<DebugSnapshot> + Send + Sync>,
     runtime_root: Option<&Path>,
+    report_unmatched: UnmatchedPatternsReport,
 ) -> Result<Option<OpcUaWireServer>, RuntimeError> {
     if !config.enabled {
         return Ok(None);
@@ -20,25 +26,24 @@ pub fn start_wire_server(
         bind_host.clone()
     };
     let endpoint_url = format!("opc.tcp://{connect_host}:{bind_port}{endpoint_path}");
-    let pki_root = runtime_root
-        .map(|root| root.join("security").join("opcua"))
-        .unwrap_or_else(|| std::env::temp_dir().join("trust-runtime-opcua"));
-    let server_pki_dir = pki_root.join("server");
-    let client_pki_dir = pki_root.join("client");
-    std::fs::create_dir_all(&server_pki_dir).map_err(|err| {
-        RuntimeError::ControlError(format!("create OPC UA server PKI: {err}").into())
-    })?;
-    std::fs::create_dir_all(&client_pki_dir).map_err(|err| {
-        RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
-    })?;
+    let (server_pki_dir, client_pki_dir) = create_pki_dirs(runtime_root)?;
 
     let exposure_patterns = compile_exposure_patterns(config.expose.as_slice())?;
-    let candidates = snapshot_provider()
+    let snapshot = snapshot_provider();
+    let candidates = snapshot
         .as_ref()
         .map(|snapshot| {
             collect_exposed_nodes(snapshot, exposure_patterns.as_slice(), config.max_nodes)
         })
         .unwrap_or_default();
+    let unmatched = Arc::new(expose_check::UnmatchedCheck::new(
+        config.expose.clone(),
+        exposure_patterns.clone(),
+        report_unmatched,
+    ));
+    if let Some(snapshot) = &snapshot {
+        unmatched.check(snapshot);
+    }
     let (user_token_ids, user_credentials) = user_tokens(config)?;
     let mut builder = ::opcua::server::prelude::ServerBuilder::new()
         .application_name(format!("truST Runtime {resource_name}"))
@@ -102,10 +107,12 @@ pub fn start_wire_server(
         let refresh_patterns = exposure_patterns;
         let refresh_max_nodes = config.max_nodes;
         let refresh_folder_id = folder_id.clone();
+        let refresh_unmatched = Arc::clone(&unmatched);
         server.add_polling_action(config.publish_interval_ms, move || {
             let Some(snapshot) = refresh_snapshot() else {
                 return;
             };
+            refresh_unmatched.check(&snapshot);
             let candidates =
                 collect_exposed_nodes(&snapshot, refresh_patterns.as_slice(), refresh_max_nodes);
             let now = ::opcua::types::DateTime::now();
@@ -251,11 +258,30 @@ pub fn start_wire_server(
     config: &OpcUaRuntimeConfig,
     _snapshot_provider: Arc<dyn Fn() -> Option<DebugSnapshot> + Send + Sync>,
     _runtime_root: Option<&Path>,
+    _report_unmatched: UnmatchedPatternsReport,
 ) -> Result<Option<OpcUaWireServer>, RuntimeError> {
     if !config.enabled {
         return Ok(None);
     }
     Err(opcua_wire_feature_error())
+}
+
+/// The server's and the clients' PKI folders, `security/opcua/server` and `security/opcua/client`
+/// under the runtime's root, else under the temporary folder, created when missing.
+#[cfg(feature = "opcua-wire")]
+fn create_pki_dirs(runtime_root: Option<&Path>) -> Result<(PathBuf, PathBuf), RuntimeError> {
+    let pki_root = runtime_root
+        .map(|root| root.join("security").join("opcua"))
+        .unwrap_or_else(|| std::env::temp_dir().join("trust-runtime-opcua"));
+    let server_pki_dir = pki_root.join("server");
+    let client_pki_dir = pki_root.join("client");
+    std::fs::create_dir_all(&server_pki_dir).map_err(|err| {
+        RuntimeError::ControlError(format!("create OPC UA server PKI: {err}").into())
+    })?;
+    std::fs::create_dir_all(&client_pki_dir).map_err(|err| {
+        RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
+    })?;
+    Ok((server_pki_dir, client_pki_dir))
 }
 
 #[cfg(feature = "opcua-wire")]

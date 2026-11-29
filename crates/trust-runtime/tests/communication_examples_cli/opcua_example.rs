@@ -250,3 +250,69 @@ fn opcua_example_try_its_publish_less_and_refuse_open_or_unmoded_settings() {
     }
     drop(narrow);
 }
+
+/// An `expose` pattern that matches no variable the server can publish publishes nothing
+/// (specification 11, "OPC UA server surface, security, and cold start"). With `max_nodes = 1` and
+/// `expose = ["Tank*", "Pump*", "Main.Speed", "Main"]`:
+/// - once the server has read the program's variables, the runtime logs the warning
+///   `opcua_expose_unmatched` for `Main.Speed`, which names no variable of the program, and for
+///   `Main`, the program instance, which is not a node, each once;
+/// - not for `Pump*`, whose `PumpRunning` the limit leaves out after `TankLevel`;
+/// - `trust-runtime validate` prints the same as `warning:` lines before `Project ok`, and its
+///   `--ci` report lists the same data.
+///
+/// Catches a pattern that matches nothing passing silently, as the example lists that named program
+/// variables did (G353), a warning looked for before the program's first scan, which finds no
+/// variable, a pattern cut by `max_nodes` warned about, a warning repeated at every publish
+/// interval, and a `validate` that tells otherwise than the runtime.
+#[test]
+fn an_expose_pattern_that_matches_nothing_is_warned_about_by_the_runtime_and_by_validate() {
+    let runtime = start_example(&[
+        ("max_nodes = 128", "max_nodes = 1"),
+        (
+            r#"expose = ["TankLevel", "PumpRunning"]"#,
+            r#"expose = ["Tank*", "Pump*", "Main.Speed", "Main"]"#,
+        ),
+    ]);
+    let expected = vec![
+        serde_json::json!({ "event_id": "TRUST-RT-OPCUA-EXPOSE-001", "pattern": "Main.Speed" }),
+        serde_json::json!({ "event_id": "TRUST-RT-OPCUA-EXPOSE-001", "pattern": "Main" }),
+    ];
+    let logged = || -> Vec<Value> {
+        runtime
+            .logged_events()
+            .into_iter()
+            .filter(|line| line["event"] == "opcua_expose_unmatched")
+            .map(|line| {
+                assert_eq!(
+                    line["level"], "warn",
+                    "a pattern that matches nothing is a warning: {line}"
+                );
+                line["data"].clone()
+            })
+            .collect()
+    };
+    runtime.wait_until(WAIT, "the warnings of the expose patterns", || {
+        logged().len() >= expected.len()
+    });
+    assert_eq!(
+        logged(),
+        expected,
+        "the runtime warns of each pattern that matches nothing"
+    );
+    assert_eq!(
+        validated(&runtime),
+        (
+            "warning: [runtime.opcua] expose pattern 'Main.Speed' matches no variable that the OPC \
+             UA server can publish\nwarning: [runtime.opcua] expose pattern 'Main' matches no \
+             variable that the OPC UA server can publish\nProject ok\n"
+                .to_string(),
+            expected.clone()
+        ),
+        "validate warns as the runtime did"
+    );
+    // Three more of the server's 250 ms publish intervals, at each of which it reads the newest
+    // snapshot.
+    std::thread::sleep(std::time::Duration::from_millis(750));
+    assert_eq!(logged(), expected, "the runtime warns of each pattern once");
+}

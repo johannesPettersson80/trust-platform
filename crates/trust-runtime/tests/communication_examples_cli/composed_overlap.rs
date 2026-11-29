@@ -53,33 +53,6 @@ fn overlap_warnings(runtime: &runtime_process::Runtime) -> Vec<Value> {
         .collect()
 }
 
-/// `trust-runtime validate` of `runtime`'s project: its plain answer, and the warnings of its
-/// `--ci` report. Both succeed, as an overlap is a warning.
-fn validated(runtime: &runtime_process::Runtime) -> (String, Vec<Value>) {
-    let validate = |args: &[&str]| {
-        let output = runtime_process::trust_runtime_command()
-            .arg("validate")
-            .args(args)
-            .arg("--project")
-            .arg(runtime.project())
-            .output()
-            .expect("run trust-runtime validate");
-        assert!(
-            output.status.success(),
-            "validate succeeds: {}",
-            runtime_process::describe(&output)
-        );
-        output
-    };
-    let plain = validate(&[]);
-    let report: Value =
-        serde_json::from_slice(&validate(&["--ci"]).stdout).expect("the CI report's JSON");
-    (
-        String::from_utf8_lossy(&plain.stdout).into_owned(),
-        report["warnings"].as_array().cloned().unwrap_or_default(),
-    )
-}
-
 /// The multi_driver example started against `broker` and a Modbus/TCP test server of its own,
 /// whose discrete input 0, the drive's ready signal, is TRUE, with `edits` of its `io.toml`. The
 /// test server takes one connection, so each runtime has its own.
