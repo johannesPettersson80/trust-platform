@@ -87,15 +87,68 @@ fn time_and_ltime_use_distinct_prefixes_with_same_exact_unit_policy() {
     );
 }
 
+/// Dates and times read as IEC 61131-3 literals (Table 9; specification 07, the assertion messages
+/// under Non-IEC Extensions), from ticks worked
+/// out by hand: 2026-07-01 is day 20 635 after 1970-01-01 (56 years with 14 leap days to
+/// 2026-01-01, then 181 days), so its midnight is 1 782 864 000 000 ms, and 19:31:00 adds
+/// 70 260 000 ms; 13 078 374 ms after midnight is 03:37:58.374. Catches the raw ticks this text
+/// used to show, such as `TOD#13078374`, and a fraction that loses its leading zeros.
 #[test]
-fn calendar_families_render_stored_ticks_or_nanoseconds() {
+fn calendar_families_render_iec_literals() {
     let cases = [
-        (Value::Date(DateValue::new(-1)), "D#-1"),
-        (Value::LDate(LDateValue::new(-2)), "LD#-2"),
-        (Value::Tod(TimeOfDayValue::new(3)), "TOD#3"),
-        (Value::LTod(LTimeOfDayValue::new(4)), "LTOD#4"),
-        (Value::Dt(DateTimeValue::new(5)), "DT#5"),
-        (Value::Ldt(LDateTimeValue::new(6)), "LDT#6"),
+        (Value::Date(DateValue::new(0)), "D#1970-01-01"),
+        (
+            Value::Date(DateValue::new(1_782_864_000_000)),
+            "D#2026-07-01",
+        ),
+        (
+            Value::LDate(LDateValue::new(1_782_864_000_000_000_000)),
+            "LD#2026-07-01",
+        ),
+        (
+            Value::Tod(TimeOfDayValue::new(13_078_374)),
+            "TOD#03:37:58.374",
+        ),
+        (
+            Value::LTod(LTimeOfDayValue::new(13_078_374_000_001)),
+            "LTOD#03:37:58.374000001",
+        ),
+        (
+            Value::Dt(DateTimeValue::new(1_782_934_260_000)),
+            "DT#2026-07-01-19:31:00.000",
+        ),
+        (
+            Value::Ldt(LDateTimeValue::new(1_782_934_260_000_000_001)),
+            "LDT#2026-07-01-19:31:00.000000001",
+        ),
+    ];
+
+    for (value, expected) in cases {
+        assert_eq!(format_user_value(&value), expected);
+    }
+}
+
+/// A time of day past a day or below midnight, which the date and time arithmetic yields
+/// (specification 07 §9), and instants before the epoch still read as the stored value: 25 h,
+/// minus 1 h, minus 1 ms, and the day and the millisecond before 1970-01-01. Catches hours folded
+/// into one day and a sign lost or placed inside the seconds.
+#[test]
+fn calendar_values_outside_one_day_or_before_the_epoch_read_exactly() {
+    let cases = [
+        (
+            Value::Tod(TimeOfDayValue::new(90_000_000)),
+            "TOD#25:00:00.000",
+        ),
+        (
+            Value::Tod(TimeOfDayValue::new(-3_600_000)),
+            "TOD#-01:00:00.000",
+        ),
+        (Value::Tod(TimeOfDayValue::new(-1)), "TOD#-00:00:00.001"),
+        (Value::Date(DateValue::new(-86_400_000)), "D#1969-12-31"),
+        (
+            Value::Dt(DateTimeValue::new(-1)),
+            "DT#1969-12-31-23:59:59.999",
+        ),
     ];
 
     for (value, expected) in cases {
