@@ -227,6 +227,14 @@ VAR
     EnableEdge : R_TRIG;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    StateOfChargePct : REAL;
+    PowerCommandKw : REAL;
+    AlarmCount : INT;
+    FireIsolated : BOOL;
+END_VAR
 IF NOT Initialized THEN
     Cabinet.Initialize();
     Initialized := TRUE;
@@ -240,4 +248,8 @@ END_IF;
 Snapshot := Cabinet.Update(StateOfChargePct := INT_TO_REAL(SocRaw), GridPowerCommandKw := INT_TO_REAL(GridCommandRaw), FireInputHealthy := FireInputHealthy);
 InverterEnableOut := Snapshot.Ready;
 FireIsolateOut := Snapshot.FireIsolated;
+StateOfChargePct := Cabinet.StateOfChargePct;
+PowerCommandKw := Cabinet.PowerCommandKw;
+AlarmCount := Cabinet.AlarmCount;
+FireIsolated := Cabinet.FireIsolated;
 END_PROGRAM

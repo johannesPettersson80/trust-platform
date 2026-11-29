@@ -435,6 +435,14 @@ VAR
     FireAlarmRelay : BOOL;
     OutdoorDamperOpen : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ActiveMode : INT;
+    HeatingCommand : REAL;
+    AlarmActive : BOOL;
+    AlarmCode : DWORD;
+END_VAR
 
 IF NOT Initialized THEN
     Ahu.Initialize();
@@ -447,4 +455,8 @@ HeatingValveRaw := REAL_TO_INT(Ahu.Update(ModeRequest := ModeRequest, OutdoorTem
 SupplyFanEnable := Ahu.FanEnable;
 FireAlarmRelay := NOT SmokeClear;
 OutdoorDamperOpen := Ahu.OutdoorDamperOpen;
+ActiveMode := Ahu.ActiveMode;
+HeatingCommand := Ahu.HeatingCommand;
+AlarmActive := Ahu.AlarmActive;
+AlarmCode := Ahu.AlarmCode;
 END_PROGRAM

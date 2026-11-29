@@ -329,6 +329,13 @@ VAR
     RunDrivesOut : BOOL;
     SpeedReferenceRaw : INT;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    RunningCount : INT;
+    FaultCount : INT;
+    LastFaultCode : DWORD;
+END_VAR
 
 IF NOT Configured THEN
     Cell.Initialize();
@@ -343,4 +350,7 @@ IF Cell.RunAllowed THEN
 ELSE
     SpeedReferenceRaw := INT#0;
 END_IF;
+RunningCount := Cell.RunningCount;
+FaultCount := Cell.FaultCount;
+LastFaultCode := Cell.LastFaultCode;
 END_PROGRAM

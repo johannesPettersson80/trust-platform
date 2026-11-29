@@ -257,6 +257,14 @@ VAR
     ConveyorSpeedRaw : INT;
     AlarmOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ActiveProfileId : INT;
+    ZoneHeatCommand : REAL;
+    ConveyorSpeed : REAL;
+    QualityEventCount : INT;
+END_VAR
 
 IF NOT Configured THEN
     Oven.Initialize();
@@ -265,4 +273,8 @@ END_IF;
 HeatCommandRaw := REAL_TO_INT(Oven.Update(ProductId := ProductId, ZoneTemp := INT_TO_REAL(ZoneTempRaw), Overtemp := OvertempInput));
 ConveyorSpeedRaw := REAL_TO_INT(Oven.ConveyorSpeed);
 AlarmOut := Oven.OvertempActive;
+ActiveProfileId := Oven.ActiveProfileId;
+ZoneHeatCommand := Oven.ZoneHeatCommand;
+ConveyorSpeed := Oven.ConveyorSpeed;
+QualityEventCount := Oven.QualityEventCount;
 END_PROGRAM

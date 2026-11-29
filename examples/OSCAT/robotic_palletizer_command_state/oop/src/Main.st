@@ -500,9 +500,21 @@ VAR
     RobotMoveOut : BOOL;
     RejectOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    CurrentStateId : INT;
+    CompletedPallets : DWORD;
+    LastCommandId : INT;
+    Faulted : BOOL;
+END_VAR
 
 Cell.Initialize();
 Cell.Update(BoxPresent := BoxPresent, PalletReady := PalletReady, RobotHealthy := RobotHealthy, PickVacuumOk := PickVacuumOk);
 RobotMoveOut := (Cell.CurrentStateId = INT#10) OR (Cell.CurrentStateId = INT#20);
 RejectOut := Cell.CurrentStateId = INT#40;
+CurrentStateId := Cell.CurrentStateId;
+CompletedPallets := Cell.CompletedPallets;
+LastCommandId := Cell.LastCommandId;
+Faulted := Cell.Faulted;
 END_PROGRAM

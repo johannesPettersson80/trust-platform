@@ -295,6 +295,14 @@ VAR
     TestLampOut : BOOL;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    PressureValue : REAL;
+    PressureQuality : BYTE;
+    LastCommandedSpeed : REAL;
+    RealPumpRunning : BOOL;
+END_VAR
 
 IF NOT Initialized THEN
     Cell.Initialize();
@@ -302,4 +310,8 @@ IF NOT Initialized THEN
 END_IF;
 PumpSpeedRaw := REAL_TO_INT(Cell.Update(RealPressureBar := INT_TO_REAL(RealPressureRaw) / REAL#10.0, CommissioningMode := CommissioningMode, LoopbackOnly := LoopbackOnly, PressureSetpoint := REAL#4.5));
 TestLampOut := CommissioningMode;
+PressureValue := Cell.PressureValue;
+PressureQuality := Cell.PressureQuality;
+LastCommandedSpeed := Cell.LastCommandedSpeed;
+RealPumpRunning := Cell.RealPumpRunning;
 END_PROGRAM

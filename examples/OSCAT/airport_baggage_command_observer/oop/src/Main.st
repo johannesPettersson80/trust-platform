@@ -203,6 +203,13 @@ VAR
     RejectOut : BOOL;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    LastBagId : INT;
+    LastCommandId : INT;
+    EventCount : INT;
+END_VAR
 IF NOT Initialized THEN
     Diverter.Initialize();
     Initialized := TRUE;
@@ -213,4 +220,7 @@ END_IF;
 LeftOut := Diverter.LastCommandId = INT#1;
 RightOut := Diverter.LastCommandId = INT#2;
 RejectOut := Diverter.LastCommandId = INT#3;
+LastBagId := Diverter.LastBagId;
+LastCommandId := Diverter.LastCommandId;
+EventCount := Diverter.EventCount;
 END_PROGRAM

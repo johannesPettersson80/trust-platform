@@ -561,6 +561,13 @@ VAR
     PH : REAL;
     StateValue : INT;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    State : INT;
+    RecipeId : INT;
+    BatchComplete : BOOL;
+END_VAR
 
 ProductTemp := TO_REAL(ProductTempRaw) / REAL#10.0;
 PH := TO_REAL(PhRaw) / REAL#100.0;
@@ -579,4 +586,7 @@ StateValue := Reactor.Update(
     SampleOk := TRUE);
 BatchCompleteOut := Reactor.BatchComplete;
 AlarmOut := Reactor.AlarmActive;
+State := Reactor.State;
+RecipeId := Reactor.RecipeId;
+BatchComplete := Reactor.BatchComplete;
 END_PROGRAM

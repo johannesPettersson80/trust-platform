@@ -229,8 +229,9 @@ sequenceDiagram
   the record, the interface, the boiler, the subscribers, the bus, the station and `Main`, and
   `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP device
   (unit 20 at `127.0.0.1:1504`) and an MQTT broker at `127.0.0.1:1883`, and switches both boiler
-  enables off in its safe state; its `runtime.toml` exposes `Room.LeadBoilerId`,
-  `Room.SupplySetpoint`, `Room.ActiveAlarmCount` and `Room.MqttPublishReady` over OPC UA.
+  enables off in its safe state; its `runtime.toml` exposes `BoilerRoom.LeadBoilerId`,
+  `BoilerRoom.SupplySetpoint`, `BoilerRoom.ActiveAlarmCount` and `BoilerRoom.MqttPublishReady` over OPC UA,
+  `Main`'s copies of the station's values.
 
 ### Integration map
 

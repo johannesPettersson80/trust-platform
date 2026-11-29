@@ -566,6 +566,13 @@ VAR
     AlarmOut : BOOL;
     AlarmCodeOut : WORD;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    LeadPumpId : INT;
+    RunningPumpCount : INT;
+    AlarmActive : BOOL;
+END_VAR
 
 IF NOT Configured THEN
     Station.Initialize(Pump1Seconds := UDINT#432000, Pump2Seconds := UDINT#72000, Pump3Seconds := UDINT#216000);
@@ -580,4 +587,7 @@ Pump3Enable := Station.Pump3Running;
 SpeedCommandRaw := REAL_TO_INT(Station.SpeedCommand * REAL#10.0);
 AlarmOut := Station.AlarmActive;
 AlarmCodeOut := DWORD_TO_WORD(Station.LastAlarmCode);
+LeadPumpId := Station.LeadPumpId;
+RunningPumpCount := Station.RunningPumpCount;
+AlarmActive := Station.AlarmActive;
 END_PROGRAM
