@@ -6,25 +6,26 @@ Visual programming examples for trust-platform using Google Blockly.
 
 ## Available Examples
 
-### 1. Simple LED Blink
-**File:** `simple-led-blink.blockly.json`  
-**Description:** Basic example that toggles first output every cycle  
-**Hardware:** Any PLC with at least 1 digital output  
-**Outputs:** `%QX0.0`
+### 1. Snake
 
-Simple test to verify Blockly editor and runtime connection.
+- **Files:** `snake-simple-v2.blockly.json`, and the Structured Text the editor generates from it,
+  `snake-simple-v2.st` and `snake-simple-v2.visual.runtime.st`
+- **Description:** One lit output walks from `%QX0.0` to `%QX0.7` and back, one place every ten scans
+  of its 20 ms task, so every 200 ms
+- **Hardware:** Beckhoff EK1100 + EL2008 (8-channel digital output), or none: Live Values shows the
+  outputs
+- **Outputs:** `%QX0.0` through `%QX0.7`
 
-### 2. EtherCAT Snake Bidirectional
-**File:** `ethercat-snake-bidirectional.blockly.json`  
-**Description:** Knight Rider-style LED pattern moving back and forth  
-**Hardware:** Beckhoff EK1100 + EL2008 (8-channel digital output)  
-**Outputs:** `%QX0.0` through `%QX0.7`
+Each scan counts itself in `ticks`, and every tenth scan moves `position` one place: forward while
+`backward` is FALSE and back while it is TRUE, turning at 7 and at 0. The variables keep their values
+from scan to scan, so the program takes one step per scan and never waits inside one.
 
-Creates a moving LED pattern that:
-- Starts at position 0 (first LED)
-- Moves forward through all 8 positions
-- Reverses direction at ends
-- Repeats infinitely
+### 2. Digital Write Test
+
+- **File:** `test-io-write.blockly.json`
+- **Description:** Sets `%QX0.0` with the Digital Write block, to check the editor and a runtime
+  connection
+- **Outputs:** `%QX0.0`
 
 ## How to Use
 
@@ -106,46 +107,23 @@ line = 17  # Maps to %QX0.0
 
 ## Block Categories
 
-### PLC I/O Blocks
+The converter turns these blocks into Structured Text:
 
-**Digital Write**
-- Sets digital output
-- Example: `%QX0.0 := TRUE`
+- **PLC I/O:** Digital Write sets a digital output (`%QX0.0 := TRUE`), and Digital Read reads a
+  digital input (`%IX0.0`).
+- **Logic:** `if` without `else`, the comparisons `=`, `<>`, `<`, `>`, `<=` and `>=`, and `true` and
+  `false`.
+- **Loops:** `repeat while` and `repeat until`. A loop runs inside one scan, and the scan ends only
+  when the loop does, so never loop over the whole program, as `repeat while true` would: the
+  runtime stops a scan that does not end with an execution-limit fault, and the task already runs
+  the program again at every scan. Take one step per scan and keep the state in variables, as the
+  snake does.
+- **Variables:** set and get a variable. A variable keeps its value from scan to scan.
+- **Math:** numbers, text, and the arithmetic `+`, `-`, `*`, `/` and `**`.
 
-**Digital Read**
-- Reads digital input
-- Example: `button := %IX0.0`
-
-**Analog Write**
-- Sets analog output (0-32767)
-- Example: `%QW0 := 1000`
-
-**Analog Read**
-- Reads analog input
-- Example: `sensor := %IW0`
-
-### Logic Blocks
-
-- IF/ELSE conditions
-- Comparisons (=, <>, <, >, <=, >=)
-- Boolean operations (AND, OR, NOT)
-
-### Loop Blocks
-
-- FOR loops
-- WHILE loops
-- REPEAT loops
-
-### Variable Blocks
-
-- Set variable value
-- Get variable value
-- Create variables in Properties panel
-
-### Math Blocks
-
-- Arithmetic (+, -, *, /, **)
-- Functions (ABS, SQRT, etc.)
+The toolbox also offers timer, counter, `for`, Boolean-operation and further math blocks, which the
+converter does not translate yet: each becomes a comment in the generated Structured Text, with a
+warning.
 
 ## Address Mapping
 

@@ -217,6 +217,57 @@ fn visual_examples_compile_generated_companion_and_runtime_entry() {
     );
 }
 
+/// The Blockly snake example (examples/blockly, its companion and runtime entry as the editor
+/// writes them) takes one step per activation of its 20 ms task: the first activation lights
+/// `%QX0.0`, and every tenth moves the lit output one place, out to `%QX0.7` and back. Worked by
+/// hand from the workspace: activation k counts its scans to k, so the tenth moves the position
+/// from 0 to 1 and the lit output 0 holds for nine activations; each later position holds for
+/// ten, and the steps that reach 7 and 0 turn the direction, so both ends are lit. Catches a
+/// program that loops inside a scan (the earlier `WHILE TRUE` ran its first activation into the
+/// runtime's work limit, an execution-limit fault), state reset at every scan, and a turn that
+/// skips an end (the earlier one never lit `%QX0.7`).
+#[test]
+fn the_blockly_snake_walks_one_lit_output_out_and_back() {
+    let blockly = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/blockly");
+    let read = |name: &str| {
+        std::fs::read_to_string(blockly.join(name)).unwrap_or_else(|err| panic!("{name}: {err}"))
+    };
+    let companion = read("snake-simple-v2.st");
+    let runtime = read("snake-simple-v2.visual.runtime.st");
+    let mut harness = TestHarness::from_sources(&[companion.as_str(), runtime.as_str()])
+        .expect("the snake compiles");
+    let mut runs: Vec<(u8, u32)> = Vec::new();
+    for activation in 0..160 {
+        if activation > 0 {
+            harness.advance_time(Duration::from_millis(20));
+        }
+        cycle_without_errors(&mut harness, "snake");
+        let lit: Vec<u8> = (0..8)
+            .filter(|place| {
+                harness
+                    .get_direct_output(&format!("%QX0.{place}"))
+                    .unwrap_or_else(|err| panic!("%QX0.{place}: {err}"))
+                    == Value::Bool(true)
+            })
+            .collect();
+        match lit.as_slice() {
+            [] if runs.is_empty() => {}
+            [place] => match runs.last_mut() {
+                Some((last, count)) if *last == *place => *count += 1,
+                _ => runs.push((*place, 1)),
+            },
+            other => panic!("one output lit after activation {activation}, not {other:?}"),
+        }
+    }
+    let mut expected: Vec<(u8, u32)> = vec![(0, 9)];
+    expected.extend((1..=7).chain((0..=6).rev()).map(|place| (place, 10)));
+    assert!(
+        runs.len() > expected.len(),
+        "the lit output and its activations: {runs:?}"
+    );
+    assert_eq!(runs[..expected.len()], expected[..]);
+}
+
 #[test]
 fn tutorial_blinker_ton_timing_behavior() {
     let mut harness = TestHarness::from_source(BLINKER).expect("compile blinker tutorial");
