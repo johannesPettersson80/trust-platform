@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::super::{communication_protocol_schemas, static_comm_schema_value};
-use super::{CONNECTIONS_EMPTY, EXPOSE_EMPTY, LINK_TRANSPORTS, PICKER_GROUPS};
+use super::{CONNECTIONS_EMPTY, EXPOSE_EMPTY, LINK_TRANSPORTS, OPCUA_EXPOSE_EMPTY, PICKER_GROUPS};
 use crate::config::RuntimeCloudPreferredTransport;
 
 #[test]
@@ -111,8 +111,8 @@ fn lists() -> Vec<(&'static str, &'static str, &'static str, String, Value)> {
             "opcua",
             "expose",
             "global",
-            EXPOSE_EMPTY.to_owned(),
-            json!("global.*"),
+            OPCUA_EXPOSE_EMPTY.to_owned(),
+            json!(""),
         ),
         (
             "opcua_client",
@@ -369,4 +369,38 @@ fn described_list_items_follow_the_runtime_parser() {
             ("ads_server", "clients"),
         ]
     );
+}
+
+/// The OPC UA server form proposes no `expose` pattern, since the server publishes every variable
+/// without one, at most `max_nodes` (specification 11, "OPC UA server surface, security, and cold
+/// start"), and its help names the patterns that match: a global's name and a program variable's
+/// `Instance.Variable`. The ADS server's form keeps `global.*`, which its symbol names start with.
+/// Catches the default `global.*` in the OPC UA form, which matches no OPC UA name: a server saved
+/// with the form's default published nothing (G353).
+#[test]
+fn the_opcua_server_form_proposes_no_expose_pattern() {
+    let schema = static_comm_schema_value(None).expect("the static catalog");
+    let expose = |protocol_id: &str| {
+        schema["protocols"]
+            .as_array()
+            .and_then(|protocols| {
+                protocols
+                    .iter()
+                    .find(|protocol| protocol["id"] == protocol_id)
+            })
+            .and_then(|protocol| protocol["fields"].as_array())
+            .and_then(|fields| fields.iter().find(|field| field["id"] == "expose"))
+            .cloned()
+            .unwrap_or_else(|| panic!("the field {protocol_id}.expose"))
+    };
+    let opcua = expose("opcua");
+    assert_eq!(opcua["default"], json!([]));
+    assert_eq!(
+        opcua["help"],
+        json!(
+            "Patterns over the names the server publishes: globals such as TankLevel and program \
+             variables such as Main.Speed. With none, every variable is published, at most Max nodes."
+        )
+    );
+    assert_eq!(expose("ads_server")["default"], json!(["global.*"]));
 }
