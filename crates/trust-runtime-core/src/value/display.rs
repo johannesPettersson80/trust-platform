@@ -1,6 +1,7 @@
 //! User-facing runtime value formatting.
 
 use super::Value;
+use crate::datetime::{civil_from_days, NANOS_PER_DAY};
 use alloc::{
     format,
     string::{String, ToString},
@@ -34,12 +35,12 @@ pub fn format_user_value(value: &Value) -> String {
         Value::LWord(value) => value.to_string(),
         Value::Time(value) => format_duration("T", value.as_nanos()),
         Value::LTime(value) => format_duration("LT", value.as_nanos()),
-        Value::Date(value) => format!("D#{}", value.ticks()),
-        Value::LDate(value) => format!("LD#{}", value.nanos()),
-        Value::Tod(value) => format!("TOD#{}", value.ticks()),
-        Value::LTod(value) => format!("LTOD#{}", value.nanos()),
-        Value::Dt(value) => format!("DT#{}", value.ticks()),
-        Value::Ldt(value) => format!("LDT#{}", value.nanos()),
+        Value::Date(value) => format!("D#{}", date_text(value.ticks().div_euclid(MILLIS.per_day))),
+        Value::LDate(value) => format!("LD#{}", date_text(value.nanos().div_euclid(NANOS.per_day))),
+        Value::Tod(value) => format!("TOD#{}", time_of_day_text(value.ticks(), MILLIS)),
+        Value::LTod(value) => format!("LTOD#{}", time_of_day_text(value.nanos(), NANOS)),
+        Value::Dt(value) => format!("DT#{}", date_time_text(value.ticks(), MILLIS)),
+        Value::Ldt(value) => format!("LDT#{}", date_time_text(value.nanos(), NANOS)),
         Value::String(value) => quote_st_string(value.as_str()),
         Value::WString(value) => format!("W{}", quote_st_string(value)),
         Value::Char(value) => quote_st_string(&char::from(*value).to_string()),
@@ -133,6 +134,61 @@ fn text_literal(text: &str, wide: bool) -> String {
     }
     literal.push(quote);
     literal
+}
+
+/// The ticks in a second and in a day, and the digits of the second's fraction: the milliseconds of
+/// the default `DateTimeProfile` from `D#1970-01-01` (specification 10) for `DATE`, `TOD` and `DT`,
+/// the nanoseconds of `LDATE`, `LTOD` and `LDT`.
+#[derive(Clone, Copy)]
+struct Resolution {
+    per_second: u64,
+    per_day: i64,
+    digits: usize,
+}
+
+const MILLIS: Resolution = Resolution {
+    per_second: 1_000,
+    per_day: 86_400_000,
+    digits: 3,
+};
+const NANOS: Resolution = Resolution {
+    per_second: 1_000_000_000,
+    per_day: NANOS_PER_DAY,
+    digits: 9,
+};
+
+/// `YYYY-MM-DD` of `days` since 1970-01-01, the date part of an IEC 61131-3 literal (Table 9).
+fn date_text(days: i64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// `hh:mm:ss.f` of `ticks` since midnight, the time of day of an IEC 61131-3 literal (Table 9), with
+/// every digit of the resolution's fraction. A time of day outside one day, which the arithmetic
+/// allows (specification 07 §9), keeps its hours past 23 or a leading minus sign, so that the text
+/// still says the stored value: `25:00:00.000`, `-01:00:00.000`.
+fn time_of_day_text(ticks: i64, resolution: Resolution) -> String {
+    let sign = if ticks < 0 { "-" } else { "" };
+    let magnitude = ticks.unsigned_abs();
+    let seconds = magnitude / resolution.per_second;
+    let fraction = magnitude % resolution.per_second;
+    format!(
+        "{sign}{:02}:{:02}:{:02}.{fraction:0digits$}",
+        seconds / 3_600,
+        seconds / 60 % 60,
+        seconds % 60,
+        digits = resolution.digits
+    )
+}
+
+/// `YYYY-MM-DD-hh:mm:ss.f` of `ticks` since 1970-01-01-00:00:00, a date and time of an IEC 61131-3
+/// literal (Table 9); an instant before the epoch reads as its own day and time of day.
+fn date_time_text(ticks: i64, resolution: Resolution) -> String {
+    format!(
+        "{}-{}",
+        date_text(ticks.div_euclid(resolution.per_day)),
+        time_of_day_text(ticks.rem_euclid(resolution.per_day), resolution)
+    )
 }
 
 fn format_duration(prefix: &str, nanos: i64) -> String {
