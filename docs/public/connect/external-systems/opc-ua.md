@@ -19,9 +19,9 @@ The server publishes the configuration's globals by their declared names and
 each program instance's own variables as `Instance.Variable`, such as `App.Speed`
 for the variable `Speed` of the program instance `App`. `[runtime.opcua] expose`
 narrows them with glob patterns, `expose = ["App.*", "TankLevel"]`; without
-patterns every variable is published, at most `max_nodes` of them. Instances of
-function blocks and classes, and the members of instances and structures, are
-not published. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
+patterns every variable is published, at most `max_nodes` of them, the globals
+first. Instances of function blocks and classes, the members of instances and
+structures, and variables marked `{attribute 'hide'}` are not published. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
 
 ## Example and commissioning guide
 

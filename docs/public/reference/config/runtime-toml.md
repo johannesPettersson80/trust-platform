@@ -736,11 +736,11 @@ Validation constraints:
 `expose` lists glob patterns over the names the server publishes: a global by its
 declared name, such as `TankLevel`, and a program instance's own variable as
 `Instance.Variable`, such as `App.Speed` for the variable `Speed` of the program
-instance `App`. An instance of a function block or a class, and the members of
-instances and structures, are not published. With patterns, only the variables
-a pattern matches are published; `expose = []` publishes every variable, at most
-`max_nodes` of them. An empty `[runtime.ads] expose`, by contrast, publishes
-nothing.
+instance `App`. An instance of a function block or a class, the members of
+instances and structures, and a variable marked `{attribute 'hide'}` are not
+published. With patterns, only the variables a pattern matches are published;
+`expose = []` publishes every variable, at most `max_nodes` of them, the globals
+first. An empty `[runtime.ads_server] expose`, by contrast, publishes nothing.
 
 ## Validation Workflow
 

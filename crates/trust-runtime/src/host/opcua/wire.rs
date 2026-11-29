@@ -290,12 +290,13 @@ fn collect_exposed_nodes(
     )
 }
 
-/// The nodes of a compiled program's `variables`: its globals by their declared names and each
+/// The nodes of a compiled program's `variables`: its globals by their declared names, then each
 /// program instance's own variables as `Instance.Variable` (specification 11, "OPC UA server
 /// surface, security, and cold start"), as CODESYS's symbol configuration and TwinCAT's OPC UA
-/// publish program variables as well as global ones; an instance of a function block or a class,
-/// which holds no value, is left out. `value_of` reads a variable's value from its symbol, only for
-/// a variable the patterns expose.
+/// publish program variables as well as global ones. The globals come first, so that a program's
+/// variables never crowd them out of `max_nodes`. An instance of a function block or a class, which
+/// holds no value, and a hidden variable (specification 10 §4.8) are left out. `value_of` reads a
+/// variable's value from its symbol, only for a variable the patterns expose.
 #[cfg(feature = "opcua-wire")]
 fn compiled_exposed_nodes(
     variables: &[crate::CompiledVariable],
@@ -303,10 +304,17 @@ fn compiled_exposed_nodes(
     patterns: &[Pattern],
     max_nodes: usize,
 ) -> Vec<ExposedNodeCandidate> {
+    let published = |variable: &&crate::CompiledVariable| !variable.instance && !variable.hidden;
+    let globals = variables
+        .iter()
+        .filter(|variable| variable.program.is_none());
+    let programs = variables
+        .iter()
+        .filter(|variable| variable.program.is_some());
     candidate_nodes(
-        variables
-            .iter()
-            .filter(|variable| !variable.instance)
+        globals
+            .chain(programs)
+            .filter(published)
             .map(|variable| (&variable.name, variable.symbol)),
         |symbol| value_of(symbol).as_ref().and_then(map_iec_value),
         patterns,

@@ -1480,7 +1480,8 @@ it: a copy of the program's areas, with the image they belong to and the logical
 symbol and type tables (§13.3); no copy decodes every variable. The HMI, the ADS and OPC UA servers
 and the historian read that copy and publish what they publish of an interpreted program: the HMI
 each program instance's variables and each global but an instance, by the same ids and paths; the
-servers the globals; the historian each variable by its full name, a structure's members and an
+ADS server the globals, the OPC UA server the globals and then each program instance's own
+variables but an instance or a hidden variable (specification 11); the historian each variable by its full name, a structure's members and an
 array's elements by their paths and an instance by its members. The ADS and OPC UA clients bind each
 point to the global of its name, checked when the connection starts against the global's type (an
 enumeration by its size, as the type table names no base type) or, for OPC UA, its present value,

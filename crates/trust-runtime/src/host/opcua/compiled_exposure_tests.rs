@@ -25,21 +25,30 @@ fn variable(symbol: u32, name: &str, type_name: &str) -> CompiledVariable {
         retained: false,
         constant: false,
         instance: false,
+        hidden: false,
     }
 }
 
-/// `PROGRAM Vat` with `RegState : INT := 1;` and `Timer : TON;`, and the globals
-/// `Speed : INT := 5;` and `Level : INT := 7;`, in the order of `CompiledState::variables`: the
-/// program instance's own variables, then the globals.
-fn vat() -> [CompiledVariable; 4] {
+/// `PROGRAM Vat` with `RegState : INT := 1;`, `Timer : TON;` and the hidden `Secret : INT := 9;`,
+/// and the globals `Speed : INT := 5;`, `Level : INT := 7;` and the hidden `Key : INT := 3;`, in
+/// the order of `CompiledState::variables`: the program instance's own variables, then the globals.
+fn vat() -> [CompiledVariable; 6] {
     [
         variable(0, "Vat.RegState", "INT"),
         CompiledVariable {
             instance: true,
             ..variable(1, "Vat.Timer", "TON")
         },
+        CompiledVariable {
+            hidden: true,
+            ..variable(4, "Vat.Secret", "INT")
+        },
         variable(2, "Speed", "INT"),
         variable(3, "Level", "INT"),
+        CompiledVariable {
+            hidden: true,
+            ..variable(5, "Key", "INT")
+        },
     ]
 }
 
@@ -51,15 +60,18 @@ fn value_of(symbol: u32) -> Option<Value> {
         1 => Some(Value::Bool(true)),
         2 => Some(Value::Int(5)),
         3 => Some(Value::Int(7)),
+        4 => Some(Value::Int(9)),
+        5 => Some(Value::Int(3)),
         _ => None,
     }
 }
 
-/// The program instance's own variable is published as `Vat.RegState` and the globals by their
-/// declared names (specification 11), each `INT` as the signed 16-bit integer of the
-/// projection, in the state's order. Catches a program's variables left out, which made every
-/// `expose` pattern naming one match nothing (G353), an instance published as a node, and a
-/// value outside the projection.
+/// The globals are published by their declared names and then the program instance's own
+/// variable as `Vat.RegState` (specification 11), each `INT` as the signed 16-bit integer of the
+/// projection; the instance and the hidden variables are not. Catches a program's variables left
+/// out, which made every `expose` pattern naming one match nothing (G353), globals put after them,
+/// where a large program would crowd them out of `max_nodes`, an instance published as a node, a
+/// hidden variable published (specification 10 §4.8), and a value outside the projection.
 #[test]
 fn a_compiled_program_publishes_its_program_variables_and_its_globals() {
     let nodes = compiled_exposed_nodes(&vat(), value_of, &[], 100);
@@ -70,17 +82,17 @@ fn a_compiled_program_publishes_its_program_variables_and_its_globals() {
     assert_eq!(
         published,
         vec![
-            ("Vat.RegState", OpcUaDataType::Int16, OpcUaVariant::Int16(1)),
             ("Speed", OpcUaDataType::Int16, OpcUaVariant::Int16(5)),
             ("Level", OpcUaDataType::Int16, OpcUaVariant::Int16(7)),
+            ("Vat.RegState", OpcUaDataType::Int16, OpcUaVariant::Int16(1)),
         ]
     );
 }
 
 /// `runtime.opcua.expose = ["Vat.*"]` publishes the program instance's variable and reads
-/// only its symbol: the instance `Vat.Timer` matches the pattern but is no node, and its symbol
-/// is not read. Catches a program-instance pattern that matches nothing, and an instance
-/// published or read because its name matches.
+/// only its symbol: the instance `Vat.Timer` and the hidden `Vat.Secret` match the pattern but
+/// are no nodes, and their symbols are not read. Catches a program-instance pattern that matches
+/// nothing, and an instance or a hidden variable published or read because its name matches.
 #[test]
 fn a_program_instance_pattern_publishes_its_variables_but_not_its_instances() {
     let patterns = compile_exposure_patterns(&[SmolStr::new("Vat.*")]).expect("pattern");
@@ -97,6 +109,15 @@ fn a_program_instance_pattern_publishes_its_variables_but_not_its_instances() {
     let published: Vec<_> = nodes.iter().map(|node| node.name.as_str()).collect();
     assert_eq!(published, vec!["Vat.RegState"]);
     assert_eq!(read_symbols.into_inner(), vec![0]);
+}
+
+/// `max_nodes = 2` with no patterns publishes the two globals and not the program's variable:
+/// the globals come first. Catches program variables that crowd the globals out.
+#[test]
+fn max_nodes_keeps_the_globals_before_the_program_variables() {
+    let nodes = compiled_exposed_nodes(&vat(), value_of, &[], 2);
+    let published: Vec<_> = nodes.iter().map(|node| node.name.as_str()).collect();
+    assert_eq!(published, vec!["Speed", "Level"]);
 }
 
 /// `runtime.opcua.expose = ["Sp*"]` publishes only `Speed`, and the state is read only for it
