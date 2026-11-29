@@ -1,8 +1,9 @@
 {
   "_comment": "Specification 25 §3.5 and checklist G21: the indexes, and the READMEs not converted to the example standard yet. The pending list may only shrink. A blank line stands between two pending entries: a pull request takes only its entry's line off and leaves the blank lines, so that pull requests that take neighbouring entries off merge without a conflict (checklist G344).",
-  "indexes": [],
+  "indexes": [
+    "examples/OSCAT/README.md"
+  ],
   "pending": [
-    "examples/OSCAT/README.md",
 
 
 
