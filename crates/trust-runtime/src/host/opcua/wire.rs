@@ -1,9 +1,15 @@
+/// Starts the OPC UA server of `config`, which publishes the variables of `snapshot_provider`'s
+/// snapshots. `report_unmatched` receives, once, the patterns of `config.expose` that match none of
+/// the variables the server can publish, from the first snapshot the server reads: at its start, or
+/// after the program's first scan (specification 11, "OPC UA server surface, security, and cold
+/// start").
 #[cfg(feature = "opcua-wire")]
 pub fn start_wire_server(
     resource_name: &str,
     config: &OpcUaRuntimeConfig,
     snapshot_provider: Arc<dyn Fn() -> Option<DebugSnapshot> + Send + Sync>,
     runtime_root: Option<&Path>,
+    report_unmatched: UnmatchedPatternsReport,
 ) -> Result<Option<OpcUaWireServer>, RuntimeError> {
     if !config.enabled {
         return Ok(None);
@@ -20,25 +26,24 @@ pub fn start_wire_server(
         bind_host.clone()
     };
     let endpoint_url = format!("opc.tcp://{connect_host}:{bind_port}{endpoint_path}");
-    let pki_root = runtime_root
-        .map(|root| root.join("security").join("opcua"))
-        .unwrap_or_else(|| std::env::temp_dir().join("trust-runtime-opcua"));
-    let server_pki_dir = pki_root.join("server");
-    let client_pki_dir = pki_root.join("client");
-    std::fs::create_dir_all(&server_pki_dir).map_err(|err| {
-        RuntimeError::ControlError(format!("create OPC UA server PKI: {err}").into())
-    })?;
-    std::fs::create_dir_all(&client_pki_dir).map_err(|err| {
-        RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
-    })?;
+    let (server_pki_dir, client_pki_dir) = create_pki_dirs(runtime_root)?;
 
     let exposure_patterns = compile_exposure_patterns(config.expose.as_slice())?;
-    let candidates = snapshot_provider()
+    let snapshot = snapshot_provider();
+    let candidates = snapshot
         .as_ref()
         .map(|snapshot| {
             collect_exposed_nodes(snapshot, exposure_patterns.as_slice(), config.max_nodes)
         })
         .unwrap_or_default();
+    let unmatched = Arc::new(expose_check::UnmatchedCheck::new(
+        config.expose.clone(),
+        exposure_patterns.clone(),
+        report_unmatched,
+    ));
+    if let Some(snapshot) = &snapshot {
+        unmatched.check(snapshot);
+    }
     let (user_token_ids, user_credentials) = user_tokens(config)?;
     let mut builder = ::opcua::server::prelude::ServerBuilder::new()
         .application_name(format!("truST Runtime {resource_name}"))
@@ -102,10 +107,12 @@ pub fn start_wire_server(
         let refresh_patterns = exposure_patterns;
         let refresh_max_nodes = config.max_nodes;
         let refresh_folder_id = folder_id.clone();
+        let refresh_unmatched = Arc::clone(&unmatched);
         server.add_polling_action(config.publish_interval_ms, move || {
             let Some(snapshot) = refresh_snapshot() else {
                 return;
             };
+            refresh_unmatched.check(&snapshot);
             let candidates =
                 collect_exposed_nodes(&snapshot, refresh_patterns.as_slice(), refresh_max_nodes);
             let now = ::opcua::types::DateTime::now();
@@ -251,11 +258,30 @@ pub fn start_wire_server(
     config: &OpcUaRuntimeConfig,
     _snapshot_provider: Arc<dyn Fn() -> Option<DebugSnapshot> + Send + Sync>,
     _runtime_root: Option<&Path>,
+    _report_unmatched: UnmatchedPatternsReport,
 ) -> Result<Option<OpcUaWireServer>, RuntimeError> {
     if !config.enabled {
         return Ok(None);
     }
     Err(opcua_wire_feature_error())
+}
+
+/// The server's and the clients' PKI folders, `security/opcua/server` and `security/opcua/client`
+/// under the runtime's root, else under the temporary folder, created when missing.
+#[cfg(feature = "opcua-wire")]
+fn create_pki_dirs(runtime_root: Option<&Path>) -> Result<(PathBuf, PathBuf), RuntimeError> {
+    let pki_root = runtime_root
+        .map(|root| root.join("security").join("opcua"))
+        .unwrap_or_else(|| std::env::temp_dir().join("trust-runtime-opcua"));
+    let server_pki_dir = pki_root.join("server");
+    let client_pki_dir = pki_root.join("client");
+    std::fs::create_dir_all(&server_pki_dir).map_err(|err| {
+        RuntimeError::ControlError(format!("create OPC UA server PKI: {err}").into())
+    })?;
+    std::fs::create_dir_all(&client_pki_dir).map_err(|err| {
+        RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
+    })?;
+    Ok((server_pki_dir, client_pki_dir))
 }
 
 #[cfg(feature = "opcua-wire")]
@@ -290,11 +316,13 @@ fn collect_exposed_nodes(
     )
 }
 
-/// The nodes of a compiled program's `variables`: its globals by their declared names, as an
-/// interpreted program publishes its globals; a program instance's variables, which an interpreted
-/// program does not publish either, and an instance of a function block or a class, which holds no
-/// value, are left out. `value_of` reads a variable's value from its symbol, only for a variable the
-/// patterns expose.
+/// The nodes of a compiled program's `variables`: its globals by their declared names, then each
+/// program instance's own variables as `Instance.Variable` (specification 11, "OPC UA server
+/// surface, security, and cold start"), as CODESYS's symbol configuration and TwinCAT's OPC UA
+/// publish program variables as well as global ones. The globals come first, so that a program's
+/// variables never crowd them out of `max_nodes`. An instance of a function block or a class, which
+/// holds no value, and a hidden variable (specification 10 §4.8) are left out. `value_of` reads a
+/// variable's value from its symbol, only for a variable the patterns expose.
 #[cfg(feature = "opcua-wire")]
 fn compiled_exposed_nodes(
     variables: &[crate::CompiledVariable],
@@ -302,10 +330,17 @@ fn compiled_exposed_nodes(
     patterns: &[Pattern],
     max_nodes: usize,
 ) -> Vec<ExposedNodeCandidate> {
+    let published = |variable: &&crate::CompiledVariable| !variable.instance && !variable.hidden;
+    let globals = variables
+        .iter()
+        .filter(|variable| variable.program.is_none());
+    let programs = variables
+        .iter()
+        .filter(|variable| variable.program.is_some());
     candidate_nodes(
-        variables
-            .iter()
-            .filter(|variable| variable.program.is_none() && !variable.instance)
+        globals
+            .chain(programs)
+            .filter(published)
             .map(|variable| (&variable.name, variable.symbol)),
         |symbol| value_of(symbol).as_ref().and_then(map_iec_value),
         patterns,
@@ -628,99 +663,4 @@ mod startup_tests {
 }
 
 #[cfg(all(test, feature = "opcua-wire"))]
-mod compiled_exposure_tests {
-    use std::cell::RefCell;
-
-    use smol_str::SmolStr;
-
-    use super::{compile_exposure_patterns, compiled_exposed_nodes, OpcUaDataType, OpcUaVariant};
-    use crate::value::Value;
-    use crate::CompiledVariable;
-
-    /// A variable of the stand-in compiled program: a variable of the program instance its
-    /// qualified `name` names, else a global.
-    fn variable(symbol: u32, name: &str, type_name: &str) -> CompiledVariable {
-        let (program, member) = match name.split_once('.') {
-            Some((program, member)) => (Some(SmolStr::new(program)), member),
-            None => (None, name),
-        };
-        CompiledVariable {
-            symbol,
-            name: SmolStr::new(name),
-            program,
-            member: SmolStr::new(member),
-            type_name: SmolStr::new(type_name),
-            retained: false,
-            constant: false,
-            instance: false,
-        }
-    }
-
-    /// `PROGRAM Vat` with `RegState : INT := 1;` and `Timer : TON;`, and the globals
-    /// `Speed : INT := 5;` and `Level : INT := 7;`, in the order of `CompiledState::variables`: the
-    /// program instance's own variables, then the globals.
-    fn vat() -> [CompiledVariable; 4] {
-        [
-            variable(0, "Vat.RegState", "INT"),
-            CompiledVariable {
-                instance: true,
-                ..variable(1, "Vat.Timer", "TON")
-            },
-            variable(2, "Speed", "INT"),
-            variable(3, "Level", "INT"),
-        ]
-    }
-
-    /// The values of the stand-in state by symbol. It answers for the instance too, so that only
-    /// its flag leaves it out.
-    fn value_of(symbol: u32) -> Option<Value> {
-        match symbol {
-            0 => Some(Value::Int(1)),
-            1 => Some(Value::Bool(true)),
-            2 => Some(Value::Int(5)),
-            3 => Some(Value::Int(7)),
-            _ => None,
-        }
-    }
-
-    /// The globals are published by their declared names, as an interpreted program publishes its
-    /// globals, each `INT` as the signed 16-bit integer of specification 11's projection. Catches a
-    /// compiled program that publishes its program variables, which an interpreted one does not,
-    /// an instance published as a node, and a value outside the projection.
-    #[test]
-    fn a_compiled_program_publishes_its_globals_as_an_interpreted_program_does() {
-        let nodes = compiled_exposed_nodes(&vat(), value_of, &[], 100);
-        let published: Vec<_> = nodes
-            .iter()
-            .map(|node| (node.name.as_str(), node.data_type, node.value.clone()))
-            .collect();
-        assert_eq!(
-            published,
-            vec![
-                ("Speed", OpcUaDataType::Int16, OpcUaVariant::Int16(5)),
-                ("Level", OpcUaDataType::Int16, OpcUaVariant::Int16(7)),
-            ]
-        );
-    }
-
-    /// `runtime.opcua.expose = ["Sp*"]` publishes only `Speed`, and the state is read only for it
-    /// (specification 44 §8.8: no copy decodes every variable). Catches patterns that a compiled
-    /// program ignores, and a read of every variable.
-    #[test]
-    fn a_compiled_program_publishes_and_reads_only_the_variables_the_patterns_expose() {
-        let patterns = compile_exposure_patterns(&[SmolStr::new("Sp*")]).expect("pattern");
-        let read_symbols = RefCell::new(Vec::new());
-        let nodes = compiled_exposed_nodes(
-            &vat(),
-            |symbol| {
-                read_symbols.borrow_mut().push(symbol);
-                value_of(symbol)
-            },
-            &patterns,
-            100,
-        );
-        let published: Vec<_> = nodes.iter().map(|node| node.name.as_str()).collect();
-        assert_eq!(published, vec!["Speed"]);
-        assert_eq!(read_symbols.into_inner(), vec![2]);
-    }
-}
+mod compiled_exposure_tests;

@@ -201,6 +201,7 @@ fn compiled_variable(symbol: u32, name: &str, type_name: &str) -> CompiledVariab
         retained: false,
         constant: false,
         instance: false,
+        hidden: false,
     }
 }
 

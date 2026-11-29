@@ -185,8 +185,9 @@ sequenceDiagram
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the record, the interface, the subscribers, the bus, the rack, the inverter, the cabinet and
   `Main`, and `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP
-  device (unit 140 at `127.0.0.1:1509`) and an MQTT broker at `127.0.0.1:1883`, and its
-  `runtime.toml` an OPC UA server.
+  device (unit 140 at `127.0.0.1:1509`) and an MQTT broker at `127.0.0.1:1883`, and its safe
+  state disables the inverter and isolates the cabinet, as an unhealthy fire input does; its
+  `runtime.toml` starts an OPC UA server.
 
 ### Integration map
 

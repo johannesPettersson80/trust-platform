@@ -470,6 +470,14 @@ VAR
     StepEdge : R_TRIG;
     AcknowledgeEdge : R_TRIG;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    CurrentStateId : INT;
+    TransitionCount : INT;
+    CycleCount : DWORD;
+    Aborted : BOOL;
+END_VAR
 
 (* Initialize once on cold start; scanning Initialize every cycle would
    reset the state machine to Idle and clear retained counters. *)
@@ -489,4 +497,8 @@ Cip.Update(StartCommand := StartEdge.Q, StepComplete := StepEdge.Q, Conductivity
 PumpEnableOut := (Cip.CurrentStateId >= INT#10) AND (Cip.CurrentStateId < INT#90);
 DrainValveOut := Cip.CurrentStateId = INT#90;
 AlarmOut := Cip.Aborted;
+CurrentStateId := Cip.CurrentStateId;
+TransitionCount := Cip.TransitionCount;
+CycleCount := Cip.CycleCount;
+Aborted := Cip.Aborted;
 END_PROGRAM

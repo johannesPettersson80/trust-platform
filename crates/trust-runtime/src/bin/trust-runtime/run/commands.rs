@@ -78,13 +78,25 @@ pub fn run_validate(bundle: PathBuf, ci: bool) -> anyhow::Result<()> {
         outln!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    // Each composed overlap, as the start warns of it (specification 11 §6.5), and then the
-    // verdict: the project still starts.
+    // Each warning the start would log, a composed overlap (specification 11 §6.5) or an OPC UA
+    // `expose` pattern that matches nothing, and then the verdict: the project still starts.
     for warning in payload["warnings"].as_array().into_iter().flatten() {
-        outln!("{}", style::warning(overlap_warning(warning)));
+        outln!("{}", style::warning(warning_line(warning)));
     }
     outln!("{}", style::success("Project ok"));
     Ok(())
+}
+
+/// The line of a warning, from its event's data.
+fn warning_line(data: &serde_json::Value) -> String {
+    if data["event_id"] == trust_runtime::opcua::EXPOSE_UNMATCHED_EVENT_ID {
+        let pattern = data["pattern"].as_str().unwrap_or("");
+        format!(
+            "warning: [runtime.opcua] expose pattern '{pattern}' matches no variable that the OPC UA server can publish"
+        )
+    } else {
+        overlap_warning(data)
+    }
 }
 
 /// The line of a composed overlap's warning, from the event's data.
@@ -129,8 +141,9 @@ pub(crate) fn validate_json_payload(bundle: PathBuf) -> anyhow::Result<serde_jso
     // An MQTT driver's tag mappings are part of its configuration, which the start resolves
     // against the program before it builds the driver (specification 32 §5): `validate` validates
     // the I/O-driver configurations as the start does (specification 11), and finds the composed
-    // drivers that would fill the same input bytes, of which the start warns (§6.5).
-    let overlaps = composed_input_overlaps(&bundle)?;
+    // drivers that would fill the same input bytes (§6.5) and the OPC UA `expose` patterns that
+    // match nothing, of which the start warns.
+    let warnings = program_warnings(&bundle)?;
     // Launch's own identify check (spec 11, "Identify", load): a project that `validate` accepts is
     // a project that `run` accepts.
     check_bundle_identify_output(&bundle)?;
@@ -147,18 +160,22 @@ pub(crate) fn validate_json_payload(bundle: PathBuf) -> anyhow::Result<serde_jso
         ),
         "io_driver": io_drivers.first().cloned().unwrap_or_default(),
         "io_drivers": io_drivers,
-        "warnings": overlaps.iter().map(|overlap| overlap.event_data()).collect::<Vec<_>>(),
+        "warnings": warnings,
     }))
 }
 
-/// The composed drivers of the bundle's `io.toml` that would fill the same input bytes, from their
-/// parameters, as the start warns of them (`CompiledRuntime::io_config_input_overlaps`,
-/// specification 11 §6.5). It resolves each enabled MQTT driver's tag mappings against the
-/// bundle's program as the start does, so that a tag the start refuses fails validation with the
-/// start's error. A project with one enabled driver and no tag mappings loads no program.
-fn composed_input_overlaps(
-    bundle: &RuntimeBundle,
-) -> anyhow::Result<Vec<trust_runtime::io::InputOverlap>> {
+/// The warnings the start would log about the bundle's program, each as its event's data, found
+/// before a start:
+/// - the composed drivers of its `io.toml` that would fill the same input bytes, from their
+///   parameters (`CompiledRuntime::io_config_input_overlaps`, specification 11 §6.5). It resolves
+///   each enabled MQTT driver's tag mappings against the program as the start does, so that a tag
+///   the start refuses fails validation with the start's error;
+/// - then the patterns of its `[runtime.opcua] expose` that match no variable the server could
+///   publish (specification 11, "OPC UA server surface, security, and cold start").
+///
+/// It loads the program only when one of them needs it: two or more enabled drivers, tag
+/// mappings, or an enabled OPC UA server with an `expose` list.
+fn program_warnings(bundle: &RuntimeBundle) -> anyhow::Result<Vec<serde_json::Value>> {
     let enabled: Vec<_> = bundle
         .io
         .drivers
@@ -169,14 +186,35 @@ fn composed_input_overlaps(
         trust_runtime::io::takes_tag_mappings(driver.name.as_str())
             && driver.params.get("mappings").is_some()
     });
-    if enabled.len() < 2 && !mapped {
+    let composed = enabled.len() >= 2 || mapped;
+    let opcua = &bundle.runtime.opcua;
+    let exposed = opcua.enabled && !opcua.expose.is_empty();
+    if !composed && !exposed {
         return Ok(Vec::new());
     }
     let mut program = trust_runtime::CompiledRuntime::load(
         bundle.image.clone(),
         bundle.runtime.resource_name.clone(),
     )?;
-    Ok(program.io_config_input_overlaps(&bundle.io)?)
+    let mut warnings = Vec::new();
+    if composed {
+        let overlaps = program.io_config_input_overlaps(&bundle.io)?;
+        warnings.extend(overlaps.iter().map(|overlap| overlap.event_data()));
+    }
+    if exposed {
+        let state = program.snapshot()?;
+        let unmatched = trust_runtime::opcua::unmatched_expose_patterns(
+            &state.variables(),
+            |symbol| state.value_of(symbol),
+            &opcua.expose,
+        )?;
+        warnings.extend(
+            unmatched
+                .iter()
+                .map(|pattern| trust_runtime::opcua::expose_unmatched_event_data(pattern)),
+        );
+    }
+    Ok(warnings)
 }
 
 /// Why a project's runtime cannot run its program: runtime.toml names a resource the program's

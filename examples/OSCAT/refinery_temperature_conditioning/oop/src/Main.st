@@ -103,7 +103,8 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: VotingDecorator is a concrete implementation in the Decorator example. *)
+(* Votes on three thermocouples: with all three good their median, so one drifting sensor cannot
+   pull the value; with two good their mean; with fewer the quality is bad, 0, and the value holds. *)
 FUNCTION_BLOCK VotingDecorator IMPLEMENTS ISignalSource
 VAR
     Source1 : ISignalSource;
@@ -161,7 +162,10 @@ METHOD PUBLIC Update
 Source1.Update();
 Source2.Update();
 Source3.Update();
-IF (Source1.Quality = BYTE#2) AND (Source2.Quality = BYTE#2) THEN
+IF (Source1.Quality = BYTE#2) AND (Source2.Quality = BYTE#2) AND (Source3.Quality = BYTE#2) THEN
+    ValueValue := MAX(MIN(Source1.Value, Source2.Value), MIN(MAX(Source1.Value, Source2.Value), Source3.Value));
+    QualityValue := BYTE#2;
+ELSIF (Source1.Quality = BYTE#2) AND (Source2.Quality = BYTE#2) THEN
     ValueValue := (Source1.Value + Source2.Value) / REAL#2.0;
     QualityValue := BYTE#2;
 ELSIF (Source1.Quality = BYTE#2) AND (Source3.Quality = BYTE#2) THEN
@@ -327,7 +331,8 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: SpikeRejectDecorator is a concrete implementation in the Decorator example. *)
+(* Holds a step of more than MaxStep from the last good value for two scans, as a spike, with the
+   quality uncertain, 1, and accepts it on the third, as a real change. *)
 FUNCTION_BLOCK SpikeRejectDecorator IMPLEMENTS ISignalSource
 VAR
     Inner : ISignalSource;
@@ -336,6 +341,7 @@ VAR
     QualityValue : BYTE;
     LastGoodValue : REAL;
     HasLastGood : BOOL;
+    SpikeScans : INT;
     RejectedCountValue : INT;
     ReadyValue : BOOL;
     ErrorValue : BOOL;
@@ -388,11 +394,13 @@ Inner.Update();
 IF Inner.Quality <> BYTE#2 THEN
     ValueValue := Inner.Value;
     QualityValue := Inner.Quality;
-ELSIF HasLastGood AND (ABS(Inner.Value - LastGoodValue) > MaxStepValue) THEN
+ELSIF HasLastGood AND (ABS(Inner.Value - LastGoodValue) > MaxStepValue) AND SpikeScans < INT#2 THEN
+    SpikeScans := SpikeScans + INT#1;
     ValueValue := LastGoodValue;
     QualityValue := BYTE#1;
     RejectedCountValue := RejectedCountValue + INT#1;
 ELSE
+    SpikeScans := INT#0;
     ValueValue := Inner.Value;
     QualityValue := BYTE#2;
     LastGoodValue := Inner.Value;
@@ -443,7 +451,8 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: Pt1SignalDecorator is a concrete implementation in the Decorator example. *)
+(* Smooths the value it tracks with the OSCAT OOP library's Pt1Filter in every scan: a good value,
+   or the last good one while the value is not good, so that a bad reading never reaches the output. *)
 FUNCTION_BLOCK Pt1SignalDecorator IMPLEMENTS ISignalSource
 VAR
     Inner : ISignalSource;
@@ -454,6 +463,8 @@ VAR
     ErrorValue : BOOL;
     ErrorIdValue : WORD;
     StatusValue : BYTE;
+    TrackedValue : REAL;
+    HasTracked : BOOL;
 END_VAR
 
 METHOD PUBLIC Wrap
@@ -499,12 +510,13 @@ END_METHOD
 METHOD PUBLIC Update
 Inner.Update();
 IF Inner.Quality = BYTE#2 THEN
-    ValueValue := Filter.Update(Sample := Inner.Value);
-    QualityValue := BYTE#2;
-ELSE
-    ValueValue := Inner.Value;
-    QualityValue := Inner.Quality;
+    TrackedValue := Inner.Value;
+    HasTracked := TRUE;
 END_IF;
+IF HasTracked THEN
+    ValueValue := Filter.Update(Sample := TrackedValue);
+END_IF;
+QualityValue := Inner.Quality;
 END_METHOD
 
 PUBLIC PROPERTY Value : REAL
@@ -613,18 +625,49 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* A thermocouple's quality from its input card's raw value: the card reports a broken thermocouple
+   as 32767 (16#7FFF), as many analog cards do; anything else is a good reading, 2. *)
+FUNCTION TcQuality : BYTE
+VAR_INPUT
+    Raw : INT;
+END_VAR
+IF Raw = INT#32767 THEN
+    TcQuality := BYTE#0;
+ELSE
+    TcQuality := BYTE#2;
+END_IF;
+END_FUNCTION
+
+(* The conditioning's program: it builds the pipeline in its first scan and passes the three
+   thermocouples, in °C, with their quality from the card, in every scan. *)
 PROGRAM Main
 VAR
     Conditioning : SignalConditioningPipeline;
+    Configured : BOOL;
     Tc1Raw : INT;
     Tc2Raw : INT;
     Tc3Raw : INT;
     ConditionedRaw : INT;
     GoodQualityOut : BOOL;
 END_VAR
-
-Conditioning.Initialize();
-ConditionedRaw := REAL_TO_INT(Conditioning.Update(Input1 := INT_TO_REAL(Tc1Raw), Quality1 := BYTE#2, Input2 := INT_TO_REAL(Tc2Raw), Quality2 := BYTE#2, Input3 := INT_TO_REAL(Tc3Raw), Quality3 := BYTE#2));
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ConditionedValue : REAL;
+    Quality : BYTE;
+    RejectedCount : INT;
+    ClampFault : BOOL;
+END_VAR
+IF NOT Configured THEN
+    Conditioning.Initialize();
+    Configured := TRUE;
+END_IF;
+ConditionedRaw := REAL_TO_INT(Conditioning.Update(Input1 := INT_TO_REAL(Tc1Raw), Quality1 := TcQuality(Raw := Tc1Raw),
+                                                  Input2 := INT_TO_REAL(Tc2Raw), Quality2 := TcQuality(Raw := Tc2Raw),
+                                                  Input3 := INT_TO_REAL(Tc3Raw), Quality3 := TcQuality(Raw := Tc3Raw)));
 GoodQualityOut := Conditioning.Quality = BYTE#2;
+ConditionedValue := Conditioning.ConditionedValue;
+Quality := Conditioning.Quality;
+RejectedCount := Conditioning.RejectedCount;
+ClampFault := Conditioning.ClampFault;
 END_PROGRAM

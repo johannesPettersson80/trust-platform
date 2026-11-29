@@ -174,7 +174,7 @@ sequenceDiagram
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the interfaces, the source, the decorators, the strategies, the controller and `Main`, and
   `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP device at
-  `127.0.0.1:1513` and an MQTT broker at `127.0.0.1:1883`, and its safe state sets the heat to 0;
+  `127.0.0.1:1513` and an MQTT broker at `127.0.0.1:1883`, and its safe state sets the heat and the fan to 0;
   its `runtime.toml` starts an OPC UA server.
 
 ### Integration map

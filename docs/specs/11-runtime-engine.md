@@ -827,6 +827,32 @@ to PLC storage is defined. A future writable server surface requires an
 explicit allowlist, authorization, type validation, scan-boundary application,
 and visible write result before it may advertise CurrentWrite.
 
+The server publishes the configuration's globals by their declared names and
+then the own variables of each program instance as `Instance.Variable`: the
+program instance's name in the configuration, then the variable's (IEC 61131-3
+§6.8.1), as CODESYS's symbol configuration and TwinCAT's OPC UA publish program
+variables as well as global ones. An instance of a function block or a class is
+not a node, the members of an instance or of a structure are not published, and
+neither is a hidden variable (specification 10 §4.8). `[runtime.opcua] expose`
+lists glob patterns over those names: `*` for any text, `?` for one character,
+`[...]` for one of a set. With a list, only the variables a pattern matches are
+published; with none, every variable is. At most `max_nodes` variables are
+published, the globals first, so that a program's variables never crowd them out.
+
+A pattern that matches none of the variables the server can publish, the names
+above whose values the projection below keeps, publishes nothing; most often its
+name is misspelt or stale. `max_nodes` does not count here: a pattern whose
+variables the limit leaves out matches them. Once the server has read the
+program's variables, from the first snapshot it reads, at its start or after the
+program's first scan, the runtime logs, at its live log level, the warning event
+`opcua_expose_unmatched` (`TRUST-RT-OPCUA-EXPOSE-001`) once for each such
+pattern, with `pattern` giving it as written; the server goes on publishing what
+the other patterns match. `trust-runtime validate` finds the same patterns
+before a start: for a project whose server is enabled with an `expose` list it
+loads the program, prints a `warning:` line for each before `Project ok`, after
+the overlaps of §6.5, and its `--ci` report lists each event's data under
+`warnings`. The project still validates.
+
 The server value projection is closed over `BOOL`; signed 16-, 32-, and 64-bit
 integers; unsigned 16-, 32-, and 64-bit integers; `REAL`; `LREAL`; and
 `STRING`. Each value retains the corresponding OPC UA Boolean, integer, Float,

@@ -1,73 +1,63 @@
-(* Pattern role: IMotorDrive is the contract boundary for the Adapter example. *)
+(* Adapter: what the motor cell needs from a drive, whatever its maker: its speed, whether it runs and
+   whether it has tripped, and a run command with a speed. *)
 INTERFACE IMotorDrive EXTENDS IComponent
     PROPERTY ActualSpeedHz : REAL
     GET
     END_GET
     END_PROPERTY
-
-    PROPERTY ActualCurrentA : REAL
-    GET
-    END_GET
-    END_PROPERTY
-
-    PROPERTY MotorTempC : REAL
-    GET
-    END_GET
-    END_PROPERTY
-
     PROPERTY IsRunning : BOOL
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY HasFault : BOOL
     GET
     END_GET
     END_PROPERTY
-
     PROPERTY FaultCode : DWORD
     GET
     END_GET
     END_PROPERTY
-
     METHOD Command
     VAR_INPUT
         SpeedReferenceHz : REAL;
         Direction : INT;
     END_VAR
     END_METHOD
-
     METHOD Stop
-    END_METHOD
-
-    METHOD ResetFault
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: AbbAcs580Adapter is a concrete implementation in the Adapter example. *)
-FUNCTION_BLOCK AbbAcs580Adapter IMPLEMENTS IMotorDrive
+(* What every adapter shares: the drive's status word and speed from the fieldbus, and the command it
+   is given. Whether the drive runs or has tripped is read from the status word only, with the bits
+   each maker's adapter names; a stop command does not pretend that the drive has stopped. *)
+FUNCTION_BLOCK VendorDriveAdapter IMPLEMENTS IMotorDrive
 VAR
     StatusWordValue : WORD;
-    FaultCodeRawValue : WORD;
     SpeedActualRaw : INT;
-    CommandedSpeed : REAL;
-    RunningValue : BOOL;
-    FaultValue : BOOL;
+    RunRequestedValue : BOOL;
+    SpeedReferenceValue : REAL;
     ReadyValue : BOOL;
 END_VAR
 
-METHOD PUBLIC ConfigureRaw
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#0;
+END_METHOD
+
+METHOD PUBLIC FaultMask : WORD
+FaultMask := WORD#0;
+END_METHOD
+
+METHOD PUBLIC VendorTag : DWORD
+VendorTag := DWORD#0;
+END_METHOD
+
+METHOD PUBLIC ReadStatus
 VAR_INPUT
     StatusWord : WORD;
-    FaultCodeRaw : WORD;
     SpeedRaw : INT;
 END_VAR
 StatusWordValue := StatusWord;
-FaultCodeRawValue := FaultCodeRaw;
 SpeedActualRaw := SpeedRaw;
-(* ABB ACS580 adapter: bit 2 is the running indication; bit 3 below is the fault indication. *)
-RunningValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0004) <> DWORD#0;
-FaultValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0008) <> DWORD#0;
 END_METHOD
 
 METHOD PUBLIC Initialize
@@ -75,7 +65,8 @@ ReadyValue := TRUE;
 END_METHOD
 
 METHOD PUBLIC Reset
-FaultValue := FALSE;
+RunRequestedValue := FALSE;
+SpeedReferenceValue := REAL#0.0;
 END_METHOD
 
 METHOD PUBLIC ClearError
@@ -83,10 +74,11 @@ END_METHOD
 
 METHOD PUBLIC Snapshot : ComponentStatus
 VAR
-    S : ComponentStatus;
+    Result : ComponentStatus;
 END_VAR
-S.Ready := ReadyValue;
-Snapshot := S;
+Result.Ready := ReadyValue;
+Result.Error := HasFault;
+Snapshot := Result;
 END_METHOD
 
 METHOD PUBLIC Command
@@ -94,20 +86,13 @@ VAR_INPUT
     SpeedReferenceHz : REAL;
     Direction : INT;
 END_VAR
-(* Command sets the requested speed; IsRunning is sourced from the
-   vendor status word (ConfigureRaw) so injected fault/no-feedback
-   scenarios are not masked by the command. *)
-CommandedSpeed := SpeedReferenceHz;
+RunRequestedValue := TRUE;
+SpeedReferenceValue := SpeedReferenceHz;
 END_METHOD
 
 METHOD PUBLIC Stop
-CommandedSpeed := REAL#0.0;
-RunningValue := FALSE;
-END_METHOD
-
-METHOD PUBLIC ResetFault
-FaultValue := FALSE;
-FaultCodeRawValue := WORD#0;
+RunRequestedValue := FALSE;
+SpeedReferenceValue := REAL#0.0;
 END_METHOD
 
 PUBLIC PROPERTY ActualSpeedHz : REAL
@@ -116,33 +101,36 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY ActualCurrentA : REAL
-GET
-    ActualCurrentA := REAL#12.0;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY MotorTempC : REAL
-GET
-    MotorTempC := REAL#45.0;
-END_GET
-END_PROPERTY
-
 PUBLIC PROPERTY IsRunning : BOOL
 GET
-    IsRunning := RunningValue;
+    IsRunning := (StatusWordValue AND RunningMask()) <> WORD#0;
 END_GET
 END_PROPERTY
 
 PUBLIC PROPERTY HasFault : BOOL
 GET
-    HasFault := FaultValue;
+    HasFault := (StatusWordValue AND FaultMask()) <> WORD#0;
 END_GET
 END_PROPERTY
 
 PUBLIC PROPERTY FaultCode : DWORD
 GET
-    FaultCode := DWORD#16#10000000 OR WORD_TO_DWORD(FaultCodeRawValue);
+    FaultCode := DWORD#0;
+    IF HasFault THEN
+        FaultCode := VendorTag();
+    END_IF;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY RunRequested : BOOL
+GET
+    RunRequested := RunRequestedValue;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY SpeedReference : REAL
+GET
+    SpeedReference := SpeedReferenceValue;
 END_GET
 END_PROPERTY
 
@@ -154,13 +142,13 @@ END_PROPERTY
 
 PUBLIC PROPERTY Error : BOOL
 GET
-    Error := FaultValue;
+    Error := HasFault;
 END_GET
 END_PROPERTY
 
 PUBLIC PROPERTY ErrorId : WORD
 GET
-    ErrorId := FaultCodeRawValue;
+    ErrorId := WORD#0;
 END_GET
 END_PROPERTY
 
@@ -171,53 +159,56 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: DanfossFc302Adapter customizes inherited behavior in the Adapter example. *)
-FUNCTION_BLOCK DanfossFc302Adapter EXTENDS AbbAcs580Adapter
-METHOD PUBLIC ConfigureRaw
-VAR_INPUT
-    StatusWord : WORD;
-    FaultCodeRaw : WORD;
-    SpeedRaw : INT;
-END_VAR
-StatusWordValue := StatusWord;
-FaultCodeRawValue := FaultCodeRaw;
-SpeedActualRaw := SpeedRaw;
-(* Danfoss FC-302 adapter: bit 8 is running and bit 1 is fault in this normalized test profile. *)
-RunningValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0100) <> DWORD#0;
-FaultValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0002) <> DWORD#0;
+(* ABB ACS580, ABB Drives profile: bit 2 RDY_REF, operation enabled, and bit 3 TRIPPED. *)
+FUNCTION_BLOCK AbbAcs580Adapter EXTENDS VendorDriveAdapter
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#16#0004;
 END_METHOD
 
-PUBLIC PROPERTY FaultCode : DWORD
-GET
-    FaultCode := DWORD#16#20000000 OR WORD_TO_DWORD(FaultCodeRawValue);
-END_GET
-END_PROPERTY
-END_FUNCTION_BLOCK
-
-(* Pattern role: SiemensG120Adapter customizes inherited behavior in the Adapter example. *)
-FUNCTION_BLOCK SiemensG120Adapter EXTENDS AbbAcs580Adapter
-METHOD PUBLIC ConfigureRaw
-VAR_INPUT
-    StatusWord : WORD;
-    FaultCodeRaw : WORD;
-    SpeedRaw : INT;
-END_VAR
-StatusWordValue := StatusWord;
-FaultCodeRawValue := FaultCodeRaw;
-SpeedActualRaw := SpeedRaw;
-(* Siemens G120 adapter: PROFIdrive-style bit 10 is used as the running indication here. *)
-RunningValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0400) <> DWORD#0;
-FaultValue := (WORD_TO_DWORD(StatusWordValue) AND DWORD#16#0008) <> DWORD#0;
+METHOD PUBLIC FaultMask : WORD
+FaultMask := WORD#16#0008;
 END_METHOD
 
-PUBLIC PROPERTY FaultCode : DWORD
-GET
-    FaultCode := DWORD#16#30000000 OR WORD_TO_DWORD(FaultCodeRawValue);
-END_GET
-END_PROPERTY
+METHOD PUBLIC VendorTag : DWORD
+VendorTag := DWORD#16#10000000;
+END_METHOD
 END_FUNCTION_BLOCK
 
-(* Composition role: MotorCell owns the collaborating objects used by this Adapter example. *)
+(* Danfoss FC 302, FC profile: bit 11, in operation, and bit 3, trip. Bit 1 is drive ready and bit 8
+   speed = reference, neither a fault nor running. *)
+FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#16#0800;
+END_METHOD
+
+METHOD PUBLIC FaultMask : WORD
+FaultMask := WORD#16#0008;
+END_METHOD
+
+METHOD PUBLIC VendorTag : DWORD
+VendorTag := DWORD#16#20000000;
+END_METHOD
+END_FUNCTION_BLOCK
+
+(* Siemens G120, PROFIdrive status word ZSW1: bit 2, operation enabled, and bit 3, fault present.
+   Bit 10 is the speed comparison, not running. *)
+FUNCTION_BLOCK SiemensG120Adapter EXTENDS VendorDriveAdapter
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#16#0004;
+END_METHOD
+
+METHOD PUBLIC FaultMask : WORD
+FaultMask := WORD#16#0008;
+END_METHOD
+
+METHOD PUBLIC VendorTag : DWORD
+VendorTag := DWORD#16#30000000;
+END_METHOD
+END_FUNCTION_BLOCK
+
+(* The motor cell: three conveyor drives of three makers, known only as IMotorDrive. A tripped drive
+   counts as a fault whether the cell runs or not; the drives run while the run command is on, the
+   pull cord is intact and no drive has tripped. *)
 FUNCTION_BLOCK MotorCell
 VAR
     Abb1 : AbbAcs580Adapter;
@@ -229,6 +220,7 @@ VAR
     RunningCountValue : INT;
     FaultCountValue : INT;
     LastFaultCodeValue : DWORD;
+    RunAllowedValue : BOOL;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -240,23 +232,39 @@ Drive2 := Danfoss1;
 Drive3 := Siemens1;
 END_METHOD
 
+METHOD PUBLIC ReadStatus
+VAR_INPUT
+    AbbStatus : WORD;
+    DanfossStatus : WORD;
+    SiemensStatus : WORD;
+END_VAR
+Abb1.ReadStatus(StatusWord := AbbStatus, SpeedRaw := INT#0);
+Danfoss1.ReadStatus(StatusWord := DanfossStatus, SpeedRaw := INT#0);
+Siemens1.ReadStatus(StatusWord := SiemensStatus, SpeedRaw := INT#0);
+END_METHOD
+
+METHOD PRIVATE CountFault
+VAR_INPUT
+    Drive : IMotorDrive;
+END_VAR
+IF Drive.HasFault THEN
+    FaultCountValue := FaultCountValue + INT#1;
+    LastFaultCodeValue := Drive.FaultCode;
+END_IF;
+END_METHOD
+
 METHOD PRIVATE ApplyDrive
 VAR_INPUT
     Drive : IMotorDrive;
-    RunCommand : BOOL;
     SpeedHz : REAL;
 END_VAR
-IF RunCommand THEN
+IF RunAllowedValue THEN
     Drive.Command(SpeedReferenceHz := SpeedHz, Direction := INT#1);
 ELSE
     Drive.Stop();
 END_IF;
 IF Drive.IsRunning THEN
     RunningCountValue := RunningCountValue + INT#1;
-END_IF;
-IF Drive.HasFault THEN
-    FaultCountValue := FaultCountValue + INT#1;
-    LastFaultCodeValue := Drive.FaultCode;
 END_IF;
 END_METHOD
 
@@ -266,30 +274,17 @@ VAR_INPUT
     PullCordOk : BOOL;
     SpeedHz : REAL;
 END_VAR
-RunningCountValue := INT#0;
 FaultCountValue := INT#0;
 LastFaultCodeValue := DWORD#0;
-IF PullCordOk THEN
-    ApplyDrive(Drive := Drive1, RunCommand := RunCommand, SpeedHz := SpeedHz);
-    ApplyDrive(Drive := Drive2, RunCommand := RunCommand, SpeedHz := SpeedHz);
-    ApplyDrive(Drive := Drive3, RunCommand := RunCommand, SpeedHz := SpeedHz);
-ELSE
-    Drive1.Stop();
-    Drive2.Stop();
-    Drive3.Stop();
-END_IF;
+CountFault(Drive := Drive1);
+CountFault(Drive := Drive2);
+CountFault(Drive := Drive3);
+RunAllowedValue := RunCommand AND PullCordOk AND FaultCountValue = INT#0;
+RunningCountValue := INT#0;
+ApplyDrive(Drive := Drive1, SpeedHz := SpeedHz);
+ApplyDrive(Drive := Drive2, SpeedHz := SpeedHz);
+ApplyDrive(Drive := Drive3, SpeedHz := SpeedHz);
 Update := FaultCountValue;
-END_METHOD
-
-METHOD PUBLIC InjectVendorStatus
-VAR_INPUT
-    AbbStatus : WORD;
-    DanfossStatus : WORD;
-    SiemensStatus : WORD;
-END_VAR
-Abb1.ConfigureRaw(StatusWord := AbbStatus, FaultCodeRaw := WORD#16#0011, SpeedRaw := INT#500);
-Danfoss1.ConfigureRaw(StatusWord := DanfossStatus, FaultCodeRaw := WORD#16#0022, SpeedRaw := INT#500);
-Siemens1.ConfigureRaw(StatusWord := SiemensStatus, FaultCodeRaw := WORD#16#0033, SpeedRaw := INT#500);
 END_METHOD
 
 PUBLIC PROPERTY RunningCount : INT
@@ -309,19 +304,53 @@ GET
     LastFaultCode := LastFaultCodeValue;
 END_GET
 END_PROPERTY
+
+PUBLIC PROPERTY RunAllowed : BOOL
+GET
+    RunAllowed := RunAllowedValue;
+END_GET
+END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The cell's program: it sets the cell up in its first scan, reads the three drives' status words
+   from the fieldbus, and passes the run command, the pull cord and the speed setpoint, in tenths of
+   a hertz, in every scan; the run command and the speed go out to the drives. *)
 PROGRAM Main
 VAR
     Cell : MotorCell;
+    Configured : BOOL;
     RunCommand : BOOL;
     PullCordOk : BOOL;
     SpeedSetpointRaw : INT;
+    AbbStatusWord : WORD;
+    DanfossStatusWord : WORD;
+    SiemensStatusWord : WORD;
     AnyFaultOut : BOOL;
+    RunDrivesOut : BOOL;
+    SpeedReferenceRaw : INT;
+END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    RunningCount : INT;
+    FaultCount : INT;
+    LastFaultCode : DWORD;
 END_VAR
 
-Cell.Initialize();
+IF NOT Configured THEN
+    Cell.Initialize();
+    Configured := TRUE;
+END_IF;
+Cell.ReadStatus(AbbStatus := AbbStatusWord, DanfossStatus := DanfossStatusWord, SiemensStatus := SiemensStatusWord);
 Cell.Update(RunCommand := RunCommand, PullCordOk := PullCordOk, SpeedHz := INT_TO_REAL(SpeedSetpointRaw) / REAL#10.0);
 AnyFaultOut := Cell.FaultCount > INT#0;
+RunDrivesOut := Cell.RunAllowed;
+IF Cell.RunAllowed THEN
+    SpeedReferenceRaw := SpeedSetpointRaw;
+ELSE
+    SpeedReferenceRaw := INT#0;
+END_IF;
+RunningCount := Cell.RunningCount;
+FaultCount := Cell.FaultCount;
+LastFaultCode := Cell.LastFaultCode;
 END_PROGRAM

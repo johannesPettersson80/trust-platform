@@ -1,64 +1,68 @@
+(* The classic motor cell, one function block called once per 100 ms scan: three conveyor drives of
+   three makers run together. Each drive reports in its maker's status word whether it runs and
+   whether it has tripped:
+   - ABB Drives profile: bit 2 RDY_REF, operation enabled, and bit 3 TRIPPED;
+   - Danfoss FC profile: bit 11, in operation, and bit 3, trip;
+   - Siemens PROFIdrive ZSW1: bit 2, operation enabled, and bit 3, fault present.
+   A tripped drive counts as a fault whether the cell runs or not, so that a drive that tripped at
+   rest is seen before the next start. The drives run while the run command is on, the pull cord is
+   intact and no drive has tripped. *)
 FUNCTION_BLOCK ClassicMotorCell
-VAR
-    RunningCountValue : INT;
-    FaultCountValue : INT;
-    LastFaultCodeValue : DWORD;
-END_VAR
-
-METHOD PUBLIC Update : INT
 VAR_INPUT
+    RunCommand : BOOL;
+    PullCordOk : BOOL;
     AbbStatus : WORD;
     DanfossStatus : WORD;
     SiemensStatus : WORD;
-    RunCommand : BOOL;
-    PullCordOk : BOOL;
 END_VAR
-RunningCountValue := INT#0;
-FaultCountValue := INT#0;
-LastFaultCodeValue := DWORD#0;
-IF PullCordOk AND RunCommand THEN
-    IF (WORD_TO_DWORD(AbbStatus) AND DWORD#16#0004) <> DWORD#0 THEN
-        RunningCountValue := RunningCountValue + INT#1;
-    END_IF;
-    IF (WORD_TO_DWORD(AbbStatus) AND DWORD#16#0008) <> DWORD#0 THEN
-        FaultCountValue := FaultCountValue + INT#1;
-        LastFaultCodeValue := DWORD#16#10000011;
-    END_IF;
-    IF (WORD_TO_DWORD(DanfossStatus) AND DWORD#16#0100) <> DWORD#0 THEN
-        RunningCountValue := RunningCountValue + INT#1;
-    END_IF;
-    IF (WORD_TO_DWORD(DanfossStatus) AND DWORD#16#0002) <> DWORD#0 THEN
-        FaultCountValue := FaultCountValue + INT#1;
-        LastFaultCodeValue := DWORD#16#20000022;
-    END_IF;
-    IF (WORD_TO_DWORD(SiemensStatus) AND DWORD#16#0400) <> DWORD#0 THEN
-        RunningCountValue := RunningCountValue + INT#1;
-    END_IF;
-    IF (WORD_TO_DWORD(SiemensStatus) AND DWORD#16#0008) <> DWORD#0 THEN
-        FaultCountValue := FaultCountValue + INT#1;
-        LastFaultCodeValue := DWORD#16#30000033;
-    END_IF;
+VAR_OUTPUT
+    RunDrives : BOOL;
+    AbbRunning : BOOL;
+    DanfossRunning : BOOL;
+    SiemensRunning : BOOL;
+    RunningCount : INT;
+    FaultCount : INT;
+    LastFaultCode : DWORD;
+END_VAR
+VAR
+    AbbFault : BOOL;
+    DanfossFault : BOOL;
+    SiemensFault : BOOL;
+END_VAR
+
+AbbRunning := (AbbStatus AND WORD#16#0004) <> WORD#0;
+AbbFault := (AbbStatus AND WORD#16#0008) <> WORD#0;
+DanfossRunning := (DanfossStatus AND WORD#16#0800) <> WORD#0;
+DanfossFault := (DanfossStatus AND WORD#16#0008) <> WORD#0;
+SiemensRunning := (SiemensStatus AND WORD#16#0004) <> WORD#0;
+SiemensFault := (SiemensStatus AND WORD#16#0008) <> WORD#0;
+RunningCount := BOOL_TO_INT(AbbRunning) + BOOL_TO_INT(DanfossRunning) + BOOL_TO_INT(SiemensRunning);
+FaultCount := BOOL_TO_INT(AbbFault) + BOOL_TO_INT(DanfossFault) + BOOL_TO_INT(SiemensFault);
+LastFaultCode := DWORD#0;
+IF AbbFault THEN
+    LastFaultCode := DWORD#16#10000000;
 END_IF;
-Update := FaultCountValue;
-END_METHOD
-
-PUBLIC PROPERTY RunningCount : INT
-GET
-    RunningCount := RunningCountValue;
-END_GET
-END_PROPERTY
-
-PUBLIC PROPERTY LastFaultCode : DWORD
-GET
-    LastFaultCode := LastFaultCodeValue;
-END_GET
-END_PROPERTY
+IF DanfossFault THEN
+    LastFaultCode := DWORD#16#20000000;
+END_IF;
+IF SiemensFault THEN
+    LastFaultCode := DWORD#16#30000000;
+END_IF;
+RunDrives := RunCommand AND PullCordOk AND FaultCount = INT#0;
 END_FUNCTION_BLOCK
 
 PROGRAM Main
 VAR
     Cell : ClassicMotorCell;
-    Faults : INT;
+    RunCommand : BOOL;
+    PullCordOk : BOOL;
+    AbbStatus : WORD;
+    DanfossStatus : WORD;
+    SiemensStatus : WORD;
+    RunDrives : BOOL;
 END_VAR
-Faults := Cell.Update(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0100, SiemensStatus := WORD#16#0400, RunCommand := TRUE, PullCordOk := TRUE);
+
+Cell(RunCommand := RunCommand, PullCordOk := PullCordOk, AbbStatus := AbbStatus, DanfossStatus := DanfossStatus,
+     SiemensStatus := SiemensStatus);
+RunDrives := Cell.RunDrives;
 END_PROGRAM

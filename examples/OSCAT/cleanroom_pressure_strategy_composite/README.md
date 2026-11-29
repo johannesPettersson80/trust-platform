@@ -168,7 +168,9 @@ sequenceDiagram
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the interfaces, the three strategies, the room and the suite, the controller and `Main`, and
   `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares a Modbus TCP device
-  (unit 160 at `127.0.0.1:1511`) and an MQTT broker at `127.0.0.1:1883`; its `runtime.toml` exposes
+  (unit 160 at `127.0.0.1:1511`) and an MQTT broker at `127.0.0.1:1883`, and its safe state opens
+  the supply damper fully, so that the suite stays above its neighbours while the supply fan runs;
+  its `runtime.toml` exposes
   `Cascade.ActiveModeId`, `Cascade.SupplyDamperCommand` and `Cascade.AlarmCount` over OPC UA.
 
 ### Integration map

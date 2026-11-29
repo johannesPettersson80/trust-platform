@@ -1172,6 +1172,16 @@ Compatibility notes:
   debug forms. For the reviewed value families, integers use decimal text,
   integral `REAL` values retain `.0`, Boolean values use `TRUE`/`FALSE`, and
   `CHAR` values use single quotes.
+- Durations, dates and times use IEC 61131-3 literals (Tables 8 and 9). A
+  `TIME` or `LTIME` names the largest unit that holds it in whole numbers, such
+  as `T#250ms`. A `DATE` reads `D#2026-07-01`, a `TIME_OF_DAY`
+  `TOD#03:37:58.374` and a `DATE_AND_TIME` `DT#2026-07-01-19:31:00.000`, with
+  the three digits of the default `DateTimeProfile`'s millisecond
+  (specification 10) in the proleptic Gregorian calendar from `D#1970-01-01`;
+  `LDATE`, `LTIME_OF_DAY` and `LDATE_AND_TIME` read the same with nine digits.
+  A time of day outside one day, which the arithmetic of section 9 allows,
+  keeps its hours past 23 or a leading minus sign, as `TOD#25:00:00.000` and
+  `TOD#-01:00:00.000` do, so that the text still says the stored value.
 - The stable message forms for the reviewed relational assertions are:
   - `ASSERT_EQUAL failed: expected {expected}, actual {actual}`
   - `ASSERT_NOT_EQUAL failed: values should differ, left {left}, right {right}`

@@ -232,6 +232,12 @@ VAR
     Lane2Release : BOOL;
     Lane3Release : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    GrantedLane : INT;
+    JamCount : INT;
+END_VAR
 
 IF NOT Configured THEN
     Merge.Initialize();
@@ -242,4 +248,6 @@ Merge.Update(Lane1Waiting := Lane1Waiting, Lane1Jam := Lane1Jam, Lane2Waiting :=
 Lane1Release := Merge.Lane1Releasing;
 Lane2Release := Merge.Lane2Releasing;
 Lane3Release := Merge.Lane3Releasing;
+GrantedLane := Merge.GrantedLane;
+JamCount := Merge.JamCount;
 END_PROGRAM

@@ -8,7 +8,8 @@ why this example's open security settings belong on a workbench only.
 ## What you learn
 
 - `[runtime.opcua]` turns on the runtime's OPC UA server, names its endpoint and namespace, and
-  lists in `expose` the global variables that it publishes.
+  lists in `expose` the variables that it publishes: a global by its name, a program instance's
+  variable as `Instance.Variable`.
 - A client finds the published variables in the folder `truST` under `Objects`, each as
   `ns=2;s=<name>` in the namespace that `namespace_uri` names, and reads their current values. The
   server refuses writes.
@@ -140,7 +141,7 @@ yet that would apply a write between two scans (specification 11, "OPC UA server
 
 **What is exposed.** Only the variables that `expose` lists are published, so a client sees what
 the commissioning engineer chose and nothing else of the program. Name each variable; a pattern
-such as `["*"]` would publish every global at once.
+such as `["*"]` would publish every global and every program variable at once.
 
 **Security.** With `security_policy = "none"`, `security_mode = "none"` and
 `allow_anonymous = true`, anyone who reaches the port reads the values unencrypted. That suits a

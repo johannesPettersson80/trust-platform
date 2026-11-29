@@ -326,3 +326,45 @@ MoveCommand := Axis.MoveSuperimposed(
 ASSERT_TRUE(MoveCommand.Error);
 ASSERT_TRUE(MoveCommand.ErrorId = WORD#16#0500);
 END_TEST_PROGRAM
+
+(* Stop, then a move that the stopping axis refuses, then Release: the axis returns to Standstill,
+   as it does once the classic MC_Stop's Execute falls (PLCopen Part 1 v2.0 section 3.3, Note 2).
+   The stop is Done at once on the virtual axis, which stays in Stopping; the aborting move is
+   refused with mcERR_InvalidState (16#0100) and becomes the active command. Catches a Release that
+   ends only the refused move and leaves the stop held, which kept the axis in Stopping until Stop
+   and Release ran again. *)
+TEST_PROGRAM plcopen_motion_oop_release_ends_a_stop_held_under_a_refused_move
+VAR
+    Axis : MC_OopAxis;
+    PowerCommand : itfCommand;
+    StopCommand : itfAxisCommand;
+    MoveCommand : itfAxisCommand;
+    Result : MC_ERROR;
+END_VAR
+
+Result := Axis.Bind(AxisId := UDINT#207, InternalIndex := UINT#7);
+ASSERT_TRUE(Result = WORD#16#0000);
+PowerCommand := Axis.Power(Enable := TRUE, EnablePositive := TRUE, EnableNegative := TRUE);
+ASSERT_TRUE(PowerCommand.Done);
+
+StopCommand := Axis.Stop(Deceleration := REAL#10.0, Jerk := REAL#1.0);
+ASSERT_TRUE(StopCommand.Done);
+ASSERT_TRUE(Axis.Status = MC_AXIS_STATUS#mcStopping);
+
+MoveCommand := Axis.MoveAbsolute(
+    Position := REAL#50.0,
+    Velocity := REAL#20.0,
+    Acceleration := REAL#10.0,
+    Deceleration := REAL#10.0,
+    Jerk := REAL#1.0,
+    Direction := MC_DIRECTION#mcCurrentDirection,
+    BufferMode := MC_BUFFER_MODE#mcAborting
+);
+ASSERT_TRUE(MoveCommand.Error);
+ASSERT_TRUE(MoveCommand.ErrorId = WORD#16#0100);
+ASSERT_TRUE(Axis.Status = MC_AXIS_STATUS#mcStopping);
+
+Result := Axis.Release();
+ASSERT_TRUE(Result = WORD#16#0000);
+ASSERT_TRUE(Axis.Status = MC_AXIS_STATUS#mcStandstill);
+END_TEST_PROGRAM

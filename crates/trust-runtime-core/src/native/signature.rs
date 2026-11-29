@@ -175,3 +175,7 @@ fn claim(image: &Image<'_>) -> Result<Option<Claim>, SignatureError> {
 #[cfg(test)]
 #[path = "signature/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "signature/lock_tests.rs"]
+mod lock_tests;

@@ -1,187 +1,114 @@
-TEST_PROGRAM MotorCellCommandsMixedVendorsThroughInterface
+(* In simulated time, at the task's 100 ms, the test plays the three drives with their makers' status
+   words. Until cycle 10 all three are ready and stopped: ABB 16#0233, Danfoss 16#0207, Siemens
+   16#0233; none runs and none has tripped, although Danfoss's bit 1, drive ready, is set. The run
+   command comes in cycle 10. From cycle 11 the drives ramp up, running but not yet at speed: ABB
+   16#0237, Danfoss 16#0E07 (bit 11 set, bit 8, speed = reference, not yet), Siemens 16#0337 (bit 2
+   set, bit 10, speed reached, not yet): all three run. From cycle 15 they are at speed. The pull
+   cord is pulled in cycle 30, and the cell stops the drives. Catches a Danfoss drive taken for
+   faulted because it is ready, and drives taken for stopped while they ramp, as this example's
+   bits had it. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM CellReadsEachMakersStatusWord
 VAR
     Cell : MotorCell;
+    Cycle : INT;
+    Abb : WORD;
+    Danfoss : WORD;
+    Siemens : WORD;
 END_VAR
 
-Cell.Initialize();
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0100, SiemensStatus := WORD#16#0400);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0));
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cell.RunningCount);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Cell.Initialize();
+END_IF;
+IF Cycle < 11 THEN
+    Abb := WORD#16#0233;
+    Danfoss := WORD#16#0207;
+    Siemens := WORD#16#0233;
+ELSIF Cycle < 15 THEN
+    Abb := WORD#16#0237;
+    Danfoss := WORD#16#0E07;
+    Siemens := WORD#16#0337;
+ELSE
+    Abb := WORD#16#0337;
+    Danfoss := WORD#16#0F07;
+    Siemens := WORD#16#0737;
+END_IF;
+Cell.ReadStatus(AbbStatus := Abb, DanfossStatus := Danfoss, SiemensStatus := Siemens);
+Cell.Update(RunCommand := Cycle >= 10, PullCordOk := Cycle < 30, SpeedHz := REAL#40.0);
+IF Cycle = 9 THEN
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.RunningCount);
+    ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.FaultCount);
+    ASSERT_FALSE(IN := Cell.RunAllowed);
+ELSIF Cycle = 10 THEN
+    ASSERT_TRUE(IN := Cell.RunAllowed);
+ELSIF Cycle = 12 OR Cycle = 20 THEN
+    ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cell.RunningCount);
+ELSIF Cycle = 30 THEN
+    ASSERT_FALSE(IN := Cell.RunAllowed);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-TEST_PROGRAM MotorCellNormalizesVendorFaultCodes
+(* The Danfoss drive trips in cycle 5 while the cell stands still: 16#0208, bit 3, trip. The fault
+   counts at once, tagged 16#20000000 for the Danfoss drive, and the run command in cycle 10 does
+   not start the cell. Catches a fault that is seen only while the drives run, as this example had
+   it. *)
+{attribute 'test_cycle' := 'T#100ms'}
+TEST_PROGRAM CellSeesAFaultAtRest
 VAR
     Cell : MotorCell;
+    Cycle : INT;
+    Danfoss : WORD;
 END_VAR
 
-Cell.Initialize();
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0002, SiemensStatus := WORD#16#0400);
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0));
-ASSERT_EQUAL(EXPECTED := DWORD#16#20000022, ACTUAL := Cell.LastFaultCode);
+Cycle := Cycle + 1;
+IF Cycle = 1 THEN
+    Cell.Initialize();
+END_IF;
+IF Cycle < 5 THEN
+    Danfoss := WORD#16#0207;
+ELSE
+    Danfoss := WORD#16#0208;
+END_IF;
+Cell.ReadStatus(AbbStatus := WORD#16#0233, DanfossStatus := Danfoss, SiemensStatus := WORD#16#0233);
+Cell.Update(RunCommand := Cycle >= 10, PullCordOk := TRUE, SpeedHz := REAL#40.0);
+IF Cycle = 5 THEN
+    ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Cell.FaultCount);
+    ASSERT_EQUAL(EXPECTED := DWORD#16#20000000, ACTUAL := Cell.LastFaultCode);
+ELSIF Cycle = 10 THEN
+    ASSERT_FALSE(IN := Cell.RunAllowed);
+    TEST_FINISHED();
+END_IF;
 END_TEST_PROGRAM
 
-(* Per-cycle reset test: drives multiple injection scenarios through
-   one Cell instance to verify RunningCount and FaultCount reflect the
-   current cycle, not a cumulative total. Catches bugs where Update
-   leaks count across calls. *)
-TEST_PROGRAM MotorCellCountsResetPerCycle
+(* Each adapter on its own, with its maker's real words: a ready Danfoss drive, 16#0207, neither runs
+   nor has tripped; ramping, 16#0E07, it runs; tripped, 16#0208, it has a fault tagged 16#20000000. A
+   ramping Siemens drive, 16#0337, runs; a tripped ABB drive, 16#0238, has a fault tagged
+   16#10000000. A stop command leaves the running state to the status word: the Danfoss drive still
+   ramping down after Stop is still running. Catches an adapter with another maker's bits and a stop
+   that pretends the drive has stopped. *)
+TEST_PROGRAM AdaptersReadTheirMakersBits
 VAR
-    Cell : MotorCell;
+    Abb : AbbAcs580Adapter;
+    Danfoss : DanfossFc302Adapter;
+    Siemens : SiemensG120Adapter;
 END_VAR
 
-Cell.Initialize();
-
-(* Cycle 1: all three vendors running, no faults *)
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0100, SiemensStatus := WORD#16#0400);
-Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0);
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cell.RunningCount);
-
-(* Cycle 2: only one vendor running, one faulted *)
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0002, SiemensStatus := WORD#16#0000);
-Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0);
-(* Counts must reflect cycle 2, not be cumulative from cycle 1 *)
-ASSERT_TRUE(IN := Cell.RunningCount <= INT#2);
-ASSERT_EQUAL(EXPECTED := INT#1, ACTUAL := Cell.FaultCount);
-
-(* Cycle 3: pull-cord released - all motors must stop, no counts *)
-Cell.Update(RunCommand := TRUE, PullCordOk := FALSE, SpeedHz := REAL#35.0);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.RunningCount);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.FaultCount);
-END_TEST_PROGRAM
-
-(* AbbAcs580Adapter isolation: bit 2 = running, bit 3 = fault. *)
-TEST_PROGRAM AbbAdapterDecodesAbbStatusWordCorrectly
-VAR
-    Adapter : AbbAcs580Adapter;
-END_VAR
-Adapter.Initialize();
-
-(* Bit 2 set (0x0004) -> running *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0004, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.IsRunning);
-ASSERT_FALSE(IN := Adapter.HasFault);
-
-(* Bit 3 set (0x0008) -> faulted *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0008, FaultCodeRaw := WORD#16#0011, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-ASSERT_TRUE(IN := Adapter.HasFault);
-(* ABB fault namespace prefix: 0x10000000 *)
-ASSERT_EQUAL(EXPECTED := DWORD#16#10000011, ACTUAL := Adapter.FaultCode);
-
-(* Both bits set -> running AND faulted (status word ambiguous) *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#000C, FaultCodeRaw := WORD#16#0044, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.IsRunning);
-ASSERT_TRUE(IN := Adapter.HasFault);
-
-(* No bits set -> idle, no fault *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0000, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-ASSERT_FALSE(IN := Adapter.HasFault);
-
-(* Speed scaling: raw 500 / 10.0 = 50.0 Hz *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0004, FaultCodeRaw := WORD#0, SpeedRaw := INT#500);
-ASSERT_NEAR(EXPECTED := REAL#50.0, ACTUAL := Adapter.ActualSpeedHz, DELTA := REAL#0.001);
-END_TEST_PROGRAM
-
-(* DanfossFc302Adapter isolation: bit 8 = running, bit 1 = fault. *)
-TEST_PROGRAM DanfossAdapterDecodesDanfossStatusWordCorrectly
-VAR
-    Adapter : DanfossFc302Adapter;
-END_VAR
-Adapter.Initialize();
-
-(* Bit 8 set (0x0100) -> running *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0100, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.IsRunning);
-ASSERT_FALSE(IN := Adapter.HasFault);
-
-(* Bit 1 set (0x0002) -> faulted; Danfoss namespace prefix: 0x20000000 *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0002, FaultCodeRaw := WORD#16#0022, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-ASSERT_TRUE(IN := Adapter.HasFault);
-ASSERT_EQUAL(EXPECTED := DWORD#16#20000022, ACTUAL := Adapter.FaultCode);
-
-(* ABB-style bit 2 (0x0004) is NOT a Danfoss running indicator *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0004, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-END_TEST_PROGRAM
-
-(* SiemensG120Adapter isolation: bit 10 = running, bit 3 = fault. *)
-TEST_PROGRAM SiemensAdapterDecodesProfidriveStatusWordCorrectly
-VAR
-    Adapter : SiemensG120Adapter;
-END_VAR
-Adapter.Initialize();
-
-(* Bit 10 set (0x0400) -> running *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0400, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.IsRunning);
-
-(* Bit 3 set (0x0008) -> faulted; Siemens namespace prefix: 0x30000000 *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0008, FaultCodeRaw := WORD#16#0033, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.HasFault);
-ASSERT_EQUAL(EXPECTED := DWORD#16#30000033, ACTUAL := Adapter.FaultCode);
-
-(* ABB-style bit 2 (0x0004) is NOT a Siemens running indicator *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0004, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-
-(* Danfoss-style bit 8 (0x0100) is NOT a Siemens running indicator *)
-Adapter.ConfigureRaw(StatusWord := WORD#16#0100, FaultCodeRaw := WORD#0, SpeedRaw := INT#0);
-ASSERT_FALSE(IN := Adapter.IsRunning);
-END_TEST_PROGRAM
-
-(* Stop command zeroes the commanded speed and clears running.
-   IsRunning is driven by the status word, so we simulate the VFD
-   reporting "running" via ConfigureRaw before the assertion. Stop()
-   clears RunningValue immediately to model an instantaneous stop. *)
-TEST_PROGRAM AbbAdapterStopClearsCommandedSpeedAndRunning
-VAR
-    Adapter : AbbAcs580Adapter;
-END_VAR
-Adapter.Initialize();
-Adapter.Command(SpeedReferenceHz := REAL#50.0, Direction := INT#1);
-Adapter.ConfigureRaw(StatusWord := WORD#16#0004, FaultCodeRaw := WORD#0, SpeedRaw := INT#500);
-ASSERT_TRUE(IN := Adapter.IsRunning);
-Adapter.Stop();
-ASSERT_FALSE(IN := Adapter.IsRunning);
-END_TEST_PROGRAM
-
-(* ResetFault clears fault state and fault code. *)
-TEST_PROGRAM AbbAdapterResetFaultClearsFaultState
-VAR
-    Adapter : AbbAcs580Adapter;
-END_VAR
-Adapter.Initialize();
-Adapter.ConfigureRaw(StatusWord := WORD#16#0008, FaultCodeRaw := WORD#16#0099, SpeedRaw := INT#0);
-ASSERT_TRUE(IN := Adapter.HasFault);
-Adapter.ResetFault();
-ASSERT_FALSE(IN := Adapter.HasFault);
-END_TEST_PROGRAM
-
-(* Pull-cord drop is a hard stop independent of RunCommand. *)
-TEST_PROGRAM MotorCellPullCordReleaseHardStopsAllMotors
-VAR
-    Cell : MotorCell;
-END_VAR
-Cell.Initialize();
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0004, DanfossStatus := WORD#16#0100, SiemensStatus := WORD#16#0400);
-Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0);
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cell.RunningCount);
-
-(* Pull-cord released: all stop regardless of RunCommand *)
-Cell.Update(RunCommand := TRUE, PullCordOk := FALSE, SpeedHz := REAL#35.0);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.RunningCount);
-END_TEST_PROGRAM
-
-(* All three vendors faulted simultaneously. *)
-TEST_PROGRAM MotorCellHandlesAllVendorsFaulted
-VAR
-    Cell : MotorCell;
-END_VAR
-Cell.Initialize();
-Cell.InjectVendorStatus(AbbStatus := WORD#16#0008, DanfossStatus := WORD#16#0002, SiemensStatus := WORD#16#0008);
-Cell.Update(RunCommand := TRUE, PullCordOk := TRUE, SpeedHz := REAL#35.0);
-ASSERT_EQUAL(EXPECTED := INT#3, ACTUAL := Cell.FaultCount);
-ASSERT_EQUAL(EXPECTED := INT#0, ACTUAL := Cell.RunningCount);
+Danfoss.ReadStatus(StatusWord := WORD#16#0207, SpeedRaw := INT#0);
+ASSERT_FALSE(IN := Danfoss.IsRunning OR Danfoss.HasFault);
+Danfoss.ReadStatus(StatusWord := WORD#16#0E07, SpeedRaw := INT#215);
+ASSERT_TRUE(IN := Danfoss.IsRunning);
+ASSERT_NEAR(EXPECTED := REAL#21.5, ACTUAL := Danfoss.ActualSpeedHz, DELTA := REAL#0.001);
+Danfoss.Stop();
+ASSERT_TRUE(IN := Danfoss.IsRunning);
+Danfoss.ReadStatus(StatusWord := WORD#16#0208, SpeedRaw := INT#0);
+ASSERT_TRUE(IN := Danfoss.HasFault);
+ASSERT_EQUAL(EXPECTED := DWORD#16#20000000, ACTUAL := Danfoss.FaultCode);
+Siemens.ReadStatus(StatusWord := WORD#16#0337, SpeedRaw := INT#0);
+ASSERT_TRUE(IN := Siemens.IsRunning);
+ASSERT_FALSE(IN := Siemens.HasFault);
+Abb.ReadStatus(StatusWord := WORD#16#0238, SpeedRaw := INT#0);
+ASSERT_FALSE(IN := Abb.IsRunning);
+ASSERT_EQUAL(EXPECTED := DWORD#16#10000000, ACTUAL := Abb.FaultCode);
 END_TEST_PROGRAM
