@@ -40,6 +40,10 @@ pub struct CompiledVariable {
     /// Whether the variable is an instance of a function block or a class, which holds no value
     /// of its own.
     pub instance: bool,
+    /// Whether the variable is hidden, `{attribute 'hide'}` on its declaration or a `VAR` local of a
+    /// POU marked `{attribute 'hide_all_locals'}`, which the lists that offer variables leave out
+    /// (specification 10 §4.8).
+    pub hidden: bool,
 }
 
 /// A copy of a compiled program's state at the end of a scan, or of a held scan.
@@ -221,6 +225,7 @@ impl CompiledState {
                         retained: symbol.flags & SYMBOL_RETAINED != 0,
                         constant: symbol.flags & SYMBOL_CONSTANT != 0,
                         instance: symbol.flags & SYMBOL_INSTANCE != 0,
+                        hidden: symbol.hidden,
                     },
                 ))
             })

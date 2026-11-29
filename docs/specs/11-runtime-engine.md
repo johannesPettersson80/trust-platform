@@ -827,6 +827,18 @@ to PLC storage is defined. A future writable server surface requires an
 explicit allowlist, authorization, type validation, scan-boundary application,
 and visible write result before it may advertise CurrentWrite.
 
+The server publishes the configuration's globals by their declared names and
+then the own variables of each program instance as `Instance.Variable`: the
+program instance's name in the configuration, then the variable's (IEC 61131-3
+§6.8.1), as CODESYS's symbol configuration and TwinCAT's OPC UA publish program
+variables as well as global ones. An instance of a function block or a class is
+not a node, the members of an instance or of a structure are not published, and
+neither is a hidden variable (specification 10 §4.8). `[runtime.opcua] expose`
+lists glob patterns over those names: `*` for any text, `?` for one character,
+`[...]` for one of a set. With a list, only the variables a pattern matches are
+published; with none, every variable is. At most `max_nodes` variables are
+published, the globals first, so that a program's variables never crowd them out.
+
 The server value projection is closed over `BOOL`; signed 16-, 32-, and 64-bit
 integers; unsigned 16-, 32-, and 64-bit integers; `REAL`; `LREAL`; and
 `STRING`. Each value retains the corresponding OPC UA Boolean, integer, Float,

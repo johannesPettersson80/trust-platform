@@ -1816,6 +1816,9 @@ input or output:
   included: the globals, a frame's locals, a program's or an instance's members
   and the instances (specification 44 §5.7, §5.8), and the HMI Builder's variable
   picker (specification 39 §7);
+- the OPC UA server does not publish it, as CODESYS's symbol configuration
+  leaves it out (specification 11, "OPC UA server surface, security, and cold
+  start");
 - it is read and written by its name as any other variable: in code, by `eval`,
   `set` and `var.force`, in a watch, and by an HMI binding that names it.
 

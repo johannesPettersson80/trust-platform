@@ -23,6 +23,7 @@ fn compiled_variable(symbol: u32, name: &str, type_name: &str, instance: bool) -
         retained: false,
         constant: false,
         instance,
+        hidden: false,
     }
 }
 

@@ -169,6 +169,31 @@ fn opcua_interop_reads_exposed_scalars_with_reference_client() {
     server.stop();
 }
 
+/// The interop fixture's `expose = ["counter", "ready", "name", "App.*"]` publishes the globals by
+/// their names and then the program instance `App`'s variable `level` as `App.level`, an `INT` as
+/// the signed 16-bit integer of specification 11's projection, but not its hidden `secret`
+/// (specification 10 §4.8), although `App.*` matches it. Catches a program's variables left out of
+/// the server, which made every pattern naming one match nothing (G353), and a hidden variable
+/// published.
+#[test]
+fn opcua_publishes_a_program_variable_by_its_instance_path_but_not_a_hidden_one() {
+    let server = start_fixture_server("interop");
+    let published: Vec<_> = server
+        .exposed_nodes()
+        .iter()
+        .map(|node| (node.name.to_string(), node.data_type))
+        .collect();
+    assert_eq!(
+        published,
+        vec![
+            ("counter".to_string(), OpcUaDataType::Int32),
+            ("ready".to_string(), OpcUaDataType::Boolean),
+            ("name".to_string(), OpcUaDataType::String),
+            ("App.level".to_string(), OpcUaDataType::Int16),
+        ]
+    );
+}
+
 #[test]
 fn opcua_server_start_refuses_a_listen_address_in_use() {
     let occupant = TcpListener::bind("127.0.0.1:0").expect("occupy a loopback port");
