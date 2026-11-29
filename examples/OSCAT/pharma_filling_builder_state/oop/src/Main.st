@@ -1,4 +1,4 @@
-(* Record role: FillRecipe is a deterministic PLC-side record for tests and runtime readers. *)
+(* A filling recipe: the volume, the pump's speed and the weight window, and whether it is valid. *)
 TYPE FillRecipe :
 STRUCT
     VolumeMl : REAL;
@@ -9,7 +9,8 @@ STRUCT
 END_STRUCT
 END_TYPE
 
-(* Composition role: FillRecipeBuilder owns the collaborating objects used by this Builder and State example. *)
+(* Builder: sets the recipe step by step, and Build checks it: a volume above 0 up to 100 ml, a pump
+   speed above 0 up to 100 % and a window whose high limit is above its low one. *)
 FUNCTION_BLOCK FillRecipeBuilder
 VAR
     Recipe : FillRecipe;
@@ -55,35 +56,41 @@ Build := Recipe;
 END_METHOD
 END_FUNCTION_BLOCK
 
-(* Pattern role: IFillingState is the contract boundary for the Builder and State example. *)
+(* State: each state answers which state comes next, from the inputs, the time it has been active
+   and the recipe; it keeps nothing itself. *)
 INTERFACE IFillingState
     PROPERTY StateId : INT
     GET
     END_GET
     END_PROPERTY
-
     METHOD OnExecute : INT
     VAR_INPUT
         StartCommand : BOOL;
         VialPresent : BOOL;
+        NewVial : BOOL;
         FillDone : BOOL;
         WeightG : REAL;
+        ResetCommand : BOOL;
+        TimeInState : TIME;
         Recipe : FillRecipe;
     END_VAR
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: IdleFillState is a concrete implementation in the Builder and State example. *)
+(* Idle (0): a new vial, a start and a valid recipe begin the fill. *)
 FUNCTION_BLOCK IdleFillState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
-IF StartCommand AND VialPresent AND Recipe.Valid THEN
+IF StartCommand AND NewVial AND Recipe.Valid THEN
     OnExecute := INT#10;
 ELSE
     OnExecute := INT#0;
@@ -97,14 +104,17 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: PrimeFillState is a concrete implementation in the Builder and State example. *)
+(* Prime (10): one scan, then fill. *)
 FUNCTION_BLOCK PrimeFillState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
 OnExecute := INT#20;
@@ -117,18 +127,23 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: FillState is a concrete implementation in the Builder and State example. *)
+(* Fill (20): the pump runs until the fill is done; after 5 s without it, a fault. *)
 FUNCTION_BLOCK FillState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
 IF FillDone THEN
     OnExecute := INT#30;
+ELSIF TimeInState >= T#5s THEN
+    OnExecute := INT#90;
 ELSE
     OnExecute := INT#20;
 END_IF;
@@ -141,17 +156,23 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: CheckWeightState is a concrete implementation in the Builder and State example. *)
+(* Check the weight (30): after the scale has settled for 300 ms, inside the window is complete,
+   outside is rejected. *)
 FUNCTION_BLOCK CheckWeightState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
-IF (WeightG >= Recipe.LowWeightG) AND (WeightG <= Recipe.HighWeightG) THEN
+IF TimeInState < T#300ms THEN
+    OnExecute := INT#30;
+ELSIF WeightG >= Recipe.LowWeightG AND WeightG <= Recipe.HighWeightG THEN
     OnExecute := INT#100;
 ELSE
     OnExecute := INT#40;
@@ -165,21 +186,21 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: RejectState is a concrete implementation in the Builder and State example. *)
+(* Rejected (40): the reject gate stays open until the vial has left. *)
 FUNCTION_BLOCK RejectState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
-(* Restart-friendly terminal state: if a new vial is started in the
-   same scan, jump to Prime so the next vial doesn't lose the start
-   pulse waiting in Idle. *)
-IF StartCommand AND VialPresent AND Recipe.Valid THEN
-    OnExecute := INT#10;
+IF VialPresent THEN
+    OnExecute := INT#40;
 ELSE
     OnExecute := INT#0;
 END_IF;
@@ -192,20 +213,21 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: CompleteState is a concrete implementation in the Builder and State example. *)
+(* Complete (100): the filler waits until the vial has left, so that no vial is filled twice. *)
 FUNCTION_BLOCK CompleteState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
-(* Same restart-friendly behavior as Reject: a fresh start pulse
-   advances directly to Prime without going through Idle first. *)
-IF StartCommand AND VialPresent AND Recipe.Valid THEN
-    OnExecute := INT#10;
+IF VialPresent THEN
+    OnExecute := INT#100;
 ELSE
     OnExecute := INT#0;
 END_IF;
@@ -218,17 +240,24 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: FaultFillState is a concrete implementation in the Builder and State example. *)
+(* Fault (90): the pump stays off until a reset. *)
 FUNCTION_BLOCK FaultFillState IMPLEMENTS IFillingState
 METHOD PUBLIC OnExecute : INT
 VAR_INPUT
     StartCommand : BOOL;
     VialPresent : BOOL;
+    NewVial : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
+    TimeInState : TIME;
     Recipe : FillRecipe;
 END_VAR
-OnExecute := INT#90;
+IF ResetCommand THEN
+    OnExecute := INT#0;
+ELSE
+    OnExecute := INT#90;
+END_IF;
 END_METHOD
 
 PUBLIC PROPERTY StateId : INT
@@ -238,7 +267,9 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: FillingController owns the collaborating objects used by this Builder and State example. *)
+(* The filler: it keeps the current state, the time in it, whether a new vial has arrived (the rising
+   edge of VialPresent, used up when its fill begins), and the OSCAT OOP library's DwordCounter for
+   the complete and the rejected vials. *)
 FUNCTION_BLOCK FillingController
 VAR
     Idle : IdleFillState;
@@ -250,13 +281,19 @@ VAR
     Fault : FaultFillState;
     Current : IFillingState;
     CurrentStateIdValue : INT;
+    CompleteCounter : DwordCounter;
     RejectCounter : DwordCounter;
     RecipeValue : FillRecipe;
+    VialEdge : R_TRIG;
+    NewVialValue : BOOL;
+    InState : TON;
 END_VAR
 
 METHOD PUBLIC Initialize
 Current := Idle;
 CurrentStateIdValue := INT#0;
+CompleteCounter.Initialize();
+CompleteCounter.Configure(StepSize := DWORD#1, MaxValue := DWORD#16#FFFFFFFF);
 RejectCounter.Initialize();
 RejectCounter.Configure(StepSize := DWORD#1, MaxValue := DWORD#16#FFFFFFFF);
 END_METHOD
@@ -295,20 +332,32 @@ VAR_INPUT
     VialPresent : BOOL;
     FillDone : BOOL;
     WeightG : REAL;
+    ResetCommand : BOOL;
 END_VAR
 VAR
     NextId : INT;
 END_VAR
-NextId := Current.OnExecute(StartCommand := StartCommand, VialPresent := VialPresent, FillDone := FillDone, WeightG := WeightG, Recipe := RecipeValue);
+VialEdge(CLK := VialPresent);
+IF VialEdge.Q THEN
+    NewVialValue := TRUE;
+END_IF;
+IF NOT VialPresent THEN
+    NewVialValue := FALSE;
+END_IF;
+InState(IN := TRUE, PT := T#1h);
+NextId := Current.OnExecute(StartCommand := StartCommand, VialPresent := VialPresent, NewVial := NewVialValue,
+                            FillDone := FillDone, WeightG := WeightG, ResetCommand := ResetCommand,
+                            TimeInState := InState.ET, Recipe := RecipeValue);
+CompleteCounter.Update(Up := NextId = INT#100 AND CurrentStateIdValue <> INT#100, Down := FALSE);
+RejectCounter.Update(Up := NextId = INT#40 AND CurrentStateIdValue <> INT#40, Down := FALSE);
 IF NextId <> CurrentStateIdValue THEN
+    IF NextId = INT#10 THEN
+        NewVialValue := FALSE;
+    END_IF;
     Current := ResolveState(NextId := NextId);
     CurrentStateIdValue := NextId;
-    IF NextId = INT#40 THEN
-        (* COUNT_DR is edge-triggered; drop UP edge first so consecutive
-           rejects across vials each register a fresh rising edge. *)
-        RejectCounter.Update(Up := FALSE, Down := FALSE);
-        RejectCounter.Update(Up := TRUE, Down := FALSE);
-    END_IF;
+    (* The new state counts its time from 0 in the next scan. *)
+    InState(IN := FALSE);
 END_IF;
 Update := CurrentStateIdValue;
 END_METHOD
@@ -316,6 +365,12 @@ END_METHOD
 PUBLIC PROPERTY CurrentStateId : INT
 GET
     CurrentStateId := CurrentStateIdValue;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY CompleteCount : DWORD
+GET
+    CompleteCount := CompleteCounter.Count;
 END_GET
 END_PROPERTY
 
@@ -332,24 +387,33 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The filler's program: it builds the recipe, 10 ml at 45 % with a window of 9.8 to 10.2 g, and sets
+   the filler up in its first scan; the weight comes in tenths of a gram. *)
 PROGRAM Main
 VAR
     Builder : FillRecipeBuilder;
     Filler : FillingController;
+    Recipe : FillRecipe;
+    Configured : BOOL;
     StartCommand : BOOL;
     VialPresent : BOOL;
     FillDone : BOOL;
+    ResetCommand : BOOL;
     WeightRaw : INT;
-    Recipe : FillRecipe;
     PumpRunOut : BOOL;
     RejectOut : BOOL;
+    FaultOut : BOOL;
 END_VAR
 
-Recipe := Builder.SetVolume(VolumeMl := REAL#10.0).SetPumpSpeed(PumpSpeedPct := REAL#45.0).SetWeightWindow(LowWeightG := REAL#9.8, HighWeightG := REAL#10.2).Build();
-Filler.Initialize();
-Filler.LoadRecipe(Recipe := Recipe);
-Filler.Update(StartCommand := StartCommand, VialPresent := VialPresent, FillDone := FillDone, WeightG := INT_TO_REAL(WeightRaw) / REAL#10.0);
+IF NOT Configured THEN
+    Filler.Initialize();
+    Recipe := Builder.SetVolume(VolumeMl := REAL#10.0).SetPumpSpeed(PumpSpeedPct := REAL#45.0).SetWeightWindow(LowWeightG := REAL#9.8, HighWeightG := REAL#10.2).Build();
+    Filler.LoadRecipe(Recipe := Recipe);
+    Configured := TRUE;
+END_IF;
+Filler.Update(StartCommand := StartCommand, VialPresent := VialPresent, FillDone := FillDone,
+              WeightG := INT_TO_REAL(WeightRaw) / REAL#10.0, ResetCommand := ResetCommand);
 PumpRunOut := Filler.CurrentStateId = INT#20;
 RejectOut := Filler.CurrentStateId = INT#40;
+FaultOut := Filler.CurrentStateId = INT#90;
 END_PROGRAM
