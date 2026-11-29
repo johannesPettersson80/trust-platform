@@ -3,7 +3,7 @@
 An air handling unit blows outdoor air through a heating coil into a building, and its controller
 holds the temperature of that supply air with the heating valve. Run the classic version, one
 function block around OSCAT's `CTRL_PI`, and the OOP version, a strategy per operating mode around
-the OSCAT OOP library's `PidController`. Then watch tests in simulated time hold the supply
+the OSCAT OOP library's `PiController`. Then watch tests in simulated time hold the supply
 temperature in comfort and in economy, trip the freeze stat, raise smoke and fail the fan. You learn
 why a PI controller reaches its setpoint where a proportional one does not, why one controller
 serves every mode, and why a tripped freeze stat must stop the fan.
@@ -39,10 +39,10 @@ serves every mode, and why a tripped freeze stat must stop the fan.
 
     ```text
     Running 3 ST test(s) in examples/OSCAT/hvac_air_handling_unit/non-oop
-    PASS [1/3] TEST_PROGRAM::ClassicAhuHoldsTheSupplyTemperatureInBothModes (src/Tests.st) [6ms]
+    PASS [1/3] TEST_PROGRAM::ClassicAhuHoldsTheSupplyTemperatureInBothModes (src/Tests.st) [5ms]
     PASS [2/3] TEST_PROGRAM::ClassicAhuShutsDownAndHoldsItsAlarms (src/Tests.st) [0ms]
     PASS [3/3] TEST_PROGRAM::ClassicAhuKeepsTheValveOpenInFrost (src/Tests.st) [0ms]
-    3 passed, 0 failed, 0 errors (5587ms)
+    3 passed, 0 failed, 0 errors (5588ms)
     ```
 
 2. Read the classic program, `non-oop/src/Main.st`. `AhuClassic` holds the supply temperature with
@@ -66,15 +66,15 @@ serves every mode, and why a tripped freeze stat must stop the fan.
 
     ```text
     Running 3 ST test(s) in examples/OSCAT/hvac_air_handling_unit/oop
-    PASS [1/3] TEST_PROGRAM::AhuHoldsTheSupplyTemperatureInBothModes (src/Tests.st) [6ms]
+    PASS [1/3] TEST_PROGRAM::AhuHoldsTheSupplyTemperatureInBothModes (src/Tests.st) [5ms]
     PASS [2/3] TEST_PROGRAM::AhuShutsDownAndHoldsItsAlarms (src/Tests.st) [0ms]
     PASS [3/3] TEST_PROGRAM::AhuKeepsTheValveOpenInFrost (src/Tests.st) [0ms]
-    3 passed, 0 failed, 0 errors (9873ms)
+    3 passed, 0 failed, 0 errors (9375ms)
     ```
 
 4. Read the OOP program, `oop/src/Main.st`. `EcoStrategy`, `ComfortStrategy` and
    `FrostProtectStrategy` implement `IAhuStrategy`, and `AhuController` asks the active one for the
-   fan and the setpoint of its one `PidController`:
+   fan and the setpoint of its one `PiController`, which wraps `CTRL_PI`:
 
     ```st
     FanEnableValue := ActiveStrategy.RunsFan AND NOT SmokeAlarmValue AND NOT FanAlarmValue;
@@ -102,7 +102,8 @@ part out, and the supply stops at 12.6 °C.
 **Shutdowns that hold.** The second test runs in comfort with the supply at 20 °C.
 - The freeze stat trips in cycle 10: the fan stops, the outdoor air damper closes, the heating valve
   opens fully, and the alarm is 16#A102. The stat is clear again from cycle 20, but the shutdown
-  holds until the reset in cycle 30.
+  holds until the reset in cycle 30. The controller starts afresh with the fan: 5.05 % in cycle 30,
+  the proportional part of 5 %/K × 1 K and the first integral step.
 - Smoke from cycle 40 stops the fan with the valve shut, 16#A100. The freeze stat trips again in
   cycles 45 to 47 and opens the valve fully even so. A reset in cycle 50, with the smoke still there,
   clears only the frost alarm; the reset in cycle 61, after the smoke has gone, starts the fan again.
@@ -135,11 +136,14 @@ stateDiagram-v2
     ```text
     FAIL [1/3] TEST_PROGRAM::ClassicAhuHoldsTheSupplyTemperatureInBothModes src/Tests.st:24 [2ms]
         reason   : ASSERT_NEAR failed: expected 21, actual 12.599981307983398, delta 0.05000000074505806, diff 8.400018692016602 (cycle 600, t = T#59900ms)
-    2 passed, 1 failed, 0 errors (5750ms)
+    FAIL [2/3] TEST_PROGRAM::ClassicAhuShutsDownAndHoldsItsAlarms src/Tests.st:79 [0ms]
+        reason   : ASSERT_NEAR failed: expected 5.050000190734863, actual 5, delta 0.0010000000474974513, diff 0.05000019073486328 (cycle 30, t = T#2900ms)
+    1 passed, 2 failed, 0 errors (5661ms)
     ```
 
     With the proportional part alone, the valve opens only as far as the error asks: the supply
-    settles where 5 % per kelvin of error just holds it, 12.6 °C. Change it back afterwards.
+    settles where 5 % per kelvin of error just holds it, 12.6 °C, and after the restart in the second
+    test the valve gets no integral step. Change it back afterwards.
 - Keep the fan running in frost protection, as this example did: in `oop/src/Main.st`, change
   `RunsFan := FALSE;` to `RunsFan := TRUE;` and run the OOP tests again:
 
@@ -148,9 +152,9 @@ stateDiagram-v2
     ```
 
     ```text
-    FAIL [2/3] TEST_PROGRAM::AhuShutsDownAndHoldsItsAlarms src/Tests.st:70 [0ms]
+    FAIL [2/3] TEST_PROGRAM::AhuShutsDownAndHoldsItsAlarms src/Tests.st:72 [0ms]
         reason   : ASSERT_FALSE expected FALSE, got TRUE (cycle 10, t = T#900ms)
-    2 passed, 1 failed, 0 errors (9992ms)
+    2 passed, 1 failed, 0 errors (9213ms)
     ```
 
     The fan blows freezing air across the coil that the freeze stat has just found too cold. Change

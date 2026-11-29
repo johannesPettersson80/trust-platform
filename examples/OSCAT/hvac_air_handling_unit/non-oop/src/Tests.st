@@ -39,13 +39,15 @@ END_TEST_PROGRAM
 (* In simulated time, at the task's 100 ms, in comfort with the supply at 20 °C. The freeze stat trips
    in cycle 10: the fan stops, the outdoor air damper closes, the heating valve opens fully, and the
    alarm is 16#A102. The stat is clear again from cycle 20, but the shutdown holds until the reset in
-   cycle 30. Smoke from cycle 40 stops the fan with the valve shut, 16#A100; the freeze stat trips
+   cycle 30, when the controller starts afresh: 5 %/K x 1 K and 0.05 % of integral, 5.05 %, and 5.5 %
+   nine scans later. Smoke from cycle 40 stops the fan with the valve shut, 16#A100; the freeze stat trips
    again in cycles 45 to 47 and opens the valve fully even so. A reset in cycle 50, with the smoke
    still there, clears only the frost alarm; the one in cycle 61, after the smoke has gone, restarts
    the fan. A fan fault in cycles 70 to 74 stops it, 16#A101, until a reset. Worked out by hand.
    Catches a fan that blows on through a tripped freeze stat, as this example's did, alarms that hold
    for ever or not at all, as its two versions did, a smoke shutdown that keeps the valve shut while
-   the coil freezes, and a reset that clears an alarm whose cause is still there. *)
+   the coil freezes, a controller that stays where it was before the shutdown, and a reset that
+   clears an alarm whose cause is still there. *)
 {attribute 'test_cycle' := 'T#100ms'}
 TEST_PROGRAM ClassicAhuShutsDownAndHoldsItsAlarms
 VAR
@@ -74,6 +76,9 @@ ELSIF Cycle = 30 THEN
     ASSERT_TRUE(IN := Ahu.OutdoorDamperOpen);
     ASSERT_EQUAL(EXPECTED := INT#2, ACTUAL := Ahu.ActiveMode);
     ASSERT_EQUAL(EXPECTED := DWORD#0, ACTUAL := Ahu.AlarmCode);
+    ASSERT_NEAR(EXPECTED := REAL#5.05, ACTUAL := Ahu.HeatingCommand, DELTA := REAL#0.001);
+ELSIF Cycle = 39 THEN
+    ASSERT_NEAR(EXPECTED := REAL#5.5, ACTUAL := Ahu.HeatingCommand, DELTA := REAL#0.001);
 ELSIF Cycle = 40 THEN
     ASSERT_FALSE(IN := Ahu.FanEnable);
     ASSERT_NEAR(EXPECTED := REAL#0.0, ACTUAL := Ahu.HeatingCommand, DELTA := REAL#0.001);

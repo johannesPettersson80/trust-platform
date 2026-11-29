@@ -6,7 +6,7 @@
   a smoke alarm kept the heating valve shut even when the freeze stat tripped; its OOP alarms held until the PLC
   restarted and its classic ones not at all; it had no output for the outdoor air damper; and its classic program had
   no inputs or outputs and set the unit up in every scan. Both projects now hold the supply temperature with a PI
-  controller (OSCAT's `CTRL_PI` in the classic block, the OOP library's `PidController` in the OOP one), one for every
+  controller (OSCAT's `CTRL_PI` in the classic block, the OOP library's `PiController` in the OOP one), one for every
   mode, at the scheduled setpoint in comfort and 4 K lower in economy, with a 20 % minimum valve below -5 °C outdoors;
   a tripped freeze stat stops the fan, closes a new outdoor air damper output (`%QX0.2`) and opens the valve fully,
   whatever else happens; smoke or a fan fault stops the fan and closes the damper; each alarm holds until a reset

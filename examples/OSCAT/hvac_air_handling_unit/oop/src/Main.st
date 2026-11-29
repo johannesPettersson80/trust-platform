@@ -285,7 +285,7 @@ END_FUNCTION_BLOCK
 
 (* The air handling unit: it picks the strategy of the requested mode, or frost protection while the
    freeze stat's alarm holds, and holds the supply temperature with the OSCAT OOP library's
-   PidController, one controller for every mode, so that a change of mode moves only the setpoint.
+   PiController, one controller for every mode, so that a change of mode moves only the setpoint.
    Below -5 °C outdoors the valve never closes below 20 %. Smoke or a fan fault stops the fan and
    closes the outdoor air damper; each alarm holds until a reset once its cause has gone. *)
 FUNCTION_BLOCK AhuController
@@ -294,7 +294,8 @@ VAR
     Comfort : ComfortStrategy;
     Frost : FrostProtectStrategy;
     ActiveStrategy : IAhuStrategy;
-    Heating : PidController;
+    Heating : PiController;
+    Gains : PiGains;
     SmokeAlarmValue : BOOL;
     FrostAlarmValue : BOOL;
     FanAlarmValue : BOOL;
@@ -308,9 +309,8 @@ Eco.Initialize();
 Comfort.Initialize();
 Frost.Initialize();
 Heating.Initialize();
-Heating.SetKp(Kp := REAL#5.0);
-Heating.SetIntegralTime(Tn := REAL#10.0);
-Heating.SetDerivativeTime(Tv := REAL#0.0);
+Gains.Kp := REAL#5.0;
+Gains.Ki := REAL#0.5;
 ActiveStrategy := Comfort;
 ActiveModeValue := INT#0;
 HeatingCommandValue := REAL#0.0;
@@ -356,7 +356,7 @@ ELSE
     Limits.Low := REAL#0.0;
 END_IF;
 Limits.High := REAL#100.0;
-Heating.SetLimits(Limits := Limits);
+Heating.Configure(Gains := Gains, Limits := Limits, SupervisionBand := REAL#0.0, Offset := REAL#0.0);
 IF NOT FanEnableValue THEN
     (* The controller takes a reset in its next Update: reset it in every scan the fan stands, so that
        the scan the fan starts again computes afresh. *)
