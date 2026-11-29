@@ -175,7 +175,8 @@ sequenceDiagram
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the interfaces, the real source and drive, the two decorators, the cell and `Main`, and
   `oop/src/Tests.st`, the OOP project. The OOP project's `io.toml` declares its drive as a Modbus RTU
-  slave (71) on a loopback device, `loop://booster-vfd-commissioning`, so it runs without hardware.
+  slave (71) on a loopback device, `loop://booster-vfd-commissioning`, so it runs without hardware;
+  its safe state sets the pump's speed reference to 0 and the test lamp off.
 
 ### Integration map
 

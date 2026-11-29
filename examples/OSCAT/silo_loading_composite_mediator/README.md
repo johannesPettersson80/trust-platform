@@ -165,7 +165,7 @@ stateDiagram-v2
   the interface, the silo, the farm, the mediator, the system and `Main`, and `oop/src/Tests.st`,
   the OOP project; each `Tests.st` holds the tests' silos. The OOP project's `io.toml` declares a
   Modbus TCP device at `127.0.0.1:1507` and an MQTT broker at `127.0.0.1:1883`, and its safe state
-  stops the blower and the feeder; its `runtime.toml` starts an OPC UA server.
+  stops the blower and the feeder and drops the diverters' commands; its `runtime.toml` starts an OPC UA server.
 
 ### Integration map
 

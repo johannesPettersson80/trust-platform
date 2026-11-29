@@ -180,7 +180,7 @@ stateDiagram-v2
 - Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
   the recipe, the builder, the states, the controller and `Main`, and `oop/src/Tests.st`, the OOP
   project. The OOP project's `io.toml` declares a Modbus TCP device at `127.0.0.1:1506` and an MQTT
-  broker at `127.0.0.1:1883`, and its safe state stops the pump; its `runtime.toml` starts an OPC UA
+  broker at `127.0.0.1:1883`, and its safe state stops the pump and drops the reject; its `runtime.toml` starts an OPC UA
   server.
 
 ### Integration map
