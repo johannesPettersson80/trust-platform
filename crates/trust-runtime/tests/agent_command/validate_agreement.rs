@@ -87,11 +87,28 @@ fn agent_runtime_validate_answers_what_trust_runtime_validate_reports() {
         "trust-runtime validate accepts the project: {}",
         String::from_utf8_lossy(&validate.stderr)
     );
-    let report: JsonValue =
+    let mut report: JsonValue =
         serde_json::from_slice(&validate.stdout).expect("trust-runtime validate's report");
     let answer = agent_answer(&project, "runtime.validate");
+    let mut answered = answer["result"].clone();
+    // The agent resolves the project to its canonical path (specification 20 §7) where the command
+    // names it as given: one folder, in another form on macOS (`/private/var`) and on Windows (a
+    // verbatim `\\?\` path against a short name).
+    let project_of = |report: &mut JsonValue| {
+        let named = report
+            .as_object_mut()
+            .and_then(|fields| fields.remove("project"))
+            .and_then(|project| project.as_str().map(PathBuf::from))
+            .expect("the report names the project");
+        canonicalize_for_assert(&named)
+    };
     assert_eq!(
-        answer["result"], report,
+        project_of(&mut answered),
+        project_of(&mut report),
+        "the agent names the project trust-runtime validate names"
+    );
+    assert_eq!(
+        answered, report,
         "the agent answers trust-runtime validate's report: {answer}"
     );
 
