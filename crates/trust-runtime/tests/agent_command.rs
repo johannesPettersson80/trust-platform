@@ -7,3 +7,4 @@ include!("agent_command/lsp.rs");
 include!("agent_command/workspace_info.rs");
 include!("agent_command/harness_execute.rs");
 include!("agent_command/runtime_reload.rs");
+include!("agent_command/validate_agreement.rs");

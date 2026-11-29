@@ -9,15 +9,12 @@ use serde_json::json;
 use smol_str::SmolStr;
 use trust_runtime::bundle::{detect_bundle_path, is_bundle_not_found};
 use trust_runtime::config::{RuntimeBundle, WebAuthMode, WebConfig};
-use trust_runtime::control::endpoint::{
-    control_binding, project_control_endpoint_text, ControlBinding, PublishedEndpoint,
-};
+use trust_runtime::control::endpoint::{control_binding, ControlBinding, PublishedEndpoint};
 use trust_runtime::control::{
     ControlEndpoint, ControlServer, ControlState, SourceFile, SourceRegistry,
 };
 use trust_runtime::discovery::{start_discovery_with_state, DiscoveryState};
 use trust_runtime::historian::HistorianService;
-use trust_runtime::io::IoDriverRegistry;
 use trust_runtime::linux_rt::{make_thread_init_hook, LinuxRtRuntimeStatus};
 use trust_runtime::mesh::start_mesh_with_tls;
 use trust_runtime::metrics::RuntimeMetrics;

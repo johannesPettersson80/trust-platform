@@ -79,6 +79,14 @@ not listed. The analysis writes nothing and fetches nothing: no index cache,
 and a git dependency only once its checkout exists. A `sources_root` or `path`
 that resolves outside the project or the workspace is `-32001`, and one that
 names no source file of the project is an error, never an empty list.
+
+`runtime.validate` makes the checks of `trust-runtime validate` (specification
+11), so that the agent and the runtime never disagree on a project either: it
+accepts the projects that `trust-runtime validate` and the start accept, refuses
+a project with the start's error, and answers the report that
+`trust-runtime validate --ci` prints, with the start's warnings under
+`warnings`. Both commands make the checks through one library function of the
+runtime.
 `lsp.diagnostics` takes `page` and `page_size` together to bound
 the listed issues, while `errors`, `warnings` and, on a page, `totalIssues`
 count all of them. The `issues_limit` cap on
