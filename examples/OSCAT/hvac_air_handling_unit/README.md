@@ -180,7 +180,8 @@ stateDiagram-v2
   the strategy interface, the strategies, the controller and `Main`, and `oop/src/Tests.st`, the OOP
   project. Both programs read the temperatures in tenths of a degree and write the heating valve in
   percent. Both `io.toml` files declare a Modbus TCP device at `127.0.0.1:1503` (unit 7) and an MQTT
-  broker at `127.0.0.1:1883`, and their safe state stops the fan and closes the outdoor air damper;
+  broker at `127.0.0.1:1883`, and their safe state stops the fan, closes the outdoor air damper and
+  opens the heating valve fully against frost;
   the OOP project's `runtime.toml` starts an OPC UA server.
 
 ### Integration map

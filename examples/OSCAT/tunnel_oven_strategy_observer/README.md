@@ -171,7 +171,7 @@ sequenceDiagram
   the interfaces, the profiles, the subscribers, the bus, the controller and `Main`, and
   `oop/src/Tests.st`, the OOP project; each `Tests.st` holds the simulated zone. The OOP project's
   `io.toml` declares a Modbus TCP device at `127.0.0.1:1508` and an MQTT broker at
-  `127.0.0.1:1883`, and its safe state sets the heat to 0 and the alarm output off; its
+  `127.0.0.1:1883`, and its safe state sets the heat and the conveyor's speed to 0 and the alarm output off; its
   `runtime.toml` starts an OPC UA server.
 
 ### Integration map

@@ -193,7 +193,7 @@ stateDiagram-v2
   the interface, the eight states, the controller and `Main`, and `oop/src/Tests.st`, the OOP
   project. The OOP project's `io.toml` declares the conductivity meter as a Modbus RTU slave (41) on
   a loopback device, `loop://cip-conductivity-meter`, and an MQTT broker at `127.0.0.1:1883`, and
-  switches the pump off in its safe state; its `runtime.toml` exposes `Cip.CurrentStateId`,
+  switches the pump off and closes the drain valve in its safe state; its `runtime.toml` exposes `Cip.CurrentStateId`,
   `Cip.TransitionCount`, `Cip.CycleCount` and `Cip.Aborted` over OPC UA.
 
 ### Integration map

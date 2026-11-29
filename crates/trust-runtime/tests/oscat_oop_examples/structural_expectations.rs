@@ -424,3 +424,93 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+/// The bound outputs of the OSCAT examples that drive no actuator, so need no safe state, by
+/// project and tag, each with the reason: alarm, fault and lamp indications, a horn, a relay to the
+/// fire panel, an alarm code, an indication of a refused dose, and a measured value passed on to a
+/// control system (checklist G351).
+const OUTPUTS_WITHOUT_A_SAFE_STATE: &[(&str, &str)] = &[
+    ("boiler_room_heating_plant/oop", "BoilerRoom.AlarmOut"),
+    ("chemical_dosing_command/oop", "Dosing.RejectOut"),
+    ("cip_wash_state/oop", "Cip.AlarmOut"),
+    ("cleanroom_pressure_strategy_composite/oop", "Cascade.AlarmOut"),
+    ("cold_storage_plant/oop", "Plant.AlarmOut"),
+    ("crane_hoist_adapter_state/oop", "Crane.AlarmOut"),
+    ("district_pump_network_proxy_mediator/oop", "Network.StaleAlarmOut"),
+    ("hvac_air_handling_unit/non-oop", "Ahu.FireAlarmRelay"),
+    ("hvac_air_handling_unit/oop", "Ahu.FireAlarmRelay"),
+    ("multi_product_batch_reactor/non-oop", "Reactor.AlarmOut"),
+    ("multi_product_batch_reactor/oop", "Reactor.AlarmOut"),
+    ("pasteurizer_quality_chain/oop", "Pasteurizer.AlarmOut"),
+    ("pharma_filling_builder_state/oop", "Filler.FaultOut"),
+    ("refinery_temperature_conditioning/oop", "Conditioning.ConditionedRaw"),
+    ("tank_farm_transfer_skid/oop", "Farm.AlarmLampOut"),
+    ("tank_farm_transfer_skid/oop", "Farm.AlarmHornOut"),
+    ("water_booster_pump_station/oop", "Station.AlarmOut"),
+    ("water_booster_pump_station/oop", "Station.AlarmCodeOut"),
+];
+
+/// Checklist G351: every bound output of an OSCAT project with an `io.toml` that drives an
+/// actuator, a pump, a fan, a valve, a damper, a heater, a drive's speed, a diverter or a gate,
+/// has an `[[io.safe_state]]` entry, which the runtime writes when it stops or faults
+/// (specification 11, I/O drivers); the outputs that drive none are listed above. Catches an
+/// actuator's output left out of the safe state, as 23 outputs of 13 projects were before this
+/// check, and an exemption that names an output its project no longer binds.
+#[test]
+fn every_oscat_output_that_drives_an_actuator_has_a_safe_state() {
+    let mut missing = Vec::new();
+    let mut exemptions_seen = Vec::new();
+    for example in oscat_example_dirs() {
+        let slug = example
+            .file_name()
+            .expect("example folder name")
+            .to_string_lossy()
+            .to_string();
+        for project in ["non-oop", "oop"] {
+            let dir = example.join(project);
+            let Ok(io_text) = std::fs::read_to_string(dir.join("io.toml")) else {
+                continue;
+            };
+            let io: toml::Value = toml::from_str(&io_text).expect("io.toml parses");
+            let safe: Vec<String> = io
+                .get("io")
+                .and_then(|io| io.get("safe_state"))
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.get("address").and_then(toml::Value::as_str))
+                .map(str::to_string)
+                .collect();
+            let configuration = std::fs::read_to_string(dir.join("src").join("Configuration.st"))
+                .expect("read Configuration.st");
+            let key = format!("{slug}/{project}");
+            for line in configuration.lines() {
+                let Some((tag, rest)) = line.trim().split_once(" AT ") else {
+                    continue;
+                };
+                let address = rest.split_whitespace().next().unwrap_or("");
+                if !address.starts_with("%Q") {
+                    continue;
+                }
+                if OUTPUTS_WITHOUT_A_SAFE_STATE.contains(&(key.as_str(), tag)) {
+                    exemptions_seen.push((key.clone(), tag.to_string()));
+                } else if !safe.iter().any(|entry| entry == address) {
+                    missing.push(format!("{key}: {tag} at {address}"));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "outputs that drive an actuator without a safe state:\n{}",
+        missing.join("\n")
+    );
+    for (key, tag) in OUTPUTS_WITHOUT_A_SAFE_STATE {
+        assert!(
+            exemptions_seen
+                .iter()
+                .any(|(seen_key, seen_tag)| seen_key == key && seen_tag == tag),
+            "{key}: the exempted output {tag} is not bound any more"
+        );
+    }
+}
