@@ -78,7 +78,7 @@ END_VAR
 IF NOT ConstantsLoadedValue AND NOT LoadConstants() THEN
     DirectionName := '';
 ELSE
-    DirectionName := DEG_TO_DIR(DEG := REAL_TO_INT(Degrees), N := INT#4, L := LANGUAGE.DEFAULT);
+    DirectionName := DEG_TO_DIR(DEG := REAL_TO_INT(Degrees), N := INT#3, L := LANGUAGE.DEFAULT);
 END_IF;
 END_METHOD
 

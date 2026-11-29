@@ -975,6 +975,7 @@ VAR
     init : BOOL;
     last : DWORD;
     Tx : DWORD;
+    total : LINT;
 END_VAR
 
 Tx := T_PLC_MS();
@@ -983,11 +984,11 @@ IF SET_RTC OR NOT init THEN
     XDT := SDT;
     XMS := SMS;
 ELSE
-    XMS := XMS + UDINT_TO_INT(T_PLC_ELAPSED(NOW := Tx, LAST := last));
-    IF XMS > INT#999 THEN
-        XDT := ADD_DT_TIME(XDT, T#1s);
-        XMS := XMS - INT#1000;
-    END_IF;
+    (* truST adds every whole second since the last call, where upstream adds at most one, so that
+       a caller slower than once a second keeps time (specification 31 section 2.3). *)
+    total := UDINT_TO_LINT(T_PLC_ELAPSED(NOW := Tx, LAST := last)) + INT_TO_LINT(XMS);
+    XDT := ADD_DT_TIME(XDT, T#1s * (total / LINT#1000));
+    XMS := LINT_TO_INT(total MOD LINT#1000);
 END_IF;
 last := Tx;
 END_FUNCTION_BLOCK
