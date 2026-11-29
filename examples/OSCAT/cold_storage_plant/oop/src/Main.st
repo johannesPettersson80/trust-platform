@@ -415,6 +415,14 @@ VAR
     AlarmOut : BOOL;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    RunningCompressorCount : INT;
+    FreezerDemand : INT;
+    ChillerDemand : INT;
+    AlarmCount : INT;
+END_VAR
 
 (* Initialize configures the rooms and empties the maintenance stack: once, in the first scan. *)
 IF NOT Initialized THEN
@@ -426,4 +434,8 @@ Compressor1Out := Plant.RunningCompressorCount >= INT#1;
 Compressor2Out := Plant.RunningCompressorCount >= INT#2;
 Compressor3Out := Plant.RunningCompressorCount >= INT#3;
 AlarmOut := Plant.AlarmCount > INT#0;
+RunningCompressorCount := Plant.RunningCompressorCount;
+FreezerDemand := Plant.FreezerDemand;
+ChillerDemand := Plant.ChillerDemand;
+AlarmCount := Plant.AlarmCount;
 END_PROGRAM

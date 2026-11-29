@@ -234,6 +234,14 @@ VAR
     PumpSpeedRaw : INT;
     StaleAlarmOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    TotalDemandM3H : REAL;
+    PumpSpeedPct : REAL;
+    RemoteStaleCount : INT;
+    ClassAAlarm : BOOL;
+END_VAR
 IF NOT Configured THEN
     Network.Initialize();
     Configured := TRUE;
@@ -241,4 +249,8 @@ END_IF;
 Network.Update(LocalDemandM3H := INT_TO_REAL(LocalDemandRaw), NorthDemandM3H := INT_TO_REAL(NorthDemandRaw), NorthQualityGood := NorthQualityGood, NorthAgeSeconds := NorthAgeSeconds, EastDemandM3H := INT_TO_REAL(EastDemandRaw), EastQualityGood := EastQualityGood, EastAgeSeconds := EastAgeSeconds, SuctionHealthy := SuctionHealthy);
 PumpSpeedRaw := REAL_TO_INT(Network.PumpSpeedPct);
 StaleAlarmOut := Network.RemoteStaleCount > INT#0;
+TotalDemandM3H := Network.TotalDemandM3H;
+PumpSpeedPct := Network.PumpSpeedPct;
+RemoteStaleCount := Network.RemoteStaleCount;
+ClassAAlarm := Network.ClassAAlarm;
 END_PROGRAM

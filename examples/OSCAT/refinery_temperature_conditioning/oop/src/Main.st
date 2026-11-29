@@ -650,6 +650,14 @@ VAR
     ConditionedRaw : INT;
     GoodQualityOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ConditionedValue : REAL;
+    Quality : BYTE;
+    RejectedCount : INT;
+    ClampFault : BOOL;
+END_VAR
 IF NOT Configured THEN
     Conditioning.Initialize();
     Configured := TRUE;
@@ -658,4 +666,8 @@ ConditionedRaw := REAL_TO_INT(Conditioning.Update(Input1 := INT_TO_REAL(Tc1Raw),
                                                   Input2 := INT_TO_REAL(Tc2Raw), Quality2 := TcQuality(Raw := Tc2Raw),
                                                   Input3 := INT_TO_REAL(Tc3Raw), Quality3 := TcQuality(Raw := Tc3Raw)));
 GoodQualityOut := Conditioning.Quality = BYTE#2;
+ConditionedValue := Conditioning.ConditionedValue;
+Quality := Conditioning.Quality;
+RejectedCount := Conditioning.RejectedCount;
+ClampFault := Conditioning.ClampFault;
 END_PROGRAM

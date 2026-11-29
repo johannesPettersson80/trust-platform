@@ -145,9 +145,21 @@ VAR
     BasinHeaterOut : BOOL;
     BleedValveOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    FanStage : INT;
+    BasinHeater : BOOL;
+    BleedValve : BOOL;
+    SeasonId : INT;
+END_VAR
 Tower.Initialize();
 Tower.Update(SeasonRequest := SeasonRequest, WaterTempC := INT_TO_REAL(WaterTempRaw), OutdoorTempC := INT_TO_REAL(OutdoorTempRaw), ConductivityUs := INT_TO_REAL(ConductivityRaw));
 FanStageRaw := Tower.FanStage;
 BasinHeaterOut := Tower.BasinHeater;
 BleedValveOut := Tower.BleedValve;
+FanStage := Tower.FanStage;
+BasinHeater := Tower.BasinHeater;
+BleedValve := Tower.BleedValve;
+SeasonId := Tower.SeasonId;
 END_PROGRAM

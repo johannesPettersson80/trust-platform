@@ -477,6 +477,14 @@ VAR
     StartEdge : R_TRIG;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    LeadBoilerId : INT;
+    SupplySetpoint : REAL;
+    ActiveAlarmCount : INT;
+    MqttPublishReady : BOOL;
+END_VAR
 
 IF NOT Initialized THEN
     Room.Initialize();
@@ -495,4 +503,8 @@ Snapshot := Room.Update(OutdoorTemp := INT_TO_REAL(OutdoorTempRaw), SupplyTemp :
 LeadBoilerEnable := Snapshot.LeadBoilerLoad > REAL#0.0;
 LagBoilerEnable := Snapshot.LagBoilerActive;
 AlarmOut := Snapshot.ActiveAlarmCount > INT#0;
+LeadBoilerId := Room.LeadBoilerId;
+SupplySetpoint := Room.SupplySetpoint;
+ActiveAlarmCount := Room.ActiveAlarmCount;
+MqttPublishReady := Room.MqttPublishReady;
 END_PROGRAM

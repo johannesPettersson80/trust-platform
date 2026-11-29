@@ -107,6 +107,87 @@ fn every_runnable_example_builds_and_validates() {
     );
 }
 
+/// Every example whose OPC UA server is enabled with an `expose` list, the OSCAT examples
+/// included, publishes a variable for each of its patterns (specification 11, "OPC UA server
+/// surface, security, and cold start"). Each is built in a copy, and its program's variables are
+/// matched against the patterns through the library, as the runtime and `trust-runtime validate`
+/// match them; `validate` itself refuses the OSCAT examples whose `io.toml` declares a Modbus RTU
+/// device before it reaches the patterns (checklist G361). Catches a pattern that matches no
+/// published variable, as every pattern of the OSCAT examples' lists did: they named properties of
+/// the objects in `Main`, which are not variables, and the boiler room's named another instance
+/// (G353).
+#[test]
+fn every_example_opcua_expose_pattern_matches_a_published_variable() {
+    let repo = repository_root();
+    let examples = repo.join("examples");
+    let external = EXTERNAL_DEPENDENCY_EXAMPLES.map(|name| examples.join(name));
+    let projects = example_projects_with_st_sources(&examples)
+        .into_iter()
+        .filter(|project| !external.contains(project) && has_opcua_expose_list(project))
+        .collect::<Vec<_>>();
+    assert!(
+        projects
+            .iter()
+            .any(|project| is_oscat_example(&examples, project)),
+        "the OSCAT examples' OPC UA lists are checked"
+    );
+    let failures = failures_in_parallel(&repo, &projects, |project| {
+        let (_root, copy) = built_copy(&repo, project)?;
+        let bundle = trust_runtime::config::RuntimeBundle::load(&copy)
+            .map_err(|error| format!("load the built project: {error}"))?;
+        let program = trust_runtime::CompiledRuntime::load(
+            bundle.image.clone(),
+            bundle.runtime.resource_name.clone(),
+        )
+        .map_err(|error| format!("load the program: {error}"))?;
+        let state = program
+            .snapshot()
+            .map_err(|error| format!("read the program's state: {error}"))?;
+        let unmatched = trust_runtime::opcua::unmatched_expose_patterns(
+            &state.variables(),
+            |symbol| state.value_of(symbol),
+            &bundle.runtime.opcua.expose,
+        )
+        .map_err(|error| format!("match the patterns: {error}"))?;
+        if unmatched.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "patterns that match no published variable: {unmatched:?}"
+            ))
+        }
+    });
+    assert!(
+        failures.is_empty(),
+        "{} of {} examples with an OPC UA expose list publish nothing for a pattern:\n{}",
+        failures.len(),
+        projects.len(),
+        failures.join("\n")
+    );
+}
+
+/// Whether the project's `runtime.toml` enables the OPC UA server with an `expose` list.
+fn has_opcua_expose_list(project: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(project.join("runtime.toml")) else {
+        return false;
+    };
+    let Ok(document) = toml::from_str::<toml::Value>(&text) else {
+        return false;
+    };
+    let opcua = document
+        .get("runtime")
+        .and_then(|runtime| runtime.get("opcua"));
+    let enabled = opcua
+        .and_then(|opcua| opcua.get("enabled"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    let listed = opcua
+        .and_then(|opcua| opcua.get("expose"))
+        .and_then(toml::Value::as_array)
+        .is_some_and(|expose| !expose.is_empty());
+    enabled && listed
+}
+
 /// The multi-host demos (`examples/runtime_cloud/multi_host_topology_demo`): each profile, with its
 /// io file and `multi_driver`'s program, whose configuration the bootstrap scripts copy with the
 /// profile's resource (`RESOURCE runtime_<id> ON`), builds. Catches a profile whose resource is
@@ -699,9 +780,9 @@ fn failures_in_parallel(
     failures
 }
 
-/// Copies one example and its dependencies, then builds and validates the copy. A failed build
-/// is reported alone, because validate would only repeat it.
-fn build_and_validate_copy(repo: &Path, project: &Path) -> Result<(), String> {
+/// A built copy of one example, with its dependencies copied to the same positions relative to the
+/// repository root, in the returned root, which removes it when dropped.
+fn built_copy(repo: &Path, project: &Path) -> Result<(TempRoot, PathBuf), String> {
     let root = TempRoot::new("example");
     let copy = root.path().join(strip_repo(repo, project)?);
     copy_tree(project, &copy)?;
@@ -714,6 +795,13 @@ fn build_and_validate_copy(repo: &Path, project: &Path) -> Result<(), String> {
     if !build.status.success() {
         return Err(failure("build", &build));
     }
+    Ok((root, copy))
+}
+
+/// Copies one example and its dependencies, then builds and validates the copy. A failed build
+/// is reported alone, because validate would only repeat it.
+fn build_and_validate_copy(repo: &Path, project: &Path) -> Result<(), String> {
+    let (_root, copy) = built_copy(repo, project)?;
     #[cfg(windows)]
     use_tcp_control_endpoint(&copy.join("runtime.toml"))?;
     let validate = cli(&["validate"], &copy);

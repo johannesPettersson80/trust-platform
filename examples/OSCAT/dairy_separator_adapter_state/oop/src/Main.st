@@ -628,6 +628,14 @@ VAR
     CipValveOut : BOOL;
     DriveRunOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    StateId : INT;
+    DriveRunning : BOOL;
+    FeedValveOpen : BOOL;
+    FaultCode : DWORD;
+END_VAR
 
 IF NOT Configured THEN
     Separator.Initialize();
@@ -641,4 +649,8 @@ FeedValveOut := Separator.FeedValveOpen;
 DischargeValveOut := Separator.DischargeValveOpen;
 CipValveOut := Separator.CipValveOpen;
 DriveRunOut := Separator.DriveRun;
+StateId := Separator.StateId;
+DriveRunning := Separator.DriveRunning;
+FeedValveOpen := Separator.FeedValveOpen;
+FaultCode := Separator.FaultCode;
 END_PROGRAM

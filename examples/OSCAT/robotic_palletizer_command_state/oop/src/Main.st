@@ -730,6 +730,13 @@ VAR
     PalletIndexOut : BOOL;
     RobotJobOut : INT;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    StateId : INT;
+    BoxesOnPallet : INT;
+    CompletedPallets : DINT;
+END_VAR
 
 IF NOT Initialized THEN
     Palletizer.Initialize();
@@ -741,4 +748,7 @@ RobotMoveOut := Palletizer.RobotStart;
 RejectOut := Palletizer.Reject;
 PalletIndexOut := Palletizer.PalletIndex;
 RobotJobOut := Palletizer.RobotJob;
+StateId := Palletizer.StateId;
+BoxesOnPallet := Palletizer.BoxesOnPallet;
+CompletedPallets := Palletizer.CompletedPallets;
 END_PROGRAM

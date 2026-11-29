@@ -244,10 +244,20 @@ VAR
     HeatCommandRaw : INT;
     FanSpeedRaw : INT;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ActiveProfileId : INT;
+    HeatCommand : REAL;
+    ConditionedMoisture : REAL;
+END_VAR
 IF NOT Configured THEN
     Dryer.Initialize();
     Configured := TRUE;
 END_IF;
 HeatCommandRaw := REAL_TO_INT(Dryer.Update(ProductId := ProductId, RawMoisturePct := INT_TO_REAL(MoistureRaw) / REAL#10.0));
 FanSpeedRaw := REAL_TO_INT(Dryer.FanSpeed);
+ActiveProfileId := Dryer.ActiveProfileId;
+HeatCommand := Dryer.HeatCommand;
+ConditionedMoisture := Dryer.ConditionedMoisture;
 END_PROGRAM

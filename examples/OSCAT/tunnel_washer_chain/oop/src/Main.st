@@ -265,6 +265,11 @@ VAR
     HoldOut : BOOL;
     RejectOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    Decision : INT;
+END_VAR
 
 IF NOT Configured THEN
     Washer.Initialize();
@@ -277,4 +282,5 @@ DosePumpOut := Washer.Decision = INT#2;
 RinseOut := Washer.Decision = INT#3;
 HoldOut := Washer.Decision = INT#4;
 RejectOut := Washer.Decision = INT#5;
+Decision := Washer.Decision;
 END_PROGRAM

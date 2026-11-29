@@ -466,6 +466,13 @@ VAR
     TravelEnableOut : BOOL;
     AlarmOut : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    CurrentStateId : INT;
+    NormalizedFaultCode : DWORD;
+    HoistRunning : BOOL;
+END_VAR
 
 IF NOT Configured THEN
     Crane.Initialize();
@@ -477,4 +484,7 @@ HoistUpOut := Crane.CurrentStateId = INT#10;
 HoistDownOut := Crane.CurrentStateId = INT#30;
 TravelEnableOut := Crane.CurrentStateId = INT#20;
 AlarmOut := Crane.CurrentStateId = INT#90;
+CurrentStateId := Crane.CurrentStateId;
+NormalizedFaultCode := Crane.NormalizedFaultCode;
+HoistRunning := Crane.HoistRunning;
 END_PROGRAM

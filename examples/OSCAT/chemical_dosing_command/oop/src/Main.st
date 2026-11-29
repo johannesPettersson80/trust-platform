@@ -343,6 +343,14 @@ VAR
     HadPending : BOOL;
     Initialized : BOOL;
 END_VAR
+VAR
+    (* What the OPC UA server publishes (runtime.toml expose): copies of the objects' values,
+       which are properties and not variables, taken at the end of each scan. *)
+    ExecutedCount : INT;
+    RejectedCount : INT;
+    LastCommandId : DWORD;
+    LastBeforePH : REAL;
+END_VAR
 
 IF NOT Initialized THEN
     Dosing.Initialize();
@@ -362,4 +370,8 @@ IF ExecuteEdge.Q THEN
     PumpStartOut := Dosing.ExecuteNext(CalibrationValid := CalibrationValid, TankLevelMl := INT_TO_REAL(TankLevelRaw), CurrentPH := INT_TO_REAL(PHRaw) / REAL#10.0);
     RejectOut := HadPending AND NOT PumpStartOut;
 END_IF;
+ExecutedCount := Dosing.ExecutedCount;
+RejectedCount := Dosing.RejectedCount;
+LastCommandId := Dosing.LastCommandId;
+LastBeforePH := Dosing.LastBeforePH;
 END_PROGRAM
