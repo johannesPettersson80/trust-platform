@@ -304,9 +304,8 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
             "FUNCTION_BLOCK MergeMediator",
             "METHOD PRIVATE TryGrant",
             "Lane : IInfeedConveyor",
-            "TryGrant(Lane := Lane2",
-            "TryGrant(Lane := Lane1",
-            "TryGrant(Lane := Lane3",
+            "Lanes : ARRAY[1..3] OF IInfeedConveyor",
+            "TryGrant(Lane := Lanes[",
         ],
     ),
     (
