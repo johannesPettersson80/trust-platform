@@ -373,6 +373,10 @@ Each item is shipped as a classic/OOP comparison project pair with a README,
 application Structured Text, and `src/Tests.st`. OOP projects with
 communication claims include `runtime.toml` and/or `io.toml` backing those
 boundaries.
+An example claims a pattern, a communication boundary, an alarm or event record
+or a historian, MQTT or OPC UA integration only where its project files and its
+README name the Structured Text or the runtime binding that backs the claim.
+`examples/OSCAT/README.md` lists the pairs with the pattern and the lesson of each.
 
 The catalog is intentionally process-first. There are no standalone
 "calibrator", "historian", or "diagnostics" examples. Calibration, historian

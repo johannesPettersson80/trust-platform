@@ -1,100 +1,58 @@
 # OSCAT Examples
 
-This folder is the OSCAT example catalog. Every example is a paired comparison:
-the same process is implemented once in classic procedural Structured Text and
-once with the OSCAT OOP object-oriented style.
+Forty-nine processes, each written twice: once in classic Structured Text with OSCAT's function
+blocks, in `non-oop/`, and once with the OSCAT OOP library, in `oop/`. Each README runs both projects
+with `trust-dev test` and shows what the OOP version teaches and when the classic version is the
+better answer.
 
-## Folder Contract
-
-Each example folder has this shape:
-
-```text
-examples/OSCAT/<example>/
-  README.md      # process and OOP-pattern explanation for the pair
-  non-oop/       # classic/procedural ST project
-  oop/           # OSCAT OOP ST project
-```
-
-The README lives next to the two projects because it explains the comparison,
-not just one implementation. Open the README first, then read `non-oop/src/Main.st`
-as the baseline and `oop/src/Main.st` as the pattern implementation.
-
-## How This Teaches OOP
-
-The catalog is process-first. Each pair starts with a real industrial problem:
-recipe selection, mode switching, lead/lag arbitration, alarm fan-out, vendor
-adapter boundaries, state-specific behavior, command auditability, or signal
-conditioning.
-
-The non-OOP project shows the direct branch/state-machine implementation. The
-OOP project shows the extension point as a named interface, function block,
-state object, command object, adapter, facade, mediator, decorator, observer,
-builder, proxy, or composed component. The README explains what the pattern is,
-why it fits that process, how to reuse it, and when classic ST is still better.
-
-## Run A Pair
-
-```bash
-trust-dev test --project examples/OSCAT/airport_baggage_command_observer/non-oop
-trust-dev test --project examples/OSCAT/airport_baggage_command_observer/oop
-```
-
-## Catalog
-
-| Example | Pattern | Category | Projects |
-| --- | --- | --- | --- |
-| [Airport Baggage Command Observer](./airport_baggage_command_observer/README.md) | Command + Observer | industrial OOP pattern example | [non-oop](./airport_baggage_command_observer/non-oop/) / [oop](./airport_baggage_command_observer/oop/) |
-| [Battery Energy Storage Facade](./battery_energy_storage_facade/README.md) | Facade + Observer | industrial OOP pattern example | [non-oop](./battery_energy_storage_facade/non-oop/) / [oop](./battery_energy_storage_facade/oop/) |
-| [Boiler Feedwater Alarm](./boiler_feedwater_alarm/README.md) | Component Composition | compact component-composition showcase | [non-oop](./boiler_feedwater_alarm/non-oop/) / [oop](./boiler_feedwater_alarm/oop/) |
-| [Boiler Room Heating Plant](./boiler_room_heating_plant/README.md) | Facade + Observer | industrial OOP pattern example | [non-oop](./boiler_room_heating_plant/non-oop/) / [oop](./boiler_room_heating_plant/oop/) |
-| [Booster Commissioning Decorator](./booster_commissioning_decorator/README.md) | Decorator | industrial OOP pattern example | [non-oop](./booster_commissioning_decorator/non-oop/) / [oop](./booster_commissioning_decorator/oop/) |
-| [Chemical Dosing Command](./chemical_dosing_command/README.md) | Command + Memento | industrial OOP pattern example | [non-oop](./chemical_dosing_command/non-oop/) / [oop](./chemical_dosing_command/oop/) |
-| [Chiller Temperature PID](./chiller_temperature_pid/README.md) | Component Composition | compact component-composition showcase | [non-oop](./chiller_temperature_pid/non-oop/) / [oop](./chiller_temperature_pid/oop/) |
-| [CIP Wash State](./cip_wash_state/README.md) | State | industrial OOP pattern example | [non-oop](./cip_wash_state/non-oop/) / [oop](./cip_wash_state/oop/) |
-| [Cleanroom Pressure Strategy Composite](./cleanroom_pressure_strategy_composite/README.md) | Strategy + Composite | industrial OOP pattern example | [non-oop](./cleanroom_pressure_strategy_composite/non-oop/) / [oop](./cleanroom_pressure_strategy_composite/oop/) |
-| [Closed Loop Polymorphism](./closed_loop_polymorphism/README.md) | Interface Polymorphism | compact OOP pattern showcase | [non-oop](./closed_loop_polymorphism/non-oop/) / [oop](./closed_loop_polymorphism/oop/) |
-| [Cold Storage Alarm](./cold_storage_alarm/README.md) | Component Composition | compact component-composition showcase | [non-oop](./cold_storage_alarm/non-oop/) / [oop](./cold_storage_alarm/oop/) |
-| [Cold Storage Plant](./cold_storage_plant/README.md) | Composite + Observer + Mediator | industrial OOP pattern example | [non-oop](./cold_storage_plant/non-oop/) / [oop](./cold_storage_plant/oop/) |
-| [Compressor Pressure Filter](./compressor_pressure_filter/README.md) | Component Composition | compact component-composition showcase | [non-oop](./compressor_pressure_filter/non-oop/) / [oop](./compressor_pressure_filter/oop/) |
-| [Conveyor Pulse](./conveyor_pulse/README.md) | Component Composition | compact component-composition showcase | [non-oop](./conveyor_pulse/non-oop/) / [oop](./conveyor_pulse/oop/) |
-| [Cooling Tower Facade Template](./cooling_tower_facade_template/README.md) | Facade + Template Method | industrial OOP pattern example | [non-oop](./cooling_tower_facade_template/non-oop/) / [oop](./cooling_tower_facade_template/oop/) |
-| [Crane Hoist Adapter State](./crane_hoist_adapter_state/README.md) | Adapter + State | industrial OOP pattern example | [non-oop](./crane_hoist_adapter_state/non-oop/) / [oop](./crane_hoist_adapter_state/oop/) |
-| [Dairy Separator Adapter State](./dairy_separator_adapter_state/README.md) | Adapter + State | industrial OOP pattern example | [non-oop](./dairy_separator_adapter_state/non-oop/) / [oop](./dairy_separator_adapter_state/oop/) |
-| [District Pump Network Proxy Mediator](./district_pump_network_proxy_mediator/README.md) | Proxy + Mediator | industrial OOP pattern example | [non-oop](./district_pump_network_proxy_mediator/non-oop/) / [oop](./district_pump_network_proxy_mediator/oop/) |
-| [Energy Normalization](./energy_normalization/README.md) | Component Composition | compact component-composition showcase | [non-oop](./energy_normalization/non-oop/) / [oop](./energy_normalization/oop/) |
-| [Filter Backwash Template](./filter_backwash_template/README.md) | Template Method | industrial OOP pattern example | [non-oop](./filter_backwash_template/non-oop/) / [oop](./filter_backwash_template/oop/) |
-| [Greenhouse Temperature](./greenhouse_temperature/README.md) | Component Composition | compact component-composition showcase | [non-oop](./greenhouse_temperature/non-oop/) / [oop](./greenhouse_temperature/oop/) |
-| [HVAC Air Handling Unit](./hvac_air_handling_unit/README.md) | Strategy | industrial OOP pattern example | [non-oop](./hvac_air_handling_unit/non-oop/) / [oop](./hvac_air_handling_unit/oop/) |
-| [Irrigation Sun Clock](./irrigation_sun_clock/README.md) | Component Composition | compact component-composition showcase | [non-oop](./irrigation_sun_clock/non-oop/) / [oop](./irrigation_sun_clock/oop/) |
-| [Kiln Dryer Decorator Strategy](./kiln_dryer_decorator_strategy/README.md) | Decorator + Strategy | industrial OOP pattern example | [non-oop](./kiln_dryer_decorator_strategy/non-oop/) / [oop](./kiln_dryer_decorator_strategy/oop/) |
-| [Maintenance Stack](./maintenance_stack/README.md) | Component Composition | compact component-composition showcase | [non-oop](./maintenance_stack/non-oop/) / [oop](./maintenance_stack/oop/) |
-| [Mixed Vendor VFD Adapter](./mixed_vendor_vfd_adapter/README.md) | Adapter | industrial OOP pattern example | [non-oop](./mixed_vendor_vfd_adapter/non-oop/) / [oop](./mixed_vendor_vfd_adapter/oop/) |
-| [Multi Product Batch Reactor](./multi_product_batch_reactor/README.md) | Factory + Template Method | industrial OOP pattern example | [non-oop](./multi_product_batch_reactor/non-oop/) / [oop](./multi_product_batch_reactor/oop/) |
-| [Packaging Reject Pulse](./packaging_reject_pulse/README.md) | Component Composition | compact component-composition showcase | [non-oop](./packaging_reject_pulse/non-oop/) / [oop](./packaging_reject_pulse/oop/) |
-| [Pasteurizer Quality Chain](./pasteurizer_quality_chain/README.md) | Chain of Responsibility + Template Method | industrial OOP pattern example | [non-oop](./pasteurizer_quality_chain/non-oop/) / [oop](./pasteurizer_quality_chain/oop/) |
-| [Pharma Filling Builder State](./pharma_filling_builder_state/README.md) | Builder + State | industrial OOP pattern example | [non-oop](./pharma_filling_builder_state/non-oop/) / [oop](./pharma_filling_builder_state/oop/) |
-| [Production Queue](./production_queue/README.md) | Component Composition | compact component-composition showcase | [non-oop](./production_queue/non-oop/) / [oop](./production_queue/oop/) |
-| [Pump Pressure](./pump_pressure/README.md) | Component Composition | compact component-composition showcase | [non-oop](./pump_pressure/non-oop/) / [oop](./pump_pressure/oop/) |
-| [Recipe Batch Stack](./recipe_batch_stack/README.md) | Component Composition | compact component-composition showcase | [non-oop](./recipe_batch_stack/non-oop/) / [oop](./recipe_batch_stack/oop/) |
-| [Refinery Temperature Conditioning](./refinery_temperature_conditioning/README.md) | Decorator | industrial OOP pattern example | [non-oop](./refinery_temperature_conditioning/non-oop/) / [oop](./refinery_temperature_conditioning/oop/) |
-| [Robotic Palletizer Command State](./robotic_palletizer_command_state/README.md) | Command + State | industrial OOP pattern example | [non-oop](./robotic_palletizer_command_state/non-oop/) / [oop](./robotic_palletizer_command_state/oop/) |
-| [Shift Order Queue](./shift_order_queue/README.md) | Component Composition | compact component-composition showcase | [non-oop](./shift_order_queue/non-oop/) / [oop](./shift_order_queue/oop/) |
-| [Silo Loading Composite Mediator](./silo_loading_composite_mediator/README.md) | Composite + Mediator | industrial OOP pattern example | [non-oop](./silo_loading_composite_mediator/non-oop/) / [oop](./silo_loading_composite_mediator/oop/) |
-| [Solar Lighting Clock](./solar_lighting_clock/README.md) | Component Composition | compact component-composition showcase | [non-oop](./solar_lighting_clock/non-oop/) / [oop](./solar_lighting_clock/oop/) |
-| [Tank Farm Transfer Skid](./tank_farm_transfer_skid/README.md) | Composite + Iterator | industrial OOP pattern example | [non-oop](./tank_farm_transfer_skid/non-oop/) / [oop](./tank_farm_transfer_skid/oop/) |
-| [Tank Level PID](./tank_level_pid/README.md) | Component Composition | compact component-composition showcase | [non-oop](./tank_level_pid/non-oop/) / [oop](./tank_level_pid/oop/) |
-| [Temperature Zone Composition](./temperature_zone_composition/README.md) | Composition | compact OOP pattern showcase | [non-oop](./temperature_zone_composition/non-oop/) / [oop](./temperature_zone_composition/oop/) |
-| [Tunnel Oven Strategy Observer](./tunnel_oven_strategy_observer/README.md) | Strategy + Observer | industrial OOP pattern example | [non-oop](./tunnel_oven_strategy_observer/non-oop/) / [oop](./tunnel_oven_strategy_observer/oop/) |
-| [Tunnel Washer Chain](./tunnel_washer_chain/README.md) | Chain of Responsibility | industrial OOP pattern example | [non-oop](./tunnel_washer_chain/non-oop/) / [oop](./tunnel_washer_chain/oop/) |
-| [Ventilation Filter](./ventilation_filter/README.md) | Component Composition | compact component-composition showcase | [non-oop](./ventilation_filter/non-oop/) / [oop](./ventilation_filter/oop/) |
-| [Warehouse Conveyor Merge Mediator](./warehouse_conveyor_merge_mediator/README.md) | Mediator | industrial OOP pattern example | [non-oop](./warehouse_conveyor_merge_mediator/non-oop/) / [oop](./warehouse_conveyor_merge_mediator/oop/) |
-| [Wastewater Aeration](./wastewater_aeration/README.md) | Component Composition | compact component-composition showcase | [non-oop](./wastewater_aeration/non-oop/) / [oop](./wastewater_aeration/oop/) |
-| [Water Booster Pump Station](./water_booster_pump_station/README.md) | Mediator + Observer | industrial OOP pattern example | [non-oop](./water_booster_pump_station/non-oop/) / [oop](./water_booster_pump_station/oop/) |
-| [Weather Station Conversion](./weather_station_conversion/README.md) | Component Composition | compact component-composition showcase | [non-oop](./weather_station_conversion/non-oop/) / [oop](./weather_station_conversion/oop/) |
-| [Wind Speed Alarm](./wind_speed_alarm/README.md) | Component Composition | compact component-composition showcase | [non-oop](./wind_speed_alarm/non-oop/) / [oop](./wind_speed_alarm/oop/) |
-
-## Acceptance Rule
-
-An example may only claim a pattern, communication boundary, alarm/event record,
-or historian/MQTT/OPC UA integration when the project files and README name the
-actual ST structure or runtime binding that backs the claim.
+| Example | Pattern | What you learn |
+| --- | --- | --- |
+| [Airport Baggage Diverter: Command and Observer](./airport_baggage_command_observer/README.md) | Command + Observer | The Command and Observer patterns in Structured Text, and when the classic `IF` is the better answer. |
+| [Battery Energy Storage Cabinet: Facade and Observer](./battery_energy_storage_facade/README.md) | Facade + Observer | The Facade and Observer patterns in Structured Text, and why an alarm is raised once per trip. |
+| [Boiler Feedwater Alarm: A Hysteresis Switch and an Alarm Queue](./boiler_feedwater_alarm/README.md) | Component Composition | What a hysteresis band does, how a queue decouples the scan that raises an alarm from the one that reads it, and how two library objects compose without a function block of your own. |
+| [Boiler Room Heating Plant: Facade and Observer](./boiler_room_heating_plant/README.md) | Facade + Observer | The Facade and Observer patterns in Structured Text, how a trip stops a plant until a new start, and how to test a filter's response in simulated time. |
+| [Booster Commissioning: Decorators for a Simulated Signal and a Loopback Output](./booster_commissioning_decorator/README.md) | Decorator | The Decorator pattern in Structured Text, and why a loopback must hold the real output in its safe state. |
+| [Chemical Dosing: Command and Memento](./chemical_dosing_command/README.md) | Command + Memento | The Command and Memento patterns in Structured Text, why a refused dose leaves the queue, and what happens when a program calls a method through an interface that holds no object. |
+| [Chiller Temperature PID: A Control Loop with OSCAT's PID](./chiller_temperature_pid/README.md) | Component Composition | What a PI controller does, why a cooling loop needs a negative gain, and how to test a control loop without a plant. |
+| [CIP Wash Skid: The State Pattern](./cip_wash_state/README.md) | State | The State pattern in Structured Text, why a step must complete on a new signal, and why an abort waits for an operator. |
+| [Cleanroom Pressure Cascade: Strategy and Composite](./cleanroom_pressure_strategy_composite/README.md) | Strategy + Composite | The Strategy and Composite patterns in Structured Text, and how a proportional damper command follows the pressure error. |
+| [Closed-Loop Polymorphism: A PI or a PID Behind One Interface](./closed_loop_polymorphism/README.md) | Interface Polymorphism | What polymorphism buys a control program, and what the integral of a PI controller does. |
+| [Cold Storage Alarm: A Temperature in Kelvin and a Warm-Chamber Alarm](./cold_storage_alarm/README.md) | Component Composition | What a hysteresis band does and how to choose its two limits. |
+| [Cold Storage Plant: Composite, Observer and Mediator](./cold_storage_plant/README.md) | Composite + Observer + Mediator | The Composite, Observer and Mediator patterns in Structured Text, and why an alarm is published once, not in every scan. |
+| [Compressor Pressure Filter: A First-Order Filter Before an Alarm](./compressor_pressure_filter/README.md) | Component Composition | What a first-order filter does to a signal, and how its time constant decides what reaches an alarm. |
+| [Conveyor Pulse: A Pulse Generator for a Belt](./conveyor_pulse/README.md) | Component Composition | How a pulse generator keeps its timing across scans, and why a disabled generator must switch its output off at once. |
+| [Cooling Tower Cell: Facade and Template Method](./cooling_tower_facade_template/README.md) | Facade + Template Method | How a template keeps one sequence for several seasons, what a facade hides from the rest of the plant, and how a run-time meter counts. |
+| [Crane Hoist Cell: Adapter and State](./crane_hoist_adapter_state/README.md) | Adapter + State | How an adapter hides a vendor's encoding, how a state machine of objects moves, and why a fault must hold until a deliberate reset. |
+| [Dairy Separator: Spin Up, Separate, Clean, and Stop on a Fault](./dairy_separator_adapter_state/README.md) | Adapter + State | Which bits of the ABB and Siemens status words mean running and a fault, why a separator is cleaned at full speed, and why a reset must never restart the bowl. |
+| [District Pump Network: Remote Demands That Go Stale](./district_pump_network_proxy_mediator/README.md) | Proxy + Mediator | When a remote value counts as stale, why a stale demand keeps its last good value instead of dropping to zero, and how a proxy hides the link from the code that uses the value. |
+| [Energy Normalization: Unit Conversion with OSCAT](./energy_normalization/README.md) | Component Composition | What one call of a conversion block gives, why its inputs add up, and which calorie OSCAT uses. |
+| [Filter Backwash: One Sequence, Two Media](./filter_backwash_template/README.md) | Template Method | How a sequence times itself from a start command, why the rinse ends on a filtered turbidity, and how Template Method keeps one sequence for several media. |
+| [Greenhouse Temperature: Conversion and a Switching Band](./greenhouse_temperature/README.md) | Component Composition | How a switching band holds its output, where its limits sit, and how a component checks the limits it is given. |
+| [Air Handling Unit: Hold the Supply Temperature, Protect the Coil](./hvac_air_handling_unit/README.md) | Strategy | Why a PI controller reaches its setpoint where a proportional one does not, why one controller serves every mode, and why a tripped freeze stat must stop the fan. |
+| [Irrigation Sun Clock: Watering Between Sunset and Sunrise](./irrigation_sun_clock/README.md) | Component Composition | How OSCAT works out sunrise and sunset for a place and a date, how local time and summer time enter, and what a program's clock must do for the night flag to change. |
+| [Kiln Dryer: A Measuring Chain and a Profile per Product](./kiln_dryer_decorator_strategy/README.md) | Decorator + Strategy | How a chain of decorators checks and smooths a measurement, why a bad reading must not reach the heater, and how a strategy swaps the profile without an `IF` in the controller. |
+| [Maintenance Stack: A Work-Order Desk, Newest First](./maintenance_stack/README.md) | Component Composition | How a stack hands out the newest entry first, why buttons are read on their rising edge, and what a full stack does with one more work order. |
+| [Mixed-Vendor Drives: One Cell, Three Status Words](./mixed_vendor_vfd_adapter/README.md) | Adapter | Which bits mean running and tripped in each maker's profile, why a fault must be seen while the cell stands still, and how an adapter keeps the cell free of any maker's bits. |
+| [Batch Reactor: One Procedure, Three Recipes](./multi_product_batch_reactor/README.md) | Factory + Template Method | How a template method keeps one procedure for every recipe, why the reactor and not the recipe works the valves, and why a reset never starts a batch. |
+| [Packaging Reject Pulse: One Stroke per Defect](./packaging_reject_pulse/README.md) | Component Composition | Why a reject is an edge-triggered pulse, what a retriggerable pulse does for packages close together, and why the task must be fast for a short pulse. |
+| [Pasteurizer: Forward Only What the Tube Has Held Hot Enough](./pasteurizer_quality_chain/README.md) | Chain of Responsibility + Template Method | Why more flow is the danger in a holding tube, why the valve waits a whole hold time before it forwards again, and how a chain decides who handles a divert. |
+| [Pharma Filling: Each Vial Once, Weighed When the Scale Has Settled](./pharma_filling_builder_state/README.md) | Builder + State | Why the filler waits for a new vial, why the weight waits for the scale, and why a fill that never ends needs a timeout. |
+| [Production Queue: Orders Started in the Order They Come](./production_queue/README.md) | Component Composition | How a FIFO keeps the order of its entries, why buttons are read on their rising edge, and what the cell must show when nothing is waiting. |
+| [Pump Pressure: A PID Holds a Booster's Pressure](./pump_pressure/README.md) | Component Composition | What a PID in automatic does that one in manual cannot, how to work out where a loop settles, and why the alarm band decides when the alarm clears. |
+| [Recipe Batch Stack: Overrides That Roll Back](./recipe_batch_stack/README.md) | Component Composition | What a stack remembers when it keeps the recipe to return to, why the newest override rolls back first, and what a rollback with nothing to roll back must do. |
+| [Refinery Temperature: Three Thermocouples, One Value You Can Trust](./refinery_temperature_conditioning/README.md) | Decorator | Why the median of three beats a mean, why a spike filter must not lock out for good, and why a bad reading never reaches the output. |
+| [Robotic Palletizer: A Handshake with the Robot](./robotic_palletizer_command_state/README.md) | Command + State | How a PLC hands a job to a robot and waits for it, why a new job waits until the robot has dropped the done of the last one, and how commands and states share the work. |
+| [Shift Order Queue: The Line Pulls Its Next Order](./shift_order_queue/README.md) | Component Composition | How a line pulls work from a queue, what a queue should count, and what carries over when the shift ends. |
+| [Silo Loading: One Line, Three Silos, Purge Before You Switch](./silo_loading_composite_mediator/README.md) | Composite + Mediator | Why a diverter never moves with material in the line, why the emptiest silo goes first, and how a band keeps a full silo from asking again for every few kilograms. |
+| [Solar Lighting Clock: Park Lights from Dusk to Dawn](./solar_lighting_clock/README.md) | Component Composition | How a sun clock switches lights without a timetable, how accurate OSCAT's sun is in spring, and why the program needs a running clock. |
+| [Tank Farm: Alarms That Are Acknowledged, Not Erased](./tank_farm_transfer_skid/README.md) | Composite + Iterator | The difference between an active and an unacknowledged alarm, why an acknowledgement never erases an alarm, and how a command given to a node of a tree reaches every tank below it. |
+| [Tank Level PID: A Level Loop That Settles](./tank_level_pid/README.md) | Component Composition | Where a level loop settles, what the integral does that the gain cannot, and how a too-fast integral makes the level overshoot. |
+| [Temperature Zone Composition: Two Zones, One Pattern](./temperature_zone_composition/README.md) | Composition | How one composed zone serves any number of zones, how to work out where a heater settles, and what a window alarm catches that a high alarm misses. |
+| [Tunnel Oven: A Zone That Reaches Its Setpoint, and Events Once](./tunnel_oven_strategy_observer/README.md) | Strategy + Observer | Why a zone needs the integral to reach its setpoint, how a profile switch changes the setpoint and the conveyor at once, and why an event is published once. |
+| [Tunnel Washer: A Chain That Decides Each Batch Once](./tunnel_washer_chain/README.md) | Chain of Responsibility | How the order of a chain decides, why the chain needs a handler that releases a clean batch, and why a batch is decided once, on its finishing edge, not in every scan. |
+| [Ventilation Filter: Smoothing Two Airflows](./ventilation_filter/README.md) | Component Composition | What a first-order filter's time constant means in scans, what its gain does, and why two filters in a row lag more than one. |
+| [Warehouse Conveyor Merge: One Carton at a Time, Lanes in Turn](./warehouse_conveyor_merge_mediator/README.md) | Mediator | Why a lane keeps the merge until its carton has passed, how lanes in turn share the outfeed, and what a jam and a stopped outfeed do to the merge. |
+| [Wastewater Aeration: Air When the Oxygen Is Low](./wastewater_aeration/README.md) | Component Composition | How to turn a high switch into a demand for air, how a band keeps the demand steady, and how a pulse generator times intermittent aeration. |
+| [Water Booster Pump Station: Lead, Lag and Alarms](./water_booster_pump_station/README.md) | Mediator + Observer | How a station shares the wear between its pumps, why a lag pump starts and stops only after a delay, and why an alarm is raised once, not in every scan. |
+| [Weather Station Conversion: Beaufort Force and Compass Points](./weather_station_conversion/README.md) | Component Composition | How the Beaufort force follows from the wind speed, how a heading becomes one of four, eight or sixteen compass points, and why a test must not compare a function with itself. |
+| [Wind Speed Alarm: A Band That Outlasts the Gust](./wind_speed_alarm/README.md) | Component Composition | How a switching band keeps the alarm on after a gust, how the Beaufort force follows from the wind speed, and why the test checks the numbers instead of comparing a function with itself. |
