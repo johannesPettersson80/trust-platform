@@ -1,61 +1,51 @@
-TYPE ClassicPasteurizerResult :
-STRUCT
-    ForwardDivert : BOOL;
-    DivertToRecirc : BOOL;
-    RequiredTemperature : REAL;
-    RequiredHoldSeconds : INT;
-    LastHandlerId : INT;
-    BatchAborted : BOOL;
-END_STRUCT
-END_TYPE
-
+(* The classic HTST pasteurizer's flow diversion, one function block called once per 100 ms scan.
+   The recipe sets the temperature and the hold: milk (1) 72.0 °C for 15 s, cream (2) 75.0 °C for
+   20 s. The holding tube holds 50 l, so the product spends 50 l divided by the flow in it: the most
+   flow that still gives the hold is 200 l/min for milk and 150 l/min for cream. The flow diversion
+   valve sends the product forward only when the temperature at the tube's end has been at least the
+   recipe's, and the flow at most its limit, for the whole hold time, so that every litre in the
+   tube was held hot enough for long enough; otherwise it diverts the product back to the balance
+   tank, at once. A divert while product flows is an alarm. *)
 FUNCTION_BLOCK ClassicPasteurizer
-VAR
-    ResultValue : ClassicPasteurizerResult;
-END_VAR
-
-METHOD PUBLIC Update : ClassicPasteurizerResult
 VAR_INPUT
     RecipeId : INT;
     ProductTemp : REAL;
-    FlowRate : REAL;
-    HoldSeconds : INT;
-    OperatorAck : BOOL;
-    SupervisorOnline : BOOL;
+    FlowLpm : REAL;
 END_VAR
+VAR_OUTPUT
+    Forward : BOOL;
+    Divert : BOOL := TRUE;
+    Alarm : BOOL;
+    RequiredTemperature : REAL;
+    MaxFlowLpm : REAL;
+END_VAR
+VAR
+    HoldTime : TIME;
+    InSpec : TON;
+END_VAR
+
 IF RecipeId = INT#2 THEN
-    ResultValue.RequiredTemperature := REAL#75.0;
-    ResultValue.RequiredHoldSeconds := INT#20;
+    RequiredTemperature := REAL#75.0;
+    HoldTime := T#20s;
+    MaxFlowLpm := REAL#150.0;
 ELSE
-    ResultValue.RequiredTemperature := REAL#72.0;
-    ResultValue.RequiredHoldSeconds := INT#15;
+    RequiredTemperature := REAL#72.0;
+    HoldTime := T#15s;
+    MaxFlowLpm := REAL#200.0;
 END_IF;
-
-ResultValue.ForwardDivert := (ProductTemp >= ResultValue.RequiredTemperature) AND (FlowRate >= REAL#100.0) AND (HoldSeconds >= ResultValue.RequiredHoldSeconds);
-ResultValue.DivertToRecirc := NOT ResultValue.ForwardDivert;
-ResultValue.BatchAborted := FALSE;
-ResultValue.LastHandlerId := INT#0;
-
-IF ResultValue.DivertToRecirc THEN
-    IF (ProductTemp >= (ResultValue.RequiredTemperature - REAL#1.0)) AND (FlowRate >= REAL#100.0) THEN
-        ResultValue.LastHandlerId := INT#1;
-    ELSIF OperatorAck THEN
-        ResultValue.LastHandlerId := INT#2;
-    ELSIF SupervisorOnline THEN
-        ResultValue.LastHandlerId := INT#3;
-    ELSE
-        ResultValue.LastHandlerId := INT#4;
-        ResultValue.BatchAborted := TRUE;
-    END_IF;
-END_IF;
-Update := ResultValue;
-END_METHOD
+InSpec(IN := ProductTemp >= RequiredTemperature AND FlowLpm <= MaxFlowLpm, PT := HoldTime);
+Forward := InSpec.Q;
+Divert := NOT Forward;
+Alarm := Divert AND FlowLpm > REAL#0.0;
 END_FUNCTION_BLOCK
 
 PROGRAM Main
 VAR
     Pasteurizer : ClassicPasteurizer;
-    Result : ClassicPasteurizerResult;
+    RecipeId : INT := INT#1;
+    ProductTemp : REAL;
+    FlowLpm : REAL;
 END_VAR
-Result := Pasteurizer.Update(RecipeId := INT#1, ProductTemp := REAL#73.0, FlowRate := REAL#120.0, HoldSeconds := INT#15, OperatorAck := FALSE, SupervisorOnline := FALSE);
+
+Pasteurizer(RecipeId := RecipeId, ProductTemp := ProductTemp, FlowLpm := FlowLpm);
 END_PROGRAM
