@@ -52,11 +52,6 @@
 
 
 
-    "examples/OSCAT/dairy_separator_adapter_state/README.md",
-
-    "examples/OSCAT/dairy_separator_adapter_state/non-oop/README.md",
-
-    "examples/OSCAT/dairy_separator_adapter_state/oop/README.md",
 
 
 
@@ -70,11 +65,10 @@
 
 
 
-    "examples/OSCAT/hvac_air_handling_unit/README.md",
 
-    "examples/OSCAT/hvac_air_handling_unit/non-oop/README.md",
 
-    "examples/OSCAT/hvac_air_handling_unit/oop/README.md",
+
+
 
 
 

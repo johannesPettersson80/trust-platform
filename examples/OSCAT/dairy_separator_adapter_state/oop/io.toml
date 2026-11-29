@@ -3,3 +3,19 @@ drivers = [
   { name = "modbus-rtu", params = { port = "/dev/ttyUSB4", baud = 19200, parity = "even", unit_id = 41, timeout_ms = 500, on_error = "warn" } },
   { name = "mqtt", params = { broker = "127.0.0.1:1883", topic_in = "dairy/separator/01/cmd", topic_out = "dairy/separator/01/event", reconnect_ms = 500, keep_alive_s = 5, allow_insecure_remote = false, on_error = "warn" } }
 ]
+
+[[io.safe_state]]
+address = "%QX0.0"
+value = "FALSE"
+
+[[io.safe_state]]
+address = "%QX0.1"
+value = "FALSE"
+
+[[io.safe_state]]
+address = "%QX0.2"
+value = "FALSE"
+
+[[io.safe_state]]
+address = "%QX0.3"
+value = "FALSE"

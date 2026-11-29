@@ -1,51 +1,44 @@
-(* Pattern role: IAhuStrategy is the contract boundary for the Strategy example. *)
+(* An operating mode of the air handling unit: the supply temperature it controls to, whether the fan
+   runs, and the heating valve it sets from the supply temperature controller's output. *)
 INTERFACE IAhuStrategy EXTENDS IComponent
     PROPERTY ModeId : INT
     GET
     END_GET
     END_PROPERTY
 
-    PROPERTY Output : REAL
+    PROPERTY RunsFan : BOOL
     GET
     END_GET
     END_PROPERTY
 
-    METHOD AcceptsCommand : BOOL
+    METHOD SupplySetpoint : REAL
     VAR_INPUT
-        SmokeClear : BOOL;
-        FreezeStatClear : BOOL;
+        ScheduledSetpoint : REAL;
     END_VAR
     END_METHOD
 
-    METHOD Update : REAL
+    METHOD HeatingValve : REAL
     VAR_INPUT
-        SupplyTemp : REAL;
-        ScheduledSetpoint : REAL;
-        OutdoorTemp : REAL;
+        ControllerOutput : REAL;
     END_VAR
     END_METHOD
 END_INTERFACE
 
-(* Pattern role: EcoStrategy is a concrete implementation in the Strategy example. *)
+(* Economy: the fan runs, and the supply is held 4 K below the scheduled setpoint. *)
 FUNCTION_BLOCK EcoStrategy IMPLEMENTS IAhuStrategy
 VAR
     ReadyValue : BOOL;
     ErrorValue : BOOL;
     ErrorIdValue : WORD;
     StatusValue : BYTE;
-    OutputValue : REAL;
-    Filter : Pt1Filter;
 END_VAR
 
 METHOD PUBLIC Initialize
 ReadyValue := TRUE;
-Filter.Initialize();
-Filter.Configure(TimeConstant := T#5s, Gain := REAL#1.0);
 ClearError();
 END_METHOD
 
 METHOD PUBLIC Reset
-OutputValue := REAL#0.0;
 ClearError();
 END_METHOD
 
@@ -66,34 +59,18 @@ Result.Status := StatusValue;
 Snapshot := Result;
 END_METHOD
 
-METHOD PUBLIC AcceptsCommand : BOOL
+METHOD PUBLIC SupplySetpoint : REAL
 VAR_INPUT
-    SmokeClear : BOOL;
-    FreezeStatClear : BOOL;
+    ScheduledSetpoint : REAL;
 END_VAR
-AcceptsCommand := SmokeClear AND FreezeStatClear;
+SupplySetpoint := ScheduledSetpoint - REAL#4.0;
 END_METHOD
 
-METHOD PUBLIC Update : REAL
+METHOD PUBLIC HeatingValve : REAL
 VAR_INPUT
-    SupplyTemp : REAL;
-    ScheduledSetpoint : REAL;
-    OutdoorTemp : REAL;
+    ControllerOutput : REAL;
 END_VAR
-VAR
-    Error : REAL;
-END_VAR
-(* Filter is kept on the snapshot side for telemetry smoothing; the
-   deadband and gain operate on the raw supply temp so the controller
-   reacts to step changes within the same scan. *)
-Filter.Update(Sample := SupplyTemp);
-Error := ScheduledSetpoint - SupplyTemp;
-IF ABS(Error) <= REAL#2.0 THEN
-    OutputValue := REAL#0.0;
-ELSE
-    OutputValue := LIMIT(REAL#0.0, Error * REAL#8.0, REAL#100.0);
-END_IF;
-Update := OutputValue;
+HeatingValve := ControllerOutput;
 END_METHOD
 
 PUBLIC PROPERTY ModeId : INT
@@ -102,9 +79,9 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Output : REAL
+PUBLIC PROPERTY RunsFan : BOOL
 GET
-    Output := OutputValue;
+    RunsFan := TRUE;
 END_GET
 END_PROPERTY
 
@@ -133,26 +110,21 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: ComfortStrategy is a concrete implementation in the Strategy example. *)
+(* Comfort: the fan runs, and the supply is held at the scheduled setpoint. *)
 FUNCTION_BLOCK ComfortStrategy IMPLEMENTS IAhuStrategy
 VAR
     ReadyValue : BOOL;
     ErrorValue : BOOL;
     ErrorIdValue : WORD;
     StatusValue : BYTE;
-    OutputValue : REAL;
-    Filter : Pt1Filter;
 END_VAR
 
 METHOD PUBLIC Initialize
 ReadyValue := TRUE;
-Filter.Initialize();
-Filter.Configure(TimeConstant := T#1s, Gain := REAL#1.0);
 ClearError();
 END_METHOD
 
 METHOD PUBLIC Reset
-OutputValue := REAL#0.0;
 ClearError();
 END_METHOD
 
@@ -173,34 +145,18 @@ Result.Status := StatusValue;
 Snapshot := Result;
 END_METHOD
 
-METHOD PUBLIC AcceptsCommand : BOOL
+METHOD PUBLIC SupplySetpoint : REAL
 VAR_INPUT
-    SmokeClear : BOOL;
-    FreezeStatClear : BOOL;
+    ScheduledSetpoint : REAL;
 END_VAR
-AcceptsCommand := SmokeClear;
+SupplySetpoint := ScheduledSetpoint;
 END_METHOD
 
-METHOD PUBLIC Update : REAL
+METHOD PUBLIC HeatingValve : REAL
 VAR_INPUT
-    SupplyTemp : REAL;
-    ScheduledSetpoint : REAL;
-    OutdoorTemp : REAL;
+    ControllerOutput : REAL;
 END_VAR
-VAR
-    Error : REAL;
-END_VAR
-(* Same approach as Eco: deadband/gain on raw supply, filter
-   advanced for telemetry only. Strict inequality so Comfort reacts
-   at the deadband boundary (tighter response than Eco). *)
-Filter.Update(Sample := SupplyTemp);
-Error := ScheduledSetpoint - SupplyTemp;
-IF ABS(Error) < REAL#0.5 THEN
-    OutputValue := REAL#0.0;
-ELSE
-    OutputValue := LIMIT(REAL#0.0, Error * REAL#20.0, REAL#100.0);
-END_IF;
-Update := OutputValue;
+HeatingValve := ControllerOutput;
 END_METHOD
 
 PUBLIC PROPERTY ModeId : INT
@@ -209,9 +165,9 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Output : REAL
+PUBLIC PROPERTY RunsFan : BOOL
 GET
-    Output := OutputValue;
+    RunsFan := TRUE;
 END_GET
 END_PROPERTY
 
@@ -240,14 +196,14 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Pattern role: FrostProtectStrategy is a concrete implementation in the Strategy example. *)
+(* Frost protection, while the freeze stat's alarm holds: the fan stops, so that no more cold air
+   crosses the coil, and the heating valve opens fully to warm it. *)
 FUNCTION_BLOCK FrostProtectStrategy IMPLEMENTS IAhuStrategy
 VAR
     ReadyValue : BOOL;
     ErrorValue : BOOL;
     ErrorIdValue : WORD;
     StatusValue : BYTE;
-    OutputValue : REAL;
 END_VAR
 
 METHOD PUBLIC Initialize
@@ -256,7 +212,6 @@ ClearError();
 END_METHOD
 
 METHOD PUBLIC Reset
-OutputValue := REAL#0.0;
 ClearError();
 END_METHOD
 
@@ -277,26 +232,18 @@ Result.Status := StatusValue;
 Snapshot := Result;
 END_METHOD
 
-METHOD PUBLIC AcceptsCommand : BOOL
+METHOD PUBLIC SupplySetpoint : REAL
 VAR_INPUT
-    SmokeClear : BOOL;
-    FreezeStatClear : BOOL;
+    ScheduledSetpoint : REAL;
 END_VAR
-AcceptsCommand := SmokeClear;
+SupplySetpoint := ScheduledSetpoint;
 END_METHOD
 
-METHOD PUBLIC Update : REAL
+METHOD PUBLIC HeatingValve : REAL
 VAR_INPUT
-    SupplyTemp : REAL;
-    ScheduledSetpoint : REAL;
-    OutdoorTemp : REAL;
+    ControllerOutput : REAL;
 END_VAR
-VAR
-    FrostTarget : REAL;
-END_VAR
-FrostTarget := MAX(ScheduledSetpoint, REAL#5.0);
-OutputValue := LIMIT(REAL#20.0, (FrostTarget - SupplyTemp) * REAL#30.0, REAL#100.0);
-Update := OutputValue;
+HeatingValve := REAL#100.0;
 END_METHOD
 
 PUBLIC PROPERTY ModeId : INT
@@ -305,9 +252,9 @@ GET
 END_GET
 END_PROPERTY
 
-PUBLIC PROPERTY Output : REAL
+PUBLIC PROPERTY RunsFan : BOOL
 GET
-    Output := OutputValue;
+    RunsFan := FALSE;
 END_GET
 END_PROPERTY
 
@@ -336,46 +283,38 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Composition role: AhuController owns the collaborating objects used by this Strategy example. *)
+(* The air handling unit: it picks the strategy of the requested mode, or frost protection while the
+   freeze stat's alarm holds, and holds the supply temperature with the OSCAT OOP library's
+   PiController, one controller for every mode, so that a change of mode moves only the setpoint.
+   Below -5 °C outdoors the valve never closes below 20 %. Smoke or a fan fault stops the fan and
+   closes the outdoor air damper; each alarm holds until a reset once its cause has gone. *)
 FUNCTION_BLOCK AhuController
 VAR
     Eco : EcoStrategy;
     Comfort : ComfortStrategy;
     Frost : FrostProtectStrategy;
     ActiveStrategy : IAhuStrategy;
-    StateValue : INT;
+    Heating : PiController;
+    Gains : PiGains;
+    SmokeAlarmValue : BOOL;
+    FrostAlarmValue : BOOL;
+    FanAlarmValue : BOOL;
     ActiveModeValue : INT;
     HeatingCommandValue : REAL;
-    AlarmActiveValue : BOOL;
-    AlarmCodeValue : DWORD;
-    RuntimeFan : OntimeMeter;
-    AlarmQueue : DwordFifo16;
+    FanEnableValue : BOOL;
 END_VAR
 
 METHOD PUBLIC Initialize
 Eco.Initialize();
 Comfort.Initialize();
 Frost.Initialize();
-RuntimeFan.Initialize();
-RuntimeFan.Reset();
-AlarmQueue.Initialize();
-AlarmQueue.Reset();
-StateValue := INT#0;
+Heating.Initialize();
+Gains.Kp := REAL#5.0;
+Gains.Ki := REAL#0.5;
+ActiveStrategy := Comfort;
 ActiveModeValue := INT#0;
 HeatingCommandValue := REAL#0.0;
-AlarmActiveValue := FALSE;
-AlarmCodeValue := DWORD#0;
-END_METHOD
-
-METHOD PRIVATE RaiseAlarm
-VAR_INPUT
-    Code : DWORD;
-END_VAR
-AlarmActiveValue := TRUE;
-AlarmCodeValue := Code;
-StateValue := INT#900;
-IF AlarmQueue.Push(Value := Code) THEN
-END_IF;
+FanEnableValue := FALSE;
 END_METHOD
 
 METHOD PUBLIC Update : REAL
@@ -387,38 +326,50 @@ VAR_INPUT
     SmokeClear : BOOL;
     FreezeStatClear : BOOL;
     SupplyFanHealthy : BOOL;
+    AlarmReset : BOOL;
 END_VAR
-IF NOT SmokeClear THEN
-    RaiseAlarm(Code := DWORD#16#A100);
-    HeatingCommandValue := REAL#0.0;
+VAR
+    Limits : RealRange;
+    ControllerOutput : REAL;
+END_VAR
+IF AlarmReset THEN
+    SmokeAlarmValue := NOT SmokeClear;
+    FrostAlarmValue := NOT FreezeStatClear;
+    FanAlarmValue := NOT SupplyFanHealthy;
 ELSE
-    IF (OutdoorTemp < REAL#-5.0) OR NOT FreezeStatClear THEN
-        ActiveStrategy := Frost;
-    ELSIF ModeRequest = INT#1 THEN
-        ActiveStrategy := Eco;
-    ELSE
-        ActiveStrategy := Comfort;
-    END_IF;
-
-    ActiveModeValue := ActiveStrategy.ModeId;
-    IF NOT SupplyFanHealthy THEN
-        RaiseAlarm(Code := DWORD#16#A101);
-    ELSIF ActiveStrategy.AcceptsCommand(SmokeClear := SmokeClear, FreezeStatClear := FreezeStatClear) THEN
-        StateValue := INT#200;
-        HeatingCommandValue := ActiveStrategy.Update(SupplyTemp := SupplyTemp, ScheduledSetpoint := SupplySetpoint, OutdoorTemp := OutdoorTemp);
-        RuntimeFan.Update(Input := TRUE);
-    ELSE
-        RaiseAlarm(Code := DWORD#16#B100);
-    END_IF;
+    SmokeAlarmValue := SmokeAlarmValue OR NOT SmokeClear;
+    FrostAlarmValue := FrostAlarmValue OR NOT FreezeStatClear;
+    FanAlarmValue := FanAlarmValue OR NOT SupplyFanHealthy;
+END_IF;
+IF FrostAlarmValue THEN
+    ActiveStrategy := Frost;
+ELSIF ModeRequest = INT#1 THEN
+    ActiveStrategy := Eco;
+ELSE
+    ActiveStrategy := Comfort;
+END_IF;
+ActiveModeValue := ActiveStrategy.ModeId;
+FanEnableValue := ActiveStrategy.RunsFan AND NOT SmokeAlarmValue AND NOT FanAlarmValue;
+IF OutdoorTemp < REAL#-5.0 THEN
+    Limits.Low := REAL#20.0;
+ELSE
+    Limits.Low := REAL#0.0;
+END_IF;
+Limits.High := REAL#100.0;
+Heating.Configure(Gains := Gains, Limits := Limits, SupervisionBand := REAL#0.0, Offset := REAL#0.0);
+IF NOT FanEnableValue THEN
+    (* The controller takes a reset in its next Update: reset it in every scan the fan stands, so that
+       the scan the fan starts again computes afresh. *)
+    Heating.Reset();
+END_IF;
+ControllerOutput := Heating.Update(Actual := SupplyTemp, Target := ActiveStrategy.SupplySetpoint(ScheduledSetpoint := SupplySetpoint));
+IF FanEnableValue OR FrostAlarmValue THEN
+    HeatingCommandValue := ActiveStrategy.HeatingValve(ControllerOutput := ControllerOutput);
+ELSE
+    HeatingCommandValue := REAL#0.0;
 END_IF;
 Update := HeatingCommandValue;
 END_METHOD
-
-PUBLIC PROPERTY State : INT
-GET
-    State := StateValue;
-END_GET
-END_PROPERTY
 
 PUBLIC PROPERTY ActiveMode : INT
 GET
@@ -432,14 +383,42 @@ GET
 END_GET
 END_PROPERTY
 
+PUBLIC PROPERTY FanEnable : BOOL
+GET
+    FanEnable := FanEnableValue;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY OutdoorDamperOpen : BOOL
+GET
+    OutdoorDamperOpen := FanEnableValue;
+END_GET
+END_PROPERTY
+
 PUBLIC PROPERTY AlarmActive : BOOL
 GET
-    AlarmActive := AlarmActiveValue;
+    AlarmActive := SmokeAlarmValue OR FrostAlarmValue OR FanAlarmValue;
+END_GET
+END_PROPERTY
+
+PUBLIC PROPERTY AlarmCode : DWORD
+GET
+    IF SmokeAlarmValue THEN
+        AlarmCode := DWORD#16#A100;
+    ELSIF FrostAlarmValue THEN
+        AlarmCode := DWORD#16#A102;
+    ELSIF FanAlarmValue THEN
+        AlarmCode := DWORD#16#A101;
+    ELSE
+        AlarmCode := DWORD#0;
+    END_IF;
 END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
-(* Scan role: Main wires the example objects and exposes the PLC call path under test. *)
+(* The unit's program: it sets the unit up in its first scan; the temperatures in tenths of a degree and
+   the safety contacts come from the inputs, the heating valve in percent, the fan, the damper and the
+   fire alarm relay go to the outputs. The scheduled supply setpoint is 21 °C. *)
 PROGRAM Main
 VAR
     Ahu : AhuController;
@@ -450,22 +429,22 @@ VAR
     SmokeClear : BOOL;
     FreezeStatClear : BOOL;
     SupplyFanHealthy : BOOL;
+    AlarmReset : BOOL;
     HeatingValveRaw : INT;
     SupplyFanEnable : BOOL;
     FireAlarmRelay : BOOL;
-    OutdoorTemp : REAL;
-    SupplyTemp : REAL;
+    OutdoorDamperOpen : BOOL;
 END_VAR
 
-OutdoorTemp := TO_REAL(OutdoorTempRaw) / REAL#10.0;
-SupplyTemp := TO_REAL(SupplyTempRaw) / REAL#10.0;
-(* Initialize once on cold start; scanning Initialize every cycle would
-   reset RuntimeFan, clear AlarmQueue, and force StateValue back to 0. *)
 IF NOT Initialized THEN
     Ahu.Initialize();
     Initialized := TRUE;
 END_IF;
-HeatingValveRaw := TO_INT(Ahu.Update(ModeRequest := ModeRequest, OutdoorTemp := OutdoorTemp, SupplyTemp := SupplyTemp, SupplySetpoint := REAL#21.0, SmokeClear := SmokeClear, FreezeStatClear := FreezeStatClear, SupplyFanHealthy := SupplyFanHealthy) * REAL#10.0);
-SupplyFanEnable := NOT Ahu.AlarmActive;
+HeatingValveRaw := REAL_TO_INT(Ahu.Update(ModeRequest := ModeRequest, OutdoorTemp := INT_TO_REAL(OutdoorTempRaw) / REAL#10.0,
+                                          SupplyTemp := INT_TO_REAL(SupplyTempRaw) / REAL#10.0, SupplySetpoint := REAL#21.0,
+                                          SmokeClear := SmokeClear, FreezeStatClear := FreezeStatClear,
+                                          SupplyFanHealthy := SupplyFanHealthy, AlarmReset := AlarmReset));
+SupplyFanEnable := Ahu.FanEnable;
 FireAlarmRelay := NOT SmokeClear;
+OutdoorDamperOpen := Ahu.OutdoorDamperOpen;
 END_PROGRAM
