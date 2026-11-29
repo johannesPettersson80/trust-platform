@@ -1,176 +1,180 @@
-# Tunnel Oven — Strategy + Observer
+# Tunnel Oven: A Zone That Reaches Its Setpoint, and Events Once
 
-A bakery tunnel oven runs many products through one heat tunnel. Bread
-needs a 185°C set, slow conveyor, and gentle filter. Pizza needs 235°C,
-faster conveyor, and a quicker filter. Quality and overtemperature
-events must reach a historian, an MQTT bus, and an HMI without any of
-those consumers blocking the heat-control loop. The OOP version puts
-each product profile behind one interface and fans events out through a
-subscriber bus.
+A tunnel oven bakes bread at 185 °C and pizza at 235 °C, each with its own conveyor speed, and an
+overtemperature switch guards the zone. Run the classic version, one function block around OSCAT's
+`CTRL_PID`, and the OOP version, in which each product's profile is a strategy and an event bus
+tells its subscribers about an overtemperature, and watch tests in simulated time heat a
+simulated zone. You learn why a zone needs the integral to reach its setpoint, how a profile
+switch changes the setpoint and the conveyor at once, and why an event is published once.
 
-## When classic is the right answer
+## What you learn
 
-The procedural version is `non-oop/src/Main.st` (56 lines). Use it when:
+- The zone needs 66 % of heat to hold 185 °C: the integral finds it. A controller with the gain
+  alone, as this example had, settles where the gain's push equals what the zone loses, far below
+  the setpoint.
+- A strategy per product holds the setpoint and the conveyor speed; the oven's one controller
+  heats to whichever profile is active, so a switch needs no second controller to take over.
+- An overtemperature cuts the heat while the switch is open and is published once, on its rising
+  edge: this example used to publish it in every scan, and its test pinned that.
 
-- The oven runs one product type for the lifetime of the line.
-- Two products that differ only in setpoint magnitude — pass setpoint as
-  a parameter, do not split into strategies.
-- There is exactly one alarm consumer (a single coil or local lamp), so
-  the fan-out bus buys nothing.
+## What you need
 
-The OOP version costs about 4× the lines. It earns that cost when new
-products keep getting introduced (sourdough, bagel, focaccia each with
-their own profile) and when each new event consumer (MES, historian,
-MQTT, alarm panel) must subscribe without touching the heat-control
-scan.
+- This repository: both projects name the OSCAT library by its path in it, `libraries/oscat` and
+  `libraries/oscat/oop`. And `trust-dev`, from the truST extension for VS Code or a release archive,
+  on the `PATH`.
+- About 15 minutes.
 
-## Where classic strains
+## Step by step
 
-`ClassicTunnelOven.Update` (lines 9-29 of `non-oop/src/Main.st`) is one
-`IF/ELSE` over `ProductId`. The bread arm sets profile id, conveyor,
-heat formula. The pizza arm does the same with different magic numbers.
-Adding a focaccia profile means a third arm with its own filter time
-constant, conveyor, and gain — copied from the bread arm and edited.
-Adding an MQTT-only event means widening every product arm so the
-classic body knows about both consumers. The overtemp branch sets two
-state flags inline (`QualityEventCountValue`, `MqttPublishReadyValue`);
-adding a third subscriber (an HMI banner) means yet another flag and
-another inline write per branch.
+1. From the root of the repository, run the classic project's tests:
 
-## Structure
+    ```bash
+    trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/non-oop
+    ```
 
-```mermaid
-classDiagram
-    class IOvenProfile {
-        <<interface>>
-        +ProfileId : INT
-        +HeatCommand(ZoneTemp) REAL
-        +ConveyorSpeed() REAL
-    }
-    class IOvenEventSubscriber {
-        <<interface>>
-        +OnOvenEvent(EventClass, EventCode, ProfileId)
-    }
-    IOvenProfile <|.. BreadProfile
-    IOvenProfile <|.. PizzaProfile
-    IOvenEventSubscriber <|.. OvenHistorianSubscriber
-    IOvenEventSubscriber <|.. OvenMqttSubscriber
+    ```text
+    Running 2 ST test(s) in examples/OSCAT/tunnel_oven_strategy_observer/non-oop
+    PASS [1/2] TEST_PROGRAM::ClassicOvenWarmsUpToTheBreadSetpoint (src/Tests.st) [8ms]
+    PASS [2/2] TEST_PROGRAM::ClassicOvenCutsTheHeatOnOvertemp (src/Tests.st) [8ms]
+    2 passed, 0 failed, 0 errors (6578ms)
+    ```
 
-    class BreadProfile {
-        +Filter : Pt1Filter (3s)
-        +setpoint 185 C, gain 1.5, conveyor 35
-    }
-    class PizzaProfile {
-        +Filter : Pt1Filter (1s)
-        +setpoint 235 C, gain 2.0, conveyor 55
-    }
+2. Read the classic program, `non-oop/src/Main.st`. `ClassicTunnelOven` picks the profile's numbers
+   in an `IF` and heats the zone with `CTRL_PID`:
 
-    class OvenEventBus {
-        +Subscribe(HistorianSub, MqttSub)
-        +Publish(EventClass, EventCode, ProfileId)
-    }
-    OvenEventBus o-- IOvenEventSubscriber : Historian
-    OvenEventBus o-- IOvenEventSubscriber : Mqtt
+    ```st
+    ZoneControl(ACT := ZoneTemp, SET_POINT := Setpoint, SUP := REAL#0.0, OFS := REAL#0.0, M_I := REAL#0.0, MAN := FALSE,
+                RST := FALSE, KP := REAL#2.0, TN := REAL#30.0, TV := REAL#0.0, LL := REAL#0.0, LH := REAL#100.0);
+    ```
 
-    class TunnelOvenController {
-        +Initialize()
-        +SelectProfile(ProductId)
-        +Update(ProductId, ZoneTemp, Overtemp) REAL
-    }
-    TunnelOvenController *-- BreadProfile
-    TunnelOvenController *-- PizzaProfile
-    TunnelOvenController *-- OvenEventBus
-    TunnelOvenController *-- OvenHistorianSubscriber
-    TunnelOvenController *-- OvenMqttSubscriber
-    TunnelOvenController o-- IOvenProfile : ActiveProfile
-```
+    The overtemperature switch sets the heat to 0, and an `R_TRIG` counts each opening once.
 
-`Pt1Filter` comes from the OSCAT OOP library. `IOvenProfile`,
-`IOvenEventSubscriber`, the two profile FBs, the two subscriber FBs,
-`OvenEventBus`, and `TunnelOvenController` are defined in this example.
+3. Run the OOP project's tests:
 
-## What happens at runtime
+    ```bash
+    trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/oop
+    ```
+
+    ```text
+    Running 6 ST test(s) in examples/OSCAT/tunnel_oven_strategy_observer/oop
+    PASS [1/6] TEST_PROGRAM::OvenWarmsUpToTheBreadSetpoint (src/Tests.st) [9ms]
+    PASS [2/6] TEST_PROGRAM::OvenSwitchesToPizzaWhileRunning (src/Tests.st) [19ms]
+    PASS [3/6] TEST_PROGRAM::OvenCutsTheHeatOnOvertempAndReportsItOnce (src/Tests.st) [10ms]
+    PASS [4/6] TEST_PROGRAM::OvenPizzaProfileReportsItsNumbers (src/Tests.st) [0ms]
+    PASS [5/6] TEST_PROGRAM::OvenHistorianSubscriberCountsAllEvents (src/Tests.st) [0ms]
+    PASS [6/6] TEST_PROGRAM::OvenUnknownProductIdDefaultsToBread (src/Tests.st) [0ms]
+    6 passed, 0 failed, 0 errors (9238ms)
+    ```
+
+4. Read the OOP program, `oop/src/Main.st`. `BreadProfile` and `PizzaProfile` implement
+   `IOvenProfile`, and `TunnelOvenController` heats the zone with the OSCAT OOP library's
+   `PidController` to the active profile's setpoint:
+
+    ```st
+    ZoneHeatCommandValue := Zone.Update(Actual := ZoneTemp, Target := ActiveProfile.Setpoint);
+    ```
+
+    `OvenEventBus` calls every subscriber it has, known only as `IOvenEventSubscriber`: a historian
+    that counts the events and an MQTT subscriber that keeps the last code. The controller
+    publishes `16#A601` on the switch's rising edge. `Main` sets the oven up in its first scan.
+
+5. Read `OvenWarmsUpToTheBreadSetpoint` at the start of `oop/src/Tests.st`. Its `ZoneModel` is the
+   tests' simulated zone: the temperature settles, with a time constant of 30 s, towards 20 °C plus
+   2.5 K per % of heat. With `{attribute 'test_cycle' := 'T#100ms'}` and `TEST_FINISHED()` the test
+   runs for 1,800 cycles, 180 s of simulated time, from a cold zone.
+
+## What happened
+
+**The zone reaches its setpoint.** The zone needs 66 % of heat for 185 °C, as 20 + 2.5 × 66 = 185.
+The controller's integral time equals the zone's 30 s, so after its first scans at full heat it
+settles near 66 %, and the zone rises with its own lag: 165.40 °C at 60 s and 184.64 °C at 180 s,
+never above 185 °C. The values were worked out from the zone's and the controller's equations
+before the test ran. This example used to heat in proportion to the error alone, 1.5 % per K for
+bread: on this zone it would settle at 150 °C. The first Try-it takes the integral away, and the
+zone stops at 157.5 °C, where 2 × (185 − T) × 2.5 + 20 = T.
+
+**A profile switch.** From cycle 1501 the product is pizza: the conveyor goes to 55 % in the same
+scan, and the same controller heats to 235 °C, where the zone needs 86 %: 234.96 °C at 360 s. In
+this example each profile used to compute the heat itself with its own filter, so a second profile
+would have had to take over from the first.
+
+**Overtemperature, once.** The switch opens from cycle 2000 to cycle 2009: the heat is 0, the zone
+falls from 184.82 to 179.94 °C, and in cycle 2010 the controller takes over at 77.02 %, which its
+integral built up meanwhile. The bus publishes one event to both subscribers. The second Try-it
+publishes in every scan, and the historian counts 10 for one opening. The alarm output now follows
+the switch; it used to stay on after the first event for good.
 
 ```mermaid
 sequenceDiagram
     participant Main
-    participant T as TunnelOvenController
+    participant O as Oven (TunnelOvenController)
     participant P as ActiveProfile (IOvenProfile)
-    participant Bus as OvenEventBus
-    participant H as Historian
-    participant Q as Mqtt
-
-    Main->>T: Update(ProductId, ZoneTemp, Overtemp)
-    T->>T: SelectProfile(ProductId)
-    Note over T: ActiveProfile := Pizza or Bread
-    T->>P: HeatCommand(ZoneTemp)
-    P-->>T: heat percent
-    T->>P: ConveyorSpeed()
-    P-->>T: speed
-    opt Overtemp
-        T->>Bus: Publish(EventClass := 3, EventCode := 0xA601, ProfileId)
-        Bus->>H: OnOvenEvent(...)
-        Bus->>Q: OnOvenEvent(...)
-        Note over T: HeatCommand forced to 0
-    end
-    T-->>Main: HeatCommand
+    participant Z as Zone (PidController)
+    participant B as Bus (OvenEventBus)
+    Main->>O: Update(product, zone temperature, overtemperature)
+    O->>P: Setpoint, ConveyorSpeed()
+    O->>Z: Update(temperature, setpoint)
+    Z-->>O: the heat, 0 while the switch is open
+    O->>B: Publish(16#A601) when the switch opens
+    B->>B: OnOvenEvent for each subscriber
 ```
 
-## The keystone
+## Try it yourself
 
-```st
-(* TunnelOvenController.Update — strategy call + event fan-out *)
-SelectProfile(ProductId := ProductId);
-ZoneHeatCommandValue := ActiveProfile.HeatCommand(ZoneTemp := ZoneTemp);
-ConveyorSpeedValue := ActiveProfile.ConveyorSpeed();
-IF Overtemp THEN
-    ZoneHeatCommandValue := REAL#0.0;
-    Bus.Publish(EventClass := BYTE#3, EventCode := WORD#16#A601,
-        ProfileId := ActiveProfile.ProfileId);
-END_IF;
-```
+- Take the classic integral away: in `non-oop/src/Main.st`, change `TN := REAL#30.0` to
+  `TN := REAL#0.0` and run the classic tests again:
 
-Adding a focaccia profile is a new FB implementing `IOvenProfile` and a
-new arm in `SelectProfile`. Adding an alarm panel is a new FB
-implementing `IOvenEventSubscriber` and one new field on
-`OvenEventBus`. Neither change touches the keystone.
+    ```bash
+    trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/non-oop
+    ```
 
-## Patterns used
+    ```text
+    FAIL [1/2] TEST_PROGRAM::ClassicOvenWarmsUpToTheBreadSetpoint src/Tests.st:34 [2ms]
+        reason   : ASSERT_NEAR failed: expected 165.39999389648438, actual 157.4947052001953, delta 0.05000000074505806, diff 7.9052886962890625 (cycle 600, t = T#59900ms)
+    FAIL [2/2] TEST_PROGRAM::ClassicOvenCutsTheHeatOnOvertemp src/Tests.st:64 [8ms]
+        reason   : ASSERT_NEAR failed: expected 179.94000244140625, actual 153.42922973632813, delta 0.05000000074505806, diff 26.510772705078125 (cycle 2009, t = T#200800ms)
+    0 passed, 2 failed, 0 errors (6588ms)
+    ```
 
-- [Strategy](../../../docs/guides/oop-concepts-in-st.md#strategy)
-- [Observer](../../../docs/guides/oop-concepts-in-st.md#observer)
+    With `TN` at 0 `CTRL_PID` has no integral, and the zone stays 27.5 K below its setpoint.
+    Change it back afterwards.
+- Publish the OOP overtemperature in every scan: in `oop/src/Main.st`, change
+  `IF OvertempEdge.Q THEN` to `IF Overtemp THEN` and run the OOP tests again:
 
-ST mechanics used:
+    ```bash
+    trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/oop
+    ```
 
-- [Interface](../../../docs/guides/oop-concepts-in-st.md#interface) and
-  [IMPLEMENTS](../../../docs/guides/oop-concepts-in-st.md#implements)
-- [Polymorphism](../../../docs/guides/oop-concepts-in-st.md#polymorphism)
-- [Composition](../../../docs/guides/oop-concepts-in-st.md#composition)
+    ```text
+    FAIL [3/6] TEST_PROGRAM::OvenCutsTheHeatOnOvertempAndReportsItOnce src/Tests.st:104 [10ms]
+        reason   : ASSERT_EQUAL failed: expected 1, actual 10 (cycle 2009, t = T#200800ms)
+    5 passed, 1 failed, 0 errors (9047ms)
+    ```
 
-## What this demo doesn't show
+    One opening of the switch fills the historian with ten events. Change it back afterwards.
+- Add a croissant profile at 200 °C with the conveyor at 30 %, and work out the heat the zone
+  needs before you run the test that warms up to it.
 
-- **Profile per zone.** A real tunnel oven has 4-6 thermal zones, each
-  with its own profile sample. This demo collapses to one zone temp.
-- **Subscriber lifecycle.** `OnOvenEvent` runs in scan; a real subscriber
-  would queue into a `DwordFifo16` so a slow MQTT path cannot stall the
-  control scan. The `boiler_feedwater_alarm` showcase pairs nicely.
-- **Profile-loading from recipe storage.** Profiles are compiled-in
-  rather than loaded from a recipe table — production lines store
-  profiles in retain or on a recipe server.
-- **Alarm acknowledgement.** Quality events accumulate but never reset.
-  Real plants need an ack path that drains the historian counter and
-  resets `MqttPublishReady`.
+## Reference
 
-## When NOT to use this
+- Patterns used: [strategy](../../../docs/guides/oop-concepts-in-st.md#strategy) and
+  [observer](../../../docs/guides/oop-concepts-in-st.md#observer), with
+  [interfaces](../../../docs/guides/oop-concepts-in-st.md#interface) and
+  [composition](../../../docs/guides/oop-concepts-in-st.md#composition).
+- Multi-cycle tests in simulated time: specification 22, "Multi-cycle tests".
+- What the example leaves out: several zones along the tunnel, a ramp to a new setpoint, the
+  conveyor's own drive, and the overtemperature limiter itself, which belongs to the oven's
+  safety-rated hardware; the program only cuts its heat command and reports.
+- When not to use this: an oven whose supplier delivers the zone controllers, or a single product,
+  where the classic block is shorter.
+- Files: `non-oop/src/Main.st` and `non-oop/src/Tests.st`, the classic project; `oop/src/Main.st`,
+  the interfaces, the profiles, the subscribers, the bus, the controller and `Main`, and
+  `oop/src/Tests.st`, the OOP project; each `Tests.st` holds the simulated zone. The OOP project's
+  `io.toml` declares a Modbus TCP device at `127.0.0.1:1508` and an MQTT broker at
+  `127.0.0.1:1883`, and its safe state sets the heat to 0 and the alarm output off; its
+  `runtime.toml` starts an OPC UA server.
 
-- A single-product oven with one heat profile and no expected new
-  products.
-- Two products that differ only in numeric setpoint — a parameter on
-  one FB is shorter than two strategy FBs.
-- One alarm consumer (single coil) — the bus is overhead with no
-  payoff.
-
-## Integration map
+### Integration map
 
 | Tag | Address | Direction |
 | --- | --- | --- |
@@ -180,43 +184,3 @@ ST mechanics used:
 | `Oven.HeatCommandRaw` | `%QW2` | OUT |
 | `Oven.ConveyorSpeedRaw` | `%QW4` | OUT |
 | `Oven.AlarmOut` | `%QX0.0` | OUT |
-
-Comms (from `oop/io.toml`): `modbus-tcp` (unit 100 on `127.0.0.1:1508`),
-`mqtt` (broker `127.0.0.1:1883`, topics `bakery/oven/01/cmd` in,
-`bakery/oven/01/event` out). Safe-state forces `Oven.AlarmOut := FALSE`
-on driver fault.
-
-OPC UA exposed records (from `oop/runtime.toml`, namespace
-`urn:trust:examples:tunnel-oven-strategy-observer`):
-`Oven.ActiveProfileId`, `Oven.ZoneHeatCommand`, `Oven.ConveyorSpeed`,
-`Oven.QualityEventCount`.
-
-## Run
-
-```bash
-trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/non-oop
-trust-dev test --project examples/OSCAT/tunnel_oven_strategy_observer/oop
-```
-
----
-
-## Folder Layout
-
-This paired example contains:
-
-- `non-oop/` — the classic Structured Text project.
-- `oop/` — the OSCAT OOP Structured Text project.
-
-## What This Example Teaches
-
-OOP pattern: Strategy + Observer. The OOP version moves product-specific
-heat profiles behind named function-block instances and fans quality
-events through subscriber objects; the non-oop version inlines product
-arms and event flags in procedural ST.
-
-## How The Pair Teaches OOP
-
-The teaching content above walks through the same machine in both
-projects: where classic strains, the structural diagram of the OOP
-version, the keystone snippet, and the integration map. Run the pair
-side-by-side and read `non-oop/src/Main.st` first.

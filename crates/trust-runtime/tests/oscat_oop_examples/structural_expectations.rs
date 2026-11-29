@@ -229,7 +229,7 @@ const STRUCTURAL_EXPECTATIONS: &[(&str, &[&str])] = &[
             "FUNCTION_BLOCK BreadProfile IMPLEMENTS IOvenProfile",
             "FUNCTION_BLOCK PizzaProfile IMPLEMENTS IOvenProfile",
             "ActiveProfile : IOvenProfile",
-            "ActiveProfile.HeatCommand",
+            "ActiveProfile.Setpoint",
             "INTERFACE IOvenEventSubscriber",
             "FUNCTION_BLOCK OvenHistorianSubscriber IMPLEMENTS IOvenEventSubscriber",
             "FUNCTION_BLOCK OvenMqttSubscriber IMPLEMENTS IOvenEventSubscriber",
