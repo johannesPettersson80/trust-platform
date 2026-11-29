@@ -87,7 +87,9 @@ OSCAT = { path = "../../libraries/oscat", version = "0.1.0" }
    stays strict.
 10. `DEG_TO_DIR` names 4, 8 or 16 compass points for `N` = 1, 2 and 3, as
     upstream documents, and 16 points for any other `N`, where upstream's
-    formula answers `N` for every angle when `N` is 4 or more.
+    formula answers `N` for every angle when `N` is 4 or more. It takes any
+    angle as its remainder of 360, where upstream's formula reads outside its
+    names for a negative angle and its shift overflows for a large one.
 
 ## Validation And Coverage
 
@@ -100,7 +102,7 @@ Primary conformance evidence for the current port is the ST core fixture:
 
 Current conformance status of the full core fixture:
 
-- `137` tests
+- `138` tests
 - `0` failures
 - `0` errors
 

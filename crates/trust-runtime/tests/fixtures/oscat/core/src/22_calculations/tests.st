@@ -140,3 +140,17 @@ ASSERT_EQUAL(EXPECTED := 'N', ACTUAL := DEG_TO_DIR(DEG := INT#350, N := INT#3, L
 ASSERT_EQUAL(EXPECTED := 'SSW', ACTUAL := DEG_TO_DIR(DEG := INT#200, N := INT#4, L := INT#1));
 ASSERT_EQUAL(EXPECTED := 'SSW', ACTUAL := DEG_TO_DIR(DEG := INT#200, N := INT#0, L := INT#1));
 END_TEST_PROGRAM
+
+(* DEG_TO_DIR takes any angle as its remainder of 360, in English with 16 points, values worked out by
+   hand: -100 degrees is 260, W; -1 is 359, N; 360 is 0, N; 450 is 90, E; 32767 is 7, N; and with 4
+   points -90 is 270, W. Catches a negative angle that indexes the names below 0, as upstream's
+   formula does and which faulted this port, and a large angle whose arithmetic overflows the INT. *)
+TEST_PROGRAM oscat_deg_to_dir_takes_any_angle
+ASSERT_TRUE(IN := OSCAT_BASIC_Constants());
+ASSERT_EQUAL(EXPECTED := 'W', ACTUAL := DEG_TO_DIR(DEG := INT#-100, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'N', ACTUAL := DEG_TO_DIR(DEG := INT#-1, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'N', ACTUAL := DEG_TO_DIR(DEG := INT#360, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'E', ACTUAL := DEG_TO_DIR(DEG := INT#450, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'N', ACTUAL := DEG_TO_DIR(DEG := INT#32767, N := INT#3, L := INT#1));
+ASSERT_EQUAL(EXPECTED := 'W', ACTUAL := DEG_TO_DIR(DEG := INT#-90, N := INT#1, L := INT#1));
+END_TEST_PROGRAM

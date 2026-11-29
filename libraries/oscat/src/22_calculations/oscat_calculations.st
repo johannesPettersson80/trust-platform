@@ -51,6 +51,7 @@ END_VAR
 VAR
     ly : INT;
     DirectionIndex : INT;
+    Angle : INT;
 END_VAR
 
 IF L = 0 THEN
@@ -58,15 +59,21 @@ IF L = 0 THEN
 ELSE
     ly := MIN(L, LANGUAGE.LMAX);
 END_IF;
+(* Any angle, as its remainder of 360 in 0 to 359, where upstream's formula reads outside its names
+   for a negative angle and its shift overflows for a large one (specification 31 section 2.3). *)
+Angle := DEG MOD 360;
+IF Angle < 0 THEN
+    Angle := Angle + 360;
+END_IF;
 (* N = 1, 2 or 3 names 4, 8 or 16 points, as upstream documents; any other N names 16 points here,
    where upstream's formula answers 'N' for N >= 4 (specification 31 section 2.3). *)
 CASE N OF
     1:
-        DirectionIndex := (((DEG + 45) / 90) MOD 4) * 4;
+        DirectionIndex := (((Angle + 45) / 90) MOD 4) * 4;
     2:
-        DirectionIndex := ((((DEG * 2) + 45) / 90) MOD 8) * 2;
+        DirectionIndex := ((((Angle * 2) + 45) / 90) MOD 8) * 2;
 ELSE
-    DirectionIndex := (((DEG * 4) + 45) / 90) MOD 16;
+    DirectionIndex := (((Angle * 4) + 45) / 90) MOD 16;
 END_CASE;
 DEG_TO_DIR := LANGUAGE.DIRS[ly, DirectionIndex];
 END_FUNCTION

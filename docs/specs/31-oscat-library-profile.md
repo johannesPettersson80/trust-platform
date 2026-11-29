@@ -128,6 +128,10 @@ reports as a fault.
 documents, and 16 points for any other `N`. Upstream's formula answers `N` for every
 angle when `N` is 4 or more; truST keeps the 16 points that its port gives, and the
 OSCAT OOP library's `AutomationContext.DirectionName` passes the documented 3.
+`DEG_TO_DIR` SHALL take any angle as its remainder of 360, in 0 to 359. Upstream's
+formula reads outside its names for a negative angle, and its shift overflows for a
+large one, which then gives a wrong direction or also reads outside its names; truST's
+port reported both as a fault.
 String operations SHALL honor the declared bounds and returned status/count
 contract rather than silently extending or truncating outside that contract.
 
