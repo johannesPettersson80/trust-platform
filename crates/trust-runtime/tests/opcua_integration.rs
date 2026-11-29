@@ -108,6 +108,7 @@ fn start_fixture_server_with(
             &runtime.opcua,
             Arc::clone(&provider),
             Some(runtime_root.as_path()),
+            Box::new(|_| {}),
         ) {
             Ok(server) => return server.expect("opcua enabled"),
             Err(error) if error.to_string().contains("is unavailable") => taken.push(port),
@@ -126,6 +127,7 @@ fn start_fixture_server_on(name: &str, port: u16) -> trust_runtime::opcua::OpcUa
         &runtime.opcua,
         snapshot_provider(),
         Some(runtime_root.as_path()),
+        Box::new(|_| {}),
     )
     .expect("start opcua wire server")
     .expect("opcua enabled")
@@ -206,6 +208,7 @@ fn opcua_server_start_refuses_a_listen_address_in_use() {
         &runtime.opcua,
         snapshot_provider(),
         Some(runtime_root.as_path()),
+        Box::new(|_| {}),
     ) {
         Ok(_) => panic!("a listen address in use must not start a server"),
         Err(error) => error.to_string(),

@@ -5,8 +5,11 @@ use std::cell::RefCell;
 
 use smol_str::SmolStr;
 
-use super::{compile_exposure_patterns, compiled_exposed_nodes, OpcUaDataType, OpcUaVariant};
-use crate::value::Value;
+use super::{
+    compile_exposure_patterns, compiled_exposed_nodes, unmatched_expose_patterns, OpcUaDataType,
+    OpcUaVariant,
+};
+use crate::value::{Duration, Value};
 use crate::CompiledVariable;
 
 /// A variable of the stand-in compiled program: a variable of the program instance its
@@ -139,4 +142,41 @@ fn a_compiled_program_publishes_and_reads_only_the_variables_the_patterns_expose
     let published: Vec<_> = nodes.iter().map(|node| node.name.as_str()).collect();
     assert_eq!(published, vec!["Speed"]);
     assert_eq!(read_symbols.into_inner(), vec![2]);
+}
+
+/// The patterns of `expose` that match none of the variables the server can publish, in their
+/// order and as written (specification 11): `Vat.Timer` names an instance, `Vat.Secret` and `Key`
+/// hidden variables, `Vat` the program instance itself, `Tank*` no name, and `Vat.Elapsed` a
+/// `TIME`, whose value the projection omits; `Vat.*` matches `Vat.RegState` and `Sp?ed` matches
+/// `Speed`. Catches a pattern that matches nothing passing silently, as the example lists that
+/// named program variables did (G353), and a pattern counted as matching a variable the server
+/// does not publish.
+#[test]
+fn the_patterns_that_match_no_publishable_variable_are_found() {
+    let mut variables = vat().to_vec();
+    variables.push(variable(6, "Vat.Elapsed", "TIME"));
+    let expose = [
+        "Vat.*",
+        "Vat.Timer",
+        "Sp?ed",
+        "Vat.Secret",
+        "Key",
+        "Vat",
+        "Tank*",
+        "Vat.Elapsed",
+    ]
+    .map(SmolStr::new);
+    let unmatched = unmatched_expose_patterns(
+        &variables,
+        |symbol| match symbol {
+            6 => Some(Value::Time(Duration::ZERO)),
+            other => value_of(other),
+        },
+        &expose,
+    )
+    .expect("the patterns are glob patterns");
+    assert_eq!(
+        unmatched,
+        ["Vat.Timer", "Vat.Secret", "Key", "Vat", "Tank*", "Vat.Elapsed"].map(SmolStr::new)
+    );
 }

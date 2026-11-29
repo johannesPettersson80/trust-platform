@@ -21,7 +21,9 @@ for the variable `Speed` of the program instance `App`. `[runtime.opcua] expose`
 narrows them with glob patterns, `expose = ["App.*", "TankLevel"]`; without
 patterns every variable is published, at most `max_nodes` of them, the globals
 first. Instances of function blocks and classes, the members of instances and
-structures, and variables marked `{attribute 'hide'}` are not published. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
+structures, and variables marked `{attribute 'hide'}` are not published. A
+pattern that matches no variable the server can publish, such as a misspelt name,
+is warned about once the server runs and by `trust-runtime validate`. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
 
 ## Example and commissioning guide
 

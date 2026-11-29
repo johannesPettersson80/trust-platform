@@ -33,6 +33,34 @@ fn unique_temp_dir(prefix: &str) -> PathBuf {
     trust_test_support::unique_temp_path(&format!("trust-runtime-{prefix}"))
 }
 
+/// `trust-runtime validate` of `runtime`'s project: its plain answer, and the warnings of its
+/// `--ci` report. Both succeed, as a composed overlap and an OPC UA
+/// `expose` pattern that matches nothing are warnings.
+fn validated(runtime: &runtime_process::Runtime) -> (String, Vec<Value>) {
+    let validate = |args: &[&str]| {
+        let output = runtime_process::trust_runtime_command()
+            .arg("validate")
+            .args(args)
+            .arg("--project")
+            .arg(runtime.project())
+            .output()
+            .expect("run trust-runtime validate");
+        assert!(
+            output.status.success(),
+            "validate succeeds: {}",
+            runtime_process::describe(&output)
+        );
+        output
+    };
+    let plain = validate(&[]);
+    let report: Value =
+        serde_json::from_slice(&validate(&["--ci"]).stdout).expect("the CI report's JSON");
+    (
+        String::from_utf8_lossy(&plain.stdout).into_owned(),
+        report["warnings"].as_array().cloned().unwrap_or_default(),
+    )
+}
+
 fn communication_project_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/communication")

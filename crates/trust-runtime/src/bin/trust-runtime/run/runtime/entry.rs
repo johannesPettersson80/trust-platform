@@ -395,11 +395,24 @@ pub fn run_runtime(
 
     let mut opcua_server: Option<OpcUaWireServer> = None;
     if let Some(bundle) = &bundle {
+        // Each `expose` pattern that matches no variable the server can publish, once the server
+        // has read the program's variables (specification 11, "OPC UA server surface, security,
+        // and cold start").
+        let unmatched_logger = logger.clone();
         opcua_server = start_wire_server(
             bundle.runtime.resource_name.as_str(),
             &bundle.runtime.opcua,
             Arc::clone(&published_copy),
             Some(bundle.root.as_path()),
+            Box::new(move |unmatched| {
+                for pattern in &unmatched {
+                    unmatched_logger.log(
+                        LogLevel::Warn,
+                        trust_runtime::opcua::EXPOSE_UNMATCHED_EVENT,
+                        trust_runtime::opcua::expose_unmatched_event_data(pattern),
+                    );
+                }
+            }),
         )?;
         opcua_server_bound.store(opcua_server.is_some(), std::sync::atomic::Ordering::Relaxed);
     }
