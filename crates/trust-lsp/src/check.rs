@@ -694,8 +694,9 @@ mod tests {
     /// project folder, `libraries/hmi`, with its own manifest and its sources in its `src`, as a
     /// `[dependencies]` path. Its file is library surface: none of W001, W002 and W009, though its
     /// function block `Spare` is used nowhere. The project's own `Main.st` keeps W002 (`value`)
-    /// and W009 twice (`Main`, `ProjScale`). Catches the W009 that `trust-lsp check` reported for
-    /// plant_demo's `Hmi.Display`, which the project uses (G377).
+    /// and W009 twice (`Main`, `ProjScale`). Catches the W009 that `trust-lsp check` reported on
+    /// every function block of such a package, plant_demo's `Hmi.Display` among them, which that
+    /// example uses (G377).
     #[tokio::test]
     async fn a_dependency_package_inside_the_project_keeps_no_unused_warnings_in_check() {
         let project = LibraryProject::with_files(

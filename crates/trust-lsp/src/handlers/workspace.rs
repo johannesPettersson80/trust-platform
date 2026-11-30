@@ -20,7 +20,7 @@ use tracing::info;
 
 use crate::config::{ProjectConfig, CONFIG_FILES};
 use crate::index_cache::IndexCache;
-use crate::state::{canonicalize_through_existing_ancestor, path_to_uri, uri_to_path, ServerState};
+use crate::state::{path_to_uri, uri_to_path, ServerState};
 use trust_hir::db::SemanticDatabase;
 use trust_hir::symbols::{ScopeId, SymbolId, SymbolTable};
 use trust_hir::{is_reserved_keyword, is_valid_identifier, SymbolKind};
@@ -97,22 +97,19 @@ pub async fn index_workspace(client: &Client, state: &ServerState) {
             truncated_roots += 1;
         }
         // The projects nested below the folder, each with its own configuration and files
-        // (specification 14 §7.6); their progress is the folder's. A folder inside a project that
-        // the project names as a library folder or a dependency is that project's library, even
-        // when it holds a config file, as a package holds its manifest: it is no project of its
-        // own. The folders come parents first, so each one's enclosing projects are known.
-        let mut enclosing_libraries = in_tree_library_folders(&root, &config);
+        // (specification 14 §7.6); their progress is the folder's. A library folder or a resolved
+        // dependency that a project holds and names is that project's library, though it holds a
+        // config file, as a package holds its manifest; a folder below it that holds one is a
+        // project of its own again. The folders come parents first, so each one's enclosing
+        // projects are known.
+        let mut enclosing_libraries = ServerState::in_tree_library_folders(&root, &config);
         let mut nested: Vec<(Url, ProjectConfig)> = Vec::new();
         for dir in nested_project_folders(&root) {
-            let resolved = canonicalize_through_existing_ancestor(&dir);
-            if enclosing_libraries
-                .iter()
-                .any(|library| resolved.starts_with(library))
-            {
+            if ServerState::is_in_tree_library(&enclosing_libraries, &dir) {
                 continue;
             }
             let config = ProjectConfig::load_with(&dir, state.config_load_options());
-            enclosing_libraries.extend(in_tree_library_folders(&dir, &config));
+            enclosing_libraries.extend(ServerState::in_tree_library_folders(&dir, &config));
             if let Ok(url) = Url::from_directory_path(&dir) {
                 nested.push((url, config));
             }
@@ -146,20 +143,6 @@ pub async fn index_workspace(client: &Client, state: &ServerState) {
         }
         client.log_message(MessageType::INFO, message).await;
     }
-}
-
-/// The library folders of `config` that lie inside its project folder `root`, below it: the
-/// folders of its `[[libraries]]`, `library_paths` and resolved `[dependencies]` that the project
-/// itself holds, resolved on disk. A library folder at or above the project folder holds no
-/// project's files apart from its own (specification 14 §7.6).
-fn in_tree_library_folders(root: &Path, config: &ProjectConfig) -> Vec<PathBuf> {
-    let root = canonicalize_through_existing_ancestor(root);
-    config
-        .libraries
-        .iter()
-        .map(|library| canonicalize_through_existing_ancestor(&library.path))
-        .filter(|folder| *folder != root && folder.starts_with(&root))
-        .collect()
 }
 
 pub fn index_workspace_background_with_refresh(client: Client, state: Arc<ServerState>) {
