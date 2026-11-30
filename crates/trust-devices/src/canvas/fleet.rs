@@ -13,6 +13,7 @@ use trust_runtime::fleet_topology::FleetEndpointChild;
 
 use super::ads::DEFAULT_ADS_PORT;
 use super::ads_tags;
+use super::controls::{runtime_controls, NodeFacts, NodeOwner, RuntimeNodeControl};
 use super::local::{CanvasBanner, CanvasFailure};
 use super::views::{self, AdsClientSummaryView};
 use super::wire;
@@ -76,6 +77,8 @@ pub struct FleetHostView {
     /// The rows of its inspector, as the panel's computer inspector shows them (specification 25
     /// §5.15): its address, state, runtimes and connections, and the facts it reports.
     pub summary: Vec<Row>,
+    /// The facts its hover card shows, as the panel's hover card of the computer shows them.
+    pub hover: Vec<Row>,
 }
 
 /// A container that runs a runtime.
@@ -95,6 +98,8 @@ pub struct FleetContainerView {
     /// The rows of its inspector, as the panel's container inspector shows them (specification
     /// 25 §5.15): its image, state, limits, mounts and runtimes, each when known.
     pub summary: Vec<Row>,
+    /// The facts its hover card shows: its image and state.
+    pub hover: Vec<Row>,
 }
 
 /// A runtime.
@@ -144,6 +149,8 @@ pub struct FleetRuntimeView {
     /// State, Run target, Mode (the simulator's with its speed words while it runs,
     /// specification 35 B9.2), Address, Connections and Container, each when it applies.
     pub summary: Vec<Row>,
+    /// The facts its hover card shows, as the panel's hover card of the runtime shows them.
+    pub hover: Vec<Row>,
 }
 
 /// Whether a search can start from a runtime: from one the extension is attached to or that runs.
@@ -231,6 +238,12 @@ pub struct FleetEndpointView {
     pub state_word: String,
     /// Its state and detail as a link to it shows them on hover: `Degraded — Two configured peers.`
     pub hover_text: String,
+    /// The role word of its band, `DRAFT` for a draft (specification 25 §5.13).
+    pub role_word: String,
+    /// Its role word as its inspector's kind writes it, such as `Pub/Sub`.
+    pub role_caption: String,
+    /// The facts its hover card shows, as the panel's hover card of the connection shows them.
+    pub hover: Vec<Row>,
 }
 
 /// A link.
@@ -276,6 +289,8 @@ pub struct ExternalView {
     /// The rows of its inspector, as the panel's system card shows them (specification 25 §5.15):
     /// what it presents, its address, protocols and users, its state and its scope.
     pub summary: Vec<Row>,
+    /// The facts its hover card shows, as the panel's hover card of the system shows them.
+    pub hover: Vec<Row>,
 }
 
 /// A fault that the canvas lists and that focuses its item.
@@ -429,12 +444,14 @@ fn host_view(
                 catalog,
                 place,
             );
-            view.summary = computer
+            if let Some(panel) = computer
                 .containers
                 .iter()
                 .find(|panel| panel.id.0 == container.id)
-                .map(|panel| rows_of(&panel.inspector))
-                .unwrap_or_default();
+            {
+                view.summary = rows_of(&panel.inspector);
+                view.hover.clone_from(&panel.hover.rows);
+            }
             view
         })
         .collect();
@@ -459,6 +476,7 @@ fn host_view(
         runtimes: bare,
         reachability_word: computer.reachability.word.clone(),
         summary: rows_of(&computer.inspector),
+        hover: computer.hover.rows.clone(),
     }
 }
 
@@ -481,6 +499,7 @@ fn container_view(
         image: container.image.clone(),
         status: container.status.clone(),
         summary: Vec::new(),
+        hover: Vec::new(),
         runtimes: container
             .runtimes
             .iter()
@@ -598,6 +617,7 @@ fn runtime_view(
             .into_iter()
             .flat_map(|section| section.rows)
             .collect(),
+        hover: card.hover.rows,
     }
 }
 
@@ -668,6 +688,9 @@ fn endpoint_view(
         draft: state.draft,
         state_word: state.word,
         hover_text: state.hover_text,
+        role_word: state.role_word,
+        role_caption: state.role_caption,
+        hover: state.hover,
     }
 }
 
@@ -786,116 +809,11 @@ fn rollup(runtime: &Runtime) -> Health {
     )
 }
 
-/// The health word of a rolled-up health, in the vocabulary the canvas draws.
 /// The kind of a Connect failure whose refusal said that a token is missing or was rejected (the
 /// run-target Connect, `trust-lsp.runTargets`, classifies it by the refusal's code).
 const AUTH_FAILURE: &str = "workspace_permission";
 
-/// One control a runtime node offers (specification 25 §5.5): the message the canvas sends, its
-/// label, whether it is the node's primary control, and whether it can run now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RuntimeNodeControl {
-    /// `startLocalSimulator`, `stopLocalSimulator`, `managedStart`, `managedStop`,
-    /// `runtimeConnect`, `runtimeDisconnect`, `setAuthToken`, `setAsRunTarget`, `openRuntimeLogs`,
-    /// `openRuntimeSettings`, or `none` for a control that shows progress only.
-    pub action: &'static str,
-    /// The button's text.
-    pub label: &'static str,
-    /// `primary` or `secondary`.
-    pub kind: &'static str,
-    /// Whether it can run now.
-    pub enabled: bool,
-}
-
-/// Whose process a runtime node stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NodeOwner {
-    /// The extension's own simulator, which the extension starts and stops.
-    Simulator,
-    /// A runtime this computer manages (`fleet.toml`), started and stopped through its fleet.
-    Managed,
-    /// Any other runtime: the extension owns only its session.
-    Session,
-}
-
-/// What decides a runtime node's controls.
-struct NodeFacts<'a> {
-    /// Whose process the node stands for.
-    owner: NodeOwner,
-    /// Its health word.
-    health: &'a str,
-    /// Whether the extension holds a session to it.
-    attached: bool,
-    /// The control endpoint it is reached through.
-    control_endpoint: Option<&'a str>,
-    /// Whether its last Connect needs a token: none was given or the one given was refused.
-    auth_token_required: bool,
-}
-
-/// The controls of a runtime node (specification 25 §5.5), the primary one first. A runtime whose
-/// process the extension owns, its simulator or a managed runtime, is started and stopped; any
-/// other runtime is never stopped, only connected and disconnected. A Connect that needs a token
-/// makes Set auth token the primary control, with Connect kept as the retry. Every node can be set
-/// as the run target and opens its settings; logs exist for the simulator and managed runtimes.
-fn runtime_controls(node: &NodeFacts<'_>) -> Vec<RuntimeNodeControl> {
-    let control = |action, label, kind, enabled| RuntimeNodeControl {
-        action,
-        label,
-        kind,
-        enabled,
-    };
-    let primary = if node.owner == NodeOwner::Managed {
-        match node.health {
-            "connected" => control("managedStop", "Stop", "primary", true),
-            "stopped" => control("managedStart", "Start", "primary", true),
-            "pending" => control("none", "Updating…", "primary", false),
-            _ => control("managedStart", "Start", "primary", false),
-        }
-    } else if node.owner == NodeOwner::Simulator {
-        match node.health {
-            "pending" => control("none", "Starting…", "primary", false),
-            "connected" => control("stopLocalSimulator", "Stop", "primary", true),
-            _ => control("startLocalSimulator", "Start", "primary", true),
-        }
-    } else if node.attached {
-        control("runtimeDisconnect", "Disconnect", "primary", true)
-    } else if node.auth_token_required && node.control_endpoint.is_some() {
-        control("setAuthToken", "Set auth token", "primary", true)
-    } else {
-        control(
-            "runtimeConnect",
-            "Connect",
-            "primary",
-            node.control_endpoint.is_some(),
-        )
-    };
-    let mut controls = Vec::new();
-    if node.auth_token_required && node.control_endpoint.is_some() {
-        controls.push(if primary.action == "setAuthToken" {
-            control("runtimeConnect", "Connect", "secondary", true)
-        } else {
-            control("setAuthToken", "Set auth token", "secondary", true)
-        });
-    }
-    controls.insert(0, primary);
-    controls.push(control(
-        "setAsRunTarget",
-        "Set as run target",
-        "secondary",
-        true,
-    ));
-    if node.owner != NodeOwner::Session {
-        controls.push(control("openRuntimeLogs", "Logs", "secondary", true));
-    }
-    controls.push(control(
-        "openRuntimeSettings",
-        "Settings",
-        "secondary",
-        true,
-    ));
-    controls
-}
-
+/// The health word of a rolled-up health, in the vocabulary the canvas draws.
 fn health_word(health: Health) -> &'static str {
     match health {
         Health::Error => "error",
@@ -941,7 +859,3 @@ fn lower(parts: &[&str]) -> String {
 fn counted(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
-
-#[cfg(test)]
-#[path = "fleet_controls_tests.rs"]
-mod controls_tests;

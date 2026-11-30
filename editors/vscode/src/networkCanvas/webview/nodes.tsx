@@ -1,12 +1,7 @@
 import React, { memo, useState } from "react";
 import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
+import type { CanvasSummaryRow } from "../fleetModel";
 import { BusNode } from "./BusNode";
-import {
-  connectorConnectionLabel,
-  connectorHealthLabel,
-  connectorSignalsSummary,
-  discoveryConfidenceLabel,
-} from "./connectorPresentation";
 import { useEditMode, type AddSlotRequest } from "./editMode";
 import { protocolBadgeLabel, protocolColor, protocolName } from "./protocolMeta";
 import { t, tint } from "./theme";
@@ -73,46 +68,6 @@ export function healthColor(health: string): string {
       return t.danger;
     default:
       return t.idle; // not_configured / configured_policy / pending / unknown
-  }
-}
-
-// The role band text (uppercase). Local I/O has no remote role → "I/O".
-export function roleWord(protocol: string, role: string): string {
-  if (role === "draft") {
-    return "DRAFT";
-  }
-  switch (protocol) {
-    case "ethercat":
-      return "MASTER";
-    case "modbus_tcp":
-    case "modbus":
-      return "CLIENT";
-    case "opcua":
-      return role === "client" ? "CLIENT" : "SERVER";
-    case "ads":
-      return role === "server" ? "SERVER" : "CLIENT";
-    case "ads_server":
-      return "SERVER";
-    case "mqtt":
-      return "PUB/SUB";
-    case "mesh":
-      return "PEER";
-    case "discovery":
-      return "ADVERTISE";
-    case "realtime":
-    case "realtime_t0":
-      return "SAME-HOST";
-    case "runtime_cloud":
-    case "federation":
-      return "POLICY";
-    case "web":
-      return "SERVER";
-    case "gpio":
-    case "simulated":
-    case "loopback":
-      return "I/O";
-    default:
-      return (role || "").toUpperCase();
   }
 }
 
@@ -196,6 +151,11 @@ function StatusPill({ health, label, tone }: { health: string; label: string; to
   );
 }
 
+/** A hover card's rows as the server words them (specification 25 §5.15): label and value. */
+function serverRows(rows: readonly CanvasSummaryRow[] | undefined): Array<[string, string]> {
+  return (rows ?? []).map((row) => [row.label, row.value]);
+}
+
 // Hover-card: the "see more" details that don't belong on the minimal node body.
 function HoverCard({ title, rows }: { title: string; rows: Array<[string, string]> }) {
   return (
@@ -243,10 +203,7 @@ export const HostNode = memo(({ data }: NodeProps) => {
       })}
     >
       <NodeToolbar isVisible={hover} position={Position.Top}>
-        <HoverCard
-          title={d.label}
-          rows={[["detail", d.sub], ["health", d.health], ["runtimes", String(d.runtimeCount)], ["endpoints", String(d.endpointCount)]]}
-        />
+        <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
       {/* Title over status: hostname always shows in full; reachability sits on its own row. */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "9px 12px" }}>
@@ -280,7 +237,7 @@ export const ContainerNode = memo(({ data }: NodeProps) => {
       style={{ width: "100%", height: "100%", border: `1px dashed ${t.borderSubtle}`, borderRadius: t.radius, background: "transparent" }}
     >
       <NodeToolbar isVisible={hover} position={Position.Top}>
-        <HoverCard title={d.label} rows={[["image", d.image], ["status", d.status]]} />
+        <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 11px", color: t.text }}>
         <span style={{ display: "flex", color: t.textMuted }}>{ICONS.container}</span>
@@ -334,10 +291,7 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
       }}
     >
       <NodeToolbar isVisible={hover} position={Position.Top}>
-        <HoverCard
-          title={d.label}
-          rows={[["mode", d.mode], ["health", d.health], ["endpoints", String(d.endpointCount)], ["container", d.container ?? ""], ["detail", d.detail]]}
-        />
+        <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
       <Handle type="target" position={Position.Left} style={PORT_STYLE} />
       <Handle type="source" position={Position.Right} style={PORT_STYLE} />
@@ -429,18 +383,6 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
 });
 RuntimeNode.displayName = "RuntimeNode";
 
-function connectorRows(d: EndpointNodeData): Array<[string, string]> {
-  if (!d.connector) {
-    return [];
-  }
-  return [
-    ["Connection", connectorConnectionLabel(d.connector.state)],
-    ["Health", connectorHealthLabel(d.connector.health)],
-    ["Verification", discoveryConfidenceLabel(d.connector.confidence)],
-    ["Signals", connectorSignalsSummary(d.connector.point_counts)],
-  ];
-}
-
 // Layout (app-icon style): protocol name on top, role in a coloured band below.
 export const EndpointNode = memo(({ data }: NodeProps) => {
   const d = data as EndpointNodeData;
@@ -478,15 +420,15 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
         <HoverCard
           title={d.name}
           rows={[
-            // A plant's exact persisted ID and state are hover details (specification 47 §5.1).
+            // A plant's exact persisted ID and state are hover details (specification 47 §5.1); a connection's
+            // facts are the server's, as the panel's hover card words them (specification 25 §5.15).
             ...(d.kind === "plant"
-              ? ([["plant id", String(d.plantId ?? "")], ["state", String(d.state ?? "")]] as Array<[string, string]>)
-              : []),
-            ["protocol", protocolName(d.protocol)],
-            ["role", d.role],
-            ["health", d.health],
-            ...connectorRows(d),
-            ["detail", d.detail],
+              ? ([
+                  ["plant id", String(d.plantId ?? "")],
+                  ["state", String(d.state ?? "")],
+                  ["detail", d.detail],
+                ] as Array<[string, string]>)
+              : serverRows(d.hover)),
           ]}
         />
       </NodeToolbar>
@@ -547,7 +489,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
           textOverflow: "ellipsis",
         }}
       >
-        {draftLike ? "DRAFT" : roleWord(d.protocol, d.role)}
+        {d.roleWord ?? ""}
       </div>
       {hasSlaves && (
         <div style={{ flex: 1, overflow: "hidden", background: t.canvas }}>
@@ -593,7 +535,7 @@ export const ExternalNode = memo(({ data }: NodeProps) => {
       }}
     >
       <NodeToolbar isVisible={hover} position={Position.Top}>
-        <HoverCard title={d.label} rows={[["presents", d.sub], ["scope", "external system"]]} />
+        <HoverCard title={d.label} rows={serverRows(d.hover)} />
       </NodeToolbar>
       <Handle type="target" position={Position.Top} style={PORT_STYLE} />
       <Handle type="source" position={Position.Bottom} style={PORT_STYLE} />

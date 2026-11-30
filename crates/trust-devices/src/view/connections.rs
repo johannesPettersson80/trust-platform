@@ -239,16 +239,7 @@ fn connection(
     let role = endpoint.role.as_deref().unwrap_or_default().trim();
     let health = endpoint.health.trim();
     let draft = health::draft_like(protocol, role, health);
-    let live_dot = !draft && is_connected(health);
-    let shown = Shown {
-        id: ItemId(endpoint.id.clone()),
-        name: display_name(endpoint),
-        protocol_name: texts::protocol_name(protocol),
-        role_word: role_word(protocol, role),
-        state_word: graph::health_word(health),
-        dot: dot_of(endpoint),
-        live: live_dot,
-    };
+    let shown = shown(endpoint);
     let schema = catalog.and_then(|catalog| catalog.protocol(protocol));
     let io_values: &[IoValue] =
         if owning.simulator && PROCESS_IMAGE.contains(&protocol) && is_connected(health) {
@@ -323,6 +314,44 @@ fn dot_of(endpoint: &Endpoint) -> Tone {
     } else {
         health::tone_of(health)
     }
+}
+
+/// What `endpoint` shows: its name, its protocol's product name, its role word, the product word
+/// of its health, and its dot, which pulses only while it is connected and no draft.
+fn shown(endpoint: &Endpoint) -> Shown {
+    let protocol = endpoint.protocol.trim();
+    let role = endpoint.role.as_deref().unwrap_or_default().trim();
+    let health = endpoint.health.trim();
+    Shown {
+        id: ItemId(endpoint.id.clone()),
+        name: display_name(endpoint),
+        protocol_name: texts::protocol_name(protocol),
+        role_word: role_word(protocol, role),
+        state_word: graph::health_word(health),
+        dot: dot_of(endpoint),
+        live: !health::draft_like(protocol, role, health) && is_connected(health),
+    }
+}
+
+/// The facts a connection shows on hover, as the canvas's hover card shows them too
+/// (specification 25 §5.15): its protocol, role and state, its connector's rows and its detail.
+pub(crate) fn hover_summary(endpoint: &Endpoint) -> Vec<Row> {
+    hover_rows(
+        &shown(endpoint),
+        &live::connector_rows(endpoint.connector.as_ref()),
+        &runtimes::clean_detail(&endpoint.detail),
+    )
+}
+
+/// The role word of a connection and the word its inspector's kind writes, such as `PUB/SUB` and
+/// `Pub/Sub` (specification 25 §5.13), as the canvas shows them too.
+pub(crate) fn role_words(endpoint: &Endpoint) -> (String, String) {
+    let word = role_word(
+        endpoint.protocol.trim(),
+        endpoint.role.as_deref().unwrap_or_default().trim(),
+    );
+    let caption = role_caption(&word);
+    (word, caption)
 }
 
 /// The facts on hover: the protocol, role and state, the connector rows and the detail.

@@ -37,6 +37,12 @@ export interface CanvasFleetEndpoint {
   readonly stateWord: string;
   /** Its state and detail as a link to it shows them on hover. */
   readonly hoverText: string;
+  /** The role word of its band, `DRAFT` for a draft. */
+  readonly roleWord: string;
+  /** Its role word as its inspector's kind writes it, such as `Pub/Sub`. */
+  readonly roleCaption: string;
+  /** The facts its hover card shows, as the panel's hover card of the connection shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 /** A row of a connection's summary, as the server words it. */
@@ -91,6 +97,8 @@ export interface CanvasFleetRuntime {
   readonly stateWord: string;
   /** Its inspector's rows as the panel's inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the runtime shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 /** One control of a runtime node, as the language server gives it. */
@@ -109,6 +117,8 @@ export interface CanvasFleetContainer {
   readonly runtimes: readonly CanvasFleetRuntime[];
   /** Its inspector's rows as the panel's container inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows: its image and state. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetHost {
@@ -124,6 +134,8 @@ export interface CanvasFleetHost {
   readonly reachabilityWord: string;
   /** Its inspector's rows as the panel's computer inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the computer shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetLink {
@@ -151,6 +163,8 @@ export interface CanvasFleetExternal {
   readonly presents: string;
   /** Its inspector's rows as the panel's system card words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the system shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetFault {

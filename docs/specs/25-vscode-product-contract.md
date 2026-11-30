@@ -1745,7 +1745,9 @@ notices:
   panel's inspector shows: the summary of its settings when the catalog
   describes its protocol (§5.2), else its protocol, role and state, also while
   the canvas holds no catalog (§5.13), its band's word (`DRAFT` for a draft,
-  §5.3) and its state and detail as a link to it shows them on hover; the
+  §5.3), its role word and the word its inspector's kind writes (§5.13), and
+  its state and detail as a link to it shows them on hover; each node's hover
+  card, as the panel's hover card of the item words it; the
   links, each with its status's word and its status and detail on hover as the
   panel words them (§5.5); the shared and external
   systems, each with its label, what it presents and its inspector's rows as

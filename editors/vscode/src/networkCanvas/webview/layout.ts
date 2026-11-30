@@ -161,6 +161,7 @@ export function buildGraph(
         // Its state word and inspector rows, worded by the server (specification 25 §5.15).
         stateWord: rt.stateWord,
         summary: rt.summary,
+        hover: rt.hover,
         // `plants` is populated only when the project simulation service has
         // attached its typed configuration to this runtime. That is the
         // capability boundary; runtime IDs and display names are not.
@@ -201,6 +202,9 @@ export function buildGraph(
           // Whether it is a draft and its band's word, as the server words them (specification 25 §5.15).
           draft: ep.draft,
           stateWord: ep.stateWord,
+          roleWord: ep.roleWord,
+          roleCaption: ep.roleCaption,
+          hover: ep.hover,
           category: ep.category,
           profile: ep.profile,
           display_name: ep.display_name,
@@ -347,6 +351,7 @@ export function buildGraph(
         endpointCount: hostEndpointCount,
         reachabilityWord: host.reachabilityWord,
         summary: host.summary,
+        hover: host.hover,
       },
       style: { width: size.w, height: size.h },
       draggable: true,
@@ -376,7 +381,7 @@ export function buildGraph(
         type: "container",
         parentId: host.id,
         position: { x, y: rowY },
-        data: { label: c.name, image: c.image, status: c.status, summary: c.summary },
+        data: { label: c.name, image: c.image, status: c.status, summary: c.summary, hover: c.hover },
         style: { width: inner.w, height: inner.h },
         draggable: false,
         selectable: true,
@@ -488,6 +493,7 @@ export function buildGraph(
         label: ext.label ?? ext.name,
         sub: ext.presents ?? "",
         summary: ext.summary,
+        hover: ext.hover,
         dimmed: Boolean(ext.dimmed) || externalDimmed(ext.id),
       },
       style: { width: EXT_W, height: EXT_H },

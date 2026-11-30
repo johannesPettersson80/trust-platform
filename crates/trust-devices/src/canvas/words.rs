@@ -10,8 +10,8 @@ use crate::texts::devices::status_and_detail;
 use crate::texts::graph as texts;
 use crate::topology::Endpoint;
 use crate::view::devices::{self, Graph};
-use crate::view::health;
 use crate::view::types::{Inspector, Row};
+use crate::view::{connections, health};
 
 /// The rows of every section of a panel inspector, in order.
 pub(super) fn rows_of(inspector: &Inspector) -> Vec<Row> {
@@ -35,6 +35,7 @@ pub(super) fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> 
         summary: card
             .map(|card| rows_of(&card.inspector))
             .unwrap_or_default(),
+        hover: card.map(|card| card.hover.rows.clone()).unwrap_or_default(),
     }
 }
 
@@ -64,6 +65,13 @@ pub(super) struct EndpointState {
     pub(super) word: String,
     /// Its health's product word and its detail, as a link to it shows them on hover.
     pub(super) hover_text: String,
+    /// The role word of its band, `DRAFT` for a draft (§5.13).
+    pub(super) role_word: String,
+    /// Its role word as its inspector's kind writes it, such as `Pub/Sub`.
+    pub(super) role_caption: String,
+    /// The facts its hover card shows: its protocol, role and state, its connector's rows and its
+    /// detail.
+    pub(super) hover: Vec<Row>,
 }
 
 /// The words of `endpoint`'s state, as the panel words them.
@@ -74,13 +82,14 @@ pub(super) fn endpoint_state(endpoint: &Endpoint) -> EndpointState {
         &endpoint.health,
     );
     let health = texts::health_word(&endpoint.health);
+    let (role_word, role_caption) = connections::role_words(endpoint);
+    let draft_word = || connection_texts::DRAFT.to_owned();
     EndpointState {
         draft,
-        word: if draft {
-            connection_texts::DRAFT.to_owned()
-        } else {
-            health.clone()
-        },
+        word: if draft { draft_word() } else { health.clone() },
         hover_text: status_and_detail(&health, &endpoint.detail),
+        role_word: if draft { draft_word() } else { role_word },
+        role_caption,
+        hover: connections::hover_summary(endpoint),
     }
 }

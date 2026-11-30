@@ -125,6 +125,10 @@ fn a_container_shows_its_image_state_and_runtimes() {
     let fleet = fleet(boxed);
     let container = &host(&fleet, "host:plc-01").containers[0];
     assert_eq!(
+        pairs(&container.hover),
+        vec![("Image", "trust/runtime:0.44"), ("State", "running")]
+    );
+    assert_eq!(
         pairs(&container.summary),
         vec![
             ("Image", "trust/runtime:0.44"),
@@ -237,5 +241,89 @@ fn an_endpoint_and_a_link_carry_the_panels_words() {
     assert_eq!(
         (broker.status_word.as_str(), broker.hover_text.as_str()),
         ("Degraded", "Degraded — Broker is slow.")
+    );
+}
+
+#[test]
+fn every_node_carries_the_panels_hover_rows_and_role_words() {
+    // Specification 25 §5.12, §5.13 and §5.15: each node's hover card says what the panel's hover
+    // card of the item says: a computer's host name, system, state and counts; a runtime's state,
+    // address, connections and detail; a connection's protocol, role and state and its detail; a
+    // system's presents, state and scope. A connection's band shows its role word (`PUB/SUB` for
+    // MQTT, `DRAFT` for a draft) and its inspector's kind the caption (`Pub/Sub`, `Peer`). A wrong
+    // implementation keeps the canvas's raw rows (`health: connected`) or its own role words.
+    let fleet = fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker link",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mesh:0",
+                "mesh",
+                "Mesh",
+                "pending",
+                "Two configured peers.",
+            ),
+        ],
+        &json!([{
+            "id": "link:broker", "from": "endpoint:RESOURCE:mqtt:0", "to": "external:broker",
+            "protocol": "mqtt", "role": "client", "direction": "outbound", "same_host": false,
+            "status": "connected", "secure": false,
+        }]),
+        &json!([{ "id": "external:broker", "name": "Broker", "kind": "broker", "direction": "outbound" }]),
+    ));
+    assert_eq!(
+        pairs(&host(&fleet, "host:plc-01").hover),
+        vec![
+            ("Host name", "plc-01"),
+            ("System", "Linux x86_64"),
+            ("State", "Reachable"),
+            ("Runtimes", "1"),
+            ("Connections", "2"),
+        ]
+    );
+    let line = runtime(&fleet, "line");
+    assert_eq!(
+        pairs(&line.hover),
+        vec![
+            ("State", "Running"),
+            ("Address", "10.0.0.5:9901"),
+            ("Connections", "2"),
+            ("Detail", "Running."),
+        ]
+    );
+    let broker_link = connection(line, "Broker link");
+    assert_eq!(
+        (
+            broker_link.role_word.as_str(),
+            broker_link.role_caption.as_str()
+        ),
+        ("PUB/SUB", "Pub/Sub")
+    );
+    assert_eq!(
+        pairs(&broker_link.hover),
+        vec![
+            ("Protocol", "MQTT"),
+            ("Role", "PUB/SUB"),
+            ("State", "Connected"),
+            ("Detail", "Up."),
+        ]
+    );
+    let mesh = connection(line, "Mesh");
+    assert_eq!(
+        (mesh.role_word.as_str(), mesh.role_caption.as_str()),
+        ("DRAFT", "Peer")
+    );
+    assert_eq!(
+        pairs(&external(&fleet, "external:broker").hover),
+        vec![
+            ("Presents", "MQTT broker"),
+            ("State", "Connected"),
+            ("Scope", "external system"),
+        ]
     );
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AdsClientSummary } from "./AdsClientSummary";
 import type { AdsClientSummaryModel } from "./adsClientSummaryModel";
-import { healthColor, roleWord } from "./nodes";
+import { healthColor } from "./nodes";
 import { protocolColor, protocolName } from "./protocolMeta";
 import { t, tint } from "./theme";
 import { Field, valuesFor } from "./SchemaFields";
@@ -61,15 +61,6 @@ function serverSummaryRows(d: Record<string, unknown>): Array<[string, string, b
   ]);
 }
 
-// The compact node band shows the role as terse nomenclature (CLIENT / PUB/SUB). In the roomier
-// inspector eyebrow we render it as a calm sentence-case descriptor instead of a shouted all-caps badge.
-function roleCap(protocol: string, role: string): string {
-  const w = roleWord(protocol, role);
-  if (w === "PUB/SUB") return "Pub/Sub";
-  if (w === "I/O") return "I/O";
-  if (w === "SAME-HOST") return "Same-host";
-  return w.charAt(0) + w.slice(1).toLowerCase();
-}
 
 function editBreadcrumb(protocol: string): string {
   return `Edit ${protocolName(protocol)}`;
@@ -273,7 +264,7 @@ function SummaryView({
     title = adsSummary ? "ADS device" : protocolName(protocol);
     kindLabel = adsSummary
       ? "ADS connection"
-      : `${roleCap(protocol, str(d.role))} · ${str(d.kind) === "field" ? "device" : "endpoint"}`;
+      : `${str(d.roleCaption)} · ${str(d.kind) === "field" ? "device" : "endpoint"}`;
     accent = protocolColor(protocol);
     health = str(d.health);
     if (!adsSummary) {
@@ -306,7 +297,7 @@ function SummaryView({
       case "endpoint":
         // Endpoint without a loaded schema: the server's rows, its protocol, role and state.
         title = str(d.name) || protocolName(protocol);
-        kindLabel = `${roleCap(protocol, str(d.role))} · endpoint`;
+        kindLabel = `${str(d.roleCaption)} · endpoint`;
         health = str(d.health);
         rows.push(...serverSummaryRows(d));
         break;

@@ -110,6 +110,7 @@ function simulatorFleet(health: string): CanvasFleet {
         endpointCount: 0,
         reachabilityWord: "Reachable",
         summary: [],
+        hover: [],
         containers: [],
         runtimes: [
           {
@@ -131,6 +132,7 @@ function simulatorFleet(health: string): CanvasFleet {
               { label: "State", value: health === "connected" ? "Running" : "Stopped", wide: false },
               { label: "Mode", value: health === "connected" ? "Simulation ×7 of ×10" : "Simulator", wide: false },
             ],
+            hover: [],
           },
         ],
       },

@@ -17,13 +17,7 @@ import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
 import { applyFilter, filterReport } from "../../networkCanvas/webview/filter";
-import {
-  connectorConnectionLabel,
-  connectorHealthLabel,
-  connectorSignalsSummary,
-  discoveryConfidenceLabel,
-  discoverySourceLabel,
-} from "../../networkCanvas/webview/connectorPresentation";
+import { discoveryConfidenceLabel, discoverySourceLabel } from "../../networkCanvas/webview/connectorPresentation";
 import {
   visibleSchemaFields,
   type CommProtocolSchema,
@@ -309,17 +303,11 @@ suite("Network Canvas", function () {
     });
   });
 
+  // A connection's connector rows (Connection, Health, Verification, Signals) are the server's, in the
+  // hover card the panel words (specification 25 §5.15): the Rust test `connector_rows_use_product_words`.
   test("connector status presentation uses first-user vocabulary", () => {
-    assert.strictEqual(connectorConnectionLabel("ready"), "Ready");
-    assert.strictEqual(connectorConnectionLabel("not_ready"), "Needs attention");
-    assert.strictEqual(connectorHealthLabel("ok"), "OK");
-    assert.strictEqual(connectorHealthLabel("degraded"), "Degraded");
     assert.strictEqual(discoveryConfidenceLabel("port_reachable"), "Port reachable only");
     assert.strictEqual(discoverySourceLabel("tcp_connect"), "Known address");
-    assert.strictEqual(
-      connectorSignalsSummary({ good: 1, degraded: 1, unavailable: 1 }),
-      "1 good, 2 need attention"
-    );
     assert.ok(!discoveryConfidenceLabel("port_reachable").includes("tcp-only"));
     assert.ok(!discoveryConfidenceLabel("port_reachable").includes("port_reachable"));
     assert.ok(!discoverySourceLabel("tcp_connect").includes("tcp_connect"));
