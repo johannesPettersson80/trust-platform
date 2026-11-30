@@ -649,7 +649,8 @@ mod tests {
             opcua_expose
                 .get("label")
                 .and_then(serde_json::Value::as_str),
-            Some("Exposed globals")
+            Some("Published variables"),
+            "the patterns match globals and program variables, so the field is no list of globals"
         );
         assert_eq!(
             opcua_expose.get("help").and_then(serde_json::Value::as_str),
