@@ -48,6 +48,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
     readonly runtime_state: string;
     readonly starting: boolean;
     readonly io_values: boolean;
+    /** The speed words of the simulator's latest status read (specification 35 B9.2): `×10`, or empty at 1×. */
+    readonly speed_text: string;
   };
   /** The last failure of a start or a Connect. */
   readonly failure?: {

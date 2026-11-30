@@ -49,6 +49,10 @@ pub(crate) struct Facts {
     pub(crate) simulator_failed: bool,
     /// The message of the simulator's failed start, which the banner and the issues list show.
     pub(crate) simulator_failure: Option<String>,
+    /// The speed words of the simulator's latest status read (`simulation_speed_text`,
+    /// specification 35 B9.2): `×10` or `×7 of ×10`, and empty at 1× and before a read. The
+    /// simulator's Mode row names them while it runs.
+    pub(crate) simulator_speed_text: String,
     /// In online mode, the target of the project's control endpoint and how it answered.
     pub(crate) project_target: Option<ProjectTarget>,
     /// Each runtime's `status` answer, by the control endpoint it answered on.
@@ -128,6 +132,9 @@ pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<
         simulator: topology.simulator.state,
         simulator_failed: topology.simulator.failure.is_some(),
         simulator_failure: topology.simulator.failure.clone(),
+        // The panel's gather asks the simulator for no status, so it has no speed words to name;
+        // the canvas sends its latest read (specification 25 §5.15).
+        simulator_speed_text: String::new(),
         project_target: gathered
             .targets
             .iter()

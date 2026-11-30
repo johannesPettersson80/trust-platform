@@ -125,11 +125,10 @@ export interface NCRuntime {
   // Projection of the shared selected run target store. This is visual feedback only; the sidebar
   // remains the lifecycle/action owner.
   runTarget?: boolean;
-  // The local simulator's speed while it runs (specification 46, §6.1): configured, and achieved once measured;
-  // and the speed words the runtime gives for them (specification 35, B9.2).
-  simulationTimeScale?: number;
-  simulationAchievedTimeScale?: number;
-  simulationSpeedText?: string;
+  // Its state and inspector rows as the server words them, by the panel's rules (specification 25 §5.2
+  // and §5.15); the simulator's Mode row names its speed words while it runs (specification 35 B9.2).
+  stateWord?: string;
+  summary?: readonly CanvasSummaryRow[];
   endpoints: NCEndpoint[];
   plants?: NCPlant[];
   // `Identify`: whether it can be asked now, and why not (server's answer).
@@ -310,10 +309,9 @@ export interface RuntimeNodeData extends Record<string, unknown> {
   managed?: boolean;
   managedName?: string;
   runTarget?: boolean;
-  // The local simulator's speed while it runs (see NCRuntime).
-  simulationTimeScale?: number;
-  simulationAchievedTimeScale?: number;
-  simulationSpeedText?: string;
+  // Its state and inspector rows as the server words them (see NCRuntime).
+  stateWord?: string;
+  summary?: readonly CanvasSummaryRow[];
   plantSimulationSupported: boolean;
   plantDropState?: "eligible" | "current" | "ineligible";
   plantDropLabel?: string;

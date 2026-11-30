@@ -45,6 +45,9 @@ pub struct CanvasSimulator {
     pub starting: bool,
     /// Whether the simulator reports I/O values.
     pub io_values: bool,
+    /// The speed words of the simulator's latest status read (`simulation_speed_text`,
+    /// specification 35 B9.2): `×10` or `×7 of ×10`, and empty at 1× and before a read.
+    pub speed_text: String,
 }
 
 /// The last failure of a start or a Connect.

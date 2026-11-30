@@ -33,7 +33,7 @@ import { t } from "../../networkCanvas/webview/theme";
 import { visibleFaultsForValidationState } from "../../networkCanvas/webview/faults";
 
 /** The extension's lifecycle while the simulator runs. */
-const RUNNING = { running: true, runtime_state: "running", starting: false, io_values: false };
+const RUNNING = { running: true, runtime_state: "running", starting: false, io_values: false, speed_text: "" };
 
 /** The endpoint the canvas reached the runtime of these tests at. */
 const LINE_ENDPOINT = "tcp://192.168.77.10:5680";

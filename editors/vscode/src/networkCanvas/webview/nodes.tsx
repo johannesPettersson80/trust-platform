@@ -379,10 +379,7 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <StatusPill
-            health={d.health}
-            label={healthStatusLabel(String(d.lifecycleState ?? d.health))}
-          />
+          <StatusPill health={d.health} label={d.stateWord} />
           {d.runTarget === true && (
             <span
               title="Selected run target"

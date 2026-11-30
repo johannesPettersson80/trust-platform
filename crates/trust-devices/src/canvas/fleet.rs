@@ -18,7 +18,6 @@ use super::views::{self, AdsClientSummaryView};
 use super::wire;
 use crate::inputs::Facts;
 use crate::panes::forms::Catalog;
-use crate::request::RunMode;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
 use crate::view::health::{self, Health};
@@ -128,6 +127,13 @@ pub struct FleetRuntimeView {
     pub controls: Vec<RuntimeNodeControl>,
     /// Whether a search can start from it, and why not (specification 25 §2).
     pub discovery: DiscoveryOrigin,
+    /// Its state, worded as the panel's card words it (specification 25 §5.2): the word of its
+    /// node's band.
+    pub state_word: String,
+    /// The rows of its inspector, as the panel's inspector shows them (specification 25 §5.15):
+    /// State, Run target, Mode (the simulator's with its speed words while it runs,
+    /// specification 35 B9.2), Address, Connections and Container, each when it applies.
+    pub summary: Vec<Row>,
 }
 
 /// Whether a search can start from a runtime: from one the extension is attached to or that runs.
@@ -262,7 +268,7 @@ pub struct FleetFault {
 /// the simulator's node (specification 25 §5.6); `query` is the canvas's search.
 pub(super) fn project(
     topology: &Topology,
-    run_mode: RunMode,
+    facts: &Facts,
     query: &str,
     failure: Option<&CanvasFailure>,
     catalog: Option<&Catalog>,
@@ -273,16 +279,12 @@ pub(super) fn project(
         .filter(|failure| failure.kind == AUTH_FAILURE)
         .and_then(|failure| failure.endpoint.as_deref())
         .map(str::trim);
-    let facts = Facts {
-        mode: run_mode,
-        ..Facts::default()
-    };
     let search = Search::new(query);
     let this_computer = topology.this_computer.as_deref();
     let hosts: Vec<FleetHostView> = topology
         .hosts
         .iter()
-        .map(|host| host_view(host, this_computer, &facts, &search, auth_endpoint, catalog))
+        .map(|host| host_view(host, this_computer, facts, &search, auth_endpoint, catalog))
         .collect();
     let runtime_count: usize = hosts.iter().map(|host| host.runtime_count).sum();
     let endpoint_count: usize = hosts.iter().map(|host| host.endpoint_count).sum();
@@ -357,16 +359,43 @@ fn host_view(
 ) -> FleetHostView {
     let heading = computers::heading(host, this_computer, None);
     let haystack = lower(&[&host.hostname, &host.os, &host.arch, &host.ips.join(" ")]);
+    let place = runtimes::Place {
+        computer: &heading,
+        container: None,
+        container_framed: true,
+    };
     let bare: Vec<FleetRuntimeView> = host
         .runtimes
         .iter()
-        .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint, catalog))
+        .map(|runtime| {
+            runtime_view(
+                runtime,
+                facts,
+                search,
+                &haystack,
+                auth_endpoint,
+                catalog,
+                place,
+            )
+        })
         .collect();
     let containers: Vec<FleetContainerView> = host
         .containers
         .iter()
         .map(|container| {
-            container_view(container, facts, search, &haystack, auth_endpoint, catalog)
+            let place = runtimes::Place {
+                container: Some(container.name.as_str()),
+                ..place
+            };
+            container_view(
+                container,
+                facts,
+                search,
+                &haystack,
+                auth_endpoint,
+                catalog,
+                place,
+            )
         })
         .collect();
     let all = || {
@@ -398,6 +427,7 @@ fn container_view(
     host: &str,
     auth_endpoint: Option<&str>,
     catalog: Option<&Catalog>,
+    place: runtimes::Place<'_>,
 ) -> FleetContainerView {
     let haystack = format!(
         "{host} {}",
@@ -411,7 +441,17 @@ fn container_view(
         runtimes: container
             .runtimes
             .iter()
-            .map(|runtime| runtime_view(runtime, facts, search, &haystack, auth_endpoint, catalog))
+            .map(|runtime| {
+                runtime_view(
+                    runtime,
+                    facts,
+                    search,
+                    &haystack,
+                    auth_endpoint,
+                    catalog,
+                    place,
+                )
+            })
             .collect(),
     }
 }
@@ -423,6 +463,7 @@ fn runtime_view(
     parent: &str,
     auth_endpoint: Option<&str>,
     catalog: Option<&Catalog>,
+    place: runtimes::Place<'_>,
 ) -> FleetRuntimeView {
     let haystack = format!(
         "{parent} {}",
@@ -470,6 +511,9 @@ fn runtime_view(
         auth_token_required,
     });
     let name = runtimes::display_name(runtime, owner);
+    // The node's band and inspector word its state and rows as the panel's card does
+    // (specification 25 §5.2 and §5.15).
+    let card = runtimes::card_for(runtime, place, facts, owner);
     let discovery_ready = runtime.attached || health == "connected";
     let discovery = DiscoveryOrigin {
         ready: discovery_ready,
@@ -504,6 +548,13 @@ fn runtime_view(
         identify: identify(runtime),
         controls,
         discovery,
+        state_word: card.state.word,
+        summary: card
+            .inspector
+            .sections
+            .into_iter()
+            .flat_map(|section| section.rows)
+            .collect(),
     }
 }
 

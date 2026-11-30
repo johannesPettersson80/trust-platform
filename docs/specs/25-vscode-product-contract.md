@@ -1717,7 +1717,8 @@ notices:
   endpoint of the extension's own simulator while it serves the live data, the
   run mode, the search, and the candidates of the last search; and the
   extension's own facts: the simulator's lifecycle (running, starting, whether
-  it reports I/O values), the last start or Connect failure, the catalog
+  it reports I/O values, and the speed words of its latest status read,
+  specification 35 B9.2), the last start or Connect failure, the catalog
   (`comm.schema`) and `comm.capabilities` of the runtime that serves the live
   data, the managed runtimes with their state, the session (the attached
   endpoint and the selected run target), and the add flow (its step, the
@@ -1733,7 +1734,10 @@ notices:
   draft of the open add form and the first device asked for; each computer's
   heading, detail and reachability; each runtime's product name, rolled-up
   health, control endpoint, managed state and whether `Identify` can be asked
-  (§5.12); each connection's product name, health, whether it needs attention,
+  (§5.12), and its state word and its inspector's rows as the panel words them
+  (§5.12): state and detail, run target, mode, address, connections count and
+  container, each when it applies, the simulator's mode naming its speed words
+  while it runs (`Simulation ×10`, specification 35 B9.2); each connection's product name, health, whether it needs attention,
   whether the search dims it, the target its browse pane opens with, an ADS
   client's summary (§5.13), and for any other connection the summary that the
   panel's inspector shows: the summary of its settings when the catalog

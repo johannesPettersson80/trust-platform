@@ -18,6 +18,7 @@ use super::local::{
 use super::views;
 use super::wire;
 use super::CANVAS_SCHEMA_VERSION;
+use crate::inputs::{Facts, TOOL_VERSION};
 use crate::request::RunMode;
 use crate::topology::{
     self, MergedReports, RuntimeOrigin, RuntimeReport, Topology, TopologyInputs, TopologyIssue,
@@ -195,9 +196,20 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     let topology_error = banner(&merged.issues);
     let configured = configured_connections(&merged);
     let catalog = catalog::of(request.schema.as_ref());
+    // The facts the panel words a runtime's card by (specification 25 §5.15): the run mode, the
+    // simulator's lifecycle and failed start as the panel reads them, and its speed words.
+    let facts = Facts {
+        mode: request.run_mode,
+        simulator: inputs.simulator.state,
+        simulator_failed: inputs.simulator.failure.is_some(),
+        simulator_failure: inputs.simulator.failure.clone(),
+        simulator_speed_text: request.simulator.speed_text.trim().to_owned(),
+        tool_version: TOOL_VERSION,
+        ..Facts::default()
+    };
     let mut fleet = fleet::project(
         &merged,
-        request.run_mode,
+        &facts,
         &request.search_query,
         request.failure.as_ref(),
         catalog.as_ref(),

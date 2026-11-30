@@ -1,11 +1,10 @@
 // Maps the graph that `trust-lsp.devicesTopology` answers into the React Flow canvas graph contract.
 // Every rule of the graph is the server's (crates/trust-devices/src/canvas; specification 25 §5.15):
 // the drawn simulator and its connections, the managed runtimes, the session's marks, a failed
-// Connect, the faults, the banner and the summary. Here the answer gets the canvas's title, the
-// simulator's speed read and the project's simulated plants.
+// Connect, the runtimes' state words and inspector rows, the faults, the banner and the summary.
+// Here the answer gets the canvas's title and the project's simulated plants.
 import type { CanvasFleet, CanvasFleetRuntime } from "./fleetModel";
 import { canvasGraphSummary, LOCAL_RUNTIME_NODE_ID } from "./webview/types";
-import { latestSimulatorSpeedRead } from "../simulationSpeed";
 import type { NCGraph, NCPlant, NCRuntime } from "./webview/types";
 
 export { canvasGraphSummary, runtimeEmptyMessage } from "./webview/types";
@@ -55,6 +54,8 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
     identify: rt.identify,
     controls: rt.controls as NCRuntime["controls"],
     discovery: rt.discovery,
+    stateWord: rt.stateWord,
+    summary: rt.summary,
     endpoints: rt.endpoints.map((ep) => ({
       id: ep.id,
       kind: ep.kind,
@@ -74,17 +75,6 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       children: ep.children ? ep.children.map((s) => ({ ...s })) : undefined,
     })),
   };
-  // The speed is shown only while the drawn simulator runs, from its latest status read
-  // (specification 35, B9.2); a stopped simulator carries none.
-  const speed =
-    rt.id === LOCAL_RUNTIME_NODE_ID && rt.health === "connected"
-      ? latestSimulatorSpeedRead()
-      : undefined;
-  if (speed) {
-    runtime.simulationTimeScale = speed.configured;
-    runtime.simulationAchievedTimeScale = speed.achieved;
-    runtime.simulationSpeedText = speed.speedText;
-  }
   return runtime;
 }
 
