@@ -111,17 +111,19 @@ The converter turns these blocks into Structured Text:
 
 - **PLC I/O:** Digital Write sets a digital output (`%QX0.0 := TRUE`), and Digital Read reads a
   digital input (`%IX0.0`).
-- **Logic:** `if` without `else`, the comparisons `=`, `<>`, `<`, `>`, `<=` and `>=`, and `true` and
-  `false`.
-- **Loops:** `repeat while` and `repeat until`. A loop runs inside one scan, and the scan ends only
-  when the loop does, so never loop over the whole program, as `repeat while true` would: the
-  runtime stops a scan that does not end with an execution-limit fault, and the task already runs
-  the program again at every scan. Take one step per scan and keep the state in variables, as the
-  snake does.
-- **Variables:** set and get a variable. A variable keeps its value from scan to scan.
+- **Logic:** `if` with `else if` and `else`, the comparisons `=`, `<>`, `<`, `>`, `<=` and `>=`,
+  `and`, `or` and `not`, and `true` and `false`.
+- **Loops:** `repeat while`, `repeat until` and `count with`, and `break out` and `continue with next
+  iteration` inside a loop. A loop runs inside one scan, and the scan ends only when the loop does,
+  so never loop over the whole program, as `repeat while true` would: the runtime stops a scan that
+  does not end with an execution-limit fault, and the task already runs the program again at every
+  scan. Take one step per scan and keep the state in variables, as the snake does.
+- **Variables:** set and get a variable, and `change by`. A variable keeps its value from scan to
+  scan.
 - **Math:** numbers, text, and the arithmetic `+`, `-`, `*`, `/` and `**`.
+- **Comments:** a comment block becomes a comment.
 
-The toolbox also offers timer, counter, `for`, Boolean-operation and further math blocks, which the
+The toolbox also offers timer, counter, `for each` and further math blocks, and functions, which the
 converter does not translate yet: each becomes a comment in the generated Structured Text, with a
 warning.
 

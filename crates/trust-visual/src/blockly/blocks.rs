@@ -6,17 +6,21 @@
 //! plugged into it in `inputs` (`{ "NAME": { "block": {…} } }`) and the block after it in `next`,
 //! either inline (`{ "block": {…} }`) or by id (`"next": "<id>"`).
 //!
-//! Each chain becomes Structured Text statements in order: `controls_if` an `IF`, the pre-tested
-//! `controls_whileUntil` a `WHILE` (its `UNTIL` mode negates the condition), `variables_set` an
-//! assignment and `io_digital_write` an assignment to a direct address; the value blocks
-//! (`logic_compare`, `math_arithmetic`, `variables_get`, `io_digital_read`, `logic_boolean`,
-//! `text`, `math_number`) become expressions. A declared variable without a type takes the type
-//! of the first value assigned to it (`BOOL` for a comparison, a Boolean or an input, `REAL` for a
-//! number with a decimal point, `INT` for other numbers and for arithmetic), and `BOOL` when
-//! nothing gives it one. An unknown block becomes a comment and a warning; a chain that leads back
-//! to itself stops with a warning.
+//! Each chain becomes Structured Text statements in order (specification 17 §3.3): `controls_if`
+//! an `IF` with its `ELSIF` and `ELSE` branches, the pre-tested `controls_whileUntil` a `WHILE`
+//! (its `UNTIL` mode negates the condition), `controls_for` a `FOR`, `controls_flow_statements`
+//! an `EXIT` or a `CONTINUE` inside a loop, `variables_set` an assignment, `math_change` an
+//! addition to a variable, `io_digital_write` an assignment to a direct address and `comment` a
+//! comment; the value blocks (`logic_compare`, `logic_operation`, `logic_negate`,
+//! `math_arithmetic`, `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`)
+//! become expressions. A declared variable without a type takes the type of the first value
+//! assigned to it (`BOOL` for a comparison, a logic operation, a negation, a Boolean or an input,
+//! `REAL` for a number with a decimal point, `INT` for other numbers and for arithmetic, and the
+//! type of the sum for a `math_change`), and `BOOL` when nothing gives it one. An unknown block
+//! becomes a comment and a warning; a chain that leads back to itself stops with a warning.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use crate::js;
 use crate::js::trim;
@@ -46,6 +50,15 @@ const ARITHMETIC_OPERATORS: [(&str, &str); 5] = [
     ("DIVIDE", "/"),
     ("POWER", "**"),
 ];
+
+/// The integer types of IEC 61131-3 (Table 10), which a `FOR` control variable may have
+/// (§7.3.3.4.2).
+const INTEGER_TYPES: [&str; 8] = [
+    "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT",
+];
+
+/// The operators of `logic_operation`, by the `OP` field.
+const LOGIC_OPERATORS: [(&str, &str); 2] = [("AND", "AND"), ("OR", "OR")];
 
 /// The Structured Text of a workspace.
 pub(super) struct Conversion {
@@ -191,6 +204,36 @@ fn operator_symbol(operators: &[(&str, &'static str)], op: &str, default: &str) 
         .map_or("", |(_, symbol)| *symbol)
 }
 
+/// How many `ELSIF` branches an `if` block has and whether it has an `ELSE`: as many as its
+/// `extraState` (`elseIfCount`, `hasElse`) or its inputs (`IF<n>`, `DO<n>`, `ELSE`) name, at most
+/// `MAX_NESTING` branches.
+fn if_shape(block: &Json) -> (usize, bool) {
+    let state = block.get("extraState");
+    let counted = state
+        .and_then(|state| state.get("elseIfCount"))
+        .and_then(|count| js::string(Some(count)).parse::<usize>().ok())
+        .unwrap_or(0);
+    let inputs = match block.get("inputs") {
+        Some(Json::Object(members)) => members.as_slice(),
+        _ => &[],
+    };
+    let named = inputs
+        .iter()
+        .filter_map(|(name, _)| {
+            name.strip_prefix("IF")
+                .or_else(|| name.strip_prefix("DO"))
+                .and_then(|branch| branch.parse::<usize>().ok())
+        })
+        .max()
+        .unwrap_or(0);
+    let has_else = state
+        .and_then(|state| state.get("hasElse"))
+        .and_then(Json::as_bool)
+        .unwrap_or(false)
+        || inputs.iter().any(|(name, _)| name == "ELSE");
+    (counted.max(named).min(MAX_NESTING), has_else)
+}
+
 #[derive(Default)]
 struct Converter<'a> {
     /// Every block reachable from the roots, by id; the first block with an id is kept.
@@ -203,6 +246,9 @@ struct Converter<'a> {
     names_by_id: HashMap<String, Option<&'a Json>>,
     /// The blocks being converted, to stop a chain that leads back into the block holding it.
     converting: HashSet<*const Json>,
+    /// How many loops hold the block being converted, so that `EXIT` and `CONTINUE` stay inside
+    /// one.
+    loop_depth: usize,
     errors: Vec<String>,
 }
 
@@ -336,12 +382,25 @@ impl<'a> Converter<'a> {
             if !path.insert(identity) {
                 continue;
             }
-            if block.str_at("type") == Some("variables_set") {
+            let assigned = match block.str_at("type") {
+                Some("variables_set") => {
+                    Some(self.expression_type(named_input_block(block, &["VALUE"])))
+                }
+                Some("controls_for") => Some(self.control_type(block)),
+                Some("math_change") => {
+                    let delta = self.expression_type(named_input_block(block, &["DELTA"]));
+                    let sum = if delta.as_deref() == Some("REAL") {
+                        "REAL"
+                    } else {
+                        "INT"
+                    };
+                    Some(Some(sum.to_owned()))
+                }
+                _ => None,
+            };
+            if let Some(Some(ty)) = assigned {
                 let name = self.variable_name(field(block, "VAR"));
-                let inferred = self.expression_type(named_input_block(block, &["VALUE"]));
-                if let Some(ty) = inferred
-                    && self.variable_type(&name).is_none_or(str::is_empty)
-                {
+                if self.variable_type(&name).is_none_or(str::is_empty) {
                     self.set_variable(name, ty);
                 }
             }
@@ -357,11 +416,28 @@ impl<'a> Converter<'a> {
         }
     }
 
+    /// The type that a `controls_for` gives its untyped control variable (specification 17
+    /// §3.3): that of the first of `FROM`, `TO` and `BY` that is a variable with an integer type,
+    /// as a number adapts to it, else that of `FROM`; an empty `FROM` reads 0, an `INT`.
+    fn control_type(&self, block: &Json) -> Option<String> {
+        let integer_variable = ["FROM", "TO", "BY"].iter().find_map(|name| {
+            let bound = named_input_block(block, &[name])
+                .filter(|bound| bound.str_at("type") == Some("variables_get"))?;
+            self.expression_type(Some(bound))
+                .filter(|ty| INTEGER_TYPES.contains(&ty.as_str()))
+        });
+        integer_variable.or_else(|| match named_input_block(block, &["FROM"]) {
+            Some(from) => self.expression_type(Some(from)),
+            None => Some("INT".to_owned()),
+        })
+    }
+
     /// The type a value block gives a variable it is assigned to.
     fn expression_type(&self, block: Option<&Json>) -> Option<String> {
         let block = block?;
         let ty = match block.str_at("type")? {
-            "logic_boolean" | "logic_compare" | "io_digital_read" => "BOOL",
+            "logic_boolean" | "logic_compare" | "logic_operation" | "logic_negate"
+            | "io_digital_read" => "BOOL",
             "math_number" => {
                 let value = match field(block, "NUM") {
                     None | Some(Json::Null) => "0".to_owned(),
@@ -451,7 +527,15 @@ impl<'a> Converter<'a> {
         match kind {
             "controls_if" => self.if_statement(block),
             "controls_whileUntil" => self.while_statement(block),
+            "controls_for" => self.for_statement(block),
+            "controls_flow_statements" => self.flow_statement(block),
             "logic_compare" => self.binary(block, &COMPARE_OPERATORS, "EQ"),
+            "logic_operation" => self.logic_operation(block),
+            "logic_negate" => {
+                // An empty input reads TRUE, as in Blockly's own generators.
+                let value = self.plugged_code(block, "BOOL", "TRUE");
+                format!("(NOT {value})")
+            }
             "math_arithmetic" => self.binary(block, &ARITHMETIC_OPERATORS, "ADD"),
             "variables_set" => {
                 let name = self.variable_name(field(block, "VAR"));
@@ -465,6 +549,12 @@ impl<'a> Converter<'a> {
                 format!("{address} := {value};")
             }
             "io_digital_read" => field_text(block, "ADDRESS", "%IX0.0"),
+            "math_change" => {
+                let name = self.variable_name(field(block, "VAR"));
+                let delta = self.plugged_code(block, "DELTA", "0");
+                format!("{name} := ({name} + {delta});")
+            }
+            "comment" => format!("(* {} *)", comment_text(&field_text(block, "TEXT", ""))),
             "logic_boolean" => field_text(block, "BOOL", "TRUE"),
             "text" => st_string(&field_text(block, "TEXT", "")),
             "math_number" => field_text(block, "NUM", "0"),
@@ -506,16 +596,130 @@ impl<'a> Converter<'a> {
         format!("({left} {symbol} {right})")
     }
 
+    /// `IF … ELSIF … ELSE … END_IF;`, with the branches that [`if_shape`] counts; an empty
+    /// condition reads FALSE.
     fn if_statement(&mut self, block: &'a Json) -> String {
-        let condition = match named_input_block(block, &["IF0", "IF"]) {
-            Some(condition) => self.block_code(condition),
-            None => "FALSE".to_owned(),
+        let (else_ifs, has_else) = if_shape(block);
+        let mut code = String::new();
+        for branch in 0..=else_ifs {
+            let (conditions, statements) = if branch == 0 {
+                (
+                    vec!["IF0".to_owned(), "IF".to_owned()],
+                    vec!["DO0".to_owned(), "DO".to_owned()],
+                )
+            } else {
+                (vec![format!("IF{branch}")], vec![format!("DO{branch}")])
+            };
+            let conditions: Vec<&str> = conditions.iter().map(String::as_str).collect();
+            let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
+            let condition = match named_input_block(block, &conditions) {
+                Some(condition) => self.block_code(condition),
+                None => "FALSE".to_owned(),
+            };
+            let statements = match named_input_block(block, &statements) {
+                Some(first) => self.statement_chain(first),
+                None => Vec::new(),
+            };
+            let keyword = if branch == 0 { "IF" } else { "\nELSIF" };
+            let _ = write!(code, "{keyword} {condition} THEN{}", indented(&statements));
+        }
+        if has_else {
+            let statements = match named_input_block(block, &["ELSE"]) {
+                Some(first) => self.statement_chain(first),
+                None => Vec::new(),
+            };
+            let _ = write!(code, "\nELSE{}", indented(&statements));
+        }
+        code.push_str("\nEND_IF;");
+        code
+    }
+
+    /// `(A AND B)` or `(A OR B)`. An empty operand does not change the result, as in Blockly's own
+    /// generators: it reads TRUE in `AND` and FALSE in `OR`; with both empty the block reads
+    /// FALSE.
+    fn logic_operation(&mut self, block: &'a Json) -> String {
+        let op = field(block, "OP");
+        let op = if js::truthy(op) {
+            js::string(op)
+        } else {
+            "AND".to_owned()
         };
-        let statements = match named_input_block(block, &["DO0", "DO"]) {
+        let symbol = operator_symbol(&LOGIC_OPERATORS, &op, "AND");
+        let left = plugged_value(block, "A").map(|value| self.block_code(value));
+        let right = plugged_value(block, "B").map(|value| self.block_code(value));
+        let neutral = if (left.is_none() && right.is_none()) || symbol == "OR" {
+            "FALSE"
+        } else {
+            "TRUE"
+        };
+        let left = left.unwrap_or_else(|| neutral.to_owned());
+        let right = right.unwrap_or_else(|| neutral.to_owned());
+        format!("({left} {symbol} {right})")
+    }
+
+    /// `FOR v := from TO to BY by DO … END_FOR;`; an empty `FROM` or `TO` reads 0 and an empty
+    /// `BY` 1. With `FROM`, `TO` and `BY` numbers it counts as Blockly does: down when `FROM` is
+    /// greater than `TO`, by the size of `BY` either way. A `BY` of 0 makes truST fault when the
+    /// loop starts (specification 06 §7, rule 7), so that block is a warning and a comment.
+    fn for_statement(&mut self, block: &'a Json) -> String {
+        let number = |name: &str, empty: f64| match plugged_value(block, name) {
+            None => Some(empty),
+            Some(value) if value.str_at("type") == Some("math_number") => {
+                js::number_from_text(&field_text(value, "NUM", "0"))
+            }
+            Some(_) => None,
+        };
+        let (from_number, to_number, by_number) =
+            (number("FROM", 0.0), number("TO", 0.0), number("BY", 1.0));
+        if by_number == Some(0.0) {
+            self.errors.push(format!(
+                "A for loop that counts by 0 faults when it starts: {}",
+                js::string(block.get("id"))
+            ));
+            return "(* A for loop that counts by 0 faults when it starts *)".to_owned();
+        }
+        let variable = self.variable_name(field(block, "VAR"));
+        let from = self.plugged_code(block, "FROM", "0");
+        let to = self.plugged_code(block, "TO", "0");
+        let by = match (from_number, to_number, by_number) {
+            (Some(from), Some(to), Some(by)) => {
+                let step = number_text(by.abs());
+                if from <= to {
+                    step
+                } else {
+                    format!("-{step}")
+                }
+            }
+            _ => self.plugged_code(block, "BY", "1"),
+        };
+        self.loop_depth += 1;
+        let statements = match named_input_block(block, &["DO"]) {
             Some(first) => self.statement_chain(first),
             None => Vec::new(),
         };
-        format!("IF {condition} THEN{}\nEND_IF;", indented(&statements))
+        self.loop_depth -= 1;
+        format!(
+            "FOR {variable} := {from} TO {to} BY {by} DO{}\nEND_FOR;",
+            indented(&statements)
+        )
+    }
+
+    /// `EXIT;` for `BREAK` and `CONTINUE;` for `CONTINUE` inside a loop; outside one the block is a
+    /// warning and a comment.
+    fn flow_statement(&mut self, block: &'a Json) -> String {
+        let statement = if field_text(block, "FLOW", "BREAK") == "CONTINUE" {
+            "CONTINUE"
+        } else {
+            "EXIT"
+        };
+        if self.loop_depth == 0 {
+            self.errors.push(format!(
+                "{statement} outside a loop: {}",
+                js::string(block.get("id"))
+            ));
+            return format!("(* {statement} outside a loop *)");
+        }
+        format!("{statement};")
     }
 
     /// A pre-tested loop: Blockly's `UNTIL` mode is also tested before each pass, so it is a
@@ -536,10 +740,12 @@ impl<'a> Converter<'a> {
         } else {
             condition
         };
+        self.loop_depth += 1;
         let statements = match named_input_block(block, &["DO"]) {
             Some(first) => self.statement_chain(first),
             None => Vec::new(),
         };
+        self.loop_depth -= 1;
         format!("WHILE {condition} DO{}\nEND_WHILE;", indented(&statements))
     }
 }

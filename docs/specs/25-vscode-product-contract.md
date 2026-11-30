@@ -2360,8 +2360,11 @@ these commands and show the answers:
   `ld_io_<address>` that the runtime entry declares `AT` the address, typed by
   the address size (`03-variables.md` §5: `X` `BOOL`, `B` `BYTE`, `W` `WORD`,
   `D` `DWORD`, `L` `LWORD`); a declared variable keeps its declared type at its
-  address. A text written like an address that the runtime's address parser
-  refuses (such as `%IX0.9`) makes a Ladder program untranslatable.
+  address. An address written in a comment, a pragma or a string literal of
+  the companion, such as a Blockly comment block's text, is only text: it is
+  neither declared nor rewritten. A text written like an address that the
+  runtime's address parser refuses (such as `%IX0.9`) makes a Ladder program
+  untranslatable.
 - A Ladder operand or a Statechart action target written like an address that
   the runtime refuses makes the program untranslatable; an output is never
   skipped silently.
