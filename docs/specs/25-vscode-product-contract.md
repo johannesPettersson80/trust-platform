@@ -1735,12 +1735,13 @@ notices:
   health, control endpoint, managed state and whether `Identify` can be asked
   (§5.12); each connection's product name, health, whether it needs attention,
   whether the search dims it, the target its browse pane opens with, an ADS
-  client's summary (§5.13), and for any other connection whose protocol the
-  catalog describes the summary of its settings that the panel's inspector
-  shows (§5.2); the links, the shared and external systems; the
-  faults, one for a blocking start or Connect failure and one for the form's
-  refused result, which belongs to the form and is hidden while the user edits
-  it (§5.9); the banner and the summary. It also answers, for each result of
+  client's summary (§5.13), and for any other connection the summary that the
+  panel's inspector shows: the summary of its settings when the catalog
+  describes its protocol (§5.2), else its protocol, role and state, also while
+  the canvas holds no catalog (§5.13); the links, the shared and external
+  systems; the faults, one for a blocking start or Connect failure and one for
+  the form's refused result, which belongs to the form and is hidden while the
+  user edits it (§5.9); the banner and the summary. It also answers, for each result of
   the last search, whether a configured ADS connection already serves it, which
   of its tags are imported, and why it can no longer be added (§2); and the
   add picker's groups of the catalog, grouped and worded as the add dialog

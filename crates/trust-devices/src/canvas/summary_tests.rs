@@ -1,6 +1,7 @@
-//! The canvas inspector's settings summary (specification 25 §5.15): each connection that the
-//! catalog describes carries the summary that the panel's inspector shows (§5.2 and §5.4), worded
-//! by the panel's rules. Every expected value is worked out by hand from the specification.
+//! The canvas inspector's summary (specification 25 §5.15): each connection carries the summary
+//! that the panel's inspector shows, worded by the panel's rules: the summary of its settings when
+//! the catalog describes its protocol (§5.2 and §5.4), else its protocol, role and state. Every
+//! expected value is worked out by hand from the specification.
 
 use serde_json::{json, Value};
 
@@ -123,11 +124,10 @@ fn a_server_connection_carries_the_panels_settings_summary() {
     );
 }
 
-/// Would catch a summary made up without the catalog: an ADS client shows its own summary
-/// (§5.13), and a protocol that the catalog does not describe, like any connection of a canvas
-/// that holds no catalog, shows none.
+/// Would catch a summary made up without the catalog for an ADS client, which shows its own
+/// summary (§5.13) while the catalog describes it.
 #[test]
-fn only_a_connection_that_the_catalog_describes_carries_a_summary() {
+fn an_ads_client_that_the_catalog_describes_shows_its_own_summary() {
     let ads_client = configured(
         "ads",
         "ADS client",
@@ -135,25 +135,73 @@ fn only_a_connection_that_the_catalog_describes_carries_a_summary() {
         None,
         "",
     );
-    let unknown = configured(
+    let fleet = fleet_with(&[ads_client], Some(catalog()));
+    let line = runtime(&fleet, "line");
+    assert_eq!(connection(line, "ADS client").summary, Vec::<Row>::new());
+    assert!(connection(line, "ADS client").ads_summary.is_some());
+}
+
+/// Would catch the canvas wording its own rows for a connection that the catalog does not
+/// describe, as its inspector did in TypeScript: it carries the rows the panel's inspector shows
+/// for one (§5.15), its protocol's product name, its role word and its state (§5.13), with a
+/// catalog that lacks the protocol and while the canvas holds no catalog. Worked by hand: a
+/// protocol that names no product reads as its id with spaces and its role in capitals; the OPC UA
+/// server and the ADS server are servers; the state is the health's word and, when there is one,
+/// the detail.
+#[test]
+fn a_connection_the_catalog_does_not_describe_carries_its_protocol_role_and_state() {
+    let mut unknown = configured(
         "mystery_link",
         "Mystery link",
         json!({ "speed": 9 }),
         None,
         "",
     );
-    let fleet = fleet_with(&[ads_client, unknown], Some(catalog()));
-    let line = runtime(&fleet, "line");
-    assert_eq!(connection(line, "ADS client").summary, Vec::<Row>::new());
-    assert!(connection(line, "ADS client").ads_summary.is_some());
-    assert_eq!(connection(line, "Mystery link").summary, Vec::<Row>::new());
+    unknown["role"] = json!("client");
+    let fleet = fleet_with(&[unknown], Some(catalog()));
+    let rows: Vec<(&str, &str)> = connection(runtime(&fleet, "line"), "Mystery link")
+        .summary
+        .iter()
+        .map(pair)
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Protocol", "mystery link"),
+            ("Role", "CLIENT"),
+            ("State", "Connected"),
+        ]
+    );
 
     let without_catalog = fleet_with(&servers(), None);
-    for name in ["OPC UA server", "ADS server"] {
-        assert_eq!(
-            connection(runtime(&without_catalog, "line"), name).summary,
-            Vec::<Row>::new(),
-            "{name}"
-        );
-    }
+    let line = runtime(&without_catalog, "line");
+    let rows = |name: &str| -> Vec<(String, String)> {
+        connection(line, name)
+            .summary
+            .iter()
+            .map(|row| (row.label.clone(), row.value.clone()))
+            .collect()
+    };
+    let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        rows("OPC UA server"),
+        owned(&[
+            ("Protocol", "OPC UA server"),
+            ("Role", "SERVER"),
+            ("State", "Connected · Serving 2 globals"),
+        ])
+    );
+    assert_eq!(
+        rows("ADS server"),
+        owned(&[
+            ("Protocol", "ADS server"),
+            ("Role", "SERVER"),
+            ("State", "Connected"),
+        ])
+    );
 }
