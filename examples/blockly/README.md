@@ -188,7 +188,9 @@ The converter turns these blocks into Structured Text:
   CODESYS profile). `is even`, `is odd` and `is divisible by` take integer values: a `REAL`, even
   4.0, makes the block a warning, and so does `is divisible by` an empty divisor or 0. A function
   outside its range, such as the square root of a negative number, faults the runtime, where
-  Blockly answers NaN, and so does `is divisible by` a variable that holds 0.
+  Blockly answers NaN, and so does `is divisible by` a variable that holds 0. `is prime` tests a whole
+  number up to 2147483647 through a method that the converter adds to the program; a `REAL` makes it
+  a warning.
 - **Timers and counters:** `TON`, the on-delay timer, and `CTU`, the up-counter. The block's name
   names the timer or counter, which keeps its state from scan to scan; give each block its own name.
   `PT` counts milliseconds, and the variable in `Q` gets the output.
@@ -200,8 +202,8 @@ The converter turns these blocks into Structured Text:
   pass; one that the procedure changes arrives as `<name>_in`, so its calls name that.
 - **Comments:** a comment block becomes a comment.
 
-The toolbox also offers `for each`, the test `is prime` and the constant ∞, which the converter does
-not translate yet: each becomes a comment in the generated Structured Text, with a warning.
+The toolbox also offers `for each` and the constant ∞, which the converter does not translate yet:
+each becomes a comment in the generated Structured Text, with a warning.
 
 ## Address Mapping
 

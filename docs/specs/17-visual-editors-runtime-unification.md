@@ -113,7 +113,7 @@ Each block becomes this Structured Text:
 | `math_trig` | `SIN((x * 0.0174532925199433))`, `COS`, `TAN`; `(ASIN(x) * 57.2957795130823)`, `ACOS`, `ATAN` |
 | `math_constant` | `REAL#3.14159265358979`, `REAL#2.71828182845905`, `REAL#1.61803398874989`, `REAL#1.4142135623731`, `REAL#0.707106781186548` for `PI`, `E`, `GOLDEN_RATIO`, `SQRT2`, `SQRT1_2` |
 | `math_round` | `REAL_TO_INT(x)` for `ROUND`; for `ROUNDUP` `(REAL_TO_INT(x) + BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT(x)) < x)))` and for `ROUNDDOWN` the same with `-` and `>` |
-| `math_number_property` | `((x MOD 2) = 0)`, `((x MOD 2) <> 0)`, `(x > 0)`, `(x < 0)`, `((x MOD d) = 0)` for `EVEN`, `ODD`, `POSITIVE`, `NEGATIVE`, `DIVISIBLE_BY` (its `DIVISOR` is `d`); `WHOLE` is `TRUE` for an integer value and `(DINT_TO_REAL(REAL_TO_DINT(x)) = x)` for a `REAL` one |
+| `math_number_property` | `((x MOD 2) = 0)`, `((x MOD 2) <> 0)`, `(x > 0)`, `(x < 0)`, `((x MOD d) = 0)` for `EVEN`, `ODD`, `POSITIVE`, `NEGATIVE`, `DIVISIBLE_BY` (its `DIVISOR` is `d`); `WHOLE` is `TRUE` for an integer value and `(DINT_TO_REAL(REAL_TO_DINT(x)) = x)` for a `REAL` one; `PRIME` is `is_prime(n := x)`, a private method that the companion declares once |
 | `math_change` | `v := (v + delta);`; an empty `DELTA` reads `0` |
 | `variables_set`, `variables_get` | `v := value;`, `v` |
 | `io_digital_write`, `io_digital_read` | an assignment to the address, the address, each lowered to its global (§3) |
@@ -198,9 +198,18 @@ Each block becomes this Structured Text:
   is odd. `MOD` by zero faults truST (`docs/IEC_DEVIATIONS.md` DEV-023), where
   Blockly answers false, so a `DIVISIBLE_BY` whose divisor is empty or the
   number 0 becomes a comment and a warning, as a `controls_for` that counts by
-  0 does; a divisor that holds 0 when it runs faults the scan. `PRIME` and the
-  constant `INFINITY` have no Structured Text expression and become a comment
-  and a warning too. `POSITIVE` and `NEGATIVE` compare with `0.0` for a `REAL`
+  0 does; a divisor that holds 0 when it runs faults the scan. The constant
+  `INFINITY` has no Structured Text expression and becomes a comment and a
+  warning too. `PRIME` takes an integer, which Structured Text has no function
+  to test: the companion declares the private method `is_prime` once (IEC
+  61131-3 §6.6.5.4; `is_prime_2` and on while a variable, an instance, a
+  procedure or a parameter has the name), which gives `FALSE` below 2, `TRUE`
+  for 2 and 3, and for an odd number from 5 tests the odd divisors up to its
+  square root, bounded by `divisor <= n / divisor` so that no product
+  overflows. Its input is a `DINT`, which a `SINT`, an `INT` and a number widen
+  to; another integer type goes through `<type>_TO_DINT`, and a value outside
+  `DINT` faults as that conversion does; a `REAL` or another type makes the
+  block a comment and a warning. `POSITIVE` and `NEGATIVE` compare with `0.0` for a `REAL`
   value. `ROUNDUP` and `ROUNDDOWN` write their value three times and `WHOLE`
   twice, so a value longer than 4096 characters makes them a comment and a
   warning: set a variable to it first.
