@@ -373,11 +373,7 @@ fn inspector(
         }],
         None => vec![Section {
             heading: None,
-            rows: vec![
-                row(texts::ROW_PROTOCOL, shown.protocol_name.as_str()),
-                row(texts::ROW_ROLE, shown.role_word.as_str()),
-                state_row(endpoint, shown.dot),
-            ],
+            rows: plain_rows(&shown.protocol_name, &shown.role_word, endpoint, shown.dot),
         }],
     };
     if !connector.is_empty() {
@@ -431,6 +427,29 @@ fn state_row(endpoint: &Endpoint, dot: Tone) -> Row {
 /// it too (specification 25 §5.15): the rows of [`summary_rows`] under the connection's display name.
 pub(crate) fn settings_summary(endpoint: &Endpoint, schema: &CatalogProtocol) -> Vec<Row> {
     summary_rows(endpoint, schema, &display_name(endpoint), dot_of(endpoint))
+}
+
+/// The summary of a connection whose protocol the catalog does not describe, as the canvas's
+/// inspector shows it too (specification 25 §5.15): the rows of [`plain_rows`].
+pub(crate) fn plain_summary(endpoint: &Endpoint) -> Vec<Row> {
+    let protocol = endpoint.protocol.trim();
+    let role = endpoint.role.as_deref().unwrap_or_default().trim();
+    plain_rows(
+        &texts::protocol_name(protocol),
+        &role_word(protocol, role),
+        endpoint,
+        dot_of(endpoint),
+    )
+}
+
+/// The rows of a connection whose protocol the catalog does not describe: its protocol's product
+/// name, its role word and its state, in the tone `dot`.
+fn plain_rows(protocol_name: &str, role_word: &str, endpoint: &Endpoint, dot: Tone) -> Vec<Row> {
+    vec![
+        row(texts::ROW_PROTOCOL, protocol_name),
+        row(texts::ROW_ROLE, role_word),
+        state_row(endpoint, dot),
+    ]
 }
 
 /// The summary of a connection whose protocol the catalog describes: its name, where a server
