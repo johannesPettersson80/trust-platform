@@ -28,11 +28,12 @@ export interface CanvasFleetEndpoint {
   readonly attention: boolean;
   /** The ADS client's summary. */
   readonly adsSummary?: CanvasAdsClientSummary;
-  /** The summary of its settings, as the panel's inspector shows it. */
+  /** The summary the panel's inspector shows for it: of its settings when the catalog describes its protocol, else
+   * its protocol, role and state. */
   readonly summary?: readonly CanvasSummaryRow[];
 }
 
-/** A row of a connection's settings summary, as the server words it. */
+/** A row of a connection's summary, as the server words it. */
 export interface CanvasSummaryRow {
   readonly label: string;
   readonly value: string;
