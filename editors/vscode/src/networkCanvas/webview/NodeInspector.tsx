@@ -113,13 +113,14 @@ function runtimeModeLabel(mode: string, speedText = ""): string {
   }
 }
 
-function endpointStatusRow(health: string, detail: string): string {
-  const label = healthStatusLabel(health);
-  const withoutConfigFile = normalizedConfiguredDetail(detail);
-  if (!withoutConfigFile) {
-    return label;
-  }
-  return `${label} · ${withoutConfigFile}`;
+/** The summary rows the server words for a connection (`trust-lsp.devicesTopology`), as the
+ * panel's inspector shows them (specification 25 §5.15): label, value and whether it is wide. */
+function serverSummaryRows(d: Record<string, unknown>): Array<[string, string, boolean?]> {
+  return ((d.summary as readonly CanvasSummaryRow[] | undefined) ?? []).map((row) => [
+    row.label,
+    row.value,
+    row.wide,
+  ]);
 }
 
 // The compact node band shows the role as terse nomenclature (CLIENT / PUB/SUB). In the roomier
@@ -338,11 +339,7 @@ function SummaryView({
     accent = protocolColor(protocol);
     health = str(d.health);
     if (!adsSummary) {
-      // The summary of its settings is the server's (`trust-lsp.devicesTopology`), as the panel's
-      // inspector words it (specification 25 §5.15).
-      for (const row of (d.summary as readonly CanvasSummaryRow[] | undefined) ?? []) {
-        rows.push([row.label, row.value, row.wide]);
-      }
+      rows.push(...serverSummaryRows(d));
     }
   } else {
     switch (node.type) {
@@ -377,15 +374,11 @@ function SummaryView({
         rows.push(["Presents", str(d.sub)], ["Scope", "external · configured on our side"]);
         break;
       case "endpoint":
-        // Endpoint without a loaded schema: still show its basic facts (never blank).
+        // Endpoint without a loaded schema: the server's rows, its protocol, role and state.
         title = str(d.name) || protocolName(protocol);
         kindLabel = `${roleCap(protocol, str(d.role))} · endpoint`;
         health = str(d.health);
-        rows.push(
-          ["Protocol", protocolName(protocol)],
-          ["Role", roleWord(protocol, str(d.role))],
-          ["State", endpointStatusRow(health, str(d.detail))]
-        );
+        rows.push(...serverSummaryRows(d));
         break;
       default:
         title = str(d.label) || str(d.name) || node.id;
