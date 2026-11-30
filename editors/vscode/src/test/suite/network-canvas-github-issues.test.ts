@@ -224,7 +224,8 @@ suite("Network Canvas GitHub issues #94-#97", function () {
     assert.ok(
       enrichment.includes("Promise.allSettled(") &&
         enrichment.includes("answerOf(fetchFleetTopology(target))") &&
-        enrichment.includes("answerOf(fetchConnectorStatus(target))"),
+        enrichment.includes("answerOf(fetchConnectorStatus(target))") &&
+        enrichment.includes("answerOf(fetchRuntimeStatus(target))"),
       "independent live-runtime enrichment must execute concurrently",
     );
   });

@@ -106,8 +106,8 @@ async function loadLiveData(runtime: RuntimeTarget): Promise<{
   };
 }
 
-/** What one target answered: its probe as `runTargets` reported it, and while it answers its topology and connector
- * reports. */
+/** What one target answered: its probe as `runTargets` reported it, and while it answers its topology, connector
+ * and status reports. */
 async function runtimeReport(target: RuntimeTarget): Promise<CanvasRuntimeReport> {
   const report = {
     endpoint: target.endpoint ?? "",
@@ -118,11 +118,26 @@ async function runtimeReport(target: RuntimeTarget): Promise<CanvasRuntimeReport
   if (target.status !== "online_reachable") {
     return report;
   }
-  const [topology, connectors] = await Promise.all([
+  const [topology, connectors, controlStatus] = await Promise.all([
     answerOf(fetchFleetTopology(target)),
     answerOf(fetchConnectorStatus(target)),
+    answerOf(fetchRuntimeStatus(target)),
   ]);
-  return { ...report, topology, connectors };
+  return { ...report, topology, connectors, control_status: controlStatus };
+}
+
+/** The target's `status` answer, which says what its program does (specification 25, 5.5). */
+async function fetchRuntimeStatus(target: RuntimeTarget): Promise<unknown> {
+  if (!target.endpoint) {
+    return undefined;
+  }
+  return await sendRuntimeControlRequest<unknown>(
+    target.endpoint,
+    target.authToken,
+    "status",
+    undefined,
+    { timeoutMs: 2000 },
+  );
 }
 
 async function answerOf(request: Promise<unknown>): Promise<CanvasAnswer> {

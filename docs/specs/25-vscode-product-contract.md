@@ -1710,8 +1710,8 @@ notices:
 
 - `trust-lsp.devicesTopology` takes one round of answers: the open project's
   configuration (`trust-runtime comm topology`), the runtime that serves the
-  canvas's live data with its `fleet.topology` and `connectors.status` answers,
-  every other configured runtime with its probe result as
+  canvas's live data with its `fleet.topology`, `connectors.status` and
+  `status` answers, every other configured runtime with its probe result as
   `trust-lsp.runTargets` reports it (`status` and `auth_failure_kind`, which
   Rust reads as the probe of §5.1) and its answers, the
   endpoint of the extension's own simulator while it serves the live data, the
@@ -1737,7 +1737,11 @@ notices:
   (§5.12), and its state word and its inspector's rows as the panel words them
   (§5.12): state and detail, run target, mode, address, connections count and
   container, each when it applies, the simulator's mode naming its speed words
-  while it runs (`Simulation ×10`, specification 35 B9.2); each connection's product name, health, whether it needs attention,
+  while it runs (`Simulation ×10`, specification 35 B9.2). The state comes from
+  the runtime's `status` answer, as the panel's does: its health `connected`
+  says only that the runtime answered `fleet.topology` without a fault, so a
+  runtime whose program is stopped reads `Stopped` and one held at a
+  breakpoint `Paused` (§5.5); each connection's product name, health, whether it needs attention,
   whether the search dims it, the target its browse pane opens with, an ADS
   client's summary (§5.13), and for any other connection the summary that the
   panel's inspector shows: the summary of its settings when the catalog
