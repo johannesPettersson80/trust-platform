@@ -307,6 +307,42 @@ fn the_blockly_led_blink_toggles_its_led_every_time_its_timer_elapses() {
     assert_eq!(changes, [(25, true), (52, false), (79, true), (106, false)]);
 }
 
+/// The Blockly sine wave example (examples/blockly/sine-wave-level): each activation turns `angle`
+/// 10 degrees further, and back to 0 at 360, `level` is 50 + 50 × sin(angle) with the angle in
+/// degrees, and `rounded_level` is its nearest whole number, an `INT` (specification 17 §3.3).
+/// Worked by hand, activation n has the angle 10 × (n + 1) until it reaches 360, which is 0, at
+/// activation 35: sin 10° = 0.1736 gives 58.68, so 59, and so on to 100 at 90°, 50 at 180°, 0 at
+/// 270° and 50 at 0°, then the same wave again. `%QX0.0` lights above 75: from 40° (82) to 140° (82), the activations
+/// 3 to 13 of each 36; 30° and 150° give 75 exactly. Catches an angle read as radians (sin 10 rad
+/// = -0.544 gives 23 first), a level truncated instead of rounded (58 first), and an angle that
+/// never turns back to 0.
+#[test]
+fn the_blockly_sine_wave_follows_its_angle_in_degrees() {
+    let mut harness = blockly_example("sine-wave-level");
+    let mut levels = Vec::new();
+    let mut lit = Vec::new();
+    for activation in 0..72u32 {
+        if activation > 0 {
+            harness.advance_time(Duration::from_millis(20));
+        }
+        cycle_without_errors(&mut harness, "sine-wave-level");
+        match harness.get_output("fb_sine_wave_level.rounded_level") {
+            Some(Value::Int(level)) => levels.push(level),
+            other => panic!("rounded_level is {other:?}"),
+        }
+        if harness.get_direct_output("%QX0.0").expect("%QX0.0") == Value::Bool(true) {
+            lit.push(activation);
+        }
+    }
+    let wave = [
+        59, 67, 75, 82, 88, 93, 97, 99, 100, 99, 97, 93, 88, 82, 75, 67, 59, 50, 41, 33, 25, 18,
+        12, 7, 3, 1, 0, 1, 3, 7, 12, 18, 25, 33, 41, 50,
+    ];
+    assert_eq!(levels[..36], wave);
+    assert_eq!(levels[36..], wave);
+    assert_eq!(lit, (3..=13).chain(39..=49).collect::<Vec<u32>>());
+}
+
 /// One activation of the Blockly counter example 20 ms after the last, with `%IX0.0` at `count`
 /// and `%IX0.1` at `reset`; whether `%QX0.0` is lit after it.
 fn counter_activation(harness: &mut TestHarness, count: bool, reset: bool) -> bool {

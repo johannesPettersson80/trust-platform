@@ -107,8 +107,13 @@ Each block becomes this Structured Text:
 | `logic_compare` | `(a = b)`, and `<>`, `<`, `<=`, `>`, `>=` |
 | `logic_operation` | `(a AND b)`, `(a OR b)` |
 | `logic_negate` | `(NOT a)` |
-| `logic_boolean`, `math_number`, `text` | `TRUE` or `FALSE`, the number, the string |
+| `logic_boolean`, `math_number`, `text` | `TRUE` or `FALSE`, the number (a `REAL` literal, `REAL#2.5`, when it has a decimal point or an exponent), the string |
 | `math_arithmetic` | `(a + b)`, and `-`, `*`, `/`, `**` |
+| `math_single` | `SQRT(x)`, `ABS(x)`, `(-x)`, `LN(x)`, `LOG(x)`, `EXP(x)`, `EXPT(REAL#10.0, x)` for `ROOT`, `ABS`, `NEG`, `LN`, `LOG10`, `EXP`, `POW10` |
+| `math_trig` | `SIN((x * 0.0174532925199433))`, `COS`, `TAN`; `(ASIN(x) * 57.2957795130823)`, `ACOS`, `ATAN` |
+| `math_constant` | `REAL#3.14159265358979`, `REAL#2.71828182845905`, `REAL#1.61803398874989`, `REAL#1.4142135623731`, `REAL#0.707106781186548` for `PI`, `E`, `GOLDEN_RATIO`, `SQRT2`, `SQRT1_2` |
+| `math_round` | `REAL_TO_INT(x)` for `ROUND`; for `ROUNDUP` `(REAL_TO_INT(x) + BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT(x)) < x)))` and for `ROUNDDOWN` the same with `-` and `>` |
+| `math_number_property` | `((x MOD 2) = 0)`, `((x MOD 2) <> 0)`, `(x > 0)`, `(x < 0)`, `((x MOD d) = 0)` for `EVEN`, `ODD`, `POSITIVE`, `NEGATIVE`, `DIVISIBLE_BY` (its `DIVISOR` is `d`); `WHOLE` is `TRUE` for an integer value and `(DINT_TO_REAL(REAL_TO_DINT(x)) = x)` for a `REAL` one |
 | `math_change` | `v := (v + delta);`; an empty `DELTA` reads `0` |
 | `variables_set`, `variables_get` | `v := value;`, `v` |
 | `io_digital_write`, `io_digital_read` | an assignment to the address, the address, each lowered to its global (§3) |
@@ -155,20 +160,62 @@ Each block becomes this Structured Text:
   45), so a value of another integer type `T` becomes `T_TO_INT(pv)` and a
   `REAL` one `REAL_TO_INT(pv)`. `CTU` counts the rising edges of `CU`, so one
   counter block called once per scan counts each press once.
+- A number with a decimal point or an exponent is a `REAL` literal, its
+  exponent after a decimal point (`REAL#2.5`, `REAL#1.0e-7`; IEC 61131-3
+  Table 5): an untyped real literal is an `LREAL` wherever no `REAL` beside it
+  types it (specification 05 §5.2.1), as in a function's argument, and a
+  `REAL` variable does not take an `LREAL`. An empty input reads 0.
+- The functions of IEC 61131-3 Table 28 that take `ANY_REAL`, `SQRT`, `LN`,
+  `LOG`, `EXP` and the trigonometric ones, get a `REAL`: a whole number is
+  written as a `REAL` literal (`REAL#16.0`), and a value of an integer type
+  `T` goes through `T_TO_REAL`; the constants and the base of `EXPT` are
+  `REAL` literals too. Blockly's trigonometry counts degrees and IEC's
+  radians, so `SIN`, `COS` and `TAN` take the angle times π/180 and `ASIN`,
+  `ACOS` and `ATAN` give theirs times 180/π. A function whose argument is
+  outside its range, a negative square root, the logarithm of a value that is
+  not positive, the arc sine or cosine of a value outside -1 to 1, faults
+  truST (specification 07), where Blockly answers NaN.
+- `ROUND` rounds a half to the even neighbour, as every conversion from `REAL`
+  to an integer does (IEC 61131-3 Table 22; under the CODESYS profile away from
+  zero, `IEC_DEVIATIONS.md` DEV-024), where Blockly rounds it up: `ROUND` of
+  2.5 is 2 (3 under the CODESYS profile). `ROUNDUP` and `ROUNDDOWN` count from
+  that nearest whole number and add or take 1 when it is below or above the
+  value, so `ROUNDUP` of -2.5 is -2 and `ROUNDDOWN` of it -3 under either
+  rounding. Each of the three gives an `INT`, the type of the workspace's
+  other whole numbers, which an `INT`, a `DINT` or a `REAL` variable takes and
+  which mixes with a `REAL` in arithmetic and comparisons (IEC 61131-3
+  §6.6.1.6; `docs/IEC_DECISIONS.md`, 2026-07-15); a value of an integer type
+  stays as it is. A result outside -32768 to 32767 faults as `REAL_TO_INT`
+  does (specification 07 §2.8), and keeps its low-order bits under the CODESYS
+  profile (§2.10).
+- `EVEN`, `ODD` and `DIVISIBLE_BY` take integers, as `MOD` does (Table 29):
+  with a value of another type, `REAL` among them, the block becomes a comment
+  and a warning, and so does `WHOLE` with a value that is neither an integer
+  nor a `REAL`. `ODD` is `<> 0`, as `MOD` keeps the sign of the dividend: -3
+  is odd. `MOD` by zero faults truST (`docs/IEC_DEVIATIONS.md` DEV-023), where
+  Blockly answers false, so a `DIVISIBLE_BY` whose divisor is empty or the
+  number 0 becomes a comment and a warning, as a `controls_for` that counts by
+  0 does; a divisor that holds 0 when it runs faults the scan. `PRIME` and the
+  constant `INFINITY` have no Structured Text expression and become a comment
+  and a warning too. `POSITIVE` and `NEGATIVE` compare with `0.0` for a `REAL`
+  value. `ROUNDUP` and `ROUNDDOWN` write their value three times and `WHOLE`
+  twice, so a value longer than 4096 characters makes them a comment and a
+  warning: set a variable to it first.
 - An untyped variable takes the type of the first value assigned to it. By a
   `variables_set`, that is `BOOL` for a comparison, a logic operation, a
-  negation, a Boolean or an input, `REAL` for a number with a decimal point,
-  `INT` for other numbers, and for arithmetic `REAL` when an operand is
-  `REAL`, else the integer type of an operand that is no number, as a number
-  adapts to it, else `INT`; as the control variable of a
-  `controls_for`, the type its bullet above gives; by a `math_change`, the type
-  of the sum, `REAL` when its `DELTA` is `REAL` and `INT` otherwise; as the `Q`
-  of a `timer_ton` or `counter_ctu`, `BOOL`. A variable that nothing assigns is
-  `BOOL`.
-- Any other block, such as the toolbox's `controls_forEach`, the further math
-  blocks and the Functions category, becomes a comment and a warning: the
-  companion lists its warnings in a comment above the function block, and the
-  editor shows them.
+  negation, a Boolean or an input, `REAL` for a number with a decimal point or
+  an exponent, `INT` for other numbers, and for arithmetic `REAL` when an
+  operand is `REAL`, else the integer type of an operand that is no number, as
+  a number adapts to it, else `INT`; `REAL` for a math function, a
+  trigonometric function or a constant, the argument's type for `ABS` and
+  `NEG` (`INT` for an empty one), `INT` for a rounding of a `REAL`, and `BOOL`
+  for a number property; as the control variable of a `controls_for`, the type
+  its bullet above gives; by a `math_change`, the type of the sum, `REAL` when
+  its `DELTA` is `REAL` and `INT` otherwise; as the `Q` of a `timer_ton` or
+  `counter_ctu`, `BOOL`. A variable that nothing assigns is `BOOL`.
+- Any other block, such as the toolbox's `controls_forEach` and the Functions
+  category, becomes a comment and a warning: the companion lists its warnings
+  in a comment above the function block, and the editor shows them.
 
 ## 4. Command Routing Contract
 

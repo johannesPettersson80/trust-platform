@@ -12,14 +12,16 @@
 //! an `EXIT` or a `CONTINUE` inside a loop, `variables_set` an assignment, `math_change` an
 //! addition to a variable, `io_digital_write` an assignment to a direct address, `timer_ton` and
 //! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`) and `comment` a comment; the
-//! value blocks (`logic_compare`, `logic_operation`, `logic_negate`,
-//! `math_arithmetic`, `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`)
-//! become expressions. A declared variable without a type takes the type of the first value
-//! assigned to it (`BOOL` for a comparison, a logic operation, a negation, a Boolean or an input,
-//! `REAL` for a number with a decimal point, `INT` for other numbers and for arithmetic, the type
-//! of the sum for a `math_change`, and `BOOL` as a timer's or counter's `Q`), and `BOOL` when
-//! nothing gives it one. An unknown block
-//! becomes a comment and a warning; a chain that leads back to itself stops with a warning.
+//! value blocks (`logic_compare`, `logic_operation`, `logic_negate`, `math_arithmetic`,
+//! `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`, and the math
+//! functions, constants, roundings and number tests of `math`) become expressions. A declared
+//! variable without a type takes the type of the first value assigned to it (`BOOL` for a
+//! comparison, a logic operation, a negation, a Boolean or an input, `REAL` for a number with a
+//! decimal point, `INT` for other numbers, for arithmetic the type its operands give, the type of
+//! the sum for a `math_change`, `REAL` for a math function or constant, `DINT` for a rounding,
+//! `BOOL` for a number test, and `BOOL` as a timer's or counter's `Q`), and `BOOL` when nothing
+//! gives it one. An unknown block becomes a comment and a warning; a chain that leads back to
+//! itself stops with a warning.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -31,6 +33,7 @@ use crate::naming::{comment_text, sanitize_identifier, st_string};
 use crate::{Json, Problem};
 
 mod instances;
+mod math;
 
 use instances::Standard;
 
@@ -149,6 +152,26 @@ fn field_text(block: &Json, name: &str, default: &str) -> String {
     } else {
         default.to_owned()
     }
+}
+
+/// The Structured Text of a number's text, and whether it is a `REAL`: a number with a decimal
+/// point or an exponent is a `REAL` literal (`REAL#2.5`, `REAL#1.0e-7`), because an untyped real
+/// literal is an `LREAL` wherever no `REAL` beside it types it (specification 05 §5.2.1); any other
+/// text is written as it is.
+fn number_literal(text: &str) -> (String, bool) {
+    let decimal = text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'));
+    let real = decimal && text.contains(['.', 'e', 'E']) && js::number_from_text(text).is_some();
+    if !real {
+        return (text.to_owned(), false);
+    }
+    let code = match text.find(['e', 'E']) {
+        // A real literal needs its decimal point before the exponent (IEC 61131-3 Table 5).
+        Some(at) if !text[..at].contains('.') => format!("REAL#{}.0{}", &text[..at], &text[at..]),
+        _ => format!("REAL#{text}"),
+    };
+    (code, true)
 }
 
 /// The values plugged into a block's inputs, in input order (`Object.values(block.inputs)`).
@@ -454,14 +477,37 @@ impl<'a> Converter<'a> {
     fn expression_type(&self, block: Option<&Json>) -> Option<String> {
         let block = block?;
         let ty = match block.str_at("type")? {
-            "logic_boolean" | "logic_compare" | "logic_operation" | "logic_negate"
-            | "io_digital_read" => "BOOL",
+            "logic_boolean"
+            | "logic_compare"
+            | "logic_operation"
+            | "logic_negate"
+            | "io_digital_read"
+            | "math_number_property" => "BOOL",
+            "math_trig" | "math_constant" => "REAL",
+            "math_single" => match field_text(block, "OP", "ROOT").as_str() {
+                // The absolute value and the negation keep their argument's type; an empty input
+                // reads 0, an `INT`.
+                "ABS" | "NEG" => {
+                    return match named_input_block(block, &["NUM"]) {
+                        Some(input) => self.expression_type(Some(input)),
+                        None => Some("INT".to_owned()),
+                    }
+                }
+                _ => "REAL",
+            },
+            "math_round" => {
+                let ty = self.expression_type(named_input_block(block, &["NUM"]));
+                if ty.as_deref().is_some_and(|ty| INTEGER_TYPES.contains(&ty)) {
+                    return ty;
+                }
+                "INT"
+            }
             "math_number" => {
                 let value = match field(block, "NUM") {
                     None | Some(Json::Null) => "0".to_owned(),
                     value => js::string(value),
                 };
-                if value.contains('.') {
+                if number_literal(&value).1 {
                     "REAL"
                 } else {
                     "INT"
@@ -581,6 +627,11 @@ impl<'a> Converter<'a> {
                 format!("{address} := {value};")
             }
             "io_digital_read" => field_text(block, "ADDRESS", "%IX0.0"),
+            "math_single" => self.math_single(block),
+            "math_trig" => self.math_trig(block),
+            "math_constant" => self.math_constant(block),
+            "math_round" => self.math_round(block),
+            "math_number_property" => self.math_number_property(block),
             "timer_ton" => self.instance_call(block, Standard::Ton),
             "counter_ctu" => self.instance_call(block, Standard::Ctu),
             "math_change" => {
@@ -591,7 +642,7 @@ impl<'a> Converter<'a> {
             "comment" => format!("(* {} *)", comment_text(&field_text(block, "TEXT", ""))),
             "logic_boolean" => field_text(block, "BOOL", "TRUE"),
             "text" => st_string(&field_text(block, "TEXT", "")),
-            "math_number" => field_text(block, "NUM", "0"),
+            "math_number" => number_literal(&field_text(block, "NUM", "0")).0,
             _ => self.unknown(block),
         }
     }
