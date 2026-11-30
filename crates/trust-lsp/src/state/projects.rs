@@ -1,5 +1,7 @@
 //! The projects of the workspace folders (specification 14 §7.6): the root of each workspace
-//! folder is a project, and so is every folder below it that holds a project config. A file
+//! folder is a project, and so is every folder below it that holds a project config, except a
+//! library folder or a resolved dependency that a project holds and names, which is that
+//! project's library though a package holds its manifest. A file
 //! belongs to the deepest project folder that holds it, and a file outside every project folder to
 //! the project whose library folder holds it; a project also sees the files of its library
 //! folders, except those of a project nested below such a folder. The analysis judges each file in
@@ -20,6 +22,26 @@ use super::path::{canonicalize_through_existing_ancestor, uri_to_path};
 use super::ServerState;
 
 impl ServerState {
+    /// The library folders of `config` that lie below its project folder `root`, resolved on disk:
+    /// the folders of its `[[libraries]]`, `library_paths` and resolved `[dependencies]` that the
+    /// project itself holds. Such a folder is the project's library and no project of its own,
+    /// though it holds a config file; a library folder at or above the project folder is not one
+    /// (specification 14 §7.6).
+    pub(crate) fn in_tree_library_folders(root: &Path, config: &ProjectConfig) -> Vec<PathBuf> {
+        let root = canonicalize_through_existing_ancestor(root);
+        ProjectFolders::of(config)
+            .libraries()
+            .iter()
+            .filter(|folder| **folder != root && folder.starts_with(&root))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `dir`, resolved on disk, is one of `libraries` ([`Self::in_tree_library_folders`]).
+    pub(crate) fn is_in_tree_library(libraries: &[PathBuf], dir: &Path) -> bool {
+        libraries.contains(&canonicalize_through_existing_ancestor(dir))
+    }
+
     /// Sets the projects nested below the workspace folder `folder`, each `(root, config)` of
     /// `projects` governing the files below its root; a project the folder held before and holds no
     /// longer is forgotten. A nested project never chooses the language rules

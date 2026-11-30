@@ -18,9 +18,11 @@ pub fn document_link(state: &ServerState, params: DocumentLinkParams) -> Option<
 
     if let Some(path) = uri_to_path(uri) {
         if is_config_file(&path) {
-            let root = config_root
-                .clone()
-                .or_else(|| path.parent().map(Path::to_path_buf))
+            // A config file's paths resolve against its own folder, also a package's manifest
+            // inside another project (specification 14 §7.6).
+            let root = path
+                .parent()
+                .map(Path::to_path_buf)
                 .unwrap_or_else(|| path.clone());
             links.extend(document_links_for_config_paths(&doc.content, &root));
         } else if is_st_file(&path) {
