@@ -3512,7 +3512,12 @@ a command failure and must produce a non-zero process exit rather than being
 printed as a successful scripted result. A TCP connection attempt is bounded to
 500 milliseconds;
 after a TCP or Unix connection is established, reads and writes are bounded to
-750 milliseconds, and a response line may not exceed 1 MiB. A client that sends
+750 milliseconds, and a response line may not exceed 1 MiB. A read or write
+whose bound runs out fails as `no response from <endpoint> within <n> ms`, with
+the endpoint as it was given (`tcp://127.0.0.1:5500`), and on a chip's serial
+port as `no response from serial port <name> within <n> ms`, on every system:
+the operating system's own words differ, and Unix gives such a read as
+`Resource temporarily unavailable`. A client that sends
 `bytecode.reload` waits at most 70 seconds for its reply: the runtime answers a
 reload within 65 seconds (section 6.7.1), and a client that gave up sooner would
 leave its user without the outcome of a change that may still apply. trust-dev's
