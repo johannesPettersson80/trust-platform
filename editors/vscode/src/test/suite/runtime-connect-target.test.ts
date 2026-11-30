@@ -916,5 +916,18 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
       [{ cwd: second.fsPath, runtimeRoot: second.fsPath }],
       "the session's working folder and runtime root are the second folder, the target's",
     );
+
+    // Specification 25 §6.8: a caller that knows the runtime's project names its folder, as a managed runtime's Start
+    // and the canvas do, and it wins over the active editor's folder. Catches a Connect that took runtimeConfigTarget()
+    // whatever the caller knew, so a managed runtime of the first folder started its session in the second.
+    const first = vscode.workspace.workspaceFolders?.[0]?.uri;
+    assert.ok(first && first.fsPath !== second.fsPath, "the first folder is another one");
+    const named = await runtimeLifecycleService.connectRemote(debugging.endpoint, "Cpu", first);
+    assert.strictEqual(named.ok, false, "the cancelled session does not attach");
+    assert.deepStrictEqual(
+      started[1],
+      { cwd: first.fsPath, runtimeRoot: first.fsPath },
+      "the session starts in the folder the caller named",
+    );
   });
 });

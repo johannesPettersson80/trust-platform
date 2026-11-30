@@ -42,8 +42,12 @@ type OnlineConnection = {
   readonly authToken?: string;
   readonly problem?: string;
   readonly followsProject: boolean;
-  /** The folder the runtime's settings were read for (runtimeConfigTarget): its attach session starts there. */
-  readonly target?: vscode.Uri;
+  /**
+   * The folder of the runtime's project, where its attach session starts (specification 25 §6.8): the folder whose
+   * settings named the endpoint (runtimeConfigTarget), a managed runtime's project, or the folder Devices & Connections
+   * reads. Every caller states it, so that none falls back to the first folder unnoticed.
+   */
+  readonly target: vscode.Uri | undefined;
 };
 
 // The language server's answer to a Connect (`trust-lsp.runTargets`, action `connect`).
@@ -362,7 +366,8 @@ class RuntimeLifecycleService {
   // at it only after a successful Connect (see startOnlineRuntime).
   async connectRemote(
     endpoint: string,
-    targetLabel?: string
+    targetLabel?: string,
+    project?: vscode.Uri
   ): Promise<RuntimeLifecycleResult> {
     const trimmed = endpoint.trim();
     // §0.6.8 — the token stored for that endpoint (legacy setting fallback), never plaintext-only. A blank endpoint
@@ -372,7 +377,9 @@ class RuntimeLifecycleService {
         endpoint: trimmed,
         authToken: await getControlAuthToken(trimmed),
         followsProject: false,
-        target: this.runtimeConfigTarget(),
+        // The caller that knows the runtime's project names it (a managed runtime, the canvas); else the folder
+        // whose settings Connect reads.
+        target: project ?? this.runtimeConfigTarget(),
       },
       targetLabel
     );
