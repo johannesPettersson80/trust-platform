@@ -260,3 +260,91 @@ fn a_running_remote_runtime_never_shows_the_simulators_speed() {
         rows(line)
     );
 }
+
+/// The open project's configuration as `trust-runtime comm topology` reads it: the runtime `line`
+/// at `tcp://10.0.0.5:9901`, which the configuration alone cannot say runs.
+fn configured_project() -> Value {
+    json!({
+        "schema_version": 4,
+        "hosts": [{
+            "host_id": "host:line-pc", "hostname": "line-pc", "arch": "x86_64", "os": "linux",
+            "ips": ["127.0.0.1"], "containers": [], "source": "config",
+            "runtimes": [{
+                "runtime_id": "RESOURCE", "name": "line", "control_endpoint": "tcp://10.0.0.5:9901",
+                "mode": "stopped", "cycle_ms": 100, "health": "configured_policy",
+                "detail": "Configured in project files; runtime is not running.", "source": "config",
+                "endpoints": [],
+            }],
+        }],
+        "links": [], "shared": [], "external": [],
+    })
+}
+
+#[test]
+fn the_projects_runtime_reads_its_targets_probe_never_stopped() {
+    // Specification 25 §5.5 and §5.15: the canvas sends the project's run target with its probe
+    // also when nothing answers there, and the project's configured runtime is worded by it as the
+    // panel words it: `Unknown` with the probe's finding while its target does not answer, and
+    // `Authentication failed` after a refused token, never the `Stopped` that its configuration's
+    // word `configured_policy` rolls up to. In simulate mode the run target's probe says nothing:
+    // the project's runtime is the simulator, stopped until the user starts it. A wrong
+    // implementation draws a PLC that may well run as `Stopped`.
+    let drawn = |primary: Value, run_mode: &str, name: &str| {
+        let fleet = fleet_of(json!({
+            "project": configured_project(),
+            "primary": primary,
+            "run_mode": run_mode,
+        }));
+        let view = runtime(&fleet, name);
+        (
+            view.state_word.clone(),
+            value(view, "State").map(str::to_owned),
+        )
+    };
+    let unreachable = json!({ "endpoint": "tcp://10.0.0.5:9901", "label": "Line 1", "status": "online_unreachable" });
+    assert_eq!(
+        drawn(unreachable, "online", "line"),
+        (
+            "Unknown".to_owned(),
+            Some(
+                "Unknown · Configured endpoint not reachable — open it in Devices & Connections \
+                 to connect or diagnose."
+                    .to_owned()
+            )
+        )
+    );
+    let refused = json!({
+        "endpoint": "tcp://10.0.0.5:9901", "label": "Line 1", "status": "auth_failed",
+        "auth_failure_kind": "rejected",
+    });
+    assert_eq!(
+        drawn(refused, "online", "line").0,
+        graph_texts::AUTHENTICATION_FAILED
+    );
+    let simulate = json!({ "endpoint": "", "label": "Simulator", "status": "simulate" });
+    assert_eq!(drawn(simulate, "simulate", "Simulator").0, "Stopped");
+}
+
+#[test]
+fn a_runtime_that_only_another_runtime_names_reads_status_unavailable() {
+    // Specification 25 §5.5: a runtime becomes running only from lifecycle evidence. The project's
+    // runtime `line` answers `status` (it runs) and its `fleet.topology` also names `press`, which
+    // nothing asked: `press`'s health `connected` says only that `line` sees it, so it reads
+    // `Status unavailable`, as the panel's card does. A wrong implementation words `press` by that
+    // health and draws a PLC nobody asked as a green `Running`.
+    let mut seen = report("host:plc-01", "line", "online", "connected", &[]);
+    let mut press = seen["hosts"][0]["runtimes"][0].clone();
+    press["runtime_id"] = json!("PRESS");
+    press["name"] = json!("press");
+    press["control_endpoint"] = json!("tcp://10.0.0.6:9901");
+    seen["hosts"][0]["runtimes"]
+        .as_array_mut()
+        .expect("the report's runtimes")
+        .push(press);
+    let fleet = fleet_of(json!({
+        "primary": with_status(answered("tcp://10.0.0.5:9901", "Line 1", seen), "running"),
+        "run_mode": "online",
+    }));
+    assert_eq!(runtime(&fleet, "line").state_word, "Running");
+    assert_eq!(runtime(&fleet, "press").state_word, "Status unavailable");
+}

@@ -14,10 +14,11 @@ use crate::request::{HostFacts, RunMode};
 use crate::targets::TargetOrigin;
 use crate::view::project as project_view;
 use crate::view::types::{
-    Action, DevicesView, Emphasis, HostEffect, ItemId, Op, Pane, Runtime, Tone, UiOp,
+    Action, DevicesView, Emphasis, HostEffect, ItemId, Look, Op, Pane, Runtime, Tone, UiOp,
 };
 
 const CELL: &str = "tcp://192.168.10.31:5680";
+const PRESS: &str = "tcp://192.168.10.32:5680";
 
 fn view(targets: Vec<crate::gather::TargetReport>, host: HostFacts) -> DevicesView {
     project_view(
@@ -829,4 +830,153 @@ fn the_inspector_names_the_update_a_different_version_needs() {
             assert_eq!(tone, Some(Tone::Warning), "{version}");
         }
     }
+}
+
+/// The view of `cell` at `CELL`, which answers `status` with `answer` and whose `fleet.topology`
+/// also names the runtime `press` at `PRESS` with `health`, which nothing asks.
+fn cell_naming_press(answer: Value, health: &str) -> DevicesView {
+    let mut cell = runtime("cell", "cell", "connected", Vec::new());
+    cell["control_endpoint"] = json!(CELL);
+    let mut press = runtime("press", "press", health, Vec::new());
+    press["control_endpoint"] = json!(PRESS);
+    view(
+        vec![answered(
+            TargetOrigin::Configured,
+            CELL,
+            None,
+            answer,
+            report("host:cell", "cell", &["192.168.10.31"], vec![cell, press]),
+        )],
+        host(RunMode::Online, ""),
+    )
+}
+
+/// Specification 25 §5.5: a runtime becomes running only from lifecycle evidence; §5.12: only a
+/// running runtime is green, a state that nothing proves yet is drawn dashed, and `No devices yet`
+/// shows only on a runtime that answers and runs. `press` is named only by `cell`'s
+/// `fleet.topology`, and nothing asked it `status`: its health `connected` says only that `cell`
+/// sees it. It reads `Status unavailable`, dashed and neutral, without the hint, and the summary
+/// counts only `cell`, whose `status` says that its program runs. Its configuration's word
+/// `configured_policy` does not make it `Stopped` either. An error it reports keeps the word
+/// `Error`, so that the issues list raises it, without counting it as running. Catches a card
+/// worded by the health, which shows a PLC that nobody asked as a green `Running`.
+#[test]
+fn a_runtime_that_no_status_answer_describes_is_never_running_or_stopped() {
+    let view = cell_naming_press(status("running", "admin"), "connected");
+    let press = runtime_named(&view, "press");
+    assert_eq!(
+        (
+            press.state.word.as_str(),
+            press.state.tone,
+            press.state.live,
+            press.look
+        ),
+        ("Status unavailable", Tone::Neutral, false, Look::Pending)
+    );
+    assert!(press.empty_hint.is_none());
+    let cell = runtime_named(&view, "cell");
+    assert_eq!(
+        (cell.state.word.as_str(), cell.state.tone),
+        ("Running", Tone::Ok)
+    );
+    assert_eq!(view.summary.running, 1);
+
+    let configured = cell_naming_press(status("running", "admin"), "configured_policy");
+    assert_eq!(
+        runtime_named(&configured, "press").state.word,
+        "Status unavailable"
+    );
+
+    let failing = cell_naming_press(status("running", "admin"), "error");
+    let press = runtime_named(&failing, "press");
+    assert_eq!(
+        (press.state.word.as_str(), press.state.tone),
+        ("Error", Tone::Error)
+    );
+    assert_eq!(failing.summary.running, 1);
+    assert_eq!(
+        failing.summary.faults, 1,
+        "the issues list raises press's error"
+    );
+}
+
+/// Specification 25 §5.5: only the program state of a `status` answer proves what a runtime's
+/// program does. `cell` answers `status` without a `state`: it reads `Status unavailable`,
+/// dashed, never the `Running` of its health `connected`, and is not counted as running. Catches
+/// an answer taken as proof that the program runs.
+#[test]
+fn a_status_answer_without_a_program_state_proves_nothing() {
+    let mut answer = status("running", "admin");
+    answer
+        .as_object_mut()
+        .expect("a status answer is an object")
+        .remove("state");
+    let view = remote(answer, host(RunMode::Online, ""));
+    let cell = runtime_named(&view, "cell");
+    assert_eq!(
+        (cell.state.word.as_str(), cell.look),
+        ("Status unavailable", Look::Pending)
+    );
+    assert_eq!(view.summary.running, 0);
+}
+
+/// Specification 25 §5.12: a card without connections shows `No devices yet` on a runtime that
+/// answers and runs; a stopped runtime may have connections that it shows once it runs. `cell`
+/// has no connections and the health `connected` either way. Catches the hint decided by the
+/// health, which offers it on a stopped PLC.
+#[test]
+fn no_devices_yet_shows_only_on_a_runtime_that_runs() {
+    let hint = |state: &str| {
+        let view = remote(status(state, "admin"), host(RunMode::Online, ""));
+        runtime_named(&view, "cell")
+            .empty_hint
+            .as_ref()
+            .map(|hint| hint.title.clone())
+    };
+    assert_eq!(hint("running"), Some("No devices yet".to_owned()));
+    assert_eq!(hint("stopped"), None);
+}
+
+/// Specification 25 §5.1 and §5.5: the project's runtime whose target does not answer is
+/// `Unknown`, and after a refused token `Authentication failed`; its State row gives the probe's
+/// finding, as an unreached peer's does, never its configuration's `runtime is not running`
+/// beside `Unknown`. Catches a State row that contradicts its word.
+#[test]
+fn the_projects_runtime_says_what_its_targets_probe_found() {
+    let state = |probe: TargetProbe| {
+        let view = project_view(
+            &gathered(
+                project(configured_project()),
+                vec![probed(TargetOrigin::Project, CELL, None, probe)],
+            ),
+            &request(host(RunMode::Online, CELL)),
+            None,
+            NOW_MS,
+        );
+        let resource = runtime_named(&view, "RESOURCE");
+        (
+            resource.state.word.clone(),
+            row(resource, "State").map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        state(TargetProbe::Unreachable),
+        (
+            "Unknown".to_owned(),
+            Some(
+                "Unknown · Configured endpoint not reachable — open it in Devices & Connections \
+                 to connect or diagnose."
+                    .to_owned()
+            )
+        )
+    );
+    assert_eq!(
+        state(TargetProbe::AuthFailed(AuthFailure::Rejected)),
+        (
+            "Authentication failed".to_owned(),
+            Some(
+                "Authentication failed · Auth token rejected — check it and try again.".to_owned()
+            )
+        )
+    );
 }

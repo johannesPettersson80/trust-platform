@@ -14,6 +14,8 @@ import {
   type CanvasTopologyRequest,
 } from "../../networkCanvas/canvasCommands";
 import { canvasGraph } from "../../networkCanvas/graphData";
+import { loadNetworkCanvasRefreshData } from "../../networkCanvas/refreshData";
+import type { RuntimeTarget } from "../../runtimeTarget";
 import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
@@ -217,6 +219,66 @@ suite("Network Canvas", function () {
     // the card reads `Stopped`, not a word of its health.
     const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
     assert.strictEqual(graph.hosts[0]?.runtimes[0]?.stateWord, "Stopped");
+  });
+
+  test("a run target that does not answer reaches the server as its probe", async () => {
+    // Specification 25 §5.5 and §5.15: the refresh forwards the run target's probe also when nothing
+    // answers there, and the server words the project's runtime by it, `Unknown`, never the `Stopped`
+    // that the configuration alone rolls up to.
+    const target: RuntimeTarget = {
+      mode: "online",
+      endpoint: LINE_ENDPOINT,
+      endpointEnabled: true,
+      reachable: false,
+      status: "online_unreachable",
+      label: "Line",
+      credentialChannel: "untrusted_remote_plain_tcp",
+    };
+    const data = await loadNetworkCanvasRefreshData({ runtime: target, loadPeers: async () => [] });
+    assert.deepStrictEqual(data.gathered.primary, {
+      endpoint: LINE_ENDPOINT,
+      label: "Line",
+      status: "online_unreachable",
+      auth_failure_kind: undefined,
+    });
+    const project: FleetTopologyResponse = {
+      schema_version: 4,
+      hosts: [
+        {
+          host_id: "host:line-pc",
+          hostname: "line-pc",
+          arch: "x86_64",
+          os: "linux",
+          ips: ["127.0.0.1"],
+          containers: [],
+          runtimes: [
+            {
+              runtime_id: "RESOURCE",
+              name: "line",
+              control_endpoint: LINE_ENDPOINT,
+              mode: "stopped",
+              cycle_ms: 100,
+              health: "configured_policy",
+              detail: "Configured in project files; runtime is not running.",
+              source: "config",
+              endpoints: [],
+            },
+          ],
+        },
+      ],
+      links: [],
+      shared: [],
+      external: [],
+    };
+    const answer = await requestCanvasTopology({
+      ...data.gathered,
+      project,
+      run_mode: "online",
+      search_query: "",
+      discovered: [],
+    });
+    const line = graphRuntimes(canvasGraph(answer.fleet, {})).find((runtime) => runtime.name === "line");
+    assert.strictEqual(line?.stateWord, "Unknown");
   });
 
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
