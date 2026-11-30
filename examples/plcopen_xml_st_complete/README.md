@@ -269,8 +269,16 @@ Vendor data that it does not read, it keeps in `plcopen.vendor-extensions.import
 project's root. `trust-runtime plcopen profile` prints the whole list.
 
 **What the report says.** Each import writes `interop/plcopen-migration-report.json`. Its counts
-say how much of the file came across: the source coverage is the share of the POUs imported, and
-the semantic loss weighs the skipped POUs and the omissions. Each change and each omission is a
+say how much of the file came across, as step 6 printed them for the OpenPLC file:
+- the source coverage is the share of the POUs imported: 1 of the 2, 50.00 %;
+- the semantic loss weighs what did not come across: 70 times the share of the POUs skipped (1 of
+  2), 20 times the share of the unsupported nodes among them and the POUs (1 of 1 + 2), and 10
+  times the warnings of a loss per two POUs (1 of 4), so 35 + 6.67 + 2.5 = 44.17 %;
+- the compatibility coverage is the share of the items supported: the 1 POU imported, against 2
+  partial items (the unsupported node and the renamed `R_EDGE`) and 1 unsupported (the skipped
+  chart), so 1 of 4, 25.00 %.
+
+Each change and each omission is a
 diagnostic with a code, a severity, the POU and what to do, and each POU has an entry with its
 status and, when it was skipped, the reason. Read it before you build: a skipped POU is not in the
 project, and its callers then fail to build.
@@ -278,8 +286,10 @@ project, and its callers then fail to build.
 **What the export writes.** The export writes the project's POUs, data types and configurations as
 PLCopen XML, with the metadata that CODESYS writes into its own exports for each POU and for the
 project structure. It embeds the source map in the XML and writes it beside it, and it warns, with
-the file and line, about any declaration in `src/` that it leaves out, such as a class or a
-namespace.
+the file and line, about each declaration in `src/` that it leaves out: a class, an interface, a
+namespace, an action, a configuration it cannot read, and each type it does not export, by its
+name. It reads a `TYPE` block whose `TYPE` and `END_TYPE` stand on lines of their own, as the
+import writes them; a declaration that `END_TYPE` follows on its line it leaves out, with a warning.
 
 **What a round trip keeps.** The POUs' code, the data types and the configuration survive an export
 and an import unchanged. The layout of the files does not: the import writes each POU into a file of

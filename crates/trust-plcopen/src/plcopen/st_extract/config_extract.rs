@@ -49,7 +49,8 @@ fn extract_configuration_declarations(
         line_index += 1;
 
         while line_index < lines.len() {
-            let body_line = lines[line_index].trim();
+            let uncommented = without_comments(lines[line_index]);
+            let body_line = uncommented.trim();
             if body_line.eq_ignore_ascii_case("END_CONFIGURATION") {
                 break;
             }
