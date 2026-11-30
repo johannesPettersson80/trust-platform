@@ -74,6 +74,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
     readonly device_requested: boolean;
     readonly apply_result?: unknown;
   };
+  /** The extension's clock, in milliseconds since the Unix epoch, which the server words a system's last-seen time against. */
+  readonly now_ms?: number;
 }
 
 /** The tags already imported from a device, per ADS port. */

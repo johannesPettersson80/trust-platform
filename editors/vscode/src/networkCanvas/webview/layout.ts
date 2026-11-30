@@ -158,8 +158,11 @@ export function buildGraph(
         // gives them (specification 25 §5.15).
         controls: rt.controls,
         discovery: rt.discovery,
-        // Its state word and inspector rows, worded by the server (specification 25 §5.15).
+        // Its state word with its tone and pulse, and its inspector rows, worded by the server
+        // (specification 25 §5.15).
         stateWord: rt.stateWord,
+        statePill: rt.statePill,
+        look: rt.look,
         summary: rt.summary,
         hover: rt.hover,
         // `plants` is populated only when the project simulation service has
@@ -350,6 +353,9 @@ export function buildGraph(
         runtimeCount: hostRuntimes.length,
         endpointCount: hostEndpointCount,
         reachabilityWord: host.reachabilityWord,
+        reachabilityTone: host.reachabilityTone,
+        look: host.look,
+        kindLabel: host.kindLabel,
         summary: host.summary,
         hover: host.hover,
       },
@@ -381,7 +387,7 @@ export function buildGraph(
         type: "container",
         parentId: host.id,
         position: { x, y: rowY },
-        data: { label: c.name, image: c.image, status: c.status, summary: c.summary, hover: c.hover },
+        data: { label: c.name, image: c.image, status: c.status, kindLabel: c.kindLabel, summary: c.summary, hover: c.hover },
         style: { width: inner.w, height: inner.h },
         draggable: false,
         selectable: true,
@@ -492,6 +498,7 @@ export function buildGraph(
         // (specification 25 §5.15).
         label: ext.label ?? ext.name,
         sub: ext.presents ?? "",
+        kindLabel: ext.kindLabel,
         summary: ext.summary,
         hover: ext.hover,
         dimmed: Boolean(ext.dimmed) || externalDimmed(ext.id),

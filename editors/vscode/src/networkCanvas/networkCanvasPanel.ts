@@ -1174,6 +1174,7 @@ export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): Canva
       device_requested: deviceRequested,
       apply_result: lastApplyResult,
     },
+    now_ms: Date.now(),
   };
 }
 

@@ -279,19 +279,21 @@ function SummaryView({
         rows.push(...serverSummaryRows(d));
         break;
       case "host":
+        // What the server calls it, as the panel does (`Computer` or `Chip`); a draft has no word yet.
         title = str(d.label);
-        kindLabel = "Host";
+        kindLabel = str(d.kindLabel) || "Computer";
         health = str(d.health);
         rows.push(...serverSummaryRows(d));
         break;
       case "container":
         title = str(d.label);
-        kindLabel = "Container";
+        kindLabel = str(d.kindLabel) || "Container";
         rows.push(...serverSummaryRows(d));
         break;
       case "external":
+        // `Shared system` or `External system`, as the server calls it.
         title = str(d.label);
-        kindLabel = "External system";
+        kindLabel = str(d.kindLabel) || "External system";
         rows.push(...serverSummaryRows(d));
         break;
       case "endpoint":

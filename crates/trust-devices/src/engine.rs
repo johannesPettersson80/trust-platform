@@ -646,7 +646,7 @@ fn nothing_gathered() -> Gathered {
 }
 
 /// The time of a view, in milliseconds since the Unix epoch.
-pub(crate) fn now_millis() -> u64 {
+fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, millis)

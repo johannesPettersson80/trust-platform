@@ -1459,7 +1459,11 @@ is specific to boards.
   `STM32U5A9 chip`, and its runtimes have the chip icon.
 - A container that holds one runtime is drawn as a chip on that runtime's
   card; only a container with several runtimes is drawn as a frame. Both keep
-  their inspector.
+  their inspector. Its kind is `Container`, and its rows are, each when the
+  report gives it: `Image`, `State` (the container's state as reported),
+  `Restart policy`, `CPU limit`, `Memory limit`, `Mounts` (joined with commas),
+  and always `Runtimes`, how many it runs. Its hover card shows `Image` and
+  `State`.
 - A runtime card shows its name, a kind icon (Simulator, computer, or chip), its
   state with the current cycle time, its link and control address (host and
   port, §5.1), the `Run target` badge when selected, and the pending or `DRAFT`
@@ -1576,7 +1580,16 @@ is specific to boards.
   last time they were seen and their response time. They can be dragged. A
   system's status is that of the link that names what it presents, and its
   last time seen and response time are those that the connection at the
-  link's other end reports; a SubDevice shows its own health.
+  link's other end reports; a SubDevice shows its own health. A system's
+  inspector is titled with its label: its reported name, whose leading
+  protocol word becomes the protocol's product name (`modbus_tcp
+  127.0.0.1:502` reads `Modbus TCP 127.0.0.1:502`), and for an ADS or OPC UA
+  link what it presents. Its kind is `Shared system` or `External system`, and
+  its rows are `Presents`, then `Address` and `Used by` (the names of the
+  runtimes that use it) for a shared system or `Protocols` (the product names
+  of the protocols that reach it) for an external one, each when known; then
+  `State` in its link's tone, `Last seen` and `Response time` when the far
+  connection reports them; and `Scope`, `external · configured on our side`.
 - Links keep §5.7: dashed means not yet proven, a proven link is solid with the
   tone of its status, and an arrow shows the direction. A secure link shows a
   lock. Each link is labelled with its protocol, and its status and detail show
@@ -1721,9 +1734,10 @@ notices:
   specification 35 B9.2), the last start or Connect failure, the catalog
   (`comm.schema`) and `comm.capabilities` of the runtime that serves the live
   data, the managed runtimes with their state, the session (the attached
-  endpoint and the selected run target), and the add flow (its step, the
+  endpoint and the selected run target), the add flow (its step, the
   protocol of the open form, whether a first device was asked for, and the
-  form's last result). The canvas asks each time it draws, so it draws the
+  form's last result), and its clock, against which a system's last time seen
+  is worded (§5.13), so that nothing in the merge reads a clock. The canvas asks each time it draws, so it draws the
   latest facts. The answer is the project's own runtime merged with its
   configuration (§5.6), and the graph the canvas draws, by the merge of §5.6:
   the drawn simulator while nothing reports the project's runtime (also beside
@@ -1732,11 +1746,15 @@ notices:
   managed runtimes on this computer and the session's marks (§5.1, §6.5); a
   failed Connect on the runtime it was for (§5.1); on the drawn simulator, the
   draft of the open add form and the first device asked for; each computer's
-  heading, detail and reachability, and its reachability word and its
-  inspector's rows as the panel words them (§5.12); each container's rows;
+  heading (a chip's by its model, §5.12), detail and reachability, and its
+  reachability word with its tone, its look, its kind and its inspector's rows
+  as the panel words them (§5.12); each container's kind and rows (§5.12);
   each runtime's product name, rolled-up
   health, control endpoint, managed state and whether `Identify` can be asked
-  (§5.12), and its state word and its inspector's rows as the panel words them
+  (§5.12), and its state word with the word's tone, whether its dot pulses and
+  its look, which the canvas draws as the panel's card does (only a running
+  runtime is green and pulses, and a state that nothing proves is dashed), and
+  its inspector's rows as the panel words them
   (§5.12): state and detail, run target, mode, address, connections count and
   container, each when it applies, the simulator's mode naming its speed words
   while it runs (`Simulation ×10`, specification 35 B9.2). The state comes from
@@ -1754,8 +1772,8 @@ notices:
   card, as the panel's hover card of the item words it; the
   links, each with its status's word and its status and detail on hover as the
   panel words them (§5.5); the shared and external
-  systems, each with its label, what it presents and its inspector's rows as
-  the panel's card of the system words them (§5.7); the faults, one for a blocking start or Connect failure and one for
+  systems, each with its label, what it presents, its kind and its inspector's
+  rows as the panel's card of the system words them (§5.13); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the
   user edits it (§5.9); the banner and the summary. It also answers, for each result of
   the last search, whether a configured ADS connection already serves it, which
