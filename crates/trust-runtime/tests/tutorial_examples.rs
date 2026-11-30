@@ -343,6 +343,43 @@ fn the_blockly_sine_wave_follows_its_angle_in_degrees() {
     assert_eq!(lit, (3..=13).chain(39..=49).collect::<Vec<u32>>());
 }
 
+/// The Blockly traffic light example (examples/blockly/traffic-light): its procedure `show` sets
+/// the three lamps, `%QX0.0` red, `%QX0.1` yellow and `%QX0.2` green, and a TON of 2000 ms that its
+/// own `Q` restarts steps the phase through red, red and yellow, green, yellow and back to red
+/// (specification 17 §3.3). Worked by hand with one activation every 20 ms, as for the blink: the
+/// timer elapses at activation 100 (2000 ms), turns off at 101 and starts again at 102, so the
+/// phase changes at activations 100, 202, 304 and 406. Catches the procedure dropped (no lamp
+/// lights), its arguments passed in the wrong order (green for red), and a phase that never turns
+/// back to red.
+#[test]
+fn the_blockly_traffic_light_sets_its_lamps_through_one_procedure() {
+    let mut harness = blockly_example("traffic-light");
+    let mut changes: Vec<(u32, [bool; 3])> = Vec::new();
+    let mut shown = [false; 3];
+    for activation in 0..420u32 {
+        if activation > 0 {
+            harness.advance_time(Duration::from_millis(20));
+        }
+        cycle_without_errors(&mut harness, "traffic-light");
+        let lamps = ["%QX0.0", "%QX0.1", "%QX0.2"]
+            .map(|address| harness.get_direct_output(address).expect(address) == Value::Bool(true));
+        if lamps != shown {
+            changes.push((activation, lamps));
+            shown = lamps;
+        }
+    }
+    assert_eq!(
+        changes,
+        [
+            (0, [true, false, false]),
+            (100, [true, true, false]),
+            (202, [false, false, true]),
+            (304, [false, true, false]),
+            (406, [true, false, false]),
+        ]
+    );
+}
+
 /// One activation of the Blockly counter example 20 ms after the last, with `%IX0.0` at `count`
 /// and `%IX0.1` at `reset`; whether `%QX0.0` is lit after it.
 fn counter_activation(harness: &mut TestHarness, count: bool, reset: bool) -> bool {

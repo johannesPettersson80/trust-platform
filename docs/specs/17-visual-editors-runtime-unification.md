@@ -120,6 +120,9 @@ Each block becomes this Structured Text:
 | `timer_ton` | `name(IN := in, PT := pt);` and `q := name.Q;`, with `name : TON;` declared; an empty `IN` reads `FALSE`, an empty `PT` `T#0ms` |
 | `counter_ctu` | `name(CU := cu, R := r, PV := pv);` and `q := name.Q;`, with `name : CTU;` declared; an empty `CU` or `R` reads `FALSE`, an empty `PV` `0` |
 | `comment` | `(* text *)` |
+| `procedures_defnoreturn`, `procedures_defreturn` | `METHOD PRIVATE name` (`METHOD PRIVATE name : type` for a result), with `VAR_INPUT` for its parameters, its statements, and `name := result;` at the end of one with a result; declared after the variables and before the body |
+| `procedures_callnoreturn`, `procedures_callreturn` | `name(param := value, …);` and `name(param := value, …)` |
+| `procedures_ifreturn` | `IF condition THEN name := value; RETURN; END_IF;`, without the assignment in a procedure without a result |
 
 - An empty operand of `logic_operation` does not change the result, as in
   Blockly's own generators: it reads `TRUE` in `AND` and `FALSE` in `OR`, and
@@ -218,9 +221,38 @@ Each block becomes this Structured Text:
   its bullet above gives; by a `math_change`, the type of the sum, `REAL` when
   its `DELTA` is `REAL` and `INT` otherwise; as the `Q` of a `timer_ton` or
   `counter_ctu`, `BOOL`. A variable that nothing assigns is `BOOL`.
-- Any other block, such as the toolbox's `controls_forEach` and the Functions
-  category, becomes a comment and a warning: the companion lists its warnings
-  in a comment above the function block, and the editor shows them.
+- A procedure of the Functions category is a private method of the
+  companion function block (IEC 61131-3 §6.6.5.4), so that it reads and writes
+  the workspace's variables, as a Blockly procedure does, and the program
+  calls it; it may call itself. Its name is its Blockly name made an
+  identifier (`do something` is `do_something`). These make the procedure and
+  its calls a comment and a warning: a name that is no identifier or a
+  keyword, that names a function the conversion writes (the math functions of
+  Table 28, `MAX`, a conversion) or that is a variable's, an instance's or
+  another procedure's, compared without case; a parameter name that is no
+  identifier. A call of a procedure that the workspace does not define is a
+  comment and a warning, and so is a definition inside another block.
+- A parameter is an input, which hides a variable of the same name inside the
+  procedure. Its type is that of the arguments its calls pass for it, unified
+  as a number adapts (`REAL` over the integers, the wider integer over the
+  narrower); without one, the type of the variable of its name, else `INT`. A
+  variable of its name that nothing else types takes the parameter's type. An
+  argument of an integer type that does not widen to a `REAL` parameter goes
+  through its `<type>_TO_REAL`, and an empty argument reads `FALSE`,
+  `REAL#0.0` or `0` by the parameter's type. Calls that pass a Boolean and a
+  number for one parameter are a warning. A parameter that the procedure
+  assigns, which an input does not allow, is the input `<name>_in` (with a
+  number added when that name is taken) and a local variable `<name>`, which
+  the procedure sets from it first; its calls name `<name>_in`.
+- A result takes the type of its value and of every `procedures_ifreturn`
+  value in the procedure, unified the same way, else `INT`; a call takes the
+  result's type, and so does a variable that a call's result is assigned to.
+  The types are worked out again until none changes, and the defaults, `INT`
+  and `BOOL`, apply last. A `procedures_ifreturn` outside a procedure is a
+  comment and a warning.
+- Any other block, such as the toolbox's `controls_forEach`, becomes a comment
+  and a warning: the companion lists its warnings in a comment above the
+  function block, and the editor shows them.
 
 ## 4. Command Routing Contract
 

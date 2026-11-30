@@ -11,18 +11,21 @@
 //! (its `UNTIL` mode negates the condition), `controls_for` a `FOR`, `controls_flow_statements`
 //! an `EXIT` or a `CONTINUE` inside a loop, `variables_set` an assignment, `math_change` an
 //! addition to a variable, `io_digital_write` an assignment to a direct address, `timer_ton` and
-//! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`) and `comment` a comment; the
+//! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`), `comment` a comment, and a
+//! procedure call the call of the private method that its definition is (`procedures`); the
 //! value blocks (`logic_compare`, `logic_operation`, `logic_negate`, `math_arithmetic`,
 //! `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`, and the math
 //! functions, constants, roundings and number tests of `math`) become expressions. A declared
 //! variable without a type takes the type of the first value assigned to it (`BOOL` for a
 //! comparison, a logic operation, a negation, a Boolean or an input, `REAL` for a number with a
 //! decimal point, `INT` for other numbers, for arithmetic the type its operands give, the type of
-//! the sum for a `math_change`, `REAL` for a math function or constant, `DINT` for a rounding,
-//! `BOOL` for a number test, and `BOOL` as a timer's or counter's `Q`), and `BOOL` when nothing
-//! gives it one. An unknown block becomes a comment and a warning; a chain that leads back to
-//! itself stops with a warning.
+//! the sum for a `math_change`, `REAL` for a math function or constant, `INT` for a rounding,
+//! `BOOL` for a number test, `BOOL` as a timer's or counter's `Q`, and a procedure's result for
+//! its call), and `BOOL` when nothing gives it one. The procedures of the Functions category are
+//! private methods of the function block (`procedures`). An unknown block becomes a comment and a
+//! warning; a chain that leads back to itself stops with a warning.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -34,8 +37,10 @@ use crate::{Json, Problem};
 
 mod instances;
 mod math;
+mod procedures;
 
 use instances::Standard;
+use procedures::Procedure;
 
 /// How deeply blocks may nest before the conversion stops with a warning. Inline blocks cannot
 /// nest deeper than the JSON reader allows; only chains joined by `next` ids can.
@@ -75,6 +80,8 @@ pub(super) struct Conversion {
     pub variables: Vec<(String, String)>,
     /// The function block instances in declaration order with their types.
     pub instances: Vec<(String, &'static str)>,
+    /// The methods of the workspace's procedures, in order.
+    pub methods: Vec<String>,
     /// The statements of the top-level chains, in order; a statement may span several lines.
     pub body: Vec<String>,
     /// The blocks the conversion could not express.
@@ -93,19 +100,42 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
         .and_then(|blocks| blocks.get("blocks"))
         .and_then(Json::as_array)
         .map_or(&[], Vec::as_slice);
+    converter.collect_procedures(roots);
     for root in roots {
-        converter.register(root);
+        let holder = converter.procedure_of(root);
+        converter.register(root, holder);
     }
-    for root in roots {
-        converter.infer(root);
+    converter.check_procedures();
+    if converter.procedures.is_empty() {
+        for root in roots {
+            converter.infer(root);
+        }
+    } else {
+        // Variables, parameters and results type one another: again until none changes, at most
+        // once for each thing that a round can type.
+        let rounds = converter.variables.len() + 4 * converter.procedures.len() + 2;
+        for _ in 0..rounds {
+            let before = converter.variables.clone();
+            for root in roots {
+                converter.param_scope.set(converter.procedure_of(root));
+                converter.infer(root);
+            }
+            converter.param_scope.set(None);
+            if !converter.type_step() && converter.variables == before {
+                break;
+            }
+        }
+        converter.default_parameter_types();
     }
     for (_, ty) in &mut converter.variables {
         if ty.is_empty() {
             "BOOL".clone_into(ty);
         }
     }
+    converter.default_result_types();
+    let methods = converter.methods();
     let mut body = Vec::new();
-    for root in roots {
+    for root in roots.iter().filter(|root| !procedures::is_definition(root)) {
         body.extend(converter.statement_chain(root));
     }
     Ok(Conversion {
@@ -115,6 +145,7 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
             .iter()
             .map(|(name, standard)| (name.clone(), standard.type_name()))
             .collect(),
+        methods,
         body,
         errors: converter.errors,
     })
@@ -287,6 +318,15 @@ struct Converter<'a> {
     loop_depth: usize,
     /// The function block instances that the blocks name, in the order they first name them.
     instances: Vec<(String, Standard)>,
+    /// The procedures that the workspace defines, in order.
+    procedures: Vec<Procedure<'a>>,
+    /// The calls of procedures, in the order a walk of the roots meets them, each with the
+    /// procedure whose definition holds it.
+    calls: Vec<(&'a Json, Option<usize>)>,
+    /// The procedure whose method is being converted.
+    current_procedure: Option<usize>,
+    /// The procedure whose parameters a variable's name means while types are worked out.
+    param_scope: Cell<Option<usize>>,
     errors: Vec<String>,
 }
 
@@ -335,8 +375,10 @@ impl<'a> Converter<'a> {
     }
 
     /// Registers `root` and the blocks inside and after it by id, in that order; the first block
-    /// of an id is kept, and the blocks of a block already registered are not visited again.
-    fn register(&mut self, root: &'a Json) {
+    /// of an id is kept, and the blocks of a block already registered are not visited again. The
+    /// procedure calls among them are kept in that order with `holder`, the procedure that `root`
+    /// defines.
+    fn register(&mut self, root: &'a Json, holder: Option<usize>) {
         let mut pending = vec![root];
         while let Some(block) = pending.pop() {
             if !js::truthy(Some(block)) {
@@ -347,6 +389,12 @@ impl<'a> Converter<'a> {
                 continue;
             }
             self.blocks_by_id.insert(key, block);
+            if matches!(
+                block.str_at("type"),
+                Some("procedures_callnoreturn" | "procedures_callreturn")
+            ) {
+                self.calls.push((block, holder));
+            }
             if let Some(next) = self.next_block(block) {
                 pending.push(next);
             }
@@ -538,10 +586,17 @@ impl<'a> Converter<'a> {
             }
             "variables_get" => {
                 let name = self.variable_name(field(block, "VAR"));
+                // Inside a procedure its parameter hides the variable of its name.
+                if let Some((procedure, place)) = self.scoped_parameter(&name) {
+                    return self.parameter_type(procedure, place);
+                }
                 return self
                     .variable_type(&name)
                     .filter(|ty| !ty.is_empty())
                     .map(str::to_owned);
+            }
+            "procedures_callreturn" => {
+                return self.procedure_result_type(&procedures::call_name(block));
             }
             _ => return None,
         };
@@ -634,6 +689,13 @@ impl<'a> Converter<'a> {
             "math_number_property" => self.math_number_property(block),
             "timer_ton" => self.instance_call(block, Standard::Ton),
             "counter_ctu" => self.instance_call(block, Standard::Ctu),
+            "procedures_callnoreturn" => self.procedure_call(block, true),
+            "procedures_callreturn" => self.procedure_call(block, false),
+            "procedures_ifreturn" => self.procedure_return(block),
+            // A definition is a method of its own; one inside another block is a warning.
+            "procedures_defnoreturn" | "procedures_defreturn" => {
+                self.inexpressible(block, "A procedure definition inside another block")
+            }
             "math_change" => {
                 let name = self.variable_name(field(block, "VAR"));
                 let delta = self.plugged_code(block, "DELTA", "0");

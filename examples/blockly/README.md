@@ -67,6 +67,22 @@ Blockly does, and becomes `SIN` of the angle in radians. The `round` block gives
 140° (82), 11 scans of every 36; at 30° and 150° the level is exactly 75. Live Values shows the LED;
 the three variables have no address, so a debug session shows them (see Execute below).
 
+### 6. Traffic Light
+
+- **Files:** `traffic-light.blockly.json`, with `traffic-light.st` and
+  `traffic-light.visual.runtime.st`
+- **Description:** A traffic light steps every 2 s through four phases (red; red and yellow; green;
+  yellow), and one procedure, `show`, sets its three lamps
+- **Outputs:** `%QX0.0` (red), `%QX0.1` (yellow), `%QX0.2` (green)
+
+The procedure `show` takes three switches, `red`, `yellow` and `green`, and writes each to its lamp,
+so every phase is one call instead of three writes. It becomes the method `show` of the generated
+function block, and each call names its arguments: `show(red := TRUE, yellow := FALSE, green :=
+FALSE)`. The `TON` named `phase_timer` restarts itself as in the LED blink: the first phase lasts
+2000 ms and each later one 2040 ms, two scans of the 20 ms task longer. Each time it elapses,
+`phase` counts on and turns back to 0 after the fourth phase, and the `if` calls `show` for the
+phase.
+
 ## How to Use
 
 ### 1. Open in VS Code
@@ -176,11 +192,16 @@ The converter turns these blocks into Structured Text:
 - **Timers and counters:** `TON`, the on-delay timer, and `CTU`, the up-counter. The block's name
   names the timer or counter, which keeps its state from scan to scan; give each block its own name.
   `PT` counts milliseconds, and the variable in `Q` gets the output.
+- **Functions:** a procedure, with or without a result, and its calls and `if return`. A procedure
+  becomes a method of the generated function block, so it reads and writes the program's variables,
+  and may call itself. Its name becomes an identifier (`do something` is `do_something`); a name
+  that a variable, a timer or counter, another procedure or a function the converter writes, such
+  as `abs`, already has makes it a warning. A parameter takes the type of the values its calls
+  pass; one that the procedure changes arrives as `<name>_in`, so its calls name that.
 - **Comments:** a comment block becomes a comment.
 
-The toolbox also offers `for each`, the test `is prime`, the constant ∞ and functions, which the
-converter does not translate yet: each becomes a comment in the generated Structured Text, with a
-warning.
+The toolbox also offers `for each`, the test `is prime` and the constant ∞, which the converter does
+not translate yet: each becomes a comment in the generated Structured Text, with a warning.
 
 ## Address Mapping
 

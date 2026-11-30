@@ -326,6 +326,7 @@ fn the_checked_in_blockly_companions_are_the_generated_ones() {
         "simple-led-blink",
         "count-presses",
         "sine-wave-level",
+        "traffic-light",
     ] {
         let program = format!("{base}.blockly.json");
         let files = companion(&program, &example(&program)).expect("companion");

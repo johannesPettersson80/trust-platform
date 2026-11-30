@@ -198,7 +198,7 @@ impl<'a> Converter<'a> {
     }
 
     /// The comment and the warning of a block that Structured Text cannot express.
-    fn inexpressible(&mut self, block: &Json, reason: &str) -> String {
+    pub(super) fn inexpressible(&mut self, block: &Json, reason: &str) -> String {
         let id = js::string(block.get("id"));
         self.errors.push(format!("{reason}: {id}"));
         format!("(* {} *)", comment_text(reason))
