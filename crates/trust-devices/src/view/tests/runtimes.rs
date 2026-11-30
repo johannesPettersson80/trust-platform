@@ -7,7 +7,7 @@ use trust_runtime_client::{AuthFailure, TargetProbe};
 use super::fixtures::{
     action, answered, attached, computer_headed, configured_project, gathered, host, keeps_control,
     managed, no_project, probed, project, report, request, row, runtime, runtime_named, status,
-    with_simulator, NOW_MS, SIMULATOR,
+    unanswered, with_simulator, NOW_MS, SIMULATOR,
 };
 use crate::gather::ManagedState;
 use crate::request::{HostFacts, RunMode};
@@ -977,6 +977,73 @@ fn the_projects_runtime_says_what_its_targets_probe_found() {
             Some(
                 "Authentication failed · Auth token rejected — check it and try again.".to_owned()
             )
+        )
+    );
+}
+
+/// Specification 25 §5.5: health proves no lifecycle, but it still says when something is wrong
+/// or when nothing answers. `press`, which nothing asked, reads `Degraded` as a warning while its
+/// health is degraded and `Unknown` while it is unknown; a health that proves nothing yet,
+/// `pending`, reads `Status unavailable` like `connected`, never the word `Pending`, which is no
+/// card word of §5.12. Catches an unproven runtime worded by its health's own words.
+#[test]
+fn an_unproven_runtime_keeps_a_degradation_and_unknown_but_nothing_else_of_its_health() {
+    let word = |health: &str| {
+        let view = cell_naming_press(status("running", "admin"), health);
+        let press = runtime_named(&view, "press");
+        (press.state.word.clone(), press.state.tone)
+    };
+    assert_eq!(word("degraded"), ("Degraded".to_owned(), Tone::Warning));
+    assert_eq!(word("unknown"), ("Unknown".to_owned(), Tone::Neutral));
+    assert_eq!(
+        word("pending"),
+        ("Status unavailable".to_owned(), Tone::Neutral)
+    );
+}
+
+/// Specification 25 §5.5 and §5.12: the project's runtime whose control endpoint is not in use,
+/// and the one that did not answer before the gather's deadline, read `Status unavailable`, and
+/// the State row says why nothing read the status instead of the configuration's `runtime is not
+/// running`. Catches a runtime without evidence drawn `Stopped`, and a State row that contradicts
+/// its word.
+#[test]
+fn the_projects_runtime_says_why_its_status_was_not_read() {
+    let state = |target: crate::gather::TargetReport| {
+        let view = project_view(
+            &gathered(project(configured_project()), vec![target]),
+            &request(host(RunMode::Online, CELL)),
+            None,
+            NOW_MS,
+        );
+        let resource = runtime_named(&view, "RESOURCE");
+        (
+            resource.state.word.clone(),
+            resource.look,
+            row(resource, "State").map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        state(probed(
+            TargetOrigin::Project,
+            CELL,
+            None,
+            TargetProbe::MissingEndpoint
+        )),
+        (
+            "Status unavailable".to_owned(),
+            Look::Pending,
+            Some(
+                "Status unavailable · No control endpoint is in use, so its status is not read."
+                    .to_owned()
+            )
+        )
+    );
+    assert_eq!(
+        state(unanswered(TargetOrigin::Project, CELL)),
+        (
+            "Status unavailable".to_owned(),
+            Look::Pending,
+            Some("Status unavailable · It did not answer in time; it is asked again.".to_owned())
         )
     );
 }

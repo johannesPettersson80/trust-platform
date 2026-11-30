@@ -516,7 +516,9 @@ fn runtime_view(
     // The node's band and inspector word its state and rows as the panel's card does
     // (specification 25 §5.2 and §5.15).
     let card = runtimes::card_for(runtime, place, facts, owner);
-    let discovery_ready = runtime.attached || health == "connected";
+    // A search starts from a runtime the extension is attached to or whose program runs (§2): its
+    // health `connected` says only that it answered (§5.5).
+    let discovery_ready = runtime.attached || runtimes::runs(runtime, facts);
     let discovery = DiscoveryOrigin {
         ready: discovery_ready,
         reason: (!discovery_ready)

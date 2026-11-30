@@ -76,7 +76,7 @@ pub(crate) fn card_for(
     };
     let icon = icon(owner, status);
     let address = endpoint.as_deref().and_then(address::host_and_port);
-    let detail = detail_of(runtime, contact);
+    let detail = detail_of(runtime, owner, contact);
     // The simulator's speed words name its mode while it runs (specification 35 B9.2).
     let mode = mode_value(
         &runtime.mode,
@@ -211,6 +211,26 @@ pub(crate) fn runs(runtime: &topology::Runtime, facts: &Facts) -> bool {
     state(&subject, rollup(runtime)).running
 }
 
+/// Whether the runtime's program runs, as its card's state shows it, or `None` while its state is
+/// not proven (drawn dashed): the ADS client's sentence then claims neither (specification 25 §5.5).
+pub(crate) fn runs_known(runtime: &topology::Runtime, facts: &Facts) -> Option<bool> {
+    let id = ItemId(runtime.id.clone());
+    let owner = owner(runtime, facts);
+    let name = display_name(runtime, owner);
+    let (contact, endpoint) = contact(runtime, owner, facts);
+    let subject = subject_of(
+        runtime,
+        &id,
+        &name,
+        owner,
+        contact,
+        endpoint.as_deref(),
+        facts,
+    );
+    let state = state(&subject, rollup(runtime));
+    (state.look != Look::Pending).then_some(state.running)
+}
+
 /// Whether the runtime answered `status` this round, so that its connections can be tested
 /// (specification 25 §5.13).
 pub(crate) fn answers(runtime: &topology::Runtime, facts: &Facts) -> bool {
@@ -335,7 +355,16 @@ fn contact<'f>(
         }
         _ => {}
     }
-    (answered(own), own.map(str::to_owned))
+    // The simulator's node may name no endpoint (the canvas hides it, specification 25 §5.1); its
+    // own `status` answer still says what its program does, so a simulator held at a breakpoint
+    // reads `Paused` (§5.15). The node keeps naming no endpoint.
+    let status_endpoint = own.or_else(|| {
+        (owner == Owner::Simulator)
+            .then_some(facts.simulator_endpoint.as_deref())
+            .flatten()
+            .map(str::trim)
+    });
+    (answered(status_endpoint), own.map(str::to_owned))
 }
 
 /// A runtime's state as its card and inspector show it.
@@ -403,8 +432,9 @@ impl State {
     /// The state of a runtime that no `status` answer describes. The simulator's own report names
     /// its lifecycle, so its health is its state. Any other runtime's health says only that it
     /// answered `fleet.topology` or that another runtime saw it, never what its program does
-    /// (specification 25 §5.5): an error or a degradation keeps its word, and anything else is
-    /// `Status unavailable`, dashed, never `Running` or `Stopped`.
+    /// (specification 25 §5.5): an error or a degradation keeps its word, a health that says
+    /// nothing answers it stays `Unknown`, and anything else is `Status unavailable`, dashed, never
+    /// `Running` or `Stopped`.
     fn unproven(owner: Owner<'_>, health: Health) -> Self {
         if owner == Owner::Simulator {
             return Self::of_health(health);
@@ -412,9 +442,8 @@ impl State {
         match health {
             Health::Error => Self::fixed(texts::ERROR, Tone::Error),
             Health::Degraded => Self::fixed(texts::DEGRADED, Tone::Warning),
-            Health::Pending => Self::pending(texts::PENDING),
             Health::Unknown => Self::pending(texts::UNKNOWN),
-            Health::Connected | Health::Simulate | Health::Stopped => {
+            Health::Connected | Health::Simulate | Health::Stopped | Health::Pending => {
                 Self::pending(texts::STATUS_UNAVAILABLE)
             }
         }
@@ -465,15 +494,25 @@ pub(crate) fn state(subject: &Subject<'_>, health: Health) -> State {
 }
 
 /// The detail that the state's own evidence gives: the probe's finding for a runtime that did not
-/// answer or refused the token, as an unreached peer's node says it, else the runtime's own detail
-/// ([`clean_detail`]). A configuration's `runtime is not running` never stands beside `Unknown`.
-fn detail_of(runtime: &topology::Runtime, contact: Contact<'_>) -> String {
-    match contact {
-        Contact::Unreachable => texts::UNREACHABLE_PEER_DETAIL.to_owned(),
-        Contact::AuthFailed(AuthFailure::Missing) => texts::AUTH_MISSING_DETAIL.to_owned(),
-        Contact::AuthFailed(AuthFailure::Rejected) => texts::AUTH_REJECTED_DETAIL.to_owned(),
-        _ => clean_detail(&runtime.detail),
-    }
+/// answer or refused the token, as an unreached peer's node says it; why nothing read the status
+/// of one without an endpoint in use, of one that did not answer in time, and of the project's
+/// configured runtime that nothing asked; else the runtime's own detail ([`clean_detail`]). A
+/// configuration's `runtime is not running` never stands beside `Unknown` or `Status unavailable`.
+fn detail_of(runtime: &topology::Runtime, owner: Owner<'_>, contact: Contact<'_>) -> String {
+    let evidence = match contact {
+        Contact::Unreachable => Some(texts::UNREACHABLE_PEER_DETAIL),
+        Contact::AuthFailed(AuthFailure::Missing) => Some(texts::AUTH_MISSING_DETAIL),
+        Contact::AuthFailed(AuthFailure::Rejected) => Some(texts::AUTH_REJECTED_DETAIL),
+        Contact::NoEndpoint => Some(texts::STATUS_WITHOUT_ENDPOINT),
+        Contact::Unanswered => Some(texts::STATUS_UNANSWERED),
+        Contact::NotAsked
+            if owner == Owner::Session && runtime.origin == RuntimeOrigin::Configured =>
+        {
+            Some(texts::STATUS_NOT_READ)
+        }
+        Contact::NotAsked | Contact::Answered(_) => None,
+    };
+    evidence.map_or_else(|| clean_detail(&runtime.detail), str::to_owned)
 }
 
 /// A runtime's detail without the prefix that says where its configuration comes from:

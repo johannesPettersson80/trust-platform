@@ -217,6 +217,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         simulator_speed_text: request.simulator.speed_text.trim().to_owned(),
         project_target: project_target(request),
         statuses: statuses(request),
+        simulator_endpoint: inputs.simulator.endpoint.clone(),
         tool_version: TOOL_VERSION,
     };
     let mut fleet = fleet::project(
@@ -272,7 +273,10 @@ fn project_target(request: &CanvasTopologyRequest) -> Option<ProjectTarget> {
     }
     Some(ProjectTarget {
         endpoint: endpoint.to_owned(),
-        reach: Reach::Probe(report(primary).probe),
+        reach: Reach::Probe(TargetProbe::from_run_target(
+            primary.status.trim(),
+            primary.auth_failure_kind.as_deref().map(str::trim),
+        )),
     })
 }
 

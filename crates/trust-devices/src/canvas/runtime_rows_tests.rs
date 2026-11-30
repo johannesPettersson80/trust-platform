@@ -323,6 +323,43 @@ fn the_projects_runtime_reads_its_targets_probe_never_stopped() {
     );
     let simulate = json!({ "endpoint": "", "label": "Simulator", "status": "simulate" });
     assert_eq!(drawn(simulate, "simulate", "Simulator").0, "Stopped");
+    // No control endpoint in use: nothing reads its status, and the State row says so.
+    let off = json!({ "endpoint": "", "label": "Line 1", "status": "missing_endpoint" });
+    assert_eq!(
+        drawn(off, "online", "line"),
+        (
+            "Status unavailable".to_owned(),
+            Some(
+                "Status unavailable · No control endpoint is in use, so its status is not read."
+                    .to_owned()
+            )
+        )
+    );
+}
+
+#[test]
+fn a_simulator_held_at_a_breakpoint_reads_paused() {
+    // Specification 25 §5.5 and §5.15: the simulator's own `status` answer names its state, also
+    // where its node names no endpoint (§5.1): held at a breakpoint, it reads `Paused`, not the
+    // `Running` that its report's health would give. A wrong implementation looks the answer up
+    // by the node's endpoint, which the canvas hides, and words the simulator by its health.
+    let fleet = fleet_of(json!({
+        "primary": with_status(
+            answered("unix:///tmp/trust-sim.sock", "Simulator",
+                report("host:pc", "line", "simulate", "simulate", &[])),
+            "paused",
+        ),
+        "simulator_endpoint": "unix:///tmp/trust-sim.sock",
+        "simulator": { "running": true, "runtime_state": "running" },
+        "session": { "run_target": "simulator" },
+    }));
+    let simulator = runtime(&fleet, "Simulator");
+    assert_eq!(simulator.state_word, "Paused");
+    assert_eq!(
+        value(simulator, "Address"),
+        None,
+        "the node still names no address"
+    );
 }
 
 #[test]
@@ -346,5 +383,13 @@ fn a_runtime_that_only_another_runtime_names_reads_status_unavailable() {
         "run_mode": "online",
     }));
     assert_eq!(runtime(&fleet, "line").state_word, "Running");
-    assert_eq!(runtime(&fleet, "press").state_word, "Status unavailable");
+    let press = runtime(&fleet, "press");
+    assert_eq!(press.state_word, "Status unavailable");
+    // A search starts only from a runtime the extension is attached to or whose program runs (§2).
+    assert!(runtime(&fleet, "line").discovery.ready);
+    assert!(!press.discovery.ready);
+    assert_eq!(
+        press.discovery.reason.as_deref(),
+        Some("Start or connect press before scanning from it.")
+    );
 }
