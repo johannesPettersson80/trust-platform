@@ -1,13 +1,17 @@
 //! The canvas's computers, containers and systems (specification 25 §5.15): a computer's band word
 //! and inspector rows, a container's rows, and a shared or external system's label, what it
 //! presents and its rows are those of the panel's own projection of the same topology, worded by
-//! the panel's rules (§5.2, §5.7 and §5.12). Every expected value is worked out by hand.
+//! the panel's rules (§5.2, §5.12 and §5.13). Every expected value is worked out by hand from
+//! those sections.
 
 use serde_json::{json, Value};
 
-use super::tests::{answered, endpoint, fleet_of};
+use super::tests::{answered, endpoint, fleet_of, runtime};
 use super::{CanvasFleet, ExternalView, FleetHostView};
-use crate::view::types::Row;
+use crate::view::types::{Look, Row, Tone};
+
+/// The canvas's clock in these tests, in milliseconds since the Unix epoch.
+const NOW_MS: u64 = 1_800_000_000_000;
 
 /// A `fleet.topology` report of the Linux `x86_64` computer `plc-01` at 10.0.0.5, running the
 /// runtime `line` with `endpoints`, and the links and external systems `links` and `external`.
@@ -31,7 +35,14 @@ fn fleet(report: Value) -> CanvasFleet {
     fleet_of(json!({
         "primary": answered("tcp://10.0.0.5:9901", "Line 1", report),
         "run_mode": "online",
+        "now_ms": NOW_MS,
     }))
+}
+
+/// `runtime`, a canvas runtime as `answered` gives it, with the `status` answer `status`.
+fn with_status(mut runtime: Value, status: &Value) -> Value {
+    runtime["control_status"] = json!({ "ok": status });
+    runtime
 }
 
 /// Each row's label and value.
@@ -136,8 +147,8 @@ fn a_container_shows_its_image_state_and_runtimes() {
 
 #[test]
 fn an_external_system_is_named_and_described_from_its_link_as_the_panel_does() {
-    // Specification 25 §5.7: a system that an OPC UA client link reaches presents an `OPC UA
-    // server`; it keeps its own name `PLC A`; its inspector shows what it presents, the protocol
+    // Specification 25 §5.13: a system that an OPC UA client link reaches presents an `OPC UA
+    // server`; it keeps its own name `PLC A`, which starts with no protocol word; its inspector shows what it presents, the protocol
     // that reaches it, its link's state in product words and its scope. A wrong implementation
     // shows `opcua_client server`, the raw health word, or the canvas's own two rows.
     let fleet = fleet(report(
@@ -170,6 +181,254 @@ fn an_external_system_is_named_and_described_from_its_link_as_the_panel_does() {
             ("Protocols", "OPC UA client"),
             ("State", "Connected"),
             ("Scope", "external · configured on our side"),
+        ]
+    );
+}
+
+#[test]
+fn a_computer_node_takes_its_tone_kind_and_chip_heading_from_the_panel() {
+    // Specification 25 §5.12: a computer whose runtime runs is `Reachable` in the ok tone, drawn
+    // solid, and its inspector calls it `Computer`; one that nothing answered is `Unreachable`, a
+    // warning. A host whose runtime reports a chip as its platform is that chip, headed with the
+    // chip's model and address and called `Chip` (chips/stm32u5a9.toml: model `STM32U5A9`). A
+    // wrong implementation leaves the tone to the canvas, or heads a chip `Computer 10.0.0.5`.
+    let reached = fleet(report(&[], &json!([]), &json!([])));
+    let plc = host(&reached, "host:plc-01");
+    assert_eq!(
+        (
+            plc.reachability_word.as_str(),
+            plc.reachability_tone,
+            plc.look,
+            plc.kind_label.as_str()
+        ),
+        ("Reachable", Tone::Ok, Look::Normal, "Computer")
+    );
+
+    let unreached = fleet_of(json!({
+        "peers": [{ "endpoint": "tcp://10.0.0.9:9901", "label": "Line 2", "status": "online_unreachable" }],
+    }));
+    let peer = unreached
+        .hosts
+        .iter()
+        .find(|host| host.hostname == "Line 2")
+        .expect("the peer's computer");
+    assert_eq!(
+        (peer.reachability_word.as_str(), peer.reachability_tone),
+        ("Unreachable", Tone::Warning)
+    );
+
+    let mut board = report(&[], &json!([]), &json!([]));
+    board["hosts"][0]["arch"] = json!("arm");
+    board["hosts"][0]["os"] = json!("none");
+    let chip = fleet_of(json!({
+        "primary": with_status(
+            answered("tcp://10.0.0.5:9901", "Line 1", board),
+            &json!({ "state": "running", "platform": "stm32u5a9" }),
+        ),
+        "run_mode": "online",
+    }));
+    let node = host(&chip, "host:plc-01");
+    assert_eq!(
+        (node.hostname.as_str(), node.kind_label.as_str()),
+        ("STM32U5A9 10.0.0.5", "Chip")
+    );
+}
+
+#[test]
+fn a_runtime_node_draws_its_state_in_the_tone_the_panel_gives() {
+    // Specification 25 §5.12: only a running runtime is green and pulses. A runtime whose program
+    // is stopped reads `Stopped` in the neutral tone, without the pulse, though it answers with
+    // the health `connected`. A wrong implementation colours the word by the health and draws a
+    // stopped PLC green and pulsing.
+    let line = |state: &str| {
+        let fleet = fleet_of(json!({
+            "primary": with_status(
+                answered("tcp://10.0.0.5:9901", "Line 1", report(&[], &json!([]), &json!([]))),
+                &json!({ "state": state }),
+            ),
+            "run_mode": "online",
+        }));
+        let view = runtime(&fleet, "line");
+        (
+            view.state_word.clone(),
+            view.state_pill.tone,
+            view.state_pill.live,
+            view.look,
+        )
+    };
+    assert_eq!(
+        line("running"),
+        ("Running".to_owned(), Tone::Ok, true, Look::Normal)
+    );
+    assert_eq!(
+        line("stopped"),
+        ("Stopped".to_owned(), Tone::Neutral, false, Look::Normal)
+    );
+}
+
+#[test]
+fn an_external_system_takes_the_protocols_product_name_and_its_far_ends_timing() {
+    // Specification 25 §5.13: a system's label puts the product name of its link's protocol in
+    // place of the protocol word its reported name starts with, `modbus_tcp 127.0.0.1:502`
+    // reading `Modbus TCP 127.0.0.1:502`; a Modbus TCP client link presents a `Modbus TCP
+    // server`. Its far connection last saw it 5 s before the canvas's clock, so `Last seen` reads
+    // `5 s ago`, and its response time of 12.5 ms reads `12.5 ms`. Its kind is `External system`.
+    // A wrong implementation keeps the raw name, words the age against another clock, or drops
+    // the timing rows.
+    let mut drive = endpoint(
+        "endpoint:RESOURCE:modbus_tcp:0",
+        "modbus_tcp",
+        "Drive",
+        "connected",
+        "Polling.",
+    );
+    drive["live"] = json!({ "last_seen_ms": NOW_MS - 5_000, "rtt_ms": 12.5 });
+    let fleet = fleet(report(
+        &[drive],
+        &json!([{
+            "id": "link:drive", "from": "endpoint:RESOURCE:modbus_tcp:0", "to": "external:drive",
+            "protocol": "modbus_tcp", "role": "client", "direction": "outbound", "same_host": false,
+            "status": "connected", "detail": "Polling.", "secure": false,
+        }]),
+        &json!([{
+            "id": "external:drive", "name": "modbus_tcp 127.0.0.1:502", "kind": "server",
+            "via_protocol": ["modbus_tcp"], "direction": "outbound",
+        }]),
+    ));
+    let drive = external(&fleet, "external:drive");
+    assert_eq!(
+        (
+            drive.label.as_str(),
+            drive.presents.as_str(),
+            drive.kind_label.as_str()
+        ),
+        (
+            "Modbus TCP 127.0.0.1:502",
+            "Modbus TCP server",
+            "External system"
+        )
+    );
+    assert_eq!(
+        pairs(&drive.summary),
+        vec![
+            ("Presents", "Modbus TCP server"),
+            ("Protocols", "Modbus TCP"),
+            ("State", "Connected"),
+            ("Last seen", "5 s ago"),
+            ("Response time", "12.5 ms"),
+            ("Scope", "external · configured on our side"),
+        ]
+    );
+}
+
+#[test]
+fn a_shared_system_names_its_address_and_the_runtimes_that_use_it() {
+    // Specification 25 §5.13: a shared system without a name is named by its address; an MQTT
+    // link's counterpart is a broker, so it presents an `MQTT broker`; its rows give its address
+    // and the names of the runtimes that use it, and its kind is `Shared system`. A wrong
+    // implementation takes the external-system path and drops `Address` and `Used by`.
+    let mut seen = report(
+        &[endpoint(
+            "endpoint:RESOURCE:mqtt:0",
+            "mqtt",
+            "Broker",
+            "connected",
+            "Up.",
+        )],
+        &json!([{
+            "id": "link:broker", "from": "endpoint:RESOURCE:mqtt:0", "to": "shared:broker",
+            "protocol": "mqtt", "role": "client", "direction": "publish_subscribe",
+            "same_host": false, "status": "connected", "detail": "Subscribed.", "secure": false,
+        }]),
+        &json!([]),
+    );
+    seen["shared"] = json!([{
+        "id": "shared:broker", "kind": "broker", "name": "", "address": "10.0.0.9:1883",
+        "used_by": ["RESOURCE"],
+    }]);
+    let fleet = fleet(seen);
+    let broker = external(&fleet, "shared:broker");
+    assert_eq!(
+        (
+            broker.label.as_str(),
+            broker.presents.as_str(),
+            broker.kind_label.as_str()
+        ),
+        ("10.0.0.9:1883", "MQTT broker", "Shared system")
+    );
+    assert_eq!(
+        pairs(&broker.summary),
+        vec![
+            ("Presents", "MQTT broker"),
+            ("Address", "10.0.0.9:1883"),
+            ("Used by", "line"),
+            ("State", "Connected"),
+            ("Scope", "external · configured on our side"),
+        ]
+    );
+}
+
+#[test]
+fn each_computer_node_takes_the_rows_of_its_own_computer() {
+    // Specification 25 §5.12 and §5.15: with two computers, each node shows its own computer's
+    // address and host name. A wrong implementation pairs the canvas's hosts with the panel's
+    // computers in another order and shows one computer's rows on the other.
+    let other = json!({
+        "schema_version": 3,
+        "hosts": [{
+            "host_id": "host:plc-02", "hostname": "plc-02", "arch": "x86_64", "os": "linux",
+            "ips": ["10.0.0.7"], "containers": [],
+            "runtimes": [{
+                "runtime_id": "RESOURCE", "name": "press", "mode": "online", "cycle_ms": 10,
+                "health": "connected", "detail": "Running.", "source": "self", "endpoints": [],
+            }],
+        }],
+        "links": [], "shared": [], "external": [],
+    });
+    let fleet = fleet_of(json!({
+        "primary": answered("tcp://10.0.0.5:9901", "Line 1", report(&[], &json!([]), &json!([]))),
+        "peers": [answered("tcp://10.0.0.7:9901", "Line 2", other)],
+        "run_mode": "online",
+    }));
+    let row = |id: &str, label: &str| {
+        pairs(&host(&fleet, id).summary)
+            .into_iter()
+            .find(|(row, _)| *row == label)
+            .map(|(_, value)| value.to_owned())
+    };
+    assert_eq!(row("host:plc-01", "Address").as_deref(), Some("10.0.0.5"));
+    assert_eq!(row("host:plc-01", "Host name").as_deref(), Some("plc-01"));
+    assert_eq!(row("host:plc-02", "Address").as_deref(), Some("10.0.0.7"));
+    assert_eq!(row("host:plc-02", "Host name").as_deref(), Some("plc-02"));
+}
+
+#[test]
+fn a_container_shows_its_restart_policy_limits_and_mounts_when_reported() {
+    // Specification 25 §5.12: a container's rows add, each when reported, its restart policy, CPU
+    // limit, memory limit and mounts joined with commas, before the count of its runtimes; its
+    // kind is `Container`. A wrong implementation drops the optional rows or reorders them.
+    let mut boxed = report(&[], &json!([]), &json!([]));
+    let line = boxed["hosts"][0]["runtimes"][0].take();
+    boxed["hosts"][0]["runtimes"] = json!([]);
+    boxed["hosts"][0]["containers"] = json!([{
+        "container_id": "c1", "name": "plc-box", "image": "trust/runtime:0.44", "status": "running",
+        "restart_policy": "unless-stopped", "cpu_limit": "1.5", "mem_limit": "512m",
+        "mounts": ["/srv/trust:/project", "/dev/ttyUSB0"],
+        "runtimes": [line],
+    }]);
+    let fleet = fleet(boxed);
+    let container = &host(&fleet, "host:plc-01").containers[0];
+    assert_eq!(container.kind_label, "Container");
+    assert_eq!(
+        pairs(&container.summary),
+        vec![
+            ("Image", "trust/runtime:0.44"),
+            ("State", "running"),
+            ("Restart policy", "unless-stopped"),
+            ("CPU limit", "1.5"),
+            ("Memory limit", "512m"),
+            ("Mounts", "/srv/trust:/project, /dev/ttyUSB0"),
+            ("Runtimes", "1"),
         ]
     );
 }

@@ -55,6 +55,8 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
     controls: rt.controls as NCRuntime["controls"],
     discovery: rt.discovery,
     stateWord: rt.stateWord,
+    statePill: rt.statePill,
+    look: rt.look,
     summary: rt.summary,
     endpoints: rt.endpoints.map((ep) => ({
       id: ep.id,
@@ -111,6 +113,9 @@ export function canvasGraph(
       label: host.label,
       health: host.health,
       reachabilityWord: host.reachabilityWord,
+      reachabilityTone: host.reachabilityTone,
+      look: host.look,
+      kindLabel: host.kindLabel,
       summary: host.summary,
       runtimes: host.runtimes.map(mapRuntime),
       containers: host.containers.map((container) => ({
@@ -118,6 +123,7 @@ export function canvasGraph(
         name: container.name,
         image: container.image,
         status: container.status,
+        kindLabel: container.kindLabel,
         summary: container.summary,
         runtimes: container.runtimes.map(mapRuntime),
       })),

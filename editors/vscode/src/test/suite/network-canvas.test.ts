@@ -219,6 +219,56 @@ suite("Network Canvas", function () {
     assert.strictEqual(graph.hosts[0]?.runtimes[0]?.stateWord, "Stopped");
   });
 
+  test("computer, runtime and system nodes carry the server's words, tones and kinds", async () => {
+    // Specification 25 §5.12, §5.13 and §5.15: the server words each node as the panel's card does,
+    // and the canvas draws what it gets. The runtime answers `fleet.topology` (health `connected`) but
+    // its `status` says its program is stopped, so its word is `Stopped` in the neutral tone, without
+    // the pulse; the computer is `Reachable` in the ok tone and its inspector calls it `Computer`; the
+    // broker is a shared system named and described from its MQTT link, used by `Line runtime`; the
+    // mesh peer is an external system. These prove the wire's field names and the layout's wiring.
+    const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
+    const host = graph.hosts[0];
+    assert.deepStrictEqual(
+      [host?.reachabilityWord, host?.reachabilityTone, host?.look, host?.kindLabel],
+      ["Reachable", "ok", "normal", "Computer"]
+    );
+    const runtime = host?.runtimes[0];
+    assert.deepStrictEqual(
+      [runtime?.stateWord, runtime?.statePill?.tone, runtime?.statePill?.live, runtime?.look],
+      ["Stopped", "neutral", false, "normal"]
+    );
+    const broker = graph.external.find((system) => system.id === "shared:mqtt:broker");
+    assert.deepStrictEqual(
+      [broker?.label, broker?.presents, broker?.kindLabel],
+      ["MQTT broker", "MQTT broker", "Shared system"]
+    );
+    const brokerRows = (broker?.summary ?? []).map(({ label, value }) => [label, value]);
+    assert.ok(
+      brokerRows.some(([label, value]) => label === "Address" && value === "127.0.0.1:1883") &&
+        brokerRows.some(([label, value]) => label === "Used by" && value === "Line runtime"),
+      `the broker's rows: ${JSON.stringify(brokerRows)}`
+    );
+    const others = graph.external.filter((system) => system.id !== "shared:mqtt:broker");
+    assert.ok(
+      others.length > 0 && others.every((system) => system.kindLabel === "External system"),
+      `the other systems: ${JSON.stringify(others.map((system) => [system.id, system.kindLabel]))}`
+    );
+
+    const nodes = buildGraph(graph, undefined, false).nodes;
+    const data = (id: string | undefined) =>
+      nodes.find((node) => node.id === id)?.data as Record<string, unknown> | undefined;
+    assert.deepStrictEqual(
+      [data(host?.id)?.reachabilityTone, data(host?.id)?.kindLabel, data(host?.id)?.look],
+      ["ok", "Computer", "normal"]
+    );
+    const pill = data(runtime?.id)?.statePill as { tone?: string; live?: boolean } | undefined;
+    assert.deepStrictEqual([pill?.tone, pill?.live, data(runtime?.id)?.look], ["neutral", false, "normal"]);
+    assert.deepStrictEqual(
+      [data("shared:mqtt:broker")?.kindLabel, data("shared:mqtt:broker")?.sub],
+      ["Shared system", "MQTT broker"]
+    );
+  });
+
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
     const { answer, graph } = await served(fleetTopology());
     assert.ok(answer.fleet, "expected the server's fleet view");
