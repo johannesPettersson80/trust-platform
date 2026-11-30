@@ -268,6 +268,113 @@ fn the_blockly_snake_walks_one_lit_output_out_and_back() {
     assert_eq!(runs[..expected.len()], expected[..]);
 }
 
+/// The Blockly example `name` of examples/blockly, its companion and runtime entry as the editor
+/// writes them, compiled into a harness.
+fn blockly_example(name: &str) -> TestHarness {
+    let blockly = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/blockly");
+    let read = |file: String| {
+        std::fs::read_to_string(blockly.join(&file)).unwrap_or_else(|err| panic!("{file}: {err}"))
+    };
+    let companion = read(format!("{name}.st"));
+    let runtime = read(format!("{name}.visual.runtime.st"));
+    TestHarness::from_sources(&[companion.as_str(), runtime.as_str()])
+        .unwrap_or_else(|err| panic!("{name} compiles: {err}"))
+}
+
+/// The Blockly LED blink example (examples/blockly/simple-led-blink): a TON whose `PT` of 500
+/// counts milliseconds (specification 17 §3.3) and whose own `Q` restarts it toggles `%QX0.0`
+/// each time it elapses (IEC 61131-3 §6.6.3.5.5). Worked by hand with one activation every 20 ms:
+/// the timer starts at activation 0 and elapses at activation 25 (500 ms), which lights the LED;
+/// its `Q` turns `IN` off at activation 26, which resets it, and on at activation 27, which starts
+/// it again at 540 ms; so the LED changes every 27 activations, at 25, 52, 79 and 106. Catches a
+/// `PT` read as seconds, a timer block dropped as a comment, and a `Q` copied before the call.
+#[test]
+fn the_blockly_led_blink_toggles_its_led_every_time_its_timer_elapses() {
+    let mut harness = blockly_example("simple-led-blink");
+    let mut changes: Vec<(u32, bool)> = Vec::new();
+    let mut lit = false;
+    for activation in 0..120u32 {
+        if activation > 0 {
+            harness.advance_time(Duration::from_millis(20));
+        }
+        cycle_without_errors(&mut harness, "simple-led-blink");
+        let now = harness.get_direct_output("%QX0.0").expect("%QX0.0") == Value::Bool(true);
+        if now != lit {
+            changes.push((activation, now));
+            lit = now;
+        }
+    }
+    assert_eq!(changes, [(25, true), (52, false), (79, true), (106, false)]);
+}
+
+/// One activation of the Blockly counter example 20 ms after the last, with `%IX0.0` at `count`
+/// and `%IX0.1` at `reset`; whether `%QX0.0` is lit after it.
+fn counter_activation(harness: &mut TestHarness, count: bool, reset: bool) -> bool {
+    harness.advance_time(Duration::from_millis(20));
+    harness
+        .set_direct_input("%IX0.0", Value::Bool(count))
+        .expect("%IX0.0");
+    harness
+        .set_direct_input("%IX0.1", Value::Bool(reset))
+        .expect("%IX0.1");
+    cycle_without_errors(harness, "count-presses");
+    harness.get_direct_output("%QX0.0").expect("%QX0.0") == Value::Bool(true)
+}
+
+/// The Blockly counter example (examples/blockly/count-presses): `%QX0.0` lights at the fifth
+/// rising edge of `%IX0.0`, its CTU's `PV`, however long each press lasts, and `%IX0.1` resets the
+/// count and puts it out (specification 17 §3.3; IEC 61131-3 §6.6.3.5.4, Table 45). Worked by hand:
+/// a first press held for three activations and three short ones count four, so the lamp stays
+/// dark; the fifth press lights it and it stays lit; the reset puts it out, and five more presses
+/// light it again. Catches `CU` counted per activation instead of per rising edge (the held press
+/// would count three and light the lamp at the second short one), and `R` and `CU` swapped.
+#[test]
+fn the_blockly_counter_lights_its_lamp_at_the_fifth_press() {
+    let mut harness = blockly_example("count-presses");
+    cycle_without_errors(&mut harness, "count-presses");
+    for _ in 0..3 {
+        assert!(
+            !counter_activation(&mut harness, true, false),
+            "a held first press"
+        );
+    }
+    assert!(!counter_activation(&mut harness, false, false));
+    for press in 2..=4 {
+        assert!(
+            !counter_activation(&mut harness, true, false),
+            "press {press}"
+        );
+        assert!(
+            !counter_activation(&mut harness, false, false),
+            "press {press} released"
+        );
+    }
+    assert!(
+        counter_activation(&mut harness, true, false),
+        "the fifth press"
+    );
+    assert!(
+        counter_activation(&mut harness, false, false),
+        "it stays lit"
+    );
+    assert!(
+        !counter_activation(&mut harness, false, true),
+        "the reset puts it out"
+    );
+    assert!(!counter_activation(&mut harness, false, false));
+    for press in 1..=4 {
+        assert!(
+            !counter_activation(&mut harness, true, false),
+            "press {press} after the reset"
+        );
+        assert!(!counter_activation(&mut harness, false, false));
+    }
+    assert!(
+        counter_activation(&mut harness, true, false),
+        "the fifth press after the reset"
+    );
+}
+
 #[test]
 fn tutorial_blinker_ton_timing_behavior() {
     let mut harness = TestHarness::from_source(BLINKER).expect("compile blinker tutorial");

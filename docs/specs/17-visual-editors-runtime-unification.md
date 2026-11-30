@@ -112,6 +112,8 @@ Each block becomes this Structured Text:
 | `math_change` | `v := (v + delta);`; an empty `DELTA` reads `0` |
 | `variables_set`, `variables_get` | `v := value;`, `v` |
 | `io_digital_write`, `io_digital_read` | an assignment to the address, the address, each lowered to its global (§3) |
+| `timer_ton` | `name(IN := in, PT := pt);` and `q := name.Q;`, with `name : TON;` declared; an empty `IN` reads `FALSE`, an empty `PT` `T#0ms` |
+| `counter_ctu` | `name(CU := cu, R := r, PV := pv);` and `q := name.Q;`, with `name : CTU;` declared; an empty `CU` or `R` reads `FALSE`, an empty `PV` `0` |
 | `comment` | `(* text *)` |
 
 - An empty operand of `logic_operation` does not change the result, as in
@@ -131,17 +133,42 @@ Each block becomes this Structured Text:
   and a warning instead of a loop that stops the program.
 - `EXIT` and `CONTINUE` belong inside a loop: outside one, the block becomes a
   comment and a warning.
+- A `timer_ton` or `counter_ctu` block's `NAME` names an instance of the
+  standard function block `TON` (IEC 61131-3 §6.6.3.5.5, Table 46) or `CTU`
+  (§6.6.3.5.4, Table 45). The companion declares each instance once, in `VAR`
+  after the variables, in the order the blocks first name them. Blocks with the
+  same `NAME` call that one instance, each where it stands, as two calls of one
+  instance do in Structured Text; so one block per timer or counter is the
+  usual program. A `NAME` that is no identifier (IEC 61131-3 §6.1.2: letters,
+  digits and single underscores, none at the end, and no keyword), that names a
+  variable, or that names an instance of the other block makes its block a
+  comment and a warning; names compare without case (§6.1.2). The variable
+  chosen in `Q` takes the output `Q`, a `BOOL`.
+- `PT` counts milliseconds, as truST's `DWORD_TO_TIME` reads them
+  (specification 07 §2.4), and a TON reads a negative preset as zero: a whole
+  number of 0 or more becomes the literal `T#<n>ms` and a negative number
+  `T#0ms`. Any other value of an integer type `T` becomes
+  `DWORD_TO_TIME(T_TO_DWORD(MAX(pt, 0)))`, without the `MAX` for an unsigned
+  type, and a `REAL` one `DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(pt),
+  0)))`, rounded to the millisecond, because `REAL_TO_DWORD` transfers the bit
+  pattern, not the number (specification 07 §2.3). `PV` is an `INT` (Table
+  45), so a value of another integer type `T` becomes `T_TO_INT(pv)` and a
+  `REAL` one `REAL_TO_INT(pv)`. `CTU` counts the rising edges of `CU`, so one
+  counter block called once per scan counts each press once.
 - An untyped variable takes the type of the first value assigned to it. By a
   `variables_set`, that is `BOOL` for a comparison, a logic operation, a
   negation, a Boolean or an input, `REAL` for a number with a decimal point,
-  and `INT` for other numbers and for arithmetic; as the control variable of a
-  `controls_for`, the type above; by a `math_change`, the type of the sum,
-  `REAL` when its `DELTA` is `REAL` and `INT` otherwise. A variable that
-  nothing assigns is `BOOL`.
-- Any other block, such as the toolbox's `timer_ton`, `counter_ctu`,
-  `controls_forEach`, the further math blocks and the Functions category,
-  becomes a comment and a warning: the companion lists its warnings in a
-  comment above the function block, and the editor shows them.
+  `INT` for other numbers, and for arithmetic `REAL` when an operand is
+  `REAL`, else the integer type of an operand that is no number, as a number
+  adapts to it, else `INT`; as the control variable of a
+  `controls_for`, the type its bullet above gives; by a `math_change`, the type
+  of the sum, `REAL` when its `DELTA` is `REAL` and `INT` otherwise; as the `Q`
+  of a `timer_ton` or `counter_ctu`, `BOOL`. A variable that nothing assigns is
+  `BOOL`.
+- Any other block, such as the toolbox's `controls_forEach`, the further math
+  blocks and the Functions category, becomes a comment and a warning: the
+  companion lists its warnings in a comment above the function block, and the
+  editor shows them.
 
 ## 4. Command Routing Contract
 

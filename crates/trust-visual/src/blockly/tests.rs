@@ -315,18 +315,27 @@ fn the_snake_example_takes_one_step_per_scan() {
 }
 
 #[test]
-fn the_checked_in_snake_companion_is_the_generated_one() {
+fn the_checked_in_blockly_companions_are_the_generated_ones() {
     // Specification 17 §3: saving a visual program writes `<base>.st` and
-    // `<base>.visual.runtime.st` beside it, so both checked-in files of examples/blockly are
-    // exactly what the generator writes. Catches a checked-in companion left from an older
-    // generator (the earlier file had a blank line after the banner).
-    let source = example("snake-simple-v2.blockly.json");
-    let files = companion("snake-simple-v2.blockly.json", &source).expect("companion");
-    assert_eq!(files.companion_text, example("snake-simple-v2.st"));
-    assert_eq!(
-        files.runtime_entry_text,
-        example("snake-simple-v2.visual.runtime.st")
-    );
+    // `<base>.visual.runtime.st` beside it, so the checked-in files of each example of
+    // examples/blockly are exactly what the generator writes, without a warning. Catches a
+    // checked-in companion left from an older generator (the earlier snake file had a blank line
+    // after the banner).
+    for base in ["snake-simple-v2", "simple-led-blink", "count-presses"] {
+        let program = format!("{base}.blockly.json");
+        let files = companion(&program, &example(&program)).expect("companion");
+        assert_eq!(
+            files.companion_text,
+            example(&format!("{base}.st")),
+            "{base}"
+        );
+        assert_eq!(
+            files.runtime_entry_text,
+            example(&format!("{base}.visual.runtime.st")),
+            "{base}"
+        );
+        assert_eq!(files.warnings, Vec::<String>::new(), "{base}");
+    }
 }
 
 const SNAKE_COMPANION: &str = "(*
