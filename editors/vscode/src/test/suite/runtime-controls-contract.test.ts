@@ -343,7 +343,6 @@ suite("truST sidebar — control surface contract", () => {
     for (const [name, source] of [
       ["debug command attach", debugSource],
       ["runtime lifecycle attach", lifecycleSource],
-      ["Live Values attach", ioPanelSource],
     ] as const) {
       assert.ok(
         source.includes('request: "attach"') &&
@@ -351,6 +350,13 @@ suite("truST sidebar — control surface contract", () => {
         `${name} must not auto-open VS Code's Debug Console with raw adapter logs`
       );
     }
+    // Live Values attaches through the runtime lifecycle and the debug command, both checked above;
+    // its own copy of the attach, which started in the first workspace folder and had no caller,
+    // was removed with G347.
+    assert.ok(
+      !ioPanelSource.includes('request: "attach"'),
+      "Live Values must not start an attach session of its own"
+    );
     assert.ok(
       // The session name comes from the remote-specific label helper, whatever the endpoint
       // variable is called (the endpoint is now resolved by `trust-runtime ctl endpoint`).

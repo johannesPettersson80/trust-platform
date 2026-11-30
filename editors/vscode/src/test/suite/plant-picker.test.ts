@@ -1,25 +1,178 @@
 import * as assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
+import * as React from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 
-import { groupForAddPicker } from "../../networkCanvas/webview/grouping";
 import * as pickerPresentation from "../../networkCanvas/webview/grouping";
 
-suite("Plant add picker", () => {
-  test("places the simulated plant in its own Simulation group with process-model wording", () => {
-    const groups = groupForAddPicker([
-      { id: "simulated_plant", title: "Simulated plant", purpose: "" },
-    ]);
-    const simulation = groups.find((group) => group.label === "Simulation");
+const { JSDOM } = require("jsdom") as {
+  JSDOM: new (html: string, options: { url: string }) => any;
+};
+const { buildSync } = require("esbuild") as {
+  buildSync(options: Record<string, unknown>): void;
+};
 
-    assert.ok(simulation, "Simulation must be its own picker group");
-    assert.deepStrictEqual(
-      simulation.items.map((item) => ({ title: item.title, purpose: item.purpose })),
-      [
-        {
-          title: "Simulated plant",
-          purpose: "Models a process behind normal PLC I/O.",
-        },
-      ]
+/** The add pane, bundled the way the extension ships its webview. */
+function loadAddPane(): React.ComponentType<Record<string, unknown>> {
+  const extensionRoot = path.resolve(__dirname, "..", "..", "..");
+  const temp = fs.mkdtempSync(path.join(extensionRoot, "node_modules", ".trust-add-pane-test-"));
+  const outfile = path.join(temp, "add-pane.cjs");
+  try {
+    buildSync({
+      entryPoints: [path.join(extensionRoot, "src", "networkCanvas", "webview", "AddPane.tsx")],
+      outfile,
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      external: ["react", "react-dom", "vscode"],
+      logLevel: "silent",
+    });
+    return require(outfile).AddPane as React.ComponentType<Record<string, unknown>>;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Renders the add pane with `props`, runs `check` on what it drew, and unmounts it. */
+async function withAddPane(
+  props: Record<string, unknown>,
+  check: (container: any) => Promise<void> | void,
+): Promise<void> {
+  const AddPane = loadAddPane();
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
+    url: "https://add-pane.test/",
+  });
+  const globals = globalThis as any;
+  const previous = [globals.window, globals.document, globals.IS_REACT_ACT_ENVIRONMENT];
+  globals.window = dom.window;
+  globals.document = dom.window.document;
+  globals.IS_REACT_ACT_ENVIRONMENT = true;
+  const root: Root = createRoot(dom.window.document.getElementById("root"));
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(AddPane, {
+          onChoose: () => undefined,
+          onDiscover: () => undefined,
+          onClose: () => undefined,
+          ...props,
+        }),
+      );
+    });
+    await check(dom.window.document.getElementById("root"));
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    [globals.window, globals.document, globals.IS_REACT_ACT_ENVIRONMENT] = previous;
+    dom.window.close();
+  }
+}
+
+/** Each group the pane shows: its label and each entry's badge, title and purpose. */
+function shownGroups(container: any): Array<{ label: string; entries: string[][] }> {
+  return Array.from(container.querySelectorAll('section[role="group"]')).map((section: any) => ({
+    label: section.getAttribute("aria-label"),
+    entries: Array.from(section.querySelectorAll("button")).map((button: any) =>
+      Array.from(button.querySelectorAll("span"))
+        .filter((span: any) => span.children.length === 0)
+        .map((span: any) => span.textContent),
+    ),
+  }));
+}
+
+// The groups as the server answers them (`add_groups`, crates/trust-devices/src/canvas/add.rs), in
+// the words of specification 11's picker table.
+const SERVER_GROUPS = [
+  {
+    label: "Devices and I/O",
+    advanced: false,
+    entries: [
+      {
+        protocol: "modbus_tcp",
+        title: "Modbus",
+        badge: "MB",
+        purpose: "Connect PLCs, drives, meters, and remote I/O.",
+      },
+    ],
+  },
+  {
+    label: "Advanced integrations",
+    advanced: true,
+    entries: [
+      {
+        protocol: "mesh",
+        title: "Mesh / Zenoh",
+        badge: "MESH",
+        purpose: "Configure a peer network; no live link is active until a runtime reports one.",
+      },
+    ],
+  },
+];
+
+suite("Plant add picker", () => {
+  // Would catch the pane regrouping or rewording what the server answered, dropping the plant's
+  // own group, or showing the advanced groups before the user asks for them.
+  test("draws the plant's Simulation group, then the server's groups in the server's words", async () => {
+    const chosen: string[] = [];
+    await withAddPane(
+      {
+        groups: SERVER_GROUPS,
+        plantOption: { eligible: true },
+        onChoose: (protocol: string) => chosen.push(protocol),
+      },
+      async (container) => {
+        assert.deepStrictEqual(shownGroups(container), [
+          {
+            label: "Simulation",
+            entries: [["PLANT", "Simulated plant", "Models a process behind normal PLC I/O."]],
+          },
+          {
+            label: "Devices and I/O",
+            entries: [["MB", "Modbus", "Connect PLCs, drives, meters, and remote I/O."]],
+          },
+        ]);
+        const toggle = container.querySelector('[data-testid="add-picker-advanced-toggle"]');
+        assert.strictEqual(toggle?.textContent, "Show advanced integrations1");
+        await act(async () => {
+          toggle.click();
+        });
+        assert.deepStrictEqual(shownGroups(container)[2], {
+          label: "Advanced integrations",
+          entries: [
+            [
+              "MESH",
+              "Mesh / Zenoh",
+              "Configure a peer network; no live link is active until a runtime reports one.",
+            ],
+          ],
+        });
+        const modbus = Array.from(container.querySelectorAll("button")).find(
+          (button: any) => button.getAttribute("title") === "Connect PLCs, drives, meters, and remote I/O.",
+        ) as any;
+        await act(async () => {
+          modbus.click();
+        });
+        assert.deepStrictEqual(chosen, ["modbus_tcp"], "an entry opens its protocol's form");
+      },
     );
+  });
+
+  // Would catch the pane offering protocols while the canvas holds no catalog, or hiding the plant.
+  test("keeps the plant and says so while the canvas holds no catalog", async () => {
+    await withAddPane({ plantOption: { eligible: true } }, (container) => {
+      assert.deepStrictEqual(
+        shownGroups(container).map((group) => group.label),
+        ["Simulation"],
+      );
+      assert.ok(
+        container.textContent.includes(
+          "Device catalog unavailable. Project simulation remains configurable while the runtime is stopped.",
+        ),
+      );
+    });
   });
 
   test("keeps eligible plants actionable and explains why an ineligible runtime cannot accept one", () => {

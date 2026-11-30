@@ -246,11 +246,7 @@ fn connection(
         protocol_name: texts::protocol_name(protocol),
         role_word: role_word(protocol, role),
         state_word: graph::health_word(health),
-        dot: if draft {
-            Tone::Muted
-        } else {
-            health::tone_of(health)
-        },
+        dot: dot_of(endpoint),
         live: live_dot,
     };
     let schema = catalog.and_then(|catalog| catalog.protocol(protocol));
@@ -314,6 +310,21 @@ fn is_connected(health: &str) -> bool {
     health.trim().eq_ignore_ascii_case("connected")
 }
 
+/// The tone of a connection's dot: muted for a draft of the add flow, else its health's.
+fn dot_of(endpoint: &Endpoint) -> Tone {
+    let health = endpoint.health.trim();
+    let draft = health::draft_like(
+        endpoint.protocol.trim(),
+        endpoint.role.as_deref().unwrap_or_default().trim(),
+        health,
+    );
+    if draft {
+        Tone::Muted
+    } else {
+        health::tone_of(health)
+    }
+}
+
 /// The facts on hover: the protocol, role and state, the connector rows and the detail.
 fn hover_rows(shown: &Shown, connector: &[Row], detail: &str) -> Vec<Row> {
     let mut rows = vec![row(texts::ROW_PROTOCOL, shown.protocol_name.as_str())];
@@ -358,14 +369,14 @@ fn inspector(
         Some(_) if ads_client => ads_client::sections(endpoint, owning.runs),
         Some(schema) => vec![Section {
             heading: None,
-            rows: summary_rows(endpoint, schema, shown),
+            rows: summary_rows(endpoint, schema, &shown.name, shown.dot),
         }],
         None => vec![Section {
             heading: None,
             rows: vec![
                 row(texts::ROW_PROTOCOL, shown.protocol_name.as_str()),
                 row(texts::ROW_ROLE, shown.role_word.as_str()),
-                state_row(endpoint, shown),
+                state_row(endpoint, shown.dot),
             ],
         }],
     };
@@ -406,9 +417,9 @@ fn inspector(
 }
 
 /// The `State` row, in the tone of the connection's dot.
-fn state_row(endpoint: &Endpoint, shown: &Shown) -> Row {
+fn state_row(endpoint: &Endpoint, dot: Tone) -> Row {
     Row {
-        tone: Some(shown.dot),
+        tone: Some(dot),
         ..row(
             graph::ROW_STATE,
             state_text(&endpoint.health, &endpoint.detail),
@@ -416,16 +427,23 @@ fn state_row(endpoint: &Endpoint, shown: &Shown) -> Row {
     }
 }
 
+/// The summary of a connection whose protocol `schema` describes, as the canvas's inspector shows
+/// it too (specification 25 §5.15): the rows of [`summary_rows`] under the connection's display name.
+pub(crate) fn settings_summary(endpoint: &Endpoint, schema: &CatalogProtocol) -> Vec<Row> {
+    summary_rows(endpoint, schema, &display_name(endpoint), dot_of(endpoint))
+}
+
 /// The summary of a connection whose protocol the catalog describes: its name, where a server
-/// listens and what proves it, its settings, and its state when it has a detail.
-fn summary_rows(endpoint: &Endpoint, schema: &CatalogProtocol, shown: &Shown) -> Vec<Row> {
+/// listens and what proves it, its settings, and its state, in the tone `dot`, when it has a
+/// detail.
+fn summary_rows(endpoint: &Endpoint, schema: &CatalogProtocol, name: &str, dot: Tone) -> Vec<Row> {
     let protocol = endpoint.protocol.trim();
     let params = endpoint.params.as_ref();
-    let mut rows = vec![row(texts::ROW_NAME, shown.name.as_str())];
+    let mut rows = vec![row(texts::ROW_NAME, name)];
     rows.extend(servers::rows(protocol, params, endpoint.live.as_ref()));
     rows.extend(fields::summary_rows(protocol, schema, params));
     if !endpoint.detail.trim().is_empty() {
-        rows.push(state_row(endpoint, shown));
+        rows.push(state_row(endpoint, dot));
     }
     rows
 }

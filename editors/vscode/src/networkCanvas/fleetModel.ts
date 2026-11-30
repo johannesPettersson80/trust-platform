@@ -2,7 +2,8 @@
 // (`crates/trust-devices/src/canvas`; specification 25 §5.5, §5.6 and §5.15): computer headings,
 // health roll-ups, the drawn simulator and its connections, the managed runtimes, the session's
 // marks, product names, the search's dimming, the browse targets, Identify, the ADS client
-// summaries, the faults, the banner and the summary are all the server's. The canvas maps the
+// summaries, the connections' settings summaries, the faults, the banner and the summary are all
+// the server's. The canvas maps the
 // answer into its graph without deciding anything.
 
 import type { FleetTopologyConnectorStatus, FleetTopologySlave } from "./fleetTopology";
@@ -27,6 +28,16 @@ export interface CanvasFleetEndpoint {
   readonly attention: boolean;
   /** The ADS client's summary. */
   readonly adsSummary?: CanvasAdsClientSummary;
+  /** The summary of its settings, as the panel's inspector shows it. */
+  readonly summary?: readonly CanvasSummaryRow[];
+}
+
+/** A row of a connection's settings summary, as the server words it. */
+export interface CanvasSummaryRow {
+  readonly label: string;
+  readonly value: string;
+  /** Whether the value takes the whole width, such as a list of connections. */
+  readonly wide: boolean;
 }
 
 /** The ADS client's summary, as the server words it. */
