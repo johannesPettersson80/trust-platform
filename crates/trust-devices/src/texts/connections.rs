@@ -113,8 +113,10 @@ pub fn signals(good: usize, attention: usize) -> String {
 pub const LABEL_CONNECTIONS: &str = "Connections";
 /// The summary label of the ADS server's write switch.
 pub const LABEL_WRITES_ENABLED: &str = "Writes enabled";
-/// The summary label of a server's exposed globals.
+/// The summary label of the ADS server's exposed globals.
 pub const LABEL_EXPOSED_GLOBALS: &str = "Exposed globals";
+/// The summary label of the OPC UA server's patterns over the variables it publishes.
+pub const LABEL_PUBLISHED_VARIABLES: &str = "Published variables";
 /// The summary label of an enable switch.
 pub const LABEL_ENABLED: &str = "Enabled";
 /// The summary label of the OPC UA client's connection file.
@@ -197,6 +199,23 @@ pub fn mock_frames(count: usize) -> String {
 #[must_use]
 pub fn globals(names: &[String]) -> String {
     format!("{}: {}", counted(names.len(), "global"), names.join(", "))
+}
+
+/// The patterns of an OPC UA server, such as `2 patterns: TankLevel, Main.Speed`.
+#[must_use]
+pub fn patterns(names: &[String]) -> String {
+    format!("{}: {}", counted(names.len(), "pattern"), names.join(", "))
+}
+
+/// What an OPC UA server without patterns publishes, at most `max_nodes` nodes; with an unknown
+/// limit, `Every variable`.
+#[must_use]
+pub fn every_variable(max_nodes: &str) -> String {
+    if max_nodes.trim().is_empty() {
+        "Every variable".to_owned()
+    } else {
+        format!("Every variable, at most {} nodes", max_nodes.trim())
+    }
 }
 
 /// A Modbus register of a point.

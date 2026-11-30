@@ -1261,6 +1261,16 @@ README that passes fails the check until it is taken off the list.
 - Server summaries answer where the server listens and what it exposes. ADS
   summaries include endpoint, AMS Net ID, ADS port, connected-client count,
   and whether evidence is only self-test or independently verified.
+- An ADS server exposes globals: its summary's `Exposed globals` counts and
+  names them, as `2 globals: global.TankLevel, global.PumpRunning`, and reads
+  `None` while it exposes none, since an empty list publishes no symbol. An
+  OPC UA server publishes globals and program variables whose names its
+  patterns match, and every variable while it has no pattern (specification
+  11, "OPC UA server surface, security, and cold start"): its form's field and
+  its summary say `Published variables`, which counts and names the patterns,
+  as `2 patterns: TankLevel, Main.Speed`, and reads
+  `Every variable, at most 128 nodes`, with its `Max nodes`, while there is
+  none.
 - Live ADS server evidence, including connected-client and verifier fields,
   MUST survive topology, canvas, and rendered endpoint-node projection.
 - Re-applying ADS or OPC UA server configuration MUST remove topology-only and

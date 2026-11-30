@@ -74,7 +74,7 @@ pub(super) fn summary_rows(
             summary_fields(protocol, &field.id) && forms::visible(schema, field, values)
         })
         .filter_map(|field| {
-            let value = field_value(protocol, field, params);
+            let value = field_value(protocol, schema, field, params);
             if value.is_empty() {
                 return None;
             }
@@ -87,16 +87,16 @@ pub(super) fn summary_rows(
         .collect()
 }
 
-/// The product label of a field (specification 25 §5.2): `Connections`, `Writes enabled`,
-/// `Exposed globals`, `Enabled`, `Connection file` or `Config file`, `Polling`, and else the
-/// form's label without the `OPC UA client` or `OPC UA server` it starts with.
+/// The product label of a field (specification 25 §5.2 and §5.8): `Connections`, `Writes enabled`,
+/// the ADS server's `Exposed globals` and the OPC UA server's `Published variables`, `Enabled`,
+/// `Connection file` or `Config file`, `Polling`, and else the form's label without the
+/// `OPC UA client` or `OPC UA server` it starts with.
 pub(super) fn field_label(protocol: &str, field: &CatalogField) -> String {
-    let fixed = match field.id.as_str() {
-        "connections" => Some(texts::LABEL_CONNECTIONS),
-        "writes_enabled" => Some(texts::LABEL_WRITES_ENABLED),
-        "expose" if matches!(protocol, "ads_server" | "opcua") => {
-            Some(texts::LABEL_EXPOSED_GLOBALS)
-        }
+    let fixed = match (protocol, field.id.as_str()) {
+        (_, "connections") => Some(texts::LABEL_CONNECTIONS),
+        (_, "writes_enabled") => Some(texts::LABEL_WRITES_ENABLED),
+        ("ads_server", "expose") => Some(texts::LABEL_EXPOSED_GLOBALS),
+        ("opcua", "expose") => Some(texts::LABEL_PUBLISHED_VARIABLES),
         _ => None,
     };
     if let Some(fixed) = fixed {
@@ -176,10 +176,15 @@ fn without_phrase(label: &str, phrase: &str) -> String {
     label.to_owned()
 }
 
-/// The summary value of a field: lists, points and allowed clients in words, the `EtherCAT`
-/// fields in their units, a secret only as set or not, a switch as `On` or `Off`, and an empty
-/// list as `None`.
-fn field_value(protocol: &str, field: &CatalogField, params: Option<&Value>) -> String {
+/// The summary value of a field of the protocol `schema`: lists, points and allowed clients in
+/// words, the OPC UA server's patterns with its `Max nodes`, the `EtherCAT` fields in their units,
+/// a secret only as set or not, a switch as `On` or `Off`, and an empty list as `None`.
+fn field_value(
+    protocol: &str,
+    schema: &CatalogProtocol,
+    field: &CatalogField,
+    params: Option<&Value>,
+) -> String {
     let value = value_of(field, params);
     if field.secret {
         return secret_value(value);
@@ -187,7 +192,14 @@ fn field_value(protocol: &str, field: &CatalogField, params: Option<&Value>) -> 
     match (protocol, field.id.as_str()) {
         (_, "connections") => connection_lines(value),
         ("ads_server", "clients") => servers::ads_server_clients(value, params),
-        ("ads_server" | "opcua", "expose") => servers::exposed_globals(value),
+        ("ads_server", "expose") => servers::exposed_globals(value),
+        ("opcua", "expose") => {
+            let max_nodes = schema
+                .field("max_nodes")
+                .map(|max_nodes| scalar(value_of(max_nodes, params)))
+                .unwrap_or_default();
+            servers::published_variables(value, &max_nodes)
+        }
         ("ethercat", "modules") => ethercat_modules(value),
         ("ethercat", "selected_channels") => ethercat_channels(value),
         ("ethercat", "mock_inputs") => {

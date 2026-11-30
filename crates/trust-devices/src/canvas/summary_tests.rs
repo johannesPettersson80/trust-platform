@@ -82,7 +82,7 @@ fn servers() -> [Value; 2] {
 }
 
 /// Would catch the canvas wording its own summary of a connection: the OPC UA server says where
-/// it listens and which globals it publishes, the ADS server where it listens, how many clients it
+/// it listens and which variables it publishes, the ADS server where it listens, how many clients it
 /// has and what verifies it, under the panel's labels, with the name first and, when there is a
 /// detail, the state last.
 #[test]
@@ -103,8 +103,8 @@ fn a_server_connection_carries_the_panels_settings_summary() {
         Some("opc.tcp://127.0.0.1:4840/trust")
     );
     assert_eq!(
-        value(opcua, "Exposed globals"),
-        Some("2 globals: global.TankLevel, global.PumpRunning")
+        value(opcua, "Published variables"),
+        Some("2 patterns: global.TankLevel, global.PumpRunning")
     );
     let ads = connection(line, "ADS server");
     assert_eq!(

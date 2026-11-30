@@ -712,8 +712,8 @@
                         "wide": false
                       },
                       {
-                        "label": "Exposed globals",
-                        "value": "2 globals: global.TankLevel, global.PumpRunning",
+                        "label": "Published variables",
+                        "value": "2 patterns: global.TankLevel, global.PumpRunning",
                         "wide": false
                       },
                       {

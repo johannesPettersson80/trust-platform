@@ -32,9 +32,22 @@ use crate::stdlib::conversions::ConversionProfile;
 /// The room of the text of a number: 20 bytes for an integer, `lib::REAL_TEXT` for a real.
 const INTEGER_TEXT: u32 = 20;
 
+/// Whether the standard function `name` (in capitals) is a conversion that [`Lowerer::conversion`]
+/// lowers: `SRC_TO_DST`, `TO_DST`, the BCD conversions and the truncations.
+pub(super) fn is_conversion(name: &str) -> bool {
+    name.contains("_TO_") || name.starts_with("TO_") || is_truncation(name)
+}
+
+/// Whether `name` is one of the truncations of IEC 61131-3 Table 22, which round toward zero
+/// (specification 07 §2.8): `TRUNC`, `TRUNC_DST` and the deprecated `SRC_TRUNC_DST`.
+fn is_truncation(name: &str) -> bool {
+    name == "TRUNC" || name.starts_with("TRUNC_") || name.contains("_TRUNC_")
+}
+
 impl Lowerer<'_, '_> {
-    /// `SRC_TO_DST(value)` of the result type `ty`, `TRUNC(value)`, and the BCD conversions
-    /// `SRC_BCD_TO_DST` and `SRC_TO_BCD_DST`.
+    /// `SRC_TO_DST(value)` of the result type `ty`, the truncations `TRUNC(value)`,
+    /// `TRUNC_DST(value)` and `SRC_TRUNC_DST(value)`, and the BCD conversions `SRC_BCD_TO_DST` and
+    /// `SRC_TO_BCD_DST`.
     pub(super) fn conversion(
         &mut self,
         node: &SyntaxNode,
@@ -106,7 +119,7 @@ impl Lowerer<'_, '_> {
             return self.bcd(node, name, &source, src, dst);
         }
         let rust = dst.rust();
-        let truncate = name == "TRUNC";
+        let truncate = is_truncation(name);
         let character = |elem: Elem| matches!(elem, Elem::Char | Elem::WChar);
         let converted = if src == dst || (src.is_duration() && dst.is_duration()) {
             source
@@ -277,8 +290,8 @@ impl Lowerer<'_, '_> {
     }
 
     /// The real `source` as the integer or bit string of Rust type `rust` by the CODESYS rules
-    /// (specification 07 §2.10): rounded half away from zero, or toward zero for `TRUNC`, with the
-    /// low-order bits of the target's width; a value that is not finite is an overflow.
+    /// (specification 07 §2.10): rounded half away from zero, or toward zero for a truncation, with
+    /// the low-order bits of the target's width; a value that is not finite is an overflow.
     fn wrapping(&mut self, source: &str, rust: &str, truncate: bool) -> String {
         let rounding = if truncate { "Truncate" } else { "HalfAway" };
         self.bind(&format!(
