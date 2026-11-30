@@ -23,9 +23,7 @@ fn fixed_formals(name: &str) -> Option<&'static [&'static str]> {
         "SHL" | "SHR" | "ROL" | "ROR" => &["IN", "N"],
         "SEL" => &["G", "IN0", "IN1"],
         "LIMIT" => &["MN", "IN", "MX"],
-        _ if name.contains("_TO_") || name.starts_with("TO_") || name.starts_with("TRUNC") => {
-            &["IN"]
-        }
+        _ if super::conversions::is_conversion(name) => &["IN"],
         _ => return None,
     })
 }
@@ -146,7 +144,7 @@ impl Lowerer<'_, '_> {
             self.model.wall_clock = true;
             return Ok(Called::Scalar(self.bind("abi::module::wall_clock(cx)?")));
         }
-        if name.contains("_TO_") || name.starts_with("TO_") || name == "TRUNC" {
+        if super::conversions::is_conversion(name) {
             let ty = self.type_of(node)?;
             let [value] = values.as_slice() else {
                 return Err(self.unsupported(node, format!("{name} with other than one input")));

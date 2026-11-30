@@ -16,7 +16,6 @@ import { canvasGraph } from "../../networkCanvas/graphData";
 import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
-import { ADD_PICKER_GROUPS, groupForAddPicker } from "../../networkCanvas/webview/grouping";
 import { applyFilter, filterReport } from "../../networkCanvas/webview/filter";
 import {
   connectorConnectionLabel,
@@ -31,10 +30,6 @@ import {
 } from "../../communication/schemaForm";
 import { protocolColor, protocolName } from "../../networkCanvas/webview/protocolMeta";
 import { t } from "../../networkCanvas/webview/theme";
-import {
-  formatExposedGlobals,
-  serverEndpointSummaryRows,
-} from "../../networkCanvas/webview/serverEndpointSummary";
 import { visibleFaultsForValidationState } from "../../networkCanvas/webview/faults";
 
 /** The extension's lifecycle while the simulator runs. */
@@ -134,6 +129,45 @@ suite("Network Canvas", function () {
       commands.some((c) => c.command === "trust-lsp.networkCanvas.open"),
       "expected trust-lsp.networkCanvas.open command"
     );
+  });
+
+  // The language server gives each connection that the catalog describes the panel's settings summary (the Rust test
+  // `a_server_connection_carries_the_panels_settings_summary`), and the canvas carries it from the answer through its
+  // graph to the node that the inspector reads. Worked by hand for a catalog whose Modbus TCP has no field: the name,
+  // then the state word `Connected` with the detail `Driver is healthy.`. Catches a link that drops or renames the rows,
+  // which would leave every inspector at `No further details.` while the inspector's render test stays green.
+  test("a connection's settings summary travels from the server's answer to the inspector's node", async () => {
+    const schema = {
+      schema_version: 4,
+      protocols: [
+        {
+          id: "modbus_tcp",
+          driver: "modbus_tcp",
+          title: "Modbus TCP",
+          purpose: "",
+          lifecycle_effect: "restart_required",
+          supports_test: true,
+          supports_multi_instance: true,
+          actions: [],
+          fields: [],
+        },
+      ],
+    };
+    const { graph } = await served(fleetTopology(), { facts: { schema } });
+    const rows = (summary: unknown) =>
+      ((summary as Array<{ label: string; value: string; wide: boolean }> | undefined) ?? []).map(
+        ({ label, value, wide }) => ({ label, value, wide })
+      );
+    const expected = [
+      { label: "Name", value: "Modbus meter", wide: false },
+      { label: "State", value: "Connected · Driver is healthy.", wide: false },
+    ];
+    assert.deepStrictEqual(rows(graphEndpoint(graph, "Modbus meter").summary), expected);
+    const node = buildGraph(graph, undefined, false).nodes.find(
+      (candidate) => (candidate.data as { name?: unknown }).name === "Modbus meter"
+    );
+    assert.ok(node, "the canvas draws the connection's node");
+    assert.deepStrictEqual(rows((node.data as EndpointNodeData).summary), expected);
   });
 
   // --- Honesty invariant: status only from real evidence --------------------
@@ -950,69 +984,10 @@ suite("Network Canvas", function () {
     assert.strictEqual(external?.data.sub, "OPC UA client");
   });
 
-  test("server endpoint summaries answer where the server is and what it exposes", () => {
-    assert.strictEqual(
-      formatExposedGlobals(["global.TankLevel", "global.PumpRunning"]),
-      "2 globals: global.TankLevel, global.PumpRunning"
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows("opcua", {
-        listen: "127.0.0.1:4840",
-        endpoint_path: "/trust",
-      }),
-      [{ label: "Server endpoint", value: "opc.tcp://127.0.0.1:4840/trust" }]
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows(
-        "ads_server",
-        {
-          listen: "127.0.0.1:48898",
-          ams_net_id: "127.0.0.1.1.1",
-          ads_port: 851,
-        },
-        { value: { connected_clients: 2 }, last_seen_ms: 12 }
-      ),
-      [
-        {
-          label: "Server endpoint",
-          value: "127.0.0.1:48898 · AMS Net ID 127.0.0.1.1.1 · ADS port 851",
-        },
-        { label: "Connected clients", value: "2 clients connected" },
-        { label: "Verification", value: "Self-test available; no external client verified" },
-      ]
-    );
-    assert.deepStrictEqual(
-      serverEndpointSummaryRows(
-        "ads_server",
-        {
-          listen: "127.0.0.1:48898",
-          ams_net_id: "127.0.0.1.1.1",
-          ads_port: 851,
-        },
-        {
-          value: {
-            connected_clients: 0,
-            proof_status: "external_client_verified",
-            external_client_verified: true,
-            external_client_kind: "loopback-ads-client",
-            external_client_name: "trust-runtime-doctor",
-          },
-          last_seen_ms: 12,
-        }
-      ),
-      [
-        {
-          label: "Server endpoint",
-          value: "127.0.0.1:48898 · AMS Net ID 127.0.0.1.1.1 · ADS port 851",
-        },
-        { label: "Connected clients", value: "0 clients connected" },
-        {
-          label: "Verification",
-          value: "Verified by loopback-ads-client trust-runtime-doctor",
-        },
-      ]
-    );
-  });
+  // A server's summary (where it listens, what it exposes, its clients and what verifies them) is
+  // the server's, as the panel's inspector words it (specification 25 §5.15): the Rust tests
+  // `server_summaries_say_where_and_what` (crates/trust-devices/src/view/tests/connections.rs)
+  // and `a_server_connection_carries_the_panels_settings_summary` (crates/trust-devices/src/canvas).
 
   test("ADS server live client count survives topology to endpoint node data", async () => {
     const topology: FleetTopologyResponse = {
@@ -2128,89 +2103,10 @@ suite("Network Canvas — the endpoint a live runtime answered at", function () 
 });
 
 suite("Network Canvas — add picker taxonomy", function () {
-  type P = { id: string; title: string; purpose?: string; category?: string };
-  const p = (id: string, category?: string): P => ({ id, title: id, purpose: `${id} purpose`, category });
-
-  test("groups protocols by user intent in the S-09 order", () => {
-    const protos: P[] = [
-      p("opcua", "supervisory_service"),
-      p("modbus_tcp", "field_device"),
-      p("mqtt", "field_device"),
-      p("mesh", "peer_link"),
-      p("gpio", "field_device"),
-      p("opcua_client", "peer_link"),
-      p("ads_server", "supervisory_service"),
-      p("ads", "peer_link"),
-    ];
-    const groups = groupForAddPicker(protos);
-    assert.deepStrictEqual(groups.map((g) => g.key), [
-      "devices_io",
-      "read_tags",
-      "share_values",
-      "messages",
-      "advanced",
-    ]);
-    assert.deepStrictEqual(groups.map((g) => g.label), [
-      "Devices and I/O",
-      "Read tags from another PLC or server",
-      "Share truST values",
-      "Send and receive messages",
-      "Advanced integrations",
-    ]);
-    assert.deepStrictEqual(groups[0].items.map((item) => item.protocol.id), ["modbus_tcp", "gpio"]);
-  });
-
-  test("omits empty groups and keeps advanced choices separate", () => {
-    const groups = groupForAddPicker<P>([p("modbus_tcp"), p("mesh")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io", "advanced"]);
-    assert.strictEqual(groups[1].advanced, true);
-  });
-
-  test("does not render runtime discovery as a protocol card", () => {
-    const groups = groupForAddPicker<P>([p("discovery"), p("modbus_tcp")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io"]);
-    assert.deepStrictEqual(groups.flatMap((g) => g.items.map((item) => item.protocol.id)), ["modbus_tcp"]);
-  });
-
-  test("routes unknown protocols to a trailing advanced Other choices group and never drops anything", () => {
-    const groups = groupForAddPicker<P>([p("modbus_tcp"), p("mystery"), p("blank")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io", "other"]);
-    assert.strictEqual(groups[1].advanced, true);
-    assert.deepStrictEqual(groups[1].items.map((item) => item.protocol.id), ["mystery", "blank"]);
-    assert.strictEqual(groups.reduce((n, g) => n + g.items.length, 0), 3);
-  });
-
-  test("server and client pairs have distinct badges and direction copy", () => {
-    const groups = groupForAddPicker<P>([p("opcua"), p("opcua_client"), p("ads_server"), p("ads")]);
-    const items = new Map(groups.flatMap((g) => g.items.map((item) => [item.protocol.id, item])));
-    assert.strictEqual(items.get("opcua")?.badge, "UA OUT");
-    assert.strictEqual(items.get("opcua_client")?.badge, "UA IN");
-    assert.strictEqual(items.get("ads_server")?.badge, "ADS OUT");
-    assert.strictEqual(items.get("ads")?.badge, "ADS IN");
-    assert.ok(items.get("opcua_client")?.purpose.includes("Read selected tags"));
-    assert.ok(items.get("opcua")?.purpose.includes("Share truST values"));
-  });
-
-  test("advanced picker copy is user-facing and not backend review prose", () => {
-    const groups = groupForAddPicker<P>([
-      p("mesh"),
-      p("openot"),
-      p("realtime_t0"),
-      p("runtime_cloud"),
-    ]);
-    const items = new Map(groups.flatMap((g) => g.items.map((item) => [item.protocol.id, item])));
-    assert.strictEqual(items.get("mesh")?.title, "Mesh / Zenoh");
-    assert.strictEqual(items.get("mesh")?.badge, "MESH");
-    assert.strictEqual(items.get("openot")?.badge, "OT");
-    assert.strictEqual(items.get("realtime_t0")?.badge, "RT");
-    assert.strictEqual(items.get("runtime_cloud")?.badge, "CLOUD");
-    assert.ok(items.get("mesh")?.purpose.includes("peer network"));
-    assert.ok(items.get("openot")?.purpose.includes("OpenOT evidence"));
-    assert.ok(items.get("realtime_t0")?.purpose.includes("deterministic"));
-    assert.ok(items.get("runtime_cloud")?.purpose.includes("federation"));
-    assert.ok(!items.get("runtime_cloud")?.purpose.includes("pretending"));
-  });
-
+  // The picker's groups, their order, each entry's words, runtime discovery left out and the
+  // protocols no group holds in an advanced Other choices are Rust's (specification 25 §5.9):
+  // crates/trust-devices/src/canvas/add_tests.rs proves what the canvas receives, and
+  // crates/trust-devices/src/panes/tests/add.rs the rule. plant-picker.test.ts draws them.
   test("canvas protocol names spell ADS direction instead of relying on the role band", () => {
     assert.strictEqual(protocolName("ads"), "ADS client");
     assert.strictEqual(protocolName("ads_server"), "ADS server");
@@ -2224,17 +2120,6 @@ suite("Network Canvas — add picker taxonomy", function () {
   test("local I/O endpoint titles leave the I/O role to the node band", () => {
     assert.strictEqual(protocolName("simulated"), "Simulated I/O");
     assert.strictEqual(protocolName("loopback"), "Loopback I/O");
-  });
-
-  test("ADD_PICKER_GROUPS is the canonical S-09 group order", () => {
-    assert.deepStrictEqual(ADD_PICKER_GROUPS.map((c) => c.key), [
-      "simulation",
-      "devices_io",
-      "read_tags",
-      "share_values",
-      "messages",
-      "advanced",
-    ]);
   });
 });
 

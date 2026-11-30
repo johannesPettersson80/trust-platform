@@ -435,8 +435,13 @@ class StructuredTextDebugConfigurationProvider
           config.authToken = control.value.authToken;
         }
       }
-      const runtimeOptions = runtimeSourceOptions();
-      Object.assign(config, runtimeOptions);
+      // The options the configuration does not carry come from the settings of the session's folder: an attach that
+      // Connect starts already names its runtime's folder (G347), and an explicit launch configuration wins.
+      for (const [key, value] of Object.entries(runtimeSourceOptions(folder?.uri))) {
+        if (config[key] === undefined) {
+          config[key] = value;
+        }
+      }
     } else {
       if (!config.program) {
         const configUri = await ensureConfigurationEntryAuto();

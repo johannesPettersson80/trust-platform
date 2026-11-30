@@ -152,13 +152,16 @@ fn secret_values_never_appear_in_any_row() {
 
 #[test]
 fn server_summaries_say_where_and_what() {
+    // Specification 25 §5.8: the OPC UA server publishes the globals and program variables its
+    // patterns match, so its summary counts patterns under `Published variables`; the ADS server
+    // exposes globals. Catches the OPC UA patterns called globals, as `Main.Speed` is none.
     let opcua = server(
         "endpoint:runtime-a:opcua",
         "opcua",
         "OPC UA server",
         json!({
             "listen": "127.0.0.1:4840", "endpoint_path": "/trust",
-            "expose": ["global.TankLevel", "global.PumpRunning"],
+            "expose": ["TankLevel", "Main.Speed"],
         }),
         None,
     );
@@ -180,9 +183,10 @@ fn server_summaries_say_where_and_what() {
         Some("opc.tcp://127.0.0.1:4840/trust")
     );
     assert_eq!(
-        value(opcua, "Exposed globals"),
-        Some("2 globals: global.TankLevel, global.PumpRunning")
+        value(opcua, "Published variables"),
+        Some("2 patterns: TankLevel, Main.Speed")
     );
+    assert_eq!(value(opcua, "Exposed globals"), None);
     let ads = &connection(&view, "ADS server").inspector.sections;
     assert_eq!(
         value(ads, "Server endpoint"),
@@ -198,6 +202,49 @@ fn server_summaries_say_where_and_what() {
     assert!(
         !ads[0].rows.iter().any(|row| row.label.starts_with("Max ")),
         "the ADS server's summary keeps its allowlist: no transport limits"
+    );
+}
+
+#[test]
+fn an_opcua_server_without_patterns_publishes_every_variable() {
+    // Specification 25 §5.8 and specification 11 ("OPC UA server surface, security, and cold
+    // start"): with no pattern the server publishes every variable, at most `Max nodes`, whose
+    // default is 128. Catches the empty list read as `None`, which says the server publishes
+    // nothing while it publishes everything.
+    let unset = server(
+        "endpoint:runtime-a:opcua",
+        "opcua",
+        "OPC UA server",
+        json!({ "listen": "127.0.0.1:4840", "expose": [] }),
+        None,
+    );
+    let limited = server(
+        "endpoint:runtime-b:opcua",
+        "opcua",
+        "Limited OPC UA server",
+        json!({ "listen": "127.0.0.1:4841", "max_nodes": 500 }),
+        None,
+    );
+    let view = peer_view(
+        topology_of(vec![unset, limited], Vec::new(), Vec::new()),
+        None,
+        plain(),
+    );
+    assert_eq!(
+        value(
+            &connection(&view, "OPC UA server").inspector.sections,
+            "Published variables"
+        ),
+        Some("Every variable, at most 128 nodes")
+    );
+    assert_eq!(
+        value(
+            &connection(&view, "Limited OPC UA server")
+                .inspector
+                .sections,
+            "Published variables"
+        ),
+        Some("Every variable, at most 500 nodes")
     );
 }
 

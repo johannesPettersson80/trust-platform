@@ -49,7 +49,29 @@ export interface CommFieldSchema {
   default?: unknown;
   validation?: unknown;
   options?: string[];
+  /** The label a form shows for each option of an `enum` field. */
+  option_labels?: Record<string, string>;
   visible_when?: CommFieldVisibilityRule;
+  /** The words and the seed of a `json_array` field's list editor. */
+  list?: CommListTexts;
+}
+
+/** A `json_array` field's list editor, as the catalog describes it (specification 11). */
+export interface CommListTexts {
+  /** What one item is called. */
+  item_noun: string;
+  /** What shows while the list is empty. */
+  empty_text: string;
+  /** The item that adding appends; null when items come only from Discover or Browse. */
+  item_template: unknown;
+  /** The properties of each item of a list of objects, in their order. */
+  item_fields?: CommListItemField[];
+}
+
+/** A property of the items of a list of objects. */
+export interface CommListItemField {
+  id: string;
+  label: string;
 }
 
 export interface CommFieldVisibilityRule {

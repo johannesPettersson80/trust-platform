@@ -15,7 +15,9 @@ docs in hover/completion (`stdlib_docs`).
 Runtime behavior is asserted directly in
 `crates/trust-runtime/tests/stdlib_core_contract.rs`,
 `crates/trust-runtime/tests/stdlib_helper_contract.rs`, and the focused
-conversion, comparison, string, selection, and assertion suites. Checked HIR
+conversion, comparison, string, selection, and assertion suites; compiled
+programs call the conversions, every truncation form among them, in
+`crates/trust-runtime/tests/stdlib_oracle_conversions.rs`. Checked HIR
 signature boxes below do not by themselves claim runtime execution. Bounded
 receiving-storage behavior remains a separate assignment-capacity contract.
 truST product clock sources `TIME()` and `CURRENT_DT()` are outside the IEC

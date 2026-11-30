@@ -231,8 +231,8 @@ fn chip_purpose(interfaces: &trust_chips::Interfaces) -> String {
 
 /// The catalog's groups in their canonical order, each without the protocols the catalog lacks
 /// and left out when empty, then `Other choices` with every protocol that no group holds,
-/// except `discovery` (specification 25 §5.9).
-fn groups(catalog: &Catalog, target: Option<&RuntimeRef>) -> Vec<AddGroup> {
+/// except `discovery` (specification 25 §5.9). The canvas's add picker shows the same groups.
+pub(crate) fn groups(catalog: &Catalog, target: Option<&RuntimeRef>) -> Vec<AddGroup> {
     let mut placed = BTreeSet::from(["discovery"]);
     let mut groups = Vec::new();
     for group in &catalog.groups {

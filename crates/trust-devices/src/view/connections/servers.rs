@@ -139,8 +139,8 @@ pub(super) fn ads_server_verification(live: Option<&Value>) -> String {
     }
 }
 
-/// The globals a server exposes (`exposed_globals`), such as `2 globals: global.TankLevel,
-/// global.PumpRunning`.
+/// The globals the ADS server exposes (`exposed_globals`), such as `2 globals: global.TankLevel,
+/// global.PumpRunning`, and `None` without one: an empty list publishes no symbol.
 pub(super) fn exposed_globals(value: Option<&Value>) -> String {
     let names: Vec<String> = array_of(value)
         .iter()
@@ -151,6 +151,22 @@ pub(super) fn exposed_globals(value: Option<&Value>) -> String {
         texts::NONE.to_owned()
     } else {
         texts::globals(&names)
+    }
+}
+
+/// What the OPC UA server publishes (`published_variables`, specification 25 §5.8): its patterns,
+/// such as `2 patterns: TankLevel, Main.Speed`, and without one every variable, at most
+/// `max_nodes` nodes.
+pub(super) fn published_variables(value: Option<&Value>, max_nodes: &str) -> String {
+    let patterns: Vec<String> = array_of(value)
+        .iter()
+        .map(|pattern| scalar(Some(pattern)))
+        .filter(|pattern| !pattern.is_empty())
+        .collect();
+    if patterns.is_empty() {
+        texts::every_variable(max_nodes)
+    } else {
+        texts::patterns(&patterns)
     }
 }
 
