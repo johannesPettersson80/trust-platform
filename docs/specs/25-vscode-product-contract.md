@@ -1724,8 +1724,10 @@ notices:
   heading, detail and reachability; each runtime's product name, rolled-up
   health, control endpoint, managed state and whether `Identify` can be asked
   (§5.12); each connection's product name, health, whether it needs attention,
-  whether the search dims it, the target its browse pane opens with, and an ADS
-  client's summary (§5.13); the links, the shared and external systems; the
+  whether the search dims it, the target its browse pane opens with, an ADS
+  client's summary (§5.13), and for any other connection whose protocol the
+  catalog describes the summary of its settings that the panel's inspector
+  shows (§5.2); the links, the shared and external systems; the
   faults, one for a blocking start or Connect failure and one for the form's
   refused result, which belongs to the form and is hidden while the user edits
   it (§5.9); the banner and the summary. It also answers, for each result of
@@ -1734,7 +1736,10 @@ notices:
   add picker's groups of the catalog, grouped and worded as the add dialog
   groups them (§5.9), a catalog that predates the picker's words taking them
   from the tool's own as in §5.14, and none while the canvas holds no catalog.
-  The canvas draws its Simulation group (specification 47 §3) before them.
+  The canvas draws its Simulation group (specification 47 §3) before them; the
+  pane's own words, its title, the toggle of the advanced groups and its empty
+  states, are its presentation, which goes with the canvas when the redesigned
+  panel replaces it.
 - `trust-lsp.devicesCanvasAct` performs one action: `comm_apply`, `comm_test`
   and `comm_save` (a form applied or tested at the runtime that serves the live
   data, or saved into the project's files, its values converted by their
