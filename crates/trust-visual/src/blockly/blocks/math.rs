@@ -1,7 +1,7 @@
 //! The math blocks of the Blockly toolbox (specification 17 §3.3): `math_single`, `math_trig`,
 //! `math_constant`, `math_round` and `math_number_property`, lowered to the numerical functions of
 //! IEC 61131-3 Table 28 with the conversions they need: a `REAL` for a function that takes one,
-//! Blockly's degrees for the trigonometry, and the rounding of `REAL_TO_DINT`.
+//! Blockly's degrees for the trigonometry, and roundings to an `INT` through `REAL_TO_INT`.
 //!
 //! A number written into a function's argument is a typed literal (`REAL#16.0`): an untyped real
 //! literal there is an `LREAL` (specification 05 §5.2.1), and the function's result would be one.
@@ -15,15 +15,29 @@ use crate::Json;
 const RADIANS_PER_DEGREE: &str = "0.0174532925199433";
 /// 180/π, which turns IEC's radians into Blockly's degrees.
 const DEGREES_PER_RADIAN: &str = "57.2957795130823";
+/// The longest value that a lowering writes more than once (the roundings up and down three
+/// times, the whole-number test twice), so that nested blocks cannot multiply the text without
+/// bound.
+const MAX_REPEATED_TEXT: usize = 4096;
+
+/// What a value's type lets the number tests do with it.
+enum Number {
+    /// An integer, or a value of no known type, which an empty input or a number reads as.
+    Integer,
+    /// A `REAL`.
+    Real,
+    /// Any other type, such as an `LREAL` that a file written by hand declares.
+    Other,
+}
 
 impl<'a> Converter<'a> {
     /// `math_single`: the square root, the absolute value, the negation, the natural and the
     /// decimal logarithm, eˣ and 10ˣ; an unknown operation is the square root, Blockly's first.
     pub(super) fn math_single(&mut self, block: &'a Json) -> String {
         match field_text(block, "OP", "ROOT").as_str() {
-            "ABS" => format!("ABS({})", self.numeric_argument(block, "NUM")),
+            "ABS" => format!("ABS({})", self.plugged_code(block, "NUM", "0")),
             "NEG" => {
-                let value = self.numeric_argument(block, "NUM");
+                let value = self.plugged_code(block, "NUM", "0");
                 if value.starts_with('-') {
                     format!("(-({value}))")
                 } else {
@@ -33,7 +47,7 @@ impl<'a> Converter<'a> {
             "LN" => format!("LN({})", self.real_argument(block, "NUM")),
             "LOG10" => format!("LOG({})", self.real_argument(block, "NUM")),
             "EXP" => format!("EXP({})", self.real_argument(block, "NUM")),
-            "POW10" => format!("EXPT(REAL#10.0, {})", self.numeric_argument(block, "NUM")),
+            "POW10" => format!("EXPT(REAL#10.0, {})", self.plugged_code(block, "NUM", "0")),
             _ => format!("SQRT({})", self.real_argument(block, "NUM")),
         }
     }
@@ -65,9 +79,10 @@ impl<'a> Converter<'a> {
         format!("REAL#{value}")
     }
 
-    /// `math_round`: `REAL_TO_DINT`, which rounds a half to the even neighbour, and the counts up
-    /// and down from it, one more when it is below the number and one less when it is above; a
-    /// value of an integer type stays.
+    /// `math_round`: `REAL_TO_INT`, which rounds a half to the even neighbour, and the counts up
+    /// and down from it, one more when it is below the number and one less when it is above. An
+    /// `INT` mixes with the other numbers of a workspace, which are `INT`s and `REAL`s; a value of
+    /// an integer type stays as it is.
     pub(super) fn math_round(&mut self, block: &'a Json) -> String {
         let Some(value) = named_input_block(block, &["NUM"]) else {
             return "0".to_owned();
@@ -79,68 +94,93 @@ impl<'a> Converter<'a> {
         if integer {
             return code;
         }
-        match field_text(block, "OP", "ROUND").as_str() {
-            "ROUNDUP" => format!(
-                "(REAL_TO_DINT({code}) + BOOL_TO_DINT((DINT_TO_REAL(REAL_TO_DINT({code})) < {code})))"
-            ),
-            "ROUNDDOWN" => format!(
-                "(REAL_TO_DINT({code}) - BOOL_TO_DINT((DINT_TO_REAL(REAL_TO_DINT({code})) > {code})))"
-            ),
-            _ => format!("REAL_TO_DINT({code})"),
+        let (step, compare) = match field_text(block, "OP", "ROUND").as_str() {
+            "ROUNDUP" => ("+", "<"),
+            "ROUNDDOWN" => ("-", ">"),
+            _ => return format!("REAL_TO_INT({code})"),
+        };
+        if code.len() > MAX_REPEATED_TEXT {
+            return self.too_long_to_repeat(block);
         }
+        format!(
+            "(REAL_TO_INT({code}) {step} BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT({code})) {compare} {code})))"
+        )
     }
 
-    /// `math_number_property`: even, odd and divisible by through `MOD`, which takes integers,
+    /// `math_number_property`: even, odd and divisible by through `MOD`, which takes integers;
     /// positive and negative, and whole; the prime test has no Structured Text expression.
     pub(super) fn math_number_property(&mut self, block: &'a Json) -> String {
         let property = field_text(block, "PROPERTY", "EVEN");
         let value = named_input_block(block, &["NUMBER_TO_CHECK"]);
-        let real = self.expression_type(value).as_deref() == Some("REAL");
+        let number = match self.expression_type(value).as_deref() {
+            Some("REAL") => Number::Real,
+            Some(ty) if !INTEGER_TYPES.contains(&ty) => Number::Other,
+            _ => Number::Integer,
+        };
         let code = match value {
             Some(value) => self.block_code(value),
             None => "0".to_owned(),
         };
-        let zero = if real { "0.0" } else { "0" };
-        match property.as_str() {
-            "POSITIVE" => format!("({code} > {zero})"),
-            "NEGATIVE" => format!("({code} < {zero})"),
-            "WHOLE" if real => format!("(DINT_TO_REAL(REAL_TO_DINT({code})) = {code})"),
-            "WHOLE" => "TRUE".to_owned(),
-            "PRIME" => {
+        match (property.as_str(), number) {
+            ("POSITIVE", Number::Real) => format!("({code} > 0.0)"),
+            ("NEGATIVE", Number::Real) => format!("({code} < 0.0)"),
+            ("POSITIVE", _) => format!("({code} > 0)"),
+            ("NEGATIVE", _) => format!("({code} < 0)"),
+            ("WHOLE", Number::Integer) => "TRUE".to_owned(),
+            ("WHOLE", Number::Real) if code.len() > MAX_REPEATED_TEXT => {
+                self.too_long_to_repeat(block)
+            }
+            // `DINT` holds every whole number up to 2³¹, far more than an `INT`.
+            ("WHOLE", Number::Real) => format!("(DINT_TO_REAL(REAL_TO_DINT({code})) = {code})"),
+            ("WHOLE", Number::Other) => {
+                self.inexpressible(block, "The whole-number test takes an integer or a REAL")
+            }
+            ("PRIME", _) => {
                 self.inexpressible(block, "The prime test has no Structured Text expression")
             }
-            "DIVISIBLE_BY" => {
-                let divisor = named_input_block(block, &["DIVISOR"]);
-                let real_divisor = self.expression_type(divisor).as_deref() == Some("REAL");
-                if real || real_divisor {
-                    return self.inexpressible(block, "The divisible-by test takes integers");
-                }
-                let divisor = self.plugged_code(block, "DIVISOR", "0");
-                format!("(({code} MOD {divisor}) = 0)")
+            ("DIVISIBLE_BY", Number::Integer) => self.divisible_by(block, &code),
+            ("DIVISIBLE_BY", _) => {
+                self.inexpressible(block, "The divisible-by test takes integers")
             }
-            _ if real => self.inexpressible(block, "The even and odd tests take an integer"),
-            "ODD" => format!("(({code} MOD 2) <> 0)"),
-            _ => format!("(({code} MOD 2) = 0)"),
+            (_, Number::Real | Number::Other) => {
+                self.inexpressible(block, "The even and odd tests take an integer")
+            }
+            ("ODD", Number::Integer) => format!("(({code} MOD 2) <> 0)"),
+            (_, Number::Integer) => format!("(({code} MOD 2) = 0)"),
         }
     }
 
-    /// A `REAL` argument for a function of IEC 61131-3 Table 28 that takes one: a number as a
-    /// `REAL` literal (`REAL#16.0`), a value of an integer type through its `<type>_TO_REAL`.
+    /// `((value MOD divisor) = 0)` for an integer divisor. A divisor that is empty or the number 0
+    /// is a warning, as `MOD` by zero faults truST (`docs/IEC_DEVIATIONS.md` DEV-023) where
+    /// Blockly answers false.
+    fn divisible_by(&mut self, block: &'a Json, code: &str) -> String {
+        let divisor = named_input_block(block, &["DIVISOR"]);
+        let zero = divisor.is_none_or(|divisor| {
+            divisor.str_at("type") == Some("math_number")
+                && js::number_from_text(&field_text(divisor, "NUM", "0")) == Some(0.0)
+        });
+        if zero {
+            return self.inexpressible(block, "A divisible-by test of 0 faults when it runs");
+        }
+        if self.expression_type(divisor).as_deref() == Some("REAL") {
+            return self.inexpressible(block, "The divisible-by test takes integers");
+        }
+        let divisor = self.plugged_code(block, "DIVISOR", "0");
+        format!("(({code} MOD {divisor}) = 0)")
+    }
+
+    /// A `REAL` argument for a function of IEC 61131-3 Table 28 that takes one: a whole number as
+    /// a `REAL` literal (`REAL#16.0`; a number with a decimal point already is one), a value of an
+    /// integer type through its `<type>_TO_REAL`.
     fn real_argument(&mut self, block: &'a Json, name: &str) -> String {
         let Some(value) = named_input_block(block, &[name]) else {
             return "REAL#0.0".to_owned();
         };
-        if value.str_at("type") == Some("math_number") {
-            let number = field_text(value, "NUM", "0");
-            let digits = number.strip_prefix('-').unwrap_or(&number);
-            return if digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                format!("REAL#{number}.0")
-            } else {
-                format!("REAL#{number}")
-            };
-        }
         let ty = self.expression_type(Some(value));
         let code = self.block_code(value);
+        if value.str_at("type") == Some("math_number") && !code.starts_with("REAL#") {
+            return format!("REAL#{code}.0");
+        }
         match ty.as_deref() {
             Some(integer) if INTEGER_TYPES.contains(&integer) => {
                 format!("{integer}_TO_REAL({code})")
@@ -149,19 +189,12 @@ impl<'a> Converter<'a> {
         }
     }
 
-    /// An argument of any number type: a number with a decimal point as a `REAL` literal, so that
-    /// the result is a `REAL` like the type the block gives it; anything else as it is.
-    fn numeric_argument(&mut self, block: &'a Json, name: &str) -> String {
-        match named_input_block(block, &[name]) {
-            Some(value)
-                if value.str_at("type") == Some("math_number")
-                    && field_text(value, "NUM", "0").contains('.') =>
-            {
-                format!("REAL#{}", field_text(value, "NUM", "0"))
-            }
-            Some(value) => self.block_code(value),
-            None => "0".to_owned(),
-        }
+    /// The comment and the warning of a block whose value is too long to repeat.
+    fn too_long_to_repeat(&mut self, block: &Json) -> String {
+        self.inexpressible(
+            block,
+            "The value is too long to repeat here; set a variable to it first",
+        )
     }
 
     /// The comment and the warning of a block that Structured Text cannot express.

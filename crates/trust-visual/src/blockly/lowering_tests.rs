@@ -523,7 +523,7 @@ fn math_change_adds_to_its_variable_and_a_comment_is_a_comment() {
     assert_eq!(
         body,
         "\nVAR\n  count : INT;\n  level : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
-         count := (count + 1);\ncount := (count + 0);\nlevel := (level + 0.5);\n(* count * ) here *)"
+         count := (count + 1);\ncount := (count + 0);\nlevel := (level + REAL#0.5);\n(* count * ) here *)"
     );
     assert_eq!(warnings, Vec::<String>::new());
 }
@@ -643,8 +643,8 @@ fn a_timer_converts_a_computed_preset_from_milliseconds() {
         calls,
         [
             "a(IN := FALSE, PT := DWORD_TO_TIME(INT_TO_DWORD(MAX(delay, 0))));",
-            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT((delay * 1.5)), 0))));",
-            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(2.5), 0))));",
+            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT((delay * REAL#1.5)), 0))));",
+            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(REAL#2.5), 0))));",
             "d(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(long_delay, 0))));",
             "e(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX((secs * 1000), 0))));",
             "f(IN := FALSE, PT := T#0ms);",
@@ -691,7 +691,7 @@ fn a_counter_calls_its_ctu_instance_and_copies_its_q() {
          \n  limit : DINT;\n  wide_q : BOOL;\n  presses : CTU;\n  half : CTU;\n  idle : CTU;\n  wide : CTU;\
          \nEND_VAR\n\n(* Generated from Blockly *)\n\n\
          presses(CU := button, R := clear, PV := 5);\ndone := presses.Q;\n\
-         half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(2.5));\nhalf_q := half.Q;\n\
+         half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(REAL#2.5));\nhalf_q := half.Q;\n\
          idle(CU := FALSE, R := FALSE, PV := 0);\nidle_q := idle.Q;\n\
          wide(CU := FALSE, R := FALSE, PV := DINT_TO_INT(limit));\nwide_q := wide.Q;"
     );

@@ -309,10 +309,10 @@ fn the_blockly_led_blink_toggles_its_led_every_time_its_timer_elapses() {
 
 /// The Blockly sine wave example (examples/blockly/sine-wave-level): each activation turns `angle`
 /// 10 degrees further, and back to 0 at 360, `level` is 50 + 50 × sin(angle) with the angle in
-/// degrees, and `rounded_level` is its nearest whole number (specification 17 §3.3). Worked by
-/// hand, activation n has the angle 10 × (n + 1) until it reaches 360, which is 0, at activation 35:
-/// sin 10° = 0.1736 gives 58.68, so 59, and so on to 100 at 90°, 50 at 180°, 0 at 270° and 50 at 0°,
-/// then the same wave again. `%QX0.0` lights above 75: from 40° (82) to 140° (82), the activations
+/// degrees, and `rounded_level` is its nearest whole number, an `INT` (specification 17 §3.3).
+/// Worked by hand, activation n has the angle 10 × (n + 1) until it reaches 360, which is 0, at
+/// activation 35: sin 10° = 0.1736 gives 58.68, so 59, and so on to 100 at 90°, 50 at 180°, 0 at
+/// 270° and 50 at 0°, then the same wave again. `%QX0.0` lights above 75: from 40° (82) to 140° (82), the activations
 /// 3 to 13 of each 36; 30° and 150° give 75 exactly. Catches an angle read as radians (sin 10 rad
 /// = -0.544 gives 23 first), a level truncated instead of rounded (58 first), and an angle that
 /// never turns back to 0.
@@ -327,7 +327,7 @@ fn the_blockly_sine_wave_follows_its_angle_in_degrees() {
         }
         cycle_without_errors(&mut harness, "sine-wave-level");
         match harness.get_output("fb_sine_wave_level.rounded_level") {
-            Some(Value::DInt(level)) => levels.push(level),
+            Some(Value::Int(level)) => levels.push(level),
             other => panic!("rounded_level is {other:?}"),
         }
         if harness.get_direct_output("%QX0.0").expect("%QX0.0") == Value::Bool(true) {

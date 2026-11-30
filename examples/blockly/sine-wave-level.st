@@ -11,7 +11,7 @@ END_VAR
 VAR
   angle : INT;
   level : REAL;
-  rounded_level : DINT;
+  rounded_level : INT;
 END_VAR
 
 (* Generated from Blockly *)
@@ -21,7 +21,7 @@ IF (angle >= 360) THEN
   angle := 0;
 END_IF;
 level := (50 + (50 * SIN((INT_TO_REAL(angle) * 0.0174532925199433))));
-rounded_level := REAL_TO_DINT(level);
+rounded_level := REAL_TO_INT(level);
 ld_io_QX0_0 := (rounded_level > 75);
 
 END_FUNCTION_BLOCK

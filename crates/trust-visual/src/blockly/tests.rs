@@ -157,7 +157,7 @@ fn inference_follows_the_assigned_values() {
     }"#;
     assert_eq!(
         function_block(text, "infer"),
-        "FUNCTION_BLOCK FB_infer_BLOCKLY\n\nVAR\n  a : REAL;\n  b : REAL;\n  c : BOOL;\n  d : DINT;\nEND_VAR\n\n(* Generated from Blockly *)\n\na := (1.5 + 2);\nb := a;\nd := 7;\nno_such_id := 0;\ntemp := 0;\n\nEND_FUNCTION_BLOCK"
+        "FUNCTION_BLOCK FB_infer_BLOCKLY\n\nVAR\n  a : REAL;\n  b : REAL;\n  c : BOOL;\n  d : DINT;\nEND_VAR\n\n(* Generated from Blockly *)\n\na := (REAL#1.5 + 2);\nb := a;\nd := 7;\nno_such_id := 0;\ntemp := 0;\n\nEND_FUNCTION_BLOCK"
     );
 }
 
@@ -204,7 +204,7 @@ fn a_chain_that_leads_back_to_itself_is_a_warning_not_a_crash() {
         ]
     );
     assert!(generated.function_block.ends_with(
-        "FUNCTION_BLOCK FB_cycle_BLOCKLY\n\nVAR\n  x : INT;\n  y : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\nx := 1;\ny := 2.5;\ny := 2.5;\nx := 1;\n\nEND_FUNCTION_BLOCK"
+        "FUNCTION_BLOCK FB_cycle_BLOCKLY\n\nVAR\n  x : INT;\n  y : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\nx := 1;\ny := REAL#2.5;\ny := REAL#2.5;\nx := 1;\n\nEND_FUNCTION_BLOCK"
     ));
 }
 

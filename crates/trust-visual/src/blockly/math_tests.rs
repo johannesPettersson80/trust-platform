@@ -160,11 +160,12 @@ fn math_trig_counts_degrees_as_blockly_does() {
 
 #[test]
 fn math_constant_writes_real_literals_and_infinity_is_a_warning() {
-    // §3.3: π, e, φ, √2 and √½ as REAL literals to 15 significant digits, more than a REAL or an
-    // LREAL holds (π = 3.141592653589793…, e = 2.718281828459045…, φ = 1.618033988749894…,
-    // √2 = 1.414213562373095…, √½ = 0.707106781186547…, each rounded at its 15th digit); infinity
-    // has no Structured Text literal. Catches a wrong or swapped constant, an untyped literal that
-    // is an LREAL inside a function, and an infinity written as some large number.
+    // §3.3: π, e, φ, √2 and √½ as REAL literals to 15 significant digits, more than a REAL holds
+    // and about what an LREAL does (π = 3.141592653589793…, e = 2.718281828459045…,
+    // φ = 1.618033988749894…, √2 = 1.414213562373095…, √½ = 0.707106781186547…, each rounded at
+    // its 15th digit); infinity has no Structured Text literal. Catches a wrong or swapped
+    // constant, an untyped literal that is an LREAL inside a function, and an infinity written as
+    // some large number.
     let constant = |id: &str, name: &str| {
         block(
             id,
@@ -215,14 +216,16 @@ fn math_constant_writes_real_literals_and_infinity_is_a_warning() {
 }
 
 #[test]
-fn math_round_gives_a_dint_and_keeps_an_integer() {
-    // §3.3: ROUND is REAL_TO_DINT, which rounds a half to the even neighbour (IEC 61131-3
+fn math_round_gives_an_int_and_keeps_an_integer() {
+    // §3.3: ROUND is REAL_TO_INT, which rounds a half to the even neighbour (IEC 61131-3
     // Table 22); ROUNDUP and ROUNDDOWN count from it and add or take 1 when it is below or above
-    // the number. A value of an integer type stays as it is. Catches ROUNDUP written as
-    // REAL_TO_DINT(x + 0.5), which rounds 1.0 up to 2 after the half-to-even rounding of 1.5, a
-    // rounding through TRUNC_DINT, which truST's native code does not compile yet
-    // (specification 44 NX-09), and a rounding of an INT that converts it as though it were a
-    // REAL. The values it computes are tested in trust-lsp (`visual_blockly_run_tests.rs`).
+    // the number. The result is an INT, the type of the workspace's other whole numbers, which an
+    // INT, DINT or REAL variable takes; a value of an integer type stays as it is. Catches a DINT
+    // result, which an INT counter, an INT FOR bound and a REAL operand refuse; ROUNDUP written as
+    // REAL_TO_INT(x + 0.5), which rounds 1.0 up to 2 after the half-to-even rounding of 1.5; a
+    // rounding through TRUNC_INT, which truST's native code did not compile (G368); and a
+    // rounding of an INT that converts it as though it were a REAL. The values it computes are
+    // tested in trust-lsp (`visual_blockly_run_tests.rs`).
     let round =
         |id: &str, op: &str, value: String| function(id, "math_round", "OP", op, "NUM", value);
     let program = chain(vec![
@@ -246,20 +249,20 @@ fn math_round_gives_a_dint_and_keeps_an_integer() {
     ));
     assert_eq!(
         statements(&body),
-        "nearest := REAL_TO_DINT(level);\n\
-         up := (REAL_TO_DINT(level) + BOOL_TO_DINT((DINT_TO_REAL(REAL_TO_DINT(level)) < level)));\n\
-         down := (REAL_TO_DINT(level) - BOOL_TO_DINT((DINT_TO_REAL(REAL_TO_DINT(level)) > level)));\n\
+        "nearest := REAL_TO_INT(level);\n\
+         up := (REAL_TO_INT(level) + BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT(level)) < level)));\n\
+         down := (REAL_TO_INT(level) - BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT(level)) > level)));\n\
          same := count;\n\
-         half_up := (REAL_TO_DINT(2.5) + BOOL_TO_DINT((DINT_TO_REAL(REAL_TO_DINT(2.5)) < 2.5)));"
+         half_up := (REAL_TO_INT(REAL#2.5) + BOOL_TO_INT((INT_TO_REAL(REAL_TO_INT(REAL#2.5)) < REAL#2.5)));"
     );
     assert_eq!(
         declarations(&body)[2..],
         [
-            "nearest : DINT",
-            "up : DINT",
-            "down : DINT",
+            "nearest : INT",
+            "up : INT",
+            "down : INT",
             "same : INT",
-            "half_up : DINT"
+            "half_up : INT"
         ]
     );
     assert_eq!(warnings, Vec::<String>::new());
@@ -396,6 +399,284 @@ fn a_number_property_that_structured_text_cannot_test_is_a_warning() {
             "The even and odd tests take an integer: f1",
             "The prime test has no Structured Text expression: f2",
             "The divisible-by test takes integers: f3",
+        ]
+    );
+}
+
+#[test]
+fn empty_inputs_and_unknown_choices_read_as_blockly_does() {
+    // §3.3: an empty input reads 0 (REAL#0.0 where a function takes a REAL), and an unknown
+    // choice is the dropdown's first: the square root, the sine, π, and ROUND. Catches an empty
+    // argument written as nothing (`SQRT()`), an empty ABS typed BOOL, which nothing assigns, and
+    // a choice that reads as no block at all.
+    let program = chain(vec![
+        set("s1", "root", block("f1", "math_single", "", &[])),
+        set(
+            "s2",
+            "sine",
+            function("f2", "math_trig", "OP", "XYZ", "NUM", number("n2", "90")),
+        ),
+        set("s3", "rounded", block("f3", "math_round", "", &[])),
+        set(
+            "s4",
+            "whole",
+            block("f4", "math_number_property", r#""PROPERTY": "WHOLE""#, &[]),
+        ),
+        set(
+            "s5",
+            "constant",
+            block("f5", "math_constant", r#""CONSTANT": "XYZ""#, &[]),
+        ),
+        set(
+            "s6",
+            "absolute",
+            block("f6", "math_single", r#""OP": "ABS""#, &[]),
+        ),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("root", ""),
+            ("sine", ""),
+            ("rounded", ""),
+            ("whole", ""),
+            ("constant", ""),
+            ("absolute", ""),
+        ],
+    ));
+    assert_eq!(
+        statements(&body),
+        "root := SQRT(REAL#0.0);\n\
+         sine := SIN((REAL#90.0 * 0.0174532925199433));\n\
+         rounded := 0;\n\
+         whole := TRUE;\n\
+         constant := REAL#3.14159265358979;\n\
+         absolute := ABS(0);"
+    );
+    assert_eq!(
+        declarations(&body),
+        [
+            "root : REAL",
+            "sine : REAL",
+            "rounded : INT",
+            "whole : BOOL",
+            "constant : REAL",
+            "absolute : INT",
+        ]
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_divisible_by_test_of_0_or_of_nothing_is_a_warning() {
+    // §3.3: MOD by zero faults truST (docs/IEC_DEVIATIONS.md DEV-023), where Blockly answers
+    // false, so a divisor that is empty, as the toolbox's block starts, or the number 0 makes the
+    // block a comment and a warning, as a FOR that counts by 0 does; a variable divisor stays.
+    // Catches `((count MOD 0) = 0)`, which faults at every scan.
+    let divisible = |id: &str, divisor: Option<String>| {
+        let mut inputs = vec![("NUMBER_TO_CHECK", get(&format!("{id}-n"), "count"))];
+        if let Some(divisor) = divisor {
+            inputs.push(("DIVISOR", divisor));
+        }
+        block(
+            id,
+            "math_number_property",
+            r#""PROPERTY": "DIVISIBLE_BY""#,
+            &inputs,
+        )
+    };
+    let program = chain(vec![
+        set("s1", "empty", divisible("f1", None)),
+        set("s2", "zero", divisible("f2", Some(number("n2", "0")))),
+        set("s3", "stepped", divisible("f3", Some(get("g3", "step")))),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("count", "INT"),
+            ("step", "INT"),
+            ("empty", ""),
+            ("zero", ""),
+            ("stepped", ""),
+        ],
+    ));
+    assert_eq!(
+        statements(&body),
+        "empty := (* A divisible-by test of 0 faults when it runs *);\n\
+         zero := (* A divisible-by test of 0 faults when it runs *);\n\
+         stepped := ((count MOD step) = 0);"
+    );
+    assert_eq!(
+        warnings,
+        [
+            "A divisible-by test of 0 faults when it runs: f1",
+            "A divisible-by test of 0 faults when it runs: f2",
+        ]
+    );
+}
+
+#[test]
+fn a_value_too_long_to_repeat_is_a_warning() {
+    // §3.3: ROUNDUP and ROUNDDOWN write their value three times and WHOLE twice, so a value
+    // longer than 4096 characters makes the block a comment and a warning, and nested blocks
+    // cannot multiply the text without bound; ROUND writes it once and stays. Catches a lowering
+    // that repeats a value of any length, which a nest of roundings over arithmetic grows
+    // threefold per level.
+    let long = "l".repeat(5000);
+    let program = chain(vec![
+        set(
+            "s1",
+            "up",
+            function("f1", "math_round", "OP", "ROUNDUP", "NUM", get("g1", &long)),
+        ),
+        set(
+            "s2",
+            "whole",
+            function(
+                "f2",
+                "math_number_property",
+                "PROPERTY",
+                "WHOLE",
+                "NUMBER_TO_CHECK",
+                get("g2", &long),
+            ),
+        ),
+        set(
+            "s3",
+            "nearest",
+            function("f3", "math_round", "OP", "ROUND", "NUM", get("g3", &long)),
+        ),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            (long.as_str(), "REAL"),
+            ("up", ""),
+            ("whole", ""),
+            ("nearest", ""),
+        ],
+    ));
+    let lines: Vec<&str> = statements(&body).lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            "up := (* The value is too long to repeat here; set a variable to it first *);",
+            "whole := (* The value is too long to repeat here; set a variable to it first *);",
+        ]
+    );
+    assert_eq!(lines[2], format!("nearest := REAL_TO_INT({long});"));
+    assert_eq!(
+        warnings,
+        [
+            "The value is too long to repeat here; set a variable to it first: f1",
+            "The value is too long to repeat here; set a variable to it first: f2",
+        ]
+    );
+}
+
+#[test]
+fn numbers_with_a_decimal_point_or_an_exponent_are_real_literals() {
+    // §3.3: a number with a decimal point or an exponent is a REAL literal, its exponent after a
+    // decimal point (IEC 61131-3 Table 5), so that arithmetic of numbers inside a function stays a
+    // REAL: an untyped real literal there is an LREAL (specification 05 §5.2.1). Blockly saves
+    // 0.0000001 as 1e-7 and 1.5 × 10²¹ as 1.5e+21, as JavaScript writes them. Catches `1e-7`,
+    // which is no Structured Text literal, and `SQRT((2.5 * 2.5))`, an LREAL that the REAL
+    // variable refuses.
+    let program = chain(vec![
+        set("s1", "tiny", number("n1", "1e-7")),
+        set("s2", "huge", number("n2", "1.5e21")),
+        set(
+            "s3",
+            "root",
+            function(
+                "f3",
+                "math_single",
+                "OP",
+                "ROOT",
+                "NUM",
+                block(
+                    "a3",
+                    "math_arithmetic",
+                    r#""OP": "MULTIPLY""#,
+                    &[("A", number("n3a", "2.5")), ("B", number("n3b", "2.5"))],
+                ),
+            ),
+        ),
+        set("s4", "whole_number", number("n4", "5")),
+        set("s5", "negative", number("n5", "-0.5")),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("tiny", ""),
+            ("huge", ""),
+            ("root", ""),
+            ("whole_number", ""),
+            ("negative", ""),
+        ],
+    ));
+    assert_eq!(
+        statements(&body),
+        "tiny := REAL#1.0e-7;\n\
+         huge := REAL#1.5e+21;\n\
+         root := SQRT((REAL#2.5 * REAL#2.5));\n\
+         whole_number := 5;\n\
+         negative := REAL#-0.5;"
+    );
+    assert_eq!(
+        declarations(&body),
+        [
+            "tiny : REAL",
+            "huge : REAL",
+            "root : REAL",
+            "whole_number : INT",
+            "negative : REAL",
+        ]
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_number_test_of_another_type_is_a_warning() {
+    // §3.3: the number tests decide by the value's type, and an LREAL, which a file written by
+    // hand may declare though the editor offers BOOL, INT, DINT and REAL, is neither an integer
+    // nor a REAL: WHOLE and EVEN become a comment and a warning, and POSITIVE compares with 0.
+    // Catches WHOLE answering TRUE for an LREAL, as it did for every type that is not REAL.
+    let property = |id: &str, name: &str| {
+        function(
+            id,
+            "math_number_property",
+            "PROPERTY",
+            name,
+            "NUMBER_TO_CHECK",
+            get(&format!("{id}-g"), "big"),
+        )
+    };
+    let program = chain(vec![
+        set("s1", "whole", property("f1", "WHOLE")),
+        set("s2", "even", property("f2", "EVEN")),
+        set("s3", "positive", property("f3", "POSITIVE")),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("big", "LREAL"),
+            ("whole", "BOOL"),
+            ("even", "BOOL"),
+            ("positive", ""),
+        ],
+    ));
+    assert_eq!(
+        statements(&body),
+        "whole := (* The whole-number test takes an integer or a REAL *);\n\
+         even := (* The even and odd tests take an integer *);\n\
+         positive := (big > 0);"
+    );
+    assert_eq!(
+        warnings,
+        [
+            "The whole-number test takes an integer or a REAL: f1",
+            "The even and odd tests take an integer: f2",
         ]
     );
 }

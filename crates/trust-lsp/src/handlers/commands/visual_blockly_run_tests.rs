@@ -49,41 +49,69 @@ fn math(kind: &str, field: &str, choice: &str, input: &str, value: String) -> St
     )
 }
 
+/// `block` with the block `next` after it.
+fn then(block: &str, next: &str) -> String {
+    let open = block.strip_suffix(" }").expect("a block object");
+    format!(r#"{open}, "next": {{ "block": {next} }} }}"#)
+}
+
+/// `variable := value`.
+fn set(variable: &str, value: String) -> String {
+    block(
+        "variables_set",
+        &format!(r#""VAR": {{ "id": "{variable}" }}"#),
+        &[("VALUE", value)],
+    )
+}
+
+/// A workspace of the statements `statements`, in one chain, with the variables `variables`
+/// (name, type; an empty type leaves the variable to the inference).
+fn workspace_of(statements: Vec<String>, variables: &[(&str, &str)]) -> String {
+    let chain = statements
+        .into_iter()
+        .rev()
+        .reduce(|next, block| then(&block, &next))
+        .expect("a statement");
+    let variables: Vec<String> = variables
+        .iter()
+        .map(|(name, ty)| {
+            if ty.is_empty() {
+                format!(r#"{{ "id": "{name}", "name": "{name}" }}"#)
+            } else {
+                format!(r#"{{ "id": "{name}", "name": "{name}", "type": "{ty}" }}"#)
+            }
+        })
+        .collect();
+    format!(
+        r#"{{ "blocks": {{ "languageVersion": 0, "blocks": [{chain}] }}, "variables": [{}] }}"#,
+        variables.join(", ")
+    )
+}
+
 /// A workspace that sets each variable of `assignments` in order, in one chain; the variables of
 /// `typed` are declared with their types and the others are left to the inference.
 fn workspace(assignments: &[(&str, String)], typed: &[(&str, &str)]) -> String {
-    let mut chain = String::new();
-    for (index, (variable, value)) in assignments.iter().enumerate().rev() {
-        let next = if chain.is_empty() {
-            String::new()
-        } else {
-            format!(r#", "next": {{ "block": {chain} }}"#)
-        };
-        chain = format!(
-            r#"{{ "id": "set-{index}", "type": "variables_set", "fields": {{ "VAR": {{ "id": "{variable}" }} }}, "inputs": {{ "VALUE": {{ "block": {value} }} }}{next} }}"#
-        );
-    }
     let mut names: Vec<&str> = Vec::new();
     for (name, _) in assignments {
         if !names.contains(name) {
             names.push(name);
         }
     }
-    let variables: Vec<String> = names
+    let variables: Vec<(&str, &str)> = names
         .into_iter()
-        .map(
-            |name| match typed.iter().find(|(variable, _)| *variable == name) {
-                Some((_, ty)) => {
-                    format!(r#"{{ "id": "{name}", "name": "{name}", "type": "{ty}" }}"#)
-                }
-                None => format!(r#"{{ "id": "{name}", "name": "{name}" }}"#),
-            },
-        )
+        .map(|name| {
+            let ty = typed
+                .iter()
+                .find(|(variable, _)| *variable == name)
+                .map_or("", |(_, ty)| *ty);
+            (name, ty)
+        })
         .collect();
-    format!(
-        r#"{{ "blocks": {{ "languageVersion": 0, "blocks": [{chain}] }}, "variables": [{}] }}"#,
-        variables.join(", ")
-    )
+    let statements = assignments
+        .iter()
+        .map(|(variable, value)| set(variable, value.clone()))
+        .collect();
+    workspace_of(statements, &variables)
 }
 
 /// A workspace's companion and runtime entry, compiled, after one activation of the entry's task.
@@ -131,6 +159,13 @@ impl Run {
         }
     }
 
+    fn int(&self, name: &str) -> i16 {
+        match self.value(name) {
+            Value::Int(value) => value,
+            other => panic!("{name} is {other:?}, not an INT"),
+        }
+    }
+
     fn dint(&self, name: &str) -> i32 {
         match self.value(name) {
             Value::DInt(value) => value,
@@ -158,10 +193,12 @@ fn assert_reals(run: &Run, expected: &[(&str, f32)]) {
 
 /// Worked by hand: √16 = 4 and √9 = 3; |-2.5| = 2.5 and -(2.5) = -2.5; ln 1 = 0, log₁₀ 1000 = 3,
 /// e⁰ = 1 and 10³ = 1000; sin 30° = 0.5, cos 60° = 0.5, tan 45° = 1, and back asin 0.5 = 30°,
-/// acos 0.5 = 60°, atan 1 = 45°; π, e, φ = (1 + √5) / 2, √2 and √½ to a REAL's precision. Catches a literal that
-/// makes a result an LREAL, which truST does not store in a REAL (the companion would not compile),
-/// an angle read as radians (sin 30 = -0.988), LOG10 written as LN (6.908) and an inverse left in
-/// radians (asin 0.5 = 0.524).
+/// acos 0.5 = 60°, atan 1 = 45°; π, e, φ = (1 + √5) / 2, √2 and √½ to a REAL's precision;
+/// √(2.5 × 2.5) = 2.5 and 10⁻⁷ × 10⁷ = 1, from numbers with a decimal point and an exponent.
+/// Catches a literal that makes a result an LREAL, which truST does not store in a REAL (the
+/// companion would not compile), an exponent written without a decimal point, an angle read as
+/// radians (sin 30 = -0.988), LOG10 written as LN (6.908) and an inverse left in radians
+/// (asin 0.5 = 0.524).
 #[test]
 fn the_math_functions_compute_what_blockly_shows() {
     let single = |op: &str, value: String| math("math_single", "OP", op, "NUM", value);
@@ -190,6 +227,25 @@ fn the_math_functions_compute_what_blockly_shows() {
             ("phi", constant("GOLDEN_RATIO")),
             ("root_two", constant("SQRT2")),
             ("root_half", constant("SQRT1_2")),
+            (
+                "nested",
+                single(
+                    "ROOT",
+                    block(
+                        "math_arithmetic",
+                        r#""OP": "MULTIPLY""#,
+                        &[("A", number("2.5")), ("B", number("2.5"))],
+                    ),
+                ),
+            ),
+            (
+                "tiny",
+                block(
+                    "math_arithmetic",
+                    r#""OP": "MULTIPLY""#,
+                    &[("A", number("1e-7")), ("B", number("10000000"))],
+                ),
+            ),
         ],
         &[("count", "DINT")],
     ));
@@ -216,14 +272,17 @@ fn the_math_functions_compute_what_blockly_shows() {
             ("phi", (1.0 + 5.0_f32.sqrt()) / 2.0),
             ("root_two", std::f32::consts::SQRT_2),
             ("root_half", std::f32::consts::FRAC_1_SQRT_2),
+            ("nested", 2.5),
+            ("tiny", 1.0),
         ],
     );
 }
 
 /// Worked by hand: ROUND rounds a half to the even neighbour (IEC 61131-3 Table 22), so 2.5 and
 /// -2.5 become 2 and -2; ROUNDUP gives 3 for 2.5 and -2 for -2.5, ROUNDDOWN 2 and -3, and 2.0 (2.5
-/// less 0.5, a REAL: Blockly saves the number 2.0 as 2, an integer) stays 2 both ways. -3 MOD 2 is -1, as MOD keeps the dividend's sign (Table 29), so -3 is odd and not
-/// even; 9 is divisible by 3; 2.5 is not whole and 9 is; -2.5 is not positive and -3 is negative.
+/// less 0.5, a REAL: Blockly saves the number 2.0 as 2, an integer) stays 2 both ways. -3 MOD 2
+/// is -1, as MOD keeps the dividend's sign (Table 29), so -3 is odd and not even; 9 is divisible
+/// by 3; 2.5 is not whole and 9 is; -2.5 is not positive and -3 is negative.
 /// Catches a rounding up or down that counts from the half-to-even neighbour without correcting it
 /// (ROUNDUP of 2.5 would be 2), one that rounds -2.5 toward zero (ROUNDDOWN would be -2), and ODD
 /// written as `MOD 2 = 1` (FALSE for -3).
@@ -277,7 +336,7 @@ fn the_roundings_and_number_tests_compute_what_blockly_shows() {
         &[("count", "DINT")],
     ));
     assert_eq!(run.errors, Vec::<RuntimeError>::new());
-    let roundings: Vec<(&str, i32)> = [
+    let roundings: Vec<(&str, i16)> = [
         "nearest",
         "nearest_minus",
         "up",
@@ -288,7 +347,7 @@ fn the_roundings_and_number_tests_compute_what_blockly_shows() {
         "down_two",
     ]
     .into_iter()
-    .map(|name| (name, run.dint(name)))
+    .map(|name| (name, run.int(name)))
     .collect();
     assert_eq!(
         roundings,
@@ -329,10 +388,105 @@ fn the_roundings_and_number_tests_compute_what_blockly_shows() {
     );
 }
 
+/// §3.3: a rounding gives an INT, the type of the workspace's other whole numbers, which an INT,
+/// a DINT and a REAL take and which mixes with a REAL in arithmetic and comparisons (IEC 61131-3
+/// §6.6.1.6, `docs/IEC_DECISIONS.md` 2026-07-15). Worked by hand, with half = 2.5 and
+/// setpoint = 1.5: the INT counter takes ROUND 2.5 = 2 and then 2 + ROUNDUP 2.5 = 5; 2 > 1.5; the
+/// FOR loop counts 1 TO 2 and adds 1 + 2 = 3; ROUNDDOWN 2.5 × 1.5 = 3.0; the REAL and the DINT
+/// take 2; and ROUND (37 × 0.1) = ROUND 3.7 = 4. Catches a DINT rounding, which the INT counter,
+/// the INT FOR bound and the REAL operands refuse (the companion would not compile), and a ROUND
+/// that takes 2.5 up (the counter would be 6).
+#[test]
+fn a_rounding_mixes_with_the_workspaces_ints_and_reals() {
+    let round = |op: &str, value: String| math("math_round", "OP", op, "NUM", value);
+    let change = |variable: &str, delta: String| {
+        block(
+            "math_change",
+            &format!(r#""VAR": {{ "id": "{variable}" }}"#),
+            &[("DELTA", delta)],
+        )
+    };
+    let count_up = block(
+        "controls_for",
+        r#""VAR": { "id": "i" }"#,
+        &[
+            ("FROM", number("1")),
+            ("TO", round("ROUND", get("half"))),
+            ("BY", number("1")),
+            ("DO", change("total", get("i"))),
+        ],
+    );
+    let run = Run::new(&workspace_of(
+        vec![
+            set("half", number("2.5")),
+            set("setpoint", number("1.5")),
+            set("counter", number("0")),
+            set("counter", round("ROUND", get("half"))),
+            change("counter", round("ROUNDUP", get("half"))),
+            set(
+                "above",
+                block(
+                    "logic_compare",
+                    r#""OP": "GT""#,
+                    &[("A", round("ROUND", get("half"))), ("B", get("setpoint"))],
+                ),
+            ),
+            set("total", number("0")),
+            count_up,
+            set(
+                "scaled",
+                block(
+                    "math_arithmetic",
+                    r#""OP": "MULTIPLY""#,
+                    &[
+                        ("A", round("ROUNDDOWN", get("half"))),
+                        ("B", get("setpoint")),
+                    ],
+                ),
+            ),
+            set("level", round("ROUND", get("half"))),
+            set("wide", round("ROUND", get("half"))),
+            set("small", number("37")),
+            set(
+                "share",
+                round(
+                    "ROUND",
+                    block(
+                        "math_arithmetic",
+                        r#""OP": "MULTIPLY""#,
+                        &[("A", get("small")), ("B", number("0.1"))],
+                    ),
+                ),
+            ),
+        ],
+        &[
+            ("half", ""),
+            ("setpoint", ""),
+            ("counter", ""),
+            ("above", ""),
+            ("total", ""),
+            ("i", ""),
+            ("scaled", ""),
+            ("level", "REAL"),
+            ("wide", "DINT"),
+            ("small", ""),
+            ("share", ""),
+        ],
+    ));
+    assert_eq!(run.errors, Vec::<RuntimeError>::new());
+    assert_eq!(run.int("counter"), 5);
+    assert!(run.flag("above"));
+    assert_eq!(run.int("total"), 3);
+    assert_reals(&run, &[("scaled", 3.0), ("level", 2.0)]);
+    assert_eq!(run.dint("wide"), 2);
+    assert_eq!(run.int("share"), 4);
+}
+
 /// §3.3: a function outside its range faults truST where Blockly answers NaN or false: the square
-/// root of -4 is outside the real numbers (`Overflow`, specification 07), and divisible by 0 takes
-/// `MOD` by zero (`ModuloByZero`, Table 29). Catches a lowering that hides the fault behind a
-/// default value.
+/// root of -4 is outside the real numbers (`Overflow`, specification 07), and divisible by a
+/// variable that holds 0 takes `MOD` by zero (`ModuloByZero`, `docs/IEC_DEVIATIONS.md` DEV-023;
+/// the number 0 is a warning, tested in trust-visual). Catches a lowering that hides the fault
+/// behind a default value.
 #[test]
 fn a_math_block_outside_its_range_faults_the_scan() {
     let root = Run::new(&workspace(

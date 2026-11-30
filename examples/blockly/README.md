@@ -164,12 +164,15 @@ The converter turns these blocks into Structured Text:
   scan.
 - **Math:** numbers, text, the arithmetic `+`, `-`, `*`, `/` and `**`, `square root`, `absolute`,
   `-`, `ln`, `log10`, `e^` and `10^`, `sin`, `cos`, `tan`, `asin`, `acos` and `atan` in degrees, the
-  constants π, e, φ, √2 and √½, `round`, `round up` and `round down`, which give whole numbers, and
-  `is even`, `is odd`, `is whole`, `is positive`, `is negative` and `is divisible by`. `round` takes a
-  half to the even neighbour, so 2.5 becomes 2, as every conversion of a real number to an integer
-  does in IEC 61131-3. `is even`, `is odd` and `is divisible by` take whole numbers. A function
-  outside its range, such as the square root of a negative number, and `is divisible by 0` fault the
-  runtime, where Blockly answers NaN or false.
+  constants π, e, φ, √2 and √½, `round`, `round up` and `round down`, and `is even`, `is odd`,
+  `is whole`, `is positive`, `is negative` and `is divisible by`. A number with a decimal point
+  becomes a `REAL` (`REAL#2.5`). The roundings give an `INT`, a whole number from -32768 to 32767,
+  which mixes with the program's other numbers. `round` takes a half to the even neighbour, so 2.5
+  becomes 2, as every conversion of a real number to an integer does in IEC 61131-3 (3 under the
+  CODESYS profile). `is even`, `is odd` and `is divisible by` take integer values: a `REAL`, even
+  4.0, makes the block a warning, and so does `is divisible by` an empty divisor or 0. A function
+  outside its range, such as the square root of a negative number, faults the runtime, where
+  Blockly answers NaN, and so does `is divisible by` a variable that holds 0.
 - **Timers and counters:** `TON`, the on-delay timer, and `CTU`, the up-counter. The block's name
   names the timer or counter, which keeps its state from scan to scan; give each block its own name.
   `PT` counts milliseconds, and the variable in `Q` gets the output.
