@@ -108,6 +108,8 @@ function simulatorFleet(health: string): CanvasFleet {
         health: "connected",
         runtimeCount: 1,
         endpointCount: 0,
+        reachabilityWord: "Reachable",
+        summary: [],
         containers: [],
         runtimes: [
           {

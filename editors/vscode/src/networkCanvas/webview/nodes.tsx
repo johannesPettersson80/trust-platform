@@ -269,7 +269,7 @@ export const HostNode = memo(({ data }: NodeProps) => {
           {/* Unreachable is a "can't reach this machine" warning (amber), not a hard error (red). */}
           <StatusPill
             health={d.health}
-            label={isHostProblem(d.health) ? "Unreachable" : "Reachable"}
+            label={d.reachabilityWord}
             tone={isHostProblem(d.health) ? t.warn : undefined}
           />
         </div>

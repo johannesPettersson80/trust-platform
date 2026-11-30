@@ -1732,7 +1732,9 @@ notices:
   managed runtimes on this computer and the session's marks (§5.1, §6.5); a
   failed Connect on the runtime it was for (§5.1); on the drawn simulator, the
   draft of the open add form and the first device asked for; each computer's
-  heading, detail and reachability; each runtime's product name, rolled-up
+  heading, detail and reachability, and its reachability word and its
+  inspector's rows as the panel words them (§5.12); each container's rows;
+  each runtime's product name, rolled-up
   health, control endpoint, managed state and whether `Identify` can be asked
   (§5.12), and its state word and its inspector's rows as the panel words them
   (§5.12): state and detail, run target, mode, address, connections count and
@@ -1742,8 +1744,9 @@ notices:
   client's summary (§5.13), and for any other connection the summary that the
   panel's inspector shows: the summary of its settings when the catalog
   describes its protocol (§5.2), else its protocol, role and state, also while
-  the canvas holds no catalog (§5.13); the links, the shared and external
-  systems; the faults, one for a blocking start or Connect failure and one for
+  the canvas holds no catalog (§5.13); the links; the shared and external
+  systems, each with its label, what it presents and its inspector's rows as
+  the panel's card of the system words them (§5.7); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the
   user edits it (§5.9); the banner and the summary. It also answers, for each result of
   the last search, whether a configured ADS connection already serves it, which

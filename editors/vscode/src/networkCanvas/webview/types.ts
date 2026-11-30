@@ -207,6 +207,8 @@ export interface NCContainer {
   image: string;
   status: string;
   runtimes: NCRuntime[];
+  // Its inspector rows as the server words them (specification 25 §5.15).
+  summary?: readonly CanvasSummaryRow[];
 }
 
 export interface NCHost {
@@ -216,6 +218,9 @@ export interface NCHost {
   health: string;
   containers: NCContainer[];
   runtimes: NCRuntime[];
+  // Its band's word and inspector rows as the server words them (specification 25 §5.15).
+  reachabilityWord?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 
 export interface NCLink {
@@ -234,6 +239,10 @@ export interface NCExternal {
   id: string;
   name: string;
   kind: string;
+  // Its label, what it presents and its inspector rows as the server words them (specification 25 §5.15).
+  label?: string;
+  presents?: string;
+  summary?: readonly CanvasSummaryRow[];
   dimmed?: boolean;
 }
 
@@ -289,11 +298,14 @@ export interface HostNodeData extends Record<string, unknown> {
   health: string;
   runtimeCount: number;
   endpointCount: number;
+  reachabilityWord?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 export interface ContainerNodeData extends Record<string, unknown> {
   label: string;
   image: string;
   status: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 export interface RuntimeNodeData extends Record<string, unknown> {
   label: string;
@@ -342,6 +354,7 @@ export interface ExternalNodeData extends Record<string, unknown> {
   label: string;
   sub: string;
   dimmed: boolean;
+  summary?: readonly CanvasSummaryRow[];
 }
 // v4 (§0.4): an empty-slot placeholder rendered in Edit mode (dashed ghost cell).
 export interface SlotNodeData extends Record<string, unknown> {

@@ -101,6 +101,8 @@ export interface CanvasFleetContainer {
   readonly image: string;
   readonly status: string;
   readonly runtimes: readonly CanvasFleetRuntime[];
+  /** Its inspector's rows as the panel's container inspector words them (specification 25 §5.15). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetHost {
@@ -112,6 +114,10 @@ export interface CanvasFleetHost {
   readonly endpointCount: number;
   readonly containers: readonly CanvasFleetContainer[];
   readonly runtimes: readonly CanvasFleetRuntime[];
+  /** Its reachability as the panel words it, which its node's band shows. */
+  readonly reachabilityWord: string;
+  /** Its inspector's rows as the panel's computer inspector words them (specification 25 §5.15). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetLink {
@@ -129,6 +135,12 @@ export interface CanvasFleetExternal {
   readonly id: string;
   readonly name: string;
   readonly kind: string;
+  /** Its label, as the panel's card of the system names it from its link. */
+  readonly label: string;
+  /** What it presents to the runtime, such as `OPC UA server`. */
+  readonly presents: string;
+  /** Its inspector's rows as the panel's system card words them (specification 25 §5.15). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetFault {

@@ -210,6 +210,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     let mut fleet = fleet::project(
         &merged,
         &facts,
+        crate::engine::now_millis(),
         &request.search_query,
         request.failure.as_ref(),
         catalog.as_ref(),

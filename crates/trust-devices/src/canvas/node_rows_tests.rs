@@ -1,0 +1,175 @@
+//! The canvas's computers, containers and systems (specification 25 §5.15): a computer's band word
+//! and inspector rows, a container's rows, and a shared or external system's label, what it
+//! presents and its rows are those of the panel's own projection of the same topology, worded by
+//! the panel's rules (§5.2, §5.7 and §5.12). Every expected value is worked out by hand.
+
+use serde_json::{json, Value};
+
+use super::tests::{answered, endpoint, fleet_of};
+use super::{CanvasFleet, ExternalView, FleetHostView};
+use crate::view::types::Row;
+
+/// A `fleet.topology` report of the Linux `x86_64` computer `plc-01` at 10.0.0.5, running the
+/// runtime `line` with `endpoints`, and the links and external systems `links` and `external`.
+fn report(endpoints: &[Value], links: &Value, external: &Value) -> Value {
+    json!({
+        "schema_version": 3,
+        "hosts": [{
+            "host_id": "host:plc-01", "hostname": "plc-01", "arch": "x86_64", "os": "linux",
+            "ips": ["10.0.0.5"], "containers": [],
+            "runtimes": [{
+                "runtime_id": "RESOURCE", "name": "line", "mode": "online", "cycle_ms": 10,
+                "health": "connected", "detail": "Running.", "source": "self", "endpoints": endpoints,
+            }],
+        }],
+        "links": links, "shared": [], "external": external,
+    })
+}
+
+/// The fleet of the runtime at 10.0.0.5 that answered with `report`.
+fn fleet(report: Value) -> CanvasFleet {
+    fleet_of(json!({
+        "primary": answered("tcp://10.0.0.5:9901", "Line 1", report),
+        "run_mode": "online",
+    }))
+}
+
+/// Each row's label and value.
+fn pairs(rows: &[Row]) -> Vec<(&str, &str)> {
+    rows.iter()
+        .map(|row| (row.label.as_str(), row.value.as_str()))
+        .collect()
+}
+
+fn host<'a>(fleet: &'a CanvasFleet, id: &str) -> &'a FleetHostView {
+    fleet
+        .hosts
+        .iter()
+        .find(|host| host.id == id)
+        .unwrap_or_else(|| panic!("a host {id} in {fleet:?}"))
+}
+
+fn external<'a>(fleet: &'a CanvasFleet, id: &str) -> &'a ExternalView {
+    fleet
+        .external
+        .iter()
+        .find(|external| external.id == id)
+        .unwrap_or_else(|| panic!("a system {id} in {fleet:?}"))
+}
+
+#[test]
+fn a_computer_node_words_its_band_and_rows_as_the_panel_does() {
+    // Specification 25 §5.12: a computer whose runtime runs is `Reachable`; its inspector shows
+    // the addresses it reports, its state, its runtimes and connections counted, its host name and
+    // its operating system and architecture in product words (`Linux x86_64`). A computer that a
+    // configured peer stands for and that nothing answered is `Unreachable`. A wrong
+    // implementation keeps the canvas's own rows (`Endpoints`, no host name or system), or words
+    // the band from the raw health `runtime_unreachable`.
+    let reached = fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:modbus_tcp:0",
+                "modbus_tcp",
+                "Drive",
+                "connected",
+                "Polling.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker",
+                "connected",
+                "Up.",
+            ),
+        ],
+        &json!([]),
+        &json!([]),
+    ));
+    let plc = host(&reached, "host:plc-01");
+    assert_eq!(plc.reachability_word, "Reachable");
+    assert_eq!(
+        pairs(&plc.summary),
+        vec![
+            ("Address", "10.0.0.5"),
+            ("State", "Reachable"),
+            ("Runtimes", "1"),
+            ("Connections", "2"),
+            ("Host name", "plc-01"),
+            ("System", "Linux x86_64"),
+        ]
+    );
+
+    let unreached = fleet_of(json!({
+        "peers": [{ "endpoint": "tcp://10.0.0.9:9901", "label": "Line 2", "status": "online_unreachable" }],
+    }));
+    let peer = unreached
+        .hosts
+        .iter()
+        .find(|host| host.hostname == "Line 2")
+        .expect("the peer's computer");
+    assert_eq!(peer.reachability_word, "Unreachable");
+    assert!(pairs(&peer.summary).contains(&("State", "Unreachable")));
+}
+
+#[test]
+fn a_container_shows_its_image_state_and_runtimes() {
+    // Specification 25 §5.12: a container's inspector shows its image, its state as reported, and
+    // how many runtimes it runs. A wrong implementation drops the count or the container's rows.
+    let mut boxed = report(&[], &json!([]), &json!([]));
+    let line = boxed["hosts"][0]["runtimes"][0].take();
+    boxed["hosts"][0]["runtimes"] = json!([]);
+    boxed["hosts"][0]["containers"] = json!([{
+        "container_id": "c1", "name": "plc-box", "image": "trust/runtime:0.44", "status": "running",
+        "runtimes": [line],
+    }]);
+    let fleet = fleet(boxed);
+    let container = &host(&fleet, "host:plc-01").containers[0];
+    assert_eq!(
+        pairs(&container.summary),
+        vec![
+            ("Image", "trust/runtime:0.44"),
+            ("State", "running"),
+            ("Runtimes", "1"),
+        ]
+    );
+}
+
+#[test]
+fn an_external_system_is_named_and_described_from_its_link_as_the_panel_does() {
+    // Specification 25 §5.7: a system that an OPC UA client link reaches presents an `OPC UA
+    // server`; it keeps its own name `PLC A`; its inspector shows what it presents, the protocol
+    // that reaches it, its link's state in product words and its scope. A wrong implementation
+    // shows `opcua_client server`, the raw health word, or the canvas's own two rows.
+    let fleet = fleet(report(
+        &[endpoint(
+            "endpoint:RESOURCE:opcua_client:0",
+            "opcua_client",
+            "PLC A link",
+            "connected",
+            "Session.",
+        )],
+        &json!([{
+            "id": "link:plc-a", "from": "endpoint:RESOURCE:opcua_client:0", "to": "external:plc-a",
+            "protocol": "opcua_client", "role": "client", "direction": "outbound", "same_host": false,
+            "status": "connected", "detail": "Session established.", "secure": false,
+        }]),
+        &json!([{
+            "id": "external:plc-a", "name": "PLC A", "kind": "server",
+            "via_protocol": ["opcua_client"], "direction": "outbound",
+        }]),
+    ));
+    let plc_a = external(&fleet, "external:plc-a");
+    assert_eq!(
+        (plc_a.label.as_str(), plc_a.presents.as_str()),
+        ("PLC A", "OPC UA server")
+    );
+    assert_eq!(
+        pairs(&plc_a.summary),
+        vec![
+            ("Presents", "OPC UA server"),
+            ("Protocols", "OPC UA client"),
+            ("State", "Connected"),
+            ("Scope", "external · configured on our side"),
+        ]
+    );
+}
