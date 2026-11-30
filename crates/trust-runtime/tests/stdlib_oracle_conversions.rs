@@ -8,13 +8,15 @@
 //! rounding for the REAL and LREAL bit patterns.
 //!
 //! Expected values come from the audit oracle (python3 exact fractions and IEEE rounding),
-//! not from the implementation. A failing case is a finding: report it, do not change the
+//! not from the implementation. The truncations at the end (checklist G368) take theirs from
+//! specification 07 section 2.8, worked out by hand. A failing case is a finding: report it, do not change the
 //! expectation. Where a typed literal cannot be written in Structured Text (a ULINT literal
 //! above i64::MAX), the ST form is kept as the audit gives it and a native companion asserts
 //! the same conversion through `StandardLibrary::call`.
 
 use trust_runtime::error::RuntimeError;
-use trust_runtime::harness::TestHarness;
+use trust_runtime::harness::{CompileSession, TestHarness};
+use trust_runtime::stdlib::conversions::ConversionProfile;
 use trust_runtime::stdlib::StandardLibrary;
 use trust_runtime::value::Value;
 
@@ -364,4 +366,69 @@ fn oracle_b21_string_to_real_single_width_limit() {
         "r",
     ));
     assert_eq!(bits, 0x7F7F_FFFF);
+}
+
+#[test]
+fn every_truncation_form_compiles_and_truncates_toward_zero() {
+    // Spec 07 section 2.8 and IEC 61131-3 Table 22: TRUNC, TRUNC_DST and the deprecated
+    // SRC_TRUNC_DST truncate toward zero, so -3.9 is -3, 2.7 is 2, -2.7 is -2 and -9.9 is -9;
+    // 255.9 is 255, the USINT maximum. Catches the native compiler refusing TRUNC_DST and
+    // SRC_TRUNC_DST ("the standard function TRUNC_DINT is not compiled yet"), which it did
+    // before G368, and a truncation rounded to the nearest instead (-4, 3, -3, -10, an overflow).
+    let source = "PROGRAM Main\nVAR\n  r : REAL := 2.7;\n  m : REAL := -2.7;\n  top : REAL := 255.9;\n\
+                  i : INT;\n  d : DINT;\n  typed : DINT;\n  l : LINT;\n  u : USINT;\n  plain : DINT;\n\
+                  END_VAR\n\
+                  i := TRUNC_INT(REAL#-3.9);\nd := TRUNC_DINT(r);\ntyped := REAL_TRUNC_DINT(m);\n\
+                  l := LREAL_TRUNC_LINT(LREAL#-9.9);\nu := TRUNC_USINT(top);\nplain := TRUNC(REAL#3.9);\n\
+                  END_PROGRAM";
+    let mut harness = compile(source);
+    let cycle = harness.cycle();
+    assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    let values: Vec<Value> = ["i", "d", "typed", "l", "u", "plain"]
+        .into_iter()
+        .map(|name| harness.try_get_output(name).unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            Value::Int(-3),
+            Value::DInt(2),
+            Value::DInt(-2),
+            Value::LInt(-9),
+            Value::USInt(255),
+            Value::DInt(3),
+        ]
+    );
+}
+
+#[test]
+fn a_truncation_outside_its_destination_overflows_and_keeps_it() {
+    // Spec 07 section 2.8: a result outside the complete destination range is an overflow, so
+    // TRUNC_SINT of 128.5 (128 > 127) faults and leaves the destination as it was. Catches a
+    // truncation that wraps under the IEC rules.
+    assert_fault_keeps(
+        "PROGRAM Main\nVAR r : REAL := 128.5; s : SINT := 7; END_VAR\ns := TRUNC_SINT(r);\n\
+         END_PROGRAM",
+        RuntimeError::Overflow,
+        "s",
+        Value::SInt(7),
+    );
+}
+
+#[test]
+fn a_truncation_under_the_codesys_rules_truncates_and_keeps_the_low_order_bits() {
+    // Spec 07 section 2.10: under the CODESYS conversion rules a real converts toward zero for a
+    // truncation and keeps the low-order bits of the destination's width, so TRUNC_INT of -3.9
+    // is -3 and TRUNC_SINT of 300.7 is 300 - 256 = 44. Catches the CODESYS rules rounding a
+    // truncation half away from zero (-4) and refusing TRUNC_DST there.
+    let source = "PROGRAM Main\nVAR\n  i : INT;\n  s : SINT;\nEND_VAR\n\
+                  i := TRUNC_INT(REAL#-3.9);\ns := TRUNC_SINT(REAL#300.7);\nEND_PROGRAM";
+    let session =
+        CompileSession::from_source(source).with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session)
+        .unwrap_or_else(|error| panic!("fixture must compile: {error}"));
+    let cycle = harness.cycle();
+    assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    assert_eq!(harness.try_get_output("i").unwrap(), Value::Int(-3));
+    assert_eq!(harness.try_get_output("s").unwrap(), Value::SInt(44));
 }
