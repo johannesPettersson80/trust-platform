@@ -285,6 +285,49 @@ fn boolean_io_write_is_visible_in_io_read() {
 }
 
 #[test]
+fn mitsubishi_example_counts_each_edge_once() {
+    // examples/mitsubishi_gxworks3_v1/README.md: `Main` counts the pulses of `DIFU` and `DIFD`,
+    // which run as `R_TRIG` and `F_TRIG` (specification 08). `DIFD` pulses once in the first scan
+    // after the cold start, its `CLK` being FALSE (section "Cold Restart Behavior"), so `Falls`
+    // starts at 1. Then each rising edge of %IX0.0 adds one to `Rises` and each falling edge one
+    // to `Falls`, however long the input stays. It fails if a trigger pulses on every scan while
+    // the input is held, misses the cold-start pulse, or takes a rise for a fall.
+    let mut runtime = ExampleRuntime::new("mitsubishi_gxworks3_v1").start();
+    runtime.wait_for_snapshot(WAIT, "the first scan", |_| true);
+    let counts = || {
+        let text = runtime.ctl_ok(&["read", "P1.Rises", "P1.Falls"]);
+        let count = |name: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(&format!("{name} : DINT = ")))
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or_else(|| panic!("{name} in the read:\n{text}"))
+        };
+        (count("P1.Rises"), count("P1.Falls"))
+    };
+
+    assert_eq!(
+        counts(),
+        (0, 1),
+        "only DIFD's cold-start pulse before any edge"
+    );
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "TRUE"]);
+    runtime.wait_until(WAIT, "Rises to count the rising edge", || counts().0 == 1);
+    hold_for(Duration::from_millis(500));
+    assert_eq!(
+        counts(),
+        (1, 1),
+        "ten scans with the input held add nothing"
+    );
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "FALSE"]);
+    runtime.wait_until(WAIT, "Falls to count the falling edge", || counts().1 == 2);
+    hold_for(Duration::from_millis(500));
+    assert_eq!(counts(), (1, 2), "ten scans with the input off add nothing");
+    runtime.assert_running_without_fault();
+}
+
+#[test]
 fn rejected_io_write_is_listed_by_ctl_events() {
     // Spec 11 section 6.8.1: `ctl events` prints the raw events.tail response, so the
     // write_rejected event of an out-of-range write is visible from the command line. The runtime
