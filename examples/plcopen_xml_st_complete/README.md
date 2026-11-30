@@ -1,111 +1,316 @@
-# PLCopen XML ST-Complete: VS Code-First Tutorial
+# PLCopen XML import and export
 
-Docs category: `docs/public/examples/vendor-profiles.md`
+Import a CODESYS project's PLCopen XML into a new truST project, build it and export it back, then
+import a file that holds what truST does not take. You learn what truST reads from a PLCopen XML
+file, how its migration report names what it changed or left out, and what a round trip keeps.
 
-This is the primary PLCopen XML tutorial for users.
+## What you learn
 
-Primary flow: import from VS Code command palette.
+- `trust-runtime plcopen import` turns a PLCopen XML file into a project's sources: each POU with
+  its Structured Text, the data types as a `TYPE` block, and the configuration with its resources,
+  tasks and program instances. Beside them it writes a migration report,
+  `interop/plcopen-migration-report.json`.
+- The report counts what the file held and what the import took, names each change and each
+  omission with a code, such as `PLCO301` for a vendor's block renamed to its IEC name and
+  `PLCO203` for a POU in another language, and ends in a verdict: `full` or `partial`.
+- `trust-runtime plcopen export` writes a project back to PLCopen XML, with a source map that names
+  the file and line of each POU. An export, its import and a second export hold the same POUs, data
+  types and configuration.
 
-Secondary flow: CLI commands for CI/automation.
+## What you need
 
-## What This Covers
+- This repository, whose `examples/plcopen_xml_st_complete` you copy, and `trust-runtime`, from the
+  truST extension for VS Code or a release archive, on the `PATH`.
+- The truST toolchain, which compiles the imported project in step 4: the extension installs it on
+  its first build, and beside the tools of a release archive `trust-runtime toolchain install`
+  installs it once.
+- Linux or macOS, whose shell runs the commands below. About 15 minutes.
 
-- VS Code command: `truST: Import PLCopen XML`
-- Post-import code exploration in editor
-- CLI import/export round-trip alternative
-- OpenPLC ecosystem detection note
+## Step by step
 
-## Tutorial Assets
+1. From the root of the repository, copy the example into a folder of its own:
 
-- Native ST project source: `src/`
-- PLCopen fixtures:
-  - `interop/codesys-small.xml`
-  - `interop/openplc.xml`
+    ```bash
+    rm -rf /tmp/trust-plcopen
+    mkdir /tmp/trust-plcopen
+    cp -R examples/plcopen_xml_st_complete /tmp/trust-plcopen/example
+    cd /tmp/trust-plcopen/example
+    ```
 
-## Step 1 (Primary): Import XML via VS Code
+    `interop/` holds two PLCopen XML files: `codesys-small.xml`, as CODESYS V3.5 exports a
+    project, and `openplc.xml`, as the OpenPLC Editor does. `src/` holds a small truST project, a
+    pump controller with its types and configuration, which step 7 exports.
 
-1. Open repository in VS Code:
+2. Import the CODESYS file into a new project folder:
 
-```bash
-code /path/to/trust-platform
-```
+    ```bash
+    trust-runtime plcopen import --input interop/codesys-small.xml --project /tmp/trust-plcopen/codesys
+    ```
 
-2. `Ctrl/Cmd+Shift+P` -> `truST: Import PLCopen XML`
-3. Select input XML:
-   - start with `examples/plcopen_xml_st_complete/interop/codesys-small.xml`
-4. Select target folder (for example `/tmp/trust-plcopen-import`)
-5. Open migration report when prompted
+    The import says what it found, what it took and where it wrote it:
 
-## Step 2: Post-Import Exploration (Editor)
+    ```text
+    Imported 1 POU(s) into /tmp/trust-plcopen/codesys
+    Discovered 1 POU(s), source coverage 100.00%, semantic loss 0.00%
+    Imported 1 data type(s), 0 interface(s), 0 global list(s), 1 configuration(s), 1 resource(s), 1 task(s), 1 program instance(s)
+    Discovered 0 global list(s), imported 0 project-structure object node(s), used 0 folder path(s)
+    Detected ecosystem: codesys
+    Compatibility coverage: 100.00% (supported=1, partial=0, unsupported=0, verdict=full)
+    Migration report: /tmp/trust-plcopen/codesys/interop/plcopen-migration-report.json
+     - /tmp/trust-plcopen/codesys/src/plcopen_data_types.st
+     - /tmp/trust-plcopen/codesys/src/plcopen_configuration_CfgMain.st
+     - /tmp/trust-plcopen/codesys/src/Main.st
+    2 warning(s):
+     - imported 1 PLCopen dataType declaration(s) into /tmp/trust-plcopen/codesys/src/plcopen_data_types.st
+     - imported 1 PLCopen configuration(s), 1 resource(s), 1 task(s), 1 program instance(s)
+    ```
 
-In the imported project folder:
+    Everything came across: one POU of one, with the verdict `full`. The two warnings only say
+    where the data type and the configuration went. The file's header names CODESYS V3.5, so the
+    import took it for a CODESYS export; the detected ecosystem is advice for the migration, not a
+    check.
 
-1. Open generated ST files under `src/`.
-2. Confirm diagnostics are clean.
-3. Ctrl+Click imported type names to verify go-to-definition works.
-4. Run `Shift+Alt+F` on imported files to normalize formatting.
+3. Read what the import wrote for the data type and the configuration:
 
-### CODESYS GlobalVars Note (`qualified_only`)
+    ```bash
+    cat /tmp/trust-plcopen/codesys/src/plcopen_data_types.st /tmp/trust-plcopen/codesys/src/plcopen_configuration_CfgMain.st
+    ```
 
-For CODESYS exports that use `{attribute 'qualified_only'}` global variable
-lists (for example `GVL.start`), import now materializes a compiler-valid model:
+    ```text
+    TYPE
+      MotorState : (Stopped := 0, Running := 1);
+    END_TYPE
+    CONFIGURATION CfgMain
+    RESOURCE ResMain ON CPU
+        TASK CyclicTask (INTERVAL := T#100ms, PRIORITY := 1);
+        PROGRAM MainInstance WITH CyclicTask : Main;
+    END_RESOURCE
+    END_CONFIGURATION
+    ```
 
-- Global list file contains `TYPE + CONFIGURATION/VAR_GLOBAL` wrapper content.
-- Referencing POUs get injected `VAR_EXTERNAL` declarations for the list
-  (for example `GVL : GVL_TYPE;`).
-- Imported functions without explicit result assignment get a deterministic
-  fallback (`<FunctionName> := <FunctionName>;`) to keep diagnostics clean.
+    In `interop/codesys-small.xml`, `MotorState` is a `<dataType>` whose base type is an `<enum>`
+    of two values, and the configuration is a `<configuration>` with a `<resource>`, a `<task>`
+    whose interval and priority are attributes, and a `<program>` instance on that task. `Main.st`
+    holds the POU's Structured Text as the file had it.
 
-## Step 3: OpenPLC Detection Note
+4. Build the imported project:
 
-Repeat Step 1 using:
+    ```bash
+    trust-runtime build --project /tmp/trust-plcopen/codesys
+    ```
 
-- `examples/plcopen_xml_st_complete/interop/openplc.xml`
+    It writes the program's image, here on an x86-64 Linux computer, and then names the image's
+    memory figure, the key that signed it and its three sources:
 
-In migration report, expect:
+    ```text
+    Wrote /tmp/trust-plcopen/codesys/program.tpi
+    Wrote /tmp/trust-plcopen/codesys/build/install.x86_64-unknown-linux-gnu.bin for trust-runtime ctl install
+    Debug image 1572 bytes: code 268, read-only data 0, starting memory 1
+    ```
 
-- `detected_ecosystem = "openplc"`
-- possible shim entries such as `R_EDGE -> R_TRIG`
+    The import wrote a project that builds as it is.
 
-## Step 4 (Alternative): CLI Import/Export
+5. Export the project back to PLCopen XML:
 
-Import:
+    ```bash
+    trust-runtime plcopen export --project /tmp/trust-plcopen/codesys
+    ```
 
-```bash
-mkdir -p /tmp/trust-plcopen-import
-trust-runtime plcopen import \
-  --input examples/plcopen_xml_st_complete/interop/codesys-small.xml \
-  --project /tmp/trust-plcopen-import --json
-```
+    Without `--output`, the export writes `interop/plcopen.xml` in the project, and the source map
+    beside it:
 
-Export:
+    ```text
+    Wrote /tmp/trust-plcopen/codesys/interop/plcopen.xml
+    Target adapter: generic-plcopen
+    Exported 1 POU(s), 1 data type(s), 0 global list(s), 1 configuration(s), 1 resource(s), 1 task(s), 1 program instance(s) from 3 source file(s)
+    CODESYS project structure: 2 object node(s), 1 folder path(s)
+    Source map: /tmp/trust-plcopen/codesys/interop/plcopen.source-map.json
+    ```
 
-```bash
-trust-runtime plcopen export \
-  --project /tmp/trust-plcopen-import \
-  --output /tmp/trust-plcopen-import/interop/roundtrip.xml --json
-```
+    The XML holds the data type, the POU and the configuration again. Beside them it carries the
+    metadata that CODESYS writes into its own exports: each POU's declaration as plain text, an
+    object ID, and the project structure, an `Application` folder with `Main` in it. The source map
+    names the file and line each POU came from:
 
-## Step 5: Deterministic Round-Trip Check
+    ```bash
+    cat /tmp/trust-plcopen/codesys/interop/plcopen.source-map.json
+    ```
 
-```bash
-trust-runtime plcopen export \
-  --project examples/plcopen_xml_st_complete \
-  --output examples/plcopen_xml_st_complete/interop/exported.xml --json
-```
+    ```json
+    {
+      "profile": "trust-st-complete-v1",
+      "namespace": "http://www.plcopen.org/xml/tc6_0200",
+      "entries": [
+        {
+          "name": "Main",
+          "pou_type": "program",
+          "source": "src/Main.st",
+          "line": 1
+        }
+      ]
+    }
+    ```
 
-Then import the exported XML to a new folder and export again. Supported
-ST-structure signatures should remain stable.
+6. Import the OpenPLC file, which holds what truST does not take:
 
-## Pitfalls and Fixes
+    ```bash
+    trust-runtime plcopen import --input interop/openplc.xml --project /tmp/trust-plcopen/openplc
+    ```
 
-- Importing into non-empty target folder:
-  - fix: choose empty folder or confirm overwrite intentionally.
-- Non-ST content in source XML (FBD/LD/SFC):
-  - fix: treat as expected unsupported diagnostics in migration report.
-- Imported files look inconsistent:
-  - fix: run format document after import.
+    ```text
+    Imported 1 POU(s) into /tmp/trust-plcopen/openplc
+    Discovered 2 POU(s), source coverage 50.00%, semantic loss 44.17%
+    Imported 0 data type(s), 0 interface(s), 0 global list(s), 0 configuration(s), 0 resource(s), 0 task(s), 0 program instance(s)
+    Discovered 0 global list(s), imported 0 project-structure object node(s), used 0 folder path(s)
+    Detected ecosystem: openplc
+    Compatibility coverage: 25.00% (supported=1, partial=2, unsupported=1, verdict=partial)
+    Migration report: /tmp/trust-plcopen/openplc/interop/plcopen-migration-report.json
+    Applied library shims:
+     - openplc: R_EDGE -> R_TRIG (1 occurrence(s)) [Schneider/CODESYS edge alias mapped to IEC R_TRIG.]
+     - /tmp/trust-plcopen/openplc/src/Main.st
+    1 unsupported node(s) preserved/skipped
+    2 structured compatibility diagnostic(s):
+     - info PLCO301 [vendor-shim:R_EDGE] pou=Main: Vendor library shim mapped 'R_EDGE' to 'R_TRIG' (Schneider/CODESYS edge alias mapped to IEC R_TRIG.)
+     - warning PLCO203 [pouType:SFC] pou=LegacySfc: POU type 'SFC' is outside the ST-complete subset (POU skipped; convert to PROGRAM/FUNCTION/FUNCTION_BLOCK or supported aliases)
+    2 warning(s):
+     - applied vendor library shim in pou 'Main': R_EDGE -> R_TRIG (1 occurrence(s))
+     - skipping pou 'LegacySfc': unsupported pouType 'SFC'
+    ```
 
-## Debug/Launch
+    The file holds two POUs. `Main` declares an `R_EDGE`, which is not an IEC 61131-3 function
+    block: the import renamed it to the standard rising-edge block `R_TRIG` and reports that as
+    `PLCO301`, for information. `LegacySfc` is a Sequential Function Chart, which truST does not
+    take: the import skipped it and reports that as `PLCO203`, a warning. So one POU of two came
+    across, and the verdict is `partial`. The renamed declaration:
 
-Use `.vscode/launch.json` for quick debug entry from this example folder.
+    ```bash
+    cat /tmp/trust-plcopen/openplc/src/Main.st
+    ```
+
+    ```text
+    PROGRAM Main
+    VAR
+        Rising : R_TRIG;
+    END_VAR
+    Rising(CLK := TRUE);
+    END_PROGRAM
+    ```
+
+    The report, `/tmp/trust-plcopen/openplc/interop/plcopen-migration-report.json`, lists the same
+    diagnostics and each POU's status, `imported` for `Main` and `skipped` for `LegacySfc` with the
+    reason `unsupported pouType`.
+
+7. Take this example's own project around the loop: export it, import that file into a new folder
+    and export the new project. Then compare the two exports:
+
+    ```bash
+    trust-runtime plcopen export --project . --output /tmp/trust-plcopen/first.xml
+    trust-runtime plcopen import --input /tmp/trust-plcopen/first.xml --project /tmp/trust-plcopen/again
+    trust-runtime plcopen export --project /tmp/trust-plcopen/again --output /tmp/trust-plcopen/second.xml
+    diff /tmp/trust-plcopen/first.xml /tmp/trust-plcopen/second.xml
+    ```
+
+    The first export takes two POUs, four data types and the configuration from the three files
+    of `src/`, and the import writes them back as four files, the POUs in the `Application` folder
+    that the export's project structure names:
+
+    ```text
+     - /tmp/trust-plcopen/again/src/plcopen_data_types.st
+     - /tmp/trust-plcopen/again/src/plcopen_configuration_PlantConfig.st
+     - /tmp/trust-plcopen/again/src/Application/PumpController.st
+     - /tmp/trust-plcopen/again/src/Application/Main.st
+    ```
+
+    The two exports differ only in what does not change the program:
+
+    ```text
+    3,4c3,4
+    <   <fileHeader companyName="truST" productName="trust-runtime" productVersion="0.44.1" creationDateTime="2026-11-30T10:45:01Z"/>
+    <   <contentHeader name="example"/>
+    ---
+    >   <fileHeader companyName="truST" productName="trust-runtime" productVersion="0.44.1" creationDateTime="2026-11-30T10:45:05Z"/>
+    >   <contentHeader name="again"/>
+    108d107
+    <
+    122d120
+    <
+    151,152c149,150
+    <       "source": "src/main.st",
+    <       "line": 10
+    ---
+    >       "source": "src/Application/PumpController.st",
+    >       "line": 1
+    157c155
+    <       "source": "src/main.st",
+    ---
+    >       "source": "src/Application/Main.st",
+    220d217
+    <
+    235d231
+    <
+    ```
+
+    The header holds the time of each export and the name of its project's folder, and the source
+    map names the file each POU came from: `src/main.st` the first time, a file of its own the
+    second. In `src/main.st`, an empty line parts `Main` from `PumpController`, and the first export
+    counted it as the end of `Main`'s text, which the XML holds four times; the import, writing
+    `Main` into a file of its own, did not keep it. The POUs' code, the four data types and the
+    configuration came around unchanged.
+
+## What happened
+
+**What the import takes.** truST reads PLCopen TC6 XML 2.0, the namespace
+`http://www.plcopen.org/xml/tc6_0200`, and takes its ST-complete profile, `trust-st-complete-v1`:
+POUs of the kinds `program`, `function` and `functionBlock` with Structured Text bodies, data types
+whose base type is elementary, derived, an array, a structure, an enumeration or a subrange, the
+configurations with their resources, tasks and program instances, and CODESYS's global variable
+lists, methods and folders. A POU in a graphical language (FBD, LD or SFC) it skips and reports.
+Vendor data that it does not read, it keeps in `plcopen.vendor-extensions.imported.xml` at the
+project's root. `trust-runtime plcopen profile` prints the whole list.
+
+**What the report says.** Each import writes `interop/plcopen-migration-report.json`. Its counts
+say how much of the file came across: the source coverage is the share of the POUs imported, and
+the semantic loss weighs the skipped POUs and the omissions. Each change and each omission is a
+diagnostic with a code, a severity, the POU and what to do, and each POU has an entry with its
+status and, when it was skipped, the reason. Read it before you build: a skipped POU is not in the
+project, and its callers then fail to build.
+
+**What the export writes.** The export writes the project's POUs, data types and configurations as
+PLCopen XML, with the metadata that CODESYS writes into its own exports for each POU and for the
+project structure. It embeds the source map in the XML and writes it beside it, and it warns, with
+the file and line, about any declaration in `src/` that it leaves out, such as a class or a
+namespace.
+
+**What a round trip keeps.** The POUs' code, the data types and the configuration survive an export
+and an import unchanged. The layout of the files does not: the import writes each POU into a file of
+its own, in the folders of the project structure, and the data types and the configuration into a
+file each, so the second export's source map names other files and lines, and an empty line after a
+POU's end is gone.
+
+## Try it yourself
+
+- Import the CODESYS file again into `/tmp/trust-plcopen/codesys`. The import keeps the files there
+  and writes the new ones beside them, `Main_2.st`, `plcopen_data_types_2.st` and
+  `plcopen_configuration_CfgMain_2.st`, so the project declares `Main`, `CfgMain` and `MotorState`
+  twice. `trust-runtime build --project /tmp/trust-plcopen/codesys` refuses it with
+  `error[E104]: duplicate imported declaration of 'Main'` and the like, once for each copy. Import
+  into an empty folder.
+- In VS Code, run **truST: Import PLCopen XML** from the Command Palette. It asks for the XML file
+  and the folder to import into, asks again before it imports into a folder that is not empty, and
+  ends with `PLCopen import complete (codesys): imported 1/1 POU(s).` and the buttons
+  **Open Migration Report** and **Open Imported Project**. **truST: Export PLCopen XML** asks for
+  the project folder and where to save the file.
+- Export for an Allen-Bradley controller:
+  `trust-runtime plcopen export --project /tmp/trust-plcopen/openplc --target ab` writes
+  `interop/plcopen.ab.xml` and an adapter report beside it, and prints the migration's manual
+  steps, such as recreating the task classes and scan rates in Studio 5000, and the adapter's
+  limits: it writes PLCopen XML, not a native `.L5X` file. `--target siemens` writes `.scl` sources
+  for TIA Portal as well, as `examples/siemens_scl_v1` shows.
+
+## Reference
+
+- Specification 14, Appendix C: the ST-complete profile, the import's migration report and the
+  export.
+- The PLCopen page of the migration guide, `docs/public/migrate/plcopen.md`, and the compatibility
+  table, round-trip limits and known gaps in `docs/guides/PLCOPEN_INTEROP_COMPATIBILITY.md`.
+- `docs/PLCOPEN_DECISIONS.md`: how truST reads CODESYS and e!COCKPIT exports.

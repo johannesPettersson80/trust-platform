@@ -7,3 +7,8 @@
   TC6 XML requires, instead of the seconds since 1970.
 - `trust-runtime plcopen export --project .` names the project after its folder in the XML's
   `contentHeader` instead of `project`.
+
+### Changed
+
+- The PLCopen XML example's README teaches step by step: a CODESYS import, its files and build, the
+  export, an OpenPLC import with a renamed block and a skipped chart, and a round trip.
