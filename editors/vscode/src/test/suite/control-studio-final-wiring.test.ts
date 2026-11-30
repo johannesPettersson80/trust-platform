@@ -6,6 +6,8 @@ import { renderControlStudioHtml, type ControlStudioView } from "../../controlSt
 import { applyStudioTargetLabel } from "../../controlStudio/webview/studioTargetLabel";
 import type { CanvasFleet } from "../../networkCanvas/fleetModel";
 import { canvasGraph } from "../../networkCanvas/graphData";
+import { canvasTopologyRequest } from "../../networkCanvas/networkCanvasPanel";
+import { runtimeLifecycleService } from "../../runtimeLifecycle";
 import {
   announceSimulationSpeedRead,
   latestSimulatorSpeedRead,
@@ -77,22 +79,21 @@ suite("Control Studio final wiring", () => {
       "the page's host listener routes the label message to its element");
   });
 
-  test("the simulator node carries the speed while it runs and none once it stops", () => {
+  test("the canvas asks with the simulator's latest speed words and draws the server's rows", async () => {
     announceSimulationSpeedRead({ runtimeId: SIMULATOR_RUNTIME_ID, simulated: true, configured: 10, achieved: 7,
       speedText: "×7 of ×10", speedBehind: true });
-    const running = canvasGraph(simulatorFleet("connected"));
-    const runningNode = running.hosts[0].runtimes[0] as unknown as { simulationTimeScale?: number; simulationAchievedTimeScale?: number;
-      simulationSpeedText?: string };
-    assert.strictEqual(runningNode.simulationTimeScale, 10, "the configured speed reaches the Mode row");
-    assert.strictEqual(runningNode.simulationAchievedTimeScale, 7, "the achieved speed reaches the Mode row");
-    assert.strictEqual(runningNode.simulationSpeedText, "×7 of ×10", "the speed words the runtime gives reach the Mode row");
+    const request = canvasTopologyRequest(await runtimeLifecycleService.snapshot());
+    assert.strictEqual(request.simulator?.speed_text, "×7 of ×10",
+      "the request carries the speed words the runtime gave, and the server words the Mode row (specification 35 B9.2)");
 
-    const stopped = canvasGraph(simulatorFleet("stopped"));
-    const stoppedNode = stopped.hosts[0].runtimes[0] as unknown as { simulationTimeScale?: number; simulationAchievedTimeScale?: number;
-      simulationSpeedText?: string };
-    assert.strictEqual(stoppedNode.simulationTimeScale, undefined, "a stopped simulator shows no speed");
-    assert.strictEqual(stoppedNode.simulationAchievedTimeScale, undefined, "a stopped simulator shows no achieved speed");
-    assert.strictEqual(stoppedNode.simulationSpeedText, undefined, "a stopped simulator shows no speed words");
+    // The node draws the server's state word and rows; the Rust test
+    // the_simulator_names_its_speed_words_only_while_it_runs words them, and none on a stopped simulator.
+    for (const health of ["connected", "stopped"]) {
+      const fleet = simulatorFleet(health);
+      const node = canvasGraph(fleet).hosts[0].runtimes[0];
+      assert.strictEqual(node.stateWord, fleet.hosts[0].runtimes[0].stateWord, `the band shows the server's word (${health})`);
+      assert.deepStrictEqual(node.summary, fleet.hosts[0].runtimes[0].summary, `the inspector shows the server's rows (${health})`);
+    }
   });
 });
 
@@ -123,6 +124,11 @@ function simulatorFleet(health: string): CanvasFleet {
             identify: { enabled: false },
             controls: [],
             discovery: { ready: health === "connected" },
+            stateWord: health === "connected" ? "Running" : "Stopped",
+            summary: [
+              { label: "State", value: health === "connected" ? "Running" : "Stopped", wide: false },
+              { label: "Mode", value: health === "connected" ? "Simulation ×7 of ×10" : "Simulator", wide: false },
+            ],
           },
         ],
       },

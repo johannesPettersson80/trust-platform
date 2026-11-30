@@ -81,6 +81,10 @@ export interface CanvasFleetRuntime {
   readonly controls: readonly CanvasRuntimeControl[];
   /** Whether a search can start from it, and why not (specification 25 §2). */
   readonly discovery: { readonly ready: boolean; readonly reason?: string };
+  /** Its state as the panel words it, which its node's band shows (specification 25 §5.2). */
+  readonly stateWord: string;
+  /** Its inspector's rows as the panel's inspector words them (specification 25 §5.15). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 /** One control of a runtime node, as the language server gives it. */

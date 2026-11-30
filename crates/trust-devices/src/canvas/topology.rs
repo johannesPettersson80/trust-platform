@@ -4,6 +4,8 @@
 //! topology says about the ADS devices that its last search found and the add picker's groups of
 //! its catalog. Nothing here reads a file, a socket or a clock.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trust_runtime_client::{ControlError, TargetProbe};
@@ -18,10 +20,12 @@ use super::local::{
 use super::views;
 use super::wire;
 use super::CANVAS_SCHEMA_VERSION;
+use crate::inputs::{Facts, TOOL_VERSION};
 use crate::request::RunMode;
 use crate::topology::{
     self, MergedReports, RuntimeOrigin, RuntimeReport, Topology, TopologyInputs, TopologyIssue,
 };
+use crate::view::status::RuntimeStatus;
 
 /// What the canvas gathered this round.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -83,6 +87,10 @@ pub struct CanvasRuntime {
     /// The `connectors.status` answer; absent when it was not requested.
     #[serde(default)]
     pub connectors: Option<Answer>,
+    /// The `status` answer; absent when it was not requested. Its program state is the lifecycle
+    /// evidence that the runtime's card is worded by (specification 25 §5.5 and §5.15).
+    #[serde(default)]
+    pub control_status: Option<Answer>,
 }
 
 /// One request's answer: its result, or why it failed.
@@ -195,9 +203,22 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     let topology_error = banner(&merged.issues);
     let configured = configured_connections(&merged);
     let catalog = catalog::of(request.schema.as_ref());
+    // The facts the panel words a runtime's card by (specification 25 §5.15): the run mode, the
+    // simulator's lifecycle and failed start as the panel reads them, its speed words, and each
+    // runtime's `status` answer by its endpoint, which alone proves what its program does (§5.5).
+    let facts = Facts {
+        mode: request.run_mode,
+        simulator: inputs.simulator.state,
+        simulator_failed: inputs.simulator.failure.is_some(),
+        simulator_failure: inputs.simulator.failure.clone(),
+        simulator_speed_text: request.simulator.speed_text.trim().to_owned(),
+        statuses: statuses(request),
+        tool_version: TOOL_VERSION,
+        ..Facts::default()
+    };
     let mut fleet = fleet::project(
         &merged,
-        request.run_mode,
+        &facts,
         &request.search_query,
         request.failure.as_ref(),
         catalog.as_ref(),
@@ -233,6 +254,23 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         discovered,
         add_groups: add::groups(catalog.as_ref()),
     }
+}
+
+/// Each runtime's `status` answer by the endpoint that the panel's rules look it up by: only that
+/// answer says what a runtime's program does (specification 25 §5.5).
+fn statuses(request: &CanvasTopologyRequest) -> BTreeMap<String, RuntimeStatus> {
+    request
+        .primary
+        .iter()
+        .chain(&request.peers)
+        .filter_map(|runtime| match &runtime.control_status {
+            Some(Answer::Ok(status)) => Some((
+                runtime.endpoint.trim().to_owned(),
+                RuntimeStatus::read(status),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The protocols that the catalog says offer discovery (`actions` holds `discover`).

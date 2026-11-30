@@ -52,68 +52,7 @@ function str(value: unknown): string {
   return value === undefined || value === null ? "" : String(value);
 }
 
-function stateSummary(health: string, detail: string): string {
-  const label = healthStatusLabel(health);
-  const cleanDetail = normalizedConfiguredDetail(detail);
-  if (!cleanDetail) {
-    return label;
-  }
-  const normalizedDetail = cleanDetail.toLowerCase();
-  if (
-    normalizedDetail === label.toLowerCase() ||
-    normalizedDetail === health.trim().toLowerCase()
-  ) {
-    return label;
-  }
-  return `${label} · ${cleanDetail}`;
-}
-
-function normalizedConfiguredDetail(detail: string): string {
-  return detail
-    .trim()
-    .replace(/^Configured in [^;]+;\s*/i, "")
-    .replace(/^Loaded from project files;\s*/i, "")
-    .trim();
-}
-
-/** The simulator's speed words as its runtime node carries them (specification 35, B9.2); "" until the canvas data supplies them. */
-function simulationSpeedTextFromNode(d: Record<string, unknown>): string {
-  return typeof d.simulationSpeedText === "string" ? d.simulationSpeedText : "";
-}
-
-function runtimeModeLabel(mode: string, speedText = ""): string {
-  switch (mode.trim().toLowerCase()) {
-    case "simulate":
-    case "simulator": {
-      // A simulation that runs off real time says so (specification 35, B9.2): "Simulation ×10". The words are the runtime's.
-      return speedText ? `Simulation ${speedText}` : "Simulator";
-    }
-    case "managed":
-      return "Managed";
-    case "remote":
-      return "Remote";
-    case "attached":
-      return "Attached";
-    case "local":
-      return "Local";
-    case "":
-    case "stopped":
-    case "running":
-    case "connected":
-    case "online":
-    case "pending":
-    case "degraded":
-    case "error":
-    case "auth_failed":
-    case "runtime_unreachable":
-    case "unknown":
-      return "";
-    default:
-      return mode.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-  }
-}
-
-/** The summary rows the server words for a connection (`trust-lsp.devicesTopology`), as the
+/** The summary rows the server words for a connection or a runtime (`trust-lsp.devicesTopology`), as the
  * panel's inspector shows them (specification 25 §5.15): label, value and whether it is wide. */
 function serverSummaryRows(d: Record<string, unknown>): Array<[string, string, boolean?]> {
   return ((d.summary as readonly CanvasSummaryRow[] | undefined) ?? []).map((row) => [
@@ -347,15 +286,7 @@ function SummaryView({
         title = str(d.label);
         kindLabel = "Runtime";
         health = str(d.health);
-        rows.push(["State", stateSummary(str(d.lifecycleState) || health, str(d.detail))]);
-        rows.push(["Run target", d.runTarget === true ? "Selected" : "Not selected"]);
-        {
-          const mode = runtimeModeLabel(str(d.mode), simulationSpeedTextFromNode(d));
-          if (mode) {
-            rows.push(["Mode", mode]);
-          }
-        }
-        rows.push(["Endpoints", str(d.endpointCount)]);
+        rows.push(...serverSummaryRows(d));
         break;
       case "host":
         title = str(d.label);

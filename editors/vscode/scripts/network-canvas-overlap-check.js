@@ -154,6 +154,9 @@ const FIXTURES = [
               health: "error",
               lifecycleState: "unavailable",
               detail: "Status unavailable — refresh before starting.",
+              // The state word and inspector rows the language server words (trust-devices canvas::fleet).
+              stateWord: "Status unavailable",
+              summary: [{ label: "State", value: "Status unavailable · Status unavailable — refresh before starting.", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Address", value: "127.0.0.1:9902", wide: false }, { label: "Connections", value: "7", wide: false }],
               controlEndpoint: "tcp://127.0.0.1:9902",
               managed: true,
               managedName: "cell1",
@@ -181,6 +184,8 @@ const FIXTURES = [
               health: "pending",
               lifecycleState: "starting",
               detail: "Starting managed local runtime…",
+              stateWord: "Starting",
+              summary: [{ label: "State", value: "Starting · Starting managed local runtime…", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Connections", value: "0", wide: false }],
               managed: true,
               managedName: "cell-starting",
               // The controls the language server gives the node (trust-devices canvas::fleet).
@@ -199,6 +204,8 @@ const FIXTURES = [
               health: "pending",
               lifecycleState: "stopping",
               detail: "Stopping managed local runtime…",
+              stateWord: "Stopping",
+              summary: [{ label: "State", value: "Stopping · Stopping managed local runtime…", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Connections", value: "0", wide: false }],
               managed: true,
               managedName: "cell-stopping",
               // The controls the language server gives the node (trust-devices canvas::fleet).
@@ -214,8 +221,11 @@ const FIXTURES = [
               id: "runtime:configured",
               name: "Configured runtime",
               mode: "connect",
-              health: "configured_policy",
+              // A configured runtime that does not run rolls up to stopped (trust-devices view::health).
+              health: "stopped",
               detail: "Configured in project files; runtime is not running.",
+              stateWord: "Stopped",
+              summary: [{ label: "State", value: "Stopped · runtime is not running.", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Connect", wide: false }, { label: "Connections", value: "0", wide: false }],
               endpoints: [],
             },
           ],
@@ -326,8 +336,11 @@ function __measure(renderContractRuntimeId){
   __check(result,Boolean(configuredRuntime),'missing configured runtime node');
   if(configuredRuntime){
     var configuredText=(configuredRuntime.textContent||'').replace(/\\s+/g,' ').trim();
-    __check(result,/\\bConfigured\\b/.test(configuredText),'configured runtime must expose the Configured product label');
-    __check(result,configuredText.indexOf('Configured only')<0&&configuredText.indexOf('configured_policy')<0,'configured runtime must not expose private or raw backend labels');
+    var configuredPills=[].slice.call(configuredRuntime.querySelectorAll('[title="stopped"]')).map(function(node){
+      return (node.textContent||'').replace(/\\s+/g,' ').trim();
+    });
+    __check(result,configuredPills.indexOf('Stopped')>=0,'configured runtime must show the state word the server gives, Stopped (got '+JSON.stringify(configuredPills)+')');
+    __check(result,configuredText.indexOf('Configured only')<0&&configuredText.indexOf('configured_policy')<0&&configuredText.indexOf('stopped')<0,'configured runtime must not expose private or raw backend labels');
   }
   var disabledEndpoint=document.querySelector('.react-flow__node[data-id="endpoint:disabled"]');
   __check(result,Boolean(disabledEndpoint),'missing disabled endpoint node');

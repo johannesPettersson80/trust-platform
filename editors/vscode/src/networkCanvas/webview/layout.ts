@@ -235,9 +235,9 @@ export function buildGraph(
         // gives them (specification 25 §5.15).
         controls: rt.controls,
         discovery: rt.discovery,
-        simulationTimeScale: rt.simulationTimeScale,
-        simulationAchievedTimeScale: rt.simulationAchievedTimeScale,
-        simulationSpeedText: rt.simulationSpeedText,
+        // Its state word and inspector rows, worded by the server (specification 25 §5.15).
+        stateWord: rt.stateWord,
+        summary: rt.summary,
         // `plants` is populated only when the project simulation service has
         // attached its typed configuration to this runtime. That is the
         // capability boundary; runtime IDs and display names are not.

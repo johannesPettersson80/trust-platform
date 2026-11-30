@@ -2215,16 +2215,22 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
         !src.includes('`${health} · ${str(d.detail)}`'),
       "endpoint state rows must use healthStatusLabel(health), not raw health ids"
     );
+    // A runtime's state word and inspector rows are the server's, worded by the panel's rules
+    // (specification 25 §5.15): the Rust tests in crates/trust-devices/src/canvas/runtime_rows_tests.rs.
     assert.ok(
-      src.includes("function stateSummary") &&
-        src.includes("function runtimeModeLabel") &&
-        src.includes('rows.push(["State", stateSummary(str(d.lifecycleState) || health, str(d.detail))])') &&
-        src.includes('rows.push(["Mode", mode])') &&
-        !src.includes('rows.push(["mode"') &&
-        !src.includes('rows.push(["status"') &&
-        !src.includes('rows.push(["detail"'),
-      "runtime/host inspector rows must render Title-Case product labels and keep lifecycle in one State row"
+      nodes.includes("label={d.stateWord}") && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
+      "the runtime band shows the server's state word"
     );
+    for (const copy of [
+      "function stateSummary",
+      "function normalizedConfiguredDetail",
+      "function runtimeModeLabel",
+      'rows.push(["Run target"',
+      'rows.push(["Mode"',
+      "Simulation ${",
+    ]) {
+      assert.ok(!src.includes(copy), `runtime inspector rows keep no copy of the server's wording: found ${copy}`);
+    }
     // An endpoint's summary rows, product labels included, are the server's (specification 25
     // §5.15): the Rust test `a_server_connection_carries_the_panels_settings_summary`.
     for (const copy of ["function summaryLabelFor", 'return "Connection file"', 'return "Polling"']) {

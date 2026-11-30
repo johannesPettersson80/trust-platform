@@ -77,6 +77,13 @@ pub const UNKNOWN: &str = "Unknown";
 /// The simulator, as a mode and as a runtime's name.
 pub const SIMULATOR: &str = "Simulator";
 
+/// The mode of a simulation that runs off real time, with the speed words its runtime gives
+/// (specification 35 B9.2): `Simulation ×10`, `Simulation ×7 of ×10`.
+#[must_use]
+pub fn simulation_at(speed: &str) -> String {
+    format!("Simulation {speed}")
+}
+
 /// The word of a connector's lifecycle state (specification 25 §5.5).
 pub const CONNECTOR_READY: &str = "Ready";
 /// A configured connector that has not started.
