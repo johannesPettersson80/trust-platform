@@ -108,11 +108,12 @@ impl<'a> Converter<'a> {
     }
 
     /// `math_number_property`: even, odd and divisible by through `MOD`, which takes integers;
-    /// positive and negative, and whole; the prime test has no Structured Text expression.
+    /// positive and negative, and whole; the prime test through the method the companion declares.
     pub(super) fn math_number_property(&mut self, block: &'a Json) -> String {
         let property = field_text(block, "PROPERTY", "EVEN");
         let value = named_input_block(block, &["NUMBER_TO_CHECK"]);
-        let number = match self.expression_type(value).as_deref() {
+        let ty = self.expression_type(value);
+        let number = match ty.as_deref() {
             Some("REAL") => Number::Real,
             Some(ty) if !INTEGER_TYPES.contains(&ty) => Number::Other,
             _ => Number::Integer,
@@ -135,9 +136,8 @@ impl<'a> Converter<'a> {
             ("WHOLE", Number::Other) => {
                 self.inexpressible(block, "The whole-number test takes an integer or a REAL")
             }
-            ("PRIME", _) => {
-                self.inexpressible(block, "The prime test has no Structured Text expression")
-            }
+            ("PRIME", Number::Integer) => self.prime_call(&code, ty.as_deref()),
+            ("PRIME", _) => self.inexpressible(block, "The prime test takes an integer"),
             ("DIVISIBLE_BY", Number::Integer) => self.divisible_by(block, &code),
             ("DIVISIBLE_BY", _) => {
                 self.inexpressible(block, "The divisible-by test takes integers")

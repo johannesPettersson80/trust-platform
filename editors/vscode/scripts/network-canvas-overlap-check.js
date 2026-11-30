@@ -74,9 +74,9 @@ const FIXTURES = [
       kind: "graph",
       title: "NC",
       summary: "",
-      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
+      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
       links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", secure: true }],
-      external: [{ id: "ext-scada", name: "SCADA", kind: "client" }],
+      external: [{ id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" }],
       faults: [],
     },
   },
@@ -87,9 +87,9 @@ const FIXTURES = [
       kind: "graph",
       title: "NC",
       summary: "",
-      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
+      hosts: [{ id: "h1", hostname: "pi-1", label: "pi", health: "connected", reachabilityWord: "Reachable", containers: [], runtimes: [rt("rt1", "Line A", ["modbus_tcp", "opcua"])] }],
       links: [{ id: "l1", from: "rt1-ep1", to: "ext-scada", protocol: "opcua", role: "server", status: "connected", secure: true }],
-      external: [{ id: "ext-scada", name: "SCADA", kind: "client" }],
+      external: [{ id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" }],
       faults: [],
     },
   },
@@ -106,6 +106,7 @@ const FIXTURES = [
           hostname: "pi-1",
           label: "pi",
           health: "connected",
+          reachabilityWord: "Reachable",
           containers: [],
           runtimes: [rt("rtA", "Line A", ["modbus_tcp", "opcua", "mqtt", "ethercat", "mesh"])],
         },
@@ -114,6 +115,7 @@ const FIXTURES = [
           hostname: "ipc-2",
           label: "ipc",
           health: "degraded",
+          reachabilityWord: "Unreachable",
           containers: [{ id: "c1", name: "pkr", image: "trust:0.24", status: "running", runtimes: [rt("rtB", "Packer", ["modbus_tcp", "mesh"]), rt("rtC", "Filler", ["gpio"])] }],
           runtimes: [rt("rtD", "Edge", ["opcua", "mesh"])],
         },
@@ -124,9 +126,9 @@ const FIXTURES = [
         { id: "l3", from: "rtD-ep0", to: "ext-hist", protocol: "opcua", role: "server", status: "degraded", secure: false },
       ],
       external: [
-        { id: "ext-scada", name: "SCADA", kind: "client" },
-        { id: "ext-broker", name: "Broker", kind: "broker" },
-        { id: "ext-hist", name: "Historian", kind: "client" },
+        { id: "ext-scada", name: "SCADA", kind: "client", label: "SCADA", presents: "OPC UA client" },
+        { id: "ext-broker", name: "Broker", kind: "broker", label: "Broker", presents: "MQTT broker" },
+        { id: "ext-hist", name: "Historian", kind: "client", label: "Historian", presents: "OPC UA client" },
       ],
       faults: [],
     },
@@ -145,6 +147,7 @@ const FIXTURES = [
           hostname: "this-computer",
           label: "This computer",
           health: "connected",
+          reachabilityWord: "Reachable",
           containers: [],
           runtimes: [
             {
@@ -154,6 +157,9 @@ const FIXTURES = [
               health: "error",
               lifecycleState: "unavailable",
               detail: "Status unavailable — refresh before starting.",
+              // The state word and inspector rows the language server words (trust-devices canvas::fleet).
+              stateWord: "Status unavailable",
+              summary: [{ label: "State", value: "Status unavailable · Status unavailable — refresh before starting.", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Address", value: "127.0.0.1:9902", wide: false }, { label: "Connections", value: "7", wide: false }],
               controlEndpoint: "tcp://127.0.0.1:9902",
               managed: true,
               managedName: "cell1",
@@ -181,6 +187,8 @@ const FIXTURES = [
               health: "pending",
               lifecycleState: "starting",
               detail: "Starting managed local runtime…",
+              stateWord: "Starting",
+              summary: [{ label: "State", value: "Starting · Starting managed local runtime…", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Connections", value: "0", wide: false }],
               managed: true,
               managedName: "cell-starting",
               // The controls the language server gives the node (trust-devices canvas::fleet).
@@ -199,6 +207,8 @@ const FIXTURES = [
               health: "pending",
               lifecycleState: "stopping",
               detail: "Stopping managed local runtime…",
+              stateWord: "Stopping",
+              summary: [{ label: "State", value: "Stopping · Stopping managed local runtime…", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Managed", wide: false }, { label: "Connections", value: "0", wide: false }],
               managed: true,
               managedName: "cell-stopping",
               // The controls the language server gives the node (trust-devices canvas::fleet).
@@ -214,8 +224,11 @@ const FIXTURES = [
               id: "runtime:configured",
               name: "Configured runtime",
               mode: "connect",
-              health: "configured_policy",
+              // A configured runtime that does not run rolls up to stopped (trust-devices view::health).
+              health: "stopped",
               detail: "Configured in project files; runtime is not running.",
+              stateWord: "Stopped",
+              summary: [{ label: "State", value: "Stopped · runtime is not running.", wide: false }, { label: "Run target", value: "Not selected", wide: false }, { label: "Mode", value: "Connect", wide: false }, { label: "Connections", value: "0", wide: false }],
               endpoints: [],
             },
           ],
@@ -231,13 +244,13 @@ const FIXTURES = [
         { id: "link:mesh-error", from: "endpoint:mesh", to: "external:mesh-error", protocol: "mesh", role: "peer", status: "error", secure: true, detail: "Mesh peer authentication failed." },
       ],
       external: [
-        { id: "external:connected", name: "Connected peer", kind: "server" },
-        { id: "external:degraded", name: "Degraded peer", kind: "server" },
-        { id: "external:error", name: "Error peer", kind: "server" },
-        { id: "external:future", name: "Future peer", kind: "server" },
-        { id: "external:configured", name: "Configured peer", kind: "server" },
-        { id: "external:mesh-degraded", name: "tcp/192.168.77.11:7447", kind: "peer" },
-        { id: "external:mesh-error", name: "tcp/192.168.77.12:7447", kind: "peer" },
+        { id: "external:connected", name: "Connected peer", kind: "server", label: "Connected peer", presents: "OPC UA server" },
+        { id: "external:degraded", name: "Degraded peer", kind: "server", label: "Degraded peer", presents: "OPC UA server" },
+        { id: "external:error", name: "Error peer", kind: "server", label: "Error peer", presents: "OPC UA server" },
+        { id: "external:future", name: "Future peer", kind: "server", label: "Future peer", presents: "OPC UA server" },
+        { id: "external:configured", name: "Configured peer", kind: "server", label: "Configured peer", presents: "OPC UA server" },
+        { id: "external:mesh-degraded", name: "tcp/192.168.77.11:7447", kind: "peer", label: "tcp/192.168.77.11:7447", presents: "Mesh peer" },
+        { id: "external:mesh-error", name: "tcp/192.168.77.12:7447", kind: "peer", label: "tcp/192.168.77.12:7447", presents: "Mesh peer" },
       ],
       faults: [],
     },
@@ -326,8 +339,11 @@ function __measure(renderContractRuntimeId){
   __check(result,Boolean(configuredRuntime),'missing configured runtime node');
   if(configuredRuntime){
     var configuredText=(configuredRuntime.textContent||'').replace(/\\s+/g,' ').trim();
-    __check(result,/\\bConfigured\\b/.test(configuredText),'configured runtime must expose the Configured product label');
-    __check(result,configuredText.indexOf('Configured only')<0&&configuredText.indexOf('configured_policy')<0,'configured runtime must not expose private or raw backend labels');
+    var configuredPills=[].slice.call(configuredRuntime.querySelectorAll('[title="stopped"]')).map(function(node){
+      return (node.textContent||'').replace(/\\s+/g,' ').trim();
+    });
+    __check(result,configuredPills.indexOf('Stopped')>=0,'configured runtime must show the state word the server gives, Stopped (got '+JSON.stringify(configuredPills)+')');
+    __check(result,configuredText.indexOf('Configured only')<0&&configuredText.indexOf('configured_policy')<0&&configuredText.indexOf('stopped')<0,'configured runtime must not expose private or raw backend labels');
   }
   var disabledEndpoint=document.querySelector('.react-flow__node[data-id="endpoint:disabled"]');
   __check(result,Boolean(disabledEndpoint),'missing disabled endpoint node');

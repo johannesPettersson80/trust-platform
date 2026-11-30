@@ -27,6 +27,8 @@ export interface CanvasRuntimeReport {
   readonly auth_failure_kind?: string;
   readonly topology?: CanvasAnswer;
   readonly connectors?: CanvasAnswer;
+  /** The target's `status` answer; Rust words the runtime's card from it (specification 25, 5.5). */
+  readonly control_status?: CanvasAnswer;
 }
 
 /** What the canvas gathered from the runtimes this round. */
@@ -48,6 +50,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
     readonly runtime_state: string;
     readonly starting: boolean;
     readonly io_values: boolean;
+    /** The speed words of the simulator's latest status read (specification 35 B9.2): `×10`, or empty at 1×. */
+    readonly speed_text: string;
   };
   /** The last failure of a start or a Connect. */
   readonly failure?: {
@@ -70,6 +74,8 @@ export interface CanvasTopologyRequest extends CanvasGatheredReports {
     readonly device_requested: boolean;
     readonly apply_result?: unknown;
   };
+  /** The extension's clock, in milliseconds since the Unix epoch, which the server words a system's last-seen time against. */
+  readonly now_ms?: number;
 }
 
 /** The tags already imported from a device, per ADS port. */

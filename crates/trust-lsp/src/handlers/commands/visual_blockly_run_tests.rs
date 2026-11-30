@@ -867,3 +867,54 @@ fn a_math_block_outside_its_range_faults_the_scan() {
         modulo.errors
     );
 }
+
+/// §3.3: the prime test runs as the method the companion declares. Worked by hand: 2, 3, 5, the INT
+/// 97, the UDINT 7919 and 2147483647 (2³¹ - 1, the largest DINT, a Mersenne prime) are prime; 0, 1,
+/// 4, 9, 91 (7 × 13), 7917 (3 × 7 × 13 × 29) and 2147483646 (even) are not, and neither is -7.
+/// Catches a method that calls 1 or 9 prime, a bound that overflows at the largest DINT (which
+/// faults the scan), and a UDINT argument passed to the DINT input, which truST refuses.
+#[test]
+fn the_prime_test_runs_as_the_method_the_companion_declares() {
+    // Each tested variable and the value that its prime test takes.
+    let primes = [
+        ("two", number("2")),
+        ("three", number("3")),
+        ("five", number("5")),
+        ("ninety_seven", get("small")),
+        ("large_prime", get("large")),
+        ("largest", number("2147483647")),
+    ];
+    let others = [
+        ("zero", number("0")),
+        ("one", number("1")),
+        ("four", number("4")),
+        ("nine", number("9")),
+        ("ninety_one", number("91")),
+        ("composite", number("7917")),
+        ("even", number("2147483646")),
+        ("negative", number("-7")),
+    ];
+    let mut assignments = vec![("small", number("97")), ("large", number("7919"))];
+    assignments.extend(primes.iter().chain(&others).map(|(name, value)| {
+        let tested = math(
+            "math_number_property",
+            "PROPERTY",
+            "PRIME",
+            "NUMBER_TO_CHECK",
+            value.clone(),
+        );
+        (*name, tested)
+    }));
+    let run = Run::new(&workspace(
+        &assignments,
+        &[("small", "INT"), ("large", "UDINT")],
+    ));
+    assert_eq!(run.errors, Vec::<RuntimeError>::new());
+    let wrong: Vec<&str> = primes
+        .iter()
+        .filter(|(name, _)| !run.flag(name))
+        .chain(others.iter().filter(|(name, _)| run.flag(name)))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(wrong.is_empty(), "wrongly tested: {wrong:?}");
+}

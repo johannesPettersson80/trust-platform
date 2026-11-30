@@ -40,8 +40,19 @@ pub(crate) struct Place<'a> {
 
 /// The card of `runtime`, drawn at `place`.
 pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Facts) -> Runtime {
+    card_for(runtime, place, facts, owner(runtime, facts))
+}
+
+/// The card of `runtime`, drawn at `place`, whose program `owner` starts and stops it. Today's
+/// canvas names the owner itself, as a Connect refused for its token makes the runtime connected
+/// to the session's (specification 25 §5.1 and §5.15).
+pub(crate) fn card_for(
+    runtime: &topology::Runtime,
+    place: Place<'_>,
+    facts: &Facts,
+    owner: Owner<'_>,
+) -> Runtime {
     let id = ItemId(runtime.id.clone());
-    let owner = owner(runtime, facts);
     let name = display_name(runtime, owner);
     let (contact, endpoint) = contact(runtime, owner, facts);
     let answered = matches!(contact, Contact::Answered(_));
@@ -64,6 +75,15 @@ pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Fac
     let icon = icon(owner, status);
     let address = endpoint.as_deref().and_then(address::host_and_port);
     let detail = clean_detail(&runtime.detail);
+    // The simulator's speed words name its mode while it runs (specification 35 B9.2).
+    let mode = mode_value(
+        &runtime.mode,
+        if owner == Owner::Simulator && state.running {
+            facts.simulator_speed_text.trim()
+        } else {
+            ""
+        },
+    );
     Runtime {
         list: list::runtime_cells(&list::RuntimeCells {
             name: &name,
@@ -77,7 +97,7 @@ pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Fac
         }),
         hover: HoverCard {
             title: name.clone(),
-            rows: hover_rows(runtime, &state, address.as_deref(), place, &detail),
+            rows: hover_rows(runtime, &state, &mode, address.as_deref(), place, &detail),
         },
         inspector: Inspector {
             breadcrumb: texts::breadcrumb(texts::KIND_RUNTIME),
@@ -95,6 +115,7 @@ pub(crate) fn runtime(runtime: &topology::Runtime, place: Place<'_>, facts: &Fac
                 rows: inspector_rows(
                     runtime,
                     &state,
+                    &mode,
                     status,
                     endpoint.as_deref(),
                     place,
@@ -467,6 +488,16 @@ pub(crate) fn format_ms(ms: f64) -> String {
     }
 }
 
+/// The Mode row's value: the word of the runtime's `mode`, or the simulation with its `speed`
+/// words when it has them (specification 35 B9.2).
+fn mode_value(mode: &str, speed: &str) -> String {
+    if speed.is_empty() {
+        texts::mode_word(mode)
+    } else {
+        texts::simulation_at(speed)
+    }
+}
+
 fn row(label: &str, value: impl Into<String>) -> Row {
     Row {
         label: label.to_owned(),
@@ -492,6 +523,7 @@ fn address_row(endpoint: Option<&str>) -> Option<Row> {
 fn inspector_rows(
     runtime: &topology::Runtime,
     state: &State,
+    mode: &str,
     status: Option<&RuntimeStatus>,
     endpoint: Option<&str>,
     place: Place<'_>,
@@ -514,7 +546,6 @@ fn inspector_rows(
             },
         ),
     ];
-    let mode = texts::mode_word(&runtime.mode);
     if !mode.is_empty() {
         rows.push(row(texts::ROW_MODE, mode));
     }
@@ -565,12 +596,12 @@ fn inspector_rows(
 fn hover_rows(
     runtime: &topology::Runtime,
     state: &State,
+    mode: &str,
     address: Option<&str>,
     place: Place<'_>,
     detail: &str,
 ) -> Vec<Row> {
     let mut rows = vec![row(texts::ROW_STATE, state.word.clone())];
-    let mode = texts::mode_word(&runtime.mode);
     if !mode.is_empty() {
         rows.push(row(texts::ROW_MODE, mode));
     }

@@ -37,6 +37,7 @@ use crate::{Json, Problem};
 
 mod instances;
 mod math;
+mod prime;
 mod procedures;
 
 use instances::Standard;
@@ -133,11 +134,13 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
         }
     }
     converter.default_result_types();
-    let methods = converter.methods();
+    let mut methods = converter.methods();
     let mut body = Vec::new();
     for root in roots.iter().filter(|root| !procedures::is_definition(root)) {
         body.extend(converter.statement_chain(root));
     }
+    // The prime test's method, once a procedure or the body called it.
+    methods.extend(converter.prime_method_text());
     Ok(Conversion {
         variables: converter.variables,
         instances: converter
@@ -327,6 +330,8 @@ struct Converter<'a> {
     current_procedure: Option<usize>,
     /// The procedure whose parameters a variable's name means while types are worked out.
     param_scope: Cell<Option<usize>>,
+    /// The name of the prime test's method, once a block calls it.
+    prime_method: Option<String>,
     errors: Vec<String>,
 }
 

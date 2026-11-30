@@ -6,86 +6,9 @@ import { plantModelDescriptor } from "../plant/modelDescriptors";
 import { qualifiedPlantLiveSample } from "../plant/liveEvidence";
 import { plantMatchesSearch } from "../plant/search";
 import { plantStatePresentation } from "../plant/nodeState";
-import { protocolColor, protocolName } from "./protocolMeta";
+import { protocolColor } from "./protocolMeta";
 import { t } from "./theme";
-import type { NCEndpoint, NCExternal, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
-
-// The peer's role is the mirror of our endpoint's role on that link. `link.role` is
-// truST's own role, emitted directly by the runtime (fleet.topology schema_version 3,
-// spec §10.1) — the canvas no longer guesses it from the protocol.
-function counterpartRole(protocol: string, role: string): string {
-  if (protocol === "mqtt") {
-    return "broker";
-  }
-  switch (role) {
-    case "server":
-      return "client";
-    case "client":
-      return "server";
-    case "master":
-      return "slaves";
-    case "advertise":
-      return "peer";
-    default:
-      return role || "peer";
-  }
-}
-
-function externalSub(extId: string, links: readonly NCLink[]): string {
-  const link = links.find((l) => l.to === extId || l.from === extId);
-  if (!link) {
-    return "external system";
-  }
-  const role = counterpartRole(link.protocol, link.role);
-  if (link.protocol === "opcua_client" && role === "server") {
-    return "OPC UA server";
-  }
-  if (link.protocol === "opcua" && role === "client") {
-    return "OPC UA client";
-  }
-  if (link.protocol === "ads" && role === "server") {
-    return "ADS server";
-  }
-  if (link.protocol === "ads_server" && role === "client") {
-    return "ADS client";
-  }
-  return `${protocolName(link.protocol)} ${role}`;
-}
-
-function externalLabel(ext: NCExternal, links: readonly NCLink[]): string {
-  const name = ext.name.trim();
-  const link = links.find((l) => l.to === ext.id || l.from === ext.id);
-  if (!link) {
-    return name || "External system";
-  }
-  const rawProtocolNames = new Set([
-    link.protocol.toLowerCase(),
-    link.protocol.replace(/_/g, " ").toLowerCase(),
-  ]);
-  const lower = name.toLowerCase();
-  const directional = new Set(["ads", "ads_server", "opcua", "opcua_client"]).has(
-    link.protocol
-  );
-  const renderedProtocol = directional
-    ? externalSub(ext.id, links)
-    : protocolName(link.protocol);
-  const renderedLower = renderedProtocol.toLowerCase();
-  if (directional && lower === renderedLower) {
-    return renderedProtocol;
-  }
-  if (directional && lower.startsWith(`${renderedLower} `)) {
-    return `${renderedProtocol}${name.slice(renderedProtocol.length)}`;
-  }
-  for (const raw of rawProtocolNames) {
-    if (lower === raw) {
-      return renderedProtocol;
-    }
-    if (lower.startsWith(`${raw} `)) {
-      return `${renderedProtocol}${name.slice(raw.length)}`;
-    }
-  }
-  return name;
-}
+import type { NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
 
 const EP_W = 110;
 const EP_H = 78;
@@ -235,9 +158,12 @@ export function buildGraph(
         // gives them (specification 25 §5.15).
         controls: rt.controls,
         discovery: rt.discovery,
-        simulationTimeScale: rt.simulationTimeScale,
-        simulationAchievedTimeScale: rt.simulationAchievedTimeScale,
-        simulationSpeedText: rt.simulationSpeedText,
+        // Its state word with its tone and pulse, and its inspector rows, worded by the server
+        // (specification 25 §5.15).
+        stateWord: rt.stateWord,
+        statePill: rt.statePill,
+        look: rt.look,
+        summary: rt.summary,
         // `plants` is populated only when the project simulation service has
         // attached its typed configuration to this runtime. That is the
         // capability boundary; runtime IDs and display names are not.
@@ -418,6 +344,11 @@ export function buildGraph(
         health: host.health,
         runtimeCount: hostRuntimes.length,
         endpointCount: hostEndpointCount,
+        reachabilityWord: host.reachabilityWord,
+        reachabilityTone: host.reachabilityTone,
+        look: host.look,
+        kindLabel: host.kindLabel,
+        summary: host.summary,
       },
       style: { width: size.w, height: size.h },
       draggable: true,
@@ -447,7 +378,7 @@ export function buildGraph(
         type: "container",
         parentId: host.id,
         position: { x, y: rowY },
-        data: { label: c.name, image: c.image, status: c.status },
+        data: { label: c.name, image: c.image, status: c.status, kindLabel: c.kindLabel, summary: c.summary },
         style: { width: inner.w, height: inner.h },
         draggable: false,
         selectable: true,
@@ -553,8 +484,12 @@ export function buildGraph(
       type: "external",
       position: { x: extX, y: extY },
       data: {
-        label: externalLabel(ext, graph.links),
-        sub: externalSub(ext.id, graph.links),
+        // Its label, what it presents and its inspector rows are the server's, worded by the panel's rules
+        // (specification 25 §5.15).
+        label: ext.label ?? ext.name,
+        sub: ext.presents ?? "",
+        kindLabel: ext.kindLabel,
+        summary: ext.summary,
         dimmed: Boolean(ext.dimmed) || externalDimmed(ext.id),
       },
       style: { width: EXT_W, height: EXT_H },

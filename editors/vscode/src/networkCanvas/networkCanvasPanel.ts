@@ -26,6 +26,7 @@ import {
 } from "../runtimeLifecycle";
 import type { IoState } from "../io-panel/types";
 import { getSelectedRuntimeId, setSelectedRuntimeId } from "../selectedRuntime";
+import { latestSimulatorSpeedRead } from "../simulationSpeed";
 import { selectRunTarget } from "../runTargetSelection";
 import { SIMULATOR_RUNTIME_ID } from "../trustHomeModel";
 import {
@@ -1129,7 +1130,7 @@ async function identifyRuntime(message: Record<string, unknown>): Promise<void> 
 }
 
 /** The request that draws the canvas: the last round's answers and the extension's own facts. */
-function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopologyRequest {
+export function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopologyRequest {
   const status = snapshot.status;
   const io = snapshot.ioState;
   const failure = lastFailure ?? snapshot.failure;
@@ -1143,6 +1144,7 @@ function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopolo
       runtime_state: status.runtimeState,
       starting: snapshot.starting === true,
       io_values: Boolean(io && io.inputs.length + io.outputs.length + io.memory.length > 0),
+      speed_text: latestSimulatorSpeedRead()?.speedText ?? "",
     },
     failure: failure
       ? {
@@ -1172,6 +1174,7 @@ function canvasTopologyRequest(snapshot: RuntimeLifecycleSnapshot): CanvasTopolo
       device_requested: deviceRequested,
       apply_result: lastApplyResult,
     },
+    now_ms: Date.now(),
   };
 }
 

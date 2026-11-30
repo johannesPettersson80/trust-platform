@@ -207,6 +207,46 @@ fn the_request_line_goes_out_in_one_write() {
     );
 }
 
+/// Specification 11 §6.8.1: every read and write waits at most its bound, and a bound that runs out
+/// fails as `no response from <endpoint> within <n> ms` with the kind `TimedOut` on every system,
+/// as a serial port's does. Catches the operating system's words coming through: Unix gives a read
+/// that its bound ends as `Resource temporarily unavailable (os error 11)` with the kind
+/// `WouldBlock`, Windows its own words with `TimedOut`.
+#[test]
+fn a_runtime_that_does_not_answer_within_the_wait_is_named_with_the_wait() {
+    use std::io::{BufRead, BufReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let address = listener.local_addr().expect("local address");
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept the client");
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().expect("clone the connection"))
+            .read_line(&mut line)
+            .expect("read the request");
+        // Never answers; holds the connection until the client gave up.
+        let _ = finished.recv_timeout(Duration::from_secs(10));
+        drop(stream);
+    });
+    let mut client = connect(
+        &format!("tcp://{address}"),
+        None,
+        Duration::from_millis(200),
+    );
+
+    let answer = client.request("status", None);
+    let _ = done.send(());
+    server.join().expect("the fake runtime ends");
+
+    let error = answer.expect_err("a runtime that never answers gives no result");
+    assert_eq!(
+        error.to_string(),
+        format!("no response from tcp://{address} within 200 ms")
+    );
+    assert_eq!(error.io_kind(), Some(std::io::ErrorKind::TimedOut));
+}
+
 /// Specification 11 §6.8.1: the response must end with a newline. A runtime that stops while it
 /// writes its answer, after a whole JSON object but before the line end, has given no answer.
 /// Catches the line read up to the end of the connection taken as the answer.
