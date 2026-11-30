@@ -296,8 +296,10 @@ pub struct FleetFault {
     pub form: bool,
 }
 
-/// The fleet view of `topology`. `run_mode` decides whether the project's configured runtime is
-/// the simulator's node (specification 25 §5.6); `query` is the canvas's search.
+/// The fleet view of `topology`. `facts` are what the panel words a runtime's card by: the run mode,
+/// which decides whether the project's configured runtime is the simulator's node (specification 25
+/// §5.6), the simulator's lifecycle and each runtime's `status` (§5.15); `query` is the canvas's
+/// search.
 pub(super) fn project(
     topology: &Topology,
     facts: &Facts,
