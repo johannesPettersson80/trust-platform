@@ -369,6 +369,9 @@ re-check them against this rule when touched.
 - truST behavior and conflict:
   - truST additionally accepts the reviewed integer expression
     `INT#2 ** INT#3` and evaluates it to `INT#8`.
+  - A negative integer exponent faults the scan (`TypeMismatch`), as no
+    integer holds its result, and a result outside the base's type faults it
+    (`Overflow`).
   - Accepting an integer `IN1` extends the normative input domain beyond
     `ANY_REAL`.
 - Impact:

@@ -182,7 +182,13 @@ The converter turns these blocks into Structured Text:
   `-`, `ln`, `log10`, `e^` and `10^`, `sin`, `cos`, `tan`, `asin`, `acos` and `atan` in degrees, the
   constants π, e, φ, √2 and √½, `round`, `round up` and `round down`, and `is even`, `is odd`,
   `is whole`, `is positive`, `is negative` and `is divisible by`. A number with a decimal point
-  becomes a `REAL` (`REAL#2.5`). The roundings give an `INT`, a whole number from -32768 to 32767,
+  becomes a `REAL` (`REAL#2.5`). `/` of two whole numbers divides whole numbers, as in IEC
+  61131-3: 5 / 2 is 2 and -5 / 2 is -2, where Blockly shows 2.5 and -2.5. A `REAL` on either side
+  makes it a real division, and numbers typed into the block take the type of the variable they are
+  set into, so `set x to 5 / 2` gives 2.5 when `x` is a `REAL`. `**` of two whole numbers is a whole
+  number. A division by zero, a negative whole exponent and a result too large for its type, such
+  as 32767 + 1 in an `INT`, fault the runtime, where Blockly answers Infinity, a fraction or the
+  larger number. The roundings give an `INT`, a whole number from -32768 to 32767,
   which mixes with the program's other numbers. `round` takes a half to the even neighbour, so 2.5
   becomes 2, as every conversion of a real number to an integer does in IEC 61131-3 (3 under the
   CODESYS profile). `is even`, `is odd` and `is divisible by` take integer values: a `REAL`, even

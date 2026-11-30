@@ -209,6 +209,16 @@ Each block becomes this Structured Text:
   `(DINT_TO_REAL(count) * REAL#1.5)`: only those two widen to a `REAL`
   implicitly (IEC 61131-3 §6.6.1.6; `docs/IEC_DECISIONS.md`, 2026-07-15), and
   the variable panel offers `DINT`.
+- `math_arithmetic` computes as IEC 61131-3 does (Table 29), where Blockly
+  counts in real numbers. `/` of two integer values divides integers and
+  truncates toward zero: `5 / 2` is 2 and `-5 / 2` is -2, where Blockly gives
+  2.5 and -2.5. A `REAL` operand makes it a real division, and a number without
+  a decimal point takes the type it meets, so `5 / 2` of two numbers set into a
+  `REAL` variable is 2.5. `**` of two integers is an integer
+  (`docs/IEC_DEVIATIONS.md` DEV-021). A division by zero faults truST
+  (specification 07), where Blockly answers Infinity; so does a negative
+  integer exponent, where Blockly answers a fraction, and a result outside its
+  type, such as `32767 + 1` in an `INT`.
 - An untyped variable takes the type of the first value assigned to it. By a
   `variables_set`, that is `BOOL` for a comparison, a logic operation, a
   negation, a Boolean or an input, `REAL` for a number with a decimal point or
