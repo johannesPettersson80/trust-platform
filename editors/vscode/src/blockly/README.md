@@ -49,6 +49,8 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 | `variables_set` / `variables_get` | assignment / variable |
 | `math_change` | `v := (v + delta);` |
 | `io_digital_write` / `io_digital_read` | assignment to / read of a direct address |
+| `timer_ton` | `name(IN := in, PT := pt);` and `q := name.Q;`, with `name : TON;` declared; `PT` counts milliseconds |
+| `counter_ctu` | `name(CU := cu, R := r, PV := pv);` and `q := name.Q;`, with `name : CTU;` declared |
 | `logic_compare` | `(A = B)`, `<>`, `<`, `<=`, `>`, `>=` |
 | `logic_operation` / `logic_negate` | `(A AND B)`, `(A OR B)` / `(NOT A)` |
 | `math_arithmetic` | `(A + B)`, `-`, `*`, `/`, `**` |
