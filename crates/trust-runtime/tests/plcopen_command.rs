@@ -308,6 +308,43 @@ END_PROGRAM
 }
 
 #[test]
+fn plcopen_export_names_the_project_after_its_folder_given_as_dot() {
+    // The export names the project after its folder (`contentHeader`). `--project .` names the
+    // folder the command runs in, so the XML carries that folder's name. It fails if the export
+    // names the project `project`, as it did because `.` has no file name (G373).
+    let project = unique_temp_dir("plcopen-cli-dot-project");
+    std::fs::create_dir_all(project.join("src")).expect("create src");
+    std::fs::write(project.join("src/main.st"), "PROGRAM Main\nEND_PROGRAM\n")
+        .expect("write source");
+
+    let export = Command::new(
+        std::env::var_os("CARGO_BIN_EXE_trust-runtime")
+            .expect("Cargo must provide trust-runtime binary while executing integration tests"),
+    )
+    .current_dir(&project)
+    .args(["plcopen", "export", "--project", "."])
+    .output()
+    .expect("run plcopen export");
+    assert!(
+        export.status.success(),
+        "expected export success, stderr was:\n{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+
+    let xml = std::fs::read_to_string(project.join("interop/plcopen.xml")).expect("read export");
+    let folder = project
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("folder name");
+    assert!(
+        xml.contains(&format!("<contentHeader name=\"{folder}\"/>")),
+        "{xml}"
+    );
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[test]
 fn plcopen_export_target_generates_adapter_report_and_default_target_path() {
     let project = unique_temp_dir("plcopen-cli-target-export");
     std::fs::create_dir_all(project.join("src")).expect("create src");

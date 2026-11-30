@@ -69,7 +69,7 @@ fn extract_pou_declarations(source: &LoadedSource) -> (Vec<PouDecl>, Vec<String>
 
     for node in syntax.children() {
         let Some(pou_type) = node_to_pou_type(&node) else {
-            if is_unsupported_top_level(&node) {
+            if is_skipped_top_level(&node, &source.text) {
                 let line = line_for_node(&source.text, &node);
                 warnings.push(format!(
                     "{}:{} unsupported top-level node '{:?}' skipped for PLCopen ST-complete subset",
@@ -482,16 +482,26 @@ fn node_to_pou_type(node: &SyntaxNode) -> Option<PlcopenPouType> {
     }
 }
 
-fn is_unsupported_top_level(node: &SyntaxNode) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::Class
-            | SyntaxKind::Interface
-            | SyntaxKind::Namespace
-            | SyntaxKind::Configuration
-            | SyntaxKind::TypeDecl
-            | SyntaxKind::Action
-    )
+/// Whether the export leaves out a top-level node that is no POU: a class, an interface, a namespace
+/// or an action, and a `TYPE` block or a configuration that the line-based type and configuration
+/// extractors do not take (`opens_type_block`, `opens_configuration`). What those extractors take
+/// they export, and they warn on their own about what of it they cannot (specification 14
+/// Appendix C), so the POU pass warns only about the blocks no extractor took.
+fn is_skipped_top_level(node: &SyntaxNode, source: &str) -> bool {
+    let keyword_line = || {
+        source
+            .lines()
+            .nth(line_for_node(source, node) - 1)
+            .unwrap_or_default()
+    };
+    match node.kind() {
+        SyntaxKind::Class | SyntaxKind::Interface | SyntaxKind::Namespace | SyntaxKind::Action => {
+            true
+        }
+        SyntaxKind::TypeDecl => !opens_type_block(keyword_line()),
+        SyntaxKind::Configuration => !opens_configuration(keyword_line()),
+        _ => false,
+    }
 }
 
 fn is_test_pou(node: &SyntaxNode) -> bool {
@@ -531,13 +541,42 @@ fn line_for_node(source: &str, node: &SyntaxNode) -> usize {
         + 1
 }
 
+/// The current UTC time as an `xsd:dateTime`, the type PLCopen TC6 gives the file header's
+/// `creationDateTime`.
 fn now_iso8601() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let timestamp = SystemTime::now()
+    let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    format!("{timestamp}Z")
+    iso8601_utc(seconds)
+}
+
+/// `seconds` after 1970-01-01T00:00:00Z as `YYYY-MM-DDThh:mm:ssZ` in the Gregorian calendar, by
+/// Howard Hinnant's days-to-civil algorithm (as `trust_runtime_core::datetime::civil_from_days`).
+fn iso8601_utc(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let time_of_day = seconds % 86_400;
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        time_of_day / 3_600,
+        time_of_day % 3_600 / 60,
+        time_of_day % 60
+    )
 }
 
 fn escape_xml_attr(value: &str) -> String {

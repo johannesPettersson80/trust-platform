@@ -1,3 +1,9 @@
+/// Whether `line` opens a `TYPE` block that the export takes: the keyword alone on its line. The
+/// POU pass warns about every other top-level `TYPE` block, which the export leaves out.
+fn opens_type_block(line: &str) -> bool {
+    line.trim().eq_ignore_ascii_case("TYPE")
+}
+
 fn extract_data_type_declarations(source: &LoadedSource) -> (Vec<DataTypeDecl>, Vec<String>) {
     let mut declarations = Vec::new();
     let mut warnings = Vec::new();
@@ -5,7 +11,7 @@ fn extract_data_type_declarations(source: &LoadedSource) -> (Vec<DataTypeDecl>, 
     let mut line_index = 0usize;
 
     while line_index < lines.len() {
-        if !lines[line_index].trim().eq_ignore_ascii_case("TYPE") {
+        if !opens_type_block(lines[line_index]) {
             line_index += 1;
             continue;
         }

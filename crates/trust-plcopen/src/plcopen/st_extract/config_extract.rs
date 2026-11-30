@@ -1,3 +1,12 @@
+/// Whether `line` opens a configuration that the export takes: `CONFIGURATION` and a space at the
+/// start of its line. The POU pass warns about every other top-level configuration, which the
+/// export leaves out.
+fn opens_configuration(line: &str) -> bool {
+    line.trim_start()
+        .to_ascii_uppercase()
+        .starts_with("CONFIGURATION ")
+}
+
 fn extract_configuration_declarations(
     source: &LoadedSource,
 ) -> (Vec<ConfigurationDecl>, Vec<String>) {
@@ -8,11 +17,7 @@ fn extract_configuration_declarations(
 
     while line_index < lines.len() {
         let line = lines[line_index];
-        if !line
-            .trim_start()
-            .to_ascii_uppercase()
-            .starts_with("CONFIGURATION ")
-        {
+        if !opens_configuration(line) {
             line_index += 1;
             continue;
         }

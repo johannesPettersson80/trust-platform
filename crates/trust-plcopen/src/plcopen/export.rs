@@ -237,7 +237,10 @@ pub fn export_project_to_xml_with_target(
     let codesys_metadata =
         build_codesys_export_metadata(&declarations, &global_var_lists, &mut warnings);
 
-    let project_name = project_root
+    // `--project .` names the folder the command runs in by a path without a name of its own.
+    let named_root =
+        std::path::absolute(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    let project_name = named_root
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("project");

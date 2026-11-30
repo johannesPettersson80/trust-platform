@@ -1637,6 +1637,14 @@ Current ST-complete contract:
 - Supported `dataTypes` baseType subset: `elementary`, `derived`, `array`, `struct`, `enum`, `subrange`
 - Supported project model: `instances/configurations/resources/tasks/program instances`
 - Source mapping: embedded `addData` payload + sidecar `*.source-map.json`
+- Export header: `fileHeader/@creationDateTime` is the time of the export in UTC as an
+  `xsd:dateTime` (`2026-11-30T10:32:44Z`), the type TC6 XML gives it, and `contentHeader/@name`
+  is the name of the project's folder, however the command names that folder (`--project .`
+  included)
+- Export warnings: the export warns, with the source's path and line, about each top-level
+  declaration of `src/` that it leaves out (a class, an interface, a namespace, an action, and a
+  `TYPE` block or a configuration that it cannot take) and about each data type outside the
+  supported subset; the data types and configurations that it exports draw no warning
 - Unsupported nodes: reported as diagnostics and preserved via vendor extension hooks where applicable
 - Vendor-variant import aliases:
   - `PROGRAM`/`PRG` -> `program`
