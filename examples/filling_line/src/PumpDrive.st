@@ -18,8 +18,6 @@ PUBLIC PROPERTY IsRunning : BOOL
     GET
         IsRunning := RunningValue;
     END_GET
-    SET
-    END_SET
 END_PROPERTY
 
 PUBLIC PROPERTY Speed : INT
