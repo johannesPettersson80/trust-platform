@@ -145,22 +145,12 @@ function isDraftLikeEndpoint(protocol: string, role: string, health: string): bo
   );
 }
 
-// A HOST is a machine (where), not a process. Its lifecycle state ("pending"/"stopped"/"connected") is
-// really the RUNTIME's connection state — showing it on the host conflates "the runtime isn't connected"
-// with "the machine is pending" (e.g. the local Pi we're literally running on showing "Pending"). So the
-// host only surfaces a status pill when something is wrong with reaching THAT machine; otherwise the host
-// is just its name and the runtime node carries the lifecycle status.
-const HOST_PROBLEM_STATES = new Set(["error", "degraded", "runtime_unreachable"]);
-function isHostProblem(health: string): boolean {
-  return HOST_PROBLEM_STATES.has(health);
-}
 
 // A node card surface. Hairline border + soft role tint (theme-aware); dashed + dimmed when pending.
 function cardStyle(
-  health: string,
+  pending: boolean,
   opts: { background?: string; border?: string; radius?: number } = {}
 ): React.CSSProperties {
-  const pending = isPending(health);
   return {
     width: "100%",
     height: "100%",
@@ -173,11 +163,39 @@ function cardStyle(
   };
 }
 
+// The theme colour of a tone the server gives: the server decides the tone, the canvas only draws it.
+export function toneColor(tone: string | undefined): string | undefined {
+  switch (tone) {
+    case "ok":
+      return t.ok;
+    case "warning":
+      return t.warn;
+    case "error":
+      return t.danger;
+    case "neutral":
+      return t.idle;
+    case "muted":
+      return t.protocolMuted;
+    default:
+      return undefined;
+  }
+}
+
 // One status signal for a host/runtime: a quiet pill with a status-coloured dot + the state word.
 // Replaces the old "mode badge that showed the state" + a separate dot (which said the same thing twice).
-function StatusPill({ health, label, tone }: { health: string; label?: string; tone?: string }) {
+function StatusPill({
+  health,
+  label,
+  tone,
+  live: liveDot,
+}: {
+  health: string;
+  label?: string;
+  tone?: string;
+  live?: boolean;
+}) {
   const c = tone ?? healthColor(health);
-  const live = !tone && health === "connected";
+  const live = liveDot ?? (!tone && health === "connected");
   return (
     <span
       title={health}
@@ -245,7 +263,7 @@ export const HostNode = memo(({ data }: NodeProps) => {
       }
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      style={cardStyle(d.health, {
+      style={cardStyle(d.look !== undefined ? d.look === "pending" : isPending(d.health), {
         background: t.roleHostBg,
         border: t.roleHostBorder,
         radius: t.radiusLg,
@@ -266,11 +284,12 @@ export const HostNode = memo(({ data }: NodeProps) => {
           </strong>
         </div>
         <div style={{ display: "flex" }}>
-          {/* Unreachable is a "can't reach this machine" warning (amber), not a hard error (red). */}
+          {/* The word and its tone are the server's: an unreachable machine is a warning (amber). */}
           <StatusPill
             health={d.health}
-            label={isHostProblem(d.health) ? "Unreachable" : "Reachable"}
-            tone={isHostProblem(d.health) ? t.warn : undefined}
+            label={d.reachabilityWord}
+            tone={toneColor(d.reachabilityTone)}
+            live={false}
           />
         </div>
       </div>
@@ -328,7 +347,7 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        ...cardStyle(d.health, {
+        ...cardStyle(d.look === "pending", {
           background: t.roleRuntimeBg,
           border: t.roleRuntimeBorder,
         }),
@@ -379,7 +398,8 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <StatusPill health={d.health} label={d.stateWord} />
+          {/* The state's word, tone and pulse are the server's: only a running runtime is green. */}
+          <StatusPill health={d.health} label={d.stateWord} tone={toneColor(d.statePill?.tone)} live={d.statePill?.live} />
           {d.runTarget === true && (
             <span
               title="Selected run target"

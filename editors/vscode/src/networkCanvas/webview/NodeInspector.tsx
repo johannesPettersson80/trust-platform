@@ -4,7 +4,6 @@ import type { AdsClientSummaryModel } from "./adsClientSummaryModel";
 import { healthColor, roleWord } from "./nodes";
 import { protocolColor, protocolName } from "./protocolMeta";
 import { t, tint } from "./theme";
-import { healthStatusLabel } from "./statusPresentation";
 import { Field, valuesFor } from "./SchemaFields";
 import { browseAction } from "./browseActions";
 import { runtimeNodeControlLayout, type RuntimeNodeControl } from "./runtimeNodeControls";
@@ -289,20 +288,22 @@ function SummaryView({
         rows.push(...serverSummaryRows(d));
         break;
       case "host":
+        // What the server calls it, as the panel does (`Computer` or `Chip`); a draft has no word yet.
         title = str(d.label);
-        kindLabel = "Host";
+        kindLabel = str(d.kindLabel) || "Computer";
         health = str(d.health);
-        rows.push(["Address", str(d.sub)], ["State", healthStatusLabel(health)], ["Runtimes", str(d.runtimeCount)], ["Endpoints", str(d.endpointCount)]);
+        rows.push(...serverSummaryRows(d));
         break;
       case "container":
         title = str(d.label);
-        kindLabel = "Container";
-        rows.push(["Image", str(d.image)], ["State", str(d.status)]);
+        kindLabel = str(d.kindLabel) || "Container";
+        rows.push(...serverSummaryRows(d));
         break;
       case "external":
+        // `Shared system` or `External system`, as the server calls it.
         title = str(d.label);
-        kindLabel = "External system";
-        rows.push(["Presents", str(d.sub)], ["Scope", "external · configured on our side"]);
+        kindLabel = str(d.kindLabel) || "External system";
+        rows.push(...serverSummaryRows(d));
         break;
       case "endpoint":
         // Endpoint without a loaded schema: the server's rows, its protocol, role and state.

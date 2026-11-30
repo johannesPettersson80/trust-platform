@@ -65,6 +65,9 @@ pub struct CanvasTopologyRequest {
     pub session: CanvasSession,
     /// The canvas's add flow.
     pub setup: CanvasSetup,
+    /// The extension's clock when it sent the round, in milliseconds since the Unix epoch: when a
+    /// system's far end was last seen is worded against it (specification 25 §5.13).
+    pub now_ms: u64,
 }
 
 /// What one runtime target answered.
@@ -219,6 +222,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     let mut fleet = fleet::project(
         &merged,
         &facts,
+        request.now_ms,
         &request.search_query,
         request.failure.as_ref(),
         catalog.as_ref(),

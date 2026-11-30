@@ -19,7 +19,7 @@ pub(crate) mod address;
 pub(crate) mod chips;
 pub(crate) mod computers;
 pub(crate) mod connections;
-mod devices;
+pub(crate) mod devices;
 pub(crate) mod discover;
 pub(crate) mod discover_ads;
 pub(crate) mod discover_choices;
