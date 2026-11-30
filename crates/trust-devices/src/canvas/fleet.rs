@@ -20,9 +20,10 @@ use crate::inputs::Facts;
 use crate::panes::forms::Catalog;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
+use crate::view::devices::{self, Graph};
 use crate::view::health::{self, Health};
 use crate::view::lifecycle::Owner;
-use crate::view::types::Row;
+use crate::view::types::{Computer, Inspector, Look, Pill, Row, Tone};
 use crate::view::{address, computers, connections, runtimes};
 
 /// The fleet view: the computers with their containers, runtimes and connections, the links, the
@@ -69,6 +70,17 @@ pub struct FleetHostView {
     pub containers: Vec<FleetContainerView>,
     /// The runtimes outside a container.
     pub runtimes: Vec<FleetRuntimeView>,
+    /// Its reachability as the panel's computer card words it: what its node's band shows.
+    pub reachability_word: String,
+    /// The tone of that word, as the panel's card draws it.
+    pub reachability_tone: Tone,
+    /// How its frame is drawn, as the panel's card draws it.
+    pub look: Look,
+    /// What its inspector calls it, as the panel's does: `Computer` or `Chip`.
+    pub kind_label: String,
+    /// The rows of its inspector, as the panel's computer inspector shows them (specification 25
+    /// §5.15): its address, state, runtimes and connections, and the facts it reports.
+    pub summary: Vec<Row>,
 }
 
 /// A container that runs a runtime.
@@ -85,6 +97,11 @@ pub struct FleetContainerView {
     pub status: String,
     /// Its runtimes.
     pub runtimes: Vec<FleetRuntimeView>,
+    /// What its inspector calls it, as the panel's does: `Container`.
+    pub kind_label: String,
+    /// The rows of its inspector, as the panel's container inspector shows them (specification
+    /// 25 §5.12): its image, state, restart policy, limits, mounts and runtimes, each when known.
+    pub summary: Vec<Row>,
 }
 
 /// A runtime.
@@ -130,6 +147,11 @@ pub struct FleetRuntimeView {
     /// Its state, worded as the panel's card words it (specification 25 §5.2): the word of its
     /// node's band.
     pub state_word: String,
+    /// Its state's pill as the panel's card draws it: the word, its tone (only a running
+    /// runtime's is `ok`, drawn green) and whether its dot pulses (only while it runs, §5.12).
+    pub state_pill: Pill,
+    /// How its card is drawn: dashed while its state is not proven (§5.12).
+    pub look: Look,
     /// The rows of its inspector, as the panel's inspector shows them (specification 25 §5.15):
     /// State, Run target, Mode (the simulator's with its speed words while it runs,
     /// specification 35 B9.2), Address, Connections and Container, each when it applies.
@@ -237,6 +259,7 @@ pub struct FleetLinkView {
 
 /// A shared or external system, as a node of the canvas.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExternalView {
     /// Its identity.
     pub id: String,
@@ -244,6 +267,16 @@ pub struct ExternalView {
     pub name: String,
     /// Its kind.
     pub kind: String,
+    /// Its label, as the panel's card of the system names it from its link.
+    pub label: String,
+    /// What it presents to the runtime, such as `OPC UA server`.
+    pub presents: String,
+    /// What its inspector calls it, as the panel's does: `Shared system` or `External system`.
+    pub kind_label: String,
+    /// The rows of its inspector, as the panel's system card shows them (specification 25 §5.13):
+    /// what it presents, its address, protocols and users, its state, when its far end was last
+    /// seen and its response time, and its scope.
+    pub summary: Vec<Row>,
 }
 
 /// A fault that the canvas lists and that focuses its item.
@@ -271,6 +304,7 @@ pub struct FleetFault {
 pub(super) fn project(
     topology: &Topology,
     facts: &Facts,
+    now_ms: u64,
     query: &str,
     failure: Option<&CanvasFailure>,
     catalog: Option<&Catalog>,
@@ -282,11 +316,15 @@ pub(super) fn project(
         .and_then(|failure| failure.endpoint.as_deref())
         .map(str::trim);
     let search = Search::new(query);
-    let this_computer = topology.this_computer.as_deref();
+    // The panel's own projection of the topology: the canvas's computers, containers and systems
+    // take its words (specification 25 §5.15).
+    let panel = computers::computers(topology, facts, now_ms);
+    let graph = devices::graph(topology, &panel, now_ms);
     let hosts: Vec<FleetHostView> = topology
         .hosts
         .iter()
-        .map(|host| host_view(host, this_computer, facts, &search, auth_endpoint, catalog))
+        .zip(&panel)
+        .map(|(host, computer)| host_view(host, computer, facts, &search, auth_endpoint, catalog))
         .collect();
     let runtime_count: usize = hosts.iter().map(|host| host.runtime_count).sum();
     let endpoint_count: usize = hosts.iter().map(|host| host.endpoint_count).sum();
@@ -329,19 +367,16 @@ pub(super) fn project(
         external: topology
             .shared
             .iter()
-            .map(|shared| ExternalView {
-                id: shared.id.clone(),
-                name: if shared.name.is_empty() {
-                    shared.address.clone()
+            .map(|shared| {
+                let name = if shared.name.is_empty() {
+                    &shared.address
                 } else {
-                    shared.name.clone()
-                },
-                kind: shared.kind.clone(),
+                    &shared.name
+                };
+                external_view(&graph, &shared.id, name, &shared.kind)
             })
-            .chain(topology.external.iter().map(|external| ExternalView {
-                id: external.id.clone(),
-                name: external.name.clone(),
-                kind: external.kind.clone(),
+            .chain(topology.external.iter().map(|external| {
+                external_view(&graph, &external.id, &external.name, &external.kind)
             }))
             .collect(),
         external_count: topology.external.len(),
@@ -353,13 +388,14 @@ pub(super) fn project(
 
 fn host_view(
     host: &Host,
-    this_computer: Option<&str>,
+    computer: &Computer,
     facts: &Facts,
     search: &Search,
     auth_endpoint: Option<&str>,
     catalog: Option<&Catalog>,
 ) -> FleetHostView {
-    let heading = computers::heading(host, this_computer, None);
+    // The panel's heading, which names a chip by its model (specification 25 §5.12).
+    let heading = computer.heading.clone();
     let haystack = lower(&[&host.hostname, &host.os, &host.arch, &host.ips.join(" ")]);
     let place = runtimes::Place {
         computer: &heading,
@@ -389,7 +425,7 @@ fn host_view(
                 container: Some(container.name.as_str()),
                 ..place
             };
-            container_view(
+            let mut view = container_view(
                 container,
                 facts,
                 search,
@@ -397,7 +433,16 @@ fn host_view(
                 auth_endpoint,
                 catalog,
                 place,
-            )
+            );
+            if let Some(panel) = computer
+                .containers
+                .iter()
+                .find(|panel| panel.id.0 == container.id)
+            {
+                view.summary = rows_of(&panel.inspector);
+                view.kind_label.clone_from(&panel.inspector.kind);
+            }
+            view
         })
         .collect();
     let all = || {
@@ -419,6 +464,40 @@ fn host_view(
         endpoint_count: all().map(|runtime| runtime.endpoint_count).sum(),
         containers,
         runtimes: bare,
+        reachability_word: computer.reachability.word.clone(),
+        reachability_tone: computer.reachability.tone,
+        look: computer.look,
+        kind_label: computer.inspector.kind.clone(),
+        summary: rows_of(&computer.inspector),
+    }
+}
+
+/// The rows of every section of a panel inspector, in order.
+fn rows_of(inspector: &Inspector) -> Vec<Row> {
+    inspector
+        .sections
+        .iter()
+        .flat_map(|section| section.rows.iter().cloned())
+        .collect()
+}
+
+/// The node of the shared or external system `id`, named `name`: its label, what it presents and
+/// its inspector rows, as the panel's card of the system words them (specification 25 §5.15).
+fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> ExternalView {
+    let card = graph.devices.iter().find(|device| device.id.0 == id);
+    ExternalView {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        label: card.map_or_else(|| name.to_owned(), |card| card.name.clone()),
+        presents: card.map(|card| card.presents.clone()).unwrap_or_default(),
+        kind_label: card.map_or_else(
+            || crate::texts::devices::EXTERNAL_SYSTEM.to_owned(),
+            |card| card.inspector.kind.clone(),
+        ),
+        summary: card
+            .map(|card| rows_of(&card.inspector))
+            .unwrap_or_default(),
     }
 }
 
@@ -440,6 +519,8 @@ fn container_view(
         name: container.name.clone(),
         image: container.image.clone(),
         status: container.status.clone(),
+        kind_label: texts::KIND_CONTAINER.to_owned(),
+        summary: Vec::new(),
         runtimes: container
             .runtimes
             .iter()
@@ -552,7 +633,9 @@ fn runtime_view(
         identify: identify(runtime),
         controls,
         discovery,
-        state_word: card.state.word,
+        state_word: card.state.word.clone(),
+        state_pill: card.state,
+        look: card.look,
         summary: card
             .inspector
             .sections

@@ -1,6 +1,6 @@
 // Data contract sent from the extension panel to the React Flow webview.
 import type { RuntimeNodeControl } from "./runtimeNodeControls";
-import type { CanvasAdsClientSummary, CanvasSummaryRow } from "../fleetModel";
+import type { CanvasAdsClientSummary, CanvasLook, CanvasPill, CanvasSummaryRow, CanvasTone } from "../fleetModel";
 
 // One canvas, fed from the graph that `trust-lsp.devicesTopology` answers.
 
@@ -128,6 +128,8 @@ export interface NCRuntime {
   // Its state and inspector rows as the server words them, by the panel's rules (specification 25 §5.2
   // and §5.15); the simulator's Mode row names its speed words while it runs (specification 35 B9.2).
   stateWord?: string;
+  statePill?: CanvasPill;
+  look?: CanvasLook;
   summary?: readonly CanvasSummaryRow[];
   endpoints: NCEndpoint[];
   plants?: NCPlant[];
@@ -207,6 +209,9 @@ export interface NCContainer {
   image: string;
   status: string;
   runtimes: NCRuntime[];
+  // What its inspector calls it and its inspector rows, as the server words them (specification 25 §5.15).
+  kindLabel?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 
 export interface NCHost {
@@ -216,6 +221,13 @@ export interface NCHost {
   health: string;
   containers: NCContainer[];
   runtimes: NCRuntime[];
+  // Its band's word and tone, what its inspector calls it and its inspector rows, as the server words
+  // them (specification 25 §5.15).
+  reachabilityWord?: string;
+  reachabilityTone?: CanvasTone;
+  look?: CanvasLook;
+  kindLabel?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 
 export interface NCLink {
@@ -234,6 +246,11 @@ export interface NCExternal {
   id: string;
   name: string;
   kind: string;
+  // Its label, what it presents and its inspector rows as the server words them (specification 25 §5.15).
+  label?: string;
+  presents?: string;
+  kindLabel?: string;
+  summary?: readonly CanvasSummaryRow[];
   dimmed?: boolean;
 }
 
@@ -289,11 +306,18 @@ export interface HostNodeData extends Record<string, unknown> {
   health: string;
   runtimeCount: number;
   endpointCount: number;
+  reachabilityWord?: string;
+  reachabilityTone?: CanvasTone;
+  look?: CanvasLook;
+  kindLabel?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 export interface ContainerNodeData extends Record<string, unknown> {
   label: string;
   image: string;
   status: string;
+  kindLabel?: string;
+  summary?: readonly CanvasSummaryRow[];
 }
 export interface RuntimeNodeData extends Record<string, unknown> {
   label: string;
@@ -309,8 +333,10 @@ export interface RuntimeNodeData extends Record<string, unknown> {
   managed?: boolean;
   managedName?: string;
   runTarget?: boolean;
-  // Its state and inspector rows as the server words them (see NCRuntime).
+  // Its state, the state's tone and pulse, and its inspector rows as the server words them (see NCRuntime).
   stateWord?: string;
+  statePill?: CanvasPill;
+  look?: CanvasLook;
   summary?: readonly CanvasSummaryRow[];
   plantSimulationSupported: boolean;
   plantDropState?: "eligible" | "current" | "ineligible";
@@ -342,6 +368,7 @@ export interface ExternalNodeData extends Record<string, unknown> {
   label: string;
   sub: string;
   dimmed: boolean;
+  summary?: readonly CanvasSummaryRow[];
 }
 // v4 (§0.4): an empty-slot placeholder rendered in Edit mode (dashed ghost cell).
 export interface SlotNodeData extends Record<string, unknown> {

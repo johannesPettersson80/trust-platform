@@ -22,6 +22,8 @@
 //! # }
 //! ```
 
+use std::cell::Cell;
+use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
@@ -113,6 +115,19 @@ impl ControlEndpoint {
             return valid.then(|| Self::Serial(name.to_string()));
         }
         None
+    }
+}
+
+impl fmt::Display for ControlEndpoint {
+    /// The endpoint as [`ControlEndpoint::parse`] reads it: `tcp://<address>`, `unix://<path>` or
+    /// `serial://<port>`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp(address) => write!(f, "tcp://{address}"),
+            #[cfg(unix)]
+            Self::Unix(path) => write!(f, "unix://{}", path.display()),
+            Self::Serial(name) => write!(f, "serial://{name}"),
+        }
     }
 }
 
@@ -214,6 +229,8 @@ pub struct ControlClient {
     /// Whether [`Self::version_check`] runs: its requests take [`VERSION_CHECK_ID`] and leave the
     /// numbering as it is.
     checking_version: bool,
+    /// How long each read and write waits, when the client set it: named when the wait runs out.
+    timeout: Cell<Option<Duration>>,
 }
 
 /// The id of the version check, the `status` request with which a tool reads the runtime's truST
@@ -254,6 +271,7 @@ impl ControlClient {
     ) -> Result<Self, ControlError> {
         let mut client = Self::with_stream(open_stream(endpoint, timeout)?, auth);
         client.endpoint = Some((endpoint.clone(), timeout));
+        client.timeout.set(Some(timeout));
         Ok(client)
     }
 
@@ -277,6 +295,7 @@ impl ControlClient {
             endpoint: None,
             sent: false,
             checking_version: false,
+            timeout: Cell::new(None),
         }
     }
 
@@ -297,7 +316,9 @@ impl ControlClient {
         self.reader
             .get_ref()
             .set_timeout(timeout)
-            .map_err(|error| ControlError::io(&error))
+            .map_err(|error| ControlError::io(&error))?;
+        self.timeout.set(Some(timeout));
+        Ok(())
     }
 
     /// The id of the next request: the client numbers the requests of its connection from 1.
@@ -393,11 +414,42 @@ impl ControlClient {
 
     /// Writes the request `line` and reads the response to it.
     fn send_line(&mut self, line: &str, kind: &str) -> Result<Value, ControlError> {
-        let transport = |error: std::io::Error| ControlError::io(&error);
-        let stream = self.reader.get_mut();
-        stream.write_all(line.as_bytes()).map_err(transport)?;
-        stream.flush().map_err(transport)?;
+        let written = {
+            let stream = self.reader.get_mut();
+            stream
+                .write_all(line.as_bytes())
+                .and_then(|()| stream.flush())
+        };
+        written.map_err(|error| self.link_error(&error))?;
         self.read_response(kind)
+    }
+
+    /// The error of a read or write that failed with `error`. A wait that ran out is named with the
+    /// endpoint and the wait on every system, as a serial port names its own (specification 11
+    /// §6.8.1): the operating system's words differ, and Unix gives `Resource temporarily
+    /// unavailable`. A serial port's error already names its wait and is kept as it is.
+    fn link_error(&self, error: &std::io::Error) -> ControlError {
+        let ran_out = matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        );
+        if !ran_out || error.get_ref().is_some() {
+            return ControlError::io(error);
+        }
+        let from = self
+            .endpoint
+            .as_ref()
+            .map(|(endpoint, _)| format!(" from {endpoint}"))
+            .unwrap_or_default();
+        let within = self
+            .timeout
+            .get()
+            .map(|timeout| format!(" within {} ms", timeout.as_millis()))
+            .unwrap_or_default();
+        ControlError::Transport {
+            message: format!("no response{from}{within}"),
+            kind: Some(std::io::ErrorKind::TimedOut),
+        }
     }
 
     /// The request as one line with its line end. A request longer than the link's frame is
@@ -466,7 +518,6 @@ impl ControlClient {
     /// the connection cuts before its line end is no answer (specification 11 §6.8.1: the response
     /// ends with a newline).
     fn read_line(&mut self, kind: &str) -> Result<Vec<u8>, ControlError> {
-        let transport = |error: std::io::Error| ControlError::io(&error);
         let limit = self.line_limit();
         let mut line = Vec::new();
         let read = match limit {
@@ -476,7 +527,7 @@ impl ControlClient {
                 .read_until(b'\n', &mut line),
             None => self.reader.read_until(b'\n', &mut line),
         }
-        .map_err(transport)?;
+        .map_err(|error| self.link_error(&error))?;
         if read == 0 {
             return Err(ControlError::Transport {
                 message: "the runtime closed the connection".into(),
