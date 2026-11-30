@@ -87,6 +87,44 @@ async function createDocument(
   return doc;
 }
 
+/**
+ * Resolves once diagnostics are reported for `uri`, an empty list included: the language client stores every
+ * report it pulls, so the event shows that the server has analyzed the document at least once. Subscribe before
+ * the document is written, so that no report is missed.
+ */
+function diagnosticsReported(uri: vscode.Uri, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      subscription.dispose();
+      reject(new Error(`No diagnostics were reported for ${uri.fsPath} within ${timeoutMs} ms`));
+    }, timeoutMs);
+    const subscription = vscode.languages.onDidChangeDiagnostics((event) => {
+      if (event.uris.some((changed) => changed.toString() === uri.toString())) {
+        clearTimeout(timer);
+        subscription.dispose();
+        resolve();
+      }
+    });
+  });
+}
+
+/**
+ * Writes `contents` as the only source of a project of its own, `fixturesRoot/<folder>`, and opens it.
+ * Its config file makes the folder a project that the language server analyzes on its own (specification
+ * 14 §7.6), so no document that another suite left in the test workspace's root project, such as a second
+ * `PROGRAM Main`, collides with the expanded snippet (W54: E104 "duplicate imported declaration of 'Main'").
+ */
+async function createProjectDocument(
+  fixturesRoot: vscode.Uri,
+  folder: string,
+  contents: string
+): Promise<vscode.TextDocument> {
+  const root = vscode.Uri.joinPath(fixturesRoot, folder);
+  await vscode.workspace.fs.createDirectory(root);
+  await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(root, "trust-lsp.toml"), Buffer.from("[project]\n"));
+  return createDocument(root, "expanded.st", contents);
+}
+
 suite("Snippet contributions (VS Code)", function () {
   this.timeout(30000);
   let fixturesRoot: vscode.Uri;
@@ -215,15 +253,23 @@ suite("Snippet contributions (VS Code)", function () {
     }
   });
 
-  test("expanded snippet bodies are syntactically valid ST", async () => {
+  test("expanded snippet bodies are syntactically valid ST", async function () {
+    // Each snippet's project may take the server a few seconds to find (createProjectDocument).
+    this.timeout(EXPECTED_PREFIXES.length * 35000);
     const snippets = readSnippetMap();
 
     for (const prefix of EXPECTED_PREFIXES) {
       const entry = snippets[prefix];
       assert.ok(entry, `Missing snippet '${prefix}'.`);
       const expanded = expandSnippetBody(entry.body);
-      const doc = await createDocument(fixturesRoot, `expanded-${prefix}.st`, expanded);
-      await waitForNoErrors(doc.uri);
+      const folder = `expanded-${prefix}`;
+      const reported = diagnosticsReported(vscode.Uri.joinPath(fixturesRoot, folder, "expanded.st"), 30000);
+      const doc = await createProjectDocument(fixturesRoot, folder, expanded);
+      // Without a report the wait below would pass before any analysis. The server finds the new project
+      // when it sees the config file and analyzes the document in it again; until then the document may sit
+      // in the workspace's root project, beside another suite's `PROGRAM Main`.
+      await reported;
+      await waitForNoErrors(doc.uri, 30000);
     }
   });
 });
