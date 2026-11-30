@@ -70,6 +70,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       browseTarget: ep.browseTarget,
       attention: ep.attention,
       adsSummary: ep.adsSummary,
+      summary: ep.summary,
       children: ep.children ? ep.children.map((s) => ({ ...s })) : undefined,
     })),
   };

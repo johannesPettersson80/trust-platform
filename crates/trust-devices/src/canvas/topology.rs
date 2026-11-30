@@ -1,14 +1,16 @@
 //! `trust-lsp.devicesTopology` (specification 25 §5.5 and §5.6): the canvas sends what the runtime
 //! that serves its live data, the open project's configuration and every other configured runtime
 //! answered, and gets back the merged topology and the fleet view it draws, with what the merged
-//! topology says about the ADS devices that its last search found. Nothing here reads a file, a
-//! socket or a clock.
+//! topology says about the ADS devices that its last search found and the add picker's groups of
+//! its catalog. Nothing here reads a file, a socket or a clock.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trust_runtime_client::{ControlError, TargetProbe};
 
+use super::add::{self, CanvasAddGroup};
 use super::ads_tags::{self, PortSelection};
+use super::catalog;
 use super::fleet::{self, CanvasFleet};
 use super::local::{
     self, CanvasFailure, CanvasManaged, CanvasSession, CanvasSetup, CanvasSimulator,
@@ -110,6 +112,9 @@ pub struct CanvasTopology {
     /// Each ADS device of `discovered`: whether a configured connection already serves it, and
     /// the tags already imported from it per ADS port.
     pub discovered: Vec<DiscoveredAds>,
+    /// The add picker's groups for the request's catalog (specification 25 §5.9); `None` while the
+    /// canvas holds no catalog.
+    pub add_groups: Option<Vec<CanvasAddGroup>>,
 }
 
 /// What the merged topology says about one result of the last search.
@@ -189,11 +194,13 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     }
     let topology_error = banner(&merged.issues);
     let configured = configured_connections(&merged);
+    let catalog = catalog::of(request.schema.as_ref());
     let mut fleet = fleet::project(
         &merged,
         request.run_mode,
         &request.search_query,
         request.failure.as_ref(),
+        catalog.as_ref(),
     );
     let mut faults = local::faults(&merged, request.failure.as_ref(), &request.setup);
     faults.append(&mut fleet.faults);
@@ -224,6 +231,7 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         fleet: (!fleet.hosts.is_empty()).then_some(fleet),
         topology_error,
         discovered,
+        add_groups: add::groups(catalog.as_ref()),
     }
 }
 

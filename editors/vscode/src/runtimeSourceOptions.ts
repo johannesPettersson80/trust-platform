@@ -13,7 +13,9 @@ export type RuntimeSourceOptions = {
 export function runtimeSourceOptionsForTarget(
   target?: vscode.Uri
 ): RuntimeSourceOptions {
-  const config = getTrustConfiguration();
+  // The three source settings are window settings (package.json gives them no folder scope), so every folder reads
+  // the same values; the runtime root is the target's workspace folder.
+  const config = getTrustConfiguration(target);
   const folder = target
     ? vscode.workspace.getWorkspaceFolder(target)
     : vscode.workspace.workspaceFolders?.[0];

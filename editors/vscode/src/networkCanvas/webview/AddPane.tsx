@@ -1,18 +1,19 @@
-import React, { useMemo, useState } from "react";
-import type { CommSchemaResponse } from "../../communication/schemaForm";
+import React, { useState } from "react";
+import type { CanvasAddGroup } from "../canvasCommands";
 import { protocolColor } from "./protocolMeta";
 import { encodePlantDragPayload, PLANT_DRAG_MIME } from "../plant/addFlow";
 import {
-  groupForAddPicker,
   plantPickerPresentation,
-  type AddPickerGroup,
+  simulationGroup,
+  SIMULATED_PLANT_ENTRY,
   type PlantPickerOption,
 } from "./grouping";
 
-// S-09 projects the backend protocol catalog into user-intent groups. The schema still owns ids and
-// setup fields; the picker owns only first-time-user wording and the beginner/advanced split.
+// The add picker (specification 25 §5.9): the server groups the catalog and words each entry
+// (`groups`); the pane draws them after the simulated plant's group and shows the advanced groups
+// only on request.
 export function AddPane({
-  schema,
+  groups,
   target,
   plantOption,
   onChoose,
@@ -22,7 +23,8 @@ export function AddPane({
   onDiscover,
   onClose,
 }: {
-  schema?: CommSchemaResponse;
+  /** The catalog's groups as the server grouped them; undefined while the canvas holds no catalog. */
+  groups?: readonly CanvasAddGroup[];
   target?: { id: string; name: string };
   plantOption?: PlantPickerOption;
   onChoose: (protocolId: string) => void;
@@ -33,37 +35,27 @@ export function AddPane({
   onClose: () => void;
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const protocols = useMemo(() => schema?.protocols ?? [], [schema]);
-  // A plant is a product action, not a communication protocol. It shares the
-  // picker presentation shape only so all choices keep one visual taxonomy.
-  const pickerItems = useMemo(
-    () => [
-      ...(plantOption
-        ? [{ id: "simulated_plant", title: "Simulated plant", purpose: "" }]
-        : []),
-      ...protocols,
-    ],
-    [plantOption, protocols]
-  );
-  const groups = useMemo(() => groupForAddPicker(pickerItems), [pickerItems]);
-  const visibleGroups = groups.filter((group) => !group.advanced || advancedOpen);
-  const advancedCount = groups
-    .filter((group) => group.advanced)
-    .reduce((count, group) => count + group.items.length, 0);
+  // A plant is a product action, not a communication protocol. Its group shares the entries'
+  // presentation only so all choices keep one visual taxonomy.
   const plantPresentation = plantOption
     ? plantPickerPresentation(plantOption)
     : undefined;
+  const shown = [
+    ...(plantPresentation ? [simulationGroup(plantPresentation.purpose)] : []),
+    ...(groups ?? []),
+  ];
+  const visibleGroups = shown.filter((group) => !group.advanced || advancedOpen);
+  const advancedCount = shown
+    .filter((group) => group.advanced)
+    .reduce((count, group) => count + group.entries.length, 0);
 
-  const renderItem = (item: AddPickerGroup<(typeof pickerItems)[number]>["items"][number]) => {
-    const isPlant = item.protocol.id === "simulated_plant";
+  const renderItem = (item: CanvasAddGroup["entries"][number]) => {
+    const isPlant = item.protocol === SIMULATED_PLANT_ENTRY;
     const disabled = isPlant && plantPresentation?.disabled === true;
-    const purpose = isPlant && plantPresentation
-      ? plantPresentation.purpose
-      : item.purpose;
     return (
     <button
-      key={item.protocol.id}
-      onClick={() => isPlant ? onChoosePlant?.() : onChoose(item.protocol.id)}
+      key={item.protocol}
+      onClick={() => isPlant ? onChoosePlant?.() : onChoose(item.protocol)}
       onKeyDown={(event) => {
         if (isPlant && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
@@ -85,14 +77,14 @@ export function AddPane({
       }}
       disabled={disabled}
       style={ITEM}
-      title={purpose}
+      title={item.purpose}
     >
-      <span style={{ ...BADGE, background: isPlant ? "var(--trust-accent)" : protocolColor(item.protocol.id) }}>{item.badge}</span>
+      <span style={{ ...BADGE, background: isPlant ? "var(--trust-accent)" : protocolColor(item.protocol) }}>{item.badge}</span>
       <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <span style={ITEM_TITLE}>{item.title}</span>
-        {purpose && (
+        {item.purpose && (
           <span style={ITEM_PURPOSE}>
-            {purpose}
+            {item.purpose}
           </span>
         )}
       </span>
@@ -127,22 +119,22 @@ export function AddPane({
         </p>
       </div>
       <div data-testid="add-picker-list" style={{ flex: 1, overflow: "auto", padding: "8px 10px" }}>
-        {groups.length === 0 && schema === undefined ? (
+        {shown.length === 0 && groups === undefined ? (
           <p style={EMPTY}>Catalog unavailable (needs a runtime that serves the schema).</p>
-        ) : groups.length === 0 ? (
+        ) : shown.length === 0 ? (
           <p style={EMPTY}>No device or connection types are available.</p>
         ) : (
           <>
           {visibleGroups.map((g) => (
-            <section key={g.key} role="group" aria-label={g.label} style={SECTION}>
+            <section key={g.label} role="group" aria-label={g.label} style={SECTION}>
               <div style={SECTION_HEADER}>
                 <span className="trust-section__title" style={SECTION_LABEL}>
                   {g.label}
                 </span>
                 <span style={SECTION_RULE} aria-hidden="true" />
-                <span style={SECTION_COUNT}>{g.items.length}</span>
+                <span style={SECTION_COUNT}>{g.entries.length}</span>
               </div>
-              {g.items.map(renderItem)}
+              {g.entries.map(renderItem)}
             </section>
           ))}
           {advancedCount > 0 && (
@@ -159,7 +151,7 @@ export function AddPane({
               </button>
             </section>
           )}
-          {schema === undefined && (
+          {groups === undefined && (
             <p style={EMPTY}>Device catalog unavailable. Project simulation remains configurable while the runtime is stopped.</p>
           )}
           </>

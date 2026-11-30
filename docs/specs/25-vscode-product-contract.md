@@ -1734,13 +1734,22 @@ notices:
   heading, detail and reachability; each runtime's product name, rolled-up
   health, control endpoint, managed state and whether `Identify` can be asked
   (§5.12); each connection's product name, health, whether it needs attention,
-  whether the search dims it, the target its browse pane opens with, and an ADS
-  client's summary (§5.13); the links, the shared and external systems; the
+  whether the search dims it, the target its browse pane opens with, an ADS
+  client's summary (§5.13), and for any other connection whose protocol the
+  catalog describes the summary of its settings that the panel's inspector
+  shows (§5.2); the links, the shared and external systems; the
   faults, one for a blocking start or Connect failure and one for the form's
   refused result, which belongs to the form and is hidden while the user edits
   it (§5.9); the banner and the summary. It also answers, for each result of
   the last search, whether a configured ADS connection already serves it, which
-  of its tags are imported, and why it can no longer be added (§2).
+  of its tags are imported, and why it can no longer be added (§2); and the
+  add picker's groups of the catalog, grouped and worded as the add dialog
+  groups them (§5.9), a catalog that predates the picker's words taking them
+  from the tool's own as in §5.14, and none while the canvas holds no catalog.
+  The canvas draws its Simulation group (specification 47 §3) before them; the
+  pane's own words, its title, the toggle of the advanced groups and its empty
+  states, are its presentation, which goes with the canvas when the redesigned
+  panel replaces it.
 - `trust-lsp.devicesCanvasAct` performs one action: `comm_apply`, `comm_test`
   and `comm_save` (a form applied or tested at the runtime that serves the live
   data, or saved into the project's files, its values converted by their
@@ -2046,7 +2055,12 @@ attached runtime's values while the session lasts (specification 14 §7.1.2);
 two sessions of one folder keep their own records, and the later serves the
 folder's documents.
 It names no token: the language server finds the token of the folder's own
-runtime itself.
+runtime itself. A Connect's attach session starts in the workspace folder of
+the runtime's project, which is the folder it names: the folder whose settings
+named the endpoint and token, the project folder of a managed runtime that
+Start started, or the folder whose settings Devices & Connections reads; that
+folder is the session's working folder and runtime root. The runtime-source
+options that an attach configuration carries win over the folder's settings.
 
 ### 6.9 Run targets and runtime requests
 

@@ -214,7 +214,7 @@ function Canvas() {
     }
     return false;
   }, []);
-  const { graph, schema, reachable, setupMessage, discoveredAds } = useCanvasHostState({
+  const { graph, schema, reachable, setupMessage, discoveredAds, addGroups } = useCanvasHostState({
     handleDiscoveryMessage,
     handleBrowseMessage,
     handleMessage: handlePlantMessage,
@@ -577,7 +577,7 @@ function Canvas() {
   }
   if (addSlot?.kind === "device") {
     drawerRoutes.addConnection = {
-      schema,
+      groups: addGroups,
       target: {
         id: addSlot.targetId ?? "",
         name: String((built.nodes.find((node) => node.id === addSlot.targetId)?.data as { label?: string } | undefined)?.label ?? "runtime"),

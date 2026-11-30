@@ -42,6 +42,12 @@ type OnlineConnection = {
   readonly authToken?: string;
   readonly problem?: string;
   readonly followsProject: boolean;
+  /**
+   * The folder of the runtime's project, where its attach session starts (specification 25 §6.8): the folder whose
+   * settings named the endpoint (runtimeConfigTarget), a managed runtime's project, or the folder Devices & Connections
+   * reads. Every caller states it, so that none falls back to the first folder unnoticed.
+   */
+  readonly target: vscode.Uri | undefined;
 };
 
 // The language server's answer to a Connect (`trust-lsp.runTargets`, action `connect`).
@@ -347,6 +353,7 @@ class RuntimeLifecycleService {
           authToken: connection.authToken,
           problem: connection.problem?.message,
           followsProject: !named,
+          target,
         },
         targetLabel
       );
@@ -359,13 +366,21 @@ class RuntimeLifecycleService {
   // at it only after a successful Connect (see startOnlineRuntime).
   async connectRemote(
     endpoint: string,
-    targetLabel?: string
+    targetLabel?: string,
+    project?: vscode.Uri
   ): Promise<RuntimeLifecycleResult> {
     const trimmed = endpoint.trim();
     // §0.6.8 — the token stored for that endpoint (legacy setting fallback), never plaintext-only. A blank endpoint
     // is the language server's to refuse.
     return this.startOnlineRuntime(
-      { endpoint: trimmed, authToken: await getControlAuthToken(trimmed), followsProject: false },
+      {
+        endpoint: trimmed,
+        authToken: await getControlAuthToken(trimmed),
+        followsProject: false,
+        // The caller that knows the runtime's project names it (a managed runtime, the canvas); else the folder
+        // whose settings Connect reads.
+        target: project ?? this.runtimeConfigTarget(),
+      },
       targetLabel
     );
   }
@@ -374,13 +389,15 @@ class RuntimeLifecycleService {
   // trust-runtime reports for the project at this attempt, as Start in online mode asks them, so a runtime that
   // restarted on another port is found, and a successful Connect leaves `runtime.controlEndpoint` empty.
   async connectProjectRuntime(targetLabel?: string): Promise<RuntimeLifecycleResult> {
-    const connection = await resolveProjectConnection(this.runtimeConfigTarget());
+    const target = this.runtimeConfigTarget();
+    const connection = await resolveProjectConnection(target);
     return this.startOnlineRuntime(
       {
         endpoint: connection.endpoint ?? "",
         authToken: connection.authToken,
         problem: connection.problem?.message,
         followsProject: true,
+        target,
       },
       targetLabel
     );
@@ -514,8 +531,12 @@ class RuntimeLifecycleService {
       return { ok: true, message: answer.failure.message };
     }
     const authToken = connection.authToken ?? "";
-    const runtimeOptions = runtimeSourceOptionsForTarget();
-    const folder = vscode.workspace.workspaceFolders?.[0];
+    // The session starts in the folder whose runtime settings named the endpoint, so that its runtime root and the
+    // language server's attach record name the runtime's project in a multi-root workspace too (G347).
+    const runtimeOptions = runtimeSourceOptionsForTarget(connection.target);
+    const folder =
+      (connection.target ? vscode.workspace.getWorkspaceFolder(connection.target) : undefined) ??
+      vscode.workspace.workspaceFolders?.[0];
     const debugConfig: vscode.DebugConfiguration = {
       type: DEBUG_TYPE,
       request: "attach",
