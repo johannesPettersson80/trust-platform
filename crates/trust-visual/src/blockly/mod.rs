@@ -17,6 +17,8 @@ mod lowering_tests;
 #[cfg(test)]
 mod math_tests;
 #[cfg(test)]
+mod procedure_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::direct_io::with_external_globals;
@@ -79,6 +81,10 @@ pub fn generate(workspace: &Json, base_name: &str) -> Result<Generated, Vec<Prob
             lines.push(format!("  {name} : {ty};"));
         }
         lines.push("END_VAR".to_owned());
+        lines.push(String::new());
+    }
+    for method in conversion.methods {
+        lines.push(method);
         lines.push(String::new());
     }
     lines.push("(* Generated from Blockly *)".to_owned());

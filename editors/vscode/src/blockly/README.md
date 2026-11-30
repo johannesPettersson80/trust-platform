@@ -61,6 +61,9 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 | `math_number_property` | `MOD` for even, odd and divisible by (integers only, a divisor not 0), comparisons with 0, `WHOLE` |
 | `logic_boolean`, `math_number`, `text` | literals (a number with a decimal point as `REAL#…`, text as an IEC string) |
 | `comment` | `(* text *)` |
+| `procedures_defnoreturn` / `procedures_defreturn` | `METHOD PRIVATE name [: type]` with `VAR_INPUT` for its parameters, before the body |
+| `procedures_callnoreturn` / `procedures_callreturn` | `name(param := value, …);` / `name(param := value, …)` |
+| `procedures_ifreturn` | `IF cond THEN name := value; RETURN; END_IF;` |
 
 Any other block becomes a comment and a warning, and so do a `controls_for` that counts by 0 and an
 `EXIT` or `CONTINUE` outside a loop. A declared variable without a type takes the type of the first

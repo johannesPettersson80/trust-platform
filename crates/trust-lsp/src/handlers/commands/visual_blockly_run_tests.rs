@@ -519,6 +519,179 @@ fn a_dint_and_a_real_mix_in_arithmetic_and_comparisons() {
     assert!(run.flag("above"));
 }
 
+/// A procedure definition with its parameters, statements and, for one with a result, its value.
+fn definition(
+    name: &str,
+    params: &[&str],
+    stack: Option<String>,
+    result: Option<String>,
+) -> String {
+    let kind = if result.is_some() {
+        "procedures_defreturn"
+    } else {
+        "procedures_defnoreturn"
+    };
+    let params: Vec<String> = params
+        .iter()
+        .map(|param| format!(r#"{{ "name": "{param}", "id": "{param}" }}"#))
+        .collect();
+    let mut inputs = Vec::new();
+    if let Some(stack) = stack {
+        inputs.push(format!(r#""STACK": {{ "block": {stack} }}"#));
+    }
+    if let Some(result) = result {
+        inputs.push(format!(r#""RETURN": {{ "block": {result} }}"#));
+    }
+    format!(
+        r#"{{ "id": "def-{name}", "type": "{kind}", "fields": {{ "NAME": "{name}" }}, "extraState": {{ "params": [{}] }}, "inputs": {{ {} }} }}"#,
+        params.join(", "),
+        inputs.join(", ")
+    )
+}
+
+/// A call of the procedure `name`, a value when `value`.
+fn procedure_call(name: &str, value: bool, arguments: Vec<String>) -> String {
+    let kind = if value {
+        "procedures_callreturn"
+    } else {
+        "procedures_callnoreturn"
+    };
+    let inputs: Vec<(String, String)> = arguments
+        .into_iter()
+        .enumerate()
+        .map(|(place, argument)| (format!("ARG{place}"), argument))
+        .collect();
+    let inputs: Vec<(&str, String)> = inputs
+        .iter()
+        .map(|(name, argument)| (name.as_str(), argument.clone()))
+        .collect();
+    let call = block(kind, "", &inputs);
+    let open = call.strip_suffix(" }").expect("a block object");
+    format!(r#"{open}, "extraState": {{ "name": "{name}" }} }}"#)
+}
+
+/// A `procedures_ifreturn` that gives `value` when `condition` holds.
+fn if_return(condition: String, value: String) -> String {
+    block(
+        "procedures_ifreturn",
+        "",
+        &[("CONDITION", condition), ("VALUE", value)],
+    )
+}
+
+/// `(a <op> b)` of `logic_compare` or `math_arithmetic`.
+fn binary(kind: &str, op: &str, a: String, b: String) -> String {
+    block(kind, &format!(r#""OP": "{op}""#), &[("A", a), ("B", b)])
+}
+
+/// §3.3: procedures are methods of the function block that the program calls. Worked by hand:
+/// `bump` adds `increment` = 3 to `count` at each call, so two calls make 6; `clamp` gives `low` below
+/// it, `high` above it and the value between, so 5, 50 and 120 in 10 to 90 give 10, 50 and 90; and
+/// `factorial` calls itself, 5! = 120. Catches procedures dropped, a return that does not leave
+/// its method (the clamps would give their value), arguments passed in the wrong order, and a
+/// procedure that cannot call itself.
+#[test]
+fn procedures_run_as_methods_of_the_function_block() {
+    let bump = definition(
+        "bump",
+        &[],
+        Some(block(
+            "math_change",
+            r#""VAR": { "id": "count" }"#,
+            &[("DELTA", get("increment"))],
+        )),
+        None,
+    );
+    let clamp = definition(
+        "clamp",
+        &["value", "low", "high"],
+        Some(then(
+            &if_return(
+                binary("logic_compare", "LT", get("value"), get("low")),
+                get("low"),
+            ),
+            &if_return(
+                binary("logic_compare", "GT", get("value"), get("high")),
+                get("high"),
+            ),
+        )),
+        Some(get("value")),
+    );
+    let factorial = definition(
+        "factorial",
+        &["n"],
+        Some(if_return(
+            binary("logic_compare", "LTE", get("n"), number("1")),
+            number("1"),
+        )),
+        Some(binary(
+            "math_arithmetic",
+            "MULTIPLY",
+            get("n"),
+            procedure_call(
+                "factorial",
+                true,
+                vec![binary("math_arithmetic", "MINUS", get("n"), number("1"))],
+            ),
+        )),
+    );
+    let clamped = |value: &str| {
+        procedure_call(
+            "clamp",
+            true,
+            vec![number(value), number("10"), number("90")],
+        )
+    };
+    let main = [
+        set("increment", number("3")),
+        set("count", number("0")),
+        procedure_call("bump", false, Vec::new()),
+        procedure_call("bump", false, Vec::new()),
+        set("below", clamped("5")),
+        set("between", clamped("50")),
+        set("above", clamped("120")),
+        set("five", procedure_call("factorial", true, vec![number("5")])),
+    ]
+    .into_iter()
+    .rev()
+    .reduce(|next, block| then(&block, &next))
+    .expect("statements");
+    let variables: Vec<String> = [
+        "increment",
+        "count",
+        "value",
+        "low",
+        "high",
+        "n",
+        "below",
+        "between",
+        "above",
+        "five",
+    ]
+    .iter()
+    .map(|name| format!(r#"{{ "id": "{name}", "name": "{name}" }}"#))
+    .collect();
+    let run = Run::new(&format!(
+        r#"{{ "blocks": {{ "languageVersion": 0, "blocks": [{bump}, {clamp}, {factorial}, {main}] }}, "variables": [{}] }}"#,
+        variables.join(", ")
+    ));
+    assert_eq!(run.errors, Vec::<RuntimeError>::new());
+    let values: Vec<(&str, i16)> = ["count", "below", "between", "above", "five"]
+        .into_iter()
+        .map(|name| (name, run.int(name)))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("count", 6),
+            ("below", 10),
+            ("between", 50),
+            ("above", 90),
+            ("five", 120),
+        ]
+    );
+}
+
 /// §3.3: a function outside its range faults truST where Blockly answers NaN or false: the square
 /// root of -4 is outside the real numbers (`Overflow`, specification 07), and divisible by a
 /// variable that holds 0 takes `MOD` by zero (`ModuloByZero`, `docs/IEC_DEVIATIONS.md` DEV-023;

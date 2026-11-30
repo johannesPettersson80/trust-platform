@@ -23,6 +23,7 @@
 //! gives it one. An unknown block becomes a comment and a warning; a chain that leads back to
 //! itself stops with a warning.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -34,8 +35,10 @@ use crate::{Json, Problem};
 
 mod instances;
 mod math;
+mod procedures;
 
 use instances::Standard;
+use procedures::Procedure;
 
 /// How deeply blocks may nest before the conversion stops with a warning. Inline blocks cannot
 /// nest deeper than the JSON reader allows; only chains joined by `next` ids can.
@@ -75,6 +78,8 @@ pub(super) struct Conversion {
     pub variables: Vec<(String, String)>,
     /// The function block instances in declaration order with their types.
     pub instances: Vec<(String, &'static str)>,
+    /// The methods of the workspace's procedures, in order.
+    pub methods: Vec<String>,
     /// The statements of the top-level chains, in order; a statement may span several lines.
     pub body: Vec<String>,
     /// The blocks the conversion could not express.
@@ -96,16 +101,25 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
     for root in roots {
         converter.register(root);
     }
+    converter.collect_procedures(roots);
     for root in roots {
         converter.infer(root);
+    }
+    converter.infer_procedures();
+    // The variables that a procedure's result types, now that the results have types.
+    if !converter.procedures.is_empty() {
+        for root in roots {
+            converter.infer(root);
+        }
     }
     for (_, ty) in &mut converter.variables {
         if ty.is_empty() {
             "BOOL".clone_into(ty);
         }
     }
+    let methods = converter.methods();
     let mut body = Vec::new();
-    for root in roots {
+    for root in roots.iter().filter(|root| !procedures::is_definition(root)) {
         body.extend(converter.statement_chain(root));
     }
     Ok(Conversion {
@@ -115,6 +129,7 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
             .iter()
             .map(|(name, standard)| (name.clone(), standard.type_name()))
             .collect(),
+        methods,
         body,
         errors: converter.errors,
     })
@@ -287,6 +302,17 @@ struct Converter<'a> {
     loop_depth: usize,
     /// The function block instances that the blocks name, in the order they first name them.
     instances: Vec<(String, Standard)>,
+    /// The procedures that the workspace defines, in order.
+    procedures: Vec<Procedure<'a>>,
+    /// The calls of procedures, in the order a walk of the roots meets them.
+    calls: Vec<&'a Json>,
+    /// The procedure whose method is being converted.
+    current_procedure: Option<usize>,
+    /// Whether the procedures' parameters have their types, which their results' types read.
+    procedures_typed: bool,
+    /// The procedures whose result is being typed, so that a procedure that calls itself there
+    /// does not type itself without end.
+    typing_procedures: RefCell<HashSet<usize>>,
     errors: Vec<String>,
 }
 
@@ -543,6 +569,9 @@ impl<'a> Converter<'a> {
                     .filter(|ty| !ty.is_empty())
                     .map(str::to_owned);
             }
+            "procedures_callreturn" => {
+                return self.procedure_result_type(&procedures::call_name(block));
+            }
             _ => return None,
         };
         Some(ty.to_owned())
@@ -634,6 +663,11 @@ impl<'a> Converter<'a> {
             "math_number_property" => self.math_number_property(block),
             "timer_ton" => self.instance_call(block, Standard::Ton),
             "counter_ctu" => self.instance_call(block, Standard::Ctu),
+            "procedures_callnoreturn" => self.procedure_call(block, true),
+            "procedures_callreturn" => self.procedure_call(block, false),
+            "procedures_ifreturn" => self.procedure_return(block),
+            // A definition is a method, never a statement of a chain.
+            "procedures_defnoreturn" | "procedures_defreturn" => String::new(),
             "math_change" => {
                 let name = self.variable_name(field(block, "VAR"));
                 let delta = self.plugged_code(block, "DELTA", "0");
