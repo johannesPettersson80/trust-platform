@@ -2243,7 +2243,7 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       assert.ok(!src.includes(copy), `node inspector rows keep no copy of the server's wording: found ${copy}`);
     }
     const layout = readSrc("networkCanvas/webview/layout.ts");
-    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole"]) {
+    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole", 'link.role === "server"']) {
       assert.ok(!layout.includes(copy), `an external node's words are the server's: found ${copy}`);
     }
     // An endpoint's summary rows, product labels included, are the server's (specification 25

@@ -518,8 +518,8 @@ export function buildGraph(
           ? t.danger
           : protocolColor(link.protocol);
     const marker = { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 };
-    // truST as server → clients connect INBOUND (arrow points at truST); else outbound.
-    const inbound = link.role === "server";
+    // The end the arrow points at is the server's, by the link's direction (specification 25 §5.7).
+    const arrow = link.arrow ?? "none";
     edges.push({
       id: link.id,
       source: link.from,
@@ -535,8 +535,8 @@ export function buildGraph(
         centerY: channelTop + lane * LANE_GAP,
         dimmed: linkDimmed(link),
       },
-      markerStart: inbound ? marker : undefined,
-      markerEnd: inbound ? undefined : marker,
+      markerStart: arrow === "from" ? marker : undefined,
+      markerEnd: arrow === "to" ? marker : undefined,
     });
   });
 

@@ -244,9 +244,11 @@ export interface NCLink {
   status: string;
   detail?: string;
   secure: boolean;
-  // Its status's word and its hover text, as the server words them (specification 25 §5.15).
+  // Its status's word, its hover text and the end its arrow points at, as the server gives them
+  // (specification 25 §5.7 and §5.15).
   statusWord?: string;
   hoverText?: string;
+  arrow?: "from" | "to" | "none";
   dimmed?: boolean;
 }
 

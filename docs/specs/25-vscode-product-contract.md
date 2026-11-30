@@ -1749,7 +1749,8 @@ notices:
   its state and detail as a link to it shows them on hover; each node's hover
   card, as the panel's hover card of the item words it; the
   links, each with its status's word and its status and detail on hover as the
-  panel words them (§5.5); the shared and external
+  panel words them (§5.5), and the end its arrow points at by its direction
+  (§5.7); the shared and external
   systems, each with its label, what it presents and its inspector's rows as
   the panel's card of the system words them (§5.7); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the

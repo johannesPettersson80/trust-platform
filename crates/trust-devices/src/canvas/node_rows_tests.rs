@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use super::tests::{answered, connection, endpoint, fleet_of, runtime};
 use super::{CanvasFleet, ExternalView, FleetHostView};
+use crate::view::types::ArrowAt;
 use crate::view::types::Row;
 
 /// A `fleet.topology` report of the Linux `x86_64` computer `plc-01` at 10.0.0.5, running the
@@ -325,5 +326,92 @@ fn every_node_carries_the_panels_hover_rows_and_role_words() {
             ("State", "Connected"),
             ("Scope", "external system"),
         ]
+    );
+}
+
+#[test]
+fn a_link_points_its_arrow_by_its_direction() {
+    // Specification 25 §5.7: the arrow points at the counterpart for `outbound` traffic, at the
+    // runtime's end for `inbound` traffic, and a link of another direction, such as
+    // `publish_subscribe`, has none. A wrong implementation guesses it from the runtime's role (an
+    // MQTT client's publish/subscribe link would point outward) or draws every link outward.
+    let link = |id: &str, from: &str, to: &str, protocol: &str, role: &str, direction: &str| {
+        json!({
+            "id": id, "from": from, "to": to, "protocol": protocol, "role": role,
+            "direction": direction, "same_host": false, "status": "connected", "secure": false,
+        })
+    };
+    let system = |id: &str, name: &str| json!({ "id": id, "name": name, "kind": "server", "direction": "outbound" });
+    let fleet = fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:opcua_client:0",
+                "opcua_client",
+                "PLC A link",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:opcua:0",
+                "opcua",
+                "Server",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker link",
+                "connected",
+                "Up.",
+            ),
+        ],
+        &json!([
+            link(
+                "link:plc-a",
+                "endpoint:RESOURCE:opcua_client:0",
+                "external:plc-a",
+                "opcua_client",
+                "client",
+                "outbound"
+            ),
+            link(
+                "link:scada",
+                "endpoint:RESOURCE:opcua:0",
+                "external:scada",
+                "opcua",
+                "server",
+                "inbound"
+            ),
+            link(
+                "link:broker",
+                "endpoint:RESOURCE:mqtt:0",
+                "external:broker",
+                "mqtt",
+                "client",
+                "publish_subscribe"
+            ),
+        ]),
+        &json!([
+            system("external:plc-a", "PLC A"),
+            system("external:scada", "SCADA"),
+            system("external:broker", "Broker")
+        ]),
+    ));
+    let arrow = |to: &str| {
+        fleet
+            .links
+            .iter()
+            .find(|link| link.to == to)
+            .unwrap_or_else(|| panic!("a link to {to} in {:?}", fleet.links))
+            .arrow
+    };
+    assert_eq!(
+        [
+            arrow("external:plc-a"),
+            arrow("external:scada"),
+            arrow("external:broker")
+        ],
+        [ArrowAt::To, ArrowAt::From, ArrowAt::None]
     );
 }

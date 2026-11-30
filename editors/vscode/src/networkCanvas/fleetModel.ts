@@ -151,6 +151,8 @@ export interface CanvasFleetLink {
   readonly statusWord: string;
   /** Its status and detail as the panel's hover shows them. */
   readonly hoverText: string;
+  /** The end its arrow points at, by its direction: `to` the counterpart, `from` it, or `none`. */
+  readonly arrow: "from" | "to" | "none";
 }
 
 export interface CanvasFleetExternal {

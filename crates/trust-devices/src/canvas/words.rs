@@ -54,6 +54,7 @@ pub(super) fn link_view(link: &FleetLink) -> FleetLinkView {
         secure: link.secure,
         status_word: panel.status.map(|status| status.word).unwrap_or_default(),
         hover_text: panel.hover_text.unwrap_or_default(),
+        arrow: panel.arrow,
     }
 }
 
