@@ -428,6 +428,16 @@ impl<'a> Converter<'a> {
         self.procedures[index].param_types[place].clone()
     }
 
+    /// The names of the procedures and of their parameters and inputs, which a method of the same
+    /// name would clash with or be hidden by inside a procedure.
+    pub(super) fn procedure_names(&self) -> impl Iterator<Item = &String> {
+        self.procedures.iter().flat_map(|procedure| {
+            std::iter::once(&procedure.name)
+                .chain(&procedure.params)
+                .chain(&procedure.inputs)
+        })
+    }
+
     /// The methods of the workspace's procedures, in order: a procedure Structured Text cannot
     /// declare is a comment.
     pub(super) fn methods(&mut self) -> Vec<String> {

@@ -351,8 +351,8 @@ fn math_number_property_tests_integers_with_mod() {
 #[test]
 fn a_number_property_that_structured_text_cannot_test_is_a_warning() {
     // §3.3: MOD takes integers, so EVEN, ODD and DIVISIBLE_BY of a REAL become a comment and a
-    // warning, and so does PRIME, which has no Structured Text expression. Catches a REAL passed
-    // to MOD, which truST refuses, and a prime test dropped without a word.
+    // warning, and so does PRIME, whose method takes a DINT. Catches a REAL passed to MOD, which
+    // truST refuses, and a REAL passed to the prime test's DINT input.
     let property = |id: &str, name: &str, value: String| {
         function(
             id,
@@ -374,7 +374,7 @@ fn a_number_property_that_structured_text_cannot_test_is_a_warning() {
     );
     let program = chain(vec![
         set("s1", "even", property("f1", "EVEN", get("g1", "level"))),
-        set("s2", "prime", property("f2", "PRIME", get("g2", "count"))),
+        set("s2", "prime", property("f2", "PRIME", get("g2", "level"))),
         set("s3", "fifth", divisible),
     ]);
     let (body, warnings) = generated(&workspace(
@@ -390,14 +390,14 @@ fn a_number_property_that_structured_text_cannot_test_is_a_warning() {
     assert_eq!(
         statements(&body),
         "even := (* The even and odd tests take an integer *);\n\
-         prime := (* The prime test has no Structured Text expression *);\n\
+         prime := (* The prime test takes an integer *);\n\
          fifth := (* The divisible-by test takes integers *);"
     );
     assert_eq!(
         warnings,
         [
             "The even and odd tests take an integer: f1",
-            "The prime test has no Structured Text expression: f2",
+            "The prime test takes an integer: f2",
             "The divisible-by test takes integers: f3",
         ]
     );
@@ -679,4 +679,83 @@ fn a_number_test_of_another_type_is_a_warning() {
             "The even and odd tests take an integer: f2",
         ]
     );
+}
+
+#[test]
+fn the_prime_test_calls_one_method_that_the_companion_declares() {
+    // §3.3: Structured Text has no prime function, so the companion declares the private method
+    // `is_prime` once, after the variables and before the body, and each PRIME block calls it with
+    // its value: an INT and a number widen to its DINT input, and a UDINT goes through
+    // UDINT_TO_DINT. Below 2 nothing is prime, 2 and 3 are, and an odd number from 5 is when no
+    // odd divisor up to its square root divides it, bounded by `divisor <= n / divisor`. Catches a
+    // method declared twice, a UDINT passed to a DINT input, which truST refuses, and a bound
+    // `divisor * divisor <= n`, which overflows a DINT near its largest prime.
+    let prime = |id: &str, value: String| {
+        function(
+            id,
+            "math_number_property",
+            "PROPERTY",
+            "PRIME",
+            "NUMBER_TO_CHECK",
+            value,
+        )
+    };
+    let program = chain(vec![
+        set("s1", "small", prime("f1", get("g1", "count"))),
+        set("s2", "large", prime("f2", get("g2", "big"))),
+        set("s3", "seven", prime("f3", number("n3", "7"))),
+    ]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("count", "INT"),
+            ("big", "UDINT"),
+            ("small", ""),
+            ("large", ""),
+            ("seven", ""),
+        ],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  count : INT;\n  big : UDINT;\n  small : BOOL;\n  large : BOOL;\n  seven : BOOL;\n\
+         END_VAR\n\n\
+         METHOD PRIVATE is_prime : BOOL\nVAR_INPUT\n  n : DINT;\nEND_VAR\nVAR\n  divisor : DINT;\n\
+         END_VAR\nis_prime := FALSE;\nIF (n < 2) THEN\n  RETURN;\nEND_IF;\nIF (n < 4) THEN\n  \
+         is_prime := TRUE;\n  RETURN;\nEND_IF;\nIF ((n MOD 2) = 0) THEN\n  RETURN;\nEND_IF;\n\
+         divisor := 3;\nWHILE (divisor <= (n / divisor)) DO\n  IF ((n MOD divisor) = 0) THEN\n    \
+         RETURN;\n  END_IF;\n  divisor := (divisor + 2);\nEND_WHILE;\nis_prime := TRUE;\n\
+         END_METHOD\n\n(* Generated from Blockly *)\n\n\
+         small := is_prime(n := count);\n\
+         large := is_prime(n := UDINT_TO_DINT(big));\n\
+         seven := is_prime(n := 7);"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn the_prime_method_takes_a_name_that_nothing_else_has() {
+    // §3.3 and IEC 61131-3 §6.1.2: a variable named `IS_PRIME` (names compare without case) keeps
+    // its name, so the method is `is_prime_2`. Catches a method that clashes with a variable.
+    let program = chain(vec![set(
+        "s1",
+        "result",
+        function(
+            "f1",
+            "math_number_property",
+            "PROPERTY",
+            "PRIME",
+            "NUMBER_TO_CHECK",
+            get("g1", "IS_PRIME"),
+        ),
+    )]);
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[("IS_PRIME", "INT"), ("result", "")],
+    ));
+    assert!(
+        body.contains("METHOD PRIVATE is_prime_2 : BOOL\n"),
+        "{body}"
+    );
+    assert_eq!(statements(&body), "result := is_prime_2(n := IS_PRIME);");
+    assert_eq!(warnings, Vec::<String>::new());
 }
