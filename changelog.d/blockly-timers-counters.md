@@ -2,7 +2,8 @@
 
 - Blockly: the `TON` block of PLC Timers and the `CTU` block of PLC Counters become Structured Text. Each calls the
   timer or counter that its name names, which keeps its state from scan to scan, and the variable in `Q` gets the
-  output. `PT` counts milliseconds, and the block now says so. Before, each became a comment and a warning.
+  output. `PT` counts milliseconds, and the block now says so; a negative preset counts as zero, as the timer reads it.
+  Before, each became a comment and a warning.
   `examples/blockly` gains an LED blink with a timer and a press counter with a counter, both tested.
 
 ### Fixed

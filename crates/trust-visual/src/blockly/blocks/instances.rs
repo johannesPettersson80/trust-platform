@@ -3,7 +3,8 @@
 //! `Q` into the variable its `Q` field chooses. The companion declares each instance once, after
 //! the variables.
 
-use super::{field, field_text, plugged_value, Converter};
+use super::{field, field_text, plugged_value, Converter, INTEGER_TYPES};
+use crate::js;
 use crate::naming::{comment_text, is_st_identifier};
 use crate::Json;
 
@@ -90,9 +91,11 @@ impl<'a> Converter<'a> {
             })
     }
 
-    /// The `PT` of a `timer_ton`, in milliseconds: a whole number of 0 or more as a `TIME`
-    /// literal, any other value through `DWORD_TO_TIME`, a `REAL` one rounded to an integer
-    /// first because `REAL_TO_DWORD` transfers its bits (specification 07 §2.3).
+    /// The `PT` of a `timer_ton`, in milliseconds (specification 17 §3.3): a whole number of 0 or
+    /// more as a `TIME` literal, a negative number `T#0ms`, as a TON reads a negative preset as
+    /// zero; any other value through `<type>_TO_DWORD` and `DWORD_TO_TIME`, a signed or `REAL`
+    /// one held at 0 or more by `MAX`, and a `REAL` one rounded to a `DINT` first, because
+    /// `REAL_TO_DWORD` transfers its bits (specification 07 §2.3).
     fn preset_time(&mut self, block: &'a Json) -> String {
         let Some(value) = plugged_value(block, "PT") else {
             return "T#0ms".to_owned();
@@ -102,27 +105,39 @@ impl<'a> Converter<'a> {
             if number.bytes().all(|byte| byte.is_ascii_digit()) {
                 return format!("T#{number}ms");
             }
+            // A TON reads a negative preset as zero.
+            if js::number_from_text(&number).is_some_and(|number| number < 0.0) {
+                return "T#0ms".to_owned();
+            }
         }
-        let real = self.expression_type(Some(value)).as_deref() == Some("REAL");
+        let ty = self.expression_type(Some(value));
         let code = self.block_code(value);
-        if real {
-            format!("DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT({code})))")
-        } else {
-            format!("DWORD_TO_TIME(INT_TO_DWORD({code}))")
+        match ty.as_deref() {
+            Some("REAL") => format!("DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT({code}), 0)))"),
+            Some(unsigned @ ("USINT" | "UINT" | "UDINT" | "ULINT")) => {
+                format!("DWORD_TO_TIME({unsigned}_TO_DWORD({code}))")
+            }
+            Some(signed) if INTEGER_TYPES.contains(&signed) => {
+                format!("DWORD_TO_TIME({signed}_TO_DWORD(MAX({code}, 0)))")
+            }
+            _ => format!("DWORD_TO_TIME(INT_TO_DWORD(MAX({code}, 0)))"),
         }
     }
 
-    /// The `PV` of a `counter_ctu`, an `INT`: a `REAL` value rounded by `REAL_TO_INT`.
+    /// The `PV` of a `counter_ctu`, an `INT`: a value of another integer type through its
+    /// `<type>_TO_INT`, a `REAL` one rounded by `REAL_TO_INT`.
     fn preset_count(&mut self, block: &'a Json) -> String {
         let Some(value) = plugged_value(block, "PV") else {
             return "0".to_owned();
         };
-        let real = self.expression_type(Some(value)).as_deref() == Some("REAL");
+        let ty = self.expression_type(Some(value));
         let code = self.block_code(value);
-        if real {
-            format!("REAL_TO_INT({code})")
-        } else {
-            code
+        match ty.as_deref() {
+            Some("REAL") => format!("REAL_TO_INT({code})"),
+            Some(other) if other != "INT" && INTEGER_TYPES.contains(&other) => {
+                format!("{other}_TO_INT({code})")
+            }
+            _ => code,
         }
     }
 }

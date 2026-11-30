@@ -584,10 +584,13 @@ fn a_timer_calls_its_ton_instance_and_copies_its_q() {
 
 #[test]
 fn a_timer_converts_a_computed_preset_from_milliseconds() {
-    // §3.3 with specification 07 §2.3 and §2.4: an INT value becomes
-    // DWORD_TO_TIME(INT_TO_DWORD(pt)), and a REAL one, a decimal number among them, is rounded to
-    // an integer first, DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT(pt))). Catches a REAL preset
-    // passed through REAL_TO_DWORD, which transfers its bits, and a computed preset written as a
+    // §3.3 with specification 07 §2.3 and §2.4: a value of an integer type T becomes
+    // DWORD_TO_TIME(T_TO_DWORD(MAX(pt, 0))), without the MAX for an unsigned type, and a REAL one,
+    // a decimal number among them, is rounded to a DINT first, DWORD_TO_TIME(DINT_TO_DWORD(
+    // MAX(REAL_TO_DINT(pt), 0))); a negative number is T#0ms, as a TON reads a negative preset as
+    // zero; arithmetic over a DINT variable is a DINT. Catches a REAL preset passed through
+    // REAL_TO_DWORD, which transfers its bits, a DINT passed to INT_TO_DWORD, which the compiler
+    // refuses, a negative preset turned into a timer of 49 days, and a computed preset written as a
     // TIME literal.
     let scaled = block(
         "mul",
@@ -595,22 +598,43 @@ fn a_timer_converts_a_computed_preset_from_milliseconds() {
         r#""OP": "MULTIPLY""#,
         &[("A", get("d", "delay")), ("B", number("k", "1.5"))],
     );
-    let program = then(
-        &timer("t1", "a", "a_q", &[("PT", get("pt1", "delay"))]),
-        &then(
-            &timer("t2", "b", "b_q", &[("PT", scaled)]),
-            &timer("t3", "c", "c_q", &[("PT", number("half", "2.5"))]),
-        ),
+    let seconds = block(
+        "secs",
+        "math_arithmetic",
+        r#""OP": "MULTIPLY""#,
+        &[("A", get("s", "secs")), ("B", number("ms", "1000"))],
     );
-    let (body, warnings) = generated(&workspace(
-        &[program],
-        &[
-            ("delay", "INT"),
-            ("a_q", "BOOL"),
-            ("b_q", "BOOL"),
-            ("c_q", "BOOL"),
-        ],
-    ));
+    let presets = [
+        ("a", get("pt1", "delay")),
+        ("b", scaled),
+        ("c", number("half", "2.5")),
+        ("d", get("pt4", "long_delay")),
+        ("e", seconds),
+        ("f", number("negative", "-5")),
+        ("g", get("pt7", "unsigned_delay")),
+    ];
+    let program = presets
+        .into_iter()
+        .map(|(name, preset)| {
+            timer(
+                &format!("t-{name}"),
+                name,
+                &format!("{name}_q"),
+                &[("PT", preset)],
+            )
+        })
+        .rev()
+        .reduce(|next, block| then(&block, &next))
+        .expect("a chain");
+    let mut variables = vec![
+        ("delay", "INT"),
+        ("long_delay", "DINT"),
+        ("secs", "DINT"),
+        ("unsigned_delay", "UDINT"),
+    ];
+    let outputs = ["a_q", "b_q", "c_q", "d_q", "e_q", "f_q", "g_q"];
+    variables.extend(outputs.iter().map(|output| (*output, "BOOL")));
+    let (body, warnings) = generated(&workspace(&[program], &variables));
     let calls: Vec<&str> = body
         .lines()
         .filter(|line| line.contains("(IN :="))
@@ -618,9 +642,13 @@ fn a_timer_converts_a_computed_preset_from_milliseconds() {
     assert_eq!(
         calls,
         [
-            "a(IN := FALSE, PT := DWORD_TO_TIME(INT_TO_DWORD(delay)));",
-            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT((delay * 1.5)))));",
-            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT(2.5))));",
+            "a(IN := FALSE, PT := DWORD_TO_TIME(INT_TO_DWORD(MAX(delay, 0))));",
+            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT((delay * 1.5)), 0))));",
+            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(2.5), 0))));",
+            "d(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(long_delay, 0))));",
+            "e(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX((secs * 1000), 0))));",
+            "f(IN := FALSE, PT := T#0ms);",
+            "g(IN := FALSE, PT := DWORD_TO_TIME(UDINT_TO_DWORD(unsigned_delay)));",
         ]
     );
     assert_eq!(warnings, Vec::<String>::new());
@@ -630,8 +658,8 @@ fn a_timer_converts_a_computed_preset_from_milliseconds() {
 fn a_counter_calls_its_ctu_instance_and_copies_its_q() {
     // §3.3: name(CU := cu, R := r, PV := pv); and q := name.Q;, with name : CTU; declared; an
     // empty CU or R reads FALSE and an empty PV 0; PV is an INT (IEC 61131-3 Table 45), so a REAL
-    // one becomes REAL_TO_INT(pv). Catches the earlier comment, CU and R swapped, and a REAL
-    // passed to the INT preset.
+    // one becomes REAL_TO_INT(pv) and a DINT one DINT_TO_INT(pv). Catches the earlier comment, CU
+    // and R swapped, and a REAL or a DINT passed to the INT preset, which the compiler refuses.
     let presses = counter(
         "c1",
         "presses",
@@ -644,40 +672,46 @@ fn a_counter_calls_its_ctu_instance_and_copies_its_q() {
     );
     let rounded = counter("c2", "half", "half_q", &[("PV", number("pv", "2.5"))]);
     let idle = counter("c3", "idle", "idle_q", &[]);
+    let wide = counter("c4", "wide", "wide_q", &[("PV", get("lim", "limit"))]);
     let (body, warnings) = generated(&workspace(
-        &[then(&presses, &then(&rounded, &idle))],
+        &[then(&presses, &then(&rounded, &then(&idle, &wide)))],
         &[
             ("button", "BOOL"),
             ("clear", "BOOL"),
             ("done", ""),
             ("half_q", ""),
             ("idle_q", ""),
+            ("limit", "DINT"),
+            ("wide_q", ""),
         ],
     ));
     assert_eq!(
         body,
         "\nVAR\n  button : BOOL;\n  clear : BOOL;\n  done : BOOL;\n  half_q : BOOL;\n  idle_q : BOOL;\
-         \n  presses : CTU;\n  half : CTU;\n  idle : CTU;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
+         \n  limit : DINT;\n  wide_q : BOOL;\n  presses : CTU;\n  half : CTU;\n  idle : CTU;\n  wide : CTU;\
+         \nEND_VAR\n\n(* Generated from Blockly *)\n\n\
          presses(CU := button, R := clear, PV := 5);\ndone := presses.Q;\n\
          half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(2.5));\nhalf_q := half.Q;\n\
-         idle(CU := FALSE, R := FALSE, PV := 0);\nidle_q := idle.Q;"
+         idle(CU := FALSE, R := FALSE, PV := 0);\nidle_q := idle.Q;\n\
+         wide(CU := FALSE, R := FALSE, PV := DINT_TO_INT(limit));\nwide_q := wide.Q;"
     );
     assert_eq!(warnings, Vec::<String>::new());
 }
 
 #[test]
 fn blocks_of_one_name_call_one_instance_and_a_name_must_fit() {
-    // §3.3: blocks with one NAME call that one instance, declared once; a NAME that is no
-    // identifier (IEC 61131-3 §6.1.2: a space, a trailing underscore, a keyword), that a variable
-    // has (compared without case, §6.1.2), or that names an instance of the other block makes its
-    // block a comment and a warning. Catches a second declaration of one instance, which does not
-    // compile, a name the compiler would refuse, and a block dropped without a word.
+    // §3.3: blocks with one NAME call that one instance, declared once, names compared without
+    // case (IEC 61131-3 §6.1.2); a NAME that is no identifier (§6.1.2: a space, a trailing
+    // underscore, a keyword), that a variable has, or that names an instance of the other block
+    // makes its block a comment and a warning. Catches a second declaration of one instance, also
+    // as `Pulse` beside `pulse`, which does not compile, a name the compiler would refuse, and a
+    // block dropped without a word.
     let program = then(
         &timer("t1", "pulse", "lamp", &[("PT", number("p1", "100"))]),
         &then(
-            &timer("t2", "pulse", "lamp", &[("PT", number("p2", "200"))]),
+            &timer("t2", "Pulse", "lamp", &[("PT", number("p2", "200"))]),
             &then(
-                &counter("c1", "pulse", "lamp", &[]),
+                &counter("c1", "PULSE", "lamp", &[]),
                 &then(
                     &timer("t3", "my timer", "lamp", &[]),
                     &then(
@@ -696,8 +730,8 @@ fn blocks_of_one_name_call_one_instance_and_a_name_must_fit() {
         body,
         "\nVAR\n  lamp : BOOL;\n  pulse : TON;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
          pulse(IN := FALSE, PT := T#100ms);\nlamp := pulse.Q;\n\
-         pulse(IN := FALSE, PT := T#200ms);\nlamp := pulse.Q;\n\
-         (* The CTU block's name pulse already names a TON *)\n\
+         Pulse(IN := FALSE, PT := T#200ms);\nlamp := Pulse.Q;\n\
+         (* The CTU block's name PULSE already names a TON *)\n\
          (* The TON block's name is no identifier: 'my timer' *)\n\
          (* The TON block's name is no identifier: 'timer_' *)\n\
          (* The CTU block's name is no identifier: 'IF' *)\n\
@@ -706,11 +740,38 @@ fn blocks_of_one_name_call_one_instance_and_a_name_must_fit() {
     assert_eq!(
         warnings,
         [
-            "The CTU block's name pulse already names a TON",
+            "The CTU block's name PULSE already names a TON",
             "The TON block's name is no identifier: 'my timer'",
             "The TON block's name is no identifier: 'timer_'",
             "The CTU block's name is no identifier: 'IF'",
             "The TON block's name LAMP is also a variable's name",
         ]
     );
+}
+
+#[test]
+fn a_timer_inside_an_if_keeps_its_call_and_its_q_in_the_branch() {
+    // §3.3: a timer block is two statements, the call and the copy of Q, and both belong to the
+    // branch that holds the block. Catches the copy of Q left outside the IF, where it would run
+    // whether or not the branch calls the timer.
+    let guarded = block(
+        "if",
+        "controls_if",
+        "",
+        &[
+            ("IF0", get("c", "ready")),
+            (
+                "DO0",
+                timer("t", "delay", "done", &[("PT", number("pt", "100"))]),
+            ),
+        ],
+    );
+    let (body, warnings) = generated(&workspace(&[guarded], &[("ready", "BOOL"), ("done", "")]));
+    assert!(
+        body.ends_with(
+            "IF ready THEN\n  delay(IN := FALSE, PT := T#100ms);\n  done := delay.Q;\nEND_IF;"
+        ),
+        "{body}"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
 }

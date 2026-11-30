@@ -145,17 +145,22 @@ Each block becomes this Structured Text:
   comment and a warning; names compare without case (§6.1.2). The variable
   chosen in `Q` takes the output `Q`, a `BOOL`.
 - `PT` counts milliseconds, as truST's `DWORD_TO_TIME` reads them
-  (specification 07 §2.4): a whole number of 0 or more becomes the literal
-  `T#<n>ms`; any other `INT` value becomes `DWORD_TO_TIME(INT_TO_DWORD(pt))`,
-  and a `REAL` one `DWORD_TO_TIME(DINT_TO_DWORD(REAL_TO_DINT(pt)))`, rounded to
-  the millisecond, because `REAL_TO_DWORD` transfers the bit pattern, not the
-  number (specification 07 §2.3). `PV` is an `INT` (Table 45), so a `REAL`
-  value becomes `REAL_TO_INT(pv)`. `CTU` counts the rising edges of `CU`, so
-  one counter block called once per scan counts each press once.
+  (specification 07 §2.4), and a TON reads a negative preset as zero: a whole
+  number of 0 or more becomes the literal `T#<n>ms` and a negative number
+  `T#0ms`. Any other value of an integer type `T` becomes
+  `DWORD_TO_TIME(T_TO_DWORD(MAX(pt, 0)))`, without the `MAX` for an unsigned
+  type, and a `REAL` one `DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(pt),
+  0)))`, rounded to the millisecond, because `REAL_TO_DWORD` transfers the bit
+  pattern, not the number (specification 07 §2.3). `PV` is an `INT` (Table
+  45), so a value of another integer type `T` becomes `T_TO_INT(pv)` and a
+  `REAL` one `REAL_TO_INT(pv)`. `CTU` counts the rising edges of `CU`, so one
+  counter block called once per scan counts each press once.
 - An untyped variable takes the type of the first value assigned to it. By a
   `variables_set`, that is `BOOL` for a comparison, a logic operation, a
   negation, a Boolean or an input, `REAL` for a number with a decimal point,
-  and `INT` for other numbers and for arithmetic; as the control variable of a
+  `INT` for other numbers, and for arithmetic `REAL` when an operand is
+  `REAL`, else the integer type of an operand that is no number, as a number
+  adapts to it, else `INT`; as the control variable of a
   `controls_for`, the type its bullet above gives; by a `math_change`, the type
   of the sum, `REAL` when its `DELTA` is `REAL` and `INT` otherwise; as the `Q`
   of a `timer_ton` or `counter_ctu`, `BOOL`. A variable that nothing assigns is

@@ -59,7 +59,7 @@ pub fn is_simple_identifier(text: &str) -> bool {
 }
 
 /// Whether `text`, as it is, is one Structured Text identifier as truST's lexer reads it: letters,
-/// digits and single underscores, neither leading nor trailing (IEC 61131-3 §6.1.2), and no
+/// digits and single underscores, none trailing and no two together (IEC 61131-3 §6.1.2), and no
 /// keyword.
 #[must_use]
 pub fn is_st_identifier(text: &str) -> bool {

@@ -36,8 +36,8 @@ from scan to scan, so the program takes one step per scan and never waits inside
 
 The `TON` block named `timer` starts while its own `Q` is FALSE. When its 500 ms have passed, `Q` is
 TRUE for one scan: the `if` toggles `led_state`, and in the next scan `NOT timer_q` turns the timer
-off, which resets it, so it starts again one scan later. Each half period therefore lasts 500 ms and
-two scans of the 20 ms task, 540 ms.
+off, which resets it, so it starts again one scan later. The LED first changes after 500 ms, and each
+later half period lasts 500 ms and two scans of the 20 ms task, 540 ms.
 
 ### 4. Count Presses
 

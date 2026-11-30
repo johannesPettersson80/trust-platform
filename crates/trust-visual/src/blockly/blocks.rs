@@ -468,12 +468,26 @@ impl<'a> Converter<'a> {
                 }
             }
             "math_arithmetic" => {
-                let left = self.expression_type(named_input_block(block, &["A"]));
-                let right = self.expression_type(named_input_block(block, &["B"]));
-                if left.as_deref() == Some("REAL") || right.as_deref() == Some("REAL") {
+                // A number adapts to the other operand's type, so arithmetic takes the integer
+                // type of an operand that is no number, `REAL` as soon as one operand is `REAL`.
+                let operands = [
+                    named_input_block(block, &["A"]),
+                    named_input_block(block, &["B"]),
+                ];
+                let types = operands.map(|operand| self.expression_type(operand));
+                if types.iter().any(|ty| ty.as_deref() == Some("REAL")) {
                     "REAL"
                 } else {
-                    "INT"
+                    return operands
+                        .iter()
+                        .zip(types)
+                        .find(|(operand, ty)| {
+                            operand.is_some_and(|operand| {
+                                operand.str_at("type") != Some("math_number")
+                            }) && ty.as_deref().is_some_and(|ty| INTEGER_TYPES.contains(&ty))
+                        })
+                        .and_then(|(_, ty)| ty)
+                        .or_else(|| Some("INT".to_owned()));
                 }
             }
             "variables_get" => {
