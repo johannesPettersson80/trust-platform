@@ -8,6 +8,7 @@ import type { FleetTopologyResponse } from "../../networkCanvas/fleetTopology";
 import {
   DEVICES_TOPOLOGY_COMMAND,
   requestCanvasTopology,
+  type CanvasAnswer,
   type CanvasRuntimeReport,
   type CanvasTopologyAnswer,
   type CanvasTopologyRequest,
@@ -60,6 +61,7 @@ async function served(
     readonly simulator?: boolean;
     readonly runMode?: string;
     readonly endpoint?: string;
+    readonly controlStatus?: CanvasAnswer;
     readonly facts?: Partial<CanvasTopologyRequest>;
   } = {}
 ): Promise<{
@@ -75,6 +77,7 @@ async function served(
           status: "online_reachable",
           topology: { ok: topology },
           connectors: { ok: options.connectors ?? { connectors: [] } },
+          control_status: options.controlStatus,
         }
       : undefined,
     peers: options.peers ?? [],
@@ -199,6 +202,15 @@ suite("Network Canvas", function () {
       })
     ).graph;
     assert.strictEqual(live.hosts[0]?.runtimes[0]?.endpoints[0]?.health, "connected");
+  });
+
+  test("a runtime's card word comes from its status answer, not from its health", async () => {
+    // Specification 25 §5.5 and §5.15: the canvas sends each runtime's `status` answer with its other
+    // answers, and the server words the card from it. The runtime answers `fleet.topology` (its
+    // connections roll its health up to degraded), but its `status` says its program is stopped, so
+    // the card reads `Stopped`, not a word of its health.
+    const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
+    assert.strictEqual(graph.hosts[0]?.runtimes[0]?.stateWord, "Stopped");
   });
 
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
