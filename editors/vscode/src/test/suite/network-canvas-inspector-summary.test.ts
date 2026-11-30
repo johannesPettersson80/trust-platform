@@ -106,7 +106,8 @@ function catalogOf(protocol: string, title: string): Record<string, unknown> {
 
 suite("Network canvas — the inspector's settings summary", () => {
   // Would catch the inspector wording its own summary again, dropping or reordering a row the
-  // server sent, or squeezing a value of several lines into one line.
+  // server sent, squeezing a value that the server marks wide into one line, or widening a row that
+  // it does not mark (a state whose detail holds a line break).
   test("draws the server's summary rows in their order and words", async () => {
     await withInspector(
       {
@@ -127,7 +128,7 @@ suite("Network canvas — the inspector's settings summary", () => {
                 value: "line-a · opc.tcp://10.0.0.5:4840\n- Level ← ns=2;s=Level",
                 wide: true,
               },
-              { label: "State", value: "Connected · Polling", tone: "ok", wide: false },
+              { label: "State", value: "Connected · Polling\nevery 100 ms", tone: "ok", wide: false },
             ],
           },
         },
@@ -137,14 +138,17 @@ suite("Network canvas — the inspector's settings summary", () => {
         assert.deepStrictEqual(shownRows(container), [
           ["Name", "Line A"],
           ["Connections", "line-a · opc.tcp://10.0.0.5:4840\n- Level ← ns=2;s=Level"],
-          ["State", "Connected · Polling"],
+          ["State", "Connected · Polling\nevery 100 ms"],
         ]);
-        const connections = container.querySelector(".trust-section--grow").children[1];
+        const [, connections, state] = Array.from(
+          container.querySelector(".trust-section--grow").children,
+        ) as any[];
         assert.strictEqual(
           connections.children[1].style.whiteSpace,
           "pre-line",
-          "a value of several lines keeps its lines",
+          "a value that the server marks wide keeps its lines",
         );
+        assert.strictEqual(state.children[1].style.whiteSpace, "", "a row the server does not mark stays narrow");
       },
     );
   });

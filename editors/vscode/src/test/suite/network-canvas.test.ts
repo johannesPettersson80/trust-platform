@@ -131,6 +131,45 @@ suite("Network Canvas", function () {
     );
   });
 
+  // The language server gives each connection that the catalog describes the panel's settings summary (the Rust test
+  // `a_server_connection_carries_the_panels_settings_summary`), and the canvas carries it from the answer through its
+  // graph to the node that the inspector reads. Worked by hand for a catalog whose Modbus TCP has no field: the name,
+  // then the state word `Connected` with the detail `Driver is healthy.`. Catches a link that drops or renames the rows,
+  // which would leave every inspector at `No further details.` while the inspector's render test stays green.
+  test("a connection's settings summary travels from the server's answer to the inspector's node", async () => {
+    const schema = {
+      schema_version: 4,
+      protocols: [
+        {
+          id: "modbus_tcp",
+          driver: "modbus_tcp",
+          title: "Modbus TCP",
+          purpose: "",
+          lifecycle_effect: "restart_required",
+          supports_test: true,
+          supports_multi_instance: true,
+          actions: [],
+          fields: [],
+        },
+      ],
+    };
+    const { graph } = await served(fleetTopology(), { facts: { schema } });
+    const rows = (summary: unknown) =>
+      ((summary as Array<{ label: string; value: string; wide: boolean }> | undefined) ?? []).map(
+        ({ label, value, wide }) => ({ label, value, wide })
+      );
+    const expected = [
+      { label: "Name", value: "Modbus meter", wide: false },
+      { label: "State", value: "Connected · Driver is healthy.", wide: false },
+    ];
+    assert.deepStrictEqual(rows(graphEndpoint(graph, "Modbus meter").summary), expected);
+    const node = buildGraph(graph, undefined, false).nodes.find(
+      (candidate) => (candidate.data as { name?: unknown }).name === "Modbus meter"
+    );
+    assert.ok(node, "the canvas draws the connection's node");
+    assert.deepStrictEqual(rows((node.data as EndpointNodeData).summary), expected);
+  });
+
   // --- Honesty invariant: status only from real evidence --------------------
   // The rules are the Rust tests `the_drawn_simulator_shows_its_lifecycle_in_its_node_banner_and_summary`,
   // `the_first_device_waits_for_io_values_before_it_is_connected` and

@@ -1736,7 +1736,10 @@ notices:
   add picker's groups of the catalog, grouped and worded as the add dialog
   groups them (§5.9), a catalog that predates the picker's words taking them
   from the tool's own as in §5.14, and none while the canvas holds no catalog.
-  The canvas draws its Simulation group (specification 47 §3) before them.
+  The canvas draws its Simulation group (specification 47 §3) before them; the
+  pane's own words, its title, the toggle of the advanced groups and its empty
+  states, are its presentation, which goes with the canvas when the redesigned
+  panel replaces it.
 - `trust-lsp.devicesCanvasAct` performs one action: `comm_apply`, `comm_test`
   and `comm_save` (a form applied or tested at the runtime that serves the live
   data, or saved into the project's files, its values converted by their

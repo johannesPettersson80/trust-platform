@@ -239,7 +239,6 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
       <SummaryView
         node={node}
         protoSchema={protoSchema}
-        params={params}
         applyResult={applyResult}
         onEdit={protoSchema ? () => setEditing(true) : undefined}
         onTest={
@@ -271,7 +270,6 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
 function SummaryView({
   node,
   protoSchema,
-  params,
   applyResult,
   onEdit,
   onTest,
@@ -285,7 +283,6 @@ function SummaryView({
 }: {
   node: InspectorNode;
   protoSchema?: CommProtocolSchema;
-  params?: Record<string, unknown>;
   applyResult?: CommApplyResponse;
   onEdit?: () => void;
   onTest?: () => void;
@@ -329,7 +326,8 @@ function SummaryView({
   let kindLabel: string;
   let accent: string | undefined;
   let health = "";
-  const rows: Array<[string, string]> = [];
+  // Each row's label, value and whether the value takes the whole width.
+  const rows: Array<[string, string, boolean?]> = [];
 
   if (protoSchema) {
     // Endpoint with a known protocol: show its current settings (read-only).
@@ -343,7 +341,7 @@ function SummaryView({
       // The summary of its settings is the server's (`trust-lsp.devicesTopology`), as the panel's
       // inspector words it (specification 25 §5.15).
       for (const row of (d.summary as readonly CanvasSummaryRow[] | undefined) ?? []) {
-        rows.push([row.label, row.value]);
+        rows.push([row.label, row.value, row.wide]);
       }
     }
   } else {
@@ -415,9 +413,9 @@ function SummaryView({
         ) : shown.length === 0 ? (
           <p className="trust-empty" style={{ padding: 0, textAlign: "left" }}>No further details.</p>
         ) : (
-          shown.map(([k, v]) => {
-            // A value of several lines, such as a list of connections, takes the whole width.
-            const longValue = String(v).includes("\n");
+          shown.map(([k, v, wide]) => {
+            // The server marks a value that takes the whole width, such as a list of connections.
+            const longValue = wide === true;
             return (
             <div key={k} style={{ display: "grid", gridTemplateColumns: longValue ? "1fr" : "132px 1fr", gap: longValue ? 4 : 10, fontSize: 12, lineHeight: 1.55, marginBottom: longValue ? 12 : 7 }}>
               <span style={{ color: t.textMuted, overflowWrap: "anywhere" }}>{k}</span>

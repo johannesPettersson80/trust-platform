@@ -3727,6 +3727,18 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       );
     }
 
+    // The server's groups reach the pane: the host posts the answer's add_groups in its meta
+    // message, the host state keeps them, and the app hands them to the pane.
+    const host = readSrc("networkCanvas/networkCanvasPanel.ts");
+    const hostState = readSrc("networkCanvas/webview/useCanvasHostState.ts");
+    const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
+    assert.ok(
+      host.includes("addGroups: answer.add_groups") &&
+        hostState.includes("message.addGroups") &&
+        app.includes("groups: addGroups"),
+      "the add picker's groups must travel from the server's answer to the pane"
+    );
+
     // The catalog's groups and each entry's words come from the server (specification 25 §5.9);
     // plant-picker.test.ts draws them, and crates/trust-devices/src/canvas/add_tests.rs proves them.
     for (const forbidden of [

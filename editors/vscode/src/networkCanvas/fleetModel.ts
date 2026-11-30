@@ -36,6 +36,8 @@ export interface CanvasFleetEndpoint {
 export interface CanvasSummaryRow {
   readonly label: string;
   readonly value: string;
+  /** Whether the value takes the whole width, such as a list of connections. */
+  readonly wide: boolean;
 }
 
 /** The ADS client's summary, as the server words it. */
