@@ -680,3 +680,87 @@ fn the_retain_guide_keeps_the_total_over_a_warm_restart_and_a_stop() {
         "the cold run's save replaced the file's {saved}: {cold} at its stop; {total} with {shift} runs after"
     );
 }
+
+#[test]
+fn filling_line_example_keeps_the_level_in_its_band_while_started() {
+    // examples/filling_line/README.md: while the line runs, `LevelController` fills below its dead
+    // band of 65 % to 75 % around the target 70 %, drains above it and does neither inside it;
+    // Start seals the line in until Stop, which wins. `Main` drives the outputs through `IValve`
+    // and `IPump`: filling opens %QX0.0 with the pump at 800, draining opens %QX0.1 with the pump
+    // at 600, and %IW2 is the level in tenths of a percent. It fails if the controller holds its
+    // mode once Start is released, so that the line fills whatever the level, if Stop does not end
+    // the seal-in, or if an output does not follow the device it stands for. Start and the level
+    // are written back to back and read back, which catches located variables that share bytes, as
+    // the example's did once: its level word lay on the bytes of its command bits, so writing the
+    // level cleared StartCmd and the line never filled.
+    let mut runtime = ExampleRuntime::new("filling_line").start();
+    runtime.wait_for_snapshot(WAIT, "the first scan", |_| true);
+    let outputs = || {
+        let text = runtime.ctl_ok(&[
+            "read",
+            "P1.FillValveOut",
+            "P1.DrainValveOut",
+            "P1.PumpSpeedOut",
+        ]);
+        let value = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(prefix))
+                .unwrap_or_else(|| panic!("{prefix} in the read:\n{text}"))
+                .to_owned()
+        };
+        (
+            value("P1.FillValveOut : BOOL = ") == "true",
+            value("P1.DrainValveOut : BOOL = ") == "true",
+            value("P1.PumpSpeedOut : INT = ")
+                .parse::<i64>()
+                .expect("the pump's speed is a number"),
+        )
+    };
+
+    assert_eq!(outputs(), (false, false, 0), "nothing moves before Start");
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "TRUE"]);
+    runtime.ctl_ok(&["io-write", "%IW2", "500"]);
+    runtime.wait_until(WAIT, "the started line to fill at 50 %", || {
+        outputs() == (true, false, 800)
+    });
+    let inputs = runtime.ctl_ok(&["read", "P1.StartCmd", "P1.LevelRaw"]);
+    assert!(
+        inputs.contains("P1.StartCmd : BOOL = true") && inputs.contains("P1.LevelRaw : INT = 500"),
+        "the level's word shares no byte with the command bits:\n{inputs}"
+    );
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "FALSE"]);
+    hold_for(Duration::from_millis(500));
+    assert_eq!(
+        outputs(),
+        (true, false, 800),
+        "Start released: the seal-in keeps the line filling"
+    );
+
+    runtime.ctl_ok(&["io-write", "%IW2", "700"]);
+    runtime.wait_until(WAIT, "the line to rest inside the band at 70 %", || {
+        outputs() == (false, false, 0)
+    });
+    runtime.ctl_ok(&["io-write", "%IW2", "900"]);
+    runtime.wait_until(WAIT, "the line to drain at 90 %", || {
+        outputs() == (false, true, 600)
+    });
+    runtime.ctl_ok(&["io-write", "%IW2", "500"]);
+    runtime.wait_until(WAIT, "the sealed-in line to fill again at 50 %", || {
+        outputs() == (true, false, 800)
+    });
+
+    runtime.ctl_ok(&["io-write", "%IX0.1", "TRUE"]);
+    runtime.wait_until(WAIT, "Stop to stop the line", || {
+        outputs() == (false, false, 0)
+    });
+    runtime.ctl_ok(&["io-write", "%IX0.1", "FALSE"]);
+    hold_for(Duration::from_millis(500));
+    assert_eq!(
+        outputs(),
+        (false, false, 0),
+        "Stop released: the line waits for the next Start, though the level is low"
+    );
+    runtime.assert_running_without_fault();
+}
