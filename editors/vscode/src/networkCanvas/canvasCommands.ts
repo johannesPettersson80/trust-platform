@@ -27,6 +27,8 @@ export interface CanvasRuntimeReport {
   readonly auth_failure_kind?: string;
   readonly topology?: CanvasAnswer;
   readonly connectors?: CanvasAnswer;
+  /** The target's `status` answer; Rust words the runtime's card from it (specification 25, 5.5). */
+  readonly control_status?: CanvasAnswer;
 }
 
 /** What the canvas gathered from the runtimes this round. */
