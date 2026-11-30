@@ -148,9 +148,9 @@ fn a_procedure_with_a_result_takes_its_parameters_by_name() {
 #[test]
 fn a_return_inside_a_procedure_leaves_it() {
     // §3.3: `procedures_ifreturn` assigns the result and returns in a procedure with a result, and
-    // only returns in one without; a BOOL result types the variable that takes it. Catches a
-    // return that does not leave the method (the result would be overwritten by the end), and a
-    // result assigned in a procedure that has none, which Structured Text refuses.
+    // only returns in one without. Catches a return that does not leave the method (the result
+    // would be overwritten by the end), and a result assigned in a procedure that has none, which
+    // Structured Text refuses.
     let above = block(
         "cmp",
         "logic_compare",
@@ -200,22 +200,36 @@ fn a_return_inside_a_procedure_leaves_it() {
 
 #[test]
 fn a_procedure_structured_text_cannot_declare_is_a_warning() {
-    // §3.3: a procedure name that is a variable's or a standard function's, or that names another
-    // procedure too without regard to case, makes the procedure and its calls a comment and a
-    // warning, and so do a call of a procedure that the workspace does not define and a return
-    // outside a procedure. Catches a method `count` beside the variable `count`, a method `abs`
-    // that the math blocks' ABS would call, and two methods that Structured Text, which ignores
-    // case, cannot tell apart.
+    // §3.3: a procedure name that is a variable's or names a function the conversion writes, or
+    // that names another procedure too without regard to case, and a parameter name that is no
+    // identifier, make the procedure and its calls a comment and a warning, and so do a call of a
+    // procedure that the workspace does not define, a definition inside another block and a
+    // return outside a procedure; a standard function's name that the conversion does not write,
+    // such as `move`, stays, as the method hides it only inside the function block. Catches a
+    // method `count` beside the variable `count`, a method `abs` that the math blocks' ABS would
+    // call, two methods that Structured Text, which ignores case, cannot tell apart, and an input
+    // named `to`, which Structured Text cannot declare.
+    let nested = block(
+        "if1",
+        "controls_if",
+        "",
+        &[
+            ("IF0", boolean("t2", "TRUE")),
+            ("DO0", definition("d7", "inner", &[], None, None)),
+        ],
+    );
     let program = vec![
         definition("d1", "count", &[], None, None),
         definition("d2", "abs", &[], None, None),
         definition("d3", "do it", &[], None, None),
         definition("d4", "Do_It", &[], None, None),
+        definition("d5", "move", &[], None, None),
+        definition("d6", "check", &["to"], None, None),
         then(
             &call("c1", "count", false, &[]),
             &then(
                 &call("c2", "missing", false, &[]),
-                &if_return("r1", &boolean("t1", "TRUE"), None),
+                &then(&if_return("r1", &boolean("t1", "TRUE"), None), &nested),
             ),
         ),
     ];
@@ -224,24 +238,29 @@ fn a_procedure_structured_text_cannot_declare_is_a_warning() {
         body,
         "\nVAR\n  count : INT;\nEND_VAR\n\n\
          (* The procedure name count is also a variable's name *)\n\n\
-         (* The procedure name abs names a standard function *)\n\n\
+         (* The procedure name abs names a function the conversion writes *)\n\n\
          (* The procedure name do_it names another procedure too *)\n\n\
          (* The procedure name Do_It names another procedure too *)\n\n\
+         METHOD PRIVATE move\nEND_METHOD\n\n\
+         (* The procedure check has a parameter name that is no identifier: 'to' *)\n\n\
          (* Generated from Blockly *)\n\n\
          (* A call of a procedure that Structured Text cannot declare *)\n\
          (* A call of a procedure that the workspace does not define *)\n\
-         (* A return outside a procedure *)"
+         (* A return outside a procedure *)\n\
+         IF TRUE THEN\n  (* A procedure definition inside another block *)\nEND_IF;"
     );
     assert_eq!(
         warnings,
         [
             "The procedure name count is also a variable's name: d1",
-            "The procedure name abs names a standard function: d2",
+            "The procedure name abs names a function the conversion writes: d2",
             "The procedure name do_it names another procedure too: d3",
             "The procedure name Do_It names another procedure too: d4",
+            "The procedure check has a parameter name that is no identifier: 'to': d6",
             "A call of a procedure that Structured Text cannot declare: c1",
             "A call of a procedure that the workspace does not define: c2",
             "A return outside a procedure: r1",
+            "A procedure definition inside another block: d7",
         ]
     );
 }
@@ -266,4 +285,175 @@ fn a_timer_named_like_a_procedure_is_a_warning_on_both() {
             "The TON block's name Pulse is also a procedure's name",
         ]
     );
+}
+
+#[test]
+fn a_parameter_the_procedure_changes_is_copied_from_its_input() {
+    // §3.3: an input cannot be assigned (truST refuses it, as IEC 61131-3 does), but a Blockly
+    // parameter is a local the procedure may change, so a parameter that the procedure assigns
+    // arrives as the input `n_in` and is the local `n`, which the procedure sets from it first;
+    // its call names `n_in`. Catches `n := (n - 1);` on the input itself, which does not compile,
+    // and a call that still names `n`.
+    let countdown = block(
+        "w1",
+        "controls_whileUntil",
+        r#""MODE": "WHILE""#,
+        &[
+            (
+                "BOOL",
+                block(
+                    "cmp",
+                    "logic_compare",
+                    r#""OP": "GT""#,
+                    &[("A", get("g1", "n")), ("B", number("n0", "0"))],
+                ),
+            ),
+            (
+                "DO",
+                then(
+                    &set(
+                        "s1",
+                        "total",
+                        block(
+                            "a1",
+                            "math_arithmetic",
+                            r#""OP": "ADD""#,
+                            &[("A", get("g2", "total")), ("B", get("g3", "n"))],
+                        ),
+                    ),
+                    &set(
+                        "s2",
+                        "n",
+                        block(
+                            "a2",
+                            "math_arithmetic",
+                            r#""OP": "MINUS""#,
+                            &[("A", get("g4", "n")), ("B", number("n1", "1"))],
+                        ),
+                    ),
+                ),
+            ),
+        ],
+    );
+    let program = vec![
+        definition("d1", "countdown", &["n"], Some(countdown), None),
+        call("c1", "countdown", false, &[number("n2", "4")]),
+    ];
+    let (body, warnings) = generated(&workspace(&program, &[("n", ""), ("total", "")]));
+    assert_eq!(
+        body,
+        "\nVAR\n  n : INT;\n  total : INT;\nEND_VAR\n\n\
+         METHOD PRIVATE countdown\nVAR_INPUT\n  n_in : INT;\nEND_VAR\nVAR\n  n : INT;\nEND_VAR\nn := n_in;\n\
+         WHILE (n > 0) DO\n  total := (total + n);\n  n := (n - 1);\nEND_WHILE;\nEND_METHOD\n\n\
+         (* Generated from Blockly *)\n\ncountdown(n_in := 4);"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_parameter_takes_the_unified_type_of_its_procedures_calls() {
+    // §3.3: a parameter takes the type of all its own procedure's calls' arguments, unified as a
+    // number adapts (2 an INT, 2.5 a REAL, `big` a DINT: a REAL), and a DINT argument to a REAL
+    // parameter goes through DINT_TO_REAL; `flash` and `scale` both name a parameter `x`, and each
+    // input takes its own calls' type, a BOOL and an INT. Catches the first call deciding alone
+    // (`x : INT`, which the 2.5 does not fit), a DINT passed to a REAL input as it is, and one
+    // procedure's parameter type given to another's parameter of the same name.
+    let scaled = block(
+        "a1",
+        "math_arithmetic",
+        r#""OP": "MULTIPLY""#,
+        &[("A", get("g1", "x")), ("B", number("n1", "2"))],
+    );
+    let program = vec![
+        definition("d1", "scaled", &["x"], None, Some(scaled)),
+        definition("d2", "flash", &["x"], None, None),
+        definition("d3", "scale", &["x"], None, None),
+        then(
+            &set("s1", "a", call("c1", "scaled", true, &[number("n2", "2")])),
+            &then(
+                &set(
+                    "s2",
+                    "b",
+                    call("c2", "scaled", true, &[number("n3", "2.5")]),
+                ),
+                &then(
+                    &set("s3", "c", call("c3", "scaled", true, &[get("g2", "big")])),
+                    &then(
+                        &call("c4", "flash", false, &[boolean("t1", "TRUE")]),
+                        &call("c5", "scale", false, &[number("n4", "5")]),
+                    ),
+                ),
+            ),
+        ),
+    ];
+    let (body, warnings) = generated(&workspace(
+        &program,
+        &[("x", ""), ("big", "DINT"), ("a", ""), ("b", ""), ("c", "")],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  x : REAL;\n  big : DINT;\n  a : REAL;\n  b : REAL;\n  c : REAL;\nEND_VAR\n\n\
+         METHOD PRIVATE scaled : REAL\nVAR_INPUT\n  x : REAL;\nEND_VAR\nscaled := (x * 2);\nEND_METHOD\n\n\
+         METHOD PRIVATE flash\nVAR_INPUT\n  x : BOOL;\nEND_VAR\nEND_METHOD\n\n\
+         METHOD PRIVATE scale\nVAR_INPUT\n  x : INT;\nEND_VAR\nEND_METHOD\n\n\
+         (* Generated from Blockly *)\n\n\
+         a := scaled(x := 2);\nb := scaled(x := REAL#2.5);\nc := scaled(x := DINT_TO_REAL(big));\n\
+         flash(x := TRUE);\nscale(x := 5);"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn calls_that_pass_a_boolean_and_a_number_for_one_parameter_are_a_warning() {
+    // §3.3: TRUE and 5 do not unify, so the parameter keeps the first call's type and a warning
+    // names it. Catches the second call passed silently to a BOOL input, which truST refuses.
+    let program = vec![
+        definition("d1", "pulse", &["lit"], None, None),
+        then(
+            &call("c1", "pulse", false, &[boolean("t1", "TRUE")]),
+            &call("c2", "pulse", false, &[number("n1", "5")]),
+        ),
+    ];
+    let (_, warnings) = generated(&workspace(&program, &[("lit", "")]));
+    assert_eq!(
+        warnings,
+        ["The calls of pulse pass different kinds of values for lit: d1"]
+    );
+}
+
+#[test]
+fn a_result_unifies_its_value_with_its_returns() {
+    // §3.3: a result takes the type of its value and of every `procedures_ifreturn` value, unified:
+    // 0 and 1.5 make a REAL, which the variable that takes the call's result takes too (a REAL,
+    // where nothing typing it would leave the BOOL default). Catches a result typed from its value
+    // alone (`sign : INT`, which `sign := REAL#1.5` does not fit).
+    let negative = block(
+        "cmp",
+        "logic_compare",
+        r#""OP": "LT""#,
+        &[("A", get("g1", "x")), ("B", number("n0", "0"))],
+    );
+    let program = vec![
+        definition(
+            "d1",
+            "sign",
+            &["x"],
+            Some(if_return("r1", &negative, Some(&number("n1", "1.5")))),
+            Some(number("n2", "0")),
+        ),
+        set(
+            "s1",
+            "ratio",
+            call("c1", "sign", true, &[number("n3", "2")]),
+        ),
+    ];
+    let (body, warnings) = generated(&workspace(&program, &[("x", ""), ("ratio", "")]));
+    assert_eq!(
+        body,
+        "\nVAR\n  x : INT;\n  ratio : REAL;\nEND_VAR\n\n\
+         METHOD PRIVATE sign : REAL\nVAR_INPUT\n  x : INT;\nEND_VAR\n\
+         IF (x < 0) THEN\n  sign := REAL#1.5;\n  RETURN;\nEND_IF;\nsign := 0;\nEND_METHOD\n\n\
+         (* Generated from Blockly *)\n\nratio := sign(x := 2);"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
 }

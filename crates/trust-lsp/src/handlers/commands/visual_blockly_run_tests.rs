@@ -585,11 +585,14 @@ fn binary(kind: &str, op: &str, a: String, b: String) -> String {
 }
 
 /// §3.3: procedures are methods of the function block that the program calls. Worked by hand:
-/// `bump` adds `increment` = 3 to `count` at each call, so two calls make 6; `clamp` gives `low` below
-/// it, `high` above it and the value between, so 5, 50 and 120 in 10 to 90 give 10, 50 and 90; and
-/// `factorial` calls itself, 5! = 120. Catches procedures dropped, a return that does not leave
-/// its method (the clamps would give their value), arguments passed in the wrong order, and a
-/// procedure that cannot call itself.
+/// `bump` adds `increment` = 3 to `count` at each call, so two calls make 6; `clamp` gives `low`
+/// below it, `high` above it and the value between, so 5, 50 and 120 in 10 to 90 give 10, 50 and
+/// 90; `factorial` calls itself, 5! = 120; `countdown` changes its parameter, so 4 + 3 + 2 + 1 =
+/// 10; `half` of 5 is 5 × 0.5, the REAL 2.5; and `move`, named like a standard function the
+/// conversion does not write, runs once. Catches procedures dropped, a return that does not leave
+/// its method (the clamps would give their value), arguments passed in the wrong order, a
+/// procedure that cannot call itself, a parameter assigned as an input (the companion would not
+/// compile), and a REAL result typed INT.
 #[test]
 fn procedures_run_as_methods_of_the_function_block() {
     let bump = definition(
@@ -635,6 +638,52 @@ fn procedures_run_as_methods_of_the_function_block() {
             ),
         )),
     );
+    let countdown = definition(
+        "countdown",
+        &["n"],
+        Some(block(
+            "controls_whileUntil",
+            r#""MODE": "WHILE""#,
+            &[
+                ("BOOL", binary("logic_compare", "GT", get("n"), number("0"))),
+                (
+                    "DO",
+                    then(
+                        &set(
+                            "total",
+                            binary("math_arithmetic", "ADD", get("total"), get("n")),
+                        ),
+                        &set(
+                            "n",
+                            binary("math_arithmetic", "MINUS", get("n"), number("1")),
+                        ),
+                    ),
+                ),
+            ],
+        )),
+        None,
+    );
+    let half = definition(
+        "half",
+        &["x"],
+        None,
+        Some(binary(
+            "math_arithmetic",
+            "MULTIPLY",
+            get("x"),
+            number("0.5"),
+        )),
+    );
+    let moving = definition(
+        "move",
+        &[],
+        Some(block(
+            "math_change",
+            r#""VAR": { "id": "moves" }"#,
+            &[("DELTA", number("1"))],
+        )),
+        None,
+    );
     let clamped = |value: &str| {
         procedure_call(
             "clamp",
@@ -651,6 +700,11 @@ fn procedures_run_as_methods_of_the_function_block() {
         set("between", clamped("50")),
         set("above", clamped("120")),
         set("five", procedure_call("factorial", true, vec![number("5")])),
+        set("total", number("0")),
+        procedure_call("countdown", false, vec![number("4")]),
+        set("share", procedure_call("half", true, vec![number("5")])),
+        set("moves", number("0")),
+        procedure_call("move", false, Vec::new()),
     ]
     .into_iter()
     .rev()
@@ -667,19 +721,25 @@ fn procedures_run_as_methods_of_the_function_block() {
         "between",
         "above",
         "five",
+        "total",
+        "x",
+        "share",
+        "moves",
     ]
     .iter()
     .map(|name| format!(r#"{{ "id": "{name}", "name": "{name}" }}"#))
     .collect();
     let run = Run::new(&format!(
-        r#"{{ "blocks": {{ "languageVersion": 0, "blocks": [{bump}, {clamp}, {factorial}, {main}] }}, "variables": [{}] }}"#,
+        r#"{{ "blocks": {{ "languageVersion": 0, "blocks": [{bump}, {clamp}, {factorial}, {countdown}, {half}, {moving}, {main}] }}, "variables": [{}] }}"#,
         variables.join(", ")
     ));
     assert_eq!(run.errors, Vec::<RuntimeError>::new());
-    let values: Vec<(&str, i16)> = ["count", "below", "between", "above", "five"]
-        .into_iter()
-        .map(|name| (name, run.int(name)))
-        .collect();
+    let values: Vec<(&str, i16)> = [
+        "count", "below", "between", "above", "five", "total", "moves",
+    ]
+    .into_iter()
+    .map(|name| (name, run.int(name)))
+    .collect();
     assert_eq!(
         values,
         [
@@ -688,8 +748,11 @@ fn procedures_run_as_methods_of_the_function_block() {
             ("between", 50),
             ("above", 90),
             ("five", 120),
+            ("total", 10),
+            ("moves", 1),
         ]
     );
+    assert_reals(&run, &[("share", 2.5)]);
 }
 
 /// §3.3: a function outside its range faults truST where Blockly answers NaN or false: the square

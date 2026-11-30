@@ -199,7 +199,7 @@
                         "ARG0": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_red",
+                            "id": "show_red_arg_red",
                             "fields": {
                               "BOOL": "TRUE"
                             }
@@ -208,7 +208,7 @@
                         "ARG1": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_yellow",
+                            "id": "show_red_arg_yellow",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -217,7 +217,7 @@
                         "ARG2": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_green",
+                            "id": "show_red_arg_green",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -273,7 +273,7 @@
                         "ARG0": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_yellow_red",
+                            "id": "show_red_yellow_arg_red",
                             "fields": {
                               "BOOL": "TRUE"
                             }
@@ -282,7 +282,7 @@
                         "ARG1": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_yellow_yellow",
+                            "id": "show_red_yellow_arg_yellow",
                             "fields": {
                               "BOOL": "TRUE"
                             }
@@ -291,7 +291,7 @@
                         "ARG2": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_red_yellow_green",
+                            "id": "show_red_yellow_arg_green",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -347,7 +347,7 @@
                         "ARG0": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_green_red",
+                            "id": "show_green_arg_red",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -356,7 +356,7 @@
                         "ARG1": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_green_yellow",
+                            "id": "show_green_arg_yellow",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -365,7 +365,7 @@
                         "ARG2": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_green_green",
+                            "id": "show_green_arg_green",
                             "fields": {
                               "BOOL": "TRUE"
                             }
@@ -390,7 +390,7 @@
                         "ARG0": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_yellow_red",
+                            "id": "show_yellow_arg_red",
                             "fields": {
                               "BOOL": "FALSE"
                             }
@@ -399,7 +399,7 @@
                         "ARG1": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_yellow_yellow",
+                            "id": "show_yellow_arg_yellow",
                             "fields": {
                               "BOOL": "TRUE"
                             }
@@ -408,7 +408,7 @@
                         "ARG2": {
                           "block": {
                             "type": "logic_boolean",
-                            "id": "show_yellow_green",
+                            "id": "show_yellow_arg_green",
                             "fields": {
                               "BOOL": "FALSE"
                             }

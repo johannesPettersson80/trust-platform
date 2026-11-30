@@ -71,8 +71,8 @@ the three variables have no address, so a debug session shows them (see Execute 
 
 - **Files:** `traffic-light.blockly.json`, with `traffic-light.st` and
   `traffic-light.visual.runtime.st`
-- **Description:** A traffic light steps every 2 s through red, red and yellow, green and yellow, and
-  one procedure, `show`, sets its three lamps
+- **Description:** A traffic light steps every 2 s through four phases (red; red and yellow; green;
+  yellow), and one procedure, `show`, sets its three lamps
 - **Outputs:** `%QX0.0` (red), `%QX0.1` (yellow), `%QX0.2` (green)
 
 The procedure `show` takes three switches, `red`, `yellow` and `green`, and writes each to its lamp,
@@ -195,8 +195,9 @@ The converter turns these blocks into Structured Text:
 - **Functions:** a procedure, with or without a result, and its calls and `if return`. A procedure
   becomes a method of the generated function block, so it reads and writes the program's variables,
   and may call itself. Its name becomes an identifier (`do something` is `do_something`); a name
-  that a variable, a timer or counter, a standard function such as `abs`, or another procedure
-  already has makes it a warning.
+  that a variable, a timer or counter, another procedure or a function the converter writes, such
+  as `abs`, already has makes it a warning. A parameter takes the type of the values its calls
+  pass; one that the procedure changes arrives as `<name>_in`, so its calls name that.
 - **Comments:** a comment block becomes a comment.
 
 The toolbox also offers `for each`, the test `is prime` and the constant ∞, which the converter does

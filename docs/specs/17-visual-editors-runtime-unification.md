@@ -225,19 +225,31 @@ Each block becomes this Structured Text:
   companion function block (IEC 61131-3 §6.6.5.4), so that it reads and writes
   the workspace's variables, as a Blockly procedure does, and the program
   calls it; it may call itself. Its name is its Blockly name made an
-  identifier (`do something` is `do_something`). A name that is no identifier,
-  a keyword, a standard function's (§2 of specification 07, conversions among
-  them), a variable's, an instance's or another procedure's, compared without
-  case, makes the procedure and its calls a comment and a warning, and so does
-  a call of a procedure that the workspace does not define. Its parameters are
-  inputs, which hide a variable of the same name inside it: each takes the
-  type of the variable of its name when that has one, else the type of the
-  first argument a call passes for it, else `INT`, and a variable of its name
-  that nothing else types takes the parameter's type; an empty argument reads
-  `FALSE`, `REAL#0.0` or `0` by that type. A result takes the type of its
-  value, else `INT`, and a call takes the result's type, which a variable that
-  a call's result is assigned to takes too. A
-  `procedures_ifreturn` outside a procedure is a comment and a warning.
+  identifier (`do something` is `do_something`). These make the procedure and
+  its calls a comment and a warning: a name that is no identifier or a
+  keyword, that names a function the conversion writes (the math functions of
+  Table 28, `MAX`, a conversion) or that is a variable's, an instance's or
+  another procedure's, compared without case; a parameter name that is no
+  identifier. A call of a procedure that the workspace does not define is a
+  comment and a warning, and so is a definition inside another block.
+- A parameter is an input, which hides a variable of the same name inside the
+  procedure. Its type is that of the arguments its calls pass for it, unified
+  as a number adapts (`REAL` over the integers, the wider integer over the
+  narrower); without one, the type of the variable of its name, else `INT`. A
+  variable of its name that nothing else types takes the parameter's type. An
+  argument of an integer type that does not widen to a `REAL` parameter goes
+  through its `<type>_TO_REAL`, and an empty argument reads `FALSE`,
+  `REAL#0.0` or `0` by the parameter's type. Calls that pass a Boolean and a
+  number for one parameter are a warning. A parameter that the procedure
+  assigns, which an input does not allow, is the input `<name>_in` (with a
+  number added when that name is taken) and a local variable `<name>`, which
+  the procedure sets from it first; its calls name `<name>_in`.
+- A result takes the type of its value and of every `procedures_ifreturn`
+  value in the procedure, unified the same way, else `INT`; a call takes the
+  result's type, and so does a variable that a call's result is assigned to.
+  The types are worked out again until none changes, and the defaults, `INT`
+  and `BOOL`, apply last. A `procedures_ifreturn` outside a procedure is a
+  comment and a warning.
 - Any other block, such as the toolbox's `controls_forEach`, becomes a comment
   and a warning: the companion lists its warnings in a comment above the
   function block, and the editor shows them.

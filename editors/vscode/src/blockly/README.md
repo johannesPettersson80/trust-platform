@@ -61,7 +61,7 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 | `math_number_property` | `MOD` for even, odd and divisible by (integers only, a divisor not 0), comparisons with 0, `WHOLE` |
 | `logic_boolean`, `math_number`, `text` | literals (a number with a decimal point as `REAL#…`, text as an IEC string) |
 | `comment` | `(* text *)` |
-| `procedures_defnoreturn` / `procedures_defreturn` | `METHOD PRIVATE name [: type]` with `VAR_INPUT` for its parameters, before the body |
+| `procedures_defnoreturn` / `procedures_defreturn` | `METHOD PRIVATE name [: type]` with `VAR_INPUT` for its parameters (`<p>_in` and a local `<p>` for one it changes), before the body |
 | `procedures_callnoreturn` / `procedures_callreturn` | `name(param := value, …);` / `name(param := value, …)` |
 | `procedures_ifreturn` | `IF cond THEN name := value; RETURN; END_IF;` |
 

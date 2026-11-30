@@ -3,8 +3,8 @@
 //! A Blockly program is the workspace the Blockly editor saves: its blocks (`blocks.blocks`), its
 //! variables and its metadata. Its companion is one `FUNCTION_BLOCK` that runs the top-level block
 //! chains in order, with the program's variables in `VAR` (an untyped variable takes the type of
-//! the values assigned to it) followed by the timer and counter instances its blocks name, and
-//! with every direct address lowered to a global
+//! the values assigned to it) followed by the timer and counter instances its blocks name, its
+//! procedures as private methods before its body, and every direct address lowered to a global
 //! (`crate::direct_io`). Blocks the companion cannot express become warnings, listed in a comment
 //! at the top of the companion and answered to the editor.
 //!
