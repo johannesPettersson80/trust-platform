@@ -321,7 +321,12 @@ fn the_checked_in_blockly_companions_are_the_generated_ones() {
     // examples/blockly are exactly what the generator writes, without a warning. Catches a
     // checked-in companion left from an older generator (the earlier snake file had a blank line
     // after the banner).
-    for base in ["snake-simple-v2", "simple-led-blink", "count-presses"] {
+    for base in [
+        "snake-simple-v2",
+        "simple-led-blink",
+        "count-presses",
+        "sine-wave-level",
+    ] {
         let program = format!("{base}.blockly.json");
         let files = companion(&program, &example(&program)).expect("companion");
         assert_eq!(

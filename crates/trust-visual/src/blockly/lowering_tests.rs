@@ -7,7 +7,7 @@ use super::generate;
 use crate::Json;
 
 /// A block of `kind` with the id `id`, its fields and its inputs (each `"NAME": block`).
-fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> String {
+pub(super) fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> String {
     let inputs: Vec<String> = inputs
         .iter()
         .map(|(name, value)| format!(r#""{name}": {{ "block": {value} }}"#))
@@ -18,7 +18,7 @@ fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> Strin
     )
 }
 
-fn number(id: &str, value: &str) -> String {
+pub(super) fn number(id: &str, value: &str) -> String {
     block(id, "math_number", &format!(r#""NUM": {value}"#), &[])
 }
 
@@ -26,7 +26,7 @@ fn boolean(id: &str, value: &str) -> String {
     block(id, "logic_boolean", &format!(r#""BOOL": "{value}""#), &[])
 }
 
-fn get(id: &str, variable: &str) -> String {
+pub(super) fn get(id: &str, variable: &str) -> String {
     block(
         id,
         "variables_get",
@@ -35,7 +35,7 @@ fn get(id: &str, variable: &str) -> String {
     )
 }
 
-fn set(id: &str, variable: &str, value: String) -> String {
+pub(super) fn set(id: &str, variable: &str, value: String) -> String {
     block(
         id,
         "variables_set",
@@ -45,14 +45,14 @@ fn set(id: &str, variable: &str, value: String) -> String {
 }
 
 /// `block` with the block `next` after it.
-fn then(block: &str, next: &str) -> String {
+pub(super) fn then(block: &str, next: &str) -> String {
     let open = block.strip_suffix(" }").expect("a block object");
     format!(r#"{open}, "next": {{ "block": {next} }} }}"#)
 }
 
 /// A workspace of the top-level chains `roots`, with the variables `variables` (name, type; an
 /// empty type leaves the variable untyped).
-fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
+pub(super) fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
     let variables: Vec<String> = variables
         .iter()
         .map(|(name, ty)| {
@@ -73,7 +73,7 @@ fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
 
 /// The function block's declarations and body, without the comment of its warnings above it and
 /// its frame, and its warnings.
-fn generated(workspace: &Json) -> (String, Vec<String>) {
+pub(super) fn generated(workspace: &Json) -> (String, Vec<String>) {
     let generated = generate(workspace, "case").expect("a Blockly workspace");
     let body = generated
         .function_block

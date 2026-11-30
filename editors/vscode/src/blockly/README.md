@@ -54,6 +54,11 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 | `logic_compare` | `(A = B)`, `<>`, `<`, `<=`, `>`, `>=` |
 | `logic_operation` / `logic_negate` | `(A AND B)`, `(A OR B)` / `(NOT A)` |
 | `math_arithmetic` | `(A + B)`, `-`, `*`, `/`, `**` |
+| `math_single` | `SQRT`, `ABS`, `(-x)`, `LN`, `LOG`, `EXP`, `EXPT(REAL#10.0, x)`, a number as a `REAL` literal |
+| `math_trig` | `SIN`, `COS`, `TAN` of the angle in radians; `ASIN`, `ACOS`, `ATAN` back in degrees |
+| `math_constant` | π, e, φ, √2, √½ as `REAL` literals (`REAL#3.14159265358979`) |
+| `math_round` | `REAL_TO_DINT(x)`, and `ROUNDUP` / `ROUNDDOWN` counted from it; an integer stays |
+| `math_number_property` | `MOD` for even, odd and divisible by (integers only), comparisons with 0, `WHOLE` |
 | `logic_boolean`, `math_number`, `text` | literals (text as an IEC string) |
 | `comment` | `(* text *)` |
 

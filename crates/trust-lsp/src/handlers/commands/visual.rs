@@ -648,6 +648,10 @@ fn import_answer(args: &Json) -> Result<Value, String> {
 mod tests;
 
 #[cfg(test)]
+#[path = "visual_blockly_run_tests.rs"]
+mod blockly_run_tests;
+
+#[cfg(test)]
 #[path = "visual_sfc_tests.rs"]
 mod sfc_tests;
 
