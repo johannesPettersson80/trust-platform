@@ -51,6 +51,12 @@ const ARITHMETIC_OPERATORS: [(&str, &str); 5] = [
     ("POWER", "**"),
 ];
 
+/// The integer types of IEC 61131-3 (Table 10), which a `FOR` control variable may have
+/// (§7.3.3.4.2).
+const INTEGER_TYPES: [&str; 8] = [
+    "SINT", "INT", "DINT", "LINT", "USINT", "UINT", "UDINT", "ULINT",
+];
+
 /// The operators of `logic_operation`, by the `OP` field.
 const LOGIC_OPERATORS: [(&str, &str); 2] = [("AND", "AND"), ("OR", "OR")];
 
@@ -380,11 +386,7 @@ impl<'a> Converter<'a> {
                 Some("variables_set") => {
                     Some(self.expression_type(named_input_block(block, &["VALUE"])))
                 }
-                // An empty `FROM` reads 0.
-                Some("controls_for") => Some(match named_input_block(block, &["FROM"]) {
-                    Some(from) => self.expression_type(Some(from)),
-                    None => Some("INT".to_owned()),
-                }),
+                Some("controls_for") => Some(self.control_type(block)),
                 Some("math_change") => {
                     let delta = self.expression_type(named_input_block(block, &["DELTA"]));
                     let sum = if delta.as_deref() == Some("REAL") {
@@ -412,6 +414,22 @@ impl<'a> Converter<'a> {
                 }
             }
         }
+    }
+
+    /// The type that a `controls_for` gives its untyped control variable (specification 17
+    /// §3.3): that of the first of `FROM`, `TO` and `BY` that is a variable with an integer type,
+    /// as a number adapts to it, else that of `FROM`; an empty `FROM` reads 0, an `INT`.
+    fn control_type(&self, block: &Json) -> Option<String> {
+        let integer_variable = ["FROM", "TO", "BY"].iter().find_map(|name| {
+            let bound = named_input_block(block, &[name])
+                .filter(|bound| bound.str_at("type") == Some("variables_get"))?;
+            self.expression_type(Some(bound))
+                .filter(|ty| INTEGER_TYPES.contains(&ty.as_str()))
+        });
+        integer_variable.or_else(|| match named_input_block(block, &["FROM"]) {
+            Some(from) => self.expression_type(Some(from)),
+            None => Some("INT".to_owned()),
+        })
     }
 
     /// The type a value block gives a variable it is assigned to.
@@ -641,8 +659,8 @@ impl<'a> Converter<'a> {
 
     /// `FOR v := from TO to BY by DO … END_FOR;`; an empty `FROM` or `TO` reads 0 and an empty
     /// `BY` 1. With `FROM`, `TO` and `BY` numbers it counts as Blockly does: down when `FROM` is
-    /// greater than `TO`, by the size of `BY` either way. A `BY` of 0 never ends the loop, so that
-    /// block is a warning and a comment.
+    /// greater than `TO`, by the size of `BY` either way. A `BY` of 0 makes truST fault when the
+    /// loop starts (specification 06 §7, rule 7), so that block is a warning and a comment.
     fn for_statement(&mut self, block: &'a Json) -> String {
         let number = |name: &str, empty: f64| match plugged_value(block, name) {
             None => Some(empty),
@@ -655,10 +673,10 @@ impl<'a> Converter<'a> {
             (number("FROM", 0.0), number("TO", 0.0), number("BY", 1.0));
         if by_number == Some(0.0) {
             self.errors.push(format!(
-                "A for loop that counts by 0 never ends: {}",
+                "A for loop that counts by 0 faults when it starts: {}",
                 js::string(block.get("id"))
             ));
-            return "(* A for loop that counts by 0 never ends *)".to_owned();
+            return "(* A for loop that counts by 0 faults when it starts *)".to_owned();
         }
         let variable = self.variable_name(field(block, "VAR"));
         let from = self.plugged_code(block, "FROM", "0");

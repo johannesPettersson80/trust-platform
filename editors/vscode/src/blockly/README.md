@@ -42,17 +42,24 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 
 | Block | Structured Text |
 |-------|-----------------|
-| `controls_if` (`IF0`/`DO0`, or `IF`/`DO`) | `IF … THEN … END_IF;` |
+| `controls_if` (`IF0`/`DO0`, `IF1`/`DO1`…, `ELSE`, or `IF`/`DO`) | `IF … THEN … ELSIF … THEN … ELSE … END_IF;` |
 | `controls_whileUntil` (`WHILE` or `UNTIL`) | `WHILE … DO … END_WHILE;` (`UNTIL` negates the condition) |
+| `controls_for` | `FOR v := from TO to BY by DO … END_FOR;`, counting down as Blockly does when its numbers say so |
+| `controls_flow_statements` | `EXIT;` or `CONTINUE;` inside a loop |
 | `variables_set` / `variables_get` | assignment / variable |
+| `math_change` | `v := (v + delta);` |
 | `io_digital_write` / `io_digital_read` | assignment to / read of a direct address |
 | `logic_compare` | `(A = B)`, `<>`, `<`, `<=`, `>`, `>=` |
+| `logic_operation` / `logic_negate` | `(A AND B)`, `(A OR B)` / `(NOT A)` |
 | `math_arithmetic` | `(A + B)`, `-`, `*`, `/`, `**` |
 | `logic_boolean`, `math_number`, `text` | literals (text as an IEC string) |
+| `comment` | `(* text *)` |
 
-Any other block becomes a comment and a warning. A declared variable without a type takes the
-type of the first value assigned to it (`BOOL`, `INT` or `REAL`), and `BOOL` otherwise. Direct
-addresses become globals of the runtime entry, typed by their size (specification 03 §5).
+Any other block becomes a comment and a warning, and so do a `controls_for` that counts by 0 and an
+`EXIT` or `CONTINUE` outside a loop. A declared variable without a type takes the type of the first
+value assigned to it (`BOOL`, `INT` or `REAL`), and `BOOL` otherwise. Specification 17 §3.3 states
+every rule. Direct addresses become globals of the runtime entry, typed by their size
+(specification 03 §5); an address written in a comment or a string is only text.
 
 ## File Format
 

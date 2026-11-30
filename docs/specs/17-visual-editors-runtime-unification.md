@@ -122,17 +122,22 @@ Each block becomes this Structured Text:
   numbers: down when `FROM` is greater than `TO`, by the size of `BY` either
   way, so `from 10 to 1 by 1` is `FOR i := 10 TO 1 BY -1`. With a value that
   is not a number it counts as IEC 61131-3 §7.3.3.4.2 does, by `BY` as given.
-  The control variable takes the type of `FROM`, and §7.3.3.4.2 allows only an
-  integer one. A `BY` of 0 never ends the loop (§7.3.3.4.1), so that block
-  becomes a comment and a warning.
+  §7.3.3.4.2 gives the control variable, the initial and the final value one
+  integer type, and a number adapts to the type it meets: an untyped control
+  variable takes the type of the first of `FROM`, `TO` and `BY` that is a
+  variable with an integer type, else the type of `FROM`, which may be `REAL`,
+  a type the compiler refuses there. A `BY` of 0 makes truST fault when the
+  loop starts (specification 06 §7, rule 7), so that block becomes a comment
+  and a warning instead of a loop that stops the program.
 - `EXIT` and `CONTINUE` belong inside a loop: outside one, the block becomes a
   comment and a warning.
 - An untyped variable takes the type of the first value assigned to it. By a
-  `variables_set` or as the `FROM` of a `controls_for`, that is `BOOL` for a
-  comparison, a logic operation, a negation, a Boolean or an input, `REAL` for
-  a number with a decimal point, and `INT` for other numbers and for
-  arithmetic; by a `math_change`, the type of the sum, `REAL` when its `DELTA`
-  is `REAL` and `INT` otherwise. A variable that nothing assigns is `BOOL`.
+  `variables_set`, that is `BOOL` for a comparison, a logic operation, a
+  negation, a Boolean or an input, `REAL` for a number with a decimal point,
+  and `INT` for other numbers and for arithmetic; as the control variable of a
+  `controls_for`, the type above; by a `math_change`, the type of the sum,
+  `REAL` when its `DELTA` is `REAL` and `INT` otherwise. A variable that
+  nothing assigns is `BOOL`.
 - Any other block, such as the toolbox's `timer_ton`, `counter_ctu`,
   `controls_forEach`, the further math blocks and the Functions category,
   becomes a comment and a warning: the companion lists its warnings in a

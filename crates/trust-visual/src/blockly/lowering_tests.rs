@@ -213,11 +213,12 @@ fn logic_operations_read_an_empty_operand_as_blockly_does() {
 #[test]
 fn a_for_loop_counts_as_blockly_does() {
     // §3.3: FOR v := from TO to BY by; with numbers it counts down when FROM is greater than TO,
-    // by the size of BY either way; with a value that is not a number it counts by BY as given,
-    // an empty FROM reading 0. Its variable takes FROM's type (INT), and the change inside adds
-    // to a variable typed by the sum (INT). Catches a FOR lowered to a comment, `10 TO 1 BY 1`,
-    // which IEC 61131-3 runs zero times where Blockly counts down, and a negative BY kept on an
-    // upward count.
+    // by the size of BY either way; with a value that is not a number it counts by BY as given
+    // (`10 TO n BY -2` stays), an empty FROM reading 0. Its variable takes the type of the
+    // integer variable among its bounds, else FROM's (INT both ways here), and the change inside
+    // adds to a variable typed by the sum (INT). Catches a FOR lowered to a comment, `10 TO 1 BY
+    // 1`, which IEC 61131-3 runs zero times where Blockly counts down, a negative BY kept on an
+    // upward count, and the numbers' rule applied to a bound that is no number.
     let for_loop = |id: &str, from: Option<&str>, to: String, by: &str| {
         let mut inputs = Vec::new();
         if let Some(from) = from {
@@ -242,6 +243,7 @@ fn a_for_loop_counts_as_blockly_does() {
         for_loop("f3", Some("10"), number("t3", "1"), "-2"),
         for_loop("f4", Some("1"), number("t4", "10"), "-2"),
         for_loop("f5", None, get("t5", "n"), "1"),
+        for_loop("f6", Some("10"), get("t6", "n"), "-2"),
     ]
     .into_iter()
     .rev()
@@ -258,7 +260,7 @@ fn a_for_loop_counts_as_blockly_does() {
             "\nVAR\n  i : INT;\n  total : INT;\n  n : INT;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
              FOR i := 1 TO 10 BY 2 DO\n{add}\nFOR i := 10 TO 1 BY -1 DO\n{add}\n\
              FOR i := 10 TO 1 BY -2 DO\n{add}\nFOR i := 1 TO 10 BY 2 DO\n{add}\n\
-             FOR i := 0 TO n BY 1 DO\n{add}"
+             FOR i := 0 TO n BY 1 DO\n{add}\nFOR i := 10 TO n BY -2 DO\n{add}"
         )
     );
     assert_eq!(warnings, Vec::<String>::new());
@@ -266,9 +268,9 @@ fn a_for_loop_counts_as_blockly_does() {
 
 #[test]
 fn a_for_loop_that_counts_by_zero_is_a_warning() {
-    // §3.3: a BY of 0 never ends the loop (IEC 61131-3 §7.3.3.4.1), so the block becomes a
-    // comment and a warning. Catches a loop that would hold its scan until the runtime's work
-    // limit stops it.
+    // §3.3: a BY of 0 makes truST fault when the loop starts (specification 06 §7, rule 7), so
+    // the block becomes a comment and a warning. Catches a generated loop that stops the program
+    // with a fault.
     let for_loop = block(
         "zero",
         "controls_for",
@@ -281,10 +283,13 @@ fn a_for_loop_that_counts_by_zero_is_a_warning() {
     );
     let (body, warnings) = generated(&workspace(&[for_loop], &[("i", "INT")]));
     assert!(
-        body.ends_with("(* A for loop that counts by 0 never ends *)"),
+        body.ends_with("(* A for loop that counts by 0 faults when it starts *)"),
         "{body}"
     );
-    assert_eq!(warnings, ["A for loop that counts by 0 never ends: zero"]);
+    assert_eq!(
+        warnings,
+        ["A for loop that counts by 0 faults when it starts: zero"]
+    );
 }
 
 #[test]
@@ -321,6 +326,176 @@ fn exit_and_continue_stay_inside_a_loop() {
         "{body}"
     );
     assert_eq!(warnings, ["EXIT outside a loop: outside"]);
+}
+
+#[test]
+fn a_for_loop_variable_takes_the_integer_type_of_a_bound_variable() {
+    // §3.3 with IEC 61131-3 §7.3.3.4.2 (one integer type for the control variable and its
+    // values): a number adapts, so the untyped control variable takes the type of the first of
+    // FROM, TO and BY that is an integer variable. Catches `i : INT` beside `TO n` with `n : DINT`,
+    // which the compiler refuses.
+    let to_dint = block(
+        "f1",
+        "controls_for",
+        r#""VAR": { "id": "var-i" }"#,
+        &[("FROM", number("f1-from", "1")), ("TO", get("f1-to", "n"))],
+    );
+    let from_lint = block(
+        "f2",
+        "controls_for",
+        r#""VAR": { "id": "var-j" }"#,
+        &[
+            ("FROM", get("f2-from", "start")),
+            ("TO", number("f2-to", "10")),
+        ],
+    );
+    let (body, warnings) = generated(&workspace(
+        &[then(&to_dint, &from_lint)],
+        &[("n", "DINT"), ("start", "LINT"), ("i", ""), ("j", "")],
+    ));
+    assert!(
+        body.starts_with(
+            "\nVAR\n  n : DINT;\n  start : LINT;\n  i : DINT;\n  j : LINT;\nEND_VAR\n"
+        ),
+        "{body}"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn exit_after_an_inner_loop_stays_in_the_outer_one() {
+    // §3.3: EXIT and CONTINUE belong inside a loop, so an EXIT after an inner loop, inside an IF,
+    // still belongs to the outer loop. Catches a loop depth that the inner loop resets instead of
+    // lowering it by one, which refused that EXIT.
+    let inner = block(
+        "inner",
+        "controls_for",
+        r#""VAR": { "id": "var-i" }"#,
+        &[
+            ("FROM", number("from", "1")),
+            ("TO", number("to", "3")),
+            (
+                "DO",
+                block(
+                    "next",
+                    "controls_flow_statements",
+                    r#""FLOW": "CONTINUE""#,
+                    &[],
+                ),
+            ),
+        ],
+    );
+    let leave = block(
+        "leave",
+        "controls_if",
+        "",
+        &[
+            ("IF0", get("stop", "running")),
+            (
+                "DO0",
+                block(
+                    "break",
+                    "controls_flow_statements",
+                    r#""FLOW": "BREAK""#,
+                    &[],
+                ),
+            ),
+        ],
+    );
+    let outer = block(
+        "outer",
+        "controls_whileUntil",
+        r#""MODE": "WHILE""#,
+        &[
+            ("BOOL", get("cond", "running")),
+            ("DO", then(&inner, &leave)),
+        ],
+    );
+    let (body, warnings) = generated(&workspace(&[outer], &[("running", "BOOL"), ("i", "INT")]));
+    assert!(
+        body.ends_with(
+            "WHILE running DO\n  FOR i := 1 TO 3 BY 1 DO\n    CONTINUE;\n  END_FOR;\n  \
+             IF running THEN\n    EXIT;\n  END_IF;\nEND_WHILE;"
+        ),
+        "{body}"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_logic_value_types_its_variable_bool() {
+    // §3.3: an untyped variable takes the type of the first value assigned to it, BOOL for a
+    // logic operation or a negation. Catches those blocks giving no type, which left the later
+    // number to type the variable INT.
+    let and = block(
+        "and",
+        "logic_operation",
+        r#""OP": "AND""#,
+        &[("A", get("a", "ready")), ("B", get("b", "ready"))],
+    );
+    let not = block("not", "logic_negate", "", &[("BOOL", get("c", "ready"))]);
+    let program = then(
+        &set("s1", "x", and),
+        &then(
+            &set("s2", "x", number("one", "1")),
+            &then(&set("s3", "y", not), &set("s4", "y", number("two", "2"))),
+        ),
+    );
+    let (body, _) = generated(&workspace(
+        &[program],
+        &[("ready", "BOOL"), ("x", ""), ("y", "")],
+    ));
+    assert!(
+        body.starts_with("\nVAR\n  ready : BOOL;\n  x : BOOL;\n  y : BOOL;\nEND_VAR\n"),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_if_takes_its_branches_from_its_extra_state() {
+    // §3.3: as many ELSIF and ELSE branches as the block's extraState names, an empty condition
+    // reading FALSE. Catches an if that counts only the inputs it holds, so it dropped a branch
+    // that the editor shows empty.
+    let if_block = block(
+        "if",
+        "controls_if",
+        "",
+        &[
+            ("IF0", get("c", "ready")),
+            ("DO0", set("s", "lamp", boolean("t", "TRUE"))),
+        ],
+    )
+    .replace(
+        r#""fields": {  }"#,
+        r#""extraState": { "elseIfCount": 1, "hasElse": true }"#,
+    );
+    let (body, warnings) = generated(&workspace(
+        &[if_block],
+        &[("ready", "BOOL"), ("lamp", "BOOL")],
+    ));
+    assert!(
+        body.ends_with("IF ready THEN\n  lamp := TRUE;\nELSIF FALSE THEN\nELSE\nEND_IF;"),
+        "{body}"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_comment_that_mentions_an_address_declares_no_global() {
+    // Specification 25 §11.4: the runtime entry declares the addresses that a program names; a
+    // comment block only mentions one. Catches the comment rewritten to the address's global and
+    // the program gaining an external global for an address it does not use.
+    let note = block("note", "comment", r#""TEXT": "lamp is %QX0.0""#, &[]);
+    let generated = generate(&workspace(&[note], &[]), "case").expect("a Blockly workspace");
+    assert!(
+        generated
+            .function_block
+            .ends_with("(* lamp is %QX0.0 *)\n\nEND_FUNCTION_BLOCK"),
+        "{}",
+        generated.function_block
+    );
+    assert!(!generated.function_block.contains("VAR_EXTERNAL"));
+    assert_eq!(generated.globals, Vec::new());
 }
 
 #[test]
