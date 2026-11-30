@@ -21,9 +21,17 @@ VAR
     Pulse : BOOL;
     RiseSeen : BOOL;
     FallSeen : BOOL;
+    Rises : DINT;
+    Falls : DINT;
 END_VAR
 
 Bridge(Signal := Pulse);
 RiseSeen := Bridge.Rising;
 FallSeen := Bridge.Falling;
+IF RiseSeen THEN
+    Rises := Rises + 1;
+END_IF;
+IF FallSeen THEN
+    Falls := Falls + 1;
+END_IF;
 END_PROGRAM
