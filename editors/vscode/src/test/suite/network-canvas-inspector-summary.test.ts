@@ -153,6 +153,42 @@ suite("Network canvas — the inspector's settings summary", () => {
     );
   });
 
+  // Would catch the inspector wording its own rows for a connection whose protocol the catalog
+  // lacks, as it did in TypeScript: its own words would read `Connected · Driver is healthy.` from
+  // the node's health and detail, where the server's rows say `Connected` (the expected values are
+  // the server's, from the Rust test
+  // `a_connection_the_catalog_does_not_describe_carries_its_protocol_role_and_state`).
+  test("draws the server's rows for a connection that the catalog does not describe", async () => {
+    await withInspector(
+      {
+        node: {
+          id: "endpoint:RESOURCE:mystery_link",
+          type: "endpoint",
+          data: {
+            protocol: "mystery_link",
+            name: "Mystery link",
+            role: "client",
+            health: "connected",
+            detail: "Driver is healthy.",
+            summary: [
+              { label: "Protocol", value: "mystery link", wide: false },
+              { label: "Role", value: "CLIENT", wide: false },
+              { label: "State", value: "Connected", tone: "ok", wide: false },
+            ],
+          },
+        },
+        schema: catalogOf("opcua", "OPC UA server"),
+      },
+      (container) => {
+        assert.deepStrictEqual(shownRows(container), [
+          ["Protocol", "mystery link"],
+          ["Role", "CLIENT"],
+          ["State", "Connected"],
+        ]);
+      },
+    );
+  });
+
   // Would catch rows made up from the configuration when the server sent none.
   test("shows no further details while the server sends no summary", async () => {
     await withInspector(

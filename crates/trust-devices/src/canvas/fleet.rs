@@ -197,10 +197,11 @@ pub struct FleetEndpointView {
     /// The ADS client's summary (specification 25 §5.13).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ads_summary: Option<AdsClientSummaryView>,
-    /// The summary of its settings, as the panel's inspector shows it (specification 25 §5.15):
-    /// its name, where a server listens and what proves it, its settings and its state. None for
-    /// a protocol that the catalog does not describe, and for an ADS client, whose summary is
-    /// `ads_summary`.
+    /// The summary that the panel's inspector shows for it (specification 25 §5.15): for a
+    /// protocol that the catalog describes its name, where a server listens and what proves it,
+    /// its settings and its state; for one that it does not describe, or while the canvas holds no
+    /// catalog, its protocol, role and state. None for an ADS client that the catalog describes,
+    /// whose summary is `ads_summary`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub summary: Vec<Row>,
 }
@@ -564,11 +565,11 @@ fn endpoint_view(
                 runtime_health,
             )
         }),
-        summary: catalog
-            .filter(|_| endpoint.protocol != "ads")
-            .and_then(|catalog| catalog.protocol(endpoint.protocol.trim()))
-            .map(|schema| connections::settings_summary(endpoint, schema))
-            .unwrap_or_default(),
+        summary: match catalog.and_then(|catalog| catalog.protocol(endpoint.protocol.trim())) {
+            Some(_) if endpoint.protocol == "ads" => Vec::new(),
+            Some(schema) => connections::settings_summary(endpoint, schema),
+            None => connections::plain_summary(endpoint),
+        },
     }
 }
 
