@@ -29,6 +29,13 @@ fn report(host: &str, name: &str, mode: &str, health: &str, endpoints: &[Value])
     })
 }
 
+/// `runtime`, a canvas runtime as `answered` gives it, with the `status` answer that names its
+/// program's `state`.
+fn with_status(mut runtime: Value, state: &str) -> Value {
+    runtime["control_status"] = json!({ "ok": { "state": state } });
+    runtime
+}
+
 /// The inspector's rows of `runtime`, each as its label and value.
 fn rows(runtime: &FleetRuntimeView) -> Vec<(&str, &str)> {
     runtime
@@ -48,19 +55,20 @@ fn value<'a>(runtime: &'a FleetRuntimeView, label: &str) -> Option<&'a str> {
 
 #[test]
 fn a_runtime_node_words_its_state_and_rows_as_the_panel_does() {
-    // Specification 25 §5.2 and §5.15: a runtime that answers and runs reads `Running`, never its
-    // health word `connected`; its State row adds the detail; its rows are the panel's: State, Run
-    // target, its address as host and port, and its connections counted under `Connections`. An
-    // online runtime's mode has no word, so it has no Mode row. A wrong implementation shows the
-    // health word, keeps the canvas's own `Endpoints` row, or drops the address.
+    // Specification 25 §5.2 and §5.15: a runtime whose `status` says its program runs reads
+    // `Running`, never its health word `connected`; its State row adds the detail; its rows are
+    // the panel's: State, Run target, its address as host and port, and its connections counted
+    // under `Connections`. An online runtime's mode has no word, so it has no Mode row. A wrong
+    // implementation shows the health word, keeps the canvas's own `Endpoints` row, or drops the
+    // address.
     let fleet = fleet_of(json!({
-        "primary": answered("tcp://10.0.0.5:9901", "Line 1", report(
+        "primary": with_status(answered("tcp://10.0.0.5:9901", "Line 1", report(
             "host:plc-01", "line", "online", "connected",
             &[
                 endpoint("endpoint:RESOURCE:modbus_tcp:0", "modbus_tcp", "Drive", "connected", "Polling."),
                 endpoint("endpoint:RESOURCE:mqtt:0", "mqtt", "Broker", "connected", "Up."),
             ],
-        )),
+        )), "running"),
         "run_mode": "online",
     }));
     let line = runtime(&fleet, "line");
@@ -192,4 +200,63 @@ fn a_managed_runtime_reads_its_lifecycle_and_a_contained_one_names_its_container
     }));
     let line = runtime(&contained, "line");
     assert_eq!(rows(line).last().copied(), Some(("Container", "plc-box")));
+}
+
+#[test]
+fn a_runtime_node_takes_its_state_from_the_runtimes_status_not_its_health() {
+    // Specification 25 §5.5: a runtime becomes running only from lifecycle evidence. A runtime
+    // reports the health `connected` whenever it answers `fleet.topology` without a fault, whatever
+    // its program does, so the canvas words its card from its `status` answer, as the panel does:
+    // a stopped program reads `Stopped` and a program held at a breakpoint `Paused`, neither green,
+    // although both runtimes answer with `connected`. A wrong implementation words the card from
+    // the health and shows a stopped PLC as `Running`.
+    let line = |state: &str| {
+        let fleet = fleet_of(json!({
+            "peers": [with_status(
+                answered("tcp://10.0.0.7:9901", "Line 2", report("host:plc-02", "line", "online", "connected", &[])),
+                state,
+            )],
+            "run_mode": "online",
+        }));
+        let view = runtime(&fleet, "line");
+        (
+            view.state_word.clone(),
+            value(view, "State").map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        line("stopped"),
+        (
+            "Stopped".to_owned(),
+            Some("Stopped · Runtime answered fleet.topology from its control channel.".to_owned())
+        )
+    );
+    assert_eq!(line("paused").0, "Paused");
+    assert_eq!(line("running").0, "Running");
+}
+
+#[test]
+fn a_running_remote_runtime_never_shows_the_simulators_speed() {
+    // Specification 35 B9.2 and 25 §5.15: the Mode row names the simulator's speed words only on
+    // the simulator's own node. A runtime on another computer that runs while the extension holds
+    // speed words from the simulator keeps its own mode, which for an online runtime has no word
+    // and so no Mode row. A wrong implementation shows `Simulation ×10` on every running runtime.
+    let fleet = fleet_of(json!({
+        "primary": with_status(
+            answered("tcp://10.0.0.5:9901", "Line 1", report("host:plc-01", "line", "online", "connected", &[])),
+            "running",
+        ),
+        "run_mode": "online",
+        "simulator": { "running": true, "runtime_state": "running", "speed_text": "×10" },
+    }));
+    let line = runtime(&fleet, "line");
+    assert_eq!(line.state_word, "Running");
+    assert_eq!(value(line, "Mode"), None);
+    assert!(
+        rows(line)
+            .iter()
+            .all(|(_, value)| !value.contains("Simulation")),
+        "{:?}",
+        rows(line)
+    );
 }
