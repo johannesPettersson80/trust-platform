@@ -16,7 +16,6 @@ import { canvasGraph } from "../../networkCanvas/graphData";
 import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
-import { ADD_PICKER_GROUPS, groupForAddPicker } from "../../networkCanvas/webview/grouping";
 import { applyFilter, filterReport } from "../../networkCanvas/webview/filter";
 import {
   connectorConnectionLabel,
@@ -2128,89 +2127,10 @@ suite("Network Canvas — the endpoint a live runtime answered at", function () 
 });
 
 suite("Network Canvas — add picker taxonomy", function () {
-  type P = { id: string; title: string; purpose?: string; category?: string };
-  const p = (id: string, category?: string): P => ({ id, title: id, purpose: `${id} purpose`, category });
-
-  test("groups protocols by user intent in the S-09 order", () => {
-    const protos: P[] = [
-      p("opcua", "supervisory_service"),
-      p("modbus_tcp", "field_device"),
-      p("mqtt", "field_device"),
-      p("mesh", "peer_link"),
-      p("gpio", "field_device"),
-      p("opcua_client", "peer_link"),
-      p("ads_server", "supervisory_service"),
-      p("ads", "peer_link"),
-    ];
-    const groups = groupForAddPicker(protos);
-    assert.deepStrictEqual(groups.map((g) => g.key), [
-      "devices_io",
-      "read_tags",
-      "share_values",
-      "messages",
-      "advanced",
-    ]);
-    assert.deepStrictEqual(groups.map((g) => g.label), [
-      "Devices and I/O",
-      "Read tags from another PLC or server",
-      "Share truST values",
-      "Send and receive messages",
-      "Advanced integrations",
-    ]);
-    assert.deepStrictEqual(groups[0].items.map((item) => item.protocol.id), ["modbus_tcp", "gpio"]);
-  });
-
-  test("omits empty groups and keeps advanced choices separate", () => {
-    const groups = groupForAddPicker<P>([p("modbus_tcp"), p("mesh")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io", "advanced"]);
-    assert.strictEqual(groups[1].advanced, true);
-  });
-
-  test("does not render runtime discovery as a protocol card", () => {
-    const groups = groupForAddPicker<P>([p("discovery"), p("modbus_tcp")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io"]);
-    assert.deepStrictEqual(groups.flatMap((g) => g.items.map((item) => item.protocol.id)), ["modbus_tcp"]);
-  });
-
-  test("routes unknown protocols to a trailing advanced Other choices group and never drops anything", () => {
-    const groups = groupForAddPicker<P>([p("modbus_tcp"), p("mystery"), p("blank")]);
-    assert.deepStrictEqual(groups.map((g) => g.key), ["devices_io", "other"]);
-    assert.strictEqual(groups[1].advanced, true);
-    assert.deepStrictEqual(groups[1].items.map((item) => item.protocol.id), ["mystery", "blank"]);
-    assert.strictEqual(groups.reduce((n, g) => n + g.items.length, 0), 3);
-  });
-
-  test("server and client pairs have distinct badges and direction copy", () => {
-    const groups = groupForAddPicker<P>([p("opcua"), p("opcua_client"), p("ads_server"), p("ads")]);
-    const items = new Map(groups.flatMap((g) => g.items.map((item) => [item.protocol.id, item])));
-    assert.strictEqual(items.get("opcua")?.badge, "UA OUT");
-    assert.strictEqual(items.get("opcua_client")?.badge, "UA IN");
-    assert.strictEqual(items.get("ads_server")?.badge, "ADS OUT");
-    assert.strictEqual(items.get("ads")?.badge, "ADS IN");
-    assert.ok(items.get("opcua_client")?.purpose.includes("Read selected tags"));
-    assert.ok(items.get("opcua")?.purpose.includes("Share truST values"));
-  });
-
-  test("advanced picker copy is user-facing and not backend review prose", () => {
-    const groups = groupForAddPicker<P>([
-      p("mesh"),
-      p("openot"),
-      p("realtime_t0"),
-      p("runtime_cloud"),
-    ]);
-    const items = new Map(groups.flatMap((g) => g.items.map((item) => [item.protocol.id, item])));
-    assert.strictEqual(items.get("mesh")?.title, "Mesh / Zenoh");
-    assert.strictEqual(items.get("mesh")?.badge, "MESH");
-    assert.strictEqual(items.get("openot")?.badge, "OT");
-    assert.strictEqual(items.get("realtime_t0")?.badge, "RT");
-    assert.strictEqual(items.get("runtime_cloud")?.badge, "CLOUD");
-    assert.ok(items.get("mesh")?.purpose.includes("peer network"));
-    assert.ok(items.get("openot")?.purpose.includes("OpenOT evidence"));
-    assert.ok(items.get("realtime_t0")?.purpose.includes("deterministic"));
-    assert.ok(items.get("runtime_cloud")?.purpose.includes("federation"));
-    assert.ok(!items.get("runtime_cloud")?.purpose.includes("pretending"));
-  });
-
+  // The picker's groups, their order, each entry's words, runtime discovery left out and the
+  // protocols no group holds in an advanced Other choices are Rust's (specification 25 §5.9):
+  // crates/trust-devices/src/canvas/add_tests.rs proves what the canvas receives, and
+  // crates/trust-devices/src/panes/tests/add.rs the rule. plant-picker.test.ts draws them.
   test("canvas protocol names spell ADS direction instead of relying on the role band", () => {
     assert.strictEqual(protocolName("ads"), "ADS client");
     assert.strictEqual(protocolName("ads_server"), "ADS server");
@@ -2224,17 +2144,6 @@ suite("Network Canvas — add picker taxonomy", function () {
   test("local I/O endpoint titles leave the I/O role to the node band", () => {
     assert.strictEqual(protocolName("simulated"), "Simulated I/O");
     assert.strictEqual(protocolName("loopback"), "Loopback I/O");
-  });
-
-  test("ADD_PICKER_GROUPS is the canonical S-09 group order", () => {
-    assert.deepStrictEqual(ADD_PICKER_GROUPS.map((c) => c.key), [
-      "simulation",
-      "devices_io",
-      "read_tags",
-      "share_values",
-      "messages",
-      "advanced",
-    ]);
   });
 });
 

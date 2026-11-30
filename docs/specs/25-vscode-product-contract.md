@@ -1730,7 +1730,11 @@ notices:
   refused result, which belongs to the form and is hidden while the user edits
   it (§5.9); the banner and the summary. It also answers, for each result of
   the last search, whether a configured ADS connection already serves it, which
-  of its tags are imported, and why it can no longer be added (§2).
+  of its tags are imported, and why it can no longer be added (§2); and the
+  add picker's groups of the catalog, grouped and worded as the add dialog
+  groups them (§5.9), a catalog that predates the picker's words taking them
+  from the tool's own as in §5.14, and none while the canvas holds no catalog.
+  The canvas draws its Simulation group (specification 47 §3) before them.
 - `trust-lsp.devicesCanvasAct` performs one action: `comm_apply`, `comm_test`
   and `comm_save` (a form applied or tested at the runtime that serves the live
   data, or saved into the project's files, its values converted by their

@@ -470,6 +470,7 @@ async function postNetworkCanvasGraph(
     plantSignals: lastPlantSignals,
     plantEditor: lastPlantEditorTables,
     discoveredAds: lastDiscoveredAds,
+    addGroups: answer.add_groups,
   });
   if (graphFocusDue) {
     graphFocusDue = false;

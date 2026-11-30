@@ -3719,11 +3719,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     for (const required of [
       "Add device, connection, or simulated plant",
       "Discover devices and runtimes",
-      "Devices and I/O",
-      "Read tags from another PLC or server",
-      "Share truST values",
-      "Send and receive messages",
-      "Advanced integrations",
     ]) {
       assert.ok(
         `${paneSrc}\n${groupingSrc}`.includes(required),
@@ -3731,16 +3726,28 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       );
     }
 
+    // The catalog's groups and each entry's words come from the server (specification 25 §5.9);
+    // plant-picker.test.ts draws them, and crates/trust-devices/src/canvas/add_tests.rs proves them.
     for (const forbidden of [
       "Search protocols",
       "Field devices",
       "Supervisory services",
       "Peer links",
       "groupByCategory",
+      "Devices and I/O",
+      "Read tags from another PLC or server",
+      "Share truST values",
+      "Send and receive messages",
+      "Advanced integrations",
+      "Other choices",
+      "UA OUT",
+      "ADS IN",
+      "Mesh / Zenoh",
+      '"discovery"',
     ]) {
       assert.ok(
         !`${paneSrc}\n${groupingSrc}`.includes(forbidden),
-        `Add picker must not regress to rejected wording/search: ${forbidden}`
+        `Add picker keeps no rejected wording or search and no copy of the catalog's words: ${forbidden}`
       );
     }
   });
