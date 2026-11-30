@@ -31,6 +31,12 @@ export interface CanvasFleetEndpoint {
   /** The summary the panel's inspector shows for it: of its settings when the catalog describes its protocol, else
    * its protocol, role and state. */
   readonly summary?: readonly CanvasSummaryRow[];
+  /** Whether it is a draft that nothing has applied yet (specification 25 §5.3). */
+  readonly draft: boolean;
+  /** Its state as the panel words it, `DRAFT` for a draft: the word of its node's band. */
+  readonly stateWord: string;
+  /** Its state and detail as a link to it shows them on hover. */
+  readonly hoverText: string;
 }
 
 /** A row of a connection's summary, as the server words it. */
@@ -129,6 +135,10 @@ export interface CanvasFleetLink {
   readonly status: string;
   readonly detail?: string;
   readonly secure: boolean;
+  /** Its status as the panel words it, the word on the link. */
+  readonly statusWord: string;
+  /** Its status and detail as the panel's hover shows them. */
+  readonly hoverText: string;
 }
 
 export interface CanvasFleetExternal {

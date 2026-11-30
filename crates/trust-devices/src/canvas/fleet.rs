@@ -16,14 +16,15 @@ use super::ads_tags;
 use super::local::{CanvasBanner, CanvasFailure};
 use super::views::{self, AdsClientSummaryView};
 use super::wire;
+use super::words::{self, external_view, rows_of};
 use crate::inputs::Facts;
 use crate::panes::forms::Catalog;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
-use crate::view::devices::{self, Graph};
+use crate::view::devices;
 use crate::view::health::{self, Health};
 use crate::view::lifecycle::Owner;
-use crate::view::types::{Computer, Inspector, Row};
+use crate::view::types::{Computer, Row};
 use crate::view::{address, computers, connections, runtimes};
 
 /// The fleet view: the computers with their containers, runtimes and connections, the links, the
@@ -168,6 +169,10 @@ pub struct CanvasActionState {
 /// A connection or service of a runtime.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are independent facts of the contract's JSON"
+)]
 pub struct FleetEndpointView {
     /// The connection's identity.
     pub id: String,
@@ -219,6 +224,13 @@ pub struct FleetEndpointView {
     /// whose summary is `ads_summary`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub summary: Vec<Row>,
+    /// Whether it is a draft that nothing has applied yet, drawn muted and dashed (specification 25
+    /// §5.3).
+    pub draft: bool,
+    /// Its state as the panel words it, `DRAFT` for a draft: the word of its node's band.
+    pub state_word: String,
+    /// Its state and detail as a link to it shows them on hover: `Degraded — Two configured peers.`
+    pub hover_text: String,
 }
 
 /// A link.
@@ -242,6 +254,10 @@ pub struct FleetLinkView {
     pub detail: Option<String>,
     /// Whether it is protected.
     pub secure: bool,
+    /// Its status as the panel words it (specification 25 §5.5): the word on the link.
+    pub status_word: String,
+    /// Its status and detail as the panel's hover shows them: `Degraded — Broker is slow.`
+    pub hover_text: String,
 }
 
 /// A shared or external system, as a node of the canvas.
@@ -342,20 +358,7 @@ pub(super) fn project(
             counted(endpoint_count, "endpoint")
         ),
         hosts,
-        links: topology
-            .links
-            .iter()
-            .map(|link| FleetLinkView {
-                id: link.id.clone().unwrap_or_default(),
-                from: link.from.clone(),
-                to: link.to.clone(),
-                protocol: link.protocol.clone(),
-                role: link.role.clone().unwrap_or_default(),
-                status: link.status.clone(),
-                detail: link.detail.clone(),
-                secure: link.secure,
-            })
-            .collect(),
+        links: topology.links.iter().map(words::link_view).collect(),
         external: topology
             .shared
             .iter()
@@ -456,31 +459,6 @@ fn host_view(
         runtimes: bare,
         reachability_word: computer.reachability.word.clone(),
         summary: rows_of(&computer.inspector),
-    }
-}
-
-/// The rows of every section of a panel inspector, in order.
-fn rows_of(inspector: &Inspector) -> Vec<Row> {
-    inspector
-        .sections
-        .iter()
-        .flat_map(|section| section.rows.iter().cloned())
-        .collect()
-}
-
-/// The node of the shared or external system `id`, named `name`: its label, what it presents and
-/// its inspector rows, as the panel's card of the system words them (specification 25 §5.15).
-fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> ExternalView {
-    let card = graph.devices.iter().find(|device| device.id.0 == id);
-    ExternalView {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        kind: kind.to_owned(),
-        label: card.map_or_else(|| name.to_owned(), |card| card.name.clone()),
-        presents: card.map(|card| card.presents.clone()).unwrap_or_default(),
-        summary: card
-            .map(|card| rows_of(&card.inspector))
-            .unwrap_or_default(),
     }
 }
 
@@ -654,6 +632,7 @@ fn endpoint_view(
             &endpoint.detail,
         ])
     );
+    let state = words::endpoint_state(endpoint);
     FleetEndpointView {
         id: endpoint.id.clone(),
         kind: endpoint.kind.clone(),
@@ -686,6 +665,9 @@ fn endpoint_view(
             Some(schema) => connections::settings_summary(endpoint, schema),
             None => connections::plain_summary(endpoint),
         },
+        draft: state.draft,
+        state_word: state.word,
+        hover_text: state.hover_text,
     }
 }
 

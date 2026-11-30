@@ -1744,7 +1744,10 @@ notices:
   client's summary (§5.13), and for any other connection the summary that the
   panel's inspector shows: the summary of its settings when the catalog
   describes its protocol (§5.2), else its protocol, role and state, also while
-  the canvas holds no catalog (§5.13); the links; the shared and external
+  the canvas holds no catalog (§5.13), its band's word (`DRAFT` for a draft,
+  §5.3) and its state and detail as a link to it shows them on hover; the
+  links, each with its status's word and its status and detail on hover as the
+  panel words them (§5.5); the shared and external
   systems, each with its label, what it presents and its inspector's rows as
   the panel's card of the system words them (§5.7); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the

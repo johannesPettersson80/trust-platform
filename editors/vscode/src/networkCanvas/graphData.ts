@@ -72,6 +72,9 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       attention: ep.attention,
       adsSummary: ep.adsSummary,
       summary: ep.summary,
+      draft: ep.draft,
+      stateWord: ep.stateWord,
+      hoverText: ep.hoverText,
       children: ep.children ? ep.children.map((s) => ({ ...s })) : undefined,
     })),
   };

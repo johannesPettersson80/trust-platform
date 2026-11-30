@@ -91,6 +91,11 @@ export interface NCEndpoint {
   adsSummary?: CanvasAdsClientSummary;
   // The summary of its settings (server's answer).
   summary?: readonly CanvasSummaryRow[];
+  // Whether it is a draft, the word of its band and its hover text, as the server words them (specification 25
+  // §5.15).
+  draft?: boolean;
+  stateWord?: string;
+  hoverText?: string;
   live?: {
     value?: unknown;
     last_seen_ms?: number;
@@ -232,6 +237,9 @@ export interface NCLink {
   status: string;
   detail?: string;
   secure: boolean;
+  // Its status's word and its hover text, as the server words them (specification 25 §5.15).
+  statusWord?: string;
+  hoverText?: string;
   dimmed?: boolean;
 }
 
@@ -335,6 +343,8 @@ export interface EndpointNodeData extends Record<string, unknown> {
   role: string;
   detail: string;
   health: string;
+  draft?: boolean;
+  stateWord?: string;
   dimmed: boolean;
   browseTarget?: Record<string, unknown>;
   live?: {

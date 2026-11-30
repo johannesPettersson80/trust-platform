@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use super::tests::{answered, endpoint, fleet_of};
+use super::tests::{answered, connection, endpoint, fleet_of, runtime};
 use super::{CanvasFleet, ExternalView, FleetHostView};
 use crate::view::types::Row;
 
@@ -171,5 +171,71 @@ fn an_external_system_is_named_and_described_from_its_link_as_the_panel_does() {
             ("State", "Connected"),
             ("Scope", "external · configured on our side"),
         ]
+    );
+}
+
+#[test]
+fn an_endpoint_and_a_link_carry_the_panels_words() {
+    // Specification 25 §5.3 and §5.5: a connection's band says its state in product words
+    // (`Disabled`), and `DRAFT` while nothing has applied it (a mesh connection that reports no
+    // evidence); a link to it, or one it has, says its status and detail on hover, as `Degraded —
+    // Broker is slow.`. A wrong implementation shows the raw health word, calls the draft by its
+    // health, or joins the hover text differently from the panel.
+    let fleet = fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:opcua:0",
+                "opcua",
+                "Server",
+                "disabled",
+                "This endpoint is disabled.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mesh:0",
+                "mesh",
+                "Mesh",
+                "pending",
+                "Two configured peers.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker link",
+                "degraded",
+                "Broker is slow.",
+            ),
+        ],
+        &json!([{
+            "id": "link:broker", "from": "endpoint:RESOURCE:mqtt:0", "to": "external:broker",
+            "protocol": "mqtt", "role": "client", "direction": "outbound", "same_host": false,
+            "status": "degraded", "detail": "Broker is slow.", "secure": false,
+        }]),
+        &json!([{ "id": "external:broker", "name": "Broker", "kind": "broker", "direction": "outbound" }]),
+    ));
+    let line = runtime(&fleet, "line");
+    let words = |name: &str| {
+        let endpoint = connection(line, name);
+        (
+            endpoint.draft,
+            endpoint.state_word.as_str(),
+            endpoint.hover_text.as_str(),
+        )
+    };
+    assert_eq!(
+        words("Server"),
+        (false, "Disabled", "Disabled — This endpoint is disabled.")
+    );
+    assert_eq!(
+        words("Mesh"),
+        (true, "DRAFT", "Pending — Two configured peers.")
+    );
+    let broker = fleet
+        .links
+        .iter()
+        .find(|link| link.to == "external:broker")
+        .unwrap_or_else(|| panic!("the broker link in {:?}", fleet.links));
+    assert_eq!(
+        (broker.status_word.as_str(), broker.hover_text.as_str()),
+        ("Degraded", "Degraded — Broker is slow.")
     );
 }

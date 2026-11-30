@@ -29,6 +29,7 @@ mod plans;
 mod topology;
 mod views;
 mod wire;
+mod words;
 
 pub use act::{act, CanvasActRequest, CanvasNotice, CanvasNoticeAction, CanvasReply, LiveRuntime};
 pub use add::{CanvasAddEntry, CanvasAddGroup};

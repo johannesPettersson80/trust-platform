@@ -9,7 +9,6 @@ import {
 } from "./connectorPresentation";
 import { useEditMode, type AddSlotRequest } from "./editMode";
 import { protocolBadgeLabel, protocolColor, protocolName } from "./protocolMeta";
-import { healthStatusLabel } from "./statusPresentation";
 import { t, tint } from "./theme";
 import {
   LOCAL_RUNTIME_NODE_ID,
@@ -136,14 +135,6 @@ function isPending(health: string): boolean {
   return PENDING_STATES.has(health);
 }
 
-const ADVANCED_PROTOCOLS = new Set(["mesh", "openot", "realtime", "realtime_t0", "runtime_cloud", "federation"]);
-function isDraftLikeEndpoint(protocol: string, role: string, health: string): boolean {
-  return (
-    role === "draft" ||
-    (ADVANCED_PROTOCOLS.has(protocol) &&
-      ["pending", "configured_policy", "not_configured", "unknown"].includes(health))
-  );
-}
 
 // A HOST is a machine (where), not a process. Its lifecycle state ("pending"/"stopped"/"connected") is
 // really the RUNTIME's connection state — showing it on the host conflates "the runtime isn't connected"
@@ -175,7 +166,7 @@ function cardStyle(
 
 // One status signal for a host/runtime: a quiet pill with a status-coloured dot + the state word.
 // Replaces the old "mode badge that showed the state" + a separate dot (which said the same thing twice).
-function StatusPill({ health, label, tone }: { health: string; label?: string; tone?: string }) {
+function StatusPill({ health, label, tone }: { health: string; label: string; tone?: string }) {
   const c = tone ?? healthColor(health);
   const live = !tone && health === "connected";
   return (
@@ -200,7 +191,7 @@ function StatusPill({ health, label, tone }: { health: string; label?: string; t
         className={live ? "trust-dot trust-dot--live" : "trust-dot"}
         style={{ width: 7, height: 7, borderRadius: "50%", background: c, boxShadow: `0 0 0 3px ${tint(c, 0.16)}` }}
       />
-      {label ?? healthStatusLabel(health)}
+      {label}
     </span>
   );
 }
@@ -269,7 +260,7 @@ export const HostNode = memo(({ data }: NodeProps) => {
           {/* Unreachable is a "can't reach this machine" warning (amber), not a hard error (red). */}
           <StatusPill
             health={d.health}
-            label={d.reachabilityWord}
+            label={d.reachabilityWord ?? ""}
             tone={isHostProblem(d.health) ? t.warn : undefined}
           />
         </div>
@@ -379,7 +370,7 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <StatusPill health={d.health} label={d.stateWord} />
+          <StatusPill health={d.health} label={d.stateWord ?? ""} />
           {d.runTarget === true && (
             <span
               title="Selected run target"
@@ -453,7 +444,8 @@ function connectorRows(d: EndpointNodeData): Array<[string, string]> {
 // Layout (app-icon style): protocol name on top, role in a coloured band below.
 export const EndpointNode = memo(({ data }: NodeProps) => {
   const d = data as EndpointNodeData;
-  const draftLike = isDraftLikeEndpoint(d.protocol, d.role, d.health);
+  // Whether it is a draft is the server's (specification 25 §5.3); drawing it muted and dashed is presentation.
+  const draftLike = d.draft === true;
   const pc = draftLike ? t.protocolMuted : protocolColor(d.protocol);
   const statusTone = draftLike ? t.protocolMuted : healthColor(d.health);
   const [hover, setHover] = useState(false);
@@ -522,7 +514,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
           {d.kind === "plant" ? d.name : protocolName(d.protocol)}
         </strong>
         {(d.health === "disabled" || draftLike) && (
-          <StatusPill health={d.health} label={draftLike ? "DRAFT" : undefined} tone={draftLike ? t.protocolMuted : undefined} />
+          <StatusPill health={d.health} label={d.stateWord ?? ""} tone={draftLike ? t.protocolMuted : undefined} />
         )}
         <span
           className={!draftLike && d.health === "connected" ? "trust-dot trust-dot--live" : "trust-dot"}
