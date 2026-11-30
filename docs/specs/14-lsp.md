@@ -805,7 +805,10 @@ program execution or an IEC 61131-3 deviation.
 
 - **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The root of each
   workspace folder is a project, with the documented defaults when it holds no config file, and so is every folder
-  below it that holds a config file. A file belongs to the deepest project folder that holds it, so one workspace
+  below it that holds a config file, except a folder inside a project that the project names as a library folder or a
+  dependency: that folder is the project's library, as a package that holds its own manifest is (30 November 2026: an
+  example's `[dependencies]` package in a folder of its own became a project of its own, whose function blocks the
+  check reported as unused although the example used them). A file belongs to the deepest project folder that holds it, so one workspace
   folder may hold any number of projects: a folder of examples, a repository, a user's folder of several PLC
   projects. A file outside every project folder belongs to the project whose library folder holds it (§7.6.4),
   and a file that no library folder holds either, a file opened from another folder, belongs while it is open

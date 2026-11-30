@@ -689,4 +689,48 @@ mod tests {
         assert_eq!(main_codes, ["W002", "W009", "W009"], "{out}");
         assert_eq!(err, "");
     }
+
+    /// Specifications 14 §7.6 and §7.7, the layout of examples/plant_demo: a package inside the
+    /// project folder, `libraries/hmi`, with its own manifest and its sources in its `src`, as a
+    /// `[dependencies]` path. Its file is library surface: none of W001, W002 and W009, though its
+    /// function block `Spare` is used nowhere. The project's own `Main.st` keeps W002 (`value`)
+    /// and W009 twice (`Main`, `ProjScale`). Catches the W009 that `trust-lsp check` reported for
+    /// plant_demo's `Hmi.Display`, which the project uses (G377).
+    #[tokio::test]
+    async fn a_dependency_package_inside_the_project_keeps_no_unused_warnings_in_check() {
+        let project = LibraryProject::with_files(
+            "inside-package",
+            &[
+                (
+                    "trust-lsp.toml",
+                    "[project]\ninclude_paths = [\"src\"]\n\n[dependencies]\n\
+                     Hmi = { path = \"libraries/hmi\", version = \"0.1.0\" }\n",
+                ),
+                (
+                    "libraries/hmi/trust-lsp.toml",
+                    "[package]\nversion = \"0.1.0\"\n\n[project]\ninclude_paths = [\"src\"]\n",
+                ),
+                (
+                    "libraries/hmi/src/Hmi.st",
+                    "NAMESPACE Hmi\nFUNCTION_BLOCK Display\nEND_FUNCTION_BLOCK\n\
+                     FUNCTION_BLOCK Spare\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n",
+                ),
+                ("src/Main.st", MAIN_SOURCE),
+            ],
+        );
+        let (status, out, err) =
+            check_output(&["--project", project.root(), "--format", "json"]).await;
+        assert_eq!(status, 0, "stderr: {err}");
+        let payload: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
+        assert_eq!(payload["files"], 2, "{out}");
+        assert_eq!(
+            LibraryProject::unused_codes(&payload, "Hmi.st"),
+            Vec::<String>::new(),
+            "the package inside the project must not warn as unused: {out}"
+        );
+        let mut main_codes = LibraryProject::unused_codes(&payload, "Main.st");
+        main_codes.sort();
+        assert_eq!(main_codes, ["W002", "W009", "W009"], "{out}");
+        assert_eq!(err, "");
+    }
 }

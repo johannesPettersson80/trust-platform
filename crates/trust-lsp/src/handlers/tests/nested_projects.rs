@@ -238,3 +238,44 @@ async fn a_file_from_another_folder_belongs_to_the_first_folders_root_project() 
         "it joins no nested project: {outside:?}"
     );
 }
+
+/// Specification 14 §7.6: a folder inside a project that the project names as a dependency is the
+/// project's library, though it holds its own manifest, as a package does. The project's program
+/// finds the package's `FB_Limit`, and the package's file, which the project's analysis judges as
+/// library surface, warns about none of its function blocks, `FB_Spare` included, which nothing
+/// uses. Catches the package made a project of its own by its manifest (G377), where its every
+/// function block warned as unused, plant_demo's `Hmi.Display` among them.
+#[tokio::test]
+async fn a_dependency_package_inside_the_project_is_its_library() {
+    let base = temp_dir("nested-projects-in-tree-package");
+    for (path, text) in [
+        (
+            "trust-lsp.toml",
+            "[project]\ninclude_paths = [\"src\"]\n\n[dependencies]\nPkg = { path = \"packages/pkg\", version = \"0.1.0\" }\n",
+        ),
+        (
+            "packages/pkg/trust-lsp.toml",
+            "[package]\nversion = \"0.1.0\"\n\n[project]\ninclude_paths = [\"src\"]\n",
+        ),
+        (
+            "packages/pkg/src/Limit.st",
+            "FUNCTION_BLOCK FB_Limit\nVAR_INPUT\n    value : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK FB_Spare\nEND_FUNCTION_BLOCK\n",
+        ),
+        ("src/Main.st", "PROGRAM Main\nVAR\n    limit : FB_Limit;\nEND_VAR\nlimit(value := 1);\nEND_PROGRAM\n"),
+    ] {
+        let file = base.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(&file, text).expect("write a file");
+    }
+    let state = index_folder(&base).await;
+    assert!(
+        errors(&state, "src/Main.st").is_empty(),
+        "the program finds the package's block: {:?}",
+        errors(&state, "src/Main.st")
+    );
+    let package = diagnostics(&state, "packages/pkg/src/Limit.st");
+    assert!(
+        package.iter().all(|line| !line.starts_with("W009")),
+        "the package's blocks are library surface: {package:?}"
+    );
+}
