@@ -23,7 +23,7 @@ pub(super) fn rows_of(inspector: &Inspector) -> Vec<Row> {
 }
 
 /// The node of the shared or external system `id`, named `name`: its label, what it presents and
-/// its inspector rows, as the panel's card of the system words them (§5.7).
+/// its inspector rows, as the panel's card of the system words them (§5.13).
 pub(super) fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> ExternalView {
     let card = graph.devices.iter().find(|device| device.id.0 == id);
     ExternalView {
@@ -32,6 +32,10 @@ pub(super) fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> 
         kind: kind.to_owned(),
         label: card.map_or_else(|| name.to_owned(), |card| card.name.clone()),
         presents: card.map(|card| card.presents.clone()).unwrap_or_default(),
+        kind_label: card.map_or_else(
+            || crate::texts::devices::EXTERNAL_SYSTEM.to_owned(),
+            |card| card.inspector.kind.clone(),
+        ),
         summary: card
             .map(|card| rows_of(&card.inspector))
             .unwrap_or_default(),
