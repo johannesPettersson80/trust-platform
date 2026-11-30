@@ -755,6 +755,80 @@ fn procedures_run_as_methods_of_the_function_block() {
     assert_reals(&run, &[("share", 2.5)]);
 }
 
+/// §3.3: `/` and `**` compute as IEC 61131-3 does (Table 29), where Blockly counts in real numbers.
+/// Worked by hand, with the INTs five = 5, minus = -5 and two = 2 and the REAL half = 2.5: an
+/// integer division truncates toward zero, so five / two = 2 and minus / two = -2 (Blockly: 2.5 and
+/// -2.5); five / half = 2.0 is a real division; 5 / 2 of two numbers set into the REAL `fraction`
+/// is 2.5, as an untyped literal takes the type it meets; two ** 3 = 8 is an INT
+/// (`docs/IEC_DEVIATIONS.md` DEV-021). A division by zero faults (`DivisionByZero`, specification
+/// 07), where Blockly answers Infinity, and so do a negative whole exponent (`TypeMismatch`), where
+/// Blockly answers 0.5, and 32767 + 1 in an INT (`Overflow`), where Blockly answers 32768. Catches
+/// a lowering that divides real numbers (2 and -2 would be 2.5 and -2.5), a floor division (-3),
+/// and one that hides a fault behind a default value.
+#[test]
+fn division_and_power_compute_as_iec_does_where_blockly_counts_in_real_numbers() {
+    let arithmetic = |op: &str, a: String, b: String| binary("math_arithmetic", op, a, b);
+    let run = Run::new(&workspace(
+        &[
+            ("five", number("5")),
+            ("minus", number("-5")),
+            ("two", number("2")),
+            ("half", number("2.5")),
+            ("quotient", arithmetic("DIVIDE", get("five"), get("two"))),
+            ("negative", arithmetic("DIVIDE", get("minus"), get("two"))),
+            ("ratio", arithmetic("DIVIDE", get("five"), get("half"))),
+            ("fraction", arithmetic("DIVIDE", number("5"), number("2"))),
+            ("power", arithmetic("POWER", get("two"), number("3"))),
+        ],
+        &[("fraction", "REAL")],
+    ));
+    assert_eq!(run.errors, Vec::<RuntimeError>::new());
+    assert_eq!(
+        (run.int("quotient"), run.int("negative"), run.int("power")),
+        (2, -2, 8)
+    );
+    assert_reals(&run, &[("ratio", 2.0), ("fraction", 2.5)]);
+
+    let by_zero = Run::new(&workspace(
+        &[
+            ("five", number("5")),
+            ("zero", number("0")),
+            ("quotient", arithmetic("DIVIDE", get("five"), get("zero"))),
+        ],
+        &[],
+    ));
+    assert!(
+        matches!(by_zero.errors.as_slice(), [RuntimeError::DivisionByZero]),
+        "{:?}",
+        by_zero.errors
+    );
+    let inverse = Run::new(&workspace(
+        &[
+            ("two", number("2")),
+            ("minus", number("-1")),
+            ("inverse", arithmetic("POWER", get("two"), get("minus"))),
+        ],
+        &[],
+    ));
+    assert!(
+        matches!(inverse.errors.as_slice(), [RuntimeError::TypeMismatch]),
+        "{:?}",
+        inverse.errors
+    );
+    let overflow = Run::new(&workspace(
+        &[
+            ("largest", number("32767")),
+            ("beyond", arithmetic("ADD", get("largest"), number("1"))),
+        ],
+        &[],
+    ));
+    assert!(
+        matches!(overflow.errors.as_slice(), [RuntimeError::Overflow]),
+        "{:?}",
+        overflow.errors
+    );
+}
+
 /// §3.3: a function outside its range faults truST where Blockly answers NaN or false: the square
 /// root of -4 is outside the real numbers (`Overflow`, specification 07), and divisible by a
 /// variable that holds 0 takes `MOD` by zero (`ModuloByZero`, `docs/IEC_DEVIATIONS.md` DEV-023;
