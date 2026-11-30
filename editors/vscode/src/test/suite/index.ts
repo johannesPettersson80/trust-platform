@@ -27,6 +27,7 @@ export function run(): Promise<void> {
   require("./acceptance-crashes.test");
   require("./acceptance-display.test");
   require("./acceptance-download.test");
+  require("./acceptance-teardown.test");
   require("./attached-runtime.test");
   require("./debug-channel-lines.test");
   require("./control-studio-three-page.integration.test");
