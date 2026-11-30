@@ -662,7 +662,9 @@ impl<'a> Converter<'a> {
     }
 
     /// `(A <operator> B)`, the operator chosen by the `OP` field (`default` when absent, the
-    /// default's symbol when unknown).
+    /// default's symbol when unknown). Beside a `REAL`, an operand of an integer type other than
+    /// `SINT` and `INT` goes through `<type>_TO_REAL`, as only those two widen to a `REAL`
+    /// implicitly (IEC 61131-3 §6.6.1.6; `docs/IEC_DECISIONS.md`, 2026-07-15).
     fn binary(
         &mut self,
         block: &'a Json,
@@ -676,8 +678,21 @@ impl<'a> Converter<'a> {
             default.to_owned()
         };
         let symbol = operator_symbol(operators, &op, default);
-        let left = self.plugged_code(block, "A", "0");
-        let right = self.plugged_code(block, "B", "0");
+        let types = ["A", "B"].map(|name| self.expression_type(named_input_block(block, &[name])));
+        let real = types.iter().any(|ty| ty.as_deref() == Some("REAL"));
+        let [left, right] = [("A", &types[0]), ("B", &types[1])].map(|(name, ty)| {
+            let code = self.plugged_code(block, name, "0");
+            match ty.as_deref() {
+                Some(integer)
+                    if real
+                        && INTEGER_TYPES.contains(&integer)
+                        && !matches!(integer, "SINT" | "INT") =>
+                {
+                    format!("{integer}_TO_REAL({code})")
+                }
+                _ => code,
+            }
+        });
         format!("({left} {symbol} {right})")
     }
 

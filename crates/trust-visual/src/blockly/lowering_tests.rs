@@ -775,3 +775,78 @@ fn a_timer_inside_an_if_keeps_its_call_and_its_q_in_the_branch() {
     );
     assert_eq!(warnings, Vec::<String>::new());
 }
+
+#[test]
+fn an_integer_that_does_not_widen_goes_through_its_conversion_beside_a_real() {
+    // §3.3: beside a REAL, an operand of an integer type other than SINT and INT goes through
+    // `<type>_TO_REAL`, as only those two widen to a REAL implicitly (IEC 61131-3 §6.6.1.6;
+    // docs/IEC_DECISIONS.md 2026-07-15); an INT beside a REAL, and two DINTs, stay as they are.
+    // Catches `(count * REAL#1.5)` with `count` a DINT, which the variable panel offers and truST
+    // refuses, and a conversion written where none is needed.
+    let arithmetic = |id: &str, op: &str, a: String, b: String| {
+        block(
+            id,
+            "math_arithmetic",
+            &format!(r#""OP": "{op}""#),
+            &[("A", a), ("B", b)],
+        )
+    };
+    let compare = |id: &str, a: String, b: String| {
+        block(id, "logic_compare", r#""OP": "GT""#, &[("A", a), ("B", b)])
+    };
+    let program = then(
+        &set(
+            "s1",
+            "scaled",
+            arithmetic("a1", "MULTIPLY", get("g1", "count"), number("n1", "1.5")),
+        ),
+        &then(
+            &set(
+                "s2",
+                "above",
+                compare("c2", get("g2a", "count"), get("g2b", "level")),
+            ),
+            &then(
+                &set(
+                    "s3",
+                    "sum",
+                    arithmetic("a3", "ADD", get("g3a", "small"), get("g3b", "level")),
+                ),
+                &then(
+                    &set(
+                        "s4",
+                        "both",
+                        arithmetic("a4", "ADD", get("g4a", "count"), get("g4b", "count")),
+                    ),
+                    &set(
+                        "s5",
+                        "share",
+                        arithmetic("a5", "MULTIPLY", get("g5", "unsigned"), number("n5", "2.5")),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("count", "DINT"),
+            ("level", "REAL"),
+            ("small", "INT"),
+            ("unsigned", "UDINT"),
+            ("scaled", ""),
+            ("above", ""),
+            ("sum", ""),
+            ("both", ""),
+            ("share", ""),
+        ],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  count : DINT;\n  level : REAL;\n  small : INT;\n  unsigned : UDINT;\n  scaled : REAL;\
+         \n  above : BOOL;\n  sum : REAL;\n  both : DINT;\n  share : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
+         scaled := (DINT_TO_REAL(count) * REAL#1.5);\nabove := (DINT_TO_REAL(count) > level);\n\
+         sum := (small + level);\nboth := (count + count);\nshare := (UDINT_TO_REAL(unsigned) * REAL#2.5);"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}

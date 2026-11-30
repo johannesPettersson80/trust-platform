@@ -482,6 +482,43 @@ fn a_rounding_mixes_with_the_workspaces_ints_and_reals() {
     assert_eq!(run.int("share"), 4);
 }
 
+/// §3.3: beside a REAL, a DINT or a UDINT goes through its `<type>_TO_REAL`, as only SINT and INT
+/// widen to a REAL implicitly (IEC 61131-3 §6.6.1.6, `docs/IEC_DECISIONS.md` 2026-07-15). Worked by
+/// hand, with the DINT count = 3, level = 1.5 and the UDINT unsigned = 4: 3 × 1.5 = 4.5, 3 > 1.5,
+/// and 4 × 0.5 = 2.0. Catches the operands written as they are, which truST refuses (the companion
+/// would not compile).
+#[test]
+fn a_dint_and_a_real_mix_in_arithmetic_and_comparisons() {
+    let arithmetic = |a: String, b: String| {
+        block(
+            "math_arithmetic",
+            r#""OP": "MULTIPLY""#,
+            &[("A", a), ("B", b)],
+        )
+    };
+    let run = Run::new(&workspace(
+        &[
+            ("count", number("3")),
+            ("level", number("1.5")),
+            ("unsigned", number("4")),
+            ("scaled", arithmetic(get("count"), number("1.5"))),
+            (
+                "above",
+                block(
+                    "logic_compare",
+                    r#""OP": "GT""#,
+                    &[("A", get("count")), ("B", get("level"))],
+                ),
+            ),
+            ("share", arithmetic(get("unsigned"), number("0.5"))),
+        ],
+        &[("count", "DINT"), ("unsigned", "UDINT")],
+    ));
+    assert_eq!(run.errors, Vec::<RuntimeError>::new());
+    assert_reals(&run, &[("scaled", 4.5), ("share", 2.0)]);
+    assert!(run.flag("above"));
+}
+
 /// §3.3: a function outside its range faults truST where Blockly answers NaN or false: the square
 /// root of -4 is outside the real numbers (`Overflow`, specification 07), and divisible by a
 /// variable that holds 0 takes `MOD` by zero (`ModuloByZero`, `docs/IEC_DEVIATIONS.md` DEV-023;

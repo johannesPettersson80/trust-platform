@@ -201,6 +201,11 @@ Each block becomes this Structured Text:
   value. `ROUNDUP` and `ROUNDDOWN` write their value three times and `WHOLE`
   twice, so a value longer than 4096 characters makes them a comment and a
   warning: set a variable to it first.
+- In arithmetic and a comparison, an operand of an integer type other than
+  `SINT` and `INT` beside a `REAL` goes through `<type>_TO_REAL`, as in
+  `(DINT_TO_REAL(count) * REAL#1.5)`: only those two widen to a `REAL`
+  implicitly (IEC 61131-3 §6.6.1.6; `docs/IEC_DECISIONS.md`, 2026-07-15), and
+  the variable panel offers `DINT`.
 - An untyped variable takes the type of the first value assigned to it. By a
   `variables_set`, that is `BOOL` for a comparison, a logic operation, a
   negation, a Boolean or an input, `REAL` for a number with a decimal point or
