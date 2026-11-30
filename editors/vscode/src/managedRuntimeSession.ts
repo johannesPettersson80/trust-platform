@@ -1,3 +1,5 @@
+import * as vscode from "vscode";
+
 import { debugChannel } from "./debug/configuration";
 import { waitForEndpointReachable } from "./io-panel/status";
 import type { ManagedLifecycleResult } from "./localRuntimeModel";
@@ -35,9 +37,11 @@ export async function attachManagedRuntimeAfterStart(
   await waitForEndpointReachable(result.controlEndpoint);
 
   // The session takes the runtime's name in the sidebar, which the language server gives with the outcome.
+  // The session starts in the folder of the runtime's own project (specification 25 §6.8).
   const connect = await runtimeLifecycleService.connectRemote(
     result.controlEndpoint,
-    result.label ?? name
+    result.label ?? name,
+    result.projectPath ? vscode.Uri.file(result.projectPath) : undefined
   );
   if (!connect.ok) {
     return {

@@ -470,6 +470,7 @@ async function postNetworkCanvasGraph(
     plantSignals: lastPlantSignals,
     plantEditor: lastPlantEditorTables,
     discoveredAds: lastDiscoveredAds,
+    addGroups: answer.add_groups,
   });
   if (graphFocusDue) {
     graphFocusDue = false;
@@ -869,7 +870,12 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
           typeof message.endpoint === "string" ? message.endpoint : "";
         const label =
           typeof message.label === "string" ? message.label : undefined;
-        const result = await runtimeLifecycleService.connectRemote(endpoint, label);
+        // The canvas reads its runtimes for this folder, so the session starts there (spec 25 §6.8).
+        const result = await runtimeLifecycleService.connectRemote(
+          endpoint,
+          label,
+          workspaceConfigResource()
+        );
         lastFailure = result.ok ? undefined : result.failure;
         // Connecting also makes this runtime the active Run target (§0.5.11) — one source of truth.
         if (result.ok && endpoint) {

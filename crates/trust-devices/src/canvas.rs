@@ -12,10 +12,14 @@
 //!   tested or saved, an ADS device, ADS tags, exposed globals, `EtherCAT` channels or an OPC UA
 //!   client connection written into the project, a typed ADS port checked, and a runtime address
 //!   added to the fleet.
+//! - `add`: the add picker's groups of the catalog that the canvas holds, by the panel's rule.
+//! - `catalog`: that catalog, with the words it lacks from the tool's own.
 
 mod act;
+mod add;
 mod ads;
 mod ads_tags;
+mod catalog;
 mod comm;
 mod fleet;
 mod hosts;
@@ -27,6 +31,7 @@ mod views;
 mod wire;
 
 pub use act::{act, CanvasActRequest, CanvasNotice, CanvasNoticeAction, CanvasReply, LiveRuntime};
+pub use add::{CanvasAddEntry, CanvasAddGroup};
 pub use ads_tags::PortSelection;
 pub use fleet::{
     CanvasActionState, CanvasFleet, ExternalView, FleetContainerView, FleetEndpointView,
@@ -45,6 +50,10 @@ pub use views::{AdsClientSummaryView, AdsDeviceView, AdsPortView, BrowseErrorVie
 pub const CANVAS_SCHEMA_VERSION: u32 = 1;
 
 #[cfg(test)]
+mod add_tests;
+#[cfg(test)]
 mod local_tests;
+#[cfg(test)]
+mod summary_tests;
 #[cfg(test)]
 mod tests;

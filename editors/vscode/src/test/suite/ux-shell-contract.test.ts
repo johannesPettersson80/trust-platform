@@ -1791,7 +1791,7 @@ suite("Phase 4 — Live Values (v5 shell)", () => {
       inspector.includes('type: "runtimeConnect"') &&
         inspector.includes("label: str(node.data.label)") &&
         canvas.includes("typeof message.label === \"string\"") &&
-        canvas.includes("runtimeLifecycleService.connectRemote(endpoint, label)"),
+        /runtimeLifecycleService\.connectRemote\(\s*endpoint,\s*label\b/.test(canvas),
       "canvas Connect must pass the selected node label into Live Values"
     );
   });
@@ -2225,13 +2225,14 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
         !src.includes('rows.push(["detail"'),
       "runtime/host inspector rows must render Title-Case product labels and keep lifecycle in one State row"
     );
-    assert.ok(
-      src.includes("function summaryLabelFor") &&
-        src.includes('return "Connection file"') &&
-        src.includes('return "Polling"') &&
-        src.includes('return "Enabled"'),
-      "endpoint summary rows must translate backend field labels into user-facing labels"
-    );
+    // An endpoint's summary rows, product labels included, are the server's (specification 25
+    // §5.15): the Rust test `a_server_connection_carries_the_panels_settings_summary`.
+    for (const copy of ["function summaryLabelFor", 'return "Connection file"', 'return "Polling"']) {
+      assert.ok(
+        !src.includes(copy),
+        `endpoint summary rows keep no copy of the server's labels: found ${copy}`
+      );
+    }
     assert.ok(
       !src.includes("rows.push([field.label.toLowerCase(), v])"),
       "endpoint summaries must not render raw lower-cased schema labels"
@@ -3719,11 +3720,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     for (const required of [
       "Add device, connection, or simulated plant",
       "Discover devices and runtimes",
-      "Devices and I/O",
-      "Read tags from another PLC or server",
-      "Share truST values",
-      "Send and receive messages",
-      "Advanced integrations",
     ]) {
       assert.ok(
         `${paneSrc}\n${groupingSrc}`.includes(required),
@@ -3731,16 +3727,40 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       );
     }
 
+    // The server's groups reach the pane: the host posts the answer's add_groups in its meta
+    // message, the host state keeps them, and the app hands them to the pane.
+    const host = readSrc("networkCanvas/networkCanvasPanel.ts");
+    const hostState = readSrc("networkCanvas/webview/useCanvasHostState.ts");
+    const app = readSrc("networkCanvas/webview/NetworkCanvasApp.tsx");
+    assert.ok(
+      host.includes("addGroups: answer.add_groups") &&
+        hostState.includes("message.addGroups") &&
+        app.includes("groups: addGroups"),
+      "the add picker's groups must travel from the server's answer to the pane"
+    );
+
+    // The catalog's groups and each entry's words come from the server (specification 25 §5.9);
+    // plant-picker.test.ts draws them, and crates/trust-devices/src/canvas/add_tests.rs proves them.
     for (const forbidden of [
       "Search protocols",
       "Field devices",
       "Supervisory services",
       "Peer links",
       "groupByCategory",
+      "Devices and I/O",
+      "Read tags from another PLC or server",
+      "Share truST values",
+      "Send and receive messages",
+      "Advanced integrations",
+      "Other choices",
+      "UA OUT",
+      "ADS IN",
+      "Mesh / Zenoh",
+      '"discovery"',
     ]) {
       assert.ok(
         !`${paneSrc}\n${groupingSrc}`.includes(forbidden),
-        `Add picker must not regress to rejected wording/search: ${forbidden}`
+        `Add picker keeps no rejected wording or search and no copy of the catalog's words: ${forbidden}`
       );
     }
   });
@@ -3774,16 +3794,23 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
         fieldSrc.includes("trust-array__empty"),
       "json_array list editor must render visible rows/empty states"
     );
-    assert.ok(
-      fieldSrc.includes('field.id === "expose"') &&
-        fieldSrc.includes("No globals selected yet.") &&
-        fieldSrc.includes('return "global"'),
-      "exposed-global fields must use user-facing copy instead of generic JSON-array wording"
-    );
-    assert.ok(
-      !fieldSrc.includes("No expose globals yet") && !fieldSrc.includes("Add expose global"),
-      "exposed-global fields must not regress to the old generic wording"
-    );
+    // The list editor's words and seed and the options' labels come from the Rust catalog
+    // (specification 25 §5.9); network-canvas-schema-fields.test.ts renders them.
+    for (const copy of [
+      "No globals selected yet",
+      "No connections yet",
+      "Add an item below",
+      'return "global"',
+      '"Stop with fault"',
+      '"Round robin"',
+      "No expose globals yet",
+      "Add expose global",
+    ]) {
+      assert.ok(
+        !fieldSrc.includes(copy),
+        `SchemaFields keeps no copy of the catalog's list texts or option labels: found ${copy}`
+      );
+    }
     assert.ok(
       fieldSrc.includes('const parsed = JSON.parse(raw || "[]")') ||
         fieldSrc.includes('JSON.parse(raw || "[]")'),
@@ -3799,12 +3826,6 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
         !fieldSrc.includes('<option value="false">false</option>') &&
         !fieldSrc.includes('<option value="true">true</option>'),
       "boolean protocol fields must render native checkboxes with On/Off labels, not dropdowns or raw true/false"
-    );
-    assert.ok(
-      fieldSrc.includes("function sentenceFieldLabel") &&
-        fieldSrc.includes("/^[A-Z0-9]+$/.test(firstWord)") &&
-        fieldSrc.includes("const label = sentenceFieldLabel(field);"),
-      "generic array empty states must preserve acronym field labels such as TLS ALPN and CPU affinity"
     );
     assert.ok(
       runtimeFieldsSrc.includes("Existing saved passwords are not shown here.") &&
@@ -3958,11 +3979,12 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
 
   test("server endpoint summaries hide advanced transport limits by default", () => {
     const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
+    // The servers' summary allowlists are the server's (ADS_SERVER_SUMMARY and OPCUA_SERVER_SUMMARY
+    // of crates/trust-devices/src/view/connections/fields.rs; the Rust test
+    // `server_summaries_say_where_and_what` checks that no transport limit shows).
     assert.ok(
-      inspector.includes("SUMMARY_FIELD_IDS") &&
-        inspector.includes("ads_server") &&
-        inspector.includes("includeSummaryField(protocol, field)"),
-      "endpoint summaries must use a protocol-specific allowlist instead of dumping every schema field"
+      !inspector.includes("SUMMARY_FIELD_IDS") && !inspector.includes("includeSummaryField"),
+      "endpoint summaries keep no copy of the server's allowlists"
     );
     for (const advanced of [
       '"max_frame_bytes"',
@@ -3980,11 +4002,12 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
 
   test("ADS server allowed clients render through the humanized summary, not raw JSON pins", () => {
     const inspector = readSrc("networkCanvas/webview/NodeInspector.tsx");
+    // The allowed clients are worded by the server (servers::ads_server_clients in
+    // crates/trust-devices/src/view/connections/servers.rs), which reads the runtime's
+    // clients_summary first.
     assert.ok(
-      inspector.includes("formatAdsServerAllowedClients") &&
-        inspector.includes("clients_summary") &&
-        inspector.includes('protocol === "ads_server" && field.id === "clients"'),
-      "ADS server Allowed clients must use the runtime's humanized clients_summary instead of dumping raw client pin JSON"
+      !inspector.includes("formatAdsServerAllowedClients") && !inspector.includes("clients_summary"),
+      "the inspector keeps no copy of the server's wording of the allowed clients"
     );
     assert.ok(
       !inspector.includes('rows.push(["Allowed clients", JSON.stringify'),
