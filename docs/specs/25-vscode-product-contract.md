@@ -2040,7 +2040,12 @@ attached runtime's values while the session lasts (specification 14 §7.1.2);
 two sessions of one folder keep their own records, and the later serves the
 folder's documents.
 It names no token: the language server finds the token of the folder's own
-runtime itself.
+runtime itself. A Connect's attach session starts in the workspace folder of
+the runtime's project, which is the folder it names: the folder whose settings
+named the endpoint and token, the project folder of a managed runtime that
+Start started, or the folder whose settings Devices & Connections reads; that
+folder is the session's working folder and runtime root. The runtime-source
+options that an attach configuration carries win over the folder's settings.
 
 ### 6.9 Run targets and runtime requests
 

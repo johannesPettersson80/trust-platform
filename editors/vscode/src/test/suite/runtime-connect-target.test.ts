@@ -7,6 +7,7 @@
 import * as assert from "assert";
 import * as fs from "fs";
 import * as net from "net";
+import * as os from "os";
 import * as path from "path";
 import * as React from "react";
 import { act } from "react";
@@ -57,10 +58,10 @@ interface FakeRuntime {
  * The tank example's runtime as a control endpoint that answers as trust-runtime does: one JSON request per line, one
  * reply per request (control.rs). It requires TOKEN: a request without it gets `missing_auth_token`, a wrong one
  * `invalid_auth_token` (spec 11, section 6.9.6). `status` returns the runtime's state, the fields of the status annex
- * (control-studio-runtime-protocol.md E1.3), `debug_enabled = false` as the example configures it, and the `access` of
- * the primary token (Admin, control.rs); any other request is unsupported.
+ * (control-studio-runtime-protocol.md E1.3), `debug_enabled = false` as the example configures it unless `debugEnabled`
+ * is set, and the `access` of the primary token (Admin, control.rs); any other request is unsupported.
  */
-async function startFakeRuntime(): Promise<FakeRuntime> {
+async function startFakeRuntime(options: { debugEnabled?: boolean } = {}): Promise<FakeRuntime> {
   const sockets = new Set<net.Socket>();
   const answer = (request: { id?: number; type?: string; auth?: string }): Record<string, unknown> => {
     const id = request.id ?? 0;
@@ -78,7 +79,7 @@ async function startFakeRuntime(): Promise<FakeRuntime> {
       result: {
         state: "running",
         resource: "Cpu",
-        debug_enabled: false,
+        debug_enabled: options.debugEnabled ?? false,
         session_epoch: 1,
         simulation_enabled: true,
         simulation_only_io: true,
@@ -862,5 +863,71 @@ suite("Connect and the run target (spec 25 section 5.1)", function () {
     const issue = await waitFor("the reason in Devices & Connections", () =>
       postedGraphs(canvas).flatMap((graph) => graph.faults).find((fault) => fault.label === reason));
     assert.ok(!issue.label.includes("Devices & Connections"), `the issue does not point at its own view: ${issue.label}`);
+  });
+
+  test("connect starts its session in the folder whose settings named the runtime", async () => {
+    // Specification 25, section 5.1, and G347: Connect resolves the runtime for runtimeConfigTarget(), here the active
+    // editor's folder, the second of a multi-root workspace; its attach session starts in that folder, with it as the
+    // working folder and the runtime root. Catches a session started in the workspace's first folder, whose runtime
+    // root and attach record then name another project than the runtime's, so inline values fail closed.
+    const debugging = await startFakeRuntime({ debugEnabled: true });
+    cleanups.push(() => debugging.close());
+    await setControlAuthToken(debugging.endpoint, TOKEN);
+    cleanups.push(() => setControlAuthToken(debugging.endpoint, ""));
+
+    // A second folder after the first, which keeps the extension host running.
+    const second = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "trust-connect-second-")));
+    const source = vscode.Uri.joinPath(second, "src", "Main.st");
+    fs.mkdirSync(path.dirname(source.fsPath));
+    fs.writeFileSync(source.fsPath, "PROGRAM Main\nEND_PROGRAM\n");
+    const index = vscode.workspace.workspaceFolders?.length ?? 1;
+    assert.ok(vscode.workspace.updateWorkspaceFolders(index, 0, { uri: second }), "the second folder is added");
+    cleanups.push(async () => {
+      const added = vscode.workspace.workspaceFolders?.findIndex((candidate) => candidate.uri.fsPath === second.fsPath);
+      if (added !== undefined && added >= 0) {
+        vscode.workspace.updateWorkspaceFolders(added, 1);
+        await waitFor("the second folder to go", () => !vscode.workspace.getWorkspaceFolder(second) || undefined);
+      }
+      fs.rmSync(second.fsPath, { recursive: true, force: true });
+    });
+    await waitFor("the second folder", () => vscode.workspace.getWorkspaceFolder(second));
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source));
+    assert.strictEqual(runtimeLifecycleService.runtimeConfigTarget()?.fsPath, second.fsPath, "the editor's folder is the target");
+
+    // Records the session Connect starts, after the extension's own provider, and cancels it: the fake answers no debug
+    // requests. VS Code gave the providers no folder for a folder added during the run (it gives the first), so the
+    // test reads what the extension sets: the session's working folder and runtime root.
+    const started: Array<{ cwd?: unknown; runtimeRoot?: unknown }> = [];
+    const recorder = vscode.debug.registerDebugConfigurationProvider("structured-text", {
+      resolveDebugConfiguration(_folder, configuration) {
+        if (configuration.request === "attach" && configuration.endpoint === debugging.endpoint) {
+          started.push({ cwd: configuration.cwd, runtimeRoot: configuration.runtimeRoot });
+          return undefined;
+        }
+        return configuration;
+      },
+    });
+    cleanups.push(() => recorder.dispose());
+
+    const result = await runtimeLifecycleService.connectRemote(debugging.endpoint, "Cpu");
+    assert.strictEqual(result.ok, false, "the cancelled session does not attach");
+    assert.deepStrictEqual(
+      started,
+      [{ cwd: second.fsPath, runtimeRoot: second.fsPath }],
+      "the session's working folder and runtime root are the second folder, the target's",
+    );
+
+    // Specification 25 §6.8: a caller that knows the runtime's project names its folder, as a managed runtime's Start
+    // and the canvas do, and it wins over the active editor's folder. Catches a Connect that took runtimeConfigTarget()
+    // whatever the caller knew, so a managed runtime of the first folder started its session in the second.
+    const first = vscode.workspace.workspaceFolders?.[0]?.uri;
+    assert.ok(first && first.fsPath !== second.fsPath, "the first folder is another one");
+    const named = await runtimeLifecycleService.connectRemote(debugging.endpoint, "Cpu", first);
+    assert.strictEqual(named.ok, false, "the cancelled session does not attach");
+    assert.deepStrictEqual(
+      started[1],
+      { cwd: first.fsPath, runtimeRoot: first.fsPath },
+      "the session starts in the folder the caller named",
+    );
   });
 });
