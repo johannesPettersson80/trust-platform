@@ -83,7 +83,7 @@ suite("HMI Builder: Live HTTP transport", () => {
       assert.strictEqual(headers?.cookie, "trust_hmi_session=named");
       assert.strictEqual(
         require("../../../package.json").dependencies.ws,
-        "8.21.1",
+        "8.23.1",
         "the shipped extension includes its socket transport",
       );
     } finally {

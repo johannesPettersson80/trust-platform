@@ -237,7 +237,22 @@ pub fn export_project_to_xml_with_target(
     let codesys_metadata =
         build_codesys_export_metadata(&declarations, &global_var_lists, &mut warnings);
 
-    let project_name = project_root
+    // `--project .` and `--project ..` name a folder by a path without a name of its own: the
+    // absolute path, with each `.` dropped and each `..` taking the folder before it away, names it
+    // (lexically, so that a symbolic link keeps its own name).
+    let absolute =
+        std::path::absolute(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    let mut named_root = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                named_root.pop();
+            }
+            other => named_root.push(other.as_os_str()),
+        }
+    }
+    let project_name = named_root
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("project");

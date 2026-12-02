@@ -60,6 +60,13 @@ fn extract_pou_declarations(source: &LoadedSource) -> (Vec<PouDecl>, Vec<String>
 
     let parsed = parser::parse(&source.text);
     let syntax = parsed.syntax();
+    // The names the type extractor exports from this source (case-insensitive, as IEC 61131-3
+    // compares names): every other name of a TYPE block is left out and warned about.
+    let exported_types: BTreeSet<String> = extract_data_type_declarations(source)
+        .0
+        .into_iter()
+        .map(|declaration| declaration.name.to_ascii_lowercase())
+        .collect();
     if !parsed.ok() {
         warnings.push(format!(
             "{} contains parser errors and cannot be exported as PLCopen",
@@ -69,15 +76,7 @@ fn extract_pou_declarations(source: &LoadedSource) -> (Vec<PouDecl>, Vec<String>
 
     for node in syntax.children() {
         let Some(pou_type) = node_to_pou_type(&node) else {
-            if is_unsupported_top_level(&node) {
-                let line = line_for_node(&source.text, &node);
-                warnings.push(format!(
-                    "{}:{} unsupported top-level node '{:?}' skipped for PLCopen ST-complete subset",
-                    source.path.display(),
-                    line,
-                    node.kind()
-                ));
-            }
+            warnings.extend(skipped_top_level(&node, source, &exported_types));
             continue;
         };
 
@@ -482,16 +481,64 @@ fn node_to_pou_type(node: &SyntaxNode) -> Option<PlcopenPouType> {
     }
 }
 
-fn is_unsupported_top_level(node: &SyntaxNode) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::Class
-            | SyntaxKind::Interface
-            | SyntaxKind::Namespace
-            | SyntaxKind::Configuration
-            | SyntaxKind::TypeDecl
-            | SyntaxKind::Action
-    )
+/// The warnings about a top-level node that is no POU and that the export leaves out, with the
+/// source's path and line (specification 14 Appendix C): a class, an interface, a namespace or an
+/// action; each type of a `TYPE` block whose name the type extractor did not export
+/// (`exported_types`), so that a block the line-based extractor cannot read never goes without a
+/// warning; and a configuration that the configuration extractor does not take
+/// (`opens_configuration`), which warns on its own about what of a configuration it takes and
+/// cannot export.
+fn skipped_top_level(
+    node: &SyntaxNode,
+    source: &LoadedSource,
+    exported_types: &BTreeSet<String>,
+) -> Vec<String> {
+    let path = source.path.display();
+    let skipped = || {
+        vec![format!(
+            "{path}:{} unsupported top-level node '{:?}' skipped for PLCopen ST-complete subset",
+            line_for_node(&source.text, node),
+            node.kind()
+        )]
+    };
+    match node.kind() {
+        SyntaxKind::Class | SyntaxKind::Interface | SyntaxKind::Namespace | SyntaxKind::Action => {
+            skipped()
+        }
+        SyntaxKind::TypeDecl => node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::Name)
+            .filter_map(|name| {
+                // The identifier alone: the node's text also holds the comments before it.
+                let text = name
+                    .children_with_tokens()
+                    .filter_map(|element| element.into_token())
+                    .find(|token| !token.kind().is_trivia())
+                    .map(|token| token.text().to_owned())
+                    .unwrap_or_default();
+                (!text.is_empty() && !exported_types.contains(&text.to_ascii_lowercase()))
+                    .then(|| {
+                        format!(
+                            "{path}:{} type '{text}' left out of the PLCopen export",
+                            line_for_node(&source.text, &name)
+                        )
+                    })
+            })
+            .collect(),
+        SyntaxKind::Configuration => {
+            let keyword_line = source
+                .text
+                .lines()
+                .nth(line_for_node(&source.text, node) - 1)
+                .unwrap_or_default();
+            if opens_configuration(keyword_line) {
+                Vec::new()
+            } else {
+                skipped()
+            }
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn is_test_pou(node: &SyntaxNode) -> bool {
@@ -531,13 +578,42 @@ fn line_for_node(source: &str, node: &SyntaxNode) -> usize {
         + 1
 }
 
+/// The current UTC time as an `xsd:dateTime`, the type PLCopen TC6 gives the file header's
+/// `creationDateTime`.
 fn now_iso8601() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let timestamp = SystemTime::now()
+    let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    format!("{timestamp}Z")
+    iso8601_utc(seconds)
+}
+
+/// `seconds` after 1970-01-01T00:00:00Z as `YYYY-MM-DDThh:mm:ssZ` in the Gregorian calendar, by
+/// Howard Hinnant's days-to-civil algorithm (as `trust_runtime_core::datetime::civil_from_days`).
+fn iso8601_utc(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let time_of_day = seconds % 86_400;
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        time_of_day / 3_600,
+        time_of_day % 3_600 / 60,
+        time_of_day % 60
+    )
 }
 
 fn escape_xml_attr(value: &str) -> String {
