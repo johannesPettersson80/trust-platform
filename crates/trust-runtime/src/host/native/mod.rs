@@ -847,26 +847,7 @@ fn build_sources(
     }
     let module = module::extract(&elf, options.target, &symbols)?;
     let stack = stack::bound(&elf, options.target, &stack_frames(&remarks), &symbols)?;
-    let mut writer = ImageWriter::new(
-        options.target,
-        u16::try_from(trust_plc_abi::INTERFACE_VERSION).unwrap_or(u16::MAX),
-    );
-    writer.rustc.clone_from(&toolchain.version);
-    // The program library the module links and the sources it was built from (§5.2).
-    writer.library = trust_runtime_core::native::library::library_hash(
-        &toolchain.program_library(options.target)?,
-        options.target,
-    );
-    writer.source_hash = sources_hash(sources);
-    // An image without statement hooks is a release image, and its header says so (§13.2).
-    writer.release = !options.hooks;
-    // A program that reads the wall clock needs a device that has one (§5.2).
-    writer.wall_clock = model.wall_clock;
-    // The conversion rules the program was built with, which a running program keeps (§5.2).
-    writer.conversion_profile = model.conversions;
-    writer.build_time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
+    let mut writer = image_writer(options, toolchain, sources, &model)?;
     writer.module(module.code.clone());
     // `SIGN` reserved unsigned, so that a tool that deploys the image signs it in place (§5.11).
     writer.section(
@@ -927,6 +908,39 @@ fn build_sources(
         crate_warnings,
         crates,
     })
+}
+
+/// A writer of the image for `options.target` with its header (specification 44 §5.2): the
+/// compiler, the program library the module links, the hash of the sources as written, whether it
+/// is a release image (§13.2), whether the program reads the wall clock, the conversion rules it
+/// was built with and the time of the build.
+fn image_writer(
+    options: &Options,
+    toolchain: &Toolchain,
+    sources: &[SourceFile],
+    model: &model::Model<'_>,
+) -> Result<ImageWriter, NativeError> {
+    let mut writer = ImageWriter::new(
+        options.target,
+        u16::try_from(trust_plc_abi::INTERFACE_VERSION).unwrap_or(u16::MAX),
+    );
+    writer.rustc.clone_from(&toolchain.version);
+    // The program library the module links and the sources it was built from (§5.2).
+    writer.library = trust_runtime_core::native::library::library_hash(
+        &toolchain.program_library(options.target)?,
+        options.target,
+    );
+    writer.source_hash = sources_hash(sources);
+    // An image without statement hooks is a release image, and its header says so (§13.2).
+    writer.release = !options.hooks;
+    // A program that reads the wall clock needs a device that has one (§5.2).
+    writer.wall_clock = model.wall_clock;
+    // The conversion rules the program was built with, which a running program keeps (§5.2).
+    writer.conversion_profile = model.conversions;
+    writer.build_time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    Ok(writer)
 }
 
 #[cfg(test)]
