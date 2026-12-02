@@ -53,6 +53,18 @@ fn plant_root(plant: &Plant) -> std::path::PathBuf {
     plant.root.clone()
 }
 
+/// A program that uses a block of a library its project keeps outside `src/`, so its source does
+/// not compile alone.
+const USES_A_LIBRARY: &str = r#"
+PROGRAM Main
+VAR
+    Level : REAL;
+    Smoothing : LIBRARY_FILTER;
+END_VAR
+    Smoothing();
+END_PROGRAM
+"#;
+
 /// The plant's I/O configuration, which a deployment may bring again.
 const IO_TOML: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
 
@@ -652,6 +664,31 @@ fn a_deployment_is_checked_against_its_image_never_the_sources_it_brings() {
     assert!(
         plant_root(&plant).join("program.tpi").exists(),
         "the image was written"
+    );
+}
+
+/// Specification 39 §16.4 item 6: the source files a deployment brings are not compiled, so sources
+/// that use a block of a library outside `src/`, which do not compile alone, do not refuse it. The
+/// image keeps `Main.Level`, which the active bundle binds. Catches a check that compiles the
+/// sources it is sent: it refuses the deployment because they do not compile.
+#[test]
+fn a_deployment_whose_sources_use_a_library_is_not_refused_for_them() {
+    let plant = plant("program-sources-use-library", WebAuthMode::Local, None);
+    stop_program(&plant);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/deploy",
+        json!({
+            "program_tpi_b64": image_of(PROGRAM),
+            "sources": [{ "path": "src/main.st", "content": USES_A_LIBRARY }],
+        }),
+        &[],
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["broken"], json!([]), "{answer}");
+    assert!(
+        plant_root(&plant).join("src/main.st").exists(),
+        "the sources were written"
     );
 }
 
