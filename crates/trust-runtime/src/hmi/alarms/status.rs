@@ -36,8 +36,9 @@ pub struct Raised {
     pub unit: Option<String>,
 }
 
-/// A limit alarm's value against its limit at one read. It is equal to any other reading, so a
-/// moving value is no change of the alarm's state; the board keeps the one that raised it.
+/// A limit alarm's value against its limit as it latched them at its last raise. It is equal to
+/// any other reading, so a new reading is no change of the alarm's state; the board takes it at
+/// the read that sees the raise.
 #[derive(Debug, Clone, Default)]
 pub struct Reading(pub Option<Raised>);
 
@@ -80,7 +81,7 @@ pub struct AlarmStatus {
     /// it directly.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub equipment: Option<String>,
-    /// A limit alarm's value against its limit now (specification 39, §5.9 item 2).
+    /// A limit alarm's value against its limit at its last raise (specification 39, §5.9 item 2).
     #[serde(skip)]
     pub reading: Reading,
 }
@@ -149,16 +150,17 @@ fn member_value(program: &dyn ProgramRead, at: &Located, name: &str) -> Option<V
     program.read_at(&program.member(at, name)?).ok()
 }
 
-/// A limit alarm's value against its limit: an instance with a number `Value` and `Limit` (a
-/// `LimitAlarm`, or a block that extends one, whose members include its bases'); its `Direction`
-/// says whether the limit is a low one.
+/// A limit alarm's value against its limit when it was raised: an instance with a number
+/// `RaisedValue` and `RaisedLimit` (a `LimitAlarm`, or a block that extends one, whose members
+/// include its bases'), which the alarm latched in the scan in which it became active, whichever
+/// task runs it (specification 40, §3.7); its `Direction` says whether the limit is a low one.
 fn reading(program: &dyn ProgramRead, at: &Located) -> Option<Raised> {
     let number = |name: &str| match member_value(program, at, name) {
         Some(Value::LReal(value)) => Some(value),
         Some(Value::Real(value)) => Some(f64::from(value)),
         _ => None,
     };
-    let (value, limit) = (number("Value")?, number("Limit")?);
+    let (value, limit) = (number("RaisedValue")?, number("RaisedLimit")?);
     let low = matches!(
         member_value(program, at, "Direction"),
         Some(Value::Enum(direction)) if direction.variant_name().eq_ignore_ascii_case("Low")

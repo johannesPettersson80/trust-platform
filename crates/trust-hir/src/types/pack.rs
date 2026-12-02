@@ -1,6 +1,14 @@
 //! Packed structures (`{attribute 'pack_mode' := 'n'}`, specification 02 §3.5.2): the addresses a
 //! pack mode gives a structure's members, from each member's size and alignment. `SIZEOF` and the
-//! layout a packed structure takes in an overlap's backing and on the wire share this one rule.
+//! layout a packed structure takes in an overlap's backing and on the wire share this one rule, and
+//! `SIZEOF` lays a structure without the attribute out by [`NATURAL_PACK_MODE`] (specification 29
+//! §1).
+
+/// The pack mode by which `SIZEOF` lays out a structure without the attribute: natural alignment,
+/// each member at a multiple of its own alignment, at most 8 bytes, as the storage of a running
+/// program keeps it (specification 29 §1; specification 34 MEM-12). CODESYS uses 4 or 8 by the
+/// device, and TwinCAT 3 aligns at 8 bytes.
+pub const NATURAL_PACK_MODE: u8 = 8;
 
 /// The pack mode the attribute's value names: `0`, `1`, `2`, `4` or `8`.
 #[must_use]
@@ -99,6 +107,30 @@ mod tests {
             let layout = packed_layout(&members, mode).unwrap();
             assert_eq!((layout.offsets, layout.size), (offsets, size), "{mode}");
         }
+    }
+
+    /// A structure without the attribute, as TwinCAT 3 aligns it (Beckhoff Information System,
+    /// "Alignment"): `LREAL, DINT, SINT` at 0, 8 and 12, with 3 filler bytes at its end, 16
+    /// bytes; `SINT, DINT, LREAL` at 0, 4 and 8, 16 bytes; `SINT, LREAL, DINT` at 0, 8 and 16,
+    /// with 4 filler bytes at its end, 24 bytes; `DWORD, LWORD` at 0 and 8, 16 bytes, where a
+    /// 4-byte alignment gives 12. Catches an alignment capped at 4 (12 for the last) and a size
+    /// without its end padding (13 and 20).
+    #[test]
+    fn a_structure_without_the_attribute_lays_out_as_twincat_3_aligns_it() {
+        for (members, offsets, size) in [
+            (vec![(8, 8), (4, 4), (1, 1)], vec![0, 8, 12], 16),
+            (vec![(1, 1), (4, 4), (8, 8)], vec![0, 4, 8], 16),
+            (vec![(1, 1), (8, 8), (4, 4)], vec![0, 8, 16], 24),
+            (vec![(4, 4), (8, 8)], vec![0, 8], 16),
+        ] {
+            let layout = packed_layout(&members, NATURAL_PACK_MODE).unwrap();
+            assert_eq!(
+                (layout.offsets, layout.size),
+                (offsets, size),
+                "{members:?}"
+            );
+        }
+        assert_eq!(packed_layout(&[(4, 4), (8, 8)], 4).unwrap().size, 12);
     }
 
     /// Only the five pack modes CODESYS names are pack modes.

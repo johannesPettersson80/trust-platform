@@ -6,7 +6,6 @@ import {
   type EdgeProps,
 } from "@xyflow/react";
 import { t } from "./theme";
-import { healthStatusLabel } from "./statusPresentation";
 
 // §8: edges are orthogonal with rounded corners + a casing in the canvas-bg colour
 // so the wire reads clearly above nodes and the dotted background; protocol-coloured.
@@ -39,11 +38,9 @@ export function CasedEdge({
   const dashed = data?.dashed ? "5 4" : undefined;
   const dimmed = Boolean(data?.dimmed);
   const [showHealthDetail, setShowHealthDetail] = useState(false);
-  const status = typeof data?.status === "string" ? data.status.trim() : "";
-  const detail = typeof data?.detail === "string" ? data.detail.trim() : "";
-  const hasHealthDetail = status.length > 0 || detail.length > 0;
-  const statusLabel = status.length > 0 ? healthStatusLabel(status) : "Link";
-  const healthDetail = detail.length > 0 ? `${statusLabel} — ${detail}` : statusLabel;
+  // The link's status and detail on hover, as the server words them (specification 25 §5.15).
+  const healthDetail = typeof data?.hoverText === "string" ? data.hoverText.trim() : "";
+  const hasHealthDetail = healthDetail.length > 0;
 
   return (
     <>

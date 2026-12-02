@@ -147,6 +147,70 @@ END_PROGRAM
     );
 }
 
+/// Specification 29 §1 and specification 02 §3.6: a structure without relative addresses lies in a
+/// backing as its own layout, which spans its `SIZEOF`, its end padding included, so an array of it
+/// strides by `SIZEOF`, as CODESYS and TwinCAT stride one at pack mode 8. `Pair` (a DINT, then a
+/// BOOL: 5 bytes of members, padded to 8) three times: `pairs[1].d := 16#04030201` lies at bytes 8
+/// to 11, so byte 8 reads 16#01 and byte 11 16#04, and `pairs[2].b := TRUE` at byte 16 + 4 = 20,
+/// which reads 1; byte 5, in the first element's padding, stays 0. `SIZEOF(Pair)` is 8 and
+/// `SIZEOF(Held)` 24. Catches an element that spans only to the end of its last member (5 bytes:
+/// `pairs[1].d` at bytes 5 to 8, so byte 5 16#01, byte 8 16#04 and byte 11 0, and `pairs[2].b` at
+/// byte 14), which `SIZEOF` contradicts.
+#[test]
+fn an_array_of_a_structure_in_an_overlap_strides_by_its_sizeof() {
+    let mut harness = compiled(
+        r#"
+TYPE
+Pair : STRUCT
+    d : DINT;
+    b : BOOL;
+END_STRUCT;
+Held : STRUCT OVERLAP
+    pairs AT %B0 : ARRAY[0..2] OF Pair;
+    raw AT %B0 : ARRAY[0..23] OF BYTE;
+END_STRUCT;
+END_TYPE
+"#,
+        r#"
+PROGRAM Main
+VAR
+    H : Held;
+    Byte5 : BYTE;
+    Byte8 : BYTE;
+    Byte11 : BYTE;
+    Byte20 : BYTE;
+    PairBytes : DINT;
+    HeldBytes : DINT;
+END_VAR
+H.pairs[1].d := DINT#16#04030201;
+H.pairs[2].b := TRUE;
+Byte5 := H.raw[5];
+Byte8 := H.raw[8];
+Byte11 := H.raw[11];
+Byte20 := H.raw[20];
+PairBytes := SIZEOF(Pair);
+HeldBytes := SIZEOF(Held);
+END_PROGRAM
+"#,
+    );
+    let errors = activate(&mut harness);
+    assert!(errors.is_empty(), "{errors:?}");
+    for (name, expected) in [
+        ("Byte5", 0),
+        ("Byte8", 0x01),
+        ("Byte11", 0x04),
+        ("Byte20", 1),
+    ] {
+        assert_eq!(
+            harness.get_output(name),
+            Some(Value::Byte(expected)),
+            "{name}"
+        );
+    }
+    assert_eq!(harness.get_output("PairBytes"), Some(Value::DInt(8)));
+    assert_eq!(harness.get_output("HeldBytes"), Some(Value::DInt(24)));
+}
+
 /// A string is no member of an overlap: "Overlapping of strings is beyond the scope of this
 /// standard" (IEC §6.4.4.7.1). The build refuses it and says why. Catches a string laid over other
 /// members without a word.

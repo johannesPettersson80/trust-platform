@@ -29,6 +29,7 @@ mod plans;
 mod topology;
 mod views;
 mod wire;
+mod words;
 
 pub use act::{act, CanvasActRequest, CanvasNotice, CanvasNoticeAction, CanvasReply, LiveRuntime};
 pub use add::{CanvasAddEntry, CanvasAddGroup};
@@ -45,6 +46,7 @@ pub use topology::{
     topology, Answer, CanvasRuntime, CanvasTopology, CanvasTopologyRequest, DiscoveredAds,
 };
 pub use views::{AdsClientSummaryView, AdsDeviceView, AdsPortView, BrowseErrorView};
+pub use words::AddDraftView;
 
 /// The schema version of the canvas's answers.
 pub const CANVAS_SCHEMA_VERSION: u32 = 1;

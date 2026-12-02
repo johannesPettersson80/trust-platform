@@ -103,7 +103,7 @@ fn a_boot_after_a_watchdog_reset_stays_faulted_until_a_restart() {
         [
             CycleCall::Restart {
                 mode: RestartMode::Warm,
-                source: RetainSource::Checkpoint,
+                source: RetainSource::Memory,
             },
             CycleCall::TaskTiming(ms(20)),
             CycleCall::Scan {

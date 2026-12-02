@@ -193,7 +193,7 @@ impl AlarmBoard {
                         (previous.since_ms, previous.raised.clone())
                     }
                 }
-                // Seen first: an active alarm's reading now is the nearest to its raise.
+                // Seen first: an active alarm's reading is the one it latched at its raise.
                 _ => (now_ms, status.reading.0.clone().filter(|_| status.active)),
             };
             changed |= previous

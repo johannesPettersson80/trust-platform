@@ -95,3 +95,12 @@ pub(crate) fn joined_bytes(mut ranges: Vec<std::ops::Range<usize>>) -> Vec<std::
     }
     joined
 }
+
+/// How severe a health is: healthy, degraded, faulted.
+pub(crate) fn health_severity(health: &IoDriverHealth) -> u8 {
+    match health {
+        IoDriverHealth::Ok => 0,
+        IoDriverHealth::Degraded { .. } => 1,
+        IoDriverHealth::Faulted { .. } => 2,
+    }
+}

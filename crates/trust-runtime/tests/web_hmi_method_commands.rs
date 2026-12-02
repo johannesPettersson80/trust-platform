@@ -5,10 +5,12 @@
 //! are made only for authorized commands and are counted per user. No write rule is needed.
 
 use std::net::TcpStream;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use trust_runtime::config::WebAuthMode;
+use trust_runtime::control::ControlAuditEvent;
 use trust_runtime::hmi::access::config::{HmiAccessConfig, HmiUser};
 use trust_runtime::hmi::access::password::{hash_password, PasswordHash};
 use trust_runtime::security::AccessRole;
@@ -97,6 +99,7 @@ const PANEL: &str = "faceplate:overview/pump";
 struct Plant {
     running: Running,
     bundle: Value,
+    audit: mpsc::Receiver<ControlAuditEvent>,
 }
 
 fn user(name: &str, role: AccessRole) -> HmiUser {
@@ -129,7 +132,15 @@ fn plant(name: &str) -> Plant {
     };
     let mut programs = SOURCES.to_vec();
     programs.push(PROGRAM);
-    let running = start_with_sources(&root, WebAuthMode::Local, None, access, &programs, None);
+    let (audit_tx, audit) = mpsc::channel();
+    let running = start_with_sources(
+        &root,
+        WebAuthMode::Local,
+        None,
+        access,
+        &programs,
+        Some(audit_tx),
+    );
     let (status, data, _) = http_request(
         "GET",
         &running.base,
@@ -140,7 +151,11 @@ fn plant(name: &str) -> Plant {
     assert_eq!(status, 200, "{data}");
     let bundle = data["bundle"].clone();
     assert!(bundle.is_string(), "{data}");
-    Plant { running, bundle }
+    Plant {
+        running,
+        bundle,
+        audit,
+    }
 }
 
 impl Plant {
@@ -370,6 +385,52 @@ fn a_repeated_command_id_calls_the_method_once() {
     assert_eq!(values.after("Main.P101.Starts", 0), json!(1));
 }
 
+/// Specification 39, §12.8 item 5 and §12.7: a method command's id used again for another command
+/// is refused without a call, and the audit log records it as the refused command it is. Anna
+/// chooses Manual as `c-mode`, then sends `c-mode` to choose Auto: refused as an id already used,
+/// the pump stays in Manual, and the audit log records the refusal with Auto. Catches the reused
+/// id answered as the first command or called, and its refusal kept from the audit (G386).
+#[test]
+fn a_command_id_used_again_for_another_command_is_refused_and_audited() {
+    let plant = plant("method-reused-id");
+    let mut values = plant.values();
+    let anna = plant.login("anna");
+    let manual = plant.panel(&anna, "c-mode", "mode", Some(json!("Manual")));
+    assert_eq!(outcome(&manual), &json!("applied"), "{manual}");
+    let other = plant.panel(&anna, "c-mode", "mode", Some(json!("Auto")));
+    assert_eq!(
+        (&other["outcome"], &other["reason"]),
+        (
+            &json!("refused"),
+            &json!("this command id was already used for another command")
+        ),
+        "{other}"
+    );
+    assert_eq!(
+        values.after("Main.P101.Mode", 300),
+        json!("Manual"),
+        "Auto was not chosen"
+    );
+    let audited = audit_record(&plant, "c-mode", "refused").expect("the refusal's audit record");
+    assert_eq!(audited["requested"], json!("Auto"), "{audited}");
+}
+
+/// The audit record of the command `id` with `outcome`, within 10 s; earlier records are passed.
+fn audit_record(plant: &Plant, id: &str, outcome: &str) -> Option<Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(event) = plant.audit.recv_timeout(Duration::from_millis(100))
+            && event.request_type == "hmi.command"
+            && let Some(details) = event.details
+            && details["command"] == json!(id)
+            && details["outcome"] == json!(outcome)
+        {
+            return Some(details);
+        }
+    }
+    None
+}
+
 #[test]
 fn one_users_records_never_take_another_users_room() {
     let plant = plant("method-per-user");
@@ -392,6 +453,6 @@ fn one_users_records_never_take_another_users_room() {
     assert_eq!(
         outcome(&next),
         &json!("applied"),
-        "anna's oldest answered record makes room: {next}"
+        "anna's answered commands are not open: {next}"
     );
 }
