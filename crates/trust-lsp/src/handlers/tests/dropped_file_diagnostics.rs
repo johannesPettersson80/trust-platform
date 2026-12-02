@@ -1,6 +1,6 @@
 //! The workspace diagnostic report of a file that left the analysis (specification 14 §6.2): VS
-//! Code's client (vscode-languageclient 10.1.2) keeps each file's diagnostics from a workspace
-//! report until a later report names the file again, and sends back the result id of every file it
+//! Code's client (vscode-languageclient 10.1.2) keeps a closed file's diagnostics from a workspace
+//! report until a later report names the file again, and sends back the result id of each file it
 //! holds one for. A file the analysis no longer covers therefore gets one empty report without a
 //! result id, and a file it still covers gets none.
 
@@ -133,36 +133,63 @@ fn a_deleted_file_gets_one_empty_workspace_report_without_a_result_id() {
         item(&second, main).is_some(),
         "Main.st still reported: {second:?}"
     );
+    // Asked without the id, as the client asks once the empty report cleared it.
     let third = workspace_items(&state, &[(main, &main_id)]);
     assert!(
         item(&third, extra).is_none(),
-        "the client forgot Extra.st's result id: {third:?}"
+        "Extra.st named no more: {third:?}"
     );
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[test]
-fn a_closed_file_outside_every_project_gets_an_empty_workspace_report() {
-    // A file opened from outside every project folder leaves the analysis when it closes
-    // (§7.2.1). Catches a server that reports only what it holds: VS Code would keep the closed
-    // file's error.
-    let state = ServerState::new();
-    let loose = Url::parse("file:///outside-every-project/Loose.st").expect("a file uri");
-    state.open_document(loose.clone(), 1, EXTRA.to_string());
+#[tokio::test]
+async fn a_library_file_that_the_configuration_stops_naming_gets_an_empty_workspace_report() {
+    // A closed library file leaves the analysis when `trust-lsp.toml` stops naming its library
+    // (§7.6). The next report, asked with the file's result id, names it in an empty full report
+    // without a result id. Catches a server that reports only the files it holds: VS Code would
+    // keep the library file's error until it restarts.
+    let root = temp_dir("trust-lsp-dropped-library");
+    for (path, text) in [
+        (
+            "trust-lsp.toml",
+            "[project]\ninclude_paths = [\"src\"]\n\n[[libraries]]\nname = \"vendor\"\npath = \"vendor\"\n",
+        ),
+        ("src/Main.st", MAIN),
+        ("vendor/Extra.st", EXTRA),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(&file, text).expect("a file");
+    }
+    let state = Arc::new(ServerState::new());
+    state.set_workspace_folders(vec![Url::from_directory_path(&root).expect("a folder uri")]);
+    index_workspace(&test_client(), &state).await;
+    let extra = state
+        .documents()
+        .into_iter()
+        .map(|doc| doc.uri)
+        .find(|uri| uri.path().ends_with("vendor/Extra.st"))
+        .expect("the library's Extra.st indexed");
     let first = workspace_items(&state, &[]);
-    let (id, errors) = item(&first, &loose)
+    let (id, errors) = item(&first, &extra)
         .and_then(full)
-        .expect("Loose.st's full report");
+        .expect("Extra.st's full report");
     let id = id.expect("its result id");
-    assert!(errors > 0, "Loose.st's error: {first:?}");
+    assert!(errors > 0, "Extra.st's error: {first:?}");
 
-    state.close_document(&loose);
-    let second = workspace_items(&state, &[(&loose, &id)]);
+    std::fs::write(
+        root.join("trust-lsp.toml"),
+        "[project]\ninclude_paths = [\"src\"]\n",
+    )
+    .expect("trust-lsp.toml without the library");
+    index_workspace(&test_client(), &state).await;
+    let second = workspace_items(&state, &[(&extra, &id)]);
     assert_eq!(
-        item(&second, &loose).and_then(full),
+        item(&second, &extra).and_then(full),
         Some((None, 0)),
-        "the closed Loose.st, emptied without a result id: {second:?}"
+        "the dropped library's Extra.st, emptied without a result id: {second:?}"
     );
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

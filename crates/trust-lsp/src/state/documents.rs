@@ -443,14 +443,16 @@ pub(super) fn documents(state: &ServerState) -> Vec<Document> {
 /// `file:///C:/...`, and percent-encodes characters such as parentheses that the server leaves as
 /// they are. Nothing is read from disk, since VS Code asks for a workspace report every 2 s.
 pub(super) fn uncovered_files(state: &ServerState, mut uris: Vec<Url>) -> Vec<Url> {
-    let mut held: FxHashSet<PathBuf> = {
+    // The keys are copied out, so that a document's update does not wait while they are decoded.
+    let keys: Vec<Url> = {
         let documents = state.documents.read();
         uris.retain(|uri| !documents.contains_key(uri));
         if uris.is_empty() {
             return uris;
         }
-        documents.keys().filter_map(uri_to_path).collect()
+        documents.keys().cloned().collect()
     };
+    let mut held: FxHashSet<PathBuf> = keys.iter().filter_map(uri_to_path).collect();
     // Each configuration's path as the report's URI spells it.
     held.extend(
         state
