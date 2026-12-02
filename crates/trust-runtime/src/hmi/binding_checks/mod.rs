@@ -14,11 +14,13 @@ mod faceplate_fields;
 mod pairs;
 mod placed;
 mod program;
+mod running;
 
 pub use faceplate_fields::{check_faceplate, field_problems, without_fields};
 pub use pairs::{block_named, check_pair, PairProblem, PairProgram};
 pub use placed::check_placements;
 pub use program::{CheckedProgram, Held, Named, Program};
+pub use running::RunningProgram;
 mod pipes;
 
 #[cfg(test)]
@@ -27,6 +29,8 @@ mod attachment_tests;
 mod pair_tests;
 #[cfg(test)]
 mod pipe_tests;
+#[cfg(test)]
+mod running_tests;
 #[cfg(test)]
 mod tests;
 

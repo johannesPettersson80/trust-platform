@@ -2191,6 +2191,14 @@ the binding list and the page permissions. Its version is the hash of its conten
    write policy:
    - every bound path exists, with a compatible type and direction;
    - every control is within the policy.
+
+   The running program is the image the runtime runs. The check reads the image's symbol and type
+   tables (specification 44 §5.7, §5.8), through which the runtime reads and writes the program's
+   values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
+   It never compiles the project's source files: after the installation of an image built
+   elsewhere they need not be the running program's sources, and an image need not hold its
+   sources (specification 44 §5.3). While the runtime holds no program, nothing can be checked,
+   and a bundle is refused.
 3. **Atomic activation:** a bundle that passes every check is activated in one step, and the
    previous bundle is kept. The runtime's existing deployment mechanism (payload validation and
    atomic switch) is reused where it applies.
@@ -2247,7 +2255,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    one beside it. `POST /api/hmi/deploy` takes the bundle:
    - the version must match the content;
    - files load and assets exist;
-   - every bound path exists in the running program with a compatible type and direction;
+   - every bound path exists in the running program with a compatible type and direction (§16.2
+     item 2);
    - every control is within the runtime write policy.
 
    A bundle that passes is activated in one step, under a lock that every HMI read takes, so a
