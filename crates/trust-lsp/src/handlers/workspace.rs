@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use tower_lsp::lsp_types::notification::Progress;
 use tower_lsp::lsp_types::request::WorkDoneProgressCreate;
 use tower_lsp::lsp_types::{
-    DidChangeConfigurationParams, DidChangeWatchedFilesParams, FileChangeType, MessageType,
-    ProgressParams, ProgressParamsValue, ProgressToken, Registration, RenameFilesParams, TextEdit,
-    Url, WorkDoneProgress, WorkDoneProgressBegin, WorkDoneProgressCreateParams,
-    WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceEdit,
+    DidChangeConfigurationParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
+    FileChangeType, MessageType, ProgressParams, ProgressParamsValue, ProgressToken, Registration,
+    RenameFilesParams, TextEdit, Url, WorkDoneProgress, WorkDoneProgressBegin,
+    WorkDoneProgressCreateParams, WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceEdit,
 };
 use tower_lsp::Client;
 use tracing::info;
@@ -155,6 +155,30 @@ pub fn index_workspace_background_with_refresh(client: Client, state: Arc<Server
         refresh_diagnostics(&client, &state).await;
         refresh_semantic_tokens(&client, &state).await;
     });
+}
+
+/// Applies the client's change of its workspace folders (specification 14 §7.6): a removed folder
+/// and the projects nested below it are forgotten, an added folder joins, and the workspace is
+/// indexed again in the background, which forms the added folder's projects and drops the removed
+/// folders' files but the open ones (§7.2.1).
+pub async fn did_change_workspace_folders(
+    client: &Client,
+    state: &Arc<ServerState>,
+    params: DidChangeWorkspaceFoldersParams,
+) {
+    let mut folders = state.workspace_folders();
+    for removed in params.event.removed {
+        folders.retain(|folder| *folder != removed.uri);
+        state.forget_workspace_folder(&removed.uri);
+    }
+    for added in params.event.added {
+        if !folders.contains(&added.uri) {
+            folders.push(added.uri);
+        }
+    }
+    info!("Workspace folders: {:?}", folders);
+    state.set_workspace_folders(folders);
+    index_workspace_background_with_refresh(client.clone(), Arc::clone(state));
 }
 
 pub fn did_change_configuration(state: &ServerState, params: DidChangeConfigurationParams) {

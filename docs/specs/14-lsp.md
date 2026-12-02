@@ -803,8 +803,10 @@ program execution or an IEC 61131-3 deviation.
 
 #### 7.6 Project Configuration & Workspace Indexing
 
-- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The root of each
-  workspace folder is a project, with the documented defaults when it holds no config file, and so is every folder
+- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The workspace
+  folders are the folders that the client names when the server starts and those that it adds while the server runs
+  (`workspace/didChangeWorkspaceFolders`); a folder that it removes takes its files along, but the open ones (§7.2.1).
+  The root of each workspace folder is a project, with the documented defaults when it holds no config file, and so is every folder
   below it that holds a config file, except a library folder that a project holds below its own folder and names: a
   `[[libraries]]` folder, a `library_paths` folder or a `[dependencies]` package that resolves. Such a folder is the
   project's library and no project of its own, though it holds a config file, as a package holds its manifest; its

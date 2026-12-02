@@ -86,6 +86,35 @@ impl ServerState {
         }
     }
 
+    /// Forgets the workspace folder `folder`, which the client removed from its workspace, with the
+    /// projects nested below it: their configurations, project folders and library documentation
+    /// go, so that the next index pass drops their files but the open ones (specification 14 §7.6,
+    /// §7.2.1).
+    pub(crate) fn forget_workspace_folder(&self, folder: &Url) {
+        let nested = self
+            .nested_projects
+            .write()
+            .remove(folder)
+            .unwrap_or_default();
+        let roots: Vec<&Url> = std::iter::once(folder).chain(&nested).collect();
+        {
+            let mut folders = self.project_folders.write();
+            for root in &roots {
+                folders.remove(*root);
+            }
+        }
+        {
+            let mut docs = self.library_docs.write();
+            for root in &roots {
+                docs.remove(*root);
+            }
+        }
+        let mut configs = self.workspace_configs.write();
+        for root in roots {
+            configs.remove(root);
+        }
+    }
+
     /// Places every indexed file in its project and gives the analysis the layout (specification
     /// 14 §7.6, §10.2).
     pub(crate) fn refresh_project_layout(&self) {
