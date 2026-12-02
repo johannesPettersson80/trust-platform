@@ -127,10 +127,10 @@ It teaches how a program declares alarms with the Alarm library and how the disp
    **operator**, the role **Operator**, and **Log out**.
 
 5. Click the **Setpoint** card, type 2.6 under **Value**, and press **Send**. The controller opens FV-101 and
-   the level climbs. When it passes 2.5 m, 37.6 s later in the run, **T-101 level high** comes in. The top bar
+   the level climbs. When it passes 2.5 m, 37.5 s later in the run, **T-101 level high** comes in. The top bar
    says **1 alarm** and shows the alarm with its time, the **Level** card shows the orange triangle of a Medium
    alarm, and the list has its row: **Medium**, the time, the tag **Vessel**, the message, the level against
-   its limit when the alarm came in, **2.501 > 2.500**, the state **Unacknowledged** and **Acknowledge**.
+   its limit when the alarm came in, **2.5002 > 2.5000**, the state **Unacknowledged** and **Acknowledge**.
 
     ![The high-level alarm in the top bar, on the level card and in the list](images/03-high-level-alarm.png)
 
@@ -153,7 +153,7 @@ It teaches how a program declares alarms with the Alarm library and how the disp
 
 9. In the mode selector choose **Manual**. Click the **Manual** field, type 100 and press **Send**: the valve
    opens fully and the level rises fast. About 2 s later **T-101 level rising fast** comes in, as its
-   suppression ends in Manual. When the level passes 2.8 m, 3.2 s after the Send in the run, **T-101 level
+   suppression ends in Manual. When the level passes 2.8 m, 3.6 s after the Send in the run, **T-101 level
    high-high: inlet pump tripped** comes in and trips the pump: P-101 shows **Fault**, the inflow stops and the
    level falls. The top bar says **3 alarms**, shows the high-high alarm and offers **Silence**, because a High
    alarm sounds until it is acknowledged or silenced. The **Level** card shows **3** with the red diamond of the
@@ -177,9 +177,10 @@ It teaches how a program declares alarms with the Alarm library and how the disp
 
 12. Press **Reset trip**. It resets the latched high-high alarm, whose condition is gone, and the group, and
     the pump runs again. The controller starts again from the closed valve and opens it gradually, so the
-    level falls for about 4 s more, about 0.08 m, before it rises: from 0.22 m to 0.14 m in the run. Above
-    0.35 m, the low limit and its deadband, the low alarm returns to normal, 15.4 s after the reset in the
-    run. The list holds three alarms, all **Cleared, unacknowledged**.
+    level falls a little more, until the inflow meets the outflow: in the run, the reset came at 0.10 m, and
+    the level fell for 2.7 s more, to 0.07 m. The later you reset, the lower the level and the less it falls,
+    because less flows out. Above 0.35 m, the low limit and its deadband, the low alarm returns to normal,
+    17.2 s after the reset in the run. The list holds three alarms, all **Cleared, unacknowledged**.
 
     ![Three cleared, unacknowledged alarms after the reset](images/09-cleared.png)
 
@@ -211,7 +212,7 @@ raise it again and again. As a formula:
 > comes in when x > L, returns when x < L − D (a low limit: x < L, then x > L + D)
 
 where x is the value, L the limit and D the deadband. Worked with the run: T-101 level high has L = 2.5 m and
-D = 0.05 m. It came in at 2.501 m and returned to normal below 2.45 m as the tank drained. T-101 level low has
+D = 0.05 m. It came in at 2.5002 m and returned to normal below 2.45 m as the tank drained. T-101 level low has
 L = 0.3 m: it came in at 0.296 m and returned above 0.35 m.
 
 **The drain after the trip.** With the pump tripped, nothing flows in and the tank drains through its outlet.

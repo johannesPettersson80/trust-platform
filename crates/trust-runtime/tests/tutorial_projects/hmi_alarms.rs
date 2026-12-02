@@ -271,7 +271,7 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
     // the values of its run:
     // - step 3: the level near 1.51 m in Auto, FV-101 near 49 %, the pump running, no active
     //   alarm, and the rise alarm listed as suppressed;
-    // - step 5: the setpoint 2.6 m brings T-101 level high as the level passes 2.5 m, 37.6 s later
+    // - step 5: the setpoint 2.6 m brings T-101 level high as the level passes 2.5 m, 37.5 s later
     //   in the run; no scan below the limit shows it; it is listed Medium and unacknowledged, its
     //   reading the level just above 2.500;
     // - step 6: Raised 1 and not the first out; Acknowledge keeps it active and listed;
@@ -280,14 +280,15 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
     // - Try-it: an engineer takes it out of service and returns it, unacknowledged; an operator
     //   is offered neither;
     // - step 9: Manual at 100 % brings the rise alarm, which is no longer suppressed, and above
-    //   2.8 m, 3.2 s later in the run, the high-high alarm trips the pump in the same scan;
+    //   2.8 m, 3.6 s later in the run, the high-high alarm trips the pump in the same scan;
     // - step 10: the high-high alarm is High, latching, the first out, and offers Reset;
     // - step 11: back in Auto the rise alarm is suppressed again; the tank drains, the high alarm
     //   is cleared but listed, and below 0.3 m, 22.5 s after the trip by (2A/c)(√2.8 − √0.3), the
     //   low alarm comes in while the latched high-high alarm stays active and the first out;
-    // - step 12: Reset trip resets the latch and the group and the pump runs; the level falls
-    //   about 4 s more, to about 0.14 m, and the low alarm clears above 0.35 m about 15 s after
-    //   the reset; three cleared alarms stay listed, unacknowledged;
+    // - step 12: Reset trip, pressed at 0.10 m as in the run, resets the latch and the group and
+    //   the pump runs; the level falls for about 2.7 s more, to about 0.07 m, and the low alarm
+    //   clears above 0.35 m about 17 s after the reset; three cleared alarms stay listed,
+    //   unacknowledged;
     // - step 13: acknowledged, the list is empty;
     // - step 14 and Try-it: the event log holds the transitions and the actions with their users,
     //   and a comment on the suppressed alarm.
@@ -353,7 +354,7 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
     );
     assert!(
         (36.0..=39.5).contains(&(high - written)),
-        "step 5: 37.6 s after the setpoint in the README's run: {}",
+        "step 5: 37.5 s after the setpoint in the README's run: {}",
         high - written
     );
     let alarms = operator.alarms_when(&runtime, "step 5: the alarm listed", |alarms| {
@@ -386,7 +387,7 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             && raised["value"]
                 .as_f64()
                 .is_some_and(|value| value > 2.5 && value < 2.51),
-        "step 5: the level against its limit when the alarm came in, 2.501 > 2.500: {raised}"
+        "step 5: the level against its limit when the alarm came in, 2.5002 > 2.5000: {raised}"
     );
 
     operator.act("Tank.Vessel.High", "acknowledge", None);
@@ -472,7 +473,7 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
     );
     assert!(
         (2.5..=5.0).contains(&(trip - opened)),
-        "step 9: 3.2 s after the valve opening in the README's run: {}",
+        "step 9: 3.6 s after the valve opening in the README's run: {}",
         trip - opened
     );
     let alarms = operator.alarms_when(&runtime, "step 9: the trip listed", |alarms| {
@@ -546,6 +547,16 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
         "step 11: the high-high alarm stays the first out; the high alarm cleared, still listed"
     );
 
+    // The README's run pressed Reset trip at 0.10 m, and how far the level falls after the reset
+    // depends on the level then, so the walk presses it there too.
+    first_scan(
+        &runtime,
+        STEP,
+        "step 12: the level down to 0.10 m, where the README's run pressed Reset trip",
+        &["Tank.Level"],
+        |values| number(&values[0]) <= 0.10,
+        |_, _| {},
+    );
     operator.command("pulse-button-1", "pulse", None);
     let (running, values) = first_scan(
         &runtime,
@@ -559,10 +570,15 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
         |values| values[..2] == ["true", "false"],
         |_, _| {},
     );
-    // The lowest level depends on the level at the reset, so on when the reader presses Reset
-    // trip; the fall after it does not. The drain takes 0.1·√h m/s (What happened: 2A/c = 20) while
-    // the controller opens the valve from closed, so the inflow meets the outflow after about 4 s
-    // and the level falls by about half of 4 s × 0.1·√0.2 ≈ 0.09 m: 0.076 m in the README's run.
+    // The controller tracked 0 % while the pump was tripped, so it opens the valve from closed,
+    // about 4 % a second, and the level falls until the inflow meets the outflow. At 0.1 m the
+    // tank drains at 0.1·√0.1 ≈ 0.03 m/s (c/A = 0.1), and the inflow grows by 0.05 m³/s × 4 % /
+    // 0.2 m² = 0.01 m/s each second: they meet after about 2.7 s, and the level falls by about
+    // half of 2.7 s × 0.03 m/s ≈ 0.04 m, to about 0.07 m. The lower the level at the reset, the
+    // less flows out, so the sooner the inflow meets it and the less the level falls: a reset
+    // read at 0.06 m bottoms out near 0.04 m after about 2 s. The first read after the reset
+    // comes some hundred milliseconds after the read at 0.10 m (0.084 m in a run on the builder),
+    // so the bounds hold for a reset read down to 0.06 m.
     let at_reset = number(&values[2]);
     let mut lowest = (running, at_reset);
     let (cleared, values) = first_scan(
@@ -578,19 +594,21 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             }
         },
     );
-    let fall = at_reset - lowest.1;
     assert!(
-        (3.0..=5.0).contains(&(lowest.0 - running)) && fall > 0.05 && fall < 0.11,
-        "step 12: the level falls for about 4 s more, about 0.08 m (0.22 m to 0.14 m in the README's \
-         run): {} s, from {at_reset} m to {} m",
+        at_reset > 0.06
+            && (1.5..=3.5).contains(&(lowest.0 - running))
+            && lowest.1 > 0.035
+            && lowest.1 < 0.075,
+        "step 12: reset at 0.10 m, the level falls for 2.7 s more, to 0.07 m, as in the README's \
+         run: {} s, from {at_reset} m to {} m",
         lowest.0 - running,
         lowest.1
     );
     let level = number(&values[1]);
     assert!(
-        level > 0.35 && level < 0.36 && (8.0..=25.0).contains(&(cleared - running)),
-        "step 12: the low alarm returns to normal above 0.35 m, the limit and its deadband (15.4 s \
-         after the reset in the README's run): {level} m, {} s",
+        level > 0.35 && level < 0.36 && (15.0..=20.0).contains(&(cleared - running)),
+        "step 12: the low alarm returns to normal above 0.35 m, the limit and its deadband, 17.2 s \
+         after the reset in the README's run: {level} m, {} s",
         cleared - running
     );
     let alarms = operator.alarms_when(&runtime, "step 12: three cleared alarms", |alarms| {
