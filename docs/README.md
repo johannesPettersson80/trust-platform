@@ -126,7 +126,7 @@ ST-complete import/export walkthrough example:
 `examples/plcopen_xml_st_complete/README.md`.
 
 VS Code command workflow for XML import:
-`README.md` and `editors/vscode/README.md` (`Structured Text: Import PLCopen XML`).
+`README.md` and `editors/vscode/README.md` (`truST: Import PLCopen XML`).
 
 OpenPLC ST-focused migration guide and end-to-end sample bundle:
 - `docs/guides/OPENPLC_INTEROP_V1.md`

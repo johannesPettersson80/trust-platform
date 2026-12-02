@@ -14,6 +14,8 @@ import {
   type CanvasTopologyRequest,
 } from "../../networkCanvas/canvasCommands";
 import { canvasGraph } from "../../networkCanvas/graphData";
+import { loadNetworkCanvasRefreshData } from "../../networkCanvas/refreshData";
+import type { RuntimeTarget } from "../../runtimeTarget";
 import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
@@ -217,6 +219,116 @@ suite("Network Canvas", function () {
     // the card reads `Stopped`, not a word of its health.
     const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
     assert.strictEqual(graph.hosts[0]?.runtimes[0]?.stateWord, "Stopped");
+  });
+
+  test("a run target that does not answer reaches the server as its probe", async () => {
+    // Specification 25 §5.5 and §5.15: the refresh forwards the run target's probe also when nothing
+    // answers there, and the server words the project's runtime by it, `Unknown`, never the `Stopped`
+    // that the configuration alone rolls up to.
+    const target: RuntimeTarget = {
+      mode: "online",
+      endpoint: LINE_ENDPOINT,
+      endpointEnabled: true,
+      reachable: false,
+      status: "online_unreachable",
+      label: "Line",
+      credentialChannel: "untrusted_remote_plain_tcp",
+    };
+    const data = await loadNetworkCanvasRefreshData({ runtime: target, loadPeers: async () => [] });
+    assert.deepStrictEqual(data.gathered.primary, {
+      endpoint: LINE_ENDPOINT,
+      label: "Line",
+      status: "online_unreachable",
+      auth_failure_kind: undefined,
+    });
+    const project: FleetTopologyResponse = {
+      schema_version: 4,
+      hosts: [
+        {
+          host_id: "host:line-pc",
+          hostname: "line-pc",
+          arch: "x86_64",
+          os: "linux",
+          ips: ["127.0.0.1"],
+          containers: [],
+          runtimes: [
+            {
+              runtime_id: "RESOURCE",
+              name: "line",
+              control_endpoint: LINE_ENDPOINT,
+              mode: "stopped",
+              cycle_ms: 100,
+              health: "configured_policy",
+              detail: "Configured in project files; runtime is not running.",
+              source: "config",
+              endpoints: [],
+            },
+          ],
+        },
+      ],
+      links: [],
+      shared: [],
+      external: [],
+    };
+    const answer = await requestCanvasTopology({
+      ...data.gathered,
+      project,
+      run_mode: "online",
+      search_query: "",
+      discovered: [],
+    });
+    const line = graphRuntimes(canvasGraph(answer.fleet, {})).find((runtime) => runtime.name === "line");
+    assert.strictEqual(line?.stateWord, "Unknown");
+  });
+
+  test("computer, runtime and system nodes carry the server's words, tones and kinds", async () => {
+    // Specification 25 §5.12, §5.13 and §5.15: the server words each node as the panel's card does,
+    // and the canvas draws what it gets. The runtime answers `fleet.topology` (health `connected`) but
+    // its `status` says its program is stopped, so its word is `Stopped` in the neutral tone, without
+    // the pulse; the computer is `Reachable` in the ok tone and its inspector calls it `Computer`; the
+    // broker is a shared system named and described from its MQTT link, used by `Line runtime`; the
+    // mesh peer is an external system. These prove the wire's field names and the layout's wiring.
+    const { graph } = await served(fleetTopology(), { controlStatus: { ok: { state: "stopped" } } });
+    const host = graph.hosts[0];
+    assert.deepStrictEqual(
+      [host?.reachabilityWord, host?.reachabilityTone, host?.look, host?.kindLabel],
+      ["Reachable", "ok", "normal", "Computer"]
+    );
+    const runtime = host?.runtimes[0];
+    assert.deepStrictEqual(
+      [runtime?.stateWord, runtime?.statePill?.tone, runtime?.statePill?.live, runtime?.look],
+      ["Stopped", "neutral", false, "normal"]
+    );
+    const broker = graph.external.find((system) => system.id === "shared:mqtt:broker");
+    assert.deepStrictEqual(
+      [broker?.label, broker?.presents, broker?.kindLabel],
+      ["MQTT broker", "MQTT broker", "Shared system"]
+    );
+    const brokerRows = (broker?.summary ?? []).map(({ label, value }) => [label, value]);
+    assert.ok(
+      brokerRows.some(([label, value]) => label === "Address" && value === "127.0.0.1:1883") &&
+        brokerRows.some(([label, value]) => label === "Used by" && value === "Line runtime"),
+      `the broker's rows: ${JSON.stringify(brokerRows)}`
+    );
+    const others = graph.external.filter((system) => system.id !== "shared:mqtt:broker");
+    assert.ok(
+      others.length > 0 && others.every((system) => system.kindLabel === "External system"),
+      `the other systems: ${JSON.stringify(others.map((system) => [system.id, system.kindLabel]))}`
+    );
+
+    const nodes = buildGraph(graph, undefined, false).nodes;
+    const data = (id: string | undefined) =>
+      nodes.find((node) => node.id === id)?.data as Record<string, unknown> | undefined;
+    assert.deepStrictEqual(
+      [data(host?.id)?.reachabilityTone, data(host?.id)?.kindLabel, data(host?.id)?.look],
+      ["ok", "Computer", "normal"]
+    );
+    const pill = data(runtime?.id)?.statePill as { tone?: string; live?: boolean } | undefined;
+    assert.deepStrictEqual([pill?.tone, pill?.live, data(runtime?.id)?.look], ["neutral", false, "normal"]);
+    assert.deepStrictEqual(
+      [data("shared:mqtt:broker")?.kindLabel, data("shared:mqtt:broker")?.sub],
+      ["Shared system", "MQTT broker"]
+    );
   });
 
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
@@ -834,94 +946,17 @@ suite("Network Canvas", function () {
     );
   });
 
-  test("external protocol nodes render display names, not raw driver ids", () => {
+  // An external system's label and what it presents are the server's, worded by the panel's rules
+  // (specification 25 §5.7 and §5.15): the Rust tests `external_counterparts_use_product_names`
+  // (crates/trust-devices/src/view/tests/devices.rs) and
+  // `an_external_system_is_named_and_described_from_its_link_as_the_panel_does` (canvas). This
+  // proves that the node draws them, and words nothing of its own from the link.
+  test("an external node draws the label and the presents line the server gives", () => {
     const graph = buildGraph({
       kind: "graph",
       title: "Devices & Connections",
       summary: "",
-      hosts: [
-        {
-          id: "host:local",
-          hostname: "this computer",
-          label: "local host",
-          health: "connected",
-          containers: [],
-          runtimes: [
-            {
-              id: "runtime:local",
-              name: "truST runtime",
-              mode: "simulate",
-              health: "stopped",
-              detail: "",
-              endpoints: [
-                {
-                  id: "endpoint:modbus",
-                  kind: "field",
-                  protocol: "modbus_tcp",
-                  name: "Modbus",
-                  role: "client",
-                  health: "pending",
-                  detail: "",
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      links: [
-        {
-          id: "link:modbus",
-          from: "endpoint:modbus",
-          to: "external:modbus",
-          protocol: "modbus_tcp",
-          role: "client",
-          status: "configured_policy",
-          secure: false,
-        },
-      ],
-      external: [{ id: "external:modbus", name: "modbus_tcp 127.0.0.1:502", kind: "server" }],
-      faults: [],
-    });
-    const external = graph.nodes.find((node) => node.id === "external:modbus");
-    assert.ok(external, "expected external Modbus node");
-    assert.strictEqual(external?.data.label, "Modbus TCP 127.0.0.1:502");
-    assert.strictEqual(external?.data.sub, "Modbus TCP server");
-  });
-
-  test("OPC UA client links label the external counterpart as an OPC UA server", () => {
-    const graph = buildGraph({
-      kind: "graph",
-      title: "Devices & Connections",
-      summary: "1 host · 1 runtime · 1 endpoint",
-      hosts: [
-        {
-          id: "host:local",
-          hostname: "This computer",
-          label: "local",
-          health: "connected",
-          containers: [],
-          runtimes: [
-            {
-              id: "runtime:local",
-              name: "truST runtime",
-              mode: "simulate",
-              health: "stopped",
-              detail: "",
-              endpoints: [
-                {
-                  id: "endpoint:opcua-client",
-                  kind: "field",
-                  protocol: "opcua_client",
-                  name: "OPC UA client",
-                  role: "client",
-                  health: "pending",
-                  detail: "",
-                },
-              ],
-            },
-          ],
-        },
-      ],
+      hosts: [],
       links: [
         {
           id: "link:opcua-client",
@@ -929,71 +964,27 @@ suite("Network Canvas", function () {
           to: "external:opcua:server",
           protocol: "opcua_client",
           role: "client",
-          status: "configured_policy",
-          secure: false,
-        },
-      ],
-      external: [{ id: "external:opcua:server", name: "OPC UA server line-a", kind: "server" }],
-      faults: [],
-    });
-    const external = graph.nodes.find((node) => node.id === "external:opcua:server");
-    assert.ok(external, "expected external OPC UA server node");
-    assert.strictEqual(external?.data.label, "OPC UA server line-a");
-    assert.strictEqual(external?.data.sub, "OPC UA server");
-    assert.notStrictEqual(external?.data.sub, "OPC UA client server");
-  });
-
-  test("OPC UA server links label the external counterpart as an OPC UA client", () => {
-    const graph = buildGraph({
-      kind: "graph",
-      title: "Devices & Connections",
-      summary: "1 host · 1 runtime · 1 endpoint",
-      hosts: [
-        {
-          id: "host:local",
-          hostname: "This computer",
-          label: "local",
-          health: "connected",
-          containers: [],
-          runtimes: [
-            {
-              id: "runtime:local",
-              name: "truST runtime",
-              mode: "simulate",
-              health: "connected",
-              detail: "",
-              endpoints: [
-                {
-                  id: "endpoint:opcua-server",
-                  kind: "service",
-                  protocol: "opcua",
-                  name: "OPC UA server",
-                  role: "server",
-                  health: "connected",
-                  detail: "",
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      links: [
-        {
-          id: "link:opcua-server",
-          from: "endpoint:opcua-server",
-          to: "external:opcua:client",
-          protocol: "opcua",
-          role: "server",
           status: "connected",
           secure: false,
         },
       ],
-      external: [{ id: "external:opcua:client", name: "External client", kind: "client" }],
+      external: [
+        {
+          id: "external:opcua:server",
+          name: "opcua_client line-a",
+          kind: "server",
+          label: "OPC UA server line-a",
+          presents: "OPC UA server",
+          summary: [{ label: "Presents", value: "OPC UA server", wide: false }],
+        },
+      ],
       faults: [],
     });
-    const external = graph.nodes.find((node) => node.id === "external:opcua:client");
-    assert.ok(external, "expected external OPC UA client node");
-    assert.strictEqual(external?.data.sub, "OPC UA client");
+    const external = graph.nodes.find((node) => node.id === "external:opcua:server");
+    assert.ok(external, "expected the external system's node");
+    assert.strictEqual(external?.data.label, "OPC UA server line-a");
+    assert.strictEqual(external?.data.sub, "OPC UA server");
+    assert.deepStrictEqual(external?.data.summary, [{ label: "Presents", value: "OPC UA server", wide: false }]);
   });
 
   // A server's summary (where it listens, what it exposes, its clients and what verifies them) is
@@ -1081,61 +1072,6 @@ suite("Network Canvas", function () {
       },
       last_seen_ms: 99,
     });
-  });
-
-  test("ADS client links label the external counterpart as an ADS server", () => {
-    const graph = buildGraph({
-      kind: "graph",
-      title: "Devices & Connections",
-      summary: "1 host · 1 runtime · 1 endpoint",
-      hosts: [
-        {
-          id: "host:local",
-          hostname: "This computer",
-          label: "local",
-          health: "connected",
-          containers: [],
-          runtimes: [
-            {
-              id: "runtime:local",
-              name: "truST runtime",
-              mode: "simulate",
-              health: "stopped",
-              detail: "",
-              endpoints: [
-                {
-                  id: "endpoint:ads-client",
-                  kind: "field",
-                  protocol: "ads",
-                  name: "ADS client",
-                  role: "client",
-                  health: "pending",
-                  detail: "",
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      links: [
-        {
-          id: "link:ads-client",
-          from: "endpoint:ads-client",
-          to: "external:ads:server",
-          protocol: "ads",
-          role: "client",
-          status: "configured_policy",
-          secure: false,
-        },
-      ],
-      external: [{ id: "external:ads:server", name: "ads server", kind: "server" }],
-      faults: [],
-    });
-    const external = graph.nodes.find((node) => node.id === "external:ads:server");
-    assert.ok(external, "expected external ADS server node");
-    assert.strictEqual(external?.data.label, "ADS server");
-    assert.strictEqual(external?.data.sub, "ADS server");
-    assert.notStrictEqual(external?.data.sub, "ADS client server");
   });
 
   test("protocol filtering reports hidden degraded/faulted endpoints instead of silently losing them", async () => {

@@ -83,6 +83,10 @@ export interface CanvasFleetRuntime {
   readonly discovery: { readonly ready: boolean; readonly reason?: string };
   /** Its state as the panel words it, which its node's band shows (specification 25 §5.2). */
   readonly stateWord: string;
+  /** Its state's pill as the panel draws it: only a running runtime's tone is `ok`, and only its dot pulses. */
+  readonly statePill: CanvasPill;
+  /** How its card is drawn: `pending` (dashed) while its state is not proven. */
+  readonly look: CanvasLook;
   /** Its inspector's rows as the panel's inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
 }
@@ -101,7 +105,22 @@ export interface CanvasFleetContainer {
   readonly image: string;
   readonly status: string;
   readonly runtimes: readonly CanvasFleetRuntime[];
+  /** What its inspector calls it, as the panel's does. */
+  readonly kindLabel: string;
+  /** Its inspector's rows as the panel's container inspector words them (specification 25 §5.12). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
+
+/** The colour role of a status word, as the server gives it; the canvas draws each in its theme's colour. */
+export type CanvasTone = "ok" | "warning" | "error" | "neutral" | "muted";
+/** A status word with its tone and whether its dot pulses, as the server gives it. */
+export interface CanvasPill {
+  readonly word: string;
+  readonly tone: CanvasTone;
+  readonly live: boolean;
+}
+/** How an item is drawn, as the server gives it: solid, dashed while not proven, or as a draft. */
+export type CanvasLook = "normal" | "pending" | "draft";
 
 export interface CanvasFleetHost {
   readonly id: string;
@@ -112,6 +131,16 @@ export interface CanvasFleetHost {
   readonly endpointCount: number;
   readonly containers: readonly CanvasFleetContainer[];
   readonly runtimes: readonly CanvasFleetRuntime[];
+  /** Its reachability as the panel words it, which its node's band shows. */
+  readonly reachabilityWord: string;
+  /** The tone of that word. */
+  readonly reachabilityTone: CanvasTone;
+  /** How its frame is drawn. */
+  readonly look: CanvasLook;
+  /** What its inspector calls it, as the panel's does: `Computer` or `Chip`. */
+  readonly kindLabel: string;
+  /** Its inspector's rows as the panel's computer inspector words them (specification 25 §5.15). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetLink {
@@ -129,6 +158,14 @@ export interface CanvasFleetExternal {
   readonly id: string;
   readonly name: string;
   readonly kind: string;
+  /** Its label, as the panel's card of the system names it from its link. */
+  readonly label: string;
+  /** What it presents to the runtime, such as `OPC UA server`. */
+  readonly presents: string;
+  /** What its inspector calls it, as the panel's does: `Shared system` or `External system`. */
+  readonly kindLabel: string;
+  /** Its inspector's rows as the panel's system card words them (specification 25 §5.13). */
+  readonly summary: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetFault {

@@ -2196,10 +2196,9 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
     const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
     const nodes = readSrc("networkCanvas/webview/nodes.tsx");
     const presentation = readSrc("networkCanvas/webview/statusPresentation.ts");
-    assert.ok(
-      src.includes('import { healthStatusLabel } from "./statusPresentation"'),
-      "NodeInspector must use the shared product status translator"
-    );
+    // Every node's inspector rows are the server's, worded by the panel's rules (specification 25
+    // §5.15): the Rust tests in crates/trust-devices/src/canvas/runtime_rows_tests.rs and node_rows_tests.rs.
+    assert.ok(!src.includes("statusPresentation"), "NodeInspector keeps no status translator of its own");
     assert.ok(
       /case "configured_policy":[\s\S]*return "Configured";/.test(presentation),
       "configured_policy must render as Configured, never as the raw backend enum"
@@ -2211,15 +2210,12 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       "runtime status pills must use the same product status translator as inspectors and links"
     );
     assert.ok(
-      src.includes("healthStatusLabel(health)") &&
-        !src.includes('`${health} · ${str(d.detail)}`'),
-      "endpoint state rows must use healthStatusLabel(health), not raw health ids"
-    );
-    // A runtime's state word and inspector rows are the server's, worded by the panel's rules
-    // (specification 25 §5.15): the Rust tests in crates/trust-devices/src/canvas/runtime_rows_tests.rs.
-    assert.ok(
       nodes.includes("label={d.stateWord}") && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
       "the runtime band shows the server's state word"
+    );
+    assert.ok(
+      nodes.includes("label={d.reachabilityWord}") && !nodes.includes('? "Unreachable" : "Reachable"'),
+      "the computer band shows the server's reachability word"
     );
     for (const copy of [
       "function stateSummary",
@@ -2228,8 +2224,16 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       'rows.push(["Run target"',
       'rows.push(["Mode"',
       "Simulation ${",
+      'rows.push(["Address"',
+      'rows.push(["Image"',
+      'rows.push(["Presents"',
+      "configured on our side",
     ]) {
-      assert.ok(!src.includes(copy), `runtime inspector rows keep no copy of the server's wording: found ${copy}`);
+      assert.ok(!src.includes(copy), `node inspector rows keep no copy of the server's wording: found ${copy}`);
+    }
+    const layout = readSrc("networkCanvas/webview/layout.ts");
+    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole"]) {
+      assert.ok(!layout.includes(copy), `an external node's words are the server's: found ${copy}`);
     }
     // An endpoint's summary rows, product labels included, are the server's (specification 25
     // §5.15): the Rust test `a_server_connection_carries_the_panels_settings_summary`.
