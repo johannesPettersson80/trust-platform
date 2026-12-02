@@ -31,10 +31,11 @@ fn scan(at: u64) -> CycleCall {
     }
 }
 
-fn from_checkpoint(mode: RestartMode) -> CycleCall {
+/// A restart in place, from the values the program holds (specification 11 §6.7).
+fn in_place(mode: RestartMode) -> CycleCall {
     CycleCall::Restart {
         mode,
-        source: RetainSource::Checkpoint,
+        source: RetainSource::Memory,
     }
 }
 
@@ -127,7 +128,7 @@ fn the_faulted_wait_takes_a_restart_at_its_next_poll_and_keeps_the_records() {
     assert_eq!(
         fixture.take_calls(),
         [
-            from_checkpoint(RestartMode::Warm),
+            in_place(RestartMode::Warm),
             CycleCall::TaskTiming(ms(10)),
             scan(10)
         ],
@@ -169,7 +170,7 @@ fn a_recovery_by_restart_begins_the_cycle_grid_at_its_first_scan() {
     assert_eq!(
         fixture.take_calls(),
         [
-            from_checkpoint(RestartMode::Warm),
+            in_place(RestartMode::Warm),
             CycleCall::TaskTiming(ms(13)),
             scan(13)
         ],
@@ -207,7 +208,7 @@ fn at_a_poll_of_the_faulted_wait_a_restart_comes_before_a_stop() {
     assert_eq!(
         fixture.take_calls(),
         [
-            from_checkpoint(RestartMode::Cold),
+            in_place(RestartMode::Cold),
             CycleCall::TaskTiming(ms(10)),
             CycleCall::SafeOutputs,
             CycleCall::SaveRetain,

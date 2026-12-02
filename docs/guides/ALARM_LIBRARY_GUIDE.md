@@ -92,7 +92,7 @@ Alarm             Message, Priority (Low), OnDelay (0 s), OffDelay (0 s), Latchi
                      FirstOut, Annunciating, RaiseCount
                   METHOD Acknowledge; METHOD Reset; METHOD PROTECTED Evaluate(Condition)
 DigitalAlarm      Condition
-LimitAlarm        Value, Limit, Deadband (0), Direction (High)
+LimitAlarm        Value, Limit, Deadband (0), Direction (High) -> RaisedValue, RaisedLimit
 DeviationAlarm    Value, Reference, Limit, Deadband (0)
 DiscrepancyAlarm  Command, Feedback
 FirstOutGroup     -> Epoch; METHOD Reset; METHOD Join : UDINT (used by the alarms)
@@ -100,6 +100,12 @@ FirstOutGroup     -> Epoch; METHOD Reset; METHOD Join : UDINT (used by the alarm
 
 `Annunciating` is TRUE while the alarm is active or unacknowledged and not shelved, suppressed or
 out of service: the output for a horn or a beacon.
+
+`RaisedValue` and `RaisedLimit` hold a `LimitAlarm`'s `Value` and `Limit` of the scan in which it
+last became active, 0.0 until it first does. The alarm list shows them as the value against its
+limit, for example "2.802 > 2.800" for a level that tripped a pump: taken in the alarm's own scan,
+they are the raise's reading even when the display's task reads the alarms later, after the trip
+has lowered the level.
 
 ## Operating From The HMI
 

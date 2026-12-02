@@ -319,6 +319,57 @@ fn limit_alarms_raise_beyond_their_limit_and_clear_inside_the_deadband() {
 }
 
 #[test]
+fn a_limit_alarm_latches_its_value_and_limit_in_the_scan_it_becomes_active() {
+    // Specification 40, §3.7: in the scan in which a LimitAlarm becomes active it copies Value and
+    // Limit to RaisedValue and RaisedLimit, which keep them until it next becomes active; 0.0
+    // before it first does. Catches a reading that follows the value after the raise, one taken
+    // only after the alarm clears, and a low limit's that is never latched.
+    let mut plant = Plant::new();
+    let latched = |plant: &Plant, alarm: &str| {
+        (
+            plant.read(&format!("{alarm}.RaisedValue")),
+            plant.read(&format!("{alarm}.RaisedLimit")),
+        )
+    };
+    let reading = |value: f64, limit: f64| (Value::LReal(value), Value::LReal(limit));
+    assert_eq!(latched(&plant, "High"), reading(0.0, 0.0), "never raised");
+    plant.set("Level", Value::LReal(91.0));
+    plant.scan();
+    assert!(plant.flag("High.Active"));
+    assert_eq!(
+        latched(&plant, "High"),
+        reading(91.0, 90.0),
+        "the raising scan's"
+    );
+    plant.set("Level", Value::LReal(95.0));
+    plant.scan();
+    assert_eq!(
+        latched(&plant, "High"),
+        reading(91.0, 90.0),
+        "kept while the value moves on"
+    );
+    plant.set("Level", Value::LReal(84.0));
+    plant.scan();
+    assert!(!plant.flag("High.Active"));
+    assert_eq!(
+        latched(&plant, "High"),
+        reading(91.0, 90.0),
+        "kept after it clears"
+    );
+    plant.set("Level", Value::LReal(92.5));
+    plant.scan();
+    assert_eq!(
+        latched(&plant, "High"),
+        reading(92.5, 90.0),
+        "the next raise's"
+    );
+    plant.set("Level", Value::LReal(9.0));
+    plant.scan();
+    assert!(plant.flag("Low.Active"));
+    assert_eq!(latched(&plant, "Low"), reading(9.0, 10.0), "a low limit's");
+}
+
+#[test]
 fn deviation_and_discrepancy_alarms() {
     let mut plant = Plant::new();
     plant.set("Temperature", Value::LReal(24.0));

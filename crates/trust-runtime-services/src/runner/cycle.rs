@@ -63,11 +63,12 @@ pub struct CompiledView<'a> {
 /// Where a warm restart finds the retained values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainSource {
-    /// The values the program holds now: an automatic restart after a fault, which trust-runtime's
-    /// scheduler makes in place.
+    /// The values the program holds now, the values its variables had when the restart stopped it
+    /// (IEC 61131-3 §6.5.6.1): a restart in place of a program that runs, is paused or is faulted,
+    /// whether a `restart` request or the automatic restart after a fault (specification 11 §6.7).
     Memory,
-    /// The durable retain checkpoint, as a new trust-runtime process starts: a `restart` request
-    /// and power-on.
+    /// The durable retain checkpoint, as a new trust-runtime process starts: a start after a stop,
+    /// which saved the checkpoint, and power-on.
     Checkpoint,
 }
 
