@@ -108,7 +108,15 @@ fn document_diagnostic_result_with_ticket(
     }
 
     let uri = params.text_document.uri;
-    let Some(doc) = state.ensure_document(&uri) else {
+    // A file outside every project folder is in the analysis only while it is open (specification
+    // 14 §7.2.1). VS Code pulls a closing document's diagnostics once more, and the server may take
+    // that pull after the close, so a pull never reads such a file back from disk.
+    let doc = match state.get_document(&uri) {
+        Some(doc) => Some(doc),
+        None if state.project_folder_holds(&uri) => state.ensure_document(&uri),
+        None => None,
+    };
+    let Some(doc) = doc else {
         return Ok(empty_document_diagnostic_report());
     };
 

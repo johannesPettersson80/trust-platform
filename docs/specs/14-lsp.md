@@ -742,7 +742,12 @@ contents as durable project state.
   project, so that the closed project is the one `trust-lsp check` and the
   build see. Until 13 November 2026 such a file kept its declarations in the
   project until the server restarted, and a `PROGRAM Main` in it collided with
-  the project's own `Main`.
+  the project's own `Main`. Only `didOpen` brings such a file back: a diagnostic
+  pull (`textDocument/diagnostic`) for a document the server holds no text for
+  reads it from disk only when a project folder holds it, and otherwise answers
+  an empty report. VS Code pulls a closing document's diagnostics once more,
+  sending that pull before `didClose`, and the server takes it after the close
+  when the pull waits for the first index pass.
 - Closing invalidates semantic, semantic-token, and diagnostic caches that
   could retain the discarded contents. Dependent files are recomputed against
   the reloaded or removed durable source. It also cancels semantic work started

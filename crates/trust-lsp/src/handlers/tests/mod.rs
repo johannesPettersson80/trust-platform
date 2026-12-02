@@ -65,6 +65,7 @@ fn document_snapshot(state: &ServerState, uri: &tower_lsp::lsp_types::Url) -> Va
     }
 }
 
+mod closed_document_pull;
 mod code_actions_and_commands;
 mod completion_hover;
 mod configuration_change;
