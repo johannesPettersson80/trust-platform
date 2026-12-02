@@ -1,22 +1,59 @@
 pub struct EthercatIoDriver {
     config: EthercatConfig,
     bus: Box<dyn EthercatBus>,
-    health: IoDriverHealth,
+    /// The input path's health: the discovery, the input image's size and the reads' failures
+    /// under `on_error`, each failure until the next read that completes within `timeout_ms`.
+    input: IoDriverHealth,
+    /// The output path's health, on which a safe-state handoff's confirmation depends
+    /// (specification 11, safe-state handoff confirmation): the discovery, the output image's
+    /// size and the writes' failures under `on_error`, each failure until the next write that
+    /// completes within `timeout_ms`.
+    output: IoDriverHealth,
+    /// The cycle-time warning of the last read that completed within `timeout_ms`: telemetry,
+    /// which degrades the reported health until a read within `cycle_warn_ms` ends it.
+    slow_read: Option<SmolStr>,
+    /// The cycle-time warning of the last write that completed within `timeout_ms`, as for reads.
+    slow_write: Option<SmolStr>,
     discovered: bool,
+    /// The discovered process image's mismatch with the configuration, once a discovery found
+    /// one: it refuses every later read and write until the runtime builds the driver again
+    /// (specification 11, the EtherCAT driver).
+    layout_mismatch: Option<SmolStr>,
     discovery_message: SmolStr,
+}
+
+/// The two exchanges of the process image with the bus, each on its own path.
+#[derive(Debug, Clone, Copy)]
+enum Exchange {
+    Read,
+    Write,
+}
+
+impl Exchange {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
 }
 
 impl EthercatIoDriver {
     pub fn from_params(value: &toml::Value) -> Result<Self, RuntimeError> {
         let config = EthercatConfig::from_params(value)?;
         let bus = open_bus(&config, EthercatBusState::Op)?;
+        let pending = IoDriverHealth::Degraded {
+            error: SmolStr::new("ethercat discovery pending"),
+        };
         Ok(Self {
             config,
             bus,
-            health: IoDriverHealth::Degraded {
-                error: SmolStr::new("ethercat discovery pending"),
-            },
+            input: pending.clone(),
+            output: pending,
+            slow_read: None,
+            slow_write: None,
             discovered: false,
+            layout_mismatch: None,
             discovery_message: SmolStr::new("ethercat discovery pending"),
         })
     }
@@ -41,17 +78,27 @@ impl EthercatIoDriver {
         ))
     }
 
+    /// Discovers the chain at the first exchange. A chain whose process image differs in size
+    /// from the configuration's refuses that exchange and every later one, a safe state's write
+    /// among them, without a new discovery: running on would exchange the channels in another
+    /// layout (specification 11, the EtherCAT driver).
     fn ensure_discovered(&mut self) -> Result<(), RuntimeError> {
+        if let Some(mismatch) = &self.layout_mismatch {
+            return Err(RuntimeError::IoAddress(mismatch.clone()));
+        }
         if self.discovered {
             return Ok(());
         }
-        let discovery = self.bus.discover(&self.config).map_err(|err| {
-            let message = SmolStr::new(format!("ethercat discover: {err}"));
-            self.health = IoDriverHealth::Faulted {
-                error: message.clone(),
-            };
-            RuntimeError::IoTransport(message)
-        })?;
+        let discovery = match self.bus.discover(&self.config) {
+            Ok(discovery) => discovery,
+            Err(err) => {
+                let message = SmolStr::new(format!("ethercat discover: {err}"));
+                self.set_paths(IoDriverHealth::Faulted {
+                    error: message.clone(),
+                });
+                return Err(RuntimeError::IoTransport(message));
+            }
+        };
         let module_summary = discovery
             .subdevices
             .iter()
@@ -72,66 +119,86 @@ impl EthercatIoDriver {
                 self.config.expected_input_bytes,
                 self.config.expected_output_bytes
             ));
-            self.health = IoDriverHealth::Faulted {
+            self.layout_mismatch = Some(message.clone());
+            self.set_paths(IoDriverHealth::Faulted {
                 error: message.clone(),
-            };
+            });
             return Err(RuntimeError::IoAddress(message));
         }
-        self.health = IoDriverHealth::Ok;
+        self.set_paths(IoDriverHealth::Ok);
         Ok(())
     }
 
-    fn handle_io_error(&mut self, operation: &str, err: RuntimeError) -> Result<(), RuntimeError> {
-        let message = SmolStr::new(format!("ethercat {operation}: {err}"));
-        match self.config.on_error {
-            IoDriverErrorPolicy::Fault => {
-                self.health = IoDriverHealth::Faulted {
+    /// The discovery's outcome concerns the whole chain, so both paths.
+    fn set_paths(&mut self, health: IoDriverHealth) {
+        self.input = health.clone();
+        self.output = health;
+    }
+
+    fn path(&mut self, exchange: Exchange) -> &mut IoDriverHealth {
+        match exchange {
+            Exchange::Read => &mut self.input,
+            Exchange::Write => &mut self.output,
+        }
+    }
+
+    /// A failed exchange under `on_error`: `fault` faults its path and fails the call, `warn` and
+    /// `ignore` degrade its path and let the scan go on.
+    fn handle_io_error(
+        &mut self,
+        exchange: Exchange,
+        err: RuntimeError,
+    ) -> Result<(), RuntimeError> {
+        let message = SmolStr::new(format!("ethercat {}: {err}", exchange.name()));
+        let (health, result) = match self.config.on_error {
+            IoDriverErrorPolicy::Fault => (
+                IoDriverHealth::Faulted {
                     error: message.clone(),
-                };
-                Err(RuntimeError::IoTransport(message))
-            }
+                },
+                Err(RuntimeError::IoTransport(message)),
+            ),
             IoDriverErrorPolicy::Warn | IoDriverErrorPolicy::Ignore => {
-                self.health = IoDriverHealth::Degraded {
-                    error: message.clone(),
-                };
-                Ok(())
+                (IoDriverHealth::Degraded { error: message }, Ok(()))
             }
-        }
+        };
+        *self.path(exchange) = health;
+        result
     }
 
-    fn note_cycle_latency(&mut self, operation: &str, elapsed: StdDuration) {
-        if elapsed > self.config.cycle_warn {
-            if matches!(self.health, IoDriverHealth::Ok) {
-                self.health = IoDriverHealth::Degraded {
-                    error: SmolStr::new(format!(
-                        "ethercat {operation} cycle {:.3}ms exceeded {:.3}ms",
-                        elapsed.as_secs_f64() * 1000.0,
-                        self.config.cycle_warn.as_secs_f64() * 1000.0
-                    )),
-                };
-            }
-        } else if self.discovered && matches!(self.health, IoDriverHealth::Ok) {
-            self.health = IoDriverHealth::Ok;
-        }
-    }
-
+    /// An exchange that the bus completed after `elapsed`. Past `timeout_ms` it failed, under
+    /// `on_error`. Within it, it completed: it ends its path's failure, past `cycle_warn_ms` its
+    /// cycle-time warning degrades the reported health as telemetry, and an exchange of its kind
+    /// within `cycle_warn_ms` ends the warning (specification 11, the EtherCAT driver).
     fn enforce_timing(
         &mut self,
-        operation: &str,
+        exchange: Exchange,
         elapsed: StdDuration,
     ) -> Result<(), RuntimeError> {
         if elapsed > self.config.timeout {
             let err = RuntimeError::IoDriver(
                 format!(
-                    "ethercat {operation} timeout {:.3}ms exceeded {:.3}ms",
+                    "ethercat {} timeout {:.3}ms exceeded {:.3}ms",
+                    exchange.name(),
                     elapsed.as_secs_f64() * 1000.0,
                     self.config.timeout.as_secs_f64() * 1000.0
                 )
                 .into(),
             );
-            return self.handle_io_error(operation, err);
+            return self.handle_io_error(exchange, err);
         }
-        self.note_cycle_latency(operation, elapsed);
+        *self.path(exchange) = IoDriverHealth::Ok;
+        let warning = (elapsed > self.config.cycle_warn).then(|| {
+            SmolStr::new(format!(
+                "ethercat {} cycle {:.3}ms exceeded {:.3}ms",
+                exchange.name(),
+                elapsed.as_secs_f64() * 1000.0,
+                self.config.cycle_warn.as_secs_f64() * 1000.0
+            ))
+        });
+        match exchange {
+            Exchange::Read => self.slow_read = warning,
+            Exchange::Write => self.slow_write = warning,
+        }
         Ok(())
     }
 }
@@ -145,7 +212,7 @@ impl IoDriver for EthercatIoDriver {
                 inputs.len(),
                 self.config.expected_input_bytes
             ));
-            self.health = IoDriverHealth::Faulted {
+            self.input = IoDriverHealth::Faulted {
                 error: message.clone(),
             };
             return Err(RuntimeError::IoAddress(message));
@@ -155,9 +222,9 @@ impl IoDriver for EthercatIoDriver {
             Ok(data) => {
                 let copy_len = inputs.len().min(data.len());
                 inputs[..copy_len].copy_from_slice(&data[..copy_len]);
-                self.enforce_timing("read", start.elapsed())
+                self.enforce_timing(Exchange::Read, start.elapsed())
             }
-            Err(err) => self.handle_io_error("read", err),
+            Err(err) => self.handle_io_error(Exchange::Read, err),
         }
     }
 
@@ -169,20 +236,45 @@ impl IoDriver for EthercatIoDriver {
                 outputs.len(),
                 self.config.expected_output_bytes
             ));
-            self.health = IoDriverHealth::Faulted {
+            self.output = IoDriverHealth::Faulted {
                 error: message.clone(),
             };
             return Err(RuntimeError::IoAddress(message));
         }
         let start = Instant::now();
         match self.bus.write_outputs(outputs) {
-            Ok(()) => self.enforce_timing("write", start.elapsed()),
-            Err(err) => self.handle_io_error("write", err),
+            Ok(()) => self.enforce_timing(Exchange::Write, start.elapsed()),
+            Err(err) => self.handle_io_error(Exchange::Write, err),
         }
     }
 
+    /// The most severe of the two paths' health and their cycle-time warnings: the output path's
+    /// on a tie, as for CAN, and a path's before a warning's.
     fn health(&self) -> IoDriverHealth {
-        self.health.clone()
+        let warnings = [&self.slow_write, &self.slow_read]
+            .into_iter()
+            .flatten()
+            .map(|error| IoDriverHealth::Degraded {
+                error: error.clone(),
+            });
+        [self.output.clone(), self.input.clone()]
+            .into_iter()
+            .chain(warnings)
+            .reduce(|worst, next| {
+                if health_severity(&next) > health_severity(&worst) {
+                    next
+                } else {
+                    worst
+                }
+            })
+            .unwrap_or(IoDriverHealth::Ok)
+    }
+
+    /// The output path's health: a read's failure or warning concerns the inputs alone, and a
+    /// write within `timeout_ms` completed its exchange, so neither leaves a safe-state handoff
+    /// unconfirmed (specification 11, safe-state handoff confirmation).
+    fn output_health(&self) -> IoDriverHealth {
+        self.output.clone()
     }
 
     fn input_bytes(&self) -> Vec<std::ops::Range<usize>> {
@@ -190,7 +282,8 @@ impl IoDriver for EthercatIoDriver {
     }
 
     fn detail(&self) -> Option<SmolStr> {
-        match (&self.health, self.discovered) {
+        // Before the discovery succeeds, both paths hold its failure.
+        match (&self.input, self.discovered) {
             (IoDriverHealth::Faulted { error }, false) => Some(error.clone()),
             _ => Some(self.discovery_message.clone()),
         }

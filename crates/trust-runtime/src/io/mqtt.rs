@@ -44,10 +44,11 @@ const NAME: &str = "mqtt";
 
 /// An `mqtt` driver: the exchange that it shares with the worker thread carrying it.
 ///
-/// Dropping the driver asks the worker to end the session and stop, and returns without waiting
-/// for it (specification 32 §8: the drop returns within its bounded deadline even while a first
-/// connection is pending; the detached worker ends the session in order, closes the connection and
-/// ends).
+/// Dropping the driver asks the worker to end the session in order and stop. While a session
+/// runs, the drop waits at most 200 ms for the worker to send what waits, the last handoff among
+/// it, such as a deliberate stop's safe state, and to close the connection; otherwise it returns
+/// at once, also while a first connection is pending, and the detached worker ends by itself
+/// (specification 32 §8).
 #[derive(Debug)]
 pub struct MqttIoDriver {
     /// The exchange and the signals between the scan and the worker.
@@ -74,7 +75,13 @@ struct State {
     exchange: MqttExchange,
     /// Whether the driver was dropped, so the worker is to end the session and stop.
     stop: bool,
+    /// Whether the worker ended: it closed the connection after the session's end, or had none.
+    ended: bool,
 }
+
+/// How long dropping the driver waits for a running session's orderly end, 200 ms, as a chip's
+/// driver waits (specification 32 §8; specification 34, D.2).
+const STOP_WAIT: Duration = Duration::from_millis(200);
 
 impl Shared {
     /// The milliseconds of the exchange's clock, a monotonic clock that starts with the driver.
@@ -212,6 +219,7 @@ impl MqttIoDriver {
             state: Mutex::new(State {
                 exchange: MqttExchange::new(params, &client_id, 0),
                 stop: false,
+                ended: false,
             }),
             to_worker: Condvar::new(),
             to_scan: Condvar::new(),
@@ -297,9 +305,29 @@ impl IoDriver for MqttIoDriver {
 }
 
 impl Drop for MqttIoDriver {
-    /// Asks the worker to end the session and stop, and wakes it, without waiting for it to end.
+    /// Asks the worker to end the session in order and stop, and wakes it. While a session runs,
+    /// waits at most 200 ms for the worker to send what waits and close the connection, so that a
+    /// process ending after a deliberate stop does not end before its safe state is sent; without
+    /// a running session returns at once (specification 32 §8).
     fn drop(&mut self) {
-        self.shared.lock().stop = true;
-        self.shared.to_worker.notify_all();
+        let shared = &self.shared;
+        let mut state = shared.lock();
+        state.stop = true;
+        shared.to_worker.notify_all();
+        if !state.exchange.is_connected() {
+            return;
+        }
+        let deadline = Instant::now() + STOP_WAIT;
+        while !state.ended {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            state = shared
+                .to_scan
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 }

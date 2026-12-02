@@ -56,4 +56,8 @@ mod conversion_profile_tests;
 #[path = "run/simulate_start_tests.rs"]
 mod simulate_start_tests;
 
+#[cfg(test)]
+#[path = "run/event_log_tests.rs"]
+mod event_log_tests;
+
 include!("run/logging.rs");

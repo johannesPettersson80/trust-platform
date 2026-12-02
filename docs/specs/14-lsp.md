@@ -213,6 +213,8 @@ access"), and every other service treats them as before.
 #### 6.2 Diagnostics
 
 Diagnostics are delivered via both push (`textDocument/publishDiagnostics`) and pull (`textDocument/diagnostic`, `workspace/diagnostic`) APIs. Pull diagnostics return stable `resultId` values derived from content + diagnostic hashes, allowing unchanged responses when the client supplies the previous ID. On configuration/profile changes or workspace file updates, the server requests a refresh (`workspace/diagnostic/refresh`) when supported.
+
+A workspace report (`workspace/diagnostic`) names each file of the analysis whose text is resident, and each workspace configuration file. The analysis also covers a file whose text is evicted under the memory budget: the report leaves that file out, and the client keeps its diagnostics. VS Code's client keeps a closed file's diagnostics from a workspace report until a later report names the file, and it supplies the previous ID of each file it holds one for. A file that the client supplies a previous ID for and that the analysis no longer covers therefore gets an empty full report without a `resultId`: a closed file deleted on disk, a closed library file that the configuration stops naming, and the closed files of a removed workspace folder (§7.6). The client clears the file's diagnostics and, holding no `resultId` for it, supplies its ID no more, so later reports leave the file out. A client may spell a URI otherwise than the server reported it, so a URI names a covered file when its decoded path is that file's: VS Code sends back `file:///c%3A/...` for the server's `file:///C:/...` and percent-encodes characters such as parentheses that the server leaves as they are, and such a URI gets no empty report. The same match finds the previous ID of each file the report names, so a file whose `resultId` is unchanged gets an unchanged report under either spelling, instead of all its diagnostics again. The match reads nothing from disk, since VS Code asks for a workspace report again 2 s after each answer.
 Warning diagnostics can be filtered via `[diagnostics]` configuration; rule packs can preconfigure defaults and severity overrides can promote warning codes to errors. Vendor profiles may adjust defaults to mirror tooling expectations (e.g., CASE/implicit conversion warnings per IEC 61131-3 Ed.3 §7.3.3.3.3 and §6.4.2).
 Project configuration diagnostics are reported for `trust-lsp.toml` to flag library dependency issues (missing libraries or version mismatches).
 External diagnostics can be merged from `[diagnostics].external_paths` JSON files, and optional fix payloads are exposed as quick-fix code actions.
@@ -602,7 +604,7 @@ the native Rust facades; they do not by themselves prove a `wasm32`,
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback |
 | Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
 | Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches |
-| Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace |
+| Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs |
 | Hover | `textDocument/hover` | ✅ | Shows type + qualifiers |
@@ -631,6 +633,7 @@ the native Rust facades; they do not by themselves prove a `wasm32`,
 | Formatting | `textDocument/formatting` | ✅ | Indentation + spacing + alignment + wrapping (configurable) |
 | Range/On-Type Formatting | `textDocument/rangeFormatting`, `textDocument/onTypeFormatting` | ✅ | Line-based formatting using document formatter |
 | Configuration | `workspace/didChangeConfiguration` | ✅ | Settings stored (formatting/indexing); project config file is separate |
+| Workspace Folders | `workspace/didChangeWorkspaceFolders` | ✅ | A folder added while the server runs is a project; a removed one is no project any more (§7.6) |
 | Code Actions | `textDocument/codeAction` | ✅ | Quick fixes for unused symbols, missing END_* / RETURN, call style conversion, namespace disambiguation, implicit conversion, etc. |
 | Execute Command | `workspace/executeCommand` | ✅ | `trust-lsp.moveNamespace` for namespace relocation across files (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66); `trust-lsp.projectInfo` surfaces build flags, targets, and library dependency graph; the five Devices & Connections commands `trust-lsp.devicesView`, `trust-lsp.devicesAct`, `trust-lsp.devicesBrowse`, `trust-lsp.devicesSearch` and `trust-lsp.devicesClose` reach the panel engine (specification 25 §5.15) |
 
@@ -739,7 +742,12 @@ contents as durable project state.
   project, so that the closed project is the one `trust-lsp check` and the
   build see. Until 13 November 2026 such a file kept its declarations in the
   project until the server restarted, and a `PROGRAM Main` in it collided with
-  the project's own `Main`.
+  the project's own `Main`. Only `didOpen` brings such a file back: a diagnostic
+  pull (`textDocument/diagnostic`) for a document the server holds no text for
+  reads it from disk only when a project folder holds it, and otherwise answers
+  an empty report. VS Code pulls a closing document's diagnostics once more,
+  sending that pull before `didClose`, and the server takes it after the close
+  when the pull waits for the first index pass.
 - Closing invalidates semantic, semantic-token, and diagnostic caches that
   could retain the discarded contents. Dependent files are recomputed against
   the reloaded or removed durable source. It also cancels semantic work started
@@ -803,20 +811,23 @@ program execution or an IEC 61131-3 deviation.
 
 #### 7.6 Project Configuration & Workspace Indexing
 
-- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The root of each
-  workspace folder is a project, with the documented defaults when it holds no config file, and so is every folder
-  below it that holds a config file, except a library folder that a project holds below its own folder and names: a
-  `[[libraries]]` folder, a `library_paths` folder or a `[dependencies]` package that resolves. Such a folder is the
-  project's library and no project of its own, though it holds a config file, as a package holds its manifest; its
-  files follow the project's configuration, as an outside library's do (§7.6.4), and of its manifest only its package
-  and its dependencies are read. A folder below it that holds a config file is a project of its own again, and a
-  dependency that does not resolve leaves its folder a project (30 November 2026: an example's `[dependencies]` package
-  in a folder of its own became a project of its own, whose function blocks the check reported as unused although the
-  example used them). A file belongs to the deepest project folder that holds it, so one workspace
-  folder may hold any number of projects: a folder of examples, a repository, a user's folder of several PLC
-  projects. A file outside every project folder belongs to the project whose library folder holds it (§7.6.4),
-  and a file that no library folder holds either, a file opened from another folder, belongs while it is open
-  (§7.2.1) to the root project of the first workspace folder.
+- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The workspace
+  folders are the folders that the client names when the server starts and those that it adds while the server runs
+  (`workspace/didChangeWorkspaceFolders`). A folder that it removes is no project any more, nor is a project below it:
+  their configurations go at once, and their files leave the analysis, but the open ones (§7.2.1) and those that a
+  remaining project holds. The root of each workspace folder is a project, with the documented defaults when it holds
+  no config file, and so is every folder below it that holds a config file, except a library folder that a project
+  holds below its own folder and names: a `[[libraries]]` folder, a `library_paths` folder or a `[dependencies]`
+  package that resolves. Such a folder is the project's library and no project of its own, though it holds a config
+  file, as a package holds its manifest; its files follow the project's configuration, as an outside library's do
+  (§7.6.4), and of its manifest only its package and its dependencies are read. A folder below it that holds a config
+  file is a project of its own again, and a dependency that does not resolve leaves its folder a project (30 November
+  2026: an example's `[dependencies]` package in a folder of its own became a project of its own, whose function
+  blocks the check reported as unused although the example used them). A file belongs to the deepest project folder
+  that holds it, so one workspace folder may hold any number of projects: a folder of examples, a repository, a user's
+  folder of several PLC projects. A file outside every project folder belongs to the project whose library folder
+  holds it (§7.6.4), and a file that no library folder holds either, a file opened from another folder, belongs while
+  it is open (§7.2.1) to the root project of the first workspace folder.
 - **Each project is analyzed on its own**, as each PLC project of a TwinCAT or CODESYS solution is compiled on its
   own: a file's names resolve among the files of its own project and of the project's library folders (below),
   never among another project's files (§10.2), and its configuration (`[diagnostics]`, `stdlib`, its library
@@ -824,16 +835,16 @@ program execution or an IEC 61131-3 deviation.
   not the library's. Two projects that both declare `PROGRAM Main` do not collide, and completion, hover,
   references and rename in one project never reach another. A nested project's `vendor_profile` does not change
   the language rules, which follow the workspace folders' configurations (below).
-- The server finds the projects when it indexes a workspace folder, and again when a config file is created,
-  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed. A file
-  watcher can miss a config file written at once into a new folder, or its removal, so the server also judges the
-  folders of a document that opens, after the first index pass, with the configurations it holds and as the
-  indexing judges them: up to a folder that the indexing skips or reaches through a symbolic link. When they hold a
-  config file that no project has yet and that no project names as its library, or no longer hold the config file
-  of the document's project, it indexes again, once for the documents that it judges while a pass waits; it loads
-  no configuration for the judgement. A project folder made while the server runs therefore forms at the latest
-  when one of its files opens after its config file was written (30 November 2026: the snippet test's folder stayed
-  in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
+- The server finds the projects when it indexes a workspace folder, and again when a config file is created, changed
+  or deleted, and when the client adds or removes a workspace folder; a file it indexes or opens later is placed in
+  its project before it is analyzed. A file watcher can miss a config file written at once into a new folder, or its
+  removal, so the server also judges the folders of a document that opens, after the first index pass, with the
+  configurations it holds and as the indexing judges them: up to a folder that the indexing skips or reaches through a
+  symbolic link. When they hold a config file that no project has yet and that no project names as its library, or no
+  longer hold the config file of the document's project, it indexes again, once for the documents that it judges while
+  a pass waits; it loads no configuration for the judgement. A project folder made while the server runs therefore
+  forms at the latest when one of its files opens after its config file was written (30 November 2026: the snippet
+  test's folder stayed in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
 - A changed configuration takes effect at once. When the server indexes again after a config file changed, a
   document that is not open and that no project folder of the new configurations holds leaves the project, as a
   closed document outside every project folder does (§7.2.1): the files of a `[[libraries]]` entry, a

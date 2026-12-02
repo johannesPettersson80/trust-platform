@@ -25,7 +25,7 @@ use trust_runtime_services::io_drivers::can::{CanExchange, CanFrame, CanId, CanP
 use trust_runtime_services::io_drivers::OnError;
 
 use crate::error::RuntimeError;
-use crate::io::{IoDriver, IoDriverHealth};
+use crate::io::{health_severity, IoDriver, IoDriverHealth};
 
 /// The driver's name, which starts each of its errors.
 const NAME: &str = "can";
@@ -257,7 +257,7 @@ impl IoDriver for CanDriver {
 
     /// The more severe of the input and the output path's health, the output path's on a tie.
     fn health(&self) -> IoDriverHealth {
-        if severity(&self.input) > severity(&self.output) {
+        if health_severity(&self.input) > health_severity(&self.output) {
             self.input.clone()
         } else {
             self.output.clone()
@@ -269,15 +269,6 @@ impl IoDriver for CanDriver {
     /// confirmation), while bus-off does.
     fn output_health(&self) -> IoDriverHealth {
         self.output.clone()
-    }
-}
-
-/// How severe a health is: healthy, degraded, faulted.
-fn severity(health: &IoDriverHealth) -> u8 {
-    match health {
-        IoDriverHealth::Ok => 0,
-        IoDriverHealth::Degraded { .. } => 1,
-        IoDriverHealth::Faulted { .. } => 2,
     }
 }
 
