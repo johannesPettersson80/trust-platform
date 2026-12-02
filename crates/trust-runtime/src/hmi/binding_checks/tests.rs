@@ -551,3 +551,62 @@ fn quality_bindings_require_local_types_or_a_fresh_remote_publish_contract() {
     );
     assert!(check_quality("Owner:Main.Quality", &program, &remote).is_err());
 }
+
+/// What the checks read of each value (specification 39, §7 item 6): its kinds and its type's name,
+/// also for an array, whose elements are not kept, and a structure, whose members are not kept;
+/// an instance by its block. Catches a value that loses its kind or its type's name.
+#[test]
+fn the_declarations_name_a_value_by_its_kinds_and_type_and_an_instance_by_its_block() {
+    const SOURCE: &str = "TYPE E_Mode : (Auto := 1, Manual := 2); END_TYPE
+TYPE Point : STRUCT X : REAL; Y : REAL; END_STRUCT END_TYPE
+FUNCTION_BLOCK Pump
+VAR_INPUT
+    Speed : REAL;
+END_VAR
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    Run : BOOL;
+    Count : INT;
+    Mode : E_Mode;
+    Where : Point;
+    Trace : ARRAY[0..999] OF REAL;
+    P101 : Pump;
+END_VAR
+END_PROGRAM
+";
+    let declarations = CompileSession::from_source(SOURCE)
+        .declarations()
+        .expect("the program compiles");
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let named = |path: &str| program.named(&MemberPath::parse(path).expect("a path"));
+    let held = |path: &str| match named(path) {
+        Some(Named::Value(held)) => held,
+        other => panic!("{path} names {other:?}"),
+    };
+    let run = held("Main.Run");
+    assert!(run.is(ValueKind::Boolean) && run.is(ValueKind::Value));
+    assert!(!run.is(ValueKind::Number));
+    assert_eq!(run.type_name(), "BOOL");
+    let count = held("Main.Count");
+    assert!(count.is(ValueKind::Number) && count.is(ValueKind::Value));
+    assert!(!count.is(ValueKind::Boolean));
+    assert_eq!(count.type_name(), "INT");
+    let mode = held("Main.Mode");
+    assert!(mode.is(ValueKind::Enumeration) && mode.is(ValueKind::Value));
+    assert_eq!(mode.enumeration(), Some("E_Mode"));
+    assert_eq!(held("Main.Count").enumeration(), None);
+    let point = held("Main.Where");
+    assert!(point.is(ValueKind::Structure));
+    assert!(!point.is(ValueKind::Value));
+    assert_eq!(point.type_name(), "Point");
+    let trace = held("Main.Trace");
+    assert!(trace.is(ValueKind::Array));
+    assert!(!trace.is(ValueKind::Value));
+    assert_eq!(trace.type_name(), "ARRAY");
+    assert_eq!(named("Main.P101"), Some(Named::Instance("Pump".into())));
+    assert_eq!(named("Main.Nothing"), None);
+}

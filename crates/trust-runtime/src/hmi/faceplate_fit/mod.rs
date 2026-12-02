@@ -189,7 +189,7 @@ pub fn choose_pair<'a>(pairs: &'a [HmiPair], instance_type: Option<&str>) -> Opt
     (pairs.len() == 1).then(|| &pairs[0])
 }
 
-fn member<'a>(path: &str, program: &'a dyn CheckedProgram) -> Option<Named<'a>> {
+fn member(path: &str, program: &dyn CheckedProgram) -> Option<Named> {
     program.named(&MemberPath::parse(path).ok()?)
 }
 
@@ -213,7 +213,7 @@ pub fn accepts_declared_kinds(rule: &HmiField, actual: &[ValueKind]) -> bool {
 fn takes(rule: &HmiField, named: &Named) -> bool {
     let kinds = kinds_of(rule);
     kinds.is_empty()
-        || matches!(named, Named::Value(value) if kinds.iter().any(|kind| kind.matches(value)))
+        || matches!(named, Named::Value(held) if kinds.iter().any(|kind| held.is(*kind)))
 }
 
 fn kinds(rule: &HmiField) -> String {

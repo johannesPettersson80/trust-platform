@@ -3,13 +3,11 @@
 use serde::Serialize;
 use trust_hir::symbols::ParamDirection;
 
-use super::catalogue::{Catalogue, ComponentDef};
+use super::catalogue::{Catalogue, ComponentDef, ValueKind};
 use super::member_paths::{find_ignoring_case as find, MemberPath};
 use super::page_files::{HmiBinding, HmiBindingDirection, HmiObject, HmiPage, MODE_NAMES};
-use crate::debug::dap::value_type_name;
 use crate::program_model::{FunctionBlockBase, VarDef};
 use crate::runtime::RuntimeMetadata;
-use crate::value::Value;
 
 mod attachments;
 mod faceplate_fields;
@@ -20,7 +18,7 @@ mod program;
 pub use faceplate_fields::{check_faceplate, field_problems, without_fields};
 pub use pairs::{block_named, check_pair, PairProblem, PairProgram};
 pub use placed::check_placements;
-pub use program::{CheckedProgram, Named, Program};
+pub use program::{CheckedProgram, Held, Named, Program};
 mod pipes;
 
 #[cfg(test)]
@@ -80,11 +78,7 @@ pub fn check_page_with_remote(
                 if component.category != super::catalogue::ComponentCategory::Control {
                     return Err("only an operator control may declare a capability command".into());
                 }
-                let path = MemberPath::parse(&command.instance)?;
-                let Some(Named::Instance(block)) = program.named(&path) else {
-                    return Err("command target is not a PLC instance".into());
-                };
-                program.check_command(&block, command)
+                program.check_command(&MemberPath::parse(&command.instance)?, command)
             })();
             if let Err(message) = checked {
                 problems.push(problem(object, Some("command"), message));
@@ -169,7 +163,8 @@ fn check_quality(
     } else {
         matches!(
             program.named(&path),
-            Some(Named::Value(value)) if matches!(*value, Value::Bool(_) | Value::Enum(_))
+            Some(Named::Value(held))
+                if held.is(ValueKind::Boolean) || held.is(ValueKind::Enumeration)
         )
     };
     if valid {
@@ -259,7 +254,7 @@ pub(super) fn check_binding_with_remote(
         .ok_or_else(|| format!("\"{}\" is not a variable of the program", binding.path))?;
     // No kind of value is an instance.
     let taken = match &named {
-        Named::Value(value) => rule.accepts.iter().any(|accepted| accepted.matches(value)),
+        Named::Value(held) => rule.accepts.iter().any(|accepted| held.is(*accepted)),
         Named::Instance(_) => false,
     };
     if !taken {
@@ -270,7 +265,7 @@ pub(super) fn check_binding_with_remote(
             .collect::<Vec<_>>()
             .join(" or ");
         let actual = match &named {
-            Named::Value(value) => value_type_name(value).unwrap_or_else(|| "a value".to_string()),
+            Named::Value(held) => held.type_name().to_string(),
             // As the debugger names an instance's type.
             Named::Instance(_) => "INSTANCE".to_string(),
         };
@@ -313,13 +308,12 @@ fn check_choices(
     let Ok(path) = MemberPath::parse(&binding.path) else {
         return Ok(());
     };
-    let Some(Named::Value(named)) = program.named(&path) else {
+    let Some(Named::Value(held)) = program.named(&path) else {
         return Ok(());
     };
-    let Value::Enum(value) = &*named else {
+    let Some(type_name) = held.enumeration() else {
         return Ok(());
     };
-    let type_name = value.type_name();
     let Some(values) = program.enumeration_values(type_name) else {
         return Ok(());
     };
