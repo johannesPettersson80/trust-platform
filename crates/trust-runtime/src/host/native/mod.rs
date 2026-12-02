@@ -539,11 +539,13 @@ pub fn scan_crate_graph(
 }
 
 /// What a build takes from the project beyond its Structured Text: its Rust crate, when it declares
-/// Rust POUs, and the variables its services may write (specification 48 §9, RU-63).
+/// Rust POUs, the variables its services may write (specification 48 §9, RU-63), and its `[build]
+/// embed_source`, none for its target's default (specification 44 §5.3).
 #[derive(Default)]
 struct ProjectParts {
     crate_build: Option<CrateBuild>,
     services: Vec<rust_pous::ServiceWrites>,
+    embed_source: Option<bool>,
 }
 
 /// The Rust crate a build compiles with the program, and the crate cargo links (specification 48
@@ -591,6 +593,7 @@ pub fn build_project(
         ProjectParts {
             crate_build,
             services,
+            embed_source: settings::embed_source(project)?,
         },
     )
 }
@@ -733,6 +736,7 @@ fn build_sources(
     let ProjectParts {
         crate_build,
         services,
+        embed_source,
     } = parts;
     let (project, krate, timing) = match crate_build {
         Some(CrateBuild {
@@ -882,6 +886,10 @@ fn build_sources(
             crates: &crates,
             rust_pous: &rust_pous,
             services: &services,
+            // The sources as written, as the header's hash takes them (§5.2, §5.3).
+            embedded: embed_source
+                .unwrap_or_else(|| options.target.is_computer())
+                .then_some(sources),
         },
     )?;
     let image = writer

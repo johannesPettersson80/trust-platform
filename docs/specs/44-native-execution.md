@@ -450,8 +450,8 @@ section's start: the task table's program list (4-byte entry indexes) and the ty
 | 10 | `STRINGS` | yes | The string pool: NUL-terminated UTF-8 strings, referenced by offset. |
 | 11 | `STMTS` | yes | The statement table (§5.9). |
 | 12 | `RETAIN` | yes | The retain map (§5.10). |
-| 13 | `FILES` | yes | The file table: for each source file its label (specification 12 §7.5.1.4's label rule, kept) as a string offset. |
-| 14 | `SOURCE` | no | The project's ST sources, concatenated with a file table of their own, when the project sets `build.embed_source = true` (default true on computers, false on chips). |
+| 13 | `FILES` | yes | The file table: for each source file its label (specification 12 §7.5.1.4's label rule, kept) as a string offset, then where its text lies in `SOURCE`, its offset and its length in bytes, the offset `0xFFFF_FFFF` in an image without `SOURCE`. |
+| 14 | `SOURCE` | no | The text of each source file as written, before the build adds anything to it, so that its SHA-256 is the file's and the header's hash (§5.2) is of these texts: the texts one after another in the order of `FILES`, whose records name where each lies. Present when the project's `[build] embed_source` in `trust-lsp.toml` (specification 14) is true, which is its default on a computer, false on a chip; a build without a project takes its target's default. With it a tool can tell which of a project's files differ from the program a runtime runs, and read that program's sources without the project. |
 | 15 | `MEMFIG` | yes | The memory figure (§10.4): 8-byte fields as `build.json` names them, the ninth the bytes of one call level (§8.5). |
 | 16 | `SIGN` | no | The signature (§5.11). Always the last section. |
 | 17 | `CRATES` | no | The crate table (§5.12), in an image whose module holds the project's Rust crate (specification 48). |

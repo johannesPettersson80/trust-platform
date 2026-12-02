@@ -9,8 +9,8 @@ use super::{Inputs, Sorted};
 use trust_runtime_core::io_address::IoSize;
 use trust_runtime_core::memory::IoArea;
 use trust_runtime_core::native::image::{
-    EntryKind, EntryRecord, FileRecord, ImageWriter, IoBindRecord, StmtRecord, StringPool,
-    TaskRecord, NONE,
+    EntryKind, EntryRecord, FileRecord, ImageWriter, IoBindRecord, SectionId, StmtRecord,
+    StringPool, TaskRecord, NONE,
 };
 
 /// The entry table, in the order of the generated entries: the program bodies by instance first;
@@ -213,15 +213,33 @@ pub(super) fn statements(writer: &mut ImageWriter, pool: &mut StringPool, inputs
         });
     }
     writer.table(&records, &[]);
+    // Each file's text as written, one after another in `SOURCE`, when the image embeds the
+    // sources (§5.3); the front's sources are the build's, in their order.
+    let mut text = Vec::new();
     let files: Vec<FileRecord> = inputs
         .front
         .sources
         .iter()
-        .map(|source| FileRecord {
-            label: pool.add(&source.label),
-            source_offset: NONE,
-            source_length: 0,
+        .enumerate()
+        .map(|(index, source)| {
+            let written = inputs.embedded.and_then(|sources| sources.get(index));
+            let (source_offset, source_length) = written.map_or((NONE, 0), |written| {
+                let offset = u32::try_from(text.len()).unwrap_or(u32::MAX);
+                text.extend_from_slice(written.text.as_bytes());
+                (
+                    offset,
+                    u32::try_from(written.text.len()).unwrap_or(u32::MAX),
+                )
+            });
+            FileRecord {
+                label: pool.add(&source.label),
+                source_offset,
+                source_length,
+            }
         })
         .collect();
     writer.table(&files, &[]);
+    if inputs.embedded.is_some() {
+        writer.section(SectionId::Source, text);
+    }
 }
