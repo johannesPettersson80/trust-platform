@@ -147,6 +147,16 @@ on_error = "warn"
         on_error: &str,
         extra: &str,
     ) -> EthercatIoDriver {
+        let mut driver = mock_driver(timeout_ms, on_error, extra);
+        driver
+            .ensure_discovered()
+            .expect("the mock bus has the declared chain");
+        driver
+    }
+
+    /// The example's chain on the mock bus with `timeout_ms`, `cycle_warn_ms = 5`, `on_error` and
+    /// the keys `extra`, not yet discovered.
+    fn mock_driver(timeout_ms: u64, on_error: &str, extra: &str) -> EthercatIoDriver {
         let params: toml::Value = toml::from_str(&format!(
             r#"
 adapter = "mock"
@@ -168,11 +178,7 @@ channels = 8
 "#
         ))
         .expect("parse params");
-        let mut driver = EthercatIoDriver::from_params(&params).expect("driver");
-        driver
-            .ensure_discovered()
-            .expect("the mock bus has the declared chain");
-        driver
+        EthercatIoDriver::from_params(&params).expect("driver")
     }
 
     #[test]
@@ -378,5 +384,139 @@ channels = 8
                 error: "ethercat write: i/o driver error 'mock ethercat write failure'".into()
             }
         );
+    }
+
+    /// What a test sees of a [`BusDouble`]: whether its exchanges fail, and how many discoveries
+    /// and exchanges it served.
+    #[derive(Clone, Default)]
+    struct DoubleState {
+        failing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        discoveries: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        exchanges: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    /// A bus whose discovery finds the configured chain with `extra_input` more input bytes, and
+    /// whose exchanges fail while its state says so.
+    struct BusDouble {
+        extra_input: usize,
+        state: DoubleState,
+    }
+
+    impl BusDouble {
+        fn exchange(&mut self) -> Result<(), RuntimeError> {
+            use std::sync::atomic::Ordering;
+            self.state.exchanges.fetch_add(1, Ordering::SeqCst);
+            if self.state.failing.load(Ordering::SeqCst) {
+                return Err(RuntimeError::IoDriver("bus double failure".into()));
+            }
+            Ok(())
+        }
+    }
+
+    impl EthercatBus for BusDouble {
+        fn discover(&mut self, config: &EthercatConfig) -> Result<EthercatDiscovery, RuntimeError> {
+            self.state
+                .discoveries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(EthercatDiscovery {
+                subdevices: Vec::new(),
+                input_bytes: config.expected_input_bytes + self.extra_input,
+                output_bytes: config.expected_output_bytes,
+            })
+        }
+
+        fn read_inputs(&mut self, bytes: usize) -> Result<Vec<u8>, RuntimeError> {
+            self.exchange().map(|()| vec![0; bytes])
+        }
+
+        fn write_outputs(&mut self, _outputs: &[u8]) -> Result<(), RuntimeError> {
+            self.exchange()
+        }
+    }
+
+    /// The example's chain under `on_error` on a [`BusDouble`] whose chain has `extra_input`
+    /// more input bytes than the configuration's, not yet discovered.
+    fn driver_on_double(on_error: &str, extra_input: usize) -> (EthercatIoDriver, DoubleState) {
+        let mut driver = mock_driver(250, on_error, "");
+        let state = DoubleState::default();
+        driver.bus = Box::new(BusDouble {
+            extra_input,
+            state: state.clone(),
+        });
+        (driver, state)
+    }
+
+    #[test]
+    fn a_layout_mismatch_refuses_every_later_exchange_the_safe_states_write_among_them() {
+        // Specification 11, the EtherCAT driver: a discovered process-image size mismatch is
+        // always faulted, and the driver refuses every later read and write with that fault, a
+        // safe state's write among them, without exchanging with the bus or discovering it again.
+        // The chain on the bus has 2 input bytes where the configured EK1100, EL1008 and EL2008
+        // have 1, under `on_error = "warn"`, which lets other failures pass. Catches the exchange
+        // on the mismatched layout after the first refusal (G387: the fault's safe state was
+        // written onto the mismatched chain), a discovery at every exchange, and a refusal that
+        // `warn` lets pass.
+        use std::sync::atomic::Ordering;
+        let (mut driver, double) = driver_on_double("warn", 1);
+        let fault = "ethercat discovered [] on adapter 'mock' (I=2B O=1B); config expects I=1B O=1B";
+        let mut inputs = [0u8; 1];
+        for read in 1..=2 {
+            let refused = driver.read_inputs(&mut inputs).expect_err("the read is refused");
+            assert_eq!(refused, RuntimeError::IoAddress(fault.into()), "read {read}");
+        }
+        let refused = driver
+            .write_outputs(&[0x01])
+            .expect_err("the safe state's write is refused");
+        assert_eq!(refused, RuntimeError::IoAddress(fault.into()));
+        assert_eq!(
+            driver.output_health(),
+            IoDriverHealth::Faulted {
+                error: fault.into()
+            },
+            "the safe state is unconfirmed"
+        );
+        assert_eq!(double.discoveries.load(Ordering::SeqCst), 1, "one discovery");
+        assert_eq!(double.exchanges.load(Ordering::SeqCst), 0, "no exchange");
+    }
+
+    #[test]
+    fn a_failure_ends_at_the_next_exchange_of_its_kind_that_completes() {
+        // Specification 11, the EtherCAT driver: under `warn` a failed read degrades the input
+        // path and a failed write the output path, each until the next read or write of its kind
+        // completes within `timeout_ms`, which restores its path, as a Modbus write and a sysfs
+        // handoff do; an exchange of the other kind leaves it. Catches a failure that never ends
+        // (G387: one failed write left every later safe state unconfirmed until the driver was
+        // built again) and a path restored by the other kind's exchange.
+        use std::sync::atomic::Ordering;
+        let (mut driver, double) = driver_on_double("warn", 0);
+        let mut inputs = [0u8; 1];
+        double.failing.store(true, Ordering::SeqCst);
+        assert_eq!(driver.read_inputs(&mut inputs), Ok(()));
+        assert_eq!(driver.write_outputs(&[0x01]), Ok(()));
+        assert!(
+            matches!(driver.output_health(), IoDriverHealth::Degraded { .. }),
+            "the failed write"
+        );
+        double.failing.store(false, Ordering::SeqCst);
+        assert_eq!(driver.write_outputs(&[0x01]), Ok(()));
+        assert_eq!(
+            driver.output_health(),
+            IoDriverHealth::Ok,
+            "the completed write ends the write's failure"
+        );
+        assert_eq!(
+            driver.health(),
+            IoDriverHealth::Degraded {
+                error: "ethercat read: i/o driver error 'bus double failure'".into()
+            },
+            "the completed write leaves the read's failure"
+        );
+        assert_eq!(driver.read_inputs(&mut inputs), Ok(()));
+        assert_eq!(
+            driver.health(),
+            IoDriverHealth::Ok,
+            "the completed read ends the read's failure"
+        );
+        assert_eq!(double.discoveries.load(Ordering::SeqCst), 1, "one discovery");
     }
 }
