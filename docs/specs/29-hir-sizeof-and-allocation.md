@@ -28,21 +28,35 @@ structure's size the end of its last member rounded up to the largest of those
 alignments, so that each element of an array of it starts at that alignment. A
 member's alignment is its size for an elementary type, an enumeration or a
 subrange, 1 for a `STRING`, 2 for a `WSTRING`, the address width for a reference
-or a pointer, its element's for an array, and the structure's for a structure.
-No alignment exceeds 8 bytes, so this is the layout of pack mode 8
-(specification 02 §3.5.2), and it is the alignment a running program's storage
-keeps (specification 34 MEM-12). It is the PLC practice: CODESYS lays a
-structure without `pack_mode` out by pack mode 4 or 8, as the device describes
-("Attribute 'pack_mode'", "Behavior without 'pack-mode'": "natural alignment"),
-and TwinCAT 3 aligns at 8 bytes, a structure's storage being "a multiple of"
-its largest member's size (Beckhoff Information System, "Alignment"). So
-`SIZEOF(STRUCT b : BOOL; i : INT; END_STRUCT)` is 4, and
-`SIZEOF(STRUCT f : LREAL; d : DINT; s : SINT; END_STRUCT)` is 16, of which 3
-bytes pad its end.
+or a pointer, its element's for an array, and the largest of its members' for a
+structure or of its variants' for a union. No alignment exceeds 8 bytes, so this
+is the layout of pack mode 8 (specification 02 §3.5.2). It is the PLC practice
+at that pack mode: CODESYS lays a structure without `pack_mode` out by pack mode
+4 or 8, as the device describes ("Attribute 'pack_mode'", "Behavior without
+'pack-mode'": "natural alignment"), and TwinCAT 3 aligns at 8 bytes, a
+structure's storage being "a multiple of" its largest member's size (Beckhoff
+Information System, "Alignment"). So `SIZEOF(STRUCT b : BOOL; i : INT;
+END_STRUCT)` is 4, and `SIZEOF(STRUCT f : LREAL; d : DINT; s : SINT;
+END_STRUCT)` is 16, of which 3 bytes pad its end. A structure whose members are
+elementary values, enumerations, subranges, or arrays and structures of those
+keeps this layout in a running program's storage too (specification 34 MEM-12),
+which stores a text's length and a reference's target besides.
 
-A structure whose members have relative addresses spans to the end of its last
-member (specification 02 §3.6), and a structure with `{attribute 'pack_mode'}`
-is laid out by its own pack mode (specification 02 §3.5.2).
+A union's size is its largest variant's. A structure whose members have relative
+addresses spans to the end of its last member, its gaps included (specification
+02 §3.6), and a structure with `{attribute 'pack_mode'}` is laid out by its own
+pack mode (specification 02 §3.5.2).
+
+A structure takes its `SIZEOF` bytes wherever a program lays it out: as an
+element of an array, which strides by it; as a member of another structure, a
+packed one among them (specification 02 §3.5.2); in a `STRUCT OVERLAP`'s backing
+(specification 02 §3.6); and as a field of a relatively addressed structure,
+whose other fields must not lie in it, its padding included. A located
+variable's process image is laid out by its I/O codecs instead (specification
+10, external aggregate I/O strides): there the members of a structure without
+relative addresses or `pack_mode` follow one another without padding, so its
+`SIZEOF` counts padding that its image does not hold, and `{attribute
+'pack_mode' := '1'}` makes a frame whose `SIZEOF` is its image.
 
 `SIZEOF(STRING[n])` is `n` and `SIZEOF(WSTRING[n])` is `2n`. A `STRING` or
 `WSTRING` declared without a length is `STRING[80]` or `WSTRING[80]`, so its

@@ -199,16 +199,18 @@ pub fn size_of_value(registry: &TypeRegistry, value: &Value) -> Result<u64, Size
             let type_id = registry.lookup(name).ok_or(SizeOfError::UnsupportedType)?;
             size_of_type(type_id, registry)
         },
+        // A structure or a union that the registry knows takes its type's size and alignment:
+        // its pack mode, its relative addresses and a union's largest variant decide them, as
+        // `SIZEOF` of its type counts them (specification 29 §1).
         &mut |name| {
             let Some(type_id) = registry.lookup(name) else {
                 return Ok(None);
             };
             match registry.get(type_id) {
-                Some(Type::Struct { fields, .. })
-                    if fields.iter().any(|field| field.address.is_some()) =>
-                {
-                    size_of_type(type_id, registry).map(Some)
-                }
+                Some(Type::Struct { .. } | Type::Union { .. }) => Ok(Some((
+                    size_of_type(type_id, registry)?,
+                    alignment_in(type_id, registry, POINTER_REFERENCE_HANDLE_SIZE_BYTES, 0)?,
+                ))),
                 _ => Ok(None),
             }
         },
@@ -219,7 +221,9 @@ pub fn size_of_value(registry: &TypeRegistry, value: &Value) -> Result<u64, Size
 }
 
 /// Shared runtime-value traversal; enum storage size comes from immutable type metadata.
-/// The visitor permits the portable execution context to charge traversal work.
+/// The visitor permits the portable execution context to charge traversal work. Without a type
+/// registry, every structure lays its fields out at natural alignment: a packed structure's pack
+/// mode, a structure's relative addresses and a union's variants need [`size_of_value`].
 pub fn size_of_value_with<E: From<SizeOfError>>(
     value: &Value,
     enum_size: &mut impl FnMut(&str) -> Result<u64, E>,
@@ -239,12 +243,13 @@ impl From<SizeOfError> for crate::error::RuntimeError {
 
 /// The traversal behind `size_of_value` and `size_of_value_with`: a value's size and the alignment
 /// at which a structure holding it lays it out, its elementary size, 1 for a `STRING` and 2 for a
-/// `WSTRING`. `structure_size` supplies the admitted extent of a structure with relative
-/// addresses; any other structure lays its fields out at natural alignment (specification 29 §1).
+/// `WSTRING`. `structure_layout` supplies the size and the alignment of a structure or a union by
+/// its type; without one, a structure lays its fields out at natural alignment (specification 29
+/// §1).
 fn layout_of_value<E: From<SizeOfError>>(
     value: &Value,
     enum_size: &mut impl FnMut(&str) -> Result<u64, E>,
-    structure_size: &mut impl FnMut(&str) -> Result<Option<u64>, E>,
+    structure_layout: &mut impl FnMut(&str) -> Result<Option<(u64, u64)>, E>,
     visit: &mut impl FnMut(usize) -> Result<(), E>,
     depth: usize,
 ) -> Result<(u64, u64), E> {
@@ -279,7 +284,9 @@ fn layout_of_value<E: From<SizeOfError>>(
         }
         Value::Array(array) => {
             let (element_size, align) = match array.elements().first() {
-                Some(value) => layout_of_value(value, enum_size, structure_size, visit, depth + 1)?,
+                Some(value) => {
+                    layout_of_value(value, enum_size, structure_layout, visit, depth + 1)?
+                }
                 None => (0, 1),
             };
             visit(array.dimensions().len())?;
@@ -292,20 +299,21 @@ fn layout_of_value<E: From<SizeOfError>>(
             let mut align = 1u64;
             for value in struct_value.fields().values() {
                 let (size, field_align) =
-                    layout_of_value(value, enum_size, structure_size, visit, depth + 1)?;
+                    layout_of_value(value, enum_size, structure_layout, visit, depth + 1)?;
                 end = end
                     .checked_next_multiple_of(field_align)
                     .and_then(|at| at.checked_add(size))
                     .ok_or(SizeOfError::Overflow)?;
                 align = align.max(field_align);
             }
-            let size = match structure_size(struct_value.type_name())? {
-                Some(size) => size,
-                None => end
-                    .checked_next_multiple_of(align)
-                    .ok_or(SizeOfError::Overflow)?,
+            return match structure_layout(struct_value.type_name())? {
+                Some(layout) => Ok(layout),
+                None => Ok((
+                    end.checked_next_multiple_of(align)
+                        .ok_or(SizeOfError::Overflow)?,
+                    align,
+                )),
             };
-            return Ok((size, align));
         }
         Value::Enum(enum_value) => enum_size(enum_value.type_name().as_str())?,
         Value::Reference(_) => POINTER_REFERENCE_HANDLE_SIZE_BYTES,
@@ -474,6 +482,102 @@ mod tests {
             ),
         ] {
             assert_eq!(size_of_value(&registry, &value), Ok(expected), "{value:?}");
+        }
+    }
+
+    /// Specification 29 §1: a structure or a union that the registry knows has one size, by its
+    /// type and by the value a program holds for it, whatever lays it out. Worked by hand, P being
+    /// the address width:
+    /// - `Packed` {p : Pair (DINT, BOOL: 8, aligned at 4); last : BYTE}, pack mode 1: 8 + 1 = 9;
+    /// - `Packed2` {b : BYTE; p : Pair}, pack mode 2: Pair aligned at 2 lies at 2, so 10;
+    /// - `Late` {b : BYTE; inner : Inner (BOOL, DINT: 8, aligned at 4)}: inner at 4, so 12;
+    /// - `WithArray` {b : BOOL; a : ARRAY[0..1] OF DINT (8, aligned at 4)}: a at 4, so 12;
+    /// - `WithWide` {b : BYTE; w : WSTRING[2] (4, aligned at 2)}: w at 2, so 6;
+    /// - `WithReference` {b : BOOL; r : REF_TO INT (P, aligned at P)}: r at P, so 2P;
+    /// - `WithEnum` {b : BYTE; e : Color (INT: 2)}: e at 2, so 4;
+    /// - `Choice`, a union of INT and LREAL: its largest variant, 8, aligned at 8;
+    /// - `WithUnion` {b : BYTE; u : Choice}: u at 8, so 16.
+    ///
+    /// Catches a value laid out from its fields alone, which pads a packed structure at natural
+    /// alignment (12 for `Packed`) and lays a union's variants end to end (16 for `Choice`); a
+    /// nested structure aligned by its first member (9 for `Late`); an array aligned by its whole
+    /// size (16 for `WithArray`); a `WSTRING` aligned at 1 (5) or by its size (8); and an outer
+    /// pack mode that does not cap a member's alignment (12 for `Packed2`).
+    #[test]
+    fn a_registered_structure_or_union_has_one_size_by_type_and_by_value() {
+        use crate::value::{default_value_for_type_id, DateTimeProfile};
+        fn field(name: &str, type_id: TypeId) -> StructField {
+            StructField {
+                name: name.into(),
+                type_id,
+                address: None,
+                default_initializer: None,
+            }
+        }
+        fn variant(name: &str, type_id: TypeId) -> UnionVariant {
+            UnionVariant {
+                name: name.into(),
+                type_id,
+                address: None,
+                default_initializer: None,
+            }
+        }
+
+        let mut registry = TypeRegistry::new();
+        let (byte, bool, dint) = (TypeId::BYTE, TypeId::BOOL, TypeId::DINT);
+        let pair = registry.register_struct("Pair", vec![field("d", dint), field("b", bool)]);
+        let packed =
+            registry.register_struct("Packed", vec![field("p", pair), field("last", byte)]);
+        registry.register_struct_pack(packed, 1);
+        let packed2 = registry.register_struct("Packed2", vec![field("b", byte), field("p", pair)]);
+        registry.register_struct_pack(packed2, 2);
+        let inner = registry.register_struct("Inner", vec![field("f", bool), field("d", dint)]);
+        let late = registry.register_struct("Late", vec![field("b", byte), field("inner", inner)]);
+        let dints = registry.register_array(dint, vec![(0, 1)]);
+        let with_array =
+            registry.register_struct("WithArray", vec![field("b", bool), field("a", dints)]);
+        let wide = registry.register_wstring_with_length(2);
+        let with_wide =
+            registry.register_struct("WithWide", vec![field("b", byte), field("w", wide)]);
+        let reference = registry.register_reference(TypeId::INT);
+        let with_reference = registry.register_struct(
+            "WithReference",
+            vec![field("b", bool), field("r", reference)],
+        );
+        let color = registry.register_enum("Color", TypeId::INT, vec![("Red".into(), 0)]);
+        let with_enum =
+            registry.register_struct("WithEnum", vec![field("b", byte), field("e", color)]);
+        let choice = registry.register_union(
+            "Choice",
+            vec![variant("count", TypeId::INT), variant("big", TypeId::LREAL)],
+        );
+        let with_union =
+            registry.register_struct("WithUnion", vec![field("b", byte), field("u", choice)]);
+
+        let address = POINTER_REFERENCE_HANDLE_SIZE_BYTES;
+        let profile = DateTimeProfile::default();
+        for (name, type_id, expected) in [
+            ("Packed", packed, 9),
+            ("Packed2", packed2, 10),
+            ("Late", late, 12),
+            ("WithArray", with_array, 12),
+            ("WithWide", with_wide, 6),
+            ("WithReference", with_reference, 2 * address),
+            ("WithEnum", with_enum, 4),
+            ("Choice", choice, 8),
+            ("WithUnion", with_union, 16),
+        ] {
+            assert_eq!(
+                size_of_type(type_id, &registry),
+                Ok(expected),
+                "{name} by type"
+            );
+            let value = default_value_for_type_id(type_id, &registry, &profile).expect(name);
+            assert_eq!(
+                size_of_value(&registry, &value),
+                Ok(expected),
+                "{name} by value"
+            );
         }
     }
 

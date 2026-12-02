@@ -808,26 +808,26 @@ The portable runtime core SHALL preserve these value and program-model rules:
   out-of-bounds indices, checked-arithmetic failures, and offsets that cannot
   be represented by the target `usize` are rejected rather than wrapped.
 - Portable `SIZEOF` type calculation resolves aliases, subranges, and
-  enumerations to their storage type; lays an ordinary structure out at
-  natural alignment, its padding included (specification 29 §1); uses
-  the complete relative extent, including gaps, for located/overlapping
-  structures under the uniform ABI, and lays a packed structure out by its pack
-  mode (specification 02 §3.5.2); selects the largest union variant; multiplies fixed inclusive array dimensions by the
+  enumerations to their storage type; lays an ordinary structure out at natural
+  alignment, its padding included (specification 29 §1); uses the complete
+  relative extent, including gaps, for located and overlapping structures; lays
+  a packed structure out by its pack mode (specification 02 §3.5.2); selects
+  the largest union variant; multiplies fixed inclusive array dimensions by the
   element size; uses the declared string capacity (twice that capacity for
-  `WSTRING`; 80 and 160 for a `STRING` and `WSTRING` without a length); and uses
-  the runtime reference-handle width for references and pointers. Unknown
+  `WSTRING`; 80 and 160 for a `STRING` and `WSTRING` without a length); and
+  uses the runtime reference-handle width for references and pointers. Unknown
   types, wildcard or reversed array dimensions, and unsupported types are
-  rejected. Any representable dimension
-  product or byte-size overflow is rejected rather than wrapped. The selected
-  ABI follows the artifact, not the target processor (section 2.5).
+  rejected. Any representable dimension product or byte-size overflow is
+  rejected rather than wrapped.
 - Portable runtime-value size calculation uses the exact elementary tag width,
-  counts string content in the units of its capacity (UTF-8 bytes for
-  `STRING`, two bytes per UTF-16 code unit for `WSTRING`), resolves
-  located structures through their admitted layout and otherwise lays the
-  structure's fields out at natural alignment, a text aligned at 1 byte for
-  `STRING` and 2 for `WSTRING` (specification 29 §1), multiplies a validated
-  array extent by its element size,
-  resolves an enumeration through its declared base type, and uses the runtime
+  counts string content in the units of its capacity (UTF-8 bytes for `STRING`,
+  two bytes per UTF-16 code unit for `WSTRING`), gives a structure or a union
+  whose type the registry knows its type's `SIZEOF` and alignment, so that its
+  pack mode, its relative addresses and a union's largest variant decide them,
+  and otherwise lays a structure's fields out at natural alignment, a text
+  aligned at 1 byte for `STRING` and 2 for `WSTRING` (specification 29 §1); it
+  multiplies a validated array extent by its element size, resolves an
+  enumeration through its declared base type, and uses the runtime
   reference-handle width. `NULL` has no storage size and is rejected.
 - Stable runtime error identifiers use the exact lower-snake-case strings
   defined by section 10.2; a representative-family test proves only the named

@@ -3,9 +3,9 @@
 //! as a structure's declared relative addresses do. Its storage keeps the natural layout
 //! (specification 44 §7.2), which no program observes.
 
-use trust_hir::types::packed_layout;
+use trust_hir::types::{packed_layout, PackedLayout, NATURAL_PACK_MODE};
 
-use super::{Kind, Ty, Types};
+use super::{Kind, Member, Ty, Types};
 use crate::native::NativeError;
 
 impl Types<'_> {
@@ -40,9 +40,23 @@ impl Types<'_> {
         Ok(())
     }
 
+    /// The layout that `SIZEOF` gives a structure of `members` without relative addresses or a
+    /// pack mode: each member at its bytes and alignment in a backing ([`Types::backing`]) at
+    /// natural alignment, the layout of pack mode 8 (specification 29 §1), whatever the layout of
+    /// its storage. `None` when an address overflows.
+    pub(super) fn natural_layout(&self, members: &[Member]) -> Option<PackedLayout> {
+        let members: Vec<(u64, u64)> = members
+            .iter()
+            .map(|member| self.backing(member.ty))
+            .collect();
+        packed_layout(&members, NATURAL_PACK_MODE)
+    }
+
     /// The bytes and the alignment a value of `ty` takes in a packed structure: the bytes it takes
     /// in a backing ([`Types::region`]), aligned as an elementary value's size, an array's element,
-    /// a packed structure by its pack mode and any other value as it is stored.
+    /// a packed structure by its pack mode and any other value as it is stored. For the values a
+    /// backing holds (elementary values, enumerations, subranges, arrays and structures of those)
+    /// these are their `SIZEOF` and its alignment (specification 29 §1).
     fn backing(&self, ty: Ty) -> (u64, u64) {
         let info = self.info(ty);
         match &info.kind {
@@ -61,35 +75,30 @@ impl Types<'_> {
                 });
                 (size.saturating_mul(count), align)
             }
-            Kind::Struct { members } => match self.packed.get(&ty) {
-                Some((size, align)) => (u64::from(*size), u64::from(*align)),
-                None => {
-                    // As a backing holds it: each member at its relative address, or at its
-                    // offset, to the end of the last; a structure without relative addresses to
-                    // its end padded to its alignment, as `SIZEOF` counts it (specification 29
-                    // §1).
-                    let relative = self.relative.get(&ty);
+            Kind::Struct { members } => match (self.packed.get(&ty), self.relative.get(&ty)) {
+                (Some((size, align)), _) => (u64::from(*size), u64::from(*align)),
+                // As a backing holds it: each member at its relative address, or at its offset,
+                // to the end of the last (specification 02 §3.6).
+                (None, Some(relative)) => {
                     let end = members
                         .iter()
                         .enumerate()
                         .map(|(index, member)| {
                             let at = relative
-                                .and_then(|bits| bits.get(index).copied().flatten())
+                                .get(index)
+                                .copied()
+                                .flatten()
                                 .map_or(u64::from(member.offset), |bit| bit / 8);
                             at.saturating_add(self.backing(member.ty).0)
                         })
                         .max()
                         .unwrap_or(0);
-                    let align = u64::from(info.align);
-                    match relative {
-                        Some(_) => (end, align),
-                        None => (
-                            end.checked_next_multiple_of(align.max(1))
-                                .unwrap_or(u64::MAX),
-                            align,
-                        ),
-                    }
+                    (end, u64::from(info.align))
                 }
+                // As `SIZEOF` lays it out, its padding included (specification 29 §1).
+                (None, None) => self
+                    .natural_layout(members)
+                    .map_or((u64::MAX, 1), |layout| (layout.size, layout.align)),
             },
             _ => (u64::from(info.size), u64::from(info.align)),
         }

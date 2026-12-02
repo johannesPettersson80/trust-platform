@@ -60,8 +60,7 @@ storage for TIME/DATE/TOD/DT as well as their long variants. TIME/LTIME retain
 nanoseconds; short calendar types retain the configured profile ticks. This is
 the implementer-specific choice permitted by IEC 61131-3 Ed.3 §6.4.2, Table 10,
 footnote b. `SIZEOF`, array strides and relative field extents agree on every
-platform. Specification 12 §4.1 preserves the legacy artifact ABI; explicit
-external I/O codecs retain their separately checked encoding.
+platform; explicit external I/O codecs retain their separately checked encoding.
 
 ### Strings
 
@@ -547,16 +546,21 @@ END_TYPE
 - `%X<n>.<m>` = byte n, bit m (0-7)
 - Components shall not overlap unless `OVERLAP` keyword is used
 - In a non-`OVERLAP` structure, two relative fields whose complete bit ranges
-  intersect are a declaration error. Gaps are valid.
+  intersect are a declaration error. Gaps are valid. A field that is a structure
+  without relative addresses spans its `SIZEOF`, its padding included
+  (specification 29 §1), so no other field may lie in that padding.
 - In an `OVERLAP` structure, intersecting relative fields share the same
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own
-  layout: a structure's fields at their relative addresses, or at their offsets
-  in the structure when it declares none, a `BOOL` without a relative address
-  taking its whole byte, and a packed structure's at the addresses its pack mode gives (§3.5.2).
+  layout: a structure's fields at their relative addresses; a packed
+  structure's at the addresses its pack mode gives (§3.5.2); and the fields of a
+  structure that declares neither where its `SIZEOF` lays them out, over its
+  `SIZEOF` bytes, its padding included (specification 29 §1), a `BOOL` without a
+  relative address taking its whole byte. An array of a structure therefore
+  strides by the structure's `SIZEOF`, as in CODESYS and TwinCAT at pack mode 8.
   Its fields and elements read and write those bytes, an
   index outside an array faults as any index does, and assigning the whole field
   copies it field by field from or into a value of its type. A string is no
