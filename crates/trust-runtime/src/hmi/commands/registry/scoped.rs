@@ -64,12 +64,33 @@ impl Record {
     }
 }
 
-/// An authorized command's record, for its answer.
-#[derive(Debug, Clone)]
-pub(crate) struct Ticket {
+/// An authorized command's record, for its answer. A ticket dropped without an answer, as when
+/// its command's execution panics and the dispatcher catches it, answers `unknown`, never assumed
+/// successful (specification 39 §12.5 item 2, §21.5 item 2), so the record is not open for good.
+#[derive(Debug)]
+pub(crate) struct Ticket<'a> {
+    registry: &'a CommandRegistry,
     principal: String,
     id: String,
     number: u64,
+    answered: bool,
+}
+
+impl Ticket<'_> {
+    /// Gives the command's first answer, which its repeats get.
+    pub(crate) fn answer(mut self, answer: CommandAnswer) {
+        self.answered = true;
+        self.registry.answer_scoped(&self, answer);
+    }
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            let unknown = CommandAnswer::new(&self.id, Outcome::Unknown);
+            self.registry.answer_scoped(self, unknown);
+        }
+    }
 }
 
 /// What a command that is not executed gets.
@@ -85,9 +106,9 @@ pub(crate) enum Replay {
 }
 
 /// Whether an authorized command is new.
-pub(crate) enum ScopedBegin {
+pub(crate) enum ScopedBegin<'a> {
     /// Recorded now: execute it and give its answer with the ticket.
-    New(Ticket),
+    New(Ticket<'a>),
     /// Not executed: what it gets.
     Replay(Replay),
 }
@@ -115,7 +136,12 @@ impl CommandRegistry {
     /// Records an authorized command. The user is derived by the host from the session, never
     /// from the request; the payload describes what the command asks (its page, object, action
     /// and value, or its alarm, action and value).
-    pub(crate) fn begin_scoped(&self, principal: &str, id: &str, payload: String) -> ScopedBegin {
+    pub(crate) fn begin_scoped(
+        &self,
+        principal: &str,
+        id: &str,
+        payload: String,
+    ) -> ScopedBegin<'_> {
         let refuse =
             |reason: &str| ScopedBegin::Replay(Replay::Refused(CommandAnswer::refused(id, reason)));
         if principal.is_empty()
@@ -159,14 +185,16 @@ impl CommandRegistry {
         );
         state.scoped.next = number;
         ScopedBegin::New(Ticket {
+            registry: self,
             principal: principal.to_owned(),
             id: id.to_owned(),
             number,
+            answered: false,
         })
     }
 
     /// The first answer of a recorded command, which its repeats get.
-    pub(crate) fn answer_scoped(&self, ticket: &Ticket, answer: CommandAnswer) {
+    fn answer_scoped(&self, ticket: &Ticket<'_>, answer: CommandAnswer) {
         if answer.id != ticket.id {
             return;
         }
@@ -193,7 +221,7 @@ mod tests {
 
     const PAYLOAD: &str = "bundle/page/start";
 
-    fn ticket(registry: &CommandRegistry, user: &str, id: &str) -> Ticket {
+    fn ticket<'a>(registry: &'a CommandRegistry, user: &str, id: &str) -> Ticket<'a> {
         match registry.begin_scoped(user, id, PAYLOAD.into()) {
             ScopedBegin::New(ticket) => ticket,
             ScopedBegin::Replay(replay) => panic!("expected a new command, got {replay:?}"),
@@ -231,8 +259,7 @@ mod tests {
     }
 
     fn answered(registry: &CommandRegistry, user: &str, id: &str) {
-        let ticket = ticket(registry, user, id);
-        registry.answer_scoped(&ticket, CommandAnswer::new(id, Outcome::Applied));
+        ticket(registry, user, id).answer(CommandAnswer::new(id, Outcome::Applied));
     }
 
     #[test]
@@ -240,13 +267,13 @@ mod tests {
         let registry = CommandRegistry::default();
         assert_eq!(registry.replay_scoped("alice", "same-id", PAYLOAD), None);
         let alice = ticket(&registry, "alice", "same-id");
-        ticket(&registry, "bob", "same-id");
+        let _bob = ticket(&registry, "bob", "same-id");
         assert_eq!(
             replayed(registry.replay_scoped("alice", "same-id", PAYLOAD)),
             Some(Outcome::Pending),
             "still being executed"
         );
-        registry.answer_scoped(&alice, CommandAnswer::new("same-id", Outcome::Applied));
+        alice.answer(CommandAnswer::new("same-id", Outcome::Applied));
         assert_eq!(
             outcome(registry.begin_scoped("alice", "same-id", PAYLOAD.into())),
             Some(Outcome::Applied)
@@ -264,7 +291,7 @@ mod tests {
     #[test]
     fn an_id_used_again_for_another_command_is_refused() {
         let registry = CommandRegistry::default();
-        ticket(&registry, "alice", "c1");
+        let _open = ticket(&registry, "alice", "c1");
         assert_eq!(
             registry.replay_scoped("alice", "c1", "bundle/page/stop"),
             Some(Replay::Refused(CommandAnswer::refused(
@@ -287,9 +314,9 @@ mod tests {
         for index in 0..100 {
             answered(&registry, "alice", &format!("answered-{index}"));
         }
-        for index in 0..64 {
-            ticket(&registry, "alice", &index.to_string());
-        }
+        let _open: Vec<_> = (0..64)
+            .map(|index| ticket(&registry, "alice", &index.to_string()))
+            .collect();
         assert_eq!(
             refusal(registry.begin_scoped("alice", "overflow", PAYLOAD.into())).as_deref(),
             Some("64 of your commands are still open; wait for their answers"),
@@ -341,7 +368,7 @@ mod tests {
     fn a_record_is_forgotten_after_ten_minutes_but_never_while_its_command_is_open() {
         let (registry, time) = clocked();
         answered(&registry, "alice", "answered");
-        ticket(&registry, "alice", "open");
+        let _open = ticket(&registry, "alice", "open");
         *time.lock().expect("clock") += Duration::from_secs(9 * 60 + 59);
         assert_eq!(
             replayed(registry.replay_scoped("alice", "answered", PAYLOAD)),
@@ -351,5 +378,30 @@ mod tests {
         *time.lock().expect("clock") += Duration::from_secs(2);
         assert_eq!(registry.replay_scoped("alice", "answered", PAYLOAD), None);
         assert!(registry.replay_scoped("alice", "open", PAYLOAD).is_some());
+    }
+
+    /// Specification 39, §12.5 item 2 and §21.5 item 2: a ticket dropped without an answer, as
+    /// when its command's execution panics and the dispatcher catches it, answers `unknown`: its
+    /// repeat gets `unknown`, never assumed successful, and the user has the open command back.
+    /// Catches checklist G391, the record left open for good: its repeats answered pending until a
+    /// restart, and the user had one open command fewer of the 64.
+    #[test]
+    fn a_ticket_dropped_without_an_answer_answers_unknown() {
+        let registry = CommandRegistry::default();
+        let mut open: Vec<_> = (0..63)
+            .map(|index| ticket(&registry, "alice", &index.to_string()))
+            .collect();
+        drop(ticket(&registry, "alice", "dropped"));
+        assert_eq!(
+            replayed(registry.replay_scoped("alice", "dropped", PAYLOAD)),
+            Some(Outcome::Unknown),
+            "its repeat gets unknown, not pending"
+        );
+        open.push(ticket(&registry, "alice", "64th"));
+        assert_eq!(
+            refusal(registry.begin_scoped("alice", "65th", PAYLOAD.into())).as_deref(),
+            Some("64 of your commands are still open; wait for their answers"),
+            "the dropped command no longer counts as open, the 64 kept ones do"
+        );
     }
 }
