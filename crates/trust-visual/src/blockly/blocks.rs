@@ -11,16 +11,21 @@
 //! (its `UNTIL` mode negates the condition), `controls_for` a `FOR`, `controls_flow_statements`
 //! an `EXIT` or a `CONTINUE` inside a loop, `variables_set` an assignment, `math_change` an
 //! addition to a variable, `io_digital_write` an assignment to a direct address, `timer_ton` and
-//! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`) and `comment` a comment; the
-//! value blocks (`logic_compare`, `logic_operation`, `logic_negate`,
-//! `math_arithmetic`, `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`)
-//! become expressions. A declared variable without a type takes the type of the first value
-//! assigned to it (`BOOL` for a comparison, a logic operation, a negation, a Boolean or an input,
-//! `REAL` for a number with a decimal point, `INT` for other numbers and for arithmetic, the type
-//! of the sum for a `math_change`, and `BOOL` as a timer's or counter's `Q`), and `BOOL` when
-//! nothing gives it one. An unknown block
-//! becomes a comment and a warning; a chain that leads back to itself stops with a warning.
+//! `counter_ctu` the call of a `TON` or `CTU` instance (`instances`), `comment` a comment, and a
+//! procedure call the call of the private method that its definition is (`procedures`); the
+//! value blocks (`logic_compare`, `logic_operation`, `logic_negate`, `math_arithmetic`,
+//! `variables_get`, `io_digital_read`, `logic_boolean`, `text`, `math_number`, and the math
+//! functions, constants, roundings and number tests of `math`) become expressions. A declared
+//! variable without a type takes the type of the first value assigned to it (`BOOL` for a
+//! comparison, a logic operation, a negation, a Boolean or an input, `REAL` for a number with a
+//! decimal point, `INT` for other numbers, for arithmetic the type its operands give, the type of
+//! the sum for a `math_change`, `REAL` for a math function or constant, `INT` for a rounding,
+//! `BOOL` for a number test, `BOOL` as a timer's or counter's `Q`, and a procedure's result for
+//! its call), and `BOOL` when nothing gives it one. The procedures of the Functions category are
+//! private methods of the function block (`procedures`). An unknown block becomes a comment and a
+//! warning; a chain that leads back to itself stops with a warning.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -31,8 +36,12 @@ use crate::naming::{comment_text, sanitize_identifier, st_string};
 use crate::{Json, Problem};
 
 mod instances;
+mod math;
+mod prime;
+mod procedures;
 
 use instances::Standard;
+use procedures::Procedure;
 
 /// How deeply blocks may nest before the conversion stops with a warning. Inline blocks cannot
 /// nest deeper than the JSON reader allows; only chains joined by `next` ids can.
@@ -72,6 +81,8 @@ pub(super) struct Conversion {
     pub variables: Vec<(String, String)>,
     /// The function block instances in declaration order with their types.
     pub instances: Vec<(String, &'static str)>,
+    /// The methods of the workspace's procedures, in order.
+    pub methods: Vec<String>,
     /// The statements of the top-level chains, in order; a statement may span several lines.
     pub body: Vec<String>,
     /// The blocks the conversion could not express.
@@ -90,21 +101,46 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
         .and_then(|blocks| blocks.get("blocks"))
         .and_then(Json::as_array)
         .map_or(&[], Vec::as_slice);
+    converter.collect_procedures(roots);
     for root in roots {
-        converter.register(root);
+        let holder = converter.procedure_of(root);
+        converter.register(root, holder);
     }
-    for root in roots {
-        converter.infer(root);
+    converter.check_procedures();
+    if converter.procedures.is_empty() {
+        for root in roots {
+            converter.infer(root);
+        }
+    } else {
+        // Variables, parameters and results type one another: again until none changes, at most
+        // once for each thing that a round can type.
+        let rounds = converter.variables.len() + 4 * converter.procedures.len() + 2;
+        for _ in 0..rounds {
+            let before = converter.variables.clone();
+            for root in roots {
+                converter.param_scope.set(converter.procedure_of(root));
+                converter.infer(root);
+            }
+            converter.param_scope.set(None);
+            if !converter.type_step() && converter.variables == before {
+                break;
+            }
+        }
+        converter.default_parameter_types();
     }
     for (_, ty) in &mut converter.variables {
         if ty.is_empty() {
             "BOOL".clone_into(ty);
         }
     }
+    converter.default_result_types();
+    let mut methods = converter.methods();
     let mut body = Vec::new();
-    for root in roots {
+    for root in roots.iter().filter(|root| !procedures::is_definition(root)) {
         body.extend(converter.statement_chain(root));
     }
+    // The prime test's method, once a procedure or the body called it.
+    methods.extend(converter.prime_method_text());
     Ok(Conversion {
         variables: converter.variables,
         instances: converter
@@ -112,6 +148,7 @@ pub(super) fn convert(workspace: &Json) -> Result<Conversion, Problem> {
             .iter()
             .map(|(name, standard)| (name.clone(), standard.type_name()))
             .collect(),
+        methods,
         body,
         errors: converter.errors,
     })
@@ -149,6 +186,26 @@ fn field_text(block: &Json, name: &str, default: &str) -> String {
     } else {
         default.to_owned()
     }
+}
+
+/// The Structured Text of a number's text, and whether it is a `REAL`: a number with a decimal
+/// point or an exponent is a `REAL` literal (`REAL#2.5`, `REAL#1.0e-7`), because an untyped real
+/// literal is an `LREAL` wherever no `REAL` beside it types it (specification 05 §5.2.1); any other
+/// text is written as it is.
+fn number_literal(text: &str) -> (String, bool) {
+    let decimal = text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'));
+    let real = decimal && text.contains(['.', 'e', 'E']) && js::number_from_text(text).is_some();
+    if !real {
+        return (text.to_owned(), false);
+    }
+    let code = match text.find(['e', 'E']) {
+        // A real literal needs its decimal point before the exponent (IEC 61131-3 Table 5).
+        Some(at) if !text[..at].contains('.') => format!("REAL#{}.0{}", &text[..at], &text[at..]),
+        _ => format!("REAL#{text}"),
+    };
+    (code, true)
 }
 
 /// The values plugged into a block's inputs, in input order (`Object.values(block.inputs)`).
@@ -264,6 +321,17 @@ struct Converter<'a> {
     loop_depth: usize,
     /// The function block instances that the blocks name, in the order they first name them.
     instances: Vec<(String, Standard)>,
+    /// The procedures that the workspace defines, in order.
+    procedures: Vec<Procedure<'a>>,
+    /// The calls of procedures, in the order a walk of the roots meets them, each with the
+    /// procedure whose definition holds it.
+    calls: Vec<(&'a Json, Option<usize>)>,
+    /// The procedure whose method is being converted.
+    current_procedure: Option<usize>,
+    /// The procedure whose parameters a variable's name means while types are worked out.
+    param_scope: Cell<Option<usize>>,
+    /// The name of the prime test's method, once a block calls it.
+    prime_method: Option<String>,
     errors: Vec<String>,
 }
 
@@ -312,8 +380,10 @@ impl<'a> Converter<'a> {
     }
 
     /// Registers `root` and the blocks inside and after it by id, in that order; the first block
-    /// of an id is kept, and the blocks of a block already registered are not visited again.
-    fn register(&mut self, root: &'a Json) {
+    /// of an id is kept, and the blocks of a block already registered are not visited again. The
+    /// procedure calls among them are kept in that order with `holder`, the procedure that `root`
+    /// defines.
+    fn register(&mut self, root: &'a Json, holder: Option<usize>) {
         let mut pending = vec![root];
         while let Some(block) = pending.pop() {
             if !js::truthy(Some(block)) {
@@ -324,6 +394,12 @@ impl<'a> Converter<'a> {
                 continue;
             }
             self.blocks_by_id.insert(key, block);
+            if matches!(
+                block.str_at("type"),
+                Some("procedures_callnoreturn" | "procedures_callreturn")
+            ) {
+                self.calls.push((block, holder));
+            }
             if let Some(next) = self.next_block(block) {
                 pending.push(next);
             }
@@ -454,14 +530,37 @@ impl<'a> Converter<'a> {
     fn expression_type(&self, block: Option<&Json>) -> Option<String> {
         let block = block?;
         let ty = match block.str_at("type")? {
-            "logic_boolean" | "logic_compare" | "logic_operation" | "logic_negate"
-            | "io_digital_read" => "BOOL",
+            "logic_boolean"
+            | "logic_compare"
+            | "logic_operation"
+            | "logic_negate"
+            | "io_digital_read"
+            | "math_number_property" => "BOOL",
+            "math_trig" | "math_constant" => "REAL",
+            "math_single" => match field_text(block, "OP", "ROOT").as_str() {
+                // The absolute value and the negation keep their argument's type; an empty input
+                // reads 0, an `INT`.
+                "ABS" | "NEG" => {
+                    return match named_input_block(block, &["NUM"]) {
+                        Some(input) => self.expression_type(Some(input)),
+                        None => Some("INT".to_owned()),
+                    }
+                }
+                _ => "REAL",
+            },
+            "math_round" => {
+                let ty = self.expression_type(named_input_block(block, &["NUM"]));
+                if ty.as_deref().is_some_and(|ty| INTEGER_TYPES.contains(&ty)) {
+                    return ty;
+                }
+                "INT"
+            }
             "math_number" => {
                 let value = match field(block, "NUM") {
                     None | Some(Json::Null) => "0".to_owned(),
                     value => js::string(value),
                 };
-                if value.contains('.') {
+                if number_literal(&value).1 {
                     "REAL"
                 } else {
                     "INT"
@@ -492,10 +591,17 @@ impl<'a> Converter<'a> {
             }
             "variables_get" => {
                 let name = self.variable_name(field(block, "VAR"));
+                // Inside a procedure its parameter hides the variable of its name.
+                if let Some((procedure, place)) = self.scoped_parameter(&name) {
+                    return self.parameter_type(procedure, place);
+                }
                 return self
                     .variable_type(&name)
                     .filter(|ty| !ty.is_empty())
                     .map(str::to_owned);
+            }
+            "procedures_callreturn" => {
+                return self.procedure_result_type(&procedures::call_name(block));
             }
             _ => return None,
         };
@@ -581,8 +687,20 @@ impl<'a> Converter<'a> {
                 format!("{address} := {value};")
             }
             "io_digital_read" => field_text(block, "ADDRESS", "%IX0.0"),
+            "math_single" => self.math_single(block),
+            "math_trig" => self.math_trig(block),
+            "math_constant" => self.math_constant(block),
+            "math_round" => self.math_round(block),
+            "math_number_property" => self.math_number_property(block),
             "timer_ton" => self.instance_call(block, Standard::Ton),
             "counter_ctu" => self.instance_call(block, Standard::Ctu),
+            "procedures_callnoreturn" => self.procedure_call(block, true),
+            "procedures_callreturn" => self.procedure_call(block, false),
+            "procedures_ifreturn" => self.procedure_return(block),
+            // A definition is a method of its own; one inside another block is a warning.
+            "procedures_defnoreturn" | "procedures_defreturn" => {
+                self.inexpressible(block, "A procedure definition inside another block")
+            }
             "math_change" => {
                 let name = self.variable_name(field(block, "VAR"));
                 let delta = self.plugged_code(block, "DELTA", "0");
@@ -591,7 +709,7 @@ impl<'a> Converter<'a> {
             "comment" => format!("(* {} *)", comment_text(&field_text(block, "TEXT", ""))),
             "logic_boolean" => field_text(block, "BOOL", "TRUE"),
             "text" => st_string(&field_text(block, "TEXT", "")),
-            "math_number" => field_text(block, "NUM", "0"),
+            "math_number" => number_literal(&field_text(block, "NUM", "0")).0,
             _ => self.unknown(block),
         }
     }
@@ -611,7 +729,9 @@ impl<'a> Converter<'a> {
     }
 
     /// `(A <operator> B)`, the operator chosen by the `OP` field (`default` when absent, the
-    /// default's symbol when unknown).
+    /// default's symbol when unknown). Beside a `REAL`, an operand of an integer type other than
+    /// `SINT` and `INT` goes through `<type>_TO_REAL`, as only those two widen to a `REAL`
+    /// implicitly (IEC 61131-3 §6.6.1.6; `docs/IEC_DECISIONS.md`, 2026-07-15).
     fn binary(
         &mut self,
         block: &'a Json,
@@ -625,8 +745,21 @@ impl<'a> Converter<'a> {
             default.to_owned()
         };
         let symbol = operator_symbol(operators, &op, default);
-        let left = self.plugged_code(block, "A", "0");
-        let right = self.plugged_code(block, "B", "0");
+        let types = ["A", "B"].map(|name| self.expression_type(named_input_block(block, &[name])));
+        let real = types.iter().any(|ty| ty.as_deref() == Some("REAL"));
+        let [left, right] = [("A", &types[0]), ("B", &types[1])].map(|(name, ty)| {
+            let code = self.plugged_code(block, name, "0");
+            match ty.as_deref() {
+                Some(integer)
+                    if real
+                        && INTEGER_TYPES.contains(&integer)
+                        && !matches!(integer, "SINT" | "INT") =>
+                {
+                    format!("{integer}_TO_REAL({code})")
+                }
+                _ => code,
+            }
+        });
         format!("({left} {symbol} {right})")
     }
 

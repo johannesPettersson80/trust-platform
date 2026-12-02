@@ -80,7 +80,7 @@ pub(super) fn ads_summary(
         runtime_health.trim().to_ascii_lowercase().as_str(),
         "connected" | "simulate" | "running"
     );
-    let (status, tone) = ads_client_status(health, detail, runtime_runs);
+    let (status, tone) = ads_client_status(health, detail, Some(runtime_runs));
     let settings = settings(params);
     AdsClientSummaryView {
         devices: devices(params)

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use open_ot_carriage::concurrent::ConcurrentRawConsumer;
 use open_ot_carriage::registry::{
     EVENT_CONDITION_ACKNOWLEDGED, EVENT_CONDITION_ACTIVE, EVENT_CONDITION_CLEARED,
-    EVENT_CONDITION_COMMENTED, EVENT_CONDITION_SHELVED, KEY_ACK_BY, KEY_COMMENT, KEY_CONDITION_ID,
-    KEY_CORRELATION_ID, KEY_SEVERITY, KEY_SHELVE_SECS, KEY_SOURCE_PATH, TY_STRING, TY_UDINT,
-    TY_UINT,
+    EVENT_CONDITION_COMMENTED, EVENT_CONDITION_SHELVED, EVENT_HEARTBEAT, KEY_ACK_BY, KEY_COMMENT,
+    KEY_CONDITION_ID, KEY_CORRELATION_ID, KEY_SEVERITY, KEY_SHELVE_SECS, KEY_SOURCE_PATH,
+    SYSTEM_SOURCE_ID, TY_STRING, TY_UDINT, TY_UINT,
 };
 use open_ot_carriage::wire::{Record, FLAG_PARTIAL_PAYLOAD};
 use open_ot_shm::SharedConcurrentStore;
@@ -44,6 +44,10 @@ END_PROGRAM
 
 /// The alarm service's OpenOT source (specification 40, §5.2).
 const ALARM_SOURCE: u32 = 0xF000;
+
+/// How long a test waits for a record that a running resource publishes; the wait ends with the
+/// record.
+const RUNNER_WAIT: Duration = Duration::from_secs(30);
 
 fn ring_path(name: &str) -> PathBuf {
     let stamp = SystemTime::now()
@@ -322,26 +326,45 @@ END_PROGRAM
     )
     .spawn("openot-alarm-records")
     .expect("the runner starts");
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // The raise comes in the fourth scan, about 80 ms after the start. The wait ends with the record
+    // and allows for a machine that the test suite loads until its threads stall for seconds (W52:
+    // 3 s were too few on CI). One consumer reads each record once, and the heartbeat each scan
+    // publishes tells a runner that did not scan from scans that published no raise.
+    let mut consumer = ConcurrentRawConsumer::with_store(
+        SharedConcurrentStore::open_existing(&path).expect("the ring"),
+    );
+    let deadline = Instant::now() + RUNNER_WAIT;
+    let mut scans = 0_usize;
+    let mut lapped = false;
     let mut found = None;
-    while Instant::now() < deadline && found.is_none() {
+    while found.is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
-        let store = SharedConcurrentStore::open_existing(&path).expect("the ring");
-        let mut consumer = ConcurrentRawConsumer::with_store(store);
-        found = consumer
-            .poll()
-            .expect("records")
-            .records
-            .into_iter()
-            .map(|read| read.record)
-            .find(|record| {
-                record.source_id == ALARM_SOURCE && record.event_type_id == EVENT_CONDITION_ACTIVE
-            });
+        let batch = consumer.poll().expect("records");
+        lapped |= batch.lapped;
+        for record in batch.records.into_iter().map(|read| read.record) {
+            if record.source_id == SYSTEM_SOURCE_ID && record.event_type_id == EVENT_HEARTBEAT {
+                scans += 1;
+            } else if record.source_id == ALARM_SOURCE
+                && record.event_type_id == EVENT_CONDITION_ACTIVE
+            {
+                found.get_or_insert(record);
+            }
+        }
     }
     handle.stop();
     let _ = handle.join();
     drop(std::fs::remove_file(&path));
-    let active = found.expect("the runner published the raise without any display asking");
+    let active = found.unwrap_or_else(|| {
+        panic!(
+            "the runner published the raise without any display asking: its {scans} scans in \
+             {RUNNER_WAIT:?} published none{}",
+            if lapped {
+                ", and the ring overwrote records before they were read"
+            } else {
+                ""
+            }
+        )
+    });
     assert_eq!(
         text(&active, KEY_SOURCE_PATH).as_deref(),
         Some("Tank.Overflow")

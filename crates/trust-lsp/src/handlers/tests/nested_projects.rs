@@ -238,3 +238,128 @@ async fn a_file_from_another_folder_belongs_to_the_first_folders_root_project() 
         "it joins no nested project: {outside:?}"
     );
 }
+
+/// Specification 14 §7.6: a folder inside a project that the project names as a dependency is the
+/// project's library, though it holds its own manifest, as a package does. The package's file is
+/// library surface: it warns about none of its function blocks, `FB_Spare` included, which nothing
+/// uses. Catches the package made a project of its own by its manifest (G377), where its every
+/// function block warned as unused, plant_demo's `Hmi.Display` among them. The program still finds
+/// the package's `FB_Limit`, as it did before.
+#[tokio::test]
+async fn a_dependency_package_inside_the_project_is_its_library() {
+    let base = temp_dir("nested-projects-in-tree-package");
+    for (path, text) in [
+        (
+            "trust-lsp.toml",
+            "[project]\ninclude_paths = [\"src\"]\n\n[dependencies]\nPkg = { path = \"packages/pkg\", version = \"0.1.0\" }\n",
+        ),
+        (
+            "packages/pkg/trust-lsp.toml",
+            "[package]\nversion = \"0.1.0\"\n\n[project]\ninclude_paths = [\"src\"]\n",
+        ),
+        (
+            "packages/pkg/src/Limit.st",
+            "FUNCTION_BLOCK FB_Limit\nVAR_INPUT\n    value : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK FB_Spare\nEND_FUNCTION_BLOCK\n",
+        ),
+        ("src/Main.st", "PROGRAM Main\nVAR\n    limit : FB_Limit;\nEND_VAR\nlimit(value := 1);\nEND_PROGRAM\n"),
+    ] {
+        let file = base.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(&file, text).expect("write a file");
+    }
+    let state = index_folder(&base).await;
+    assert!(
+        errors(&state, "src/Main.st").is_empty(),
+        "the program finds the package's block: {:?}",
+        errors(&state, "src/Main.st")
+    );
+    let package = diagnostics(&state, "packages/pkg/src/Limit.st");
+    assert!(
+        package.iter().all(|line| !line.starts_with("W009")),
+        "the package's blocks are library surface: {package:?}"
+    );
+}
+
+/// Writes `files` under a fresh folder named `name` and gives it back.
+fn layout(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let base = temp_dir(name);
+    for (path, text) in files {
+        let file = base.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(&file, text).expect("write a file");
+    }
+    base
+}
+
+/// The `[package]` manifest of a library.
+const PACKAGE_MANIFEST: &str =
+    "[package]\nversion = \"0.1.0\"\n\n[project]\ninclude_paths = [\"src\"]\n";
+
+/// Specification 14 §7.6: only the library folder that the project names is its library. A
+/// project nested below that folder, `libs/plant/examples/line`, is a project of its own again,
+/// so its `PROGRAM Main` and the project's own do not collide. Catches a rule that swallows every
+/// project below a named library folder into the project, which then reports E104 for `Main`.
+#[tokio::test]
+async fn a_project_below_an_in_tree_library_is_still_its_own() {
+    let base = layout(
+        "nested-projects-below-library",
+        &[
+            (
+                "trust-lsp.toml",
+                "[project]\ninclude_paths = [\"src\"]\n\n[[libraries]]\nname = \"plant\"\npath = \"libs/plant\"\n",
+            ),
+            ("src/Plant.st", "PROGRAM Main\nEND_PROGRAM\n"),
+            ("libs/plant/trust-lsp.toml", PACKAGE_MANIFEST),
+            ("libs/plant/src/Valve.st", "FUNCTION_BLOCK FB_Valve\nEND_FUNCTION_BLOCK\n"),
+            ("libs/plant/examples/line/trust-lsp.toml", ""),
+            ("libs/plant/examples/line/src/Main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        ],
+    );
+    let state = index_folder(&base).await;
+    assert!(
+        errors(&state, "src/Plant.st")
+            .iter()
+            .chain(&errors(&state, "examples/line/src/Main.st"))
+            .all(|line| !line.starts_with("E104")),
+        "the line below the library is a project of its own: {:?} {:?}",
+        errors(&state, "src/Plant.st"),
+        errors(&state, "examples/line/src/Main.st")
+    );
+    let library = diagnostics(&state, "libs/plant/src/Valve.st");
+    assert!(
+        library.iter().all(|line| !line.starts_with("W009")),
+        "the named `[[libraries]]` folder is library surface: {library:?}"
+    );
+}
+
+/// Specification 14 §7.6: a library that a project names but does not hold, `../shared` beside
+/// `app`, stays a project of its own, as it was: its `PROGRAM Main` and the workspace root's do not
+/// collide. Catches a rule that also takes a library outside the naming project out of the
+/// projects, which puts its files into the root project.
+#[tokio::test]
+async fn a_shared_library_beside_the_project_that_names_it_stays_its_own() {
+    let base = layout(
+        "nested-projects-shared-beside",
+        &[
+            ("trust-lsp.toml", "[project]\ninclude_paths = [\"src\"]\n"),
+            ("src/Root.st", "PROGRAM Main\nEND_PROGRAM\n"),
+            (
+                "app/trust-lsp.toml",
+                "[project]\ninclude_paths = [\"src\"]\n\n[dependencies]\nShared = { path = \"../shared\", version = \"0.1.0\" }\n",
+            ),
+            ("app/src/Cell.st", "PROGRAM Cell\nEND_PROGRAM\n"),
+            ("shared/trust-lsp.toml", PACKAGE_MANIFEST),
+            ("shared/src/Main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+        ],
+    );
+    let state = index_folder(&base).await;
+    assert!(
+        errors(&state, "src/Root.st")
+            .iter()
+            .chain(&errors(&state, "shared/src/Main.st"))
+            .all(|line| !line.starts_with("E104")),
+        "the shared library beside app is a project of its own: {:?} {:?}",
+        errors(&state, "src/Root.st"),
+        errors(&state, "shared/src/Main.st")
+    );
+}

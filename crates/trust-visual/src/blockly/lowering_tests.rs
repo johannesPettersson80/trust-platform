@@ -7,7 +7,7 @@ use super::generate;
 use crate::Json;
 
 /// A block of `kind` with the id `id`, its fields and its inputs (each `"NAME": block`).
-fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> String {
+pub(super) fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> String {
     let inputs: Vec<String> = inputs
         .iter()
         .map(|(name, value)| format!(r#""{name}": {{ "block": {value} }}"#))
@@ -18,7 +18,7 @@ fn block(id: &str, kind: &str, fields: &str, inputs: &[(&str, String)]) -> Strin
     )
 }
 
-fn number(id: &str, value: &str) -> String {
+pub(super) fn number(id: &str, value: &str) -> String {
     block(id, "math_number", &format!(r#""NUM": {value}"#), &[])
 }
 
@@ -26,7 +26,7 @@ fn boolean(id: &str, value: &str) -> String {
     block(id, "logic_boolean", &format!(r#""BOOL": "{value}""#), &[])
 }
 
-fn get(id: &str, variable: &str) -> String {
+pub(super) fn get(id: &str, variable: &str) -> String {
     block(
         id,
         "variables_get",
@@ -35,7 +35,7 @@ fn get(id: &str, variable: &str) -> String {
     )
 }
 
-fn set(id: &str, variable: &str, value: String) -> String {
+pub(super) fn set(id: &str, variable: &str, value: String) -> String {
     block(
         id,
         "variables_set",
@@ -45,14 +45,14 @@ fn set(id: &str, variable: &str, value: String) -> String {
 }
 
 /// `block` with the block `next` after it.
-fn then(block: &str, next: &str) -> String {
+pub(super) fn then(block: &str, next: &str) -> String {
     let open = block.strip_suffix(" }").expect("a block object");
     format!(r#"{open}, "next": {{ "block": {next} }} }}"#)
 }
 
 /// A workspace of the top-level chains `roots`, with the variables `variables` (name, type; an
 /// empty type leaves the variable untyped).
-fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
+pub(super) fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
     let variables: Vec<String> = variables
         .iter()
         .map(|(name, ty)| {
@@ -73,7 +73,7 @@ fn workspace(roots: &[String], variables: &[(&str, &str)]) -> Json {
 
 /// The function block's declarations and body, without the comment of its warnings above it and
 /// its frame, and its warnings.
-fn generated(workspace: &Json) -> (String, Vec<String>) {
+pub(super) fn generated(workspace: &Json) -> (String, Vec<String>) {
     let generated = generate(workspace, "case").expect("a Blockly workspace");
     let body = generated
         .function_block
@@ -523,7 +523,7 @@ fn math_change_adds_to_its_variable_and_a_comment_is_a_comment() {
     assert_eq!(
         body,
         "\nVAR\n  count : INT;\n  level : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
-         count := (count + 1);\ncount := (count + 0);\nlevel := (level + 0.5);\n(* count * ) here *)"
+         count := (count + 1);\ncount := (count + 0);\nlevel := (level + REAL#0.5);\n(* count * ) here *)"
     );
     assert_eq!(warnings, Vec::<String>::new());
 }
@@ -643,8 +643,8 @@ fn a_timer_converts_a_computed_preset_from_milliseconds() {
         calls,
         [
             "a(IN := FALSE, PT := DWORD_TO_TIME(INT_TO_DWORD(MAX(delay, 0))));",
-            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT((delay * 1.5)), 0))));",
-            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(2.5), 0))));",
+            "b(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT((delay * REAL#1.5)), 0))));",
+            "c(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(REAL_TO_DINT(REAL#2.5), 0))));",
             "d(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX(long_delay, 0))));",
             "e(IN := FALSE, PT := DWORD_TO_TIME(DINT_TO_DWORD(MAX((secs * 1000), 0))));",
             "f(IN := FALSE, PT := T#0ms);",
@@ -691,7 +691,7 @@ fn a_counter_calls_its_ctu_instance_and_copies_its_q() {
          \n  limit : DINT;\n  wide_q : BOOL;\n  presses : CTU;\n  half : CTU;\n  idle : CTU;\n  wide : CTU;\
          \nEND_VAR\n\n(* Generated from Blockly *)\n\n\
          presses(CU := button, R := clear, PV := 5);\ndone := presses.Q;\n\
-         half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(2.5));\nhalf_q := half.Q;\n\
+         half(CU := FALSE, R := FALSE, PV := REAL_TO_INT(REAL#2.5));\nhalf_q := half.Q;\n\
          idle(CU := FALSE, R := FALSE, PV := 0);\nidle_q := idle.Q;\n\
          wide(CU := FALSE, R := FALSE, PV := DINT_TO_INT(limit));\nwide_q := wide.Q;"
     );
@@ -772,6 +772,81 @@ fn a_timer_inside_an_if_keeps_its_call_and_its_q_in_the_branch() {
             "IF ready THEN\n  delay(IN := FALSE, PT := T#100ms);\n  done := delay.Q;\nEND_IF;"
         ),
         "{body}"
+    );
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn an_integer_that_does_not_widen_goes_through_its_conversion_beside_a_real() {
+    // §3.3: beside a REAL, an operand of an integer type other than SINT and INT goes through
+    // `<type>_TO_REAL`, as only those two widen to a REAL implicitly (IEC 61131-3 §6.6.1.6;
+    // docs/IEC_DECISIONS.md 2026-07-15); an INT beside a REAL, and two DINTs, stay as they are.
+    // Catches `(count * REAL#1.5)` with `count` a DINT, which the variable panel offers and truST
+    // refuses, and a conversion written where none is needed.
+    let arithmetic = |id: &str, op: &str, a: String, b: String| {
+        block(
+            id,
+            "math_arithmetic",
+            &format!(r#""OP": "{op}""#),
+            &[("A", a), ("B", b)],
+        )
+    };
+    let compare = |id: &str, a: String, b: String| {
+        block(id, "logic_compare", r#""OP": "GT""#, &[("A", a), ("B", b)])
+    };
+    let program = then(
+        &set(
+            "s1",
+            "scaled",
+            arithmetic("a1", "MULTIPLY", get("g1", "count"), number("n1", "1.5")),
+        ),
+        &then(
+            &set(
+                "s2",
+                "above",
+                compare("c2", get("g2a", "count"), get("g2b", "level")),
+            ),
+            &then(
+                &set(
+                    "s3",
+                    "sum",
+                    arithmetic("a3", "ADD", get("g3a", "small"), get("g3b", "level")),
+                ),
+                &then(
+                    &set(
+                        "s4",
+                        "both",
+                        arithmetic("a4", "ADD", get("g4a", "count"), get("g4b", "count")),
+                    ),
+                    &set(
+                        "s5",
+                        "share",
+                        arithmetic("a5", "MULTIPLY", get("g5", "unsigned"), number("n5", "2.5")),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let (body, warnings) = generated(&workspace(
+        &[program],
+        &[
+            ("count", "DINT"),
+            ("level", "REAL"),
+            ("small", "INT"),
+            ("unsigned", "UDINT"),
+            ("scaled", ""),
+            ("above", ""),
+            ("sum", ""),
+            ("both", ""),
+            ("share", ""),
+        ],
+    ));
+    assert_eq!(
+        body,
+        "\nVAR\n  count : DINT;\n  level : REAL;\n  small : INT;\n  unsigned : UDINT;\n  scaled : REAL;\
+         \n  above : BOOL;\n  sum : REAL;\n  both : DINT;\n  share : REAL;\nEND_VAR\n\n(* Generated from Blockly *)\n\n\
+         scaled := (DINT_TO_REAL(count) * REAL#1.5);\nabove := (DINT_TO_REAL(count) > level);\n\
+         sum := (small + level);\nboth := (count + count);\nshare := (UDINT_TO_REAL(unsigned) * REAL#2.5);"
     );
     assert_eq!(warnings, Vec::<String>::new());
 }

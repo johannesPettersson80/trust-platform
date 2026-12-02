@@ -4,13 +4,15 @@
 //!
 //! - The name: the simulator is always `Simulator`, whatever its resource is called.
 //! - The state: the word of the runtime's lifecycle with the tone of its rolled-up health. A
-//!   runtime is never shown as stopped without the evidence: one that does not answer is
-//!   `Unknown`, one that did not answer in time and a managed one whose status cannot be read are
-//!   `Status unavailable`.
+//!   runtime is never shown as running or stopped without the evidence: one that does not answer
+//!   is `Unknown`; one that did not answer in time, a managed one whose status cannot be read, and
+//!   one that no `status` answer describes (another runtime reports it, its endpoint is off, or its
+//!   answer names no program state) are `Status unavailable`, unless it or its connections report
+//!   an error or a degradation.
 //! - The inspector: the actions first (`lifecycle`), then the state and detail, run target, mode,
 //!   cycle time, address, truST version, up time, faults, access, connections and container.
 
-use trust_runtime_client::{TargetProbe, VersionAdvice};
+use trust_runtime_client::{AuthFailure, TargetProbe, VersionAdvice};
 
 use super::address;
 use super::chips;
@@ -74,7 +76,7 @@ pub(crate) fn card_for(
     };
     let icon = icon(owner, status);
     let address = endpoint.as_deref().and_then(address::host_and_port);
-    let detail = clean_detail(&runtime.detail);
+    let detail = detail_of(runtime, owner, contact);
     // The simulator's speed words name its mode while it runs (specification 35 B9.2).
     let mode = mode_value(
         &runtime.mode,
@@ -114,7 +116,7 @@ pub(crate) fn card_for(
                 heading: None,
                 rows: inspector_rows(
                     runtime,
-                    &state,
+                    state_inspector_row(&state, &runtime.health, &detail),
                     &mode,
                     status,
                     endpoint.as_deref(),
@@ -126,7 +128,7 @@ pub(crate) fn card_for(
         },
         context_menu: lifecycle::context_menu(&subject),
         slots: lifecycle::runtime_slots(&id),
-        empty_hint: empty_hint(runtime, owner, health),
+        empty_hint: empty_hint(runtime, owner, state.running),
         container_chip: place
             .container
             .filter(|_| !place.container_framed)
@@ -209,6 +211,26 @@ pub(crate) fn runs(runtime: &topology::Runtime, facts: &Facts) -> bool {
     state(&subject, rollup(runtime)).running
 }
 
+/// Whether the runtime's program runs, as its card's state shows it, or `None` while its state is
+/// not proven (drawn dashed): the ADS client's sentence then claims neither (specification 25 §5.5).
+pub(crate) fn runs_known(runtime: &topology::Runtime, facts: &Facts) -> Option<bool> {
+    let id = ItemId(runtime.id.clone());
+    let owner = owner(runtime, facts);
+    let name = display_name(runtime, owner);
+    let (contact, endpoint) = contact(runtime, owner, facts);
+    let subject = subject_of(
+        runtime,
+        &id,
+        &name,
+        owner,
+        contact,
+        endpoint.as_deref(),
+        facts,
+    );
+    let state = state(&subject, rollup(runtime));
+    (state.look != Look::Pending).then_some(state.running)
+}
+
 /// Whether the runtime answered `status` this round, so that its connections can be tested
 /// (specification 25 §5.13).
 pub(crate) fn answers(runtime: &topology::Runtime, facts: &Facts) -> bool {
@@ -240,14 +262,13 @@ fn kind_word(icon: RuntimeIcon) -> &'static str {
 }
 
 /// `No devices yet` on a runtime without connections, said only where it is certain: on the
-/// simulator, and on a runtime that answers and runs. A stopped runtime may have connections
-/// that show once it runs.
-fn empty_hint(runtime: &topology::Runtime, owner: Owner<'_>, health: Health) -> Option<EmptyHint> {
-    (runtime.endpoints.is_empty() && (owner == Owner::Simulator || health.running())).then(|| {
-        EmptyHint {
-            title: texts::NO_DEVICES_YET.to_owned(),
-            text: texts::NO_DEVICES_HINT.to_owned(),
-        }
+/// simulator, and on a runtime whose state says that its program runs (`running`). A stopped
+/// runtime, and one whose state nothing proves, may have connections that show once it runs
+/// (specification 25 §5.12).
+fn empty_hint(runtime: &topology::Runtime, owner: Owner<'_>, running: bool) -> Option<EmptyHint> {
+    (runtime.endpoints.is_empty() && (owner == Owner::Simulator || running)).then(|| EmptyHint {
+        title: texts::NO_DEVICES_YET.to_owned(),
+        text: texts::NO_DEVICES_HINT.to_owned(),
     })
 }
 
@@ -334,7 +355,16 @@ fn contact<'f>(
         }
         _ => {}
     }
-    (answered(own), own.map(str::to_owned))
+    // The simulator's node may name no endpoint (the canvas hides it, specification 25 §5.1); its
+    // own `status` answer still says what its program does, so a simulator held at a breakpoint
+    // reads `Paused` (§5.15). The node keeps naming no endpoint.
+    let status_endpoint = own.or_else(|| {
+        (owner == Owner::Simulator)
+            .then_some(facts.simulator_endpoint.as_deref())
+            .flatten()
+            .map(str::trim)
+    });
+    (answered(status_endpoint), own.map(str::to_owned))
 }
 
 /// A runtime's state as its card and inspector show it.
@@ -398,11 +428,31 @@ impl State {
             Health::Unknown => Self::pending(texts::UNKNOWN),
         }
     }
+
+    /// The state of a runtime that no `status` answer describes. The simulator's own report names
+    /// its lifecycle, so its health is its state. Any other runtime's health says only that it
+    /// answered `fleet.topology` or that another runtime saw it, never what its program does
+    /// (specification 25 §5.5): an error or a degradation keeps its word, a health that says
+    /// nothing answers it stays `Unknown`, and anything else is `Status unavailable`, dashed, never
+    /// `Running` or `Stopped`.
+    fn unproven(owner: Owner<'_>, health: Health) -> Self {
+        if owner == Owner::Simulator {
+            return Self::of_health(health);
+        }
+        match health {
+            Health::Error => Self::fixed(texts::ERROR, Tone::Error),
+            Health::Degraded => Self::fixed(texts::DEGRADED, Tone::Warning),
+            Health::Unknown => Self::pending(texts::UNKNOWN),
+            Health::Connected | Health::Simulate | Health::Stopped | Health::Pending => {
+                Self::pending(texts::STATUS_UNAVAILABLE)
+            }
+        }
+    }
 }
 
 /// The state of a runtime (specification 25 §5.1, §5.5, §5.6 and §6.5): the managed runtime's
 /// lifecycle, the simulator's, the refused or missing answer, the program state that `status`
-/// names, and else the rolled-up health.
+/// names, and else what the rolled-up health proves ([`State::unproven`]).
 pub(crate) fn state(subject: &Subject<'_>, health: Health) -> State {
     match subject.owner {
         Owner::Managed(managed) => {
@@ -437,10 +487,32 @@ pub(crate) fn state(subject: &Subject<'_>, health: Health) -> State {
             Some(ProgramState::Paused) => State::fixed(texts::PAUSED, Tone::Warning),
             Some(ProgramState::Ready) => State::fixed(texts::READY, Tone::Neutral),
             Some(ProgramState::Boot) => State::pending(texts::STARTING),
-            None => State::of_health(health),
+            None => State::unproven(subject.owner, health),
         },
-        Contact::NotAsked | Contact::NoEndpoint => State::of_health(health),
+        Contact::NotAsked | Contact::NoEndpoint => State::unproven(subject.owner, health),
     }
+}
+
+/// The detail that the state's own evidence gives: the probe's finding for a runtime that did not
+/// answer or refused the token, as an unreached peer's node says it; why nothing read the status
+/// of one without an endpoint in use, of one that did not answer in time, and of the project's
+/// configured runtime that nothing asked; else the runtime's own detail ([`clean_detail`]). A
+/// configuration's `runtime is not running` never stands beside `Unknown` or `Status unavailable`.
+fn detail_of(runtime: &topology::Runtime, owner: Owner<'_>, contact: Contact<'_>) -> String {
+    let evidence = match contact {
+        Contact::Unreachable => Some(texts::UNREACHABLE_PEER_DETAIL),
+        Contact::AuthFailed(AuthFailure::Missing) => Some(texts::AUTH_MISSING_DETAIL),
+        Contact::AuthFailed(AuthFailure::Rejected) => Some(texts::AUTH_REJECTED_DETAIL),
+        Contact::NoEndpoint => Some(texts::STATUS_WITHOUT_ENDPOINT),
+        Contact::Unanswered => Some(texts::STATUS_UNANSWERED),
+        Contact::NotAsked
+            if owner == Owner::Session && runtime.origin == RuntimeOrigin::Configured =>
+        {
+            Some(texts::STATUS_NOT_READ)
+        }
+        Contact::NotAsked | Contact::Answered(_) => None,
+    };
+    evidence.map_or_else(|| clean_detail(&runtime.detail), str::to_owned)
 }
 
 /// A runtime's detail without the prefix that says where its configuration comes from:
@@ -520,9 +592,19 @@ fn address_row(endpoint: Option<&str>) -> Option<Row> {
     })
 }
 
+/// The inspector's `State` row, in the state's tone: its word and, when it says more, the detail
+/// ([`state_row`]).
+fn state_inspector_row(state: &State, health: &str, detail: &str) -> Row {
+    Row {
+        tone: Some(state.tone),
+        ..row(texts::ROW_STATE, state_row(&state.word, health, detail))
+    }
+}
+
+/// The inspector's rows of `runtime`, the `state` row first.
 fn inspector_rows(
     runtime: &topology::Runtime,
-    state: &State,
+    state: Row,
     mode: &str,
     status: Option<&RuntimeStatus>,
     endpoint: Option<&str>,
@@ -530,13 +612,7 @@ fn inspector_rows(
     tool_version: &str,
 ) -> Vec<Row> {
     let mut rows = vec![
-        Row {
-            tone: Some(state.tone),
-            ..row(
-                texts::ROW_STATE,
-                state_row(&state.word, &runtime.health, &clean_detail(&runtime.detail)),
-            )
-        },
+        state,
         row(
             texts::ROW_RUN_TARGET,
             if runtime.run_target {

@@ -83,7 +83,9 @@ async function loadLiveData(runtime: RuntimeTarget): Promise<{
   readonly schemaError?: string;
 }> {
   if (runtime.status !== "online_reachable" || !runtime.endpoint) {
-    return {};
+    // The target's probe alone: the server words the project's runtime by it (specification 25,
+    // 5.5 and 5.15).
+    return { report: await runtimeReport(runtime) };
   }
   const [capabilities, schema, report] = await Promise.allSettled([
     sendRuntimeControlRequest<CommCapabilitiesResponse>(

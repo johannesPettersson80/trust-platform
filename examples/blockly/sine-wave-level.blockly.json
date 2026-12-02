@@ -1,0 +1,256 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "math_change",
+        "id": "turn_angle",
+        "x": 60,
+        "y": 60,
+        "fields": {
+          "VAR": {
+            "id": "var_angle"
+          }
+        },
+        "inputs": {
+          "DELTA": {
+            "block": {
+              "type": "math_number",
+              "id": "step_degrees",
+              "fields": {
+                "NUM": 10
+              }
+            }
+          }
+        },
+        "next": {
+          "block": {
+            "type": "controls_if",
+            "id": "full_turn",
+            "inputs": {
+              "IF0": {
+                "block": {
+                  "type": "logic_compare",
+                  "id": "angle_at_360",
+                  "fields": {
+                    "OP": "GTE"
+                  },
+                  "inputs": {
+                    "A": {
+                      "block": {
+                        "type": "variables_get",
+                        "id": "angle_now",
+                        "fields": {
+                          "VAR": {
+                            "id": "var_angle"
+                          }
+                        }
+                      }
+                    },
+                    "B": {
+                      "block": {
+                        "type": "math_number",
+                        "id": "full_circle",
+                        "fields": {
+                          "NUM": 360
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "DO0": {
+                "block": {
+                  "type": "variables_set",
+                  "id": "angle_back_to_0",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_angle"
+                    }
+                  },
+                  "inputs": {
+                    "VALUE": {
+                      "block": {
+                        "type": "math_number",
+                        "id": "zero_degrees",
+                        "fields": {
+                          "NUM": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "variables_set",
+                "id": "set_level",
+                "fields": {
+                  "VAR": {
+                    "id": "var_level"
+                  }
+                },
+                "inputs": {
+                  "VALUE": {
+                    "block": {
+                      "type": "math_arithmetic",
+                      "id": "level_sum",
+                      "fields": {
+                        "OP": "ADD"
+                      },
+                      "inputs": {
+                        "A": {
+                          "block": {
+                            "type": "math_number",
+                            "id": "mid_level",
+                            "fields": {
+                              "NUM": 50
+                            }
+                          }
+                        },
+                        "B": {
+                          "block": {
+                            "type": "math_arithmetic",
+                            "id": "level_swing",
+                            "fields": {
+                              "OP": "MULTIPLY"
+                            },
+                            "inputs": {
+                              "A": {
+                                "block": {
+                                  "type": "math_number",
+                                  "id": "amplitude",
+                                  "fields": {
+                                    "NUM": 50
+                                  }
+                                }
+                              },
+                              "B": {
+                                "block": {
+                                  "type": "math_trig",
+                                  "id": "sine_of_angle",
+                                  "fields": {
+                                    "OP": "SIN"
+                                  },
+                                  "inputs": {
+                                    "NUM": {
+                                      "block": {
+                                        "type": "variables_get",
+                                        "id": "angle_for_sine",
+                                        "fields": {
+                                          "VAR": {
+                                            "id": "var_angle"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "variables_set",
+                    "id": "set_rounded_level",
+                    "fields": {
+                      "VAR": {
+                        "id": "var_rounded_level"
+                      }
+                    },
+                    "inputs": {
+                      "VALUE": {
+                        "block": {
+                          "type": "math_round",
+                          "id": "round_level",
+                          "fields": {
+                            "OP": "ROUND"
+                          },
+                          "inputs": {
+                            "NUM": {
+                              "block": {
+                                "type": "variables_get",
+                                "id": "level_now",
+                                "fields": {
+                                  "VAR": {
+                                    "id": "var_level"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "io_digital_write",
+                        "id": "high_level_lamp",
+                        "fields": {
+                          "ADDRESS": "%QX0.0"
+                        },
+                        "inputs": {
+                          "VALUE": {
+                            "block": {
+                              "type": "logic_compare",
+                              "id": "above_75",
+                              "fields": {
+                                "OP": "GT"
+                              },
+                              "inputs": {
+                                "A": {
+                                  "block": {
+                                    "type": "variables_get",
+                                    "id": "rounded_now",
+                                    "fields": {
+                                      "VAR": {
+                                        "id": "var_rounded_level"
+                                      }
+                                    }
+                                  }
+                                },
+                                "B": {
+                                  "block": {
+                                    "type": "math_number",
+                                    "id": "high_limit",
+                                    "fields": {
+                                      "NUM": 75
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "angle",
+      "id": "var_angle"
+    },
+    {
+      "name": "level",
+      "id": "var_level"
+    },
+    {
+      "name": "rounded_level",
+      "id": "var_rounded_level"
+    }
+  ]
+}

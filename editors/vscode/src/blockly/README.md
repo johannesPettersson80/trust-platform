@@ -54,12 +54,21 @@ A new `.blockly.json` file opens in the Blockly editor and its companion is writ
 | `logic_compare` | `(A = B)`, `<>`, `<`, `<=`, `>`, `>=` |
 | `logic_operation` / `logic_negate` | `(A AND B)`, `(A OR B)` / `(NOT A)` |
 | `math_arithmetic` | `(A + B)`, `-`, `*`, `/`, `**` |
-| `logic_boolean`, `math_number`, `text` | literals (text as an IEC string) |
+| `math_single` | `SQRT`, `ABS`, `(-x)`, `LN`, `LOG`, `EXP`, `EXPT(REAL#10.0, x)`, a number as a `REAL` literal |
+| `math_trig` | `SIN`, `COS`, `TAN` of the angle in radians; `ASIN`, `ACOS`, `ATAN` back in degrees |
+| `math_constant` | π, e, φ, √2, √½ as `REAL` literals (`REAL#3.14159265358979`) |
+| `math_round` | `REAL_TO_INT(x)`, and `ROUNDUP` / `ROUNDDOWN` counted from it; an integer stays |
+| `math_number_property` | `MOD` for even, odd and divisible by (integers only, a divisor not 0), comparisons with 0, `WHOLE` |
+| `logic_boolean`, `math_number`, `text` | literals (a number with a decimal point as `REAL#…`, text as an IEC string) |
 | `comment` | `(* text *)` |
+| `procedures_defnoreturn` / `procedures_defreturn` | `METHOD PRIVATE name [: type]` with `VAR_INPUT` for its parameters (`<p>_in` and a local `<p>` for one it changes), before the body |
+| `procedures_callnoreturn` / `procedures_callreturn` | `name(param := value, …);` / `name(param := value, …)` |
+| `procedures_ifreturn` | `IF cond THEN name := value; RETURN; END_IF;` |
 
 Any other block becomes a comment and a warning, and so do a `controls_for` that counts by 0 and an
 `EXIT` or `CONTINUE` outside a loop. A declared variable without a type takes the type of the first
-value assigned to it (`BOOL`, `INT` or `REAL`), and `BOOL` otherwise. Specification 17 §3.3 states
+value assigned to it (`BOOL`, `INT`, `REAL`, or the integer type of a variable it is computed
+from), and `BOOL` otherwise. Specification 17 §3.3 states
 every rule. Direct addresses become globals of the runtime entry, typed by their size
 (specification 03 §5); an address written in a comment or a string is only text.
 

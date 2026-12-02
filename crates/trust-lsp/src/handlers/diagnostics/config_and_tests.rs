@@ -6,7 +6,7 @@ fn collect_config_diagnostics(
 ) -> Vec<Diagnostic> {
     let root = root_hint
         .and_then(uri_to_path)
-        .or_else(|| config_root_for_uri(state, uri))
+        .or_else(|| config_root_for_uri(uri))
         .unwrap_or_else(|| PathBuf::from("."));
     let config_path = uri_to_path(uri);
     let config =
@@ -51,11 +51,10 @@ fn collect_config_diagnostics(
     diagnostics
 }
 
-fn config_root_for_uri(state: &ServerState, uri: &Url) -> Option<PathBuf> {
-    state
-        .workspace_config_for_uri(uri)
-        .map(|config| config.root)
-        .or_else(|| uri_to_path(uri).and_then(|path| path.parent().map(Path::to_path_buf)))
+/// The folder a config file describes: its own, whose relative paths it resolves against, also
+/// when the file is a package's manifest inside another project (specification 14 §7.6).
+fn config_root_for_uri(uri: &Url) -> Option<PathBuf> {
+    uri_to_path(uri).and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
 fn find_name_range(content: &str, name: &str) -> Range {

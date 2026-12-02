@@ -500,6 +500,13 @@ pub const CONNECT_WITHOUT_ENDPOINT: &str =
 /// Connect to a runtime that does not answer (specification 25 §5.1).
 pub const CONNECT_UNREACHABLE: &str =
     "Not reachable — check that the runtime is running and that its address is right.";
+/// The detail of a runtime whose status nothing reads, as no control endpoint is in use.
+pub const STATUS_WITHOUT_ENDPOINT: &str =
+    "No control endpoint is in use, so its status is not read.";
+/// The detail of a runtime that did not answer before the gather's deadline.
+pub const STATUS_UNANSWERED: &str = "It did not answer in time; it is asked again.";
+/// The detail of the project's configured runtime whose status nothing asked this round.
+pub const STATUS_NOT_READ: &str = "Its status has not been read.";
 /// Connect to a runtime that has not answered in time.
 pub const CONNECT_UNANSWERED: &str =
     "Status unavailable — the runtime did not answer in time; it is asked again.";
