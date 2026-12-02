@@ -237,8 +237,15 @@ VAR_INPUT
     Deadband : LREAL := 0.0;
     Direction : LimitDirection := LimitDirection#High;
 END_VAR
+VAR_OUTPUT
+    (* The value and the limit of the scan in which the alarm last became active (spec 40, 3.7). *)
+    RaisedValue : LREAL;
+    RaisedLimit : LREAL;
+END_VAR
 VAR
     Beyond : BOOL;
+    (* The RaiseCount whose reading RaisedValue and RaisedLimit hold. *)
+    RaiseLatched : UDINT;
 END_VAR
     (* A value that is not finite is beyond the limit: a broken measurement is not hidden. *)
     IF Value <> Value OR ABS(Value) > LREAL#1.7976931348623157E308 THEN
@@ -257,6 +264,11 @@ END_VAR
         END_IF;
     END_IF;
     Evaluate(Condition := Beyond);
+    IF RaiseCount <> RaiseLatched THEN
+        RaisedValue := Value;
+        RaisedLimit := Limit;
+        RaiseLatched := RaiseCount;
+    END_IF;
 END_FUNCTION_BLOCK
 
 FUNCTION_BLOCK DeviationAlarm EXTENDS Alarm
