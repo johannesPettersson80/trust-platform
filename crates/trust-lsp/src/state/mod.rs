@@ -434,6 +434,12 @@ impl ServerState {
         documents::documents(self)
     }
 
+    /// Of `uris`, those whose files the workspace analysis does not cover, matched by their
+    /// decoded paths (§6.2).
+    pub fn uncovered_files(&self, uris: Vec<Url>) -> Vec<Url> {
+        documents::uncovered_files(self, uris)
+    }
+
     /// Ensures a document is tracked, loading from disk if needed.
     pub fn ensure_document(&self, uri: &Url) -> Option<Document> {
         documents::ensure_document(self, uri)

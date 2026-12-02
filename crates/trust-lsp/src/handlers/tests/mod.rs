@@ -69,6 +69,7 @@ mod code_actions_and_commands;
 mod completion_hover;
 mod configuration_change;
 mod core;
+mod dropped_file_diagnostics;
 mod formatting_and_navigation;
 mod hmi_pair_diagnostics;
 mod hmi_rename_handlers;
