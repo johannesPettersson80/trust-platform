@@ -263,6 +263,24 @@ suite("Network Canvas", function () {
     );
   });
 
+  test("the add flow's draft is drawn with the server's words of a draft", async () => {
+    // Specification 25 §5.13: a connection is marked `DRAFT` while it is a draft of the add flow. The server words that
+    // draft with its answer, the name `New device`, the detail `Draft: configure and Apply` and the mark `DRAFT`, and
+    // the canvas places it on the runtime it is added to. Catches the draft tile that #944's review found no longer
+    // drawn as a draft: in the protocol's colour, without its mark.
+    const { graph } = await served(fleetTopology());
+    const runtime = graph.hosts[0]?.runtimes[0];
+    assert.ok(runtime, "the fleet's first runtime");
+    const node = buildGraph(graph, { runtimeId: runtime.id, protocol: "modbus" }).nodes.find(
+      (candidate) => candidate.id === "draft:modbus"
+    );
+    const data = node?.data as Record<string, unknown> | undefined;
+    assert.deepStrictEqual(
+      [data?.name, data?.detail, data?.draft, data?.stateWord, data?.roleWord],
+      ["New device", "Draft: configure and Apply", true, "DRAFT", "DRAFT"]
+    );
+  });
+
   test("runtime rolls health up from raw endpoint evidence; host stays reachability", async () => {
     const { answer, graph } = await served(fleetTopology());
     assert.ok(answer.fleet, "expected the server's fleet view");
@@ -608,6 +626,9 @@ suite("Network Canvas", function () {
                   role: "client",
                   health: "pending",
                   detail: "",
+                  draft: true,
+                  stateWord: "DRAFT",
+                  hoverText: "Pending",
                 },
                 {
                   id: "endpoint:ads",
@@ -617,6 +638,9 @@ suite("Network Canvas", function () {
                   role: "client",
                   health: "connected",
                   detail: "",
+                  draft: false,
+                  stateWord: "Connected",
+                  hoverText: "Connected",
                 },
               ],
             },
@@ -733,6 +757,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "pending",
                   detail: "",
+                  draft: true,
+                  stateWord: "DRAFT",
+                  hoverText: "Pending",
                 },
                 {
                   id: "endpoint:mesh-live",
@@ -742,6 +769,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "connected",
                   detail: "",
+                  draft: false,
+                  stateWord: "Connected",
+                  hoverText: "Connected",
                 },
                 {
                   id: "endpoint:mesh-future",
@@ -751,6 +781,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "future_status",
                   detail: "",
+                  draft: false,
+                  stateWord: "Future Status",
+                  hoverText: "Future Status",
                 },
               ],
             },
@@ -805,6 +838,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "degraded",
                   detail: "Mesh peer latency is elevated.",
+                  draft: false,
+                  stateWord: "Degraded",
+                  hoverText: "Degraded — Mesh peer latency is elevated.",
                 },
                 {
                   id: "endpoint:mesh-error",
@@ -814,6 +850,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "error",
                   detail: "Mesh peer authentication failed.",
+                  draft: false,
+                  stateWord: "Error",
+                  hoverText: "Error — Mesh peer authentication failed.",
                 },
               ],
             },
@@ -905,6 +944,9 @@ suite("Network Canvas", function () {
                   role: "peer",
                   health: "pending",
                   detail: "",
+                  draft: true,
+                  stateWord: "DRAFT",
+                  hoverText: "Pending",
                 },
               ],
             },

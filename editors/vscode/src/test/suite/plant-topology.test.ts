@@ -364,8 +364,30 @@ suite("Plant topology projection", () => {
               health: "connected",
               detail: "Project runtime",
               endpoints: [
-                { id: "io:one", kind: "field", protocol: "simulated", name: "I/O one", health: "connected", detail: "", role: "owned_driver" },
-                { id: "io:two", kind: "field", protocol: "ads", name: "I/O two", health: "connected", detail: "", role: "client" },
+                {
+                  id: "io:one",
+                  kind: "field",
+                  protocol: "simulated",
+                  name: "I/O one",
+                  health: "connected",
+                  detail: "",
+                  role: "owned_driver",
+                  draft: false,
+                  stateWord: "Connected",
+                  hoverText: "Connected",
+                },
+                {
+                  id: "io:two",
+                  kind: "field",
+                  protocol: "ads",
+                  name: "I/O two",
+                  health: "connected",
+                  detail: "",
+                  role: "client",
+                  draft: false,
+                  stateWord: "Connected",
+                  hoverText: "Connected",
+                },
               ],
               plants: [
                 {

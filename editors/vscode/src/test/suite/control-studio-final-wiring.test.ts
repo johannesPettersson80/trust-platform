@@ -152,5 +152,21 @@ function simulatorFleet(health: string): CanvasFleet {
     sharedCount: 0,
     summary: "1 host · 1 runtime · 0 endpoints",
     faults: [],
+    addDraft: {
+      name: "New device",
+      role: "draft",
+      health: "pending",
+      detail: "Draft: configure and Apply",
+      draft: true,
+      stateWord: "DRAFT",
+      hoverText: "Pending — Draft: configure and Apply",
+      roleWord: "DRAFT",
+      roleCaption: "Draft",
+      hover: [
+        { label: "Role", value: "DRAFT", wide: false },
+        { label: "State", value: "Pending", wide: false },
+        { label: "Detail", value: "Draft: configure and Apply", wide: false },
+      ],
+    },
   };
 }
