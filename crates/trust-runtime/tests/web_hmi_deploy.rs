@@ -6,6 +6,8 @@ use std::net::TcpStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Value};
 use trust_runtime::config::WebAuthMode;
 use trust_runtime::control::{ControlAuditEvent, SourceFile};
@@ -51,16 +53,16 @@ fn plant_root(plant: &Plant) -> std::path::PathBuf {
     plant.root.clone()
 }
 
+/// The plant's I/O configuration, which a deployment may bring again.
+const IO_TOML: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
+
 /// The runtime configuration a program deployment's preflight reads.
 const RUNTIME_TOML: &str = "[bundle]\nversion = 1\n\n[resource]\nname = \"Cpu\"\ncycle_interval_ms = 100\n\n[runtime.control]\nendpoint = \"tcp://127.0.0.1:0\"\nmode = \"production\"\ndebug_enabled = false\nauth_token = \"t\"\n\n[runtime.log]\nlevel = \"info\"\n\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n\n[runtime.fault]\npolicy = \"halt\"\n\n[runtime.web]\nenabled = true\nlisten = \"127.0.0.1:0\"\nauth = \"local\"\ntls = false\n\n[runtime.tls]\nmode = \"disabled\"\n";
 
 fn plant(name: &str, auth: WebAuthMode, token: Option<&str>) -> Plant {
     let root = project(
         name,
-        &[
-            ("runtime.toml", RUNTIME_TOML),
-            ("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n"),
-        ],
+        &[("runtime.toml", RUNTIME_TOML), ("io.toml", IO_TOML)],
     );
     bundle("First", "Main.Level")
         .write(&root)
@@ -510,8 +512,24 @@ fn stop_program(plant: &Plant) {
     }
 }
 
+/// The image `source` builds to, base64, as a deployment brings it (specification 44 §8.8): the
+/// image the debug control holds of a harness that runs the program.
+fn image_of(source: &str) -> String {
+    let mut harness =
+        trust_runtime::harness::TestHarness::from_source(source).expect("the program builds");
+    let debug = trust_runtime::debug::DebugControl::new();
+    harness.runtime_mut().set_debug_control(debug.clone());
+    harness.cycle();
+    let image = debug.program_image().expect("the image of the program");
+    STANDARD.encode(image.image().bytes())
+}
+
+/// A deployment of the program `RENAMED`, its image with its source, as a client deploys one.
 fn project_deploy(base: &str, extra: Value) -> (u16, Value) {
-    let mut body = json!({ "sources": [{ "path": "src/main.st", "content": RENAMED }] });
+    let mut body = json!({
+        "program_tpi_b64": image_of(RENAMED),
+        "sources": [{ "path": "src/main.st", "content": RENAMED }],
+    });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
         body.extend(extra.clone());
     }
@@ -582,6 +600,94 @@ fn accepting_broken_bindings_deploys_the_program_alone() {
         "the bindings that stay broken are named: {answer}"
     );
     assert!(plant_root(&plant).join("src/main.st").exists());
+}
+
+/// Specification 39 §16.4 item 6: a deployment that brings only an image, as `trust-runtime ctl
+/// install` builds one, is checked against the active bundle's bindings before anything is written.
+/// `RENAMED` has `Main.Height` where the active bundle binds `Main.Level`. Catches a check that
+/// looks only at the sources a deployment brings, which let the image break the binding unseen.
+#[test]
+fn a_deployment_that_brings_only_an_image_is_checked_against_the_active_bundle() {
+    let plant = plant("program-image-only", WebAuthMode::Local, None);
+    stop_program(&plant);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/deploy",
+        json!({ "program_tpi_b64": image_of(RENAMED) }),
+        &[],
+    );
+    assert_eq!(status, 409, "{answer}");
+    assert!(
+        answer["broken"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Main.Level")),
+        "{answer}"
+    );
+    assert!(
+        !plant_root(&plant).join("program.tpi").exists(),
+        "nothing was written"
+    );
+}
+
+/// Specification 39 §16.2 item 2 and §16.4 item 6: a deployment is checked against the image it
+/// brings, which is the program that will run, never against the source files that come with it.
+/// The image declares `Main.Level`, which the active bundle binds; the sources declare only
+/// `Main.Height`. Catches a check that compiles the sources: it lists `Main.Level` as broken.
+#[test]
+fn a_deployment_is_checked_against_its_image_never_the_sources_it_brings() {
+    let plant = plant("program-image-not-sources", WebAuthMode::Local, None);
+    stop_program(&plant);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/deploy",
+        json!({
+            "program_tpi_b64": image_of(PROGRAM),
+            "sources": [{ "path": "src/main.st", "content": RENAMED }],
+        }),
+        &[],
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["broken"], json!([]), "{answer}");
+    assert!(
+        plant_root(&plant).join("program.tpi").exists(),
+        "the image was written"
+    );
+}
+
+/// Specification 39 §16.4 item 6: a deployment without an image installs no program, so an
+/// updated bundle it carries, here with the runtime's I/O configuration, is checked against the
+/// running program, as `POST /api/hmi/deploy` checks one. `Main.Gone` is no variable of it.
+/// Catches an updated bundle that is activated unchecked because no new program came with it.
+#[test]
+fn an_updated_bundle_without_a_new_program_is_checked_against_the_running_program() {
+    let plant = plant("program-bundle-only", WebAuthMode::Local, None);
+    stop_program(&plant);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/deploy",
+        json!({
+            "hmi": bundle("Gone", "Main.Gone").to_json(),
+            "io_toml": IO_TOML,
+        }),
+        &[],
+    );
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(
+        answer["error"],
+        json!("the HMI bundle does not fit the running program"),
+        "{answer}"
+    );
+    assert!(
+        answer["problems"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Main.Gone")),
+        "{answer}"
+    );
+    assert_eq!(
+        page_data(&plant.running.base, &[])["page"]["model"]["title"],
+        json!("First")
+    );
 }
 
 /// Specification 39 §16.4 item 6 and specification 34 §11.2 (decision Q11): a program deployment

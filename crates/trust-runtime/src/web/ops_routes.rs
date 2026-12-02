@@ -225,6 +225,7 @@ pub(super) fn handle_ops_route(
         // item 6), so a deployment that would break them is answered with them in any state.
         let (hmi, broken) = match super::hmi_program_check::check_program_change(
             &payload,
+            ctx.control_state.program_image().as_deref(),
             ctx.hmi_store,
             ctx.hmi_access,
             &ctx.control_state

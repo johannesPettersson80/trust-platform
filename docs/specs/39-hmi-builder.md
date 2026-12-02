@@ -2272,15 +2272,21 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    version changes. A page therefore learns of a bundle activated between loading the page and
    opening its stream (8 November 2026: a deployment in that moment was never told). A page drawn
    from another version tells the user to reload, and its commands are refused as out of date.
-6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with new
-   sources) checks the active bundle's bindings against the new program before it writes
-   anything:
+6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with a new
+   program image, `program_tpi_b64`) checks the active bundle's bindings against the new image
+   before it writes anything. The image is the program that will run, and it is read as §16.2
+   item 2 reads the running program; source files that come with it are not compiled:
    - when bindings would break, nothing changes and the answer lists them (`broken`, each with
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
    - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
      broken bindings;
+   - an image that cannot be read is refused with 422, and nothing is written;
+   - a deployment without an image installs no program, so the active bundle's bindings stay as
+     they are and are not checked. An updated bundle that it carries is checked against the
+     running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
+     no program it is refused;
    - the check runs before the resource's state is looked at, so a deployment that would break
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
