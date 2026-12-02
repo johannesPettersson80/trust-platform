@@ -96,6 +96,41 @@ END_PROGRAM
     );
 }
 
+/// Specification 29 §1: a structure without `pack_mode` lies at natural alignment in a constant
+/// too. `DINT, BOOL` puts the BOOL at 4 and pads to 8, so `ARRAY[0..SIZEOF(Packet)-1] OF BYTE`
+/// ends at 7. Wrong behaviour caught: the members' sizes summed (5, ending at 4).
+#[test]
+fn test_sizeof_of_a_structure_counts_its_padding_in_array_bounds() {
+    let mut db = Database::new();
+    let file = FileId(0);
+    db.set_source_text(
+        file,
+        r#"
+TYPE Packet :
+STRUCT
+    a : DINT;
+    b : BOOL;
+END_STRUCT
+END_TYPE
+
+PROGRAM Test
+VAR
+    bytes : ARRAY[0..SIZEOF(Packet)-1] OF BYTE;
+END_VAR
+END_PROGRAM
+"#
+        .to_string(),
+    );
+
+    let symbols = db.file_symbols(file);
+    let bytes = symbols.iter().find(|s| s.name == "bytes").unwrap();
+    let type_id = symbols.resolve_alias_type(bytes.type_id);
+    let Type::Array { dimensions, .. } = symbols.type_by_id(type_id).unwrap() else {
+        panic!("expected array type");
+    };
+    assert_eq!(dimensions, &vec![(0, 7)]);
+}
+
 #[test]
 fn test_sizeof_bare_name_prefers_variable_over_top_level_type_in_array_bounds() {
     let mut db = Database::new();

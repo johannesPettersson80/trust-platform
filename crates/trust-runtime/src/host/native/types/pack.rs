@@ -65,7 +65,9 @@ impl Types<'_> {
                 Some((size, align)) => (u64::from(*size), u64::from(*align)),
                 None => {
                     // As a backing holds it: each member at its relative address, or at its
-                    // offset, to the end of the last.
+                    // offset, to the end of the last; a structure without relative addresses to
+                    // its end padded to its alignment, as `SIZEOF` counts it (specification 29
+                    // §1).
                     let relative = self.relative.get(&ty);
                     let end = members
                         .iter()
@@ -78,7 +80,15 @@ impl Types<'_> {
                         })
                         .max()
                         .unwrap_or(0);
-                    (end, u64::from(info.align))
+                    let align = u64::from(info.align);
+                    match relative {
+                        Some(_) => (end, align),
+                        None => (
+                            end.checked_next_multiple_of(align.max(1))
+                                .unwrap_or(u64::MAX),
+                            align,
+                        ),
+                    }
                 }
             },
             _ => (u64::from(info.size), u64::from(info.align)),

@@ -22,10 +22,27 @@ type syntax.
 On a 32-bit target the pointer/reference handle size is 4 bytes; on a 64-bit
 target it is 8 bytes.
 
-A structure's size is the sum of its members' sizes. A structure whose members
-have relative addresses spans to the end of its last member (specification 02
-§3.6), and a structure with `{attribute 'pack_mode'}` is laid out by its pack
-mode, its padding included (specification 02 §3.5.2).
+A structure lies at natural alignment, its padding included: each member at the
+first address after the member before it that its alignment divides, and the
+structure's size the end of its last member rounded up to the largest of those
+alignments, so that each element of an array of it starts at that alignment. A
+member's alignment is its size for an elementary type, an enumeration or a
+subrange, 1 for a `STRING`, 2 for a `WSTRING`, the address width for a reference
+or a pointer, its element's for an array, and the structure's for a structure.
+No alignment exceeds 8 bytes, so this is the layout of pack mode 8
+(specification 02 §3.5.2), and it is the alignment a running program's storage
+keeps (specification 34 MEM-12). It is the PLC practice: CODESYS lays a
+structure without `pack_mode` out by pack mode 4 or 8, as the device describes
+("Attribute 'pack_mode'", "Behavior without 'pack-mode'": "natural alignment"),
+and TwinCAT 3 aligns at 8 bytes, a structure's storage being "a multiple of"
+its largest member's size (Beckhoff Information System, "Alignment"). So
+`SIZEOF(STRUCT b : BOOL; i : INT; END_STRUCT)` is 4, and
+`SIZEOF(STRUCT f : LREAL; d : DINT; s : SINT; END_STRUCT)` is 16, of which 3
+bytes pad its end.
+
+A structure whose members have relative addresses spans to the end of its last
+member (specification 02 §3.6), and a structure with `{attribute 'pack_mode'}`
+is laid out by its own pack mode (specification 02 §3.5.2).
 
 `SIZEOF(STRING[n])` is `n` and `SIZEOF(WSTRING[n])` is `2n`. A `STRING` or
 `WSTRING` declared without a length is `STRING[80]` or `WSTRING[80]`, so its

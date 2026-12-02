@@ -506,13 +506,16 @@ IEC 61131-3 leaves a pragma's effect to the implementer (§6.2), so it applies u
   its members lie at these addresses, a `BOOL` at bit 0 of its byte, and its extent is its size.
   The structure's storage in a running program keeps the natural layout (specification 44 §7.2),
   which no program observes, since truST has no pointer arithmetic (§4.2).
-- A structure without the attribute keeps its rules: `SIZEOF` adds its members' sizes, and it lies
-  in a backing and at a direct address as §3.6 and specification 10 say.
+- A structure without the attribute keeps its rules: `SIZEOF` lays it out at natural alignment, as
+  pack mode 8 does, its padding included (specification 29 §1), and it lies in a backing and at a
+  direct address as §3.6 and specification 10 say.
 - The members of a `STRUCT OVERLAP` and the relatively addressed members of a structure (§3.6) lie
   at their relative addresses; the attribute does not move them.
 - A packed structure may hold a structure without the attribute, which keeps its own layout inside
-  it, aligned to the smaller of its alignment and the pack mode's. CODESYS's help says "A packed
-  structure must not contain an unpacked structure"; truST accepts one, whose layout is defined.
+  it, its end padding included, aligned to the smaller of its alignment and the pack mode's: packed
+  by 1, a `DINT, BOOL` structure (8 bytes) and then a `BYTE` put the `BYTE` at byte 8, and `SIZEOF`
+  gives 9. CODESYS's help says "A packed structure must not contain an unpacked structure"; truST
+  accepts one, whose layout is defined.
 - A structure derived with `EXTENDS` (§3.5.1) is packed by its own attribute, the members of its
   base, which lie first, included.
 

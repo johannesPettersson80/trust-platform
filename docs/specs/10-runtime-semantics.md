@@ -808,7 +808,8 @@ The portable runtime core SHALL preserve these value and program-model rules:
   out-of-bounds indices, checked-arithmetic failures, and offsets that cannot
   be represented by the target `usize` are rejected rather than wrapped.
 - Portable `SIZEOF` type calculation resolves aliases, subranges, and
-  enumerations to their storage type; sums ordinary structure fields, uses
+  enumerations to their storage type; lays an ordinary structure out at
+  natural alignment, its padding included (specification 29 §1); uses
   the complete relative extent, including gaps, for located/overlapping
   structures under the uniform ABI, and lays a packed structure out by its pack
   mode (specification 02 §3.5.2); selects the largest union variant; multiplies fixed inclusive array dimensions by the
@@ -817,14 +818,15 @@ The portable runtime core SHALL preserve these value and program-model rules:
   the runtime reference-handle width for references and pointers. Unknown
   types, wildcard or reversed array dimensions, and unsupported types are
   rejected. Any representable dimension
-  product or byte-size overflow is rejected rather than wrapped. Legacy ABI
-  calculations retain their historical structure field-sum rule; the selected
+  product or byte-size overflow is rejected rather than wrapped. The selected
   ABI follows the artifact, not the target processor (section 2.5).
 - Portable runtime-value size calculation uses the exact elementary tag width,
   counts string content in the units of its capacity (UTF-8 bytes for
   `STRING`, two bytes per UTF-16 code unit for `WSTRING`), resolves
-  located structures through their admitted layout and otherwise sums structure
-  fields, multiplies a validated array extent by its element size,
+  located structures through their admitted layout and otherwise lays the
+  structure's fields out at natural alignment, a text aligned at 1 byte for
+  `STRING` and 2 for `WSTRING` (specification 29 §1), multiplies a validated
+  array extent by its element size,
   resolves an enumeration through its declared base type, and uses the runtime
   reference-handle width. `NULL` has no storage size and is rejected.
 - Stable runtime error identifiers use the exact lower-snake-case strings
