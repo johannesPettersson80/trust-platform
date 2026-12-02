@@ -2,11 +2,13 @@
 //! the same topology (specification 25 §5.15): one wording, one owner. The webview draws them and
 //! words nothing of its own.
 
+use serde::Serialize;
 use trust_runtime::fleet_topology::FleetLink;
 
 use super::fleet::{ExternalView, FleetLinkView};
 use crate::texts::connections as connection_texts;
 use crate::texts::devices::status_and_detail;
+use crate::texts::forms::{GHOST_DETAIL, GHOST_NAME};
 use crate::texts::graph as texts;
 use crate::topology::Endpoint;
 use crate::view::devices::{self, Graph};
@@ -55,7 +57,6 @@ pub(super) fn link_view(link: &FleetLink) -> FleetLinkView {
         status: link.status.clone(),
         detail: link.detail.clone(),
         secure: link.secure,
-        status_word: panel.status.map(|status| status.word).unwrap_or_default(),
         hover_text: panel.hover_text.unwrap_or_default(),
     }
 }
@@ -72,12 +73,19 @@ pub(super) struct EndpointState {
 
 /// The words of `endpoint`'s state, as the panel words them.
 pub(super) fn endpoint_state(endpoint: &Endpoint) -> EndpointState {
-    let draft = health::draft_like(
+    state_words(
         &endpoint.protocol,
         endpoint.role.as_deref().unwrap_or_default(),
         &endpoint.health,
-    );
-    let health = texts::health_word(&endpoint.health);
+        &endpoint.detail,
+    )
+}
+
+/// The words of the state of a connection of `protocol`, with the runtime's `role` on it, its
+/// `health` and its `detail`, as the panel words them (§5.13).
+fn state_words(protocol: &str, role: &str, health: &str, detail: &str) -> EndpointState {
+    let draft = health::draft_like(protocol, role, health);
+    let health = texts::health_word(health);
     EndpointState {
         draft,
         word: if draft {
@@ -85,6 +93,45 @@ pub(super) fn endpoint_state(endpoint: &Endpoint) -> EndpointState {
         } else {
             health.clone()
         },
-        hover_text: status_and_detail(&health, &endpoint.detail),
+        hover_text: status_and_detail(&health, detail),
+    }
+}
+
+/// The connection that the add flow places on a runtime before Apply, which the canvas draws at
+/// the drop: its name, the runtime's role on it, its health and detail, and the words of a draft
+/// (specification 25 §5.13).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddDraftView {
+    /// `New device`.
+    pub name: String,
+    /// `draft`.
+    pub role: String,
+    /// `pending`: nothing has applied it.
+    pub health: String,
+    /// `Draft: configure and Apply`.
+    pub detail: String,
+    /// Whether it is a draft: always, as its role says.
+    pub draft: bool,
+    /// Its mark, `DRAFT`.
+    pub state_word: String,
+    /// Its state and detail on hover, `Pending — Draft: configure and Apply`.
+    pub hover_text: String,
+}
+
+/// The add flow's draft connection, named as the panel's ghost tile and worded as every draft is
+/// (§5.13).
+pub(super) fn add_draft() -> AddDraftView {
+    const ROLE: &str = "draft";
+    const HEALTH: &str = "pending";
+    let state = state_words("", ROLE, HEALTH, GHOST_DETAIL);
+    AddDraftView {
+        name: GHOST_NAME.to_owned(),
+        role: ROLE.to_owned(),
+        health: HEALTH.to_owned(),
+        detail: GHOST_DETAIL.to_owned(),
+        draft: state.draft,
+        state_word: state.word,
+        hover_text: state.hover_text,
     }
 }

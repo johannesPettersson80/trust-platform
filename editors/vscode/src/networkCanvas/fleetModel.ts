@@ -158,9 +158,18 @@ export interface CanvasFleetLink {
   readonly status: string;
   readonly detail?: string;
   readonly secure: boolean;
-  /** Its status as the panel words it, the word on the link. */
-  readonly statusWord: string;
   /** Its status and detail as the panel's hover shows them. */
+  readonly hoverText: string;
+}
+
+/** The connection that the add flow places on a runtime before Apply, as the server words it (specification 25 §5.13). */
+export interface CanvasAddDraft {
+  readonly name: string;
+  readonly role: string;
+  readonly health: string;
+  readonly detail: string;
+  readonly draft: boolean;
+  readonly stateWord: string;
   readonly hoverText: string;
 }
 
@@ -203,4 +212,6 @@ export interface CanvasFleet {
   readonly summary: string;
   readonly faults: readonly CanvasFleetFault[];
   readonly banner?: CanvasBanner;
+  /** The connection that the add flow places before Apply, worded as a draft. */
+  readonly addDraft: CanvasAddDraft;
 }

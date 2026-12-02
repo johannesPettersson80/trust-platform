@@ -49,6 +49,8 @@ pub struct CanvasFleet {
     /// The banner: a hint or a failure, with its actions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub banner: Option<CanvasBanner>,
+    /// The connection that the add flow places before Apply, worded as a draft (§5.13).
+    pub add_draft: words::AddDraftView,
 }
 
 /// A computer.
@@ -267,8 +269,6 @@ pub struct FleetLinkView {
     pub detail: Option<String>,
     /// Whether it is protected.
     pub secure: bool,
-    /// Its status as the panel words it (specification 25 §5.5): the word on the link.
-    pub status_word: String,
     /// Its status and detail as the panel's hover shows them: `Degraded — Broker is slow.`
     pub hover_text: String,
 }
@@ -386,6 +386,7 @@ pub(super) fn project(
         shared_count: topology.shared.len(),
         faults,
         banner: None,
+        add_draft: words::add_draft(),
     }
 }
 

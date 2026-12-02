@@ -187,10 +187,11 @@ fn an_external_system_is_named_and_described_from_its_link_as_the_panel_does() {
 
 #[test]
 fn an_endpoint_and_a_link_carry_the_panels_words() {
-    // Specification 25 §5.3 and §5.5: a connection's band says its state in product words
+    // Specification 25 §5.13 and §5.15: a connection's status pill says its state in product words
     // (`Disabled`), and `DRAFT` while nothing has applied it (a mesh connection that reports no
-    // evidence); a link to it, or one it has, says its status and detail on hover, as `Degraded —
-    // Broker is slow.`. A wrong implementation shows the raw health word, calls the draft by its
+    // evidence); its hover text and a link's are the state's word and the detail joined by ` — `.
+    // The broker link reports another status and detail than its connection, so a link worded from
+    // its connection fails. A wrong implementation shows the raw health word, calls the draft by its
     // health, or joins the hover text differently from the panel.
     let fleet = fleet(report(
         &[
@@ -219,7 +220,7 @@ fn an_endpoint_and_a_link_carry_the_panels_words() {
         &json!([{
             "id": "link:broker", "from": "endpoint:RESOURCE:mqtt:0", "to": "external:broker",
             "protocol": "mqtt", "role": "client", "direction": "outbound", "same_host": false,
-            "status": "degraded", "detail": "Broker is slow.", "secure": false,
+            "status": "error", "detail": "Broker refused the session.", "secure": false,
         }]),
         &json!([{ "id": "external:broker", "name": "Broker", "kind": "broker", "direction": "outbound" }]),
     ));
@@ -245,9 +246,44 @@ fn an_endpoint_and_a_link_carry_the_panels_words() {
         .iter()
         .find(|link| link.to == "external:broker")
         .unwrap_or_else(|| panic!("the broker link in {:?}", fleet.links));
+    assert_eq!(broker.hover_text, "Error — Broker refused the session.");
     assert_eq!(
-        (broker.status_word.as_str(), broker.hover_text.as_str()),
-        ("Degraded", "Degraded — Broker is slow.")
+        words("Broker link"),
+        (false, "Degraded", "Degraded — Broker is slow."),
+        "the connection keeps its own words"
+    );
+}
+
+#[test]
+fn the_add_flows_draft_is_worded_as_a_draft() {
+    // Specification 25 §5.13: a connection is marked `DRAFT` while it is a draft of the add flow.
+    // The canvas's answer words the connection that the add flow places before Apply: `New device`,
+    // the runtime's role `draft`, the health `pending`, the detail `Draft: configure and Apply`, the
+    // mark `DRAFT`, and on hover `Pending — Draft: configure and Apply`. Catches an answer whose
+    // draft the canvas would draw in the protocol's colour, without its mark (#944's review).
+    let fleet = fleet(report(&[], &json!([]), &json!([])));
+    let draft = &fleet.add_draft;
+    assert_eq!(
+        (
+            draft.name.as_str(),
+            draft.role.as_str(),
+            draft.health.as_str(),
+            draft.detail.as_str(),
+        ),
+        (
+            "New device",
+            "draft",
+            "pending",
+            "Draft: configure and Apply"
+        )
+    );
+    assert_eq!(
+        (
+            draft.draft,
+            draft.state_word.as_str(),
+            draft.hover_text.as_str()
+        ),
+        (true, "DRAFT", "Pending — Draft: configure and Apply")
     );
 }
 

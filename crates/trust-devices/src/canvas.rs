@@ -46,6 +46,7 @@ pub use topology::{
     topology, Answer, CanvasRuntime, CanvasTopology, CanvasTopologyRequest, DiscoveredAds,
 };
 pub use views::{AdsClientSummaryView, AdsDeviceView, AdsPortView, BrowseErrorView};
+pub use words::AddDraftView;
 
 /// The schema version of the canvas's answers.
 pub const CANVAS_SCHEMA_VERSION: u32 = 1;
