@@ -181,3 +181,47 @@ fn ctl_record_saves_what_the_recording_holds_on_ctrl_c() {
     assert_cycles_in_order(&trace);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn a_restart_ends_the_recording_that_runs() {
+    // Specification 48 RU-59, "When a recording ends early": a recording ends when the resource
+    // restarts, and says why. Worked by hand: a recording of a million cycles, which holds at least
+    // the 3 cycles the test waits for, ends `restarted` at a `restart warm`, with the cycles it
+    // holds. Catches a requested restart in place that leaves the recording running across the
+    // restart, as trust-runtime's did while a chip's ended it.
+    use runtime_process::WAIT;
+    use serde_json::{json, Value};
+
+    let runtime = ExampleRuntime::new(EXAMPLE).start();
+    runtime.wait_for_snapshot(CLIMB, "the program running", |snapshot| {
+        snapshot.scan() >= 2
+    });
+    let started = runtime.control_request(json!({
+        "id": 1, "type": "trace.record", "params": {"cycles": 1_000_000}
+    }));
+    assert_eq!(started["result"]["trace"], json!(1), "{started}");
+    let read = || {
+        runtime.control_request(json!({
+            "id": 2, "type": "trace.read", "params": {"trace": 1}
+        }))
+    };
+    runtime.wait_until(WAIT, "3 recorded cycles", || {
+        read()["result"]["cycles"]
+            .as_u64()
+            .is_some_and(|cycles| cycles >= 3)
+    });
+
+    runtime.ctl_ok(&["restart", "warm"]);
+    let mut ended = Value::Null;
+    runtime.wait_until(WAIT, "the recording to end", || {
+        ended = read();
+        ended["result"]["state"] == "ended"
+    });
+    assert_eq!(ended["result"]["reason"], json!("restarted"), "{ended}");
+    assert!(
+        ended["result"]["cycles"]
+            .as_u64()
+            .is_some_and(|cycles| cycles >= 3),
+        "{ended}"
+    );
+}

@@ -141,7 +141,7 @@ counts UTF-8 bytes or UTF-16 code units (`docs/IEC_DECISIONS.md` 2026-10-17). In
 | Item | Use |
 |---|---|
 | `trust_runtime_core::value::string_capacity_cut(text, wide, capacity)` | The byte length of the longest prefix of whole characters within `capacity` UTF-8 bytes, or UTF-16 code units when `wide`; `None` when the text fits. |
-| `size_of_value`, `size_of_type` | Count the UTF-8 bytes of a STRING and two bytes per UTF-16 code unit of a WSTRING. `size_of_type(TypeId::STRING, ..)` is 80 and `size_of_type(TypeId::WSTRING, ..)` is 160. |
+| `size_of_value`, `size_of_type` | Count the UTF-8 bytes of a STRING and two bytes per UTF-16 code unit of a WSTRING. `size_of_type(TypeId::STRING, ..)` is 80 and `size_of_type(TypeId::WSTRING, ..)` is 160. Both lay a structure out at natural alignment, its padding included (specification 29 §1). |
 | `RuntimeError::StringCapacityExceeded` | A string function or conversion whose result would be longer than 65,535 bytes or code units. Its stable code is `runtime_string_capacity_exceeded`. |
 | `trust_runtime_core::value::{check_string_result, DEFAULT_STRING_CAPACITY, MAX_STRING_CAPACITY}` | The check of a text result against the maximum, and the two capacities. |
 | `trust_hir::types::{checked_string_length, StringLengthError, DEFAULT_STRING_LENGTH, MAX_STRING_LENGTH}`, `SymbolTable::register_string_type` | Check a declared length, 1 to 65,535, and register the type of `STRING[n]` or `WSTRING[n]`, which is the built-in type for 80. |

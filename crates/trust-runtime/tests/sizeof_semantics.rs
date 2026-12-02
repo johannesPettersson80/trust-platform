@@ -41,9 +41,114 @@ fn sizeof_variable_and_type_operands_build_and_run() {
         cycle.errors
     );
     harness.assert_eq("out_x", 4i32);
-    harness.assert_eq("out_type", 5i32);
+    // The DINT at 0 and the BOOL at 4, padded to the DINT's 4 (specification 29 §1).
+    harness.assert_eq("out_type", 8i32);
     harness.assert_eq("out_s", 20i32);
     harness.assert_eq("out_ws", 6i32);
+}
+
+/// Specification 29 §1, worked from Beckhoff's "Alignment" for TwinCAT 3: `LREAL, DINT, SINT` at
+/// 0, 8 and 12 with 3 filler bytes at its end, 16 bytes; `SINT, DINT, LREAL` at 0, 4 and 8, 16;
+/// `SINT, LREAL, DINT` at 0, 8 and 16 with 4 filler bytes at its end, 24; `DWORD, LWORD` at 0 and
+/// 8, 16. `BOOL, INT` puts the INT at 2, 4 bytes; three `DINT, BOOL` take 8 each, 24; a `BOOL`
+/// and then a `DINT, BOOL` put the structure at 4, 12. An array bound of `SIZEOF(ST_Test3)` is the
+/// same constant, so the buffer takes 24 bytes. The types keep Beckhoff's names, which no variable
+/// shadows (a bare name that is also a variable selects the variable). Wrong behaviour caught: the members' sizes summed
+/// (13, 13, 13, 12, 3, 15, 6), a size without its end padding (13 and 20), an alignment capped
+/// at 4 (12 for `DWORD, LWORD`), and the constant evaluator and the compiled program disagreeing.
+#[test]
+fn sizeof_lays_a_structure_out_at_natural_alignment() {
+    let source = r#"
+        TYPE ST_Test1 :
+        STRUCT
+            f : LREAL; d : DINT; s : SINT;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Test2 :
+        STRUCT
+            s : SINT; d : DINT; f : LREAL;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Test3 :
+        STRUCT
+            s : SINT; f : LREAL; d : DINT;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Sample2 :
+        STRUCT
+            w : DWORD; l : LWORD;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Flags :
+        STRUCT
+            b : BOOL; i : INT;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Pair :
+        STRUCT
+            a : DINT; b : BOOL;
+        END_STRUCT
+        END_TYPE
+
+        TYPE ST_Holder :
+        STRUCT
+            b : BOOL; p : ST_Pair;
+        END_STRUCT
+        END_TYPE
+
+        PROGRAM Main
+        VAR
+            pairs : ARRAY[0..2] OF ST_Pair;
+            buffer : ARRAY[1..SIZEOF(ST_Test3)] OF BYTE;
+            test1 : DINT := DINT#0;
+            test2 : DINT := DINT#0;
+            test3 : DINT := DINT#0;
+            sample2 : DINT := DINT#0;
+            flags : DINT := DINT#0;
+            pairBytes : DINT := DINT#0;
+            holder : DINT := DINT#0;
+            bufferBytes : DINT := DINT#0;
+        END_VAR
+
+        test1 := SIZEOF(ST_Test1);
+        test2 := SIZEOF(ST_Test2);
+        test3 := SIZEOF(ST_Test3);
+        sample2 := SIZEOF(ST_Sample2);
+        flags := SIZEOF(ST_Flags);
+        pairBytes := SIZEOF(pairs);
+        holder := SIZEOF(ST_Holder);
+        bufferBytes := SIZEOF(buffer);
+        END_PROGRAM
+    "#;
+
+    let mut harness = TestHarness::from_source(source).expect("build harness");
+    let cycle = harness.cycle();
+    assert!(
+        cycle.errors.is_empty(),
+        "runtime errors: {:?}",
+        cycle.errors
+    );
+    for (name, bytes) in [
+        ("test1", 16i32),
+        ("test2", 16),
+        ("test3", 24),
+        ("sample2", 16),
+        ("flags", 4),
+        ("pairBytes", 24),
+        ("holder", 12),
+        ("bufferBytes", 24),
+    ] {
+        assert_eq!(
+            harness.get_output(name),
+            Some(bytes.into()),
+            "SIZEOF for {name}"
+        );
+    }
 }
 
 #[test]
@@ -109,8 +214,10 @@ fn sizeof_works_in_array_bounds_for_variable_operands() {
         "runtime errors: {:?}",
         cycle.errors
     );
-    harness.assert_eq("out_packet", 5i32);
-    harness.assert_eq("out_bytes", 5i32);
+    // The DINT at 0 and the BOOL at 4, padded to 8 (specification 29 §1), in the constant of the
+    // array bound as in the program.
+    harness.assert_eq("out_packet", 8i32);
+    harness.assert_eq("out_bytes", 8i32);
 }
 
 #[test]

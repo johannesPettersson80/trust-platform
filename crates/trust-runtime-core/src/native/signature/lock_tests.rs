@@ -1,6 +1,8 @@
-//! The `curve25519-dalek` under the signature check's `ed25519-dalek` (advisory RUSTSEC-2026-0620,
-//! specification 24 "Dependency Exceptions"): every lock of the repository holds 5.1.0 or later,
-//! which fixes the scalar multiplication of the AVX-512 backend.
+//! The versions that every lock of the repository must hold (specification 24, "Dependency
+//! Exceptions"): the `curve25519-dalek` under the signature check's `ed25519-dalek` (advisory
+//! RUSTSEC-2026-0620) holds 5.1.0 or later, which fixes the scalar multiplication of the AVX-512
+//! backend; and every `pin-project-lite` is a release that crates.io has not yanked. The pins share
+//! this module, which reads every lock that the supply-chain gate audits.
 
 use alloc::vec::Vec;
 
@@ -46,12 +48,11 @@ fn versions<'a>(lock: &'a str, name: &str) -> Vec<&'a str> {
     found
 }
 
-/// `version` as (major, minor, patch).
-fn numbers(version: &str) -> (u64, u64, u64) {
+/// `version` of the package `name` as (major, minor, patch).
+fn numbers(name: &str, version: &str) -> (u64, u64, u64) {
     let mut parts = version.split('.').map(|part| {
-        part.parse().unwrap_or_else(|_| {
-            panic!("curve25519-dalek {version} is not a plain major.minor.patch version")
-        })
+        part.parse()
+            .unwrap_or_else(|_| panic!("{name} {version} is not a plain major.minor.patch version"))
     });
     let mut next = || parts.next().unwrap_or(0);
     (next(), next(), next())
@@ -72,8 +73,30 @@ fn every_lock_holds_a_curve25519_dalek_with_the_avx512_fix() {
         );
         for version in locked {
             assert!(
-                numbers(version) >= (5, 1, 0),
+                numbers("curve25519-dalek", version) >= (5, 1, 0),
                 "{path}: curve25519-dalek {version} is affected by RUSTSEC-2026-0620"
+            );
+        }
+    }
+}
+
+// Worked by hand from crates.io and the release notes of pin-project-lite 0.2.19: crates.io has
+// yanked every release from 0.2.7 to 0.2.18, and 0.2.19 (2 December 2026) fixes parsing bugs
+// through which the macro accepted declarations that break the drop guarantee of a pinned value or
+// bypass its checks. Four locks held 0.2.17, which was yanked on 2 December 2026; cargo-audit's
+// check of yanked packages then failed the supply-chain gate on every run. Catches a dependency
+// update or a merged lock that brings a yanked release back.
+#[test]
+fn every_lock_holds_a_pin_project_lite_that_crates_io_has_not_yanked() {
+    assert!(
+        !versions(LOCKS[0].1, "pin-project-lite").is_empty(),
+        "Cargo.lock locks no pin-project-lite, which tokio needs"
+    );
+    for (path, lock) in LOCKS {
+        for version in versions(lock, "pin-project-lite") {
+            assert!(
+                numbers("pin-project-lite", version) >= (0, 2, 19),
+                "{path}: crates.io yanked pin-project-lite {version}"
             );
         }
     }
