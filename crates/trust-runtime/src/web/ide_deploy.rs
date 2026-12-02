@@ -190,14 +190,16 @@ fn wait_for(
     Err(last)
 }
 
-/// Starts the deploy task of the project in `project_root` to `target`, as a task of the IDE.
+/// Starts the deploy task of the project in `project_root` to `target`, as a task of the IDE, unless
+/// a deployment runs: then the number of the task that runs (specification 11, "Unified Web IDE
+/// deploy contract").
 pub(super) fn start_ide_deploy_job(
     project_root: PathBuf,
     target: Box<dyn DeployTarget + Send>,
     store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
     seq: Arc<AtomicU64>,
-) -> IdeTaskSnapshot {
-    let job = begin_ide_task_job("deploy", &store, &seq);
+) -> Result<IdeTaskSnapshot, u64> {
+    let job = begin_sole_ide_task_job("deploy", &store, &seq)?;
     let job_id = job.job_id;
     thread::spawn(move || {
         let mut log =
@@ -216,7 +218,7 @@ pub(super) fn start_ide_deploy_job(
             }
         }
     });
-    ide_task_to_snapshot(&job)
+    Ok(ide_task_to_snapshot(&job))
 }
 
 /// Builds the project in `project_root` for `target` as `trust-runtime build --target` builds it, its
