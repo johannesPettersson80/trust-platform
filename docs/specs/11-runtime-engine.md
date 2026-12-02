@@ -2636,6 +2636,14 @@ The runtime loads retained values during resource startup and writes them on shu
 periodically (policy defined in the runtime configuration). The periodic cadence is
 rate-limited and only writes when retained values have changed.
 
+A warm restart of a program that runs, is paused or is faulted restarts it in place and loads
+no snapshot: its retained variables keep the values they hold, which are the values they had
+when the restart stopped the program (IEC 61131-3 Ed.3 §6.5.6.1, "the values the variables had
+when the resource or configuration was stopped"). This holds for a `restart` request and for
+the automatic restart of the fault policy alike, on a computer and on a chip. The store holds
+the values of its last save, which can be older, and is the source of a warm start after a stop,
+whose save it holds, and after a power loss.
+
 The file-backed retain boundary accepts `REAL` and `LREAL` values only when
 they are finite. This rule is recursive through retained arrays and structures
 and applies to both serialization and deserialization, including legacy retain
@@ -2676,9 +2684,10 @@ store/load round trip. The supported codec preserves exact names, order, and
 the concrete values asserted by the compatibility profile: Boolean and integer
 scalars, bounded arrays with their inclusive bounds, structures with their type
 and field identity, and enumeration values with their declared type and
-variant. This includes qualified retained `PROGRAM` variables. A warm restart
-loads and applies the saved snapshot after rebuilding program instances; a
-cold restart initializes retained variables and does not load the store. A
+variant. This includes qualified retained `PROGRAM` variables. A warm start
+from the store, after a stop or a power loss, loads and applies the saved
+snapshot after rebuilding program instances; a cold restart initializes
+retained variables and does not load the store. A
 missing file alone represents an empty snapshot; a path that exists
 but is not a readable retain file, or a parent path that cannot contain the
 file, returns the underlying retain operation as an error instead of silently

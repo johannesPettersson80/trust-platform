@@ -37,6 +37,38 @@ impl ServerState {
             .collect()
     }
 
+    /// Whether the first workspace index pass has finished; before it no project is formed.
+    pub(crate) fn index_first_pass_done(&self) -> bool {
+        *self.index_first_pass.borrow()
+    }
+
+    /// The configuration that the last index pass stored for the project whose folder is `folder`,
+    /// a workspace folder's root or a nested project's, compared resolved on disk; none when
+    /// `folder` is no project. It reads nothing from disk but the folders' resolution.
+    pub(crate) fn project_config_at(&self, folder: &Path) -> Option<ProjectConfig> {
+        let configs = self.workspace_configs.read();
+        if let Some(config) = Url::from_directory_path(folder)
+            .ok()
+            .and_then(|url| configs.get(&url))
+        {
+            return Some(config.clone());
+        }
+        let folder = canonicalize_through_existing_ancestor(folder);
+        configs
+            .values()
+            .find(|config| canonicalize_through_existing_ancestor(&config.root) == folder)
+            .cloned()
+    }
+
+    /// Whether `folder`, resolved on disk, is the folder of the project that the document at `uri`
+    /// belongs to (specification 14 §7.6).
+    pub(crate) fn is_project_folder_of(&self, uri: &Url, folder: &Path) -> bool {
+        self.workspace_config_for_uri(uri).is_some_and(|config| {
+            canonicalize_through_existing_ancestor(&config.root)
+                == canonicalize_through_existing_ancestor(folder)
+        })
+    }
+
     /// Whether `dir`, resolved on disk, is one of `libraries` ([`Self::in_tree_library_folders`]).
     pub(crate) fn is_in_tree_library(libraries: &[PathBuf], dir: &Path) -> bool {
         libraries.contains(&canonicalize_through_existing_ancestor(dir))

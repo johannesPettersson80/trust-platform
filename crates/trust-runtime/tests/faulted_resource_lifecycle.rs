@@ -232,7 +232,7 @@ fn cold_restart_resets_retained_values_and_resumes_running() {
     stop_and_join(handle);
 }
 
-/// A retain store whose image cannot be read, so a warm restart cannot stage its state.
+/// A retain store whose image cannot be read, so a warm start from it cannot stage its state.
 struct UnreadableRetainStore;
 
 impl RetainStore for UnreadableRetainStore {
@@ -245,13 +245,13 @@ impl RetainStore for UnreadableRetainStore {
     }
 }
 
-#[test]
-fn failing_restart_stays_faulted_with_the_new_error_until_a_restart_succeeds() {
+/// A resource of `DIVIDE_PROGRAM` whose retain store cannot be read.
+fn spawn_with_unreadable_store(name: &str) -> (ResourceHandle<StdClock>, RestartSignal) {
     let mut harness = TestHarness::from_source(DIVIDE_PROGRAM).expect("fault fixture compiles");
     harness
         .runtime_mut()
         .set_retain_store(Some(Box::new(UnreadableRetainStore)), None)
-        .expect("the retain store is set; it is read at the next warm restart");
+        .expect("the retain store is set; a warm start after a stop reads it");
     let signal: RestartSignal = Arc::new(Mutex::new(None));
     let runner = ResourceRunner::new(
         harness.into_runtime(),
@@ -259,28 +259,83 @@ fn failing_restart_stays_faulted_with_the_new_error_until_a_restart_succeeds() {
         Duration::from_millis(1),
     )
     .with_restart_signal(Arc::clone(&signal));
-    let handle = runner.spawn("failing-restart").expect("spawn resource");
+    (runner.spawn(name).expect("spawn resource"), signal)
+}
+
+/// Requests a restart of `mode` and waits until it has run, whether it succeeded or failed: the
+/// loop empties the restart slot once the restart and the state it leaves are done.
+fn restart_and_wait(signal: &RestartSignal, mode: RestartMode) {
+    *signal.lock().expect("restart signal") = Some(mode);
+    wait_until("the restart to run", || {
+        signal.lock().expect("restart signal").is_none()
+    });
+}
+
+#[test]
+fn failing_restart_stays_faulted_with_the_new_error_until_a_restart_succeeds() {
+    // Specification 11 §6.6 and §6.7, specification 34 STATE-08: a start after a stop reads the
+    // retain store. The program faults and is stopped, which keeps the root fault; a warm start
+    // from a store that cannot be read fails, and the resource is faulted with the store's error in
+    // place of the root fault. The failed start loaded nothing, so a warm restart of the faulted
+    // resource reads the store again and fails again; a cold restart reads no store and recovers.
+    // Catches a start after a stop that does not read the store, and a failed start counted as
+    // loaded, whose next warm restart would restart in place and hide the store's error.
+    let (handle, signal) = spawn_with_unreadable_store("failing-restart");
     let control = handle.control();
     fault_running_resource(&handle, &control, None);
-
-    *signal.lock().expect("restart signal") = Some(RestartMode::Warm);
-    let unreadable = RuntimeError::IoTransport("retain store unreadable".into());
-    wait_until("failed warm restart records its error", || {
-        handle.last_error() == Some(unreadable.clone())
+    handle.stop_program();
+    wait_until("the faulted program stops", || {
+        handle.state() == ResourceState::Stopped
     });
     assert_eq!(
-        handle.state(),
-        ResourceState::Faulted,
-        "a failed restart stays faulted"
+        handle.last_error(),
+        Some(RuntimeError::DivisionByZero),
+        "the stop keeps the root fault until the next start"
     );
-    assert!(matches!(global(&control, "divisor"), Value::DInt(0)));
+
+    let unreadable = RuntimeError::IoTransport("retain store unreadable".into());
+    restart_and_wait(&signal, RestartMode::Warm);
+    assert_eq!(
+        (handle.state(), handle.last_error()),
+        (ResourceState::Faulted, Some(unreadable.clone())),
+        "a warm start after the stop reads the store and fails"
+    );
+    restart_and_wait(&signal, RestartMode::Warm);
+    assert_eq!(
+        (handle.state(), handle.last_error()),
+        (ResourceState::Faulted, Some(unreadable)),
+        "the failed start loaded nothing, so the next warm restart reads the store again"
+    );
 
     // A cold restart does not read the store, so it recovers.
-    *signal.lock().expect("restart signal") = Some(RestartMode::Cold);
-    wait_until("cold restart resumes running", || {
-        handle.state() == ResourceState::Running
-    });
-    assert_eq!(handle.last_error(), None);
+    restart_and_wait(&signal, RestartMode::Cold);
+    assert_eq!(
+        (handle.state(), handle.last_error()),
+        (ResourceState::Running, None)
+    );
+    assert_eq!(global(&control, "divisor"), Value::DInt(1));
+    stop_and_join(handle);
+}
+
+#[test]
+fn a_warm_restart_in_place_reads_no_retain_store() {
+    // Specification 11 §6.7 (IEC 61131-3 §6.5.6.1): a warm restart of a faulted program restarts it
+    // in place and loads no snapshot, so its retained variables keep the values they hold. With a
+    // store that cannot be read, the warm restart recovers, keeps the retained value 42 that the
+    // program holds and gives the divisor its initial value again. Catches a warm restart in place
+    // that reads the store, which fails here and leaves the resource faulted.
+    let (handle, signal) = spawn_with_unreadable_store("in-place-restart");
+    let control = handle.control();
+    fault_running_resource(&handle, &control, Some(42));
+
+    restart_and_wait(&signal, RestartMode::Warm);
+    assert_eq!(
+        (handle.state(), handle.last_error()),
+        (ResourceState::Running, None),
+        "the warm restart in place recovers without the store"
+    );
+    assert_eq!(global(&control, "retained_value"), Value::DInt(42));
+    assert_eq!(global(&control, "divisor"), Value::DInt(1));
     stop_and_join(handle);
 }
 
