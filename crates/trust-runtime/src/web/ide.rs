@@ -17,6 +17,7 @@ use trust_wasm_analysis::{
 };
 
 mod analysis_cache;
+mod program_sync;
 mod utils;
 mod workspace_analysis;
 mod workspace_api;
@@ -24,6 +25,7 @@ mod workspace_edit_api;
 mod workspace_health_api;
 mod workspace_session_api;
 
+pub(crate) use program_sync::IdeSyncRequest;
 use utils::*;
 
 const SESSION_TTL_SECS: u64 = 15 * 60;

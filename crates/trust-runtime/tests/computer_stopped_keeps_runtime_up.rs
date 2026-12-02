@@ -428,6 +428,35 @@ fn assert_names_the_files_of(project: &std::path::Path, program: &Value) {
     );
 }
 
+/// The web IDE's sync status of `runtime`'s project with `program`, as `program.sources` names it,
+/// with the open tabs' `unsaved` texts (specification 11, "Unified Web IDE program sync contract"),
+/// asked through a Viewer session of the runtime's own IDE, whose project is the runtime's.
+fn ide_sync_status(runtime: &Runtime, program: &Value, unsaved: Value) -> Value {
+    let base = runtime.web_base();
+    let session = ureq::post(&format!("{base}/api/ide/session"))
+        .header("Content-Type", "application/json")
+        .send(json!({"role": "viewer"}).to_string())
+        .expect("the IDE opens a session")
+        .body_mut()
+        .read_to_string()
+        .expect("read the session");
+    let session: Value = serde_json::from_str(&session).expect("the session is JSON");
+    let token = session["result"]["token"]
+        .as_str()
+        .expect("a session token");
+    let answer = ureq::post(&format!("{base}/api/ide/sync-status"))
+        .header("Content-Type", "application/json")
+        .header("X-Trust-Ide-Session", token)
+        .send(json!({"program_sources": {"program": program}, "unsaved": unsaved}).to_string())
+        .expect("the IDE answers the sync status")
+        .body_mut()
+        .read_to_string()
+        .expect("read the sync status");
+    let answer: Value = serde_json::from_str(&answer).expect("the sync status is JSON");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    answer["result"].clone()
+}
+
 #[test]
 fn a_program_installed_while_stopped_runs_after_restart() {
     // Specification 34 §11.2 and STATE-08: a deployment installed while the resource is Stopped
@@ -439,9 +468,16 @@ fn a_program_installed_while_stopped_runs_after_restart() {
     // Stopped, until the restart loads another (§11.2). Wrong behaviour: it names the installed
     // program before the restart, or reads the project folder, whose `src/Main.st` the deployment
     // of an image leaves as it was, rather than the running image.
+    //
+    // The runtime's own web IDE compares its project with the program it runs (specification 11,
+    // "Unified Web IDE program sync contract"). Wrong behaviour: the IDE collects or labels the
+    // project's sources otherwise than the build, so that the running program, built from them,
+    // is not in sync; or it names a file that both hold as written.
     let runtime = ExampleRuntime::new(EXAMPLE).web().start();
     let running = program_sources(&runtime, 3);
     assert_names_the_files_of(runtime.project(), &running);
+    let in_sync = json!({"state": "in_sync", "changed": [], "complete": true});
+    assert_eq!(ide_sync_status(&runtime, &running, json!([])), in_sync);
     let before = run_until_the_counter_is_high(&runtime);
     let first = runtime.wait_for_snapshot(WAIT, "a later scan", |s| s.scan() > before);
     let second = runtime.wait_for_snapshot(WAIT, "a later scan", |s| s.scan() >= first.scan() + 3);
@@ -490,6 +526,24 @@ fn a_program_installed_while_stopped_runs_after_restart() {
         file_sha256(&restarted, "src/Configuration.st"),
         file_sha256(&running, "src/Configuration.st"),
         "a file both programs hold as written"
+    );
+    // The project folder's `src/Main.st` still climbs by one: the only file that differs from the
+    // running program, until a tab holds the running program's text unsaved.
+    assert_eq!(
+        ide_sync_status(&runtime, &restarted, json!([])),
+        json!({
+            "state": "modified",
+            "changed": [{"path": "src/Main.st", "change": "modified"}],
+            "complete": true,
+        })
+    );
+    assert_eq!(
+        ide_sync_status(
+            &runtime,
+            &restarted,
+            json!([{"path": "src/Main.st", "content": second_main}])
+        ),
+        in_sync
     );
 }
 
