@@ -3301,7 +3301,11 @@ name, and event data; events below the configured verbosity are omitted.
 SIGINT and SIGTERM request the ordinary bounded runtime stop path so shutdown
 and safe-state behavior completes before the launcher emits `runtime_exit` and
 returns success. They end the process whether the resource runs or is Stopped
-(specification 34 STATE-08).
+(specification 34 STATE-08). The events that the resource records until its
+thread ends, the stop's `runtime_safe_state_applied` among them, are logged
+before `runtime_exit`, after these signals and after `shutdown --exit` alike;
+the launcher waits for its event log at most 2 seconds, so an output that
+blocks cannot hold the process.
 
 Operator-facing I/O provenance labels preserve the selected driver direction.
 For Modbus, an input address uses the configured input-register base and an
