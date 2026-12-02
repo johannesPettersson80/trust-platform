@@ -1585,7 +1585,10 @@ is specific to boards.
   connection is marked `DRAFT` while it is a draft of the add flow, or while an
   advanced integration (Mesh, OpenOT, Realtime, Runtime cloud) has no evidence
   yet (`pending`, `configured_policy`, `not_configured`, or `unknown`), and
-  `Disabled` while its health is `disabled`.
+  `Disabled` while its health is `disabled`. The add flow's draft, the
+  connection that it places on a runtime before Apply, is named `New device`,
+  with the health `pending` and the detail `Draft: configure and Apply`, so its
+  hover reads `Pending — Draft: configure and Apply`.
 - A Rust service that holds a service token of a running runtime (specification
   11 §6.8.1a, "Service clients"; specification 48 RU-64) is a connection of the
   type `Rust service`, named after the service, with the role word `CLIENT`. Its
@@ -1611,7 +1614,9 @@ is specific to boards.
 - Links keep §5.7: dashed means not yet proven, a proven link is solid with the
   tone of its status, and an arrow shows the direction. A secure link shows a
   lock. Each link is labelled with its protocol, and its status and detail show
-  on hover and keyboard focus. The arrow points at the counterpart for
+  on hover and keyboard focus: the status's word and the detail joined by
+  ` — `, as `Degraded — Broker is slow.`, or the word alone without a detail,
+  as a connection's hover shows its state and detail. The arrow points at the counterpart for
   `outbound` traffic and at the runtime's end for `inbound` traffic; a link of
   another direction, such as `publish_subscribe`, `observed`, or `policy`, has
   none.
@@ -1787,7 +1792,11 @@ notices:
   client's summary (§5.13), and for any other connection the summary that the
   panel's inspector shows: the summary of its settings when the catalog
   describes its protocol (§5.2), else its protocol, role and state, also while
-  the canvas holds no catalog (§5.13); the links; the shared and external
+  the canvas holds no catalog (§5.13), the word of its status pill (`DRAFT` for a
+  draft and `Disabled` for a disabled connection, else its health's product
+  word, §5.13) and its hover text; the links, each with its hover text as the
+  panel words it (§5.7, §5.13); the add flow's draft connection, worded as a
+  draft (§5.13); the shared and external
   systems, each with its label, what it presents, its kind and its inspector's
   rows as the panel's card of the system words them (§5.13); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the

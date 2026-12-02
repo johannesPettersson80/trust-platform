@@ -8,7 +8,7 @@ import { plantMatchesSearch } from "../plant/search";
 import { plantStatePresentation } from "../plant/nodeState";
 import { protocolColor } from "./protocolMeta";
 import { t } from "./theme";
-import type { NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
+import type { NCAddDraft, NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
 
 const EP_W = 110;
 const EP_H = 78;
@@ -81,8 +81,14 @@ export interface DraftEndpoint {
   protocol: string;
 }
 
-function injectDraft(hosts: readonly NCHost[], draft: DraftEndpoint | undefined): readonly NCHost[] {
-  if (!draft) {
+function injectDraft(
+  hosts: readonly NCHost[],
+  draft: DraftEndpoint | undefined,
+  addDraft: NCAddDraft | undefined
+): readonly NCHost[] {
+  // The draft's name, role, health, detail and words are the server's (specification 25 §5.13); placing it at the
+  // drop is presentation.
+  if (!draft || !addDraft) {
     return hosts;
   }
   const add = (rt: NCRuntime): NCRuntime =>
@@ -92,13 +98,10 @@ function injectDraft(hosts: readonly NCHost[], draft: DraftEndpoint | undefined)
           endpoints: [
             ...rt.endpoints,
             {
+              ...addDraft,
               id: `draft:${draft.protocol}`,
               kind: "field",
               protocol: draft.protocol,
-              name: "New device",
-              role: "draft",
-              health: "pending",
-              detail: "Draft: configure and Apply",
               dimmed: false,
             },
           ],
@@ -116,7 +119,7 @@ export function buildGraph(
   draft?: DraftEndpoint,
   editMode = false
 ): { nodes: Node[]; edges: Edge[] } {
-  const hostsWithDraft = injectDraft(graph.hosts, draft);
+  const hostsWithDraft = injectDraft(graph.hosts, draft, graph.addDraft);
   const nodes: Node[] = [];
   const endpointParent = new Map<string, string>();
   const knownIds = new Set<string>();
@@ -201,6 +204,9 @@ export function buildGraph(
           browseTarget: ep.browseTarget,
           adsSummary: ep.adsSummary,
           summary: ep.summary,
+          // Whether it is a draft and the word of its status pill, as the server words them (specification 25 §5.15).
+          draft: ep.draft,
+          stateWord: ep.stateWord,
           category: ep.category,
           profile: ep.profile,
           display_name: ep.display_name,
@@ -247,6 +253,7 @@ export function buildGraph(
           feedbackTargets: plant.feedbackTargets,
           role: "SIMULATED PLANT",
           state: state.primary,
+          stateWord: state.primary,
           secondaryStates: state.secondary,
           liveSample: qualifiedPlantLiveSample(plant),
           savedConfigurationRevision: plant.savedConfigurationRevision,
@@ -427,7 +434,7 @@ export function buildGraph(
 
   // ---- Wiring channel: each wire gets its own lane (height) so the horizontal
   // runs never overlap; mesh peers share one fabric bus. ----
-  const meshEndpoints: Array<{ id: string; cx: number; status: string; detail: string }> = [];
+  const meshEndpoints: Array<{ id: string; cx: number; status: string; detail: string; hoverText?: string }> = [];
   for (const host of hostsWithDraft) {
     const runtimes = [...host.runtimes, ...host.containers.flatMap((c) => c.runtimes)];
     for (const rt of runtimes) {
@@ -438,6 +445,7 @@ export function buildGraph(
             cx: endpointCx.get(ep.id)!,
             status: ep.health,
             detail: ep.detail,
+            hoverText: ep.hoverText,
           });
         }
       }
@@ -526,6 +534,8 @@ export function buildGraph(
         dashed: !topologyIsProven(link.status),
         status: link.status,
         detail: link.detail,
+        // The status and detail on hover, as the server words them (specification 25 §5.15).
+        hoverText: link.hoverText,
         centerY: channelTop + lane * LANE_GAP,
         dimmed: linkDimmed(link),
       },
@@ -551,6 +561,7 @@ export function buildGraph(
         cx: externalCx.get(externalId)!,
         status: link.status,
         detail: link.detail ?? "",
+        hoverText: link.hoverText,
       }];
     });
     const truthRows = meshPeerDrops.length > 0 ? meshPeerDrops : meshEndpoints;
@@ -607,7 +618,7 @@ export function buildGraph(
           color: endpointColor,
           dashed: meshDraft,
           ...(meshPeerDrops.length === 0
-            ? { status: e.status, detail: e.detail }
+            ? { status: e.status, detail: e.detail, hoverText: e.hoverText }
             : {}),
         },
       });
@@ -631,6 +642,7 @@ export function buildGraph(
           dashed: meshDraft || !topologyIsProven(peer.status),
           status: peer.status,
           detail: peer.detail,
+          hoverText: peer.hoverText,
         },
       });
     }
