@@ -1,7 +1,7 @@
 //! Diagnostics publishing helpers.
 
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use tower_lsp::jsonrpc::{Error as JsonRpcError, ErrorCode, Result as JsonRpcResult};
@@ -108,7 +108,15 @@ fn document_diagnostic_result_with_ticket(
     }
 
     let uri = params.text_document.uri;
-    let Some(doc) = state.ensure_document(&uri) else {
+    // A file outside every project folder is in the analysis only while it is open (specification
+    // 14 §7.2.1). VS Code pulls a closing document's diagnostics once more, and the server may take
+    // that pull after the close, so a pull never reads such a file back from disk.
+    let doc = match state.get_document(&uri) {
+        Some(doc) => Some(doc),
+        None if state.project_folder_holds(&uri) => state.ensure_document(&uri),
+        None => None,
+    };
+    let Some(doc) = doc else {
         return Ok(empty_document_diagnostic_report());
     };
 
@@ -188,6 +196,49 @@ pub(crate) fn workspace_diagnostic(
     workspace_diagnostic_with_ticket(state, params, request_ticket)
 }
 
+/// The client's previous result ids of a workspace report (specification 14 §6.2). A client may
+/// spell a file's URI otherwise than the server reported it: VS Code sends back `file:///c%3A/...`
+/// for `file:///C:/...` and `%28` for a parenthesis. A URI that is not among the ids as the server
+/// spells it is therefore looked up by its decoded path, in a map built at the first such lookup.
+struct PreviousResultIds {
+    by_uri: HashMap<Url, String>,
+    by_path: Option<HashMap<PathBuf, String>>,
+}
+
+impl PreviousResultIds {
+    fn new(by_uri: HashMap<Url, String>) -> Self {
+        Self {
+            by_uri,
+            by_path: None,
+        }
+    }
+
+    /// Whether the client's previous id for `uri`'s file is `result_id`.
+    fn matches(&mut self, uri: &Url, result_id: &str) -> bool {
+        if let Some(previous) = self.by_uri.get(uri) {
+            return previous == result_id;
+        }
+        let Some(path) = uri_to_path(uri) else {
+            return false;
+        };
+        let by_uri = &self.by_uri;
+        self.by_path
+            .get_or_insert_with(|| {
+                by_uri
+                    .iter()
+                    .filter_map(|(uri, id)| Some((uri_to_path(uri)?, id.clone())))
+                    .collect()
+            })
+            .get(&path)
+            .is_some_and(|previous| previous == result_id)
+    }
+
+    /// The URIs that the client supplied ids for, as it spelled them.
+    fn into_uris(self) -> impl Iterator<Item = Url> {
+        self.by_uri.into_keys()
+    }
+}
+
 fn workspace_diagnostic_with_ticket(
     state: &ServerState,
     params: WorkspaceDiagnosticParams,
@@ -197,10 +248,13 @@ fn workspace_diagnostic_with_ticket(
         return Err(content_modified_error());
     }
 
-    let mut previous = std::collections::HashMap::new();
-    for entry in params.previous_result_ids {
-        previous.insert(entry.uri, entry.value);
-    }
+    let mut previous = PreviousResultIds::new(
+        params
+            .previous_result_ids
+            .into_iter()
+            .map(|entry| (entry.uri, entry.value))
+            .collect(),
+    );
 
     let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -230,10 +284,7 @@ fn workspace_diagnostic_with_ticket(
             )
             .ok_or_else(content_modified_error)?;
 
-        if previous
-            .get(&doc.uri)
-            .is_some_and(|prev| prev == &result_id)
-        {
+        if previous.matches(&doc.uri, &result_id) {
             items.push(WorkspaceDocumentDiagnosticReport::Unchanged(
                 WorkspaceUnchangedDocumentDiagnosticReport {
                     uri: doc.uri.clone(),
@@ -295,7 +346,7 @@ fn workspace_diagnostic_with_ticket(
         let result_id = state
             .store_diagnostics(uri.clone(), content_hash, diagnostic_hash, request_ticket)
             .ok_or_else(content_modified_error)?;
-        if previous.get(&uri).is_some_and(|prev| prev == &result_id) {
+        if previous.matches(&uri, &result_id) {
             items.push(WorkspaceDocumentDiagnosticReport::Unchanged(
                 WorkspaceUnchangedDocumentDiagnosticReport {
                     uri: uri.clone(),
@@ -323,7 +374,7 @@ fn workspace_diagnostic_with_ticket(
     // (specification 14 §6.2): an empty report clears a file's diagnostics, and without a result id
     // the client stops sending one for it, so the next report names it no more.
     let unreported = previous
-        .into_keys()
+        .into_uris()
         .filter(|uri| !seen.contains(uri))
         .collect();
     for uri in state.uncovered_files(unreported) {

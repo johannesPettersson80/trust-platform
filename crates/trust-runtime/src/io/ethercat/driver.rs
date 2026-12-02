@@ -2,11 +2,12 @@ pub struct EthercatIoDriver {
     config: EthercatConfig,
     bus: Box<dyn EthercatBus>,
     /// The input path's health: the discovery, the input image's size and the reads' failures
-    /// under `on_error`.
+    /// under `on_error`, each failure until the next read that completes within `timeout_ms`.
     input: IoDriverHealth,
     /// The output path's health, on which a safe-state handoff's confirmation depends
     /// (specification 11, safe-state handoff confirmation): the discovery, the output image's
-    /// size and the writes' failures under `on_error`.
+    /// size and the writes' failures under `on_error`, each failure until the next write that
+    /// completes within `timeout_ms`.
     output: IoDriverHealth,
     /// The cycle-time warning of the last read that completed within `timeout_ms`: telemetry,
     /// which degrades the reported health until a read within `cycle_warn_ms` ends it.
@@ -14,6 +15,10 @@ pub struct EthercatIoDriver {
     /// The cycle-time warning of the last write that completed within `timeout_ms`, as for reads.
     slow_write: Option<SmolStr>,
     discovered: bool,
+    /// The discovered process image's mismatch with the configuration, once a discovery found
+    /// one: it refuses every later read and write until the runtime builds the driver again
+    /// (specification 11, the EtherCAT driver).
+    layout_mismatch: Option<SmolStr>,
     discovery_message: SmolStr,
 }
 
@@ -48,6 +53,7 @@ impl EthercatIoDriver {
             slow_read: None,
             slow_write: None,
             discovered: false,
+            layout_mismatch: None,
             discovery_message: SmolStr::new("ethercat discovery pending"),
         })
     }
@@ -72,7 +78,14 @@ impl EthercatIoDriver {
         ))
     }
 
+    /// Discovers the chain at the first exchange. A chain whose process image differs in size
+    /// from the configuration's refuses that exchange and every later one, a safe state's write
+    /// among them, without a new discovery: running on would exchange the channels in another
+    /// layout (specification 11, the EtherCAT driver).
     fn ensure_discovered(&mut self) -> Result<(), RuntimeError> {
+        if let Some(mismatch) = &self.layout_mismatch {
+            return Err(RuntimeError::IoAddress(mismatch.clone()));
+        }
         if self.discovered {
             return Ok(());
         }
@@ -106,6 +119,7 @@ impl EthercatIoDriver {
                 self.config.expected_input_bytes,
                 self.config.expected_output_bytes
             ));
+            self.layout_mismatch = Some(message.clone());
             self.set_paths(IoDriverHealth::Faulted {
                 error: message.clone(),
             });
@@ -152,9 +166,9 @@ impl EthercatIoDriver {
     }
 
     /// An exchange that the bus completed after `elapsed`. Past `timeout_ms` it failed, under
-    /// `on_error`. Within it, it completed: past `cycle_warn_ms` its cycle-time warning degrades
-    /// the reported health as telemetry, and an exchange of its kind within `cycle_warn_ms` ends
-    /// the warning (specification 11, the EtherCAT driver).
+    /// `on_error`. Within it, it completed: it ends its path's failure, past `cycle_warn_ms` its
+    /// cycle-time warning degrades the reported health as telemetry, and an exchange of its kind
+    /// within `cycle_warn_ms` ends the warning (specification 11, the EtherCAT driver).
     fn enforce_timing(
         &mut self,
         exchange: Exchange,
@@ -172,6 +186,7 @@ impl EthercatIoDriver {
             );
             return self.handle_io_error(exchange, err);
         }
+        *self.path(exchange) = IoDriverHealth::Ok;
         let warning = (elapsed > self.config.cycle_warn).then(|| {
             SmolStr::new(format!(
                 "ethercat {} cycle {:.3}ms exceeded {:.3}ms",

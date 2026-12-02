@@ -1101,13 +1101,19 @@ product contracts into IEC language decisions or deviations.
   confirmation). A read or write past `timeout_ms` is a failure.
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
-  because continuing would reinterpret channel layout. Warn and ignore may
-  keep the resource running only when the image shape remains valid, and must
-  preserve the failure detail in degraded health. A read's failure concerns
-  the input path: it degrades or faults the driver's health, not its output
-  path. The driver's health is the most severe of its input path, its output
-  path and its cycle-time warnings: the output path's on a tie, and a path's
-  before a warning's.
+  because continuing would reinterpret channel layout. The driver discovers
+  the chain at its first read or write. After a mismatch it refuses every read
+  and write with that fault, a safe state's write among them, without
+  exchanging with the bus or discovering it again, until the runtime builds
+  the driver again when it next starts the program, a restart's reload among
+  them. Warn and ignore may keep the resource running only when the image
+  shape remains valid, and must preserve the failure detail in degraded health
+  until the next read or write of the same kind completes within `timeout_ms`,
+  which restores its path, as a Modbus write and a sysfs handoff do. A read's
+  failure concerns the input path: it degrades or faults the driver's health,
+  not its output path. The driver's health is the most severe of its input
+  path, its output path and its cycle-time warnings: the output path's on a
+  tie, and a path's before a warning's.
 - Non-mock adapters are backed by EtherCrab hardware transport on unix targets
   and, with EtherCrab's `no_std` build, on chips with an Ethernet controller
   (specification 34, ARCH-11; owner, 16 October 2026). EtherCAT takes the
