@@ -392,9 +392,17 @@ fn a_paused_program_stops_like_a_running_one_and_a_failed_start_faults() {
         json!("retain store error 'checkpoint unreadable'")
     );
 
-    let _ = fixture.call(&mut runner, &restart(5, "cold"));
+    // The failed start loaded nothing, so the next warm start reads the checkpoint again
+    // (specification 11 §6.7).
+    let _ = fixture.take_calls();
+    let _ = fixture.call(&mut runner, &restart(5, "warm"));
     assert_eq!(runner.resource_state(), ResourceState::Running);
     assert_eq!(runner.last_error(), None);
+    assert_eq!(
+        fixture.take_calls().first(),
+        Some(&after_stop(RestartMode::Warm)),
+        "a warm start after a failed start restores the checkpoint"
+    );
 }
 
 #[test]

@@ -411,7 +411,8 @@ fn a_stop_saves_and_the_next_power_on_restores() {
 /// had when the resource or configuration was stopped"; specification 11 §6.7). The save interval
 /// is an hour, so only the save after the scan at 10 ms writes the checkpoint, 5, while the program
 /// counts on to 7. Catches a restart from the program's values that reads the checkpoint, which
-/// gave back 5 and lost the two batches counted since the save.
+/// gave back 5 and lost the two batches counted since the save. Which source a restart takes is
+/// the runner's choice, pinned by its contract tests.
 #[test]
 fn a_warm_restart_in_place_keeps_what_the_program_counted_since_the_last_save() {
     let bytes = image();

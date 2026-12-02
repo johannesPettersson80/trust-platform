@@ -167,9 +167,10 @@ where
     /// values its retained variables hold, the values they had when the restart stopped the program
     /// (IEC 61131-3 §6.5.6.1). A warm restart in place reads no checkpoint, which holds the values of
     /// the last save; the checkpoint is the source of a start after a stop or a power loss
-    /// (specification 11 §6.7). The retained values the restart dropped or migrated are recorded at
-    /// the program's current time, the task timing starts again at the program's time after the
-    /// restart, the scan count starts again and the fault is cleared. The state stays as it is.
+    /// (specification 11 §6.7), so it drops or migrates no retained value; the retain events the
+    /// cycle reports are recorded at the program's current time. The task timing starts again at
+    /// the program's time after the restart, the scan count starts again and the fault is cleared.
+    /// The state stays as it is.
     fn restart_in_place(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
         // A recording ends at a restart (specification 48 RU-59).
         self.end_trace(TraceEnd::Restarted);
