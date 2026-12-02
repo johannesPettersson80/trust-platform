@@ -207,9 +207,9 @@ Only a timer's time base starts over, so its first call after the restart adds n
 (specification 10 §4.8).
 
 On an ESP32-C6 chip, `mode = "file"` saves the retained values into the chip's checkpoint flash, so
-`path` is not used there. The chip saves at `save_interval_ms` and at stop or shutdown, and a reset or
-a warm restart restores the newest complete save. An interrupted save loses at most the save in
-progress. A retained image larger than 16,300 bytes cannot be saved on the C6.
+`path` is not used there. The chip saves at `save_interval_ms` and at stop or shutdown. A reset, and a
+warm start after a stop, restore the newest complete save; a warm restart of a running program keeps
+the values it holds, as on a computer. An interrupted save loses at most the save in progress. A retained image larger than 16,300 bytes cannot be saved on the C6.
 
 ### `[runtime.watchdog]` (watchdog and fault policy)
 

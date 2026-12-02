@@ -739,6 +739,43 @@ fn the_retain_guide_keeps_the_total_over_a_warm_restart_and_a_stop() {
 }
 
 #[test]
+fn a_warm_restart_keeps_the_total_the_program_holds_not_the_last_save() {
+    // Specification 11 §6.7 (IEC 61131-3 §6.5.6.1, "the values the variables had when the
+    // resource or configuration was stopped"): a warm restart of a running program gives
+    // TotalParts the value it holds, and retain.bin is the source of a warm start after a stop or
+    // a power loss only. With saves a minute apart, the file holds the total that the stop saved
+    // while the program counts on from it, so a restart that read the file would go back to that
+    // total. The warm restart keeps the total and starts ShiftParts over, so their difference is
+    // at least the total read before it. Catches a warm restart in place that restores retain.bin,
+    // as trust-runtime's did, which lost every part counted since the last save.
+    let mut runtime = ExampleRuntime::new("retain_counter")
+        .edit_source(
+            "runtime.toml",
+            "save_interval_ms = 1000",
+            "save_interval_ms = 60000",
+        )
+        .start();
+    parts_when(&runtime, "two runs", |(total, _)| total >= 2);
+    stop(&mut runtime);
+    runtime.start_again(&["--restart", "warm"]);
+    let (total, shift) = parts_when(&runtime, "three runs after the warm start", |(_, shift)| {
+        shift >= 3
+    });
+
+    runtime.ctl_ok(&["restart", "warm"]);
+    let (after, after_shift) = parts_when(
+        &runtime,
+        "a run after the warm restart",
+        |(_, shift_after)| shift_after >= 1 && shift_after < shift,
+    );
+    assert!(
+        after - after_shift >= total,
+        "the warm restart keeps the {total} parts the program held, not the total the stop saved: \
+         {after} with {after_shift} runs after"
+    );
+}
+
+#[test]
 fn filling_line_example_keeps_the_level_in_its_band_while_started() {
     // examples/filling_line/README.md: while the line runs, `LevelController` fills below its dead
     // band of 65 % to 75 % around the target 70 %, drains above it and does neither inside it;

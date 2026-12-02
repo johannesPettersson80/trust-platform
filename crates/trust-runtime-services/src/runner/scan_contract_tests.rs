@@ -167,7 +167,7 @@ fn a_failing_scan_halts_the_program_until_a_restart_recovers_it() {
     assert_eq!(
         fixture.take_calls(),
         [
-            restart_from(RetainSource::Checkpoint),
+            restart_from(RetainSource::Memory),
             timing(40),
             scan(40, None)
         ],
@@ -198,7 +198,7 @@ fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
     assert_eq!(runner.last_error(), Some(unreadable.clone()));
     assert_eq!(
         fixture.take_calls(),
-        [restart_from(RetainSource::Checkpoint)],
+        [restart_from(RetainSource::Memory)],
         "the failed restart halts without a fault action and without a scan, as on the host"
     );
 
