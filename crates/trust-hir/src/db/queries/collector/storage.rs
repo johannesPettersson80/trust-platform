@@ -46,9 +46,10 @@ impl SymbolCollector<'_> {
                     }
                     byte_bits(end)
                 }
-                Type::Struct { fields, .. } => fields.iter().try_fold(0u128, |total, field| {
-                    total.checked_add(byte_bits(self.storage_bits(field.type_id, stack)?)?)
-                }),
+                // A structure without relative addresses spans its `SIZEOF`: the layout of its pack
+                // mode, natural alignment by default, its padding included, as everywhere it
+                // lies (specification 29 §1).
+                Type::Struct { .. } => u128::from(self.sizeof_type_bytes(id)?).checked_mul(8),
                 Type::Union { variants, .. } => {
                     variants.iter().try_fold(0u128, |largest, field| {
                         Some(largest.max(byte_bits(self.storage_bits(field.type_id, stack)?)?))

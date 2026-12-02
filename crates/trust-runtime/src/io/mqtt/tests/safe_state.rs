@@ -3,8 +3,12 @@
 //! unconfirmed while the session is not running. The tests build a program, so they need the
 //! toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use super::broker::{Answer, Broker};
-use super::{at, start, MqttIoDriver};
+use super::{at, eventually, start, MqttIoDriver};
+use crate::io::mqtt::STOP_WAIT;
 use crate::io::{IoAddress, IoSafeState};
 use crate::value::Value;
 use crate::CompiledRuntime;
@@ -45,6 +49,39 @@ fn mqtt_safe_state_handoff_succeeds_when_worker_confirms_publish() {
     broker.wait_for("safe state on line/out", |record| {
         record.published("line/out") == [vec![0x5A]]
     });
+}
+
+/// A runtime that ends its process after a deliberate stop drops the driver right after the safe
+/// state: the drop returns once the worker has sent the safe state and DISCONNECT and closed the
+/// connection, or at its bound of 200 ms (specification 32 §8). Catches checklist G385, a drop that
+/// returned at once: the multi-driver example's runtime exited after `shutdown --exit` before its
+/// worker sent the confirmed safe state, and the broker never received it (CI run 46812994463);
+/// and a worker that never tells the drop it ended, so every stop waits the whole bound.
+#[test]
+fn the_drop_after_a_safe_state_returns_once_the_worker_sent_it() {
+    let broker = Broker::start();
+    let driver = start(&at(&broker, "topic_out = \"line/out\""));
+    broker.wait_for("subscription", |record| record.subscriptions.len() == 1);
+    let shared = Arc::clone(&driver.shared);
+    let mut runtime = runtime_with_safe_state(driver, "mqtt-safe-state");
+    runtime
+        .apply_io_safe_state()
+        .expect("a running session confirms the safe state");
+    let dropped = Instant::now();
+    drop(runtime);
+    let took = dropped.elapsed();
+    let ended = shared.lock().ended;
+    assert!(
+        ended || took >= STOP_WAIT,
+        "the drop returned after {took:?}, before the worker ended and before its bound"
+    );
+    eventually("the worker's end", || shared.lock().ended);
+    broker.wait_for("DISCONNECT", |record| record.disconnects == 1);
+    assert_eq!(
+        broker.record(|record| record.published("line/out")),
+        [vec![0x5A]],
+        "the safe state went out before DISCONNECT"
+    );
 }
 
 /// While the session waits for its CONNACK, a safe-state handoff is unconfirmed even under `warn`,
