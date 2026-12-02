@@ -3,6 +3,7 @@
 //! project is analyzed on its own (§10.2), seeing its library folders but no other project.
 
 use super::*;
+use crate::handlers::workspace::opens_an_unseen_project;
 use tower_lsp::lsp_types::{NumberOrString, Url};
 
 /// Line A's program, whose pump the line's own file declares.
@@ -434,4 +435,101 @@ async fn a_library_folder_that_its_project_names_asks_for_no_index_pass() {
             "{file} asks for no index pass"
         );
     }
+}
+
+/// Specification 14 §7.6: a nested project whose config file is removed without a watcher event is
+/// no project from the index pass that its document's open asks for. Judged in its own project,
+/// `line/Line.st`'s `PROGRAM Main` is clean; once its config file is gone, the open asks for a
+/// pass, after which the file is judged in the root project beside the root's `Main` (E104), and it
+/// asks for no further pass. Catches a server that keeps a removed project until an event or a
+/// restart.
+#[tokio::test]
+async fn a_project_folder_whose_config_file_left_without_an_event_is_no_project_from_its_documents_open(
+) {
+    const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
+    let base = layout(
+        "nested-projects-config-removed",
+        &[
+            ("Main.st", MAIN),
+            ("line/trust-lsp.toml", "[project]\n"),
+            ("line/Line.st", MAIN),
+        ],
+    );
+    let state = index_folder(&base).await;
+    let first = errors(&state, "line/Line.st");
+    assert!(
+        first.iter().all(|line| !line.starts_with("E104")),
+        "its own project first: {first:?}"
+    );
+    std::fs::remove_file(base.join("line").join("trust-lsp.toml")).expect("remove its config");
+    let doc = document(&state, "line/Line.st");
+    state.open_document(doc.uri.clone(), 1, doc.content.clone());
+    assert!(
+        opens_an_unseen_project(&state, &doc.uri),
+        "the open asks for an index pass"
+    );
+
+    index_workspace(&test_client(), &state).await;
+    let after = errors(&state, "line/Line.st");
+    assert!(
+        after.iter().any(|line| line.starts_with("E104")),
+        "judged in the root project after the pass: {after:?}"
+    );
+    assert!(
+        !opens_an_unseen_project(&state, &doc.uri),
+        "and it asks for no further pass"
+    );
+}
+
+/// Specification 14 §7.6 and §7.2.1: a file opened from outside every workspace folder is in no
+/// project folder of the workspace, so its open asks for no index pass, though its own folder holds
+/// a config file. Catches a check that asks for a pass at every open of such a file.
+#[tokio::test]
+async fn a_document_outside_every_workspace_folder_asks_for_no_index_pass() {
+    let base = layout(
+        "nested-projects-outside-root",
+        &[("Main.st", "PROGRAM Main\nEND_PROGRAM\n")],
+    );
+    let outside = layout(
+        "nested-projects-outside-file",
+        &[
+            ("trust-lsp.toml", "[project]\n"),
+            ("Other.st", "PROGRAM Other\nEND_PROGRAM\n"),
+        ],
+    );
+    let state = index_folder(&base).await;
+    let uri = Url::from_file_path(outside.join("Other.st")).expect("a file uri");
+    state.open_document(uri.clone(), 1, "PROGRAM Other\nEND_PROGRAM\n".to_string());
+    assert!(!opens_an_unseen_project(&state, &uri));
+}
+
+/// Specification 14 §7.6: the indexing searches no folder through a symbolic link, so it forms no
+/// project in a linked folder that holds a config file, and a document opened there asks for no
+/// index pass, before and after one: the check stops at the link as the indexing does. Catches a
+/// check that follows the link, finds a project that the indexing never forms and asks for a pass
+/// at every open.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_folder_with_a_config_file_asks_for_no_index_pass() {
+    let target = layout(
+        "nested-projects-link-target",
+        &[
+            ("trust-lsp.toml", "[project]\n"),
+            ("Linked.st", "PROGRAM Linked\nEND_PROGRAM\n"),
+        ],
+    );
+    let base = layout(
+        "nested-projects-link-root",
+        &[("Main.st", "PROGRAM Main\nEND_PROGRAM\n")],
+    );
+    std::os::unix::fs::symlink(&target, base.join("linked")).expect("a link");
+    let state = index_folder(&base).await;
+    let uri = Url::from_file_path(base.join("linked").join("Linked.st")).expect("a file uri");
+    state.open_document(uri.clone(), 1, "PROGRAM Linked\nEND_PROGRAM\n".to_string());
+    assert!(
+        !opens_an_unseen_project(&state, &uri),
+        "no pass for a linked folder"
+    );
+    index_workspace(&test_client(), &state).await;
+    assert!(!opens_an_unseen_project(&state, &uri), "nor after one");
 }

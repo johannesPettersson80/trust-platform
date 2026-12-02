@@ -502,4 +502,5 @@ async fn index_workspace_root(
 }
 
 include!("workspace/indexing_and_throttle.rs");
+include!("workspace/unseen_project.rs");
 include!("workspace/namespace_and_rename.rs");

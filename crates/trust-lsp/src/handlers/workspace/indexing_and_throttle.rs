@@ -80,52 +80,6 @@ fn nested_project(
     Some(config)
 }
 
-/// Whether the document at `uri` lies in a project folder that the projects lack, or outside one
-/// that they still hold (specification 14 §7.6): the deepest folder between the document and its
-/// workspace folder that the workspace indexing makes a project is not the document's project. The
-/// projects form when the server indexes the workspace folders, at its start and after a config
-/// file's watcher event, and a file watcher can miss a config file written at once into a new
-/// folder, or its removal; so the server judges the document's folders as the indexing does when
-/// the document opens. Before the first index pass, which forms every project, it asks for none.
-pub fn opens_an_unseen_project(state: &ServerState, uri: &Url) -> bool {
-    if !state.index_first_pass_done() {
-        return false;
-    }
-    let Some(path) = uri_to_path(uri) else {
-        return false;
-    };
-    let Some(root) = state
-        .workspace_folders()
-        .iter()
-        .filter_map(uri_to_path)
-        .filter(|root| path.starts_with(root))
-        .max_by_key(|root| root.components().count())
-    else {
-        return false;
-    };
-    let Ok(relative) = path.strip_prefix(&root) else {
-        return false;
-    };
-    let config = ProjectConfig::load_with(&root, state.config_load_options());
-    let mut libraries = ServerState::in_tree_library_folders(&root, &config);
-    let mut project = root.clone();
-    let mut folder = root.clone();
-    let mut components: Vec<_> = relative.components().collect();
-    components.pop();
-    for component in components {
-        folder.push(component);
-        if should_skip_dir(&folder) {
-            return false;
-        }
-        if CONFIG_FILES.iter().any(|name| folder.join(name).is_file())
-            && nested_project(state, &mut libraries, &folder).is_some()
-        {
-            project = folder.clone();
-        }
-    }
-    !state.is_project_folder_of(uri, &project)
-}
-
 async fn start_progress(client: &Client, root_uri: &Url, total: usize) -> Option<ProgressToken> {
     let token = ProgressToken::String(format!("trustlsp-index-{}", root_uri));
     let params = WorkDoneProgressCreateParams {

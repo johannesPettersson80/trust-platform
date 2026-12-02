@@ -91,6 +91,14 @@ deactivate state
 handlers -> client : publishDiagnostics
 handlers --> lsp
 deactivate handlers
+lsp -> handlers : form_unseen_project(client, state, uri)
+note right of handlers
+  14 §7.6: after the first index pass, when the document's
+  folders hold a project config that no project has yet, or
+  no longer hold its project's, one background index pass
+  (judged again under the background permit), then a
+  diagnostics refresh
+end note
 deactivate lsp
 
 ...

@@ -816,12 +816,7 @@ program execution or an IEC 61131-3 deviation.
   folder may hold any number of projects: a folder of examples, a repository, a user's folder of several PLC
   projects. A file outside every project folder belongs to the project whose library folder holds it (§7.6.4),
   and a file that no library folder holds either, a file opened from another folder, belongs while it is open
-  (§7.2.1) to the root project of the first workspace folder. The server forms the projects when it indexes the
-  workspace folders: at its start, after a watcher event of a config file, and when a document opens whose folders,
-  judged as the indexing judges them, give it another project than the one it has. A file watcher can miss a config
-  file written at once into a new folder, or its removal, so a project folder made while the server runs forms at
-  the latest when one of its files opens (30 November 2026: the snippet test's folder stayed in the root project for
-  30 s when VS Code reported no event for its new `trust-lsp.toml`).
+  (§7.2.1) to the root project of the first workspace folder.
 - **Each project is analyzed on its own**, as each PLC project of a TwinCAT or CODESYS solution is compiled on its
   own: a file's names resolve among the files of its own project and of the project's library folders (below),
   never among another project's files (§10.2), and its configuration (`[diagnostics]`, `stdlib`, its library
@@ -830,7 +825,15 @@ program execution or an IEC 61131-3 deviation.
   references and rename in one project never reach another. A nested project's `vendor_profile` does not change
   the language rules, which follow the workspace folders' configurations (below).
 - The server finds the projects when it indexes a workspace folder, and again when a config file is created,
-  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed.
+  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed. A file
+  watcher can miss a config file written at once into a new folder, or its removal, so the server also judges the
+  folders of a document that opens, after the first index pass, with the configurations it holds and as the
+  indexing judges them: up to a folder that the indexing skips or reaches through a symbolic link. When they hold a
+  config file that no project has yet and that no project names as its library, or no longer hold the config file
+  of the document's project, it indexes again, once for the documents that it judges while a pass waits; it loads
+  no configuration for the judgement. A project folder made while the server runs therefore forms at the latest
+  when one of its files opens after its config file was written (30 November 2026: the snippet test's folder stayed
+  in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
 - A changed configuration takes effect at once. When the server indexes again after a config file changed, a
   document that is not open and that no project folder of the new configurations holds leaves the project, as a
   closed document outside every project folder does (§7.2.1): the files of a `[[libraries]]` entry, a
