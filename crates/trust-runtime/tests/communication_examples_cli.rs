@@ -661,8 +661,11 @@ fn the_ethercat_example_maps_its_mock_input_to_its_output() {
     // adapter, and the safe state at a deliberate stop): the mock reports the input bytes
     // ["01", "00"], whose first sets %IX0.0 (DI0); the program copies it to DO0 at %QX0.0. The
     // resource runs without a fault, and `shutdown --exit` ends the process with success after the
-    // safe state is written. Catches a mock that does not report its bytes, a chain mapped in
-    // another layout, and a stop that fails on the chain.
+    // safe state is written, which the log records with `runtime_safe_state_applied`, %QX0.0
+    // FALSE (the README's step 6; specification 11, the runtime's structured logging: the stop's
+    // events are logged before `runtime_exit`). Catches a mock that does not report its bytes, a
+    // chain mapped in another layout, a stop that fails on the chain, and a safe-state event that
+    // the exit loses (G381: until 2 December 2026 the log's thread was not waited for).
     let mut runtime = ExampleRuntime::new("communication/ethercat").start();
     runtime.wait_for_snapshot(WAIT, "%IX0.0 and %QX0.0 to read TRUE", |s| {
         s.text("%IX0.0") == "Bool(true)" && s.text("%QX0.0") == "Bool(true)"
@@ -674,6 +677,16 @@ fn the_ethercat_example_maps_its_mock_input_to_its_output() {
         status.success(),
         "the runtime ends with success after shutdown --exit: {status}\n{}",
         runtime.diagnostics()
+    );
+    let events = runtime.logged_events();
+    let applied = events
+        .iter()
+        .find(|event| event["event"] == "runtime_safe_state_applied")
+        .unwrap_or_else(|| panic!("the log records the safe state\n{}", runtime.diagnostics()));
+    assert_eq!(
+        applied["data"]["outputs"],
+        serde_json::json!([{"address": "%QX0.0", "value": "Bool(false)"}]),
+        "{applied}"
     );
 }
 
