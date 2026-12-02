@@ -355,8 +355,14 @@ impl SymbolCollector<'_> {
                         end = end.max(field_end);
                     }
                     u64::try_from(end.div_ceil(8)).ok()
-                } else if let Some(mode) = self.table.struct_pack(type_id) {
-                    // A packed structure is laid out by its pack mode (specification 02 §3.5.2).
+                } else {
+                    // A packed structure is laid out by its pack mode (specification 02 §3.5.2),
+                    // and any other at natural alignment, its padding included (specification 29
+                    // §1).
+                    let mode = self
+                        .table
+                        .struct_pack(type_id)
+                        .unwrap_or(crate::types::NATURAL_PACK_MODE);
                     let mut members = Vec::with_capacity(fields.len());
                     for field in fields {
                         members.push((
@@ -365,13 +371,6 @@ impl SymbolCollector<'_> {
                         ));
                     }
                     crate::types::packed_layout(&members, mode).map(|layout| layout.size)
-                } else {
-                    let mut total = 0u64;
-                    for field in fields {
-                        total = total
-                            .checked_add(self.sizeof_type_bytes_inner(field.type_id, stack)?)?;
-                    }
-                    Some(total)
                 }
             }
             Type::Union { variants, .. } => {
@@ -402,10 +401,10 @@ impl SymbolCollector<'_> {
         result
     }
 
-    /// The alignment a member of type `type_id` keeps in a packed structure (specification 02
-    /// §3.5.2): an elementary value's size, 1 for a `STRING`, 2 for a `WSTRING`, the address width
-    /// for a reference or a pointer, an array's element's, and a structure's largest member
-    /// alignment, at most its own pack mode's.
+    /// The alignment a member of type `type_id` keeps in a structure (specification 02 §3.5.2,
+    /// specification 29 §1): an elementary value's size, 1 for a `STRING`, 2 for a `WSTRING`, the
+    /// address width for a reference or a pointer, an array's element's, and a structure's largest
+    /// member alignment, at most its own pack mode's.
     fn sizeof_alignment(&self, type_id: TypeId) -> Option<u64> {
         let mut stack = Vec::new();
         self.sizeof_alignment_inner(type_id, &mut stack)

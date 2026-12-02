@@ -98,21 +98,25 @@ impl LanguageServer {
         uri
     }
 
-    /// The codes of the diagnostics that a pull for `uri` answers.
-    fn codes(&mut self, uri: &str) -> Vec<String> {
+    /// The codes of the diagnostics that a pull for `uri` answers in a full report; `None` for any
+    /// other answer. The server answers a read that a later change overtakes with an error
+    /// (`ContentModified`), which proves nothing, so the caller asks again.
+    fn codes(&mut self, uri: &str) -> Option<Vec<String>> {
         let report = self.request(
             "textDocument/diagnostic",
             json!({ "textDocument": { "uri": uri } }),
         );
-        report["result"]["items"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item["code"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        let result = &report["result"];
+        if result["kind"] != json!("full") {
+            return None;
+        }
+        let items = result["items"].as_array()?;
+        Some(
+            items
+                .iter()
+                .filter_map(|item| item["code"].as_str().map(str::to_owned))
+                .collect(),
+        )
     }
 }
 
@@ -168,7 +172,10 @@ fn a_project_folder_made_while_the_server_runs_forms_when_one_of_its_files_opens
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let codes = server.codes(&uri);
-        if !codes.iter().any(|code| code == "E104") {
+        if codes
+            .as_ref()
+            .is_some_and(|codes| !codes.iter().any(|code| code == "E104"))
+        {
             break;
         }
         assert!(

@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use tower_lsp::lsp_types::notification::Progress;
 use tower_lsp::lsp_types::request::WorkDoneProgressCreate;
 use tower_lsp::lsp_types::{
-    DidChangeConfigurationParams, DidChangeWatchedFilesParams, FileChangeType, MessageType,
-    ProgressParams, ProgressParamsValue, ProgressToken, Registration, RenameFilesParams, TextEdit,
-    Url, WorkDoneProgress, WorkDoneProgressBegin, WorkDoneProgressCreateParams,
-    WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceEdit,
+    DidChangeConfigurationParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
+    FileChangeType, MessageType, ProgressParams, ProgressParamsValue, ProgressToken, Registration,
+    RenameFilesParams, TextEdit, Url, WorkDoneProgress, WorkDoneProgressBegin,
+    WorkDoneProgressCreateParams, WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceEdit,
 };
 use tower_lsp::Client;
 use tracing::info;
@@ -75,9 +75,10 @@ pub async fn register_type_hierarchy(client: &Client) {
 
 pub async fn index_workspace(client: &Client, state: &ServerState) {
     let folders = state.workspace_folders();
-    if folders.is_empty() {
-        return;
-    }
+    // Only the listed folders' projects stay: a pass that began before the client removed a
+    // folder can have stored that folder's projects again (specification 14 §7.6). Without a
+    // folder, the pass still drops the files that the last one held.
+    state.retain_workspace_folders(&folders);
 
     let mut indexed_total = 0usize;
     let mut skipped_total = 0usize;
@@ -153,6 +154,42 @@ pub fn index_workspace_background_with_refresh(client: Client, state: Arc<Server
         refresh_diagnostics(&client, &state).await;
         refresh_semantic_tokens(&client, &state).await;
     });
+}
+
+/// Applies the client's change of its workspace folders (specification 14 §7.6): a removed folder
+/// and the projects nested below it are forgotten at once, an added folder joins, and the workspace
+/// is indexed again in the background, which forms the added folder's projects and drops the
+/// removed folders' files but the open ones (§7.2.1). A change that leaves the list as it was asks
+/// for nothing.
+pub async fn did_change_workspace_folders(
+    client: &Client,
+    state: &Arc<ServerState>,
+    params: DidChangeWorkspaceFoldersParams,
+) {
+    let listed = state.workspace_folders();
+    let removed: Vec<Url> = params
+        .event
+        .removed
+        .into_iter()
+        .map(|folder| folder.uri)
+        .collect();
+    let mut folders: Vec<Url> = listed
+        .iter()
+        .filter(|folder| !removed.contains(folder))
+        .cloned()
+        .collect();
+    for added in params.event.added {
+        if !folders.contains(&added.uri) {
+            folders.push(added.uri);
+        }
+    }
+    if folders == listed {
+        return;
+    }
+    info!("Workspace folders: {:?}", folders);
+    state.set_workspace_folders(folders.clone());
+    state.retain_workspace_folders(&folders);
+    index_workspace_background_with_refresh(client.clone(), Arc::clone(state));
 }
 
 pub fn did_change_configuration(state: &ServerState, params: DidChangeConfigurationParams) {

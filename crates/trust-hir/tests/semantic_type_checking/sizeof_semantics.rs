@@ -96,6 +96,41 @@ END_PROGRAM
     );
 }
 
+/// Specification 29 §1: a structure without `pack_mode` lies at natural alignment in a constant
+/// too. `DINT, BOOL` puts the BOOL at 4 and pads to 8, so `ARRAY[0..SIZEOF(Packet)-1] OF BYTE`
+/// ends at 7. Wrong behaviour caught: the members' sizes summed (5, ending at 4).
+#[test]
+fn test_sizeof_of_a_structure_counts_its_padding_in_array_bounds() {
+    let mut db = Database::new();
+    let file = FileId(0);
+    db.set_source_text(
+        file,
+        r#"
+TYPE Packet :
+STRUCT
+    a : DINT;
+    b : BOOL;
+END_STRUCT
+END_TYPE
+
+PROGRAM Test
+VAR
+    bytes : ARRAY[0..SIZEOF(Packet)-1] OF BYTE;
+END_VAR
+END_PROGRAM
+"#
+        .to_string(),
+    );
+
+    let symbols = db.file_symbols(file);
+    let bytes = symbols.iter().find(|s| s.name == "bytes").unwrap();
+    let type_id = symbols.resolve_alias_type(bytes.type_id);
+    let Type::Array { dimensions, .. } = symbols.type_by_id(type_id).unwrap() else {
+        panic!("expected array type");
+    };
+    assert_eq!(dimensions, &vec![(0, 7)]);
+}
+
 #[test]
 fn test_sizeof_bare_name_prefers_variable_over_top_level_type_in_array_bounds() {
     let mut db = Database::new();
@@ -382,6 +417,91 @@ fn test_relative_layout_gives_a_temporal_field_eight_bytes() {
         .any(|message| message.contains("relative structure fields overlap"))
     };
     assert!(overlaps("%B4"));
+    assert!(!overlaps("%B8"));
+}
+
+/// Specification 29 §1: a structure's padding follows each member's alignment. Worked by hand, P
+/// being the address width: `Late` (a BYTE, then `Inner`, a BOOL and a DINT: 8 bytes aligned at
+/// 4, so at 4) 12; `WithArray` (a BOOL, then two DINTs aligned at 4) 12; `WithWide` (a BYTE,
+/// then a `WSTRING[2]` of 4 bytes aligned at 2) 6; `WithSubrange` (a BYTE, then an INT subrange
+/// aligned at 2) 4; `WithUnion` (a BYTE, then a union of INT and LREAL: 8 bytes aligned at 8) 16;
+/// `WithReference` (a BOOL, then a reference of P bytes aligned at P) 2P; `Packed2` (pack mode 2:
+/// a BYTE, then `Inner` aligned at 2, so at 2) 10. Catches a nested structure aligned by its first
+/// member (9), an array aligned by its whole size (16) or at 1 (9), a `WSTRING` aligned at 1 (5),
+/// a union aligned at 1 (9), and a pack mode that does not cap a member's alignment (12).
+#[test]
+fn test_sizeof_aligns_each_kind_of_member_in_array_bounds() {
+    let mut db = Database::new();
+    let file = FileId(0);
+    db.set_source_text(
+        file,
+        r#"
+TYPE
+    Inner : STRUCT f : BOOL; d : DINT; END_STRUCT;
+    Late : STRUCT b : BYTE; inner : Inner; END_STRUCT;
+    WithArray : STRUCT b : BOOL; a : ARRAY[0..1] OF DINT; END_STRUCT;
+    WithWide : STRUCT b : BYTE; w : WSTRING[2]; END_STRUCT;
+    Small : INT(0..10);
+    WithSubrange : STRUCT b : BYTE; s : Small; END_STRUCT;
+    Choice : UNION count : INT; big : LREAL; END_UNION;
+    WithUnion : STRUCT b : BYTE; u : Choice; END_STRUCT;
+    WithReference : STRUCT b : BOOL; r : REF_TO INT; END_STRUCT;
+END_TYPE
+
+{attribute 'pack_mode' := '2'}
+TYPE Packed2 : STRUCT b : BYTE; p : Inner; END_STRUCT; END_TYPE
+
+PROGRAM Test
+VAR
+    late : ARRAY[1..SIZEOF(Late)] OF BYTE;
+    withArray : ARRAY[1..SIZEOF(WithArray)] OF BYTE;
+    withWide : ARRAY[1..SIZEOF(WithWide)] OF BYTE;
+    withSubrange : ARRAY[1..SIZEOF(WithSubrange)] OF BYTE;
+    withUnion : ARRAY[1..SIZEOF(WithUnion)] OF BYTE;
+    withReference : ARRAY[1..SIZEOF(WithReference)] OF BYTE;
+    packed2 : ARRAY[1..SIZEOF(Packed2)] OF BYTE;
+END_VAR
+END_PROGRAM
+"#
+        .to_string(),
+    );
+
+    let symbols = db.file_symbols(file);
+    let address = i64::try_from(POINTER_REFERENCE_HANDLE_SIZE_BYTES).unwrap();
+    for (name, expected) in [
+        ("late", 12),
+        ("withArray", 12),
+        ("withWide", 6),
+        ("withSubrange", 4),
+        ("withUnion", 16),
+        ("withReference", 2 * address),
+        ("packed2", 10),
+    ] {
+        let variable = symbols.iter().find(|s| s.name == name).unwrap();
+        let type_id = symbols.resolve_alias_type(variable.type_id);
+        let Type::Array { dimensions, .. } = symbols.type_by_id(type_id).unwrap() else {
+            panic!("expected array type for {name}");
+        };
+        assert_eq!(dimensions, &vec![(1, expected)], "{name}");
+    }
+}
+
+/// Specification 29 §1 and specification 02 §3.6: a structure without relative addresses spans its
+/// `SIZEOF` in a relatively addressed structure too, its padding included. `Pair` (a DINT, then a
+/// BOOL) takes bytes 0 to 7 at `p AT %B0`: a field at byte 5 lies in its padding and overlaps it,
+/// and a field at byte 8 does not. Catches the members' sizes summed (5 bytes, so byte 5 free),
+/// which `SIZEOF` contradicts.
+#[test]
+fn test_relative_layout_gives_a_nested_structure_its_padding() {
+    let overlaps = |tail_address: &str| {
+        error_messages(&format!(
+            "TYPE Pair : STRUCT d : DINT; b : BOOL; END_STRUCT; \
+             Frame : STRUCT p AT %B0 : Pair; q AT {tail_address} : BYTE; END_STRUCT; END_TYPE"
+        ))
+        .iter()
+        .any(|message| message.contains("relative structure fields overlap"))
+    };
+    assert!(overlaps("%B5"));
     assert!(!overlaps("%B8"));
 }
 

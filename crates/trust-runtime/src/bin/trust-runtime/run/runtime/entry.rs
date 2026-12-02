@@ -129,20 +129,16 @@ pub fn run_runtime(
         bundle.runtime.event_store_capacity()
     });
     let events = Arc::new(Mutex::new(VecDeque::with_capacity(event_capacity + 1)));
-    {
+    let event_log = {
         let events = events.clone();
-        let (event_tx, event_rx) = std::sync::mpsc::channel();
-        debug.set_runtime_sender(event_tx);
         let event_logger = logger.clone();
-        std::thread::spawn(move || {
-            for event in event_rx {
-                log_runtime_event(&event_logger, &event);
-                if let Ok(mut guard) = events.lock() {
-                    store_event(&mut guard, event, event_capacity);
-                }
+        EventLog::start(&debug, move |event| {
+            log_runtime_event(&event_logger, &event);
+            if let Ok(mut guard) = events.lock() {
+                store_event(&mut guard, event, event_capacity);
             }
-        });
-    }
+        })
+    };
 
     let pending_restart = Arc::new(Mutex::new(None));
     let start_gate = Arc::new(StartGate::new());
@@ -674,6 +670,9 @@ pub fn run_runtime(
     let join_result = handle
         .join()
         .map_err(|_| anyhow::anyhow!("runtime thread panicked"));
+    // The stop's events, the safe state's among them, reach the log before `runtime_exit`
+    // (specification 11, the runtime's structured logging).
+    let _ = event_log.finish(&debug, EVENT_LOG_DRAIN_LIMIT);
     // A halting fault keeps the thread alive until a stop request, so the final state is known
     // only after the join. It selects the exit status below.
     let final_state = handle.state();

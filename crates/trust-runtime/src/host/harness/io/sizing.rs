@@ -1,6 +1,7 @@
 fn type_size_bytes(type_id: TypeId, registry: &TypeRegistry) -> Result<u64, CompileError> {
-    // Process-image stride follows the selected wire codecs and field locations.
-    // Neither current storage SIZEOF nor the legacy field-sum rule describes it.
+    // Process-image stride follows the selected wire codecs and field locations, one field after
+    // another without padding; SIZEOF, which pads a structure to natural alignment, does not
+    // describe it (specification 29 §1; specification 10, external aggregate I/O strides).
     io_type_extent(type_id, registry, 0)
         .map_err(|err| CompileError::new(format!("unsupported size for I/O binding: {err}")))
 }

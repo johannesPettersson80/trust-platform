@@ -6,7 +6,8 @@
 //! exchange's outgoing bytes and reports with `sent` how many the connection took, hands every
 //! byte from the broker to `received`, and tells the exchange what became of the connection with
 //! `opened`, `open_failed` and `closed`; it decides nothing itself. When the driver is dropped it
-//! asks the exchange to end the session in order with `disconnect` and carries that to its end.
+//! asks the exchange to end the session in order with `disconnect`, carries that to its end, and
+//! tells the drop, which waits for that while a session runs, that it ended.
 //!
 //! The worker holds the shared lock only while it calls the exchange, never while it waits for the
 //! network: opening a connection blocks the worker alone, at most for the exchange's connect
@@ -147,14 +148,24 @@ pub(super) fn run(shared: &Shared, tls: Option<&TlsClient>) {
                 if let Some(closing) = connection.take() {
                     closing.close();
                 }
-                shared.to_scan.notify_all();
                 if stopping {
+                    end(shared);
                     return;
                 }
+                shared.to_scan.notify_all();
             }
-            Step::Exit => return,
+            Step::Exit => {
+                end(shared);
+                return;
+            }
         }
     }
+}
+
+/// Tells the dropped driver that the worker ended: the session is over and its connection closed.
+fn end(shared: &Shared) {
+    shared.lock().ended = true;
+    shared.to_scan.notify_all();
 }
 
 /// The exchange's next step for the worker. A dropped driver makes the exchange end the session
