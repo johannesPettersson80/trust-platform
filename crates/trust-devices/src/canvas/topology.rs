@@ -20,7 +20,8 @@ use super::local::{
 use super::views;
 use super::wire;
 use super::CANVAS_SCHEMA_VERSION;
-use crate::inputs::{Facts, TOOL_VERSION};
+use crate::gather::Reach;
+use crate::inputs::{Facts, ProjectTarget, TOOL_VERSION};
 use crate::request::RunMode;
 use crate::topology::{
     self, MergedReports, RuntimeOrigin, RuntimeReport, Topology, TopologyInputs, TopologyIssue,
@@ -34,7 +35,8 @@ pub struct CanvasTopologyRequest {
     /// The open project's configured topology (`trust-runtime comm topology`), when it read one.
     pub project: Option<Value>,
     /// The runtime that serves the canvas's live data: the runtime target, or the extension's own
-    /// simulator while the target does not answer.
+    /// simulator while the target does not answer. A target that does not answer comes with its
+    /// probe alone.
     pub primary: Option<CanvasRuntime>,
     /// Every other configured runtime (`trust.runtime.fleetEndpoints`), in its configured order.
     pub peers: Vec<CanvasRuntime>,
@@ -207,17 +209,19 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
     let configured = configured_connections(&merged);
     let catalog = catalog::of(request.schema.as_ref());
     // The facts the panel words a runtime's card by (specification 25 §5.15): the run mode, the
-    // simulator's lifecycle and failed start as the panel reads them, its speed words, and each
-    // runtime's `status` answer by its endpoint, which alone proves what its program does (§5.5).
+    // simulator's lifecycle and failed start as the panel reads them, its speed words, the project's
+    // run target with its probe, and each runtime's `status` answer by its endpoint, which alone
+    // proves what its program does (§5.5).
     let facts = Facts {
         mode: request.run_mode,
         simulator: inputs.simulator.state,
         simulator_failed: inputs.simulator.failure.is_some(),
         simulator_failure: inputs.simulator.failure.clone(),
         simulator_speed_text: request.simulator.speed_text.trim().to_owned(),
+        project_target: project_target(request),
         statuses: statuses(request),
+        simulator_endpoint: inputs.simulator.endpoint.clone(),
         tool_version: TOOL_VERSION,
-        ..Facts::default()
     };
     let mut fleet = fleet::project(
         &merged,
@@ -258,6 +262,26 @@ pub fn topology(request: &CanvasTopologyRequest) -> CanvasTopology {
         discovered,
         add_groups: add::groups(catalog.as_ref()),
     }
+}
+
+/// In online mode, the project's run target and its probe, as the panel reads them (specification
+/// 25 §5.1): the runtime that serves the live data unless it is the extension's own simulator, also
+/// when nothing answered there, so that the project's configured runtime reads `Unknown` while its
+/// target does not answer and `Authentication failed` after a refused token, never `Stopped` (§5.5).
+fn project_target(request: &CanvasTopologyRequest) -> Option<ProjectTarget> {
+    let primary = request.primary.as_ref()?;
+    let endpoint = primary.endpoint.trim();
+    let simulator = request.simulator_endpoint.as_deref().map(str::trim);
+    if request.run_mode != RunMode::Online || simulator == Some(endpoint) {
+        return None;
+    }
+    Some(ProjectTarget {
+        endpoint: endpoint.to_owned(),
+        reach: Reach::Probe(TargetProbe::from_run_target(
+            primary.status.trim(),
+            primary.auth_failure_kind.as_deref().map(str::trim),
+        )),
+    })
 }
 
 /// Each runtime's `status` answer by the endpoint that the panel's rules look it up by: only that
