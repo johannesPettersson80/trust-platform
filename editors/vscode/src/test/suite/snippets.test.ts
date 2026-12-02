@@ -113,6 +113,8 @@ function diagnosticsReported(uri: vscode.Uri, timeoutMs: number): Promise<void> 
  * Its config file makes the folder a project that the language server analyzes on its own (specification
  * 14 §7.6), so no document that another suite left in the test workspace's root project, such as a second
  * `PROGRAM Main`, collides with the expanded snippet (W54: E104 "duplicate imported declaration of 'Main'").
+ * The server forms that project when the document opens, also when VS Code's file watcher misses the config
+ * file written at once into the new folder.
  */
 async function createProjectDocument(
   fixturesRoot: vscode.Uri,
@@ -265,9 +267,9 @@ suite("Snippet contributions (VS Code)", function () {
       const folder = `expanded-${prefix}`;
       const reported = diagnosticsReported(vscode.Uri.joinPath(fixturesRoot, folder, "expanded.st"), 30000);
       const doc = await createProjectDocument(fixturesRoot, folder, expanded);
-      // Without a report the wait below would pass before any analysis. The server finds the new project
-      // when it sees the config file and analyzes the document in it again; until then the document may sit
-      // in the workspace's root project, beside another suite's `PROGRAM Main`.
+      // Without a report the wait below would pass before any analysis. The server forms the new project
+      // when the document opens and analyzes the document there again; its first report may still come from
+      // the workspace's root project, beside another suite's `PROGRAM Main`.
       await reported;
       await waitForNoErrors(doc.uri, 30000);
     }

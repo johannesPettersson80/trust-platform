@@ -363,3 +363,75 @@ async fn a_shared_library_beside_the_project_that_names_it_stays_its_own() {
         errors(&state, "shared/src/Main.st")
     );
 }
+
+/// Specification 14 §7.6: a project folder made after the indexing, whose config file no watcher
+/// event reported, forms when one of its documents opens. The document declares `PROGRAM Main`, as
+/// the workspace folder's own project does: judged in the root project it collides with that `Main`
+/// (E104); its open asks for an index pass, after which it is judged in its own project and asks
+/// for no further pass. Catches a server that forms projects only from watcher events, which leaves
+/// a folder unformed when the watcher misses a file written into a new folder (W54: the snippet
+/// test's folder stayed in the root project for 30 s), and a check that asks for a pass at every
+/// open.
+#[tokio::test]
+async fn a_project_folder_that_no_watcher_event_reported_forms_when_its_document_opens() {
+    const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
+    let base = layout("nested-projects-unseen", &[("Main.st", MAIN)]);
+    let state = index_folder(&base).await;
+    let folder = base.join("snippets").join("expanded");
+    std::fs::create_dir_all(&folder).expect("the folder");
+    std::fs::write(folder.join("trust-lsp.toml"), "[project]\n").expect("its config");
+    let source = folder.join("Expanded.st");
+    std::fs::write(&source, MAIN).expect("its source");
+    let uri = Url::from_file_path(&source).expect("its uri");
+    state.open_document(uri.clone(), 1, MAIN.to_string());
+    let first = errors(&state, "snippets/expanded/Expanded.st");
+    assert!(
+        first.iter().any(|line| line.starts_with("E104")),
+        "judged in the root project first: {first:?}"
+    );
+    assert!(
+        opens_an_unseen_project(&state, &uri),
+        "the open asks for an index pass"
+    );
+
+    index_workspace(&test_client(), &state).await;
+    let after = errors(&state, "snippets/expanded/Expanded.st");
+    assert!(
+        after.iter().all(|line| !line.starts_with("E104")),
+        "judged in its own project after the pass: {after:?}"
+    );
+    assert!(
+        !opens_an_unseen_project(&state, &uri),
+        "and it asks for no further pass"
+    );
+}
+
+/// Specification 14 §7.6: a library folder that its project names asks for no index pass when one
+/// of its documents opens, though it holds a config file, as a package holds its manifest: the
+/// indexing makes it no project (G377), so the open finds nothing unseen, nor does the open of a
+/// file of the project itself. Catches a check that ignores the library rule and indexes the
+/// workspace again at every open of a package's file.
+#[tokio::test]
+async fn a_library_folder_that_its_project_names_asks_for_no_index_pass() {
+    let base = layout(
+        "nested-projects-library-open",
+        &[
+            (
+                "trust-lsp.toml",
+                "[project]\ninclude_paths = [\"src\"]\n\n[dependencies]\nPkg = { path = \"pkg\", version = \"0.1.0\" }\n",
+            ),
+            ("src/Main.st", "PROGRAM Main\nEND_PROGRAM\n"),
+            ("pkg/trust-lsp.toml", PACKAGE_MANIFEST),
+            ("pkg/src/Valve.st", "FUNCTION_BLOCK FB_Valve\nEND_FUNCTION_BLOCK\n"),
+        ],
+    );
+    let state = index_folder(&base).await;
+    for file in ["pkg/src/Valve.st", "src/Main.st"] {
+        let doc = document(&state, file);
+        state.open_document(doc.uri.clone(), 1, doc.content.clone());
+        assert!(
+            !opens_an_unseen_project(&state, &doc.uri),
+            "{file} asks for no index pass"
+        );
+    }
+}

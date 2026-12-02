@@ -105,11 +105,9 @@ pub async fn index_workspace(client: &Client, state: &ServerState) {
         let mut enclosing_libraries = ServerState::in_tree_library_folders(&root, &config);
         let mut nested: Vec<(Url, ProjectConfig)> = Vec::new();
         for dir in nested_project_folders(&root) {
-            if ServerState::is_in_tree_library(&enclosing_libraries, &dir) {
+            let Some(config) = nested_project(state, &mut enclosing_libraries, &dir) else {
                 continue;
-            }
-            let config = ProjectConfig::load_with(&dir, state.config_load_options());
-            enclosing_libraries.extend(ServerState::in_tree_library_folders(&dir, &config));
+            };
             if let Ok(url) = Url::from_directory_path(&dir) {
                 nested.push((url, config));
             }

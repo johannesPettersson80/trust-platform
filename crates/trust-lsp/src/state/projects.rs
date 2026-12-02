@@ -37,6 +37,20 @@ impl ServerState {
             .collect()
     }
 
+    /// Whether the first workspace index pass has finished; before it no project is formed.
+    pub(crate) fn index_first_pass_done(&self) -> bool {
+        *self.index_first_pass.borrow()
+    }
+
+    /// Whether `folder`, resolved on disk, is the folder of the project that the document at `uri`
+    /// belongs to (specification 14 §7.6).
+    pub(crate) fn is_project_folder_of(&self, uri: &Url, folder: &Path) -> bool {
+        self.workspace_config_for_uri(uri).is_some_and(|config| {
+            canonicalize_through_existing_ancestor(&config.root)
+                == canonicalize_through_existing_ancestor(folder)
+        })
+    }
+
     /// Whether `dir`, resolved on disk, is one of `libraries` ([`Self::in_tree_library_folders`]).
     pub(crate) fn is_in_tree_library(libraries: &[PathBuf], dir: &Path) -> bool {
         libraries.contains(&canonicalize_through_existing_ancestor(dir))
