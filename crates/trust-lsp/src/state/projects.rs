@@ -13,7 +13,7 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tower_lsp::lsp_types::Url;
 use trust_hir::db::{FileId, ProjectId, ProjectLayout};
-use trust_hir::SourceKey;
+use trust_hir::{Dialect, SourceKey};
 
 use crate::config::ProjectConfig;
 
@@ -118,32 +118,52 @@ impl ServerState {
         }
     }
 
-    /// Forgets the workspace folder `folder`, which the client removed from its workspace, with the
-    /// projects nested below it: their configurations, project folders and library documentation
-    /// go, so that the next index pass drops their files but the open ones (specification 14 §7.6,
-    /// §7.2.1).
-    pub(crate) fn forget_workspace_folder(&self, folder: &Url) {
-        let nested = self
-            .nested_projects
+    /// Keeps the projects of the workspace folders `folders` and forgets every other one: a folder
+    /// that the client removed, with the projects nested below it, goes with its configuration,
+    /// project folders and library documentation, so that the next index pass drops its files but
+    /// the open ones (specification 14 §7.6, §7.2.1). Each index pass calls it with the folders it
+    /// indexes, since a pass that began before the client removed a folder stores that folder's
+    /// projects again. The language rules then follow the projects that stay.
+    pub(crate) fn retain_workspace_folders(&self, folders: &[Url]) {
+        let kept: FxHashSet<Url> = {
+            let mut nested = self.nested_projects.write();
+            nested.retain(|folder, _| folders.contains(folder));
+            folders
+                .iter()
+                .chain(nested.values().flatten())
+                .cloned()
+                .collect()
+        };
+        self.project_folders
             .write()
-            .remove(folder)
+            .retain(|root, _| kept.contains(root));
+        self.library_docs
+            .write()
+            .retain(|root, _| kept.contains(root));
+        let forgot = {
+            let mut configs = self.workspace_configs.write();
+            let before = configs.len();
+            configs.retain(|root, _| kept.contains(root));
+            configs.len() != before
+        };
+        if forgot {
+            self.refresh_dialect();
+        }
+    }
+
+    /// Gives the analysis the language rules of the primary workspace configuration
+    /// ([`ServerState::primary_workspace_config`]), IEC 61131-3 without one.
+    pub(super) fn refresh_dialect(&self) {
+        let dialect = self
+            .primary_workspace_config()
+            .and_then(|config| config.vendor_profile)
+            .and_then(|name| Dialect::from_vendor_profile(&name))
             .unwrap_or_default();
-        let roots: Vec<&Url> = std::iter::once(folder).chain(&nested).collect();
-        {
-            let mut folders = self.project_folders.write();
-            for root in &roots {
-                folders.remove(*root);
-            }
-        }
-        {
-            let mut docs = self.library_docs.write();
-            for root in &roots {
-                docs.remove(*root);
-            }
-        }
-        let mut configs = self.workspace_configs.write();
-        for root in roots {
-            configs.remove(root);
+        let mut project = self.project.write();
+        if project.database().dialect() != dialect {
+            project.database_mut().set_dialect(dialect);
+            drop(project);
+            self.bump_document_generation();
         }
     }
 

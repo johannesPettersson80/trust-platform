@@ -1,6 +1,7 @@
-//! The workspace folders that a client adds while the language server runs, over the protocol
-//! (specification 14 §7.6; LSP 3.17, "workspace/didChangeWorkspaceFolders"): the server asks for the
-//! client's changes in its capabilities and makes an added folder a project of its own.
+//! The workspace folders that a client adds and removes while the language server runs, over the
+//! protocol (specification 14 §7.6; LSP 3.17, "workspace/didChangeWorkspaceFolders"): the server
+//! asks for the client's changes in its capabilities, makes an added folder a project of its own,
+//! and a removed one no project any more.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -115,23 +116,67 @@ fn folder_with_main(name: &str) -> PathBuf {
     folder
 }
 
-/// The workspace folder `folder` as a client names it.
+/// The workspace folder `folder` as VS Code names it: its URI without a trailing slash.
 fn folder_json(folder: &Path) -> Value {
     json!({
-        "uri": Url::from_directory_path(folder).expect("a folder uri").to_string(),
+        "uri": Url::from_file_path(folder).expect("a folder uri").to_string(),
         "name": folder.file_name().and_then(|name| name.to_str()).unwrap_or("folder"),
     })
 }
 
+/// The codes of a full diagnostic report; `None` for any other answer. The server answers a read
+/// that a later change overtakes with an error (`ContentModified`), which proves nothing, so the
+/// caller asks again.
+fn full_report_codes(report: &Value) -> Option<Vec<String>> {
+    let result = &report["result"];
+    if result["kind"] != json!("full") {
+        return None;
+    }
+    let items = result["items"].as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| item["code"].as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// Asks for the diagnostics of the open document `uri` until a full report's codes satisfy
+/// `settled`, for at most ten seconds; the next request id is `next_id`, which it advances.
+fn diagnostics_until(
+    server: &mut LanguageServer,
+    next_id: &mut i64,
+    uri: &str,
+    what: &str,
+    settled: impl Fn(&[String]) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let report = server.request(
+            *next_id,
+            "textDocument/diagnostic",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+        *next_id += 1;
+        if full_report_codes(&report).is_some_and(|codes| settled(&codes)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {report}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
-fn a_workspace_folder_that_the_client_adds_is_a_project_of_its_own() {
+fn a_workspace_folder_that_the_client_adds_is_a_project_of_its_own_until_it_removes_it() {
     // Specification 14 §7.6: the workspace folders are also those that the client adds while the
     // server runs, and the root of each is a project. The server's capabilities ask for the client's
     // changes; after `workspace/didChangeWorkspaceFolders` adds a second folder, its `Main.st`,
     // opened, is judged in its own project, so its `PROGRAM Main` does not collide with the first
     // folder's. A server that does not ask for the notification, or ignores it, judges the opened
     // file in the first folder's project, as a file opened from another folder (§7.2.1), and reports
-    // E104 for the second `Main` (G379).
+    // E104 for the second `Main` (G379). When the client removes the folder again, the file, still
+    // open, is such a file once more, and the two `Main` collide: a server that keeps the removed
+    // folder as a project reports no E104. The folders are named as VS Code names them.
     let first = folder_with_main("workspace-folders-first");
     let added = folder_with_main("workspace-folders-added");
     let (mut server, answer) = LanguageServer::start(&first);
@@ -153,31 +198,26 @@ fn a_workspace_folder_that_the_client_adds_is_a_project_of_its_own() {
         } }),
     );
     // The server indexes the added folder in the background; its answer settles within a moment.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    for id in 2.. {
-        let report = server.request(
-            id,
-            "textDocument/diagnostic",
-            json!({ "textDocument": { "uri": uri } }),
-        );
-        let codes: Vec<String> = report["result"]["items"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item["code"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !codes.iter().any(|code| code == "E104") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the added folder's Main still collides with the first folder's: {codes:?}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let mut next_id = 2;
+    diagnostics_until(
+        &mut server,
+        &mut next_id,
+        &uri,
+        "the added folder's Main still collides with the first folder's",
+        |codes| !codes.iter().any(|code| code == "E104"),
+    );
+
+    server.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [], "removed": [folder_json(&added)] } }),
+    );
+    diagnostics_until(
+        &mut server,
+        &mut next_id,
+        &uri,
+        "the removed folder's open Main is still judged in a project of its own",
+        |codes| codes.iter().any(|code| code == "E104"),
+    );
     for folder in [first, added] {
         let _ = std::fs::remove_dir_all(folder);
     }
