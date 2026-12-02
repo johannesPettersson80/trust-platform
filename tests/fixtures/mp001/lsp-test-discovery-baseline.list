@@ -165,6 +165,8 @@ handlers::tests::nested_projects::each_project_of_a_folder_is_analyzed_on_its_ow
 handlers::tests::rename_trace_cases::editor_rename_local_trace_cases: test
 handlers::tests::rename_trace_cases::editor_rename_project_trace_cases: test
 handlers::tests::rust_sources::lsp_goto_definition_of_a_rust_pou_opens_its_rust_item: test
+handlers::tests::unchanged_workspace_reports::a_changed_file_under_vs_codes_spelling_gets_a_full_workspace_report: test
+handlers::tests::unchanged_workspace_reports::an_unchanged_file_under_vs_codes_spelling_gets_an_unchanged_workspace_report: test
 handlers::tests::vendor_library_stubs::the_example_resolves_hovers_navigates_and_completes_as_its_readme_writes_it: test
 handlers::tests::vendor_library_stubs::the_libraries_entry_deleted_and_put_back_reports_and_clears_the_errors: test
 handlers::tests::vendor_library_stubs::the_try_its_report_a_misspelled_input_and_take_a_new_stub_file: test
