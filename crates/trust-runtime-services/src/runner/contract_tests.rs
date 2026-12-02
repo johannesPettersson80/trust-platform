@@ -25,7 +25,18 @@ fn state_of(status: &Value) -> &str {
         .expect("status reports a state")
 }
 
-fn restart_call(mode: RestartMode) -> CycleCall {
+/// A restart in place of a program that runs, is paused or is faulted, from the values the program
+/// holds (IEC 61131-3 §6.5.6.1; specification 11 §6.7).
+fn in_place(mode: RestartMode) -> CycleCall {
+    CycleCall::Restart {
+        mode,
+        source: RetainSource::Memory,
+    }
+}
+
+/// A start after a stop, from the checkpoint the stop saved, as a new trust-runtime process starts
+/// (specification 34 STATE-08).
+fn after_stop(mode: RestartMode) -> CycleCall {
     CycleCall::Restart {
         mode,
         source: RetainSource::Checkpoint,
@@ -254,7 +265,7 @@ fn restart_from_stopped_starts_the_program_at_once_as_a_new_process_would() {
         assert_eq!(
             fixture.take_calls(),
             [
-                restart_call(restart_mode),
+                after_stop(restart_mode),
                 CycleCall::TaskTiming(ms(0)),
                 scan(0)
             ],
@@ -381,9 +392,17 @@ fn a_paused_program_stops_like_a_running_one_and_a_failed_start_faults() {
         json!("retain store error 'checkpoint unreadable'")
     );
 
-    let _ = fixture.call(&mut runner, &restart(5, "cold"));
+    // The failed start loaded nothing, so the next warm start reads the checkpoint again
+    // (specification 11 §6.7).
+    let _ = fixture.take_calls();
+    let _ = fixture.call(&mut runner, &restart(5, "warm"));
     assert_eq!(runner.resource_state(), ResourceState::Running);
     assert_eq!(runner.last_error(), None);
+    assert_eq!(
+        fixture.take_calls().first(),
+        Some(&after_stop(RestartMode::Warm)),
+        "a warm start after a failed start restores the checkpoint"
+    );
 }
 
 #[test]
@@ -405,15 +424,13 @@ fn restart_while_running_restarts_in_place_at_the_next_boundary_and_keeps_a_paus
     assert_eq!(
         fixture.take_calls(),
         [
-            CycleCall::Restart {
-                mode: RestartMode::Warm,
-                source: RetainSource::Checkpoint,
-            },
+            in_place(RestartMode::Warm),
             CycleCall::TaskTiming(ms(20)),
             scan(20),
         ],
-        "taken at the boundary, as trust-runtime's scan thread takes it before its scan; the \
-         task timing starts again there"
+        "taken at the boundary, as trust-runtime's scan thread takes it before its scan, from the \
+         values the program holds and not from the checkpoint of the last save; the task timing \
+         starts again there"
     );
     assert_eq!(runner.resource_state(), ResourceState::Running);
 
@@ -423,10 +440,7 @@ fn restart_while_running_restarts_in_place_at_the_next_boundary_and_keeps_a_paus
     fixture.pass_at(&mut runner, 30);
     assert_eq!(
         fixture.take_calls(),
-        [
-            restart_call(RestartMode::Cold),
-            CycleCall::TaskTiming(ms(30))
-        ],
+        [in_place(RestartMode::Cold), CycleCall::TaskTiming(ms(30))],
         "the pause is taken first, then the restart, and the paused program runs no scan"
     );
     assert_eq!(runner.resource_state(), ResourceState::Paused);
@@ -456,7 +470,7 @@ fn restarts_requested_together_coalesce_and_cold_keeps_precedence() {
     assert_eq!(
         fixture.take_calls(),
         [
-            restart_call(RestartMode::Cold),
+            in_place(RestartMode::Cold),
             CycleCall::TaskTiming(ms(10)),
             scan(10)
         ]
@@ -607,7 +621,7 @@ fn shutdown_of_a_faulted_program_stops_it_keeps_the_fault_and_a_restart_starts_i
     assert_eq!(
         fixture.take_calls(),
         [
-            restart_call(RestartMode::Cold),
+            after_stop(RestartMode::Cold),
             CycleCall::TaskTiming(ms(0)),
             scan(0)
         ],
@@ -710,10 +724,11 @@ fn a_stop_drops_the_requests_before_it_and_a_restart_after_it_starts_the_program
     assert_eq!(
         fixture.take_calls(),
         [
-            restart_call(RestartMode::Warm),
+            after_stop(RestartMode::Warm),
             CycleCall::TaskTiming(ms(0)),
             scan(0)
-        ]
+        ],
+        "a start after the stop reads the checkpoint the stop saved"
     );
 }
 

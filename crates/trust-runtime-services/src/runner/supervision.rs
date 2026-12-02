@@ -99,7 +99,7 @@ where
         self.take_policies();
         self.apply_online_change();
         if let Some(mode) = self.shell.resource.take_pending_restart() {
-            if let Err(error) = self.restart_in_place(mode, RetainSource::Checkpoint) {
+            if let Err(error) = self.restart_in_place(mode) {
                 self.halt(error);
                 return;
             }
@@ -142,7 +142,7 @@ where
             return;
         }
         if let Some(mode) = self.shell.resource.take_pending_restart() {
-            match self.restart_in_place(mode, RetainSource::Checkpoint) {
+            match self.restart_in_place(mode) {
                 Ok(()) => {
                     self.restarts.reset();
                     self.shell.resource.set_state(ResourceState::Running);
@@ -163,18 +163,18 @@ where
         self.next_boundary = Some(now.saturating_add(TimeSpan::new(FAULTED_WAIT_POLL)));
     }
 
-    /// Restarts the program in place, cold or warm from `source`, as trust-runtime's scan thread
-    /// does: the retained values the restart dropped or migrated are recorded at the program's
-    /// current time, the task timing starts again at the program's time after the restart, the
-    /// scan count starts again and the fault is cleared. The state stays as it is.
-    fn restart_in_place(
-        &mut self,
-        mode: RestartMode,
-        source: RetainSource,
-    ) -> Result<(), RuntimeError> {
+    /// Restarts the program in place, as trust-runtime's scan thread does: cold, or warm with the
+    /// values its retained variables hold, the values they had when the restart stopped the program
+    /// (IEC 61131-3 §6.5.6.1). A warm restart in place reads no checkpoint, which holds the values of
+    /// the last save; the checkpoint is the source of a start after a stop or a power loss
+    /// (specification 11 §6.7), so it drops or migrates no retained value; the retain events the
+    /// cycle reports are recorded at the program's current time. The task timing starts again at
+    /// the program's time after the restart, the scan count starts again and the fault is cleared.
+    /// The state stays as it is.
+    fn restart_in_place(&mut self, mode: RestartMode) -> Result<(), RuntimeError> {
         // A recording ends at a restart (specification 48 RU-59).
         self.end_trace(TraceEnd::Restarted);
-        let events = self.cycle.restart(mode, source)?;
+        let events = self.cycle.restart(mode, RetainSource::Memory)?;
         // A committed restart clears the previous lifecycle's queued writes and forces, as
         // trust-runtime's `begin_lifecycle` does (specification 11 §6.9.2), and its published debug
         // state (specification 11 §6.13.1); a failed one keeps them, as a failed host restart
@@ -474,7 +474,7 @@ where
                 return;
             }
         };
-        if let Err(error) = self.restart_in_place(RestartMode::Warm, RetainSource::Memory) {
+        if let Err(error) = self.restart_in_place(RestartMode::Warm) {
             self.halt(error);
             return;
         }
