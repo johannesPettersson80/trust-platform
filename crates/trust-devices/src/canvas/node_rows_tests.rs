@@ -289,6 +289,25 @@ fn the_add_flows_draft_is_worded_as_a_draft() {
         ),
         (true, "DRAFT", "Pending — Draft: configure and Apply")
     );
+    // Its band reads `DRAFT`, its inspector's kind `Draft`, and its hover card shows its role,
+    // state and detail; its protocol is the one the user drops, which the tile's title names.
+    assert_eq!(
+        (draft.role_word.as_str(), draft.role_caption.as_str()),
+        ("DRAFT", "Draft")
+    );
+    let hover: Vec<(&str, &str)> = draft
+        .hover
+        .iter()
+        .map(|row| (row.label.as_str(), row.value.as_str()))
+        .collect();
+    assert_eq!(
+        hover,
+        [
+            ("Role", "DRAFT"),
+            ("State", "Pending"),
+            ("Detail", "Draft: configure and Apply")
+        ]
+    );
 }
 
 #[test]

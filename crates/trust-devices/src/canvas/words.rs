@@ -152,6 +152,12 @@ pub struct AddDraftView {
     pub state_word: String,
     /// Its state and detail on hover, `Pending — Draft: configure and Apply`.
     pub hover_text: String,
+    /// Its band's role word, `DRAFT`.
+    pub role_word: String,
+    /// Its role word as its inspector's kind writes it, `Draft`.
+    pub role_caption: String,
+    /// The facts its hover card shows: its role, state and detail; the protocol is the drop's.
+    pub hover: Vec<Row>,
 }
 
 /// The add flow's draft connection, named as the panel's ghost tile and worded as every draft is
@@ -160,6 +166,7 @@ pub(super) fn add_draft() -> AddDraftView {
     const ROLE: &str = "draft";
     const HEALTH: &str = "pending";
     let state = state_words("", ROLE, HEALTH, GHOST_DETAIL);
+    let (role_word, role_caption, hover) = connections::draft_words(ROLE, HEALTH, GHOST_DETAIL);
     AddDraftView {
         name: GHOST_NAME.to_owned(),
         role: ROLE.to_owned(),
@@ -168,5 +175,8 @@ pub(super) fn add_draft() -> AddDraftView {
         draft: state.draft,
         state_word: state.word,
         hover_text: state.hover_text,
+        role_word,
+        role_caption,
+        hover,
     }
 }

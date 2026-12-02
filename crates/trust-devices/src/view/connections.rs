@@ -357,15 +357,42 @@ pub(crate) fn role_words(endpoint: &Endpoint) -> (String, String) {
 /// The facts on hover: the protocol, role and state, the connector rows and the detail.
 fn hover_rows(shown: &Shown, connector: &[Row], detail: &str) -> Vec<Row> {
     let mut rows = vec![row(texts::ROW_PROTOCOL, shown.protocol_name.as_str())];
-    if !shown.role_word.is_empty() {
-        rows.push(row(texts::ROW_ROLE, shown.role_word.as_str()));
+    rows.extend(role_state_rows(
+        &shown.role_word,
+        &shown.state_word,
+        connector,
+        detail,
+    ));
+    rows
+}
+
+/// The role, state, connector and detail rows of a connection's hover card.
+fn role_state_rows(role_word: &str, state_word: &str, connector: &[Row], detail: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if !role_word.is_empty() {
+        rows.push(row(texts::ROW_ROLE, role_word));
     }
-    rows.push(row(graph::ROW_STATE, shown.state_word.as_str()));
+    rows.push(row(graph::ROW_STATE, state_word));
     rows.extend(connector.iter().cloned());
     if !detail.is_empty() {
         rows.push(row(graph::ROW_DETAIL, detail));
     }
     rows
+}
+
+/// The role word, its inspector's caption and the hover rows of the connection that the add flow
+/// places before Apply, whose protocol the canvas chooses at the drop: its role, state and detail
+/// rows, as [`hover_summary`] words a connection's (specification 25 §5.13, §5.15).
+pub(crate) fn draft_words(role: &str, health: &str, detail: &str) -> (String, String, Vec<Row>) {
+    let word = role_word("", role);
+    let caption = role_caption(&word);
+    let rows = role_state_rows(
+        &word,
+        &graph::health_word(health),
+        &[],
+        &runtimes::clean_detail(detail),
+    );
+    (word, caption, rows)
 }
 
 /// The connection's inspector: its actions, the summary of its settings, its connector rows and

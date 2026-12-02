@@ -266,6 +266,9 @@ export interface NCAddDraft {
   draft: boolean;
   stateWord: string;
   hoverText: string;
+  roleWord: string;
+  roleCaption: string;
+  hover: readonly CanvasSummaryRow[];
 }
 
 export interface NCExternal {

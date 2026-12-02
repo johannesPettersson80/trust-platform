@@ -1570,7 +1570,9 @@ is specific to boards.
   `Disabled` while its health is `disabled`. The add flow's draft, the
   connection that it places on a runtime before Apply, is named `New device`,
   with the health `pending` and the detail `Draft: configure and Apply`, so its
-  hover reads `Pending — Draft: configure and Apply`.
+  hover reads `Pending — Draft: configure and Apply`; its band reads `DRAFT`,
+  and its hover card shows its role, state and detail, its protocol being the
+  one the user drops, which the tile's title names.
 - A Rust service that holds a service token of a running runtime (specification
   11 §6.8.1a, "Service clients"; specification 48 RU-64) is a connection of the
   type `Rust service`, named after the service, with the role word `CLIENT`. Its

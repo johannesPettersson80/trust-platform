@@ -160,6 +160,13 @@ function simulatorFleet(health: string): CanvasFleet {
       draft: true,
       stateWord: "DRAFT",
       hoverText: "Pending — Draft: configure and Apply",
+      roleWord: "DRAFT",
+      roleCaption: "Draft",
+      hover: [
+        { label: "Role", value: "DRAFT", wide: false },
+        { label: "State", value: "Pending", wide: false },
+        { label: "Detail", value: "Draft: configure and Apply", wide: false },
+      ],
     },
   };
 }

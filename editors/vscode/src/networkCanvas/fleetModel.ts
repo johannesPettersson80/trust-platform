@@ -183,6 +183,10 @@ export interface CanvasAddDraft {
   readonly draft: boolean;
   readonly stateWord: string;
   readonly hoverText: string;
+  /** Its band's role word, its inspector's kind word and its hover card's rows. */
+  readonly roleWord: string;
+  readonly roleCaption: string;
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetExternal {

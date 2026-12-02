@@ -276,8 +276,8 @@ suite("Network Canvas", function () {
     );
     const data = node?.data as Record<string, unknown> | undefined;
     assert.deepStrictEqual(
-      [data?.name, data?.detail, data?.draft, data?.stateWord],
-      ["New device", "Draft: configure and Apply", true, "DRAFT"]
+      [data?.name, data?.detail, data?.draft, data?.stateWord, data?.roleWord],
+      ["New device", "Draft: configure and Apply", true, "DRAFT", "DRAFT"]
     );
   });
 
