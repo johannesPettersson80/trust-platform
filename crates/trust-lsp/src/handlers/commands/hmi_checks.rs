@@ -9,9 +9,9 @@ use tower_lsp::lsp_types::{TextDocumentIdentifier, Url};
 use trust_runtime::hmi::access::config::hmi_access_from_runtime_toml;
 use trust_runtime::hmi::access::page_policy::check_page_policy;
 use trust_runtime::hmi::binding_checks::{
-    check_faceplate, check_pair, without_fields, BindingProblem,
+    check_faceplate, check_pair, without_fields, BindingProblem, Program,
 };
-use trust_runtime::hmi::bundle::checks::{check_bundle_with_remote, Program};
+use trust_runtime::hmi::bundle::checks::check_bundle_with_remote;
 use trust_runtime::hmi::bundle::HmiBundle;
 use trust_runtime::hmi::catalogue::Catalogue;
 use trust_runtime::hmi::page_files::{problem_line, HmiFaceplate, PLACED_FACEPLATE};
@@ -99,21 +99,21 @@ pub(super) fn check_value_with_context<C: ServerContext>(context: &C, args: Vec<
         Ok(project) => project,
         Err(message) => return refused(message),
     };
-    let metadata = project.runtime.metadata();
+    let program = Program {
+        metadata: project.runtime.metadata(),
+        storage: project.runtime.storage(),
+    };
     // The project's own symbols are components of its pages (§14.4).
     let catalogue = match super::hmi_symbols::project_catalogue(&project.root, &project.open) {
         Ok(catalogue) => catalogue,
         Err(error) => return refused(error),
     };
     let mut problems = match &faceplate {
-        Some(faceplate) => {
-            check_faceplate(faceplate, &catalogue, metadata, project.runtime.storage())
-        }
+        Some(faceplate) => check_faceplate(faceplate, &catalogue, &program),
         None => trust_runtime::hmi::binding_checks::check_page_with_remote(
             &page,
             &catalogue,
-            metadata,
-            project.runtime.storage(),
+            &program,
             &args.remote,
         ),
     };
@@ -126,9 +126,7 @@ pub(super) fn check_value_with_context<C: ServerContext>(context: &C, args: Vec<
         && let Ok(bundle) = super::hmi_authoring::bundle::read_edited(&project.root, &project.open)
     {
         problems.extend(super::hmi_authoring::placements::check(
-            &page,
-            &bundle,
-            project.runtime.storage(),
+            &page, &bundle, &program,
         ));
     }
     // A control bound to a field is checked against the policy when its instance is known.

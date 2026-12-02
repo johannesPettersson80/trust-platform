@@ -58,8 +58,10 @@ fn problems(objects: &str) -> Vec<BindingProblem> {
     check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage(),
+        },
     )
 }
 
@@ -200,8 +202,10 @@ fn a_control_that_calls_a_method_may_only_read_its_value() {
         check_page(
             &page,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage(),
+            },
         )
     };
     let calls = "\n[object.command]\ninterface = \"ISetpoint\"\nmethod = \"SetSetpoint\"\ninstance = \"Main.L1\"\n\n[object.command.arguments]\nValue = { input = true }\n";
@@ -270,8 +274,10 @@ fn writes_to_global_constants_are_refused() {
         check_page(
             &page,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage(),
+            },
         )
     };
     let refused = check("Limit");
@@ -408,10 +414,13 @@ fn a_placed_faceplate_names_a_faceplate_of_the_bundle_that_its_instance_fits() {
     let declarations = CompileSession::from_source(PROGRAM)
         .declarations()
         .expect("the program compiles");
-    let storage = declarations.storage();
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
     let check = |text: String| {
         let page = parse_page("hmi/pages/checks.toml", &text).expect("the page loads");
-        check_placements(&page, &bundle, storage)
+        check_placements(&page, &bundle, &program)
     };
     assert_eq!(check(placed("pump-card", "Main.P101")), vec![]);
     let missing = check(placed("tank-card", "Main.P101"));
@@ -447,8 +456,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(!check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage()
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        }
     )
     .is_empty());
     let mut remote = std::collections::BTreeMap::from([(
@@ -458,8 +469,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(check_page_with_remote(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        },
         &remote
     )
     .is_empty());
@@ -467,8 +480,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(!check_page_with_remote(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        },
         &remote
     )
     .is_empty());
@@ -489,8 +504,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
         !check_page_with_remote(
             &control,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage()
+            },
             &remote
         )
         .is_empty(),
@@ -501,8 +518,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
         check_page_with_remote(
             &control,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage()
+            },
             &remote
         )
         .is_empty(),
@@ -513,19 +532,22 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
 #[test]
 fn quality_bindings_require_local_types_or_a_fresh_remote_publish_contract() {
     let declarations = CompileSession::from_source(PROGRAM).declarations().unwrap();
-    let storage = declarations.storage();
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
     let mut remote = std::collections::BTreeMap::new();
-    assert!(check_quality("Main.Run", storage, &remote).is_ok());
-    assert!(check_quality("Main.Level", storage, &remote).is_err());
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_err());
+    assert!(check_quality("Main.Run", &program, &remote).is_ok());
+    assert!(check_quality("Main.Level", &program, &remote).is_err());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_err());
     remote.insert(
         crate::hmi::remote_values::qualified_key("Owner:Main.Quality"),
         serde_json::json!({"kinds":["enumeration"]}),
     );
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_ok());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_ok());
     remote.insert(
         crate::hmi::remote_values::qualified_key("Owner:Main.Quality"),
         serde_json::json!({"kinds":["number"]}),
     );
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_err());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_err());
 }

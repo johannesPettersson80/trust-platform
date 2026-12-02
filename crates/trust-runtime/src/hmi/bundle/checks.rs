@@ -5,15 +5,13 @@
 
 use crate::hmi::access::config::WriteRule;
 use crate::hmi::access::page_policy::check_page_policy;
-use crate::hmi::binding_checks::{check_page_with_remote, check_placements};
+use crate::hmi::binding_checks::{check_page_with_remote, check_placements, CheckedProgram};
 use crate::hmi::catalogue::Catalogue;
 use crate::hmi::my_symbols::symbols_in;
 use crate::hmi::page_files::{
     click_line, compose_docked, object_key_line, parse_page, parse_popup, parse_screen,
     problem_line, HmiClick, HmiPage, PageFileError,
 };
-use crate::memory::VariableStorage;
-use crate::runtime::RuntimeMetadata;
 
 use super::HmiBundle;
 
@@ -28,21 +26,13 @@ pub struct BundleProblem {
     pub message: String,
 }
 
-/// The program a bundle is checked against.
-pub struct Program<'a> {
-    /// What the program declares.
-    pub metadata: &'a RuntimeMetadata,
-    /// Its variables.
-    pub storage: &'a VariableStorage,
-}
-
 const SCREEN: &str = "hmi/screen.toml";
 
 /// Every problem of a bundle.
 pub fn check_bundle(
     bundle: &HmiBundle,
     catalogue: &Catalogue,
-    program: &Program<'_>,
+    program: &dyn CheckedProgram,
     policy: &[WriteRule],
 ) -> Vec<BundleProblem> {
     check_bundle_with_remote(
@@ -58,7 +48,7 @@ pub fn check_bundle(
 pub fn check_bundle_with_remote(
     bundle: &HmiBundle,
     catalogue: &Catalogue,
-    program: &Program<'_>,
+    program: &dyn CheckedProgram,
     policy: &[WriteRule],
     remote: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Vec<BundleProblem> {
@@ -150,7 +140,7 @@ fn check_file(
     text: &str,
     page: &HmiPage,
     catalogue: &Catalogue,
-    program: &Program<'_>,
+    program: &dyn CheckedProgram,
     policy: &[WriteRule],
     remote: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Vec<BundleProblem> {
@@ -192,9 +182,8 @@ fn check_file(
     }
     // A placed faceplate's faceplate and its fit to the instance are checked against the bundle's
     // faceplates and pairs (§8.9).
-    let mut bindings =
-        check_page_with_remote(page, catalogue, program.metadata, program.storage, remote);
-    bindings.extend(check_placements(page, bundle, program.storage));
+    let mut bindings = check_page_with_remote(page, catalogue, program, remote);
+    bindings.extend(check_placements(page, bundle, program));
     let permissions = check_page_policy(page, catalogue, policy);
     problems.extend(super::panel_checks::check(
         bundle, path, text, page, catalogue, program, policy, remote,

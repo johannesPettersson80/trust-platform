@@ -1,17 +1,13 @@
 //! Validate the actual bound panels a page can open, including commands and settings.
-use super::{
-    checks::{BundleProblem, Program},
-    HmiBundle,
-};
+use super::{checks::BundleProblem, HmiBundle};
 use crate::hmi::{
     access::{config::WriteRule, page_policy::check_page_policy},
-    binding_checks::check_page_with_remote,
+    binding_checks::{check_page_with_remote, CheckedProgram, Named},
     catalogue::Catalogue,
     faceplate_fit::{bind_fields, choose_pair, common_instance, requires_instance},
-    member_paths::{resolve_member, MemberPath},
+    member_paths::MemberPath,
     page_files::{click_line, object_key_line, HmiClick, HmiPage, PLACED_FACEPLATE},
 };
-use crate::value::Value;
 use std::collections::BTreeMap;
 
 #[allow(clippy::too_many_arguments)]
@@ -21,7 +17,7 @@ pub(super) fn check(
     text: &str,
     page: &HmiPage,
     catalogue: &Catalogue,
-    program: &Program<'_>,
+    program: &dyn CheckedProgram,
     policy: &[WriteRule],
     remote: &BTreeMap<String, serde_json::Value>,
 ) -> Vec<BundleProblem> {
@@ -74,19 +70,15 @@ pub(super) fn check(
             continue;
         }
         let panel = if let Some(instance) = instance {
-            let Some(Value::Instance(id)) = MemberPath::parse(&instance)
+            let Some(Named::Instance(type_name)) = MemberPath::parse(&instance)
                 .ok()
-                .and_then(|path| resolve_member(&path, program.storage))
+                .and_then(|path| program.named(&path))
             else {
                 report("selected equipment instance is unavailable".into());
                 continue;
             };
-            let Some(instance_data) = program.storage.get_instance(*id) else {
-                report("selected equipment instance is unavailable".into());
-                continue;
-            };
             let pairs = bundle.pairs_of(&name);
-            let members = choose_pair(&pairs, Some(&instance_data.type_name))
+            let members = choose_pair(&pairs, Some(&type_name))
                 .map(|pair| pair.fields.clone())
                 .unwrap_or_default();
             bind_fields(panel, &instance, &members)
@@ -97,15 +89,9 @@ pub(super) fn check(
             }
             panel
         };
-        for problem in check_page_with_remote(
-            &panel.popup.page,
-            catalogue,
-            program.metadata,
-            program.storage,
-            remote,
-        )
-        .into_iter()
-        .chain(check_page_policy(&panel.popup.page, catalogue, policy))
+        for problem in check_page_with_remote(&panel.popup.page, catalogue, program, remote)
+            .into_iter()
+            .chain(check_page_policy(&panel.popup.page, catalogue, policy))
         {
             report(format!("{}: {}", problem.object, problem.message));
         }
@@ -120,29 +106,26 @@ pub(super) fn check_blocks(
     file: &str,
     text: &str,
     page: &HmiPage,
-    program: &Program<'_>,
+    program: &dyn CheckedProgram,
 ) -> Vec<BundleProblem> {
     let mut problems = Vec::new();
     for object in &page.objects {
         let (Some(block), Some(instance)) = (&object.block, &object.instance) else {
             continue;
         };
-        let Some(Value::Instance(id)) = MemberPath::parse(instance)
+        let Some(Named::Instance(declared)) = MemberPath::parse(instance)
             .ok()
-            .and_then(|path| resolve_member(&path, program.storage))
+            .and_then(|path| program.named(&path))
         else {
             continue;
         };
-        let Some(declared) = program.storage.get_instance(*id) else {
-            continue;
-        };
-        if !declared.type_name.eq_ignore_ascii_case(block) {
+        if !declared.eq_ignore_ascii_case(block) {
             problems.push(BundleProblem {
                 file: file.into(),
                 line: object_key_line(text, &object.id, "block"),
                 message: format!(
                     "{} is a {}, not a {block}: change the block or choose another instance",
-                    instance, declared.type_name
+                    instance, declared
                 ),
             });
         }
