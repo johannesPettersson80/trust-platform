@@ -406,6 +406,43 @@ fn a_stop_saves_and_the_next_power_on_restores() {
     assert_eq!(batches(&next), Some(Value::USInt(3)));
 }
 
+/// A warm restart in place starts the program from the values it holds, and a warm start from the
+/// checkpoint from the values of the last save (IEC 61131-3 §6.5.6.1, "the values the variables
+/// had when the resource or configuration was stopped"; specification 11 §6.7). The save interval
+/// is an hour, so only the save after the scan at 10 ms writes the checkpoint, 5, while the program
+/// counts on to 7. Catches a restart from the program's values that reads the checkpoint, which
+/// gave back 5 and lost the two batches counted since the save. Which source a restart takes is
+/// the runner's choice, pinned by its contract tests.
+#[test]
+fn a_warm_restart_in_place_keeps_what_the_program_counted_since_the_last_save() {
+    let bytes = image();
+    let flash = RamFlash::new(slots());
+    let mut cycle = power_on(&bytes, &flash, Duration::from_secs(3600));
+    // Activations at 0 and 10 ms count 3 to 5, and those at 20 and 30 ms on to 7.
+    scans(&mut cycle, &[0, 10]);
+    cycle.save_retain().expect("the save");
+    scans(&mut cycle, &[20, 30]);
+    assert_eq!(batches(&cycle), Some(Value::USInt(7)));
+
+    let events = cycle
+        .restart(RestartMode::Warm, RetainSource::Memory)
+        .expect("the warm restart in place");
+    assert_eq!(events, []);
+    assert_eq!(
+        batches(&cycle),
+        Some(Value::USInt(7)),
+        "the values the program held"
+    );
+    cycle
+        .restart(RestartMode::Warm, RetainSource::Checkpoint)
+        .expect("the warm start from the checkpoint");
+    assert_eq!(
+        batches(&cycle),
+        Some(Value::USInt(5)),
+        "the values of the last save"
+    );
+}
+
 /// A due save captures the values at the output sample and writes the checkpoint between scans,
 /// under the key `Batches`, so a power cut after it loses nothing that was saved (specification 34
 /// §10). Every scan is due with an interval of zero. Catches a capture that is never offered, and

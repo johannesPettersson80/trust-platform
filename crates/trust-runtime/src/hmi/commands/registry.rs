@@ -1,15 +1,15 @@
-//! The record of HMI commands by id (specification 39, §12.5, §12.8): a repeated id gets the
-//! first answer for ten minutes without a second write, and later outcomes wait for the value
-//! streams of the session that sent the command. Method commands keep their records per user
-//! (`scoped`, §21.5 item 2).
+//! The record of HMI commands by id (specification 39, §12.5, §12.8 item 5, §21.5 item 2): each
+//! user's replay records (`scoped`), in which that user's repeat of a command gets its first answer
+//! for ten minutes without a second write and an id used again for another command is refused, and
+//! the later outcomes, which wait for the value streams of the session that sent the command.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 mod scoped;
-pub(crate) use scoped::ScopedBegin;
+pub(crate) use scoped::{Replay, ScopedBegin};
 use smol_str::SmolStr;
 
 /// How long a command id is remembered.
@@ -94,15 +94,6 @@ impl CommandAnswer {
     }
 }
 
-/// Whether a command id is new.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Begin {
-    /// Never seen, or forgotten: execute it.
-    New,
-    /// Seen within ten minutes: its first answer, or pending while it is still decided.
-    Repeat(CommandAnswer),
-}
-
 /// A later outcome for the streams of one session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandEvent {
@@ -123,7 +114,6 @@ pub struct CommandRegistry {
 #[derive(Default)]
 struct State {
     scoped: scoped::ScopedState,
-    first: HashMap<String, (Instant, Option<CommandAnswer>)>,
     events: VecDeque<CommandEvent>,
     next: u64,
 }
@@ -146,31 +136,6 @@ impl CommandRegistry {
         Self {
             state: Mutex::new(State::default()),
             now,
-        }
-    }
-
-    /// Starts a command id.
-    pub fn begin(&self, id: &str) -> Begin {
-        let now = (self.now)();
-        let mut state = self.lock();
-        state
-            .first
-            .retain(|_, (started, _)| now.duration_since(*started) < REMEMBER);
-        if let Some((_, answer)) = state.first.get(id) {
-            return Begin::Repeat(
-                answer
-                    .clone()
-                    .unwrap_or_else(|| CommandAnswer::new(id, Outcome::Pending)),
-            );
-        }
-        state.first.insert(id.to_string(), (now, None));
-        Begin::New
-    }
-
-    /// The first answer to a command, which a repeated id gets.
-    pub fn answer(&self, answer: &CommandAnswer) {
-        if let Some((_, first)) = self.lock().first.get_mut(&answer.id) {
-            *first = Some(answer.clone());
         }
     }
 
@@ -214,32 +179,6 @@ impl CommandRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_command_id_is_remembered_for_ten_minutes() {
-        let time = Arc::new(Mutex::new(Instant::now()));
-        let clock = time.clone();
-        let registry = CommandRegistry::with_clock(Arc::new(move || *clock.lock().expect("clock")));
-        assert_eq!(registry.begin("c1"), Begin::New);
-        assert_eq!(
-            registry.begin("c1"),
-            Begin::Repeat(CommandAnswer::new("c1", Outcome::Pending)),
-            "still being decided"
-        );
-        let answer = CommandAnswer {
-            readback: Some(serde_json::json!(61.5)),
-            ..CommandAnswer::new("c1", Outcome::Applied)
-        };
-        registry.answer(&answer);
-        *time.lock().expect("clock") += Duration::from_secs(9 * 60);
-        assert_eq!(registry.begin("c1"), Begin::Repeat(answer));
-        *time.lock().expect("clock") += Duration::from_secs(61);
-        assert_eq!(
-            registry.begin("c1"),
-            Begin::New,
-            "forgotten after ten minutes"
-        );
-    }
 
     #[test]
     fn a_refusal_for_an_owner_login_names_the_runtime_in_its_own_field() {

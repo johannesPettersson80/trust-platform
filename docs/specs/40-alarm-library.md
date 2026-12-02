@@ -158,6 +158,15 @@ first out; the trip itself is an event (specification 39, §13.3).
 | `DeviationAlarm` | `Value : LREAL`, `Reference : LREAL`, `Limit : LREAL`, `Deadband : LREAL := 0` | from `ABS(Value - Reference) > Limit` until it is below `Limit - Deadband` |
 | `DiscrepancyAlarm` | `Command : BOOL`, `Feedback : BOOL` | `Command <> Feedback`; `OnDelay` is the time the equipment may take to follow |
 
+A `LimitAlarm` also keeps the reading that raised it. In the scan in which it becomes active, when
+`RaiseCount` grows, it copies `Value` and `Limit` to its outputs `RaisedValue : LREAL` and
+`RaisedLimit : LREAL`, which keep them until it next becomes active; both are 0.0 until it first
+does. The runtime display shows them as the alarm's value against its limit (specification 39,
+§5.9 item 2). They are taken in the alarm's own scan because the runtime reads the alarms only at a
+call of `Hmi.Display`, which may come later in another task: by then a trip that stopped an inflow
+can have taken the value back below a high limit. CODESYS's alarm latch variables and TwinCAT's
+event arguments are likewise taken when the alarm is raised.
+
 A value that is not finite counts as beyond the limit: a broken measurement is not hidden. truST
 itself never stores a non-finite `REAL` or `LREAL` (specification 10): it refuses such a write and
 faults an operation whose result would be one, so this rule guards the block where its value comes

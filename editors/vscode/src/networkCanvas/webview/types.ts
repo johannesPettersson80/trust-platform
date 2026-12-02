@@ -91,6 +91,11 @@ export interface NCEndpoint {
   adsSummary?: CanvasAdsClientSummary;
   // The summary of its settings (server's answer).
   summary?: readonly CanvasSummaryRow[];
+  // Whether it is a draft, the word of its status pill and its hover text, as the server words them (specification
+  // 25 §5.15). Required, so that every endpoint the canvas builds itself carries them too.
+  draft: boolean;
+  stateWord: string;
+  hoverText: string;
   live?: {
     value?: unknown;
     last_seen_ms?: number;
@@ -239,7 +244,20 @@ export interface NCLink {
   status: string;
   detail?: string;
   secure: boolean;
+  // Its status and detail on hover, as the server words them (specification 25 §5.15).
+  hoverText?: string;
   dimmed?: boolean;
+}
+
+// The connection that the add flow places on a runtime before Apply, as the server words it (specification 25 §5.13).
+export interface NCAddDraft {
+  name: string;
+  role: string;
+  health: string;
+  detail: string;
+  draft: boolean;
+  stateWord: string;
+  hoverText: string;
 }
 
 export interface NCExternal {
@@ -279,6 +297,8 @@ export interface NCGraph {
   external: NCExternal[];
   faults: NCFault[];
   searchQuery?: string;
+  // The add flow's draft connection, from the server's answer; absent without one.
+  addDraft?: NCAddDraft;
 }
 
 export function canvasGraphSummary(graph: NCGraph): string {
@@ -349,6 +369,8 @@ export interface EndpointNodeData extends Record<string, unknown> {
   role: string;
   detail: string;
   health: string;
+  draft?: boolean;
+  stateWord?: string;
   dimmed: boolean;
   browseTarget?: Record<string, unknown>;
   live?: {

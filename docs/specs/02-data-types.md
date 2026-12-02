@@ -60,8 +60,7 @@ storage for TIME/DATE/TOD/DT as well as their long variants. TIME/LTIME retain
 nanoseconds; short calendar types retain the configured profile ticks. This is
 the implementer-specific choice permitted by IEC 61131-3 Ed.3 §6.4.2, Table 10,
 footnote b. `SIZEOF`, array strides and relative field extents agree on every
-platform. Specification 12 §4.1 preserves the legacy artifact ABI; explicit
-external I/O codecs retain their separately checked encoding.
+platform; explicit external I/O codecs retain their separately checked encoding.
 
 ### Strings
 
@@ -506,13 +505,16 @@ IEC 61131-3 leaves a pragma's effect to the implementer (§6.2), so it applies u
   its members lie at these addresses, a `BOOL` at bit 0 of its byte, and its extent is its size.
   The structure's storage in a running program keeps the natural layout (specification 44 §7.2),
   which no program observes, since truST has no pointer arithmetic (§4.2).
-- A structure without the attribute keeps its rules: `SIZEOF` adds its members' sizes, and it lies
-  in a backing and at a direct address as §3.6 and specification 10 say.
+- A structure without the attribute keeps its rules: `SIZEOF` lays it out at natural alignment, as
+  pack mode 8 does, its padding included (specification 29 §1), and it lies in a backing and at a
+  direct address as §3.6 and specification 10 say.
 - The members of a `STRUCT OVERLAP` and the relatively addressed members of a structure (§3.6) lie
   at their relative addresses; the attribute does not move them.
 - A packed structure may hold a structure without the attribute, which keeps its own layout inside
-  it, aligned to the smaller of its alignment and the pack mode's. CODESYS's help says "A packed
-  structure must not contain an unpacked structure"; truST accepts one, whose layout is defined.
+  it, its end padding included, aligned to the smaller of its alignment and the pack mode's: packed
+  by 1, a `DINT, BOOL` structure (8 bytes) and then a `BYTE` put the `BYTE` at byte 8, and `SIZEOF`
+  gives 9. CODESYS's help says "A packed structure must not contain an unpacked structure"; truST
+  accepts one, whose layout is defined.
 - A structure derived with `EXTENDS` (§3.5.1) is packed by its own attribute, the members of its
   base, which lie first, included.
 
@@ -544,16 +546,21 @@ END_TYPE
 - `%X<n>.<m>` = byte n, bit m (0-7)
 - Components shall not overlap unless `OVERLAP` keyword is used
 - In a non-`OVERLAP` structure, two relative fields whose complete bit ranges
-  intersect are a declaration error. Gaps are valid.
+  intersect are a declaration error. Gaps are valid. A field that is a structure
+  without relative addresses spans its `SIZEOF`, its padding included
+  (specification 29 §1), so no other field may lie in that padding.
 - In an `OVERLAP` structure, intersecting relative fields share the same
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own
-  layout: a structure's fields at their relative addresses, or at their offsets
-  in the structure when it declares none, a `BOOL` without a relative address
-  taking its whole byte, and a packed structure's at the addresses its pack mode gives (§3.5.2).
+  layout: a structure's fields at their relative addresses; a packed
+  structure's at the addresses its pack mode gives (§3.5.2); and the fields of a
+  structure that declares neither where its `SIZEOF` lays them out, over its
+  `SIZEOF` bytes, its padding included (specification 29 §1), a `BOOL` without a
+  relative address taking its whole byte. An array of a structure therefore
+  strides by the structure's `SIZEOF`, as in CODESYS and TwinCAT at pack mode 8.
   Its fields and elements read and write those bytes, an
   index outside an array faults as any index does, and assigning the whole field
   copies it field by field from or into a value of its type. A string is no
