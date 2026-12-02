@@ -320,6 +320,54 @@ fn a_limit_alarms_row_keeps_its_value_and_limit_from_when_it_was_raised() {
     );
 }
 
+/// Specification 39, §5.9 item 2, and 40, §3.7: the row's reading is the value and the limit of
+/// the scan that raised the alarm, though the display reads later. Here the value is back under the
+/// limit by the read, as the tank example's level was after the trip its high-high alarm caused:
+/// read at the display's call, that row showed "2.786 < 2.800". A later raise brings its own
+/// reading.
+#[test]
+fn a_limit_alarms_row_gives_the_reading_of_the_scan_that_raised_it_not_of_the_read() {
+    let mut harness = plant();
+    let mut board = AlarmBoard::default();
+    board.update(harness.runtime().with_program_view(read_alarms), 1_000);
+    harness.set_input("Level", Value::LReal(91.5));
+    scan(&mut harness);
+    harness.set_input("Level", Value::LReal(89.0));
+    scan(&mut harness);
+    board.update(harness.runtime().with_program_view(read_alarms), 2_000);
+    let raised = |board: &AlarmBoard| {
+        let summary = board.summary();
+        let row = summary
+            .active
+            .iter()
+            .find(|row| row.status.path == "Tank.High")
+            .unwrap_or_else(|| panic!("Tank.High in {:?}", summary.active));
+        (row.status.active, row.raised.clone())
+    };
+    let reading = |value: f64| Raised {
+        value,
+        limit: 90.0,
+        high: true,
+        source: None,
+        unit: None,
+    };
+    assert_eq!(
+        raised(&board),
+        (false, Some(reading(91.5))),
+        "cleared, unacknowledged, with the raise's 91.5 > 90.0, not the read's 89.0 < 90.0"
+    );
+    harness.set_input("Level", Value::LReal(93.0));
+    scan(&mut harness);
+    harness.set_input("Level", Value::LReal(97.0));
+    scan(&mut harness);
+    board.update(harness.runtime().with_program_view(read_alarms), 3_000);
+    assert_eq!(
+        raised(&board),
+        (true, Some(reading(93.0))),
+        "raised again: the second raise's 93.0, not the read's 97.0"
+    );
+}
+
 #[test]
 fn the_alarm_list_puts_unacknowledged_first_then_priority_then_newest() {
     let mut harness = plant();
