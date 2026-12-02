@@ -52,6 +52,37 @@ The `CTU` block named `presses` counts the rising edges of `%IX0.0`, so a press 
 long it is held, and its `Q` turns TRUE when the count reaches the 5 in `PV`. `%IX0.1` sets the count
 back to 0 and turns `Q` off.
 
+### 5. Sine Wave Level
+
+- **Files:** `sine-wave-level.blockly.json`, with `sine-wave-level.st` and
+  `sine-wave-level.visual.runtime.st`
+- **Description:** A simulated level follows a sine wave between 0 and 100 %, and the LED on `%QX0.0`
+  lights while the level, rounded, is above 75 %
+- **Outputs:** `%QX0.0`
+
+Each scan turns `angle` 10 degrees further, and back to 0 when it reaches 360, so one wave takes 36
+scans of the 20 ms task, 720 ms. `level` is 50 + 50 × sin(angle): the `sin` block counts degrees, as
+Blockly does, and becomes `SIN` of the angle in radians. The `round` block gives the whole number
+`rounded_level`: 59 at 10°, 100 at 90°, 50 at 180° and 0 at 270°. The LED is lit from 40° (82) to
+140° (82), 11 scans of every 36; at 30° and 150° the level is exactly 75. Live Values shows the LED;
+the three variables have no address, so a debug session shows them (see Execute below).
+
+### 6. Traffic Light
+
+- **Files:** `traffic-light.blockly.json`, with `traffic-light.st` and
+  `traffic-light.visual.runtime.st`
+- **Description:** A traffic light steps every 2 s through four phases (red; red and yellow; green;
+  yellow), and one procedure, `show`, sets its three lamps
+- **Outputs:** `%QX0.0` (red), `%QX0.1` (yellow), `%QX0.2` (green)
+
+The procedure `show` takes three switches, `red`, `yellow` and `green`, and writes each to its lamp,
+so every phase is one call instead of three writes. It becomes the method `show` of the generated
+function block, and each call names its arguments: `show(red := TRUE, yellow := FALSE, green :=
+FALSE)`. The `TON` named `phase_timer` restarts itself as in the LED blink: the first phase lasts
+2000 ms and each later one 2040 ms, two scans of the 20 ms task longer. Each time it elapses,
+`phase` counts on and turns back to 0 after the fourth phase, and the `if` calls `show` for the
+phase.
+
 ## How to Use
 
 ### 1. Open in VS Code
@@ -74,8 +105,10 @@ A Blockly program runs as Structured Text. Saving the workspace (or **Generate C
 companion `<name>.st` and the runtime entry `<name>.visual.runtime.st` beside the file; the editor
 has no simulator or hardware mode of its own.
 
-- **Without hardware:** start the runtime entry from the truST sidebar (Run) and watch the
-  program's values, and the `%QX` outputs it drives, in Live Values.
+- **Without hardware:** start the runtime entry from the truST sidebar (Run) and watch the `%QX`
+  outputs it drives in Live Values, which lists the values that have an address (specification 25
+  §4.3). The program's own variables have none: a debug session of the runtime entry shows them in
+  its Variables view when it stops at a breakpoint (specification 13).
 - **With hardware:** copy the two generated files into the `src/` folder of a project whose
   `io.toml` drives the outputs, for example `examples/hardware_8do`, and build and run it there:
 
@@ -145,14 +178,38 @@ The converter turns these blocks into Structured Text:
   scan. Take one step per scan and keep the state in variables, as the snake does.
 - **Variables:** set and get a variable, and `change by`. A variable keeps its value from scan to
   scan.
-- **Math:** numbers, text, and the arithmetic `+`, `-`, `*`, `/` and `**`.
+- **Math:** numbers, text, the arithmetic `+`, `-`, `*`, `/` and `**`, `square root`, `absolute`,
+  `-`, `ln`, `log10`, `e^` and `10^`, `sin`, `cos`, `tan`, `asin`, `acos` and `atan` in degrees, the
+  constants π, e, φ, √2 and √½, `round`, `round up` and `round down`, and `is even`, `is odd`,
+  `is whole`, `is positive`, `is negative` and `is divisible by`. A number with a decimal point
+  becomes a `REAL` (`REAL#2.5`). `/` of two whole numbers divides whole numbers, as in IEC
+  61131-3: 5 / 2 is 2 and -5 / 2 is -2, where Blockly shows 2.5 and -2.5. A `REAL` on either side
+  makes it a real division, and numbers typed into the block take the type of the variable they are
+  set into, so `set x to 5 / 2` gives 2.5 when `x` is a `REAL`. `**` of two whole numbers is a whole
+  number. A division by zero, a negative whole exponent and a result too large for its type, such
+  as 32767 + 1 in an `INT`, fault the runtime, where Blockly answers Infinity, a fraction or the
+  larger number. The roundings give an `INT`, a whole number from -32768 to 32767,
+  which mixes with the program's other numbers. `round` takes a half to the even neighbour, so 2.5
+  becomes 2, as every conversion of a real number to an integer does in IEC 61131-3 (3 under the
+  CODESYS profile). `is even`, `is odd` and `is divisible by` take integer values: a `REAL`, even
+  4.0, makes the block a warning, and so does `is divisible by` an empty divisor or 0. A function
+  outside its range, such as the square root of a negative number, faults the runtime, where
+  Blockly answers NaN, and so does `is divisible by` a variable that holds 0. `is prime` tests a whole
+  number up to 2147483647 through a method that the converter adds to the program; a `REAL` makes it
+  a warning.
 - **Timers and counters:** `TON`, the on-delay timer, and `CTU`, the up-counter. The block's name
   names the timer or counter, which keeps its state from scan to scan; give each block its own name.
   `PT` counts milliseconds, and the variable in `Q` gets the output.
+- **Functions:** a procedure, with or without a result, and its calls and `if return`. A procedure
+  becomes a method of the generated function block, so it reads and writes the program's variables,
+  and may call itself. Its name becomes an identifier (`do something` is `do_something`); a name
+  that a variable, a timer or counter, another procedure or a function the converter writes, such
+  as `abs`, already has makes it a warning. A parameter takes the type of the values its calls
+  pass; one that the procedure changes arrives as `<name>_in`, so its calls name that.
 - **Comments:** a comment block becomes a comment.
 
-The toolbox also offers `for each` and further math blocks, and functions, which the converter does
-not translate yet: each becomes a comment in the generated Structured Text, with a warning.
+The toolbox also offers `for each` and the constant ∞, which the converter does not translate yet:
+each becomes a comment in the generated Structured Text, with a warning.
 
 ## Address Mapping
 

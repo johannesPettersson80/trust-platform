@@ -1,0 +1,543 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "timer_ton",
+        "id": "phase_timer_block",
+        "x": 60,
+        "y": 60,
+        "fields": {
+          "NAME": "phase_timer",
+          "Q": {
+            "id": "var_timer_q"
+          }
+        },
+        "inputs": {
+          "PT": {
+            "block": {
+              "type": "math_number",
+              "id": "phase_length_ms",
+              "fields": {
+                "NUM": 2000
+              }
+            }
+          },
+          "IN": {
+            "block": {
+              "type": "logic_negate",
+              "id": "restart",
+              "inputs": {
+                "BOOL": {
+                  "block": {
+                    "type": "variables_get",
+                    "id": "timer_done",
+                    "fields": {
+                      "VAR": {
+                        "id": "var_timer_q"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "next": {
+          "block": {
+            "type": "controls_if",
+            "id": "on_timer_done",
+            "inputs": {
+              "IF0": {
+                "block": {
+                  "type": "variables_get",
+                  "id": "timer_done_check",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_timer_q"
+                    }
+                  }
+                }
+              },
+              "DO0": {
+                "block": {
+                  "type": "math_change",
+                  "id": "advance_phase",
+                  "fields": {
+                    "VAR": {
+                      "id": "var_phase"
+                    }
+                  },
+                  "inputs": {
+                    "DELTA": {
+                      "block": {
+                        "type": "math_number",
+                        "id": "one_phase",
+                        "fields": {
+                          "NUM": 1
+                        }
+                      }
+                    }
+                  },
+                  "next": {
+                    "block": {
+                      "type": "controls_if",
+                      "id": "after_last_phase",
+                      "inputs": {
+                        "IF0": {
+                          "block": {
+                            "type": "logic_compare",
+                            "id": "phase_at_4",
+                            "fields": {
+                              "OP": "GTE"
+                            },
+                            "inputs": {
+                              "A": {
+                                "block": {
+                                  "type": "variables_get",
+                                  "id": "phase_now",
+                                  "fields": {
+                                    "VAR": {
+                                      "id": "var_phase"
+                                    }
+                                  }
+                                }
+                              },
+                              "B": {
+                                "block": {
+                                  "type": "math_number",
+                                  "id": "phase_count",
+                                  "fields": {
+                                    "NUM": 4
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "DO0": {
+                          "block": {
+                            "type": "variables_set",
+                            "id": "back_to_red",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_phase"
+                              }
+                            },
+                            "inputs": {
+                              "VALUE": {
+                                "block": {
+                                  "type": "math_number",
+                                  "id": "first_phase",
+                                  "fields": {
+                                    "NUM": 0
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "controls_if",
+                "id": "lamps_of_phase",
+                "extraState": {
+                  "elseIfCount": 2,
+                  "hasElse": true
+                },
+                "inputs": {
+                  "IF0": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "is_red",
+                      "fields": {
+                        "OP": "EQ"
+                      },
+                      "inputs": {
+                        "A": {
+                          "block": {
+                            "type": "variables_get",
+                            "id": "phase_red",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_phase"
+                              }
+                            }
+                          }
+                        },
+                        "B": {
+                          "block": {
+                            "type": "math_number",
+                            "id": "red_phase",
+                            "fields": {
+                              "NUM": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "DO0": {
+                    "block": {
+                      "type": "procedures_callnoreturn",
+                      "id": "show_red",
+                      "extraState": {
+                        "name": "show",
+                        "params": [
+                          "red",
+                          "yellow",
+                          "green"
+                        ]
+                      },
+                      "inputs": {
+                        "ARG0": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_arg_red",
+                            "fields": {
+                              "BOOL": "TRUE"
+                            }
+                          }
+                        },
+                        "ARG1": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_arg_yellow",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        },
+                        "ARG2": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_arg_green",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "IF1": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "is_red_yellow",
+                      "fields": {
+                        "OP": "EQ"
+                      },
+                      "inputs": {
+                        "A": {
+                          "block": {
+                            "type": "variables_get",
+                            "id": "phase_red_yellow",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_phase"
+                              }
+                            }
+                          }
+                        },
+                        "B": {
+                          "block": {
+                            "type": "math_number",
+                            "id": "red_yellow_phase",
+                            "fields": {
+                              "NUM": 1
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "DO1": {
+                    "block": {
+                      "type": "procedures_callnoreturn",
+                      "id": "show_red_yellow",
+                      "extraState": {
+                        "name": "show",
+                        "params": [
+                          "red",
+                          "yellow",
+                          "green"
+                        ]
+                      },
+                      "inputs": {
+                        "ARG0": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_yellow_arg_red",
+                            "fields": {
+                              "BOOL": "TRUE"
+                            }
+                          }
+                        },
+                        "ARG1": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_yellow_arg_yellow",
+                            "fields": {
+                              "BOOL": "TRUE"
+                            }
+                          }
+                        },
+                        "ARG2": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_red_yellow_arg_green",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "IF2": {
+                    "block": {
+                      "type": "logic_compare",
+                      "id": "is_green",
+                      "fields": {
+                        "OP": "EQ"
+                      },
+                      "inputs": {
+                        "A": {
+                          "block": {
+                            "type": "variables_get",
+                            "id": "phase_green",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_phase"
+                              }
+                            }
+                          }
+                        },
+                        "B": {
+                          "block": {
+                            "type": "math_number",
+                            "id": "green_phase",
+                            "fields": {
+                              "NUM": 2
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "DO2": {
+                    "block": {
+                      "type": "procedures_callnoreturn",
+                      "id": "show_green",
+                      "extraState": {
+                        "name": "show",
+                        "params": [
+                          "red",
+                          "yellow",
+                          "green"
+                        ]
+                      },
+                      "inputs": {
+                        "ARG0": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_green_arg_red",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        },
+                        "ARG1": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_green_arg_yellow",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        },
+                        "ARG2": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_green_arg_green",
+                            "fields": {
+                              "BOOL": "TRUE"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ELSE": {
+                    "block": {
+                      "type": "procedures_callnoreturn",
+                      "id": "show_yellow",
+                      "extraState": {
+                        "name": "show",
+                        "params": [
+                          "red",
+                          "yellow",
+                          "green"
+                        ]
+                      },
+                      "inputs": {
+                        "ARG0": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_yellow_arg_red",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        },
+                        "ARG1": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_yellow_arg_yellow",
+                            "fields": {
+                              "BOOL": "TRUE"
+                            }
+                          }
+                        },
+                        "ARG2": {
+                          "block": {
+                            "type": "logic_boolean",
+                            "id": "show_yellow_arg_green",
+                            "fields": {
+                              "BOOL": "FALSE"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "procedures_defnoreturn",
+        "id": "show_procedure",
+        "x": 60,
+        "y": 420,
+        "fields": {
+          "NAME": "show"
+        },
+        "extraState": {
+          "params": [
+            {
+              "name": "red",
+              "id": "var_red"
+            },
+            {
+              "name": "yellow",
+              "id": "var_yellow"
+            },
+            {
+              "name": "green",
+              "id": "var_green"
+            }
+          ]
+        },
+        "inputs": {
+          "STACK": {
+            "block": {
+              "type": "io_digital_write",
+              "id": "red_lamp",
+              "fields": {
+                "ADDRESS": "%QX0.0"
+              },
+              "inputs": {
+                "VALUE": {
+                  "block": {
+                    "type": "variables_get",
+                    "id": "red_now",
+                    "fields": {
+                      "VAR": {
+                        "id": "var_red"
+                      }
+                    }
+                  }
+                }
+              },
+              "next": {
+                "block": {
+                  "type": "io_digital_write",
+                  "id": "yellow_lamp",
+                  "fields": {
+                    "ADDRESS": "%QX0.1"
+                  },
+                  "inputs": {
+                    "VALUE": {
+                      "block": {
+                        "type": "variables_get",
+                        "id": "yellow_now",
+                        "fields": {
+                          "VAR": {
+                            "id": "var_yellow"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "next": {
+                    "block": {
+                      "type": "io_digital_write",
+                      "id": "green_lamp",
+                      "fields": {
+                        "ADDRESS": "%QX0.2"
+                      },
+                      "inputs": {
+                        "VALUE": {
+                          "block": {
+                            "type": "variables_get",
+                            "id": "green_now",
+                            "fields": {
+                              "VAR": {
+                                "id": "var_green"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "timer_q",
+      "id": "var_timer_q"
+    },
+    {
+      "name": "phase",
+      "id": "var_phase"
+    },
+    {
+      "name": "red",
+      "id": "var_red"
+    },
+    {
+      "name": "yellow",
+      "id": "var_yellow"
+    },
+    {
+      "name": "green",
+      "id": "var_green"
+    }
+  ]
+}

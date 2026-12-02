@@ -80,6 +80,11 @@ impl<'a> Converter<'a> {
                 "The {kind} block's name {name} is also a variable's name"
             ));
         }
+        if self.is_procedure_name(name) {
+            return Some(format!(
+                "The {kind} block's name {name} is also a procedure's name"
+            ));
+        }
         self.instances
             .iter()
             .find(|(known, other)| known.eq_ignore_ascii_case(name) && *other != standard)

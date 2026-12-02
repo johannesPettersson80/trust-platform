@@ -177,13 +177,11 @@
 
     "examples/ethercat_ek1100_elx008_v2/README.md",
 
-    "examples/filling_line/README.md",
 
     "examples/hardware_8do/README.md",
 
     "examples/ladder/README.md",
 
-    "examples/mitsubishi_gxworks3_v1/README.md",
 
     "examples/openot_database/README.md",
 
@@ -218,7 +216,6 @@
     "examples/plcopen_motion_single_axis_benchmarks/README.md",
 
 
-    "examples/plcopen_xml_st_complete/README.md",
 
     "examples/raspberry-pi/README.md",
 

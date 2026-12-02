@@ -5186,7 +5186,7 @@
     "react-dom": "19.3.0",
     "vscode-jsonrpc": "9.0.3",
     "vscode-languageclient": "10.1.2",
-    "ws": "8.21.1"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/mocha": "10.0.10",

@@ -519,6 +519,10 @@ Xvfb is installed its own X server (`Xvfb -displayfd`, 1920×1080 at 24 bits, no
 TCP listener), started before the session and stopped after it, one truST data
 folder that is empty at the start, and no Rust toolchain: the runner removes
 Cargo and rustup from `PATH` and fails when a Rust compiler is still found.
+When a session's journey ends, passed or failed, it closes the window's
+editors and webviews and then detaches and closes the DevTools sessions it
+opened, before VS Code exits, so that no webview is torn down and no DevTools
+client is attached while VS Code shuts down.
 Before it removes them, a run that includes `rust-service` builds the price
 service and the stand-in price source of `rust_service` from the checkout's
 workspace with the computer's own Rust, as that README's `cargo run` does with

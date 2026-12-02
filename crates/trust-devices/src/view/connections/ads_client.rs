@@ -42,7 +42,7 @@ pub(crate) struct AdsSettings {
 }
 
 /// The sections of the ADS client's inspector: its state and devices, and its settings.
-pub(super) fn sections(endpoint: &Endpoint, runtime_runs: bool) -> Vec<Section> {
+pub(super) fn sections(endpoint: &Endpoint, runtime_runs: Option<bool>) -> Vec<Section> {
     let params = endpoint.params.as_ref();
     let (status, tone) = ads_client_status(&endpoint.health, &endpoint.detail, runtime_runs);
     let devices = devices(params);
@@ -72,13 +72,21 @@ pub(super) fn sections(endpoint: &Endpoint, runtime_runs: bool) -> Vec<Section> 
     sections
 }
 
-/// The ADS client's state in one sentence, with its tone (`ads_client_status`). A configured
-/// client of a running runtime is never called stopped.
-pub(crate) fn ads_client_status(health: &str, detail: &str, runtime_runs: bool) -> (String, Tone) {
+/// The ADS client's state in one sentence, with its tone (`ads_client_status`). `runtime_runs` is
+/// whether its runtime's program runs, `None` while nothing proves it (specification 25 §5.5): a
+/// configured client of a running runtime is never called stopped, and one of a runtime whose
+/// state is not proven is called neither running nor stopped.
+pub(crate) fn ads_client_status(
+    health: &str,
+    detail: &str,
+    runtime_runs: Option<bool>,
+) -> (String, Tone) {
     let health = health.trim().to_ascii_lowercase();
     let detail = detail.trim();
-    let (text, tone) = if runtime_runs && health == "configured_policy" {
+    let (text, tone) = if runtime_runs == Some(true) && health == "configured_policy" {
         (texts::ADS_RUNTIME_RUNNING, Tone::Neutral)
+    } else if runtime_runs.is_none() && health == "configured_policy" {
+        (texts::ADS_CONFIGURED, Tone::Neutral)
     } else if health == "configured_policy"
         || health == "stopped"
         || detail

@@ -16,7 +16,7 @@ const CONTAINER_COPIES = "/workspaces/trust-platform/scripts/captures/.cache/edi
 // `LevelController` in `Ctrl : LevelController;` of src/Main.st.
 const FUNCTION_BLOCK_TYPE = { line: 11, column: 12 };
 // The empty line after the call `Ctrl(...)` of src/Main.st, where a capture types a statement.
-const EMPTY_LINE = { line: 17, column: 1 };
+const EMPTY_LINE = { line: 24, column: 1 };
 // Where the mouse rests, beside the code, so that no hover or tooltip covers a picture by chance.
 const MOUSE_REST = { x: 1300, y: 300 };
 // The screenshots take CSS animations at their end: a hover fades in after it shows, and a picture taken

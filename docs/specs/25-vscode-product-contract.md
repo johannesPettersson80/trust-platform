@@ -1086,8 +1086,21 @@ README that passes fails the check until it is taken off the list.
   Communication panel.
 - Wizard-stage progression alone MUST NOT manufacture `running`,
   `connected`, or green state. A runtime becomes running/connected only from
-  runtime lifecycle evidence. A field device becomes connected only after the
-  runtime reports real I/O values.
+  runtime lifecycle evidence: its `status` answer that names its program's
+  state, a managed runtime's state (§6.5), or the simulator's lifecycle and its
+  own report. Its health is no such evidence, since a runtime reports
+  `connected` whenever it answers `fleet.topology` without a fault. A runtime
+  that no evidence describes (one that only another runtime reports, one whose
+  control endpoint is switched off, or one whose `status` answer names no
+  program state) reads `Status unavailable`, dashed, `Unknown` while its
+  health says that nothing answers it, or `Error` or `Degraded` while it or its
+  connections report one; it is never `Running` or `Stopped`, the summary does
+  not count it as running, and no search starts from it (§2) (30 November
+  2026: a runtime that only another runtime named read `Running` in green).
+  The simulator's own `status` answer names its state as any runtime's does,
+  also where its node names no endpoint: held at a breakpoint it reads
+  `Paused`. A field device becomes connected only after the runtime reports
+  real I/O values.
 - Runtime health MUST roll up raw endpoint health before any display search or
   protocol filter. Host health represents machine reachability and MUST NOT
   inherit a child endpoint's degraded state. The roll-up is `error` when the
@@ -1507,7 +1520,12 @@ is specific to boards.
   answers.`) and while the connection has a role below Operator, the role the
   operation registry names (`Identify needs the Operator role; this connection
   has the Viewer role.`). The right-click menu of §5.11 keeps its four entries.
-- The runtime inspector then shows: state and detail; run target; mode; cycle
+- The runtime inspector then shows: state and detail (for a runtime whose
+  target does not answer or refused the token, the probe's finding, as an
+  unreached peer's card gives it; for one whose status nothing read, why: no
+  control endpoint is in use, it did not answer in time, or its status has not
+  been read; never its configuration's `runtime is not running` beside
+  `Unknown` or `Status unavailable`); run target; mode; cycle
   time and its maximum; link and control address; truST version and the update
   it needs, if any (specification 34 TARGET-05): `Update this runtime to truST
   <version>` for a runtime older than this tool or whose version cannot be
@@ -1729,7 +1747,10 @@ notices:
 - `trust-lsp.devicesTopology` takes one round of answers: the open project's
   configuration (`trust-runtime comm topology`), the runtime that serves the
   canvas's live data with its `fleet.topology`, `connectors.status` and
-  `status` answers, every other configured runtime with its probe result as
+  `status` answers (a run target that does not answer, with its probe alone,
+  so that the project's runtime reads `Unknown` or `Authentication failed` as
+  the panel's does, never `Stopped`), every other configured runtime with its
+  probe result as
   `trust-lsp.runTargets` reports it (`status` and `auth_failure_kind`, which
   Rust reads as the probe of §5.1) and its answers, the
   endpoint of the extension's own simulator while it serves the live data, the
