@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::runtime::Runtime as TokioRuntime;
 
 use crate::error::RuntimeError;
-use crate::io::{IoDriver, IoDriverErrorPolicy, IoDriverHealth};
+use crate::io::{health_severity, IoDriver, IoDriverErrorPolicy, IoDriverHealth};
 
 include!("ethercat/models.rs");
 include!("ethercat/mock_bus.rs");

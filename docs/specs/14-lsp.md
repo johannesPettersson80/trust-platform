@@ -825,7 +825,15 @@ program execution or an IEC 61131-3 deviation.
   references and rename in one project never reach another. A nested project's `vendor_profile` does not change
   the language rules, which follow the workspace folders' configurations (below).
 - The server finds the projects when it indexes a workspace folder, and again when a config file is created,
-  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed.
+  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed. A file
+  watcher can miss a config file written at once into a new folder, or its removal, so the server also judges the
+  folders of a document that opens, after the first index pass, with the configurations it holds and as the
+  indexing judges them: up to a folder that the indexing skips or reaches through a symbolic link. When they hold a
+  config file that no project has yet and that no project names as its library, or no longer hold the config file
+  of the document's project, it indexes again, once for the documents that it judges while a pass waits; it loads
+  no configuration for the judgement. A project folder made while the server runs therefore forms at the latest
+  when one of its files opens after its config file was written (30 November 2026: the snippet test's folder stayed
+  in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
 - A changed configuration takes effect at once. When the server indexes again after a config file changed, a
   document that is not open and that no project folder of the new configurations holds leaves the project, as a
   closed document outside every project folder does (§7.2.1): the files of a `[[libraries]]` entry, a

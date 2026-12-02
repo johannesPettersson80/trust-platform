@@ -113,9 +113,11 @@ output image. A chain on the bus whose process image differs in size from the de
 always faults the resource, whatever `on_error` says, because running on would read the channels in
 another layout.
 
-**The policy.** `timeout_ms = 250` bounds an exchange with the bus, a cycle slower than
-`cycle_warn_ms = 5` marks the driver degraded, and `on_error = "fault"` faults the resource when an
-exchange fails. Keep it while you commission the bus.
+**The policy.** `timeout_ms = 250` bounds an exchange with the bus: a slower one has failed, and
+`on_error = "fault"` faults the resource when an exchange fails. An exchange slower than
+`cycle_warn_ms = 5` but within the timeout marks the driver degraded until the next read or write of
+its kind is quick again. That warning is telemetry only: the exchange delivered its data, and a stop
+still confirms its safe state. Keep the policy while you commission the bus.
 
 **The stop.** At a deliberate stop the runtime writes the safe values of `[[io.safe_state]]` to the
 output image and through the driver. A safe state that the driver cannot confirm ends the stop in

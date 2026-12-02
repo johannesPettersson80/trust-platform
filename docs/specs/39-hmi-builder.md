@@ -813,11 +813,13 @@ Planned with the user on 3 October 2026.
      - the display sounds where its top bar shows the alarms: Silence appears beside the alarm
        counter while a High alarm sounds; a Medium alarm sounds once for each raise. A browser
        plays sound only after the page was first touched or clicked.
-     - the value against its limit: the runtime reads a limit alarm's `Value`, `Limit` and
-       `Direction` (from the first part of the instance that has them, so a block extending
-       `LimitAlarm` has them too) at each `Hmi.Display` call and keeps the reading of the call
-       that raised the alarm, the first call's for an alarm already active; a row carries it as
-       `raised: { value, limit, high }`. The list shows it in a Value column, "91.5 > 90.0", the
+     - the value against its limit: the runtime reads a limit alarm's `RaisedValue`,
+       `RaisedLimit` and `Direction` (from the first part of the instance that has them, so a
+       block extending `LimitAlarm` has them too): the value and the limit that the alarm
+       latched in the scan in which it became active (specification 40, §3.7), whichever task
+       runs the alarm and whichever calls `Hmi.Display`. It takes the reading at the call that
+       sees the alarm raised, or at the first call for an alarm already active, and keeps it
+       until the next raise; a row carries it as `raised: { value, limit, high }`. The list shows it in a Value column, "91.5 > 90.0", the
        two numbers with the same decimals, at most three, and the sign that compares the two
        numbers; when those decimals would show two different numbers alike ("2.5 > 2.5" for 2.53
        against 2.5), it adds decimals, up to six, until they differ ("2.53 > 2.50"). The message
