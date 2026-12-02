@@ -1,5 +1,9 @@
+use std::sync::Arc;
 use trust_runtime_core::error::RuntimeError;
-use trust_runtime_core::value::{size_of_value_with, ArrayValue, EnumValue, SizeOfError, Value};
+
+use trust_runtime_core::value::{
+    size_of_value_with, ArrayValue, EnumValue, SizeOfError, StructValue, Value,
+};
 
 fn size(value: &Value) -> Result<u64, SizeOfError> {
     size_of_value_with(
@@ -25,6 +29,25 @@ fn runtime_size_counts_capacity_units_and_keeps_the_first_array_element_rule() {
         Ok(core::mem::size_of::<usize>() as u64)
     );
     assert_eq!(size(&Value::Null), Err(SizeOfError::UnsupportedType));
+}
+/// Specification 29 §1: a structure value lies at natural alignment on the portable path too:
+/// `DINT, BOOL` pads from 5 to 8, and `SINT, LREAL` puts the LREAL at 8, 16 bytes. Wrong behaviour
+/// caught: the fields summed (5 and 9).
+#[test]
+fn runtime_size_lays_a_structure_value_out_at_natural_alignment() {
+    let structure = |fields: Vec<(&str, Value)>| {
+        Value::Struct(Arc::new(StructValue::from_canonical_parts(
+            "Shape".into(),
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.into(), value))
+                .collect(),
+        )))
+    };
+    let pair = structure(vec![("a", Value::DInt(1)), ("b", Value::Bool(true))]);
+    let wide = structure(vec![("s", Value::SInt(1)), ("f", Value::LReal(2.0))]);
+    assert_eq!(size(&pair), Ok(8));
+    assert_eq!(size(&wide), Ok(16));
 }
 #[test]
 fn enum_size_uses_metadata_callback_and_preserves_callback_fault() {

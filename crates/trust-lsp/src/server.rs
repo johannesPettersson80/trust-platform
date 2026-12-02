@@ -271,8 +271,13 @@ impl LanguageServer for StLanguageServer {
                 ))),
 
                 // Workspace file operations
+                // The client tells the server which workspace folders it adds and removes
+                // (specification 14 §7.6).
                 workspace: Some(WorkspaceServerCapabilities {
-                    workspace_folders: None,
+                    workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                        supported: Some(true),
+                        change_notifications: Some(OneOf::Left(true)),
+                    }),
                     file_operations: Some(WorkspaceFileOperationsServerCapabilities {
                         will_rename: Some(FileOperationRegistrationOptions {
                             filters: vec![
@@ -373,7 +378,11 @@ impl LanguageServer for StLanguageServer {
     // =========================================================================
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let uri = params.text_document.uri.clone();
         handlers::did_open(&self.client, &self.state, params).await;
+        // A project folder whose config file the file watcher missed forms when one of its
+        // documents opens (specification 14 §7.6).
+        handlers::form_unseen_project(self.client.clone(), Arc::clone(&self.state), uri);
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
@@ -386,6 +395,10 @@ impl LanguageServer for StLanguageServer {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         handlers::did_close(&self.client, &self.state, params).await;
+    }
+
+    async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+        handlers::did_change_workspace_folders(&self.client, &self.state, params).await;
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {

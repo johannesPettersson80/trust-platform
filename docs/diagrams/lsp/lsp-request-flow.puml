@@ -48,6 +48,7 @@ deactivate handlers
 lsp -> handlers : index_workspace(client, state)
 activate handlers
 handlers -> state : workspace_folders()
+handlers -> state : retain_workspace_folders(folders)\nonly the listed folders' projects stay
 handlers -> handlers : scan .st files
 handlers -> state : index_document(uri, content)
 state -> project : set_source_text(SourceKey, text)
@@ -91,6 +92,14 @@ deactivate state
 handlers -> client : publishDiagnostics
 handlers --> lsp
 deactivate handlers
+lsp -> handlers : form_unseen_project(client, state, uri)
+note right of handlers
+  14 §7.6: after the first index pass, when the document's
+  folders hold a project config that no project has yet, or
+  no longer hold its project's, one background index pass
+  (judged again under the background permit), then a
+  diagnostics refresh
+end note
 deactivate lsp
 
 ...
@@ -155,6 +164,24 @@ opt a project config file changed
     handlers -> state : set_workspace_config(root, config)
     handlers -> state : drop_sources_outside_project_folders()
     state -> project : remove_source(SourceKey)\nof sources no project folder holds
+end
+handlers --> lsp
+deactivate handlers
+deactivate lsp
+
+client -> server : didChangeWorkspaceFolders
+server -> lsp : did_change_workspace_folders(params)
+activate lsp
+lsp -> handlers : did_change_workspace_folders(client, state, params)
+activate handlers
+opt the folder list changed
+    handlers -> state : set_workspace_folders(folders)
+    handlers -> state : retain_workspace_folders(folders)\na removed folder's projects go at once
+    handlers -> handlers : index_workspace() in the background
+    handlers -> state : retain_workspace_folders(folders)\nagain: an earlier pass may have stored them
+    handlers -> state : set_workspace_config(root, config)\nof each listed folder
+    handlers -> state : drop_sources_outside_project_folders()
+    state -> project : remove_source(SourceKey)\nof a removed folder's closed files
 end
 handlers --> lsp
 deactivate handlers

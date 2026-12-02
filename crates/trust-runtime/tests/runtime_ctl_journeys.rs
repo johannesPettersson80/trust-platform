@@ -328,6 +328,63 @@ fn mitsubishi_example_counts_each_edge_once() {
 }
 
 #[test]
+fn siemens_example_counts_each_rising_edge_once() {
+    // examples/siemens_scl_v1/README.md, steps 4 to 6: `FB_EdgeCounter`, written with SCL's `#`
+    // references to its own variables (specification 05 §5.2.2), adds one to `Count` when `Enable`
+    // rises; `Main` feeds it %IX0.0 as `Pulse`, copies the count to `Total` and sets
+    // `CountNonZero` (%QX0.0) while the count is above 0. The count is 0 before any rise, 1 after
+    // the first, stays 1 while the input is held on and after it falls, and is 2 after the second
+    // rise. It fails if the block counts the input's level instead of its rising edge, counts a
+    // fall, or a `#` reference reads another variable than the block's own.
+    let mut runtime = ExampleRuntime::new("siemens_scl_v1").start();
+    runtime.wait_for_snapshot(WAIT, "the first scan", |_| true);
+    let read = || {
+        let text = runtime.ctl_ok(&["read", "P1.Total", "P1.CountNonZero"]);
+        let value = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(prefix))
+                .unwrap_or_else(|| panic!("{prefix} in the read:\n{text}"))
+                .to_owned()
+        };
+        (
+            value("P1.Total : DINT = ")
+                .parse::<i64>()
+                .expect("the count is a number"),
+            value("P1.CountNonZero : BOOL = ") == "true",
+        )
+    };
+    let input_reads = |value: &str| {
+        let printed = format!("Bool({value})");
+        runtime.wait_until(WAIT, &format!("%IX0.0 to read {value}"), || {
+            runtime
+                .snapshot()
+                .is_some_and(|snapshot| snapshot.text("%IX0.0") == printed)
+        });
+    };
+
+    assert_eq!(read(), (0, false), "nothing counted before the first rise");
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "TRUE"]);
+    runtime.wait_until(WAIT, "the first rise to count", || read().0 == 1);
+    hold_for(Duration::from_millis(500));
+    assert_eq!(
+        read(),
+        (1, true),
+        "ten scans with the input held add nothing"
+    );
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "FALSE"]);
+    input_reads("false");
+    hold_for(Duration::from_millis(500));
+    assert_eq!(read(), (1, true), "a fall counts nothing");
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "TRUE"]);
+    runtime.wait_until(WAIT, "the second rise to count", || read().0 == 2);
+    assert_eq!(read(), (2, true));
+    runtime.assert_running_without_fault();
+}
+
+#[test]
 fn rejected_io_write_is_listed_by_ctl_events() {
     // Spec 11 section 6.8.1: `ctl events` prints the raw events.tail response, so the
     // write_rejected event of an out-of-range write is visible from the command line. The runtime
@@ -678,6 +735,43 @@ fn the_retain_guide_keeps_the_total_over_a_warm_restart_and_a_stop() {
     assert!(
         (cold..=cold + 1).contains(&(total - shift)),
         "the cold run's save replaced the file's {saved}: {cold} at its stop; {total} with {shift} runs after"
+    );
+}
+
+#[test]
+fn a_warm_restart_keeps_the_total_the_program_holds_not_the_last_save() {
+    // Specification 11 §6.7 (IEC 61131-3 §6.5.6.1, "the values the variables had when the
+    // resource or configuration was stopped"): a warm restart of a running program gives
+    // TotalParts the value it holds, and retain.bin is the source of a warm start after a stop or
+    // a power loss only. With saves a minute apart, the file holds the total that the stop saved
+    // while the program counts on from it, so a restart that read the file would go back to that
+    // total. The warm restart keeps the total and starts ShiftParts over, so their difference is
+    // at least the total read before it. Catches a warm restart in place that restores retain.bin,
+    // as trust-runtime's did, which lost every part counted since the last save.
+    let mut runtime = ExampleRuntime::new("retain_counter")
+        .edit_source(
+            "runtime.toml",
+            "save_interval_ms = 1000",
+            "save_interval_ms = 60000",
+        )
+        .start();
+    parts_when(&runtime, "two runs", |(total, _)| total >= 2);
+    stop(&mut runtime);
+    runtime.start_again(&["--restart", "warm"]);
+    let (total, shift) = parts_when(&runtime, "three runs after the warm start", |(_, shift)| {
+        shift >= 3
+    });
+
+    runtime.ctl_ok(&["restart", "warm"]);
+    let (after, after_shift) = parts_when(
+        &runtime,
+        "a run after the warm restart",
+        |(_, shift_after)| shift_after >= 1 && shift_after < shift,
+    );
+    assert!(
+        after - after_shift >= total,
+        "the warm restart keeps the {total} parts the program held, not the total the stop saved: \
+         {after} with {after_shift} runs after"
     );
 }
 

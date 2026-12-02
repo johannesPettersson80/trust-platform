@@ -13,7 +13,7 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tower_lsp::lsp_types::Url;
 use trust_hir::db::{FileId, ProjectId, ProjectLayout};
-use trust_hir::SourceKey;
+use trust_hir::{Dialect, SourceKey};
 
 use crate::config::ProjectConfig;
 
@@ -35,6 +35,38 @@ impl ServerState {
             .filter(|folder| **folder != root && folder.starts_with(&root))
             .cloned()
             .collect()
+    }
+
+    /// Whether the first workspace index pass has finished; before it no project is formed.
+    pub(crate) fn index_first_pass_done(&self) -> bool {
+        *self.index_first_pass.borrow()
+    }
+
+    /// The configuration that the last index pass stored for the project whose folder is `folder`,
+    /// a workspace folder's root or a nested project's, compared resolved on disk; none when
+    /// `folder` is no project. It reads nothing from disk but the folders' resolution.
+    pub(crate) fn project_config_at(&self, folder: &Path) -> Option<ProjectConfig> {
+        let configs = self.workspace_configs.read();
+        if let Some(config) = Url::from_directory_path(folder)
+            .ok()
+            .and_then(|url| configs.get(&url))
+        {
+            return Some(config.clone());
+        }
+        let folder = canonicalize_through_existing_ancestor(folder);
+        configs
+            .values()
+            .find(|config| canonicalize_through_existing_ancestor(&config.root) == folder)
+            .cloned()
+    }
+
+    /// Whether `folder`, resolved on disk, is the folder of the project that the document at `uri`
+    /// belongs to (specification 14 §7.6).
+    pub(crate) fn is_project_folder_of(&self, uri: &Url, folder: &Path) -> bool {
+        self.workspace_config_for_uri(uri).is_some_and(|config| {
+            canonicalize_through_existing_ancestor(&config.root)
+                == canonicalize_through_existing_ancestor(folder)
+        })
     }
 
     /// Whether `dir`, resolved on disk, is one of `libraries` ([`Self::in_tree_library_folders`]).
@@ -83,6 +115,55 @@ impl ServerState {
         }
         for (root, _, config) in resolved {
             configs.insert(root, config);
+        }
+    }
+
+    /// Keeps the projects of the workspace folders `folders` and forgets every other one: a folder
+    /// that the client removed, with the projects nested below it, goes with its configuration,
+    /// project folders and library documentation, so that the next index pass drops its files but
+    /// the open ones (specification 14 §7.6, §7.2.1). Each index pass calls it with the folders it
+    /// indexes, since a pass that began before the client removed a folder stores that folder's
+    /// projects again. The language rules then follow the projects that stay.
+    pub(crate) fn retain_workspace_folders(&self, folders: &[Url]) {
+        let kept: FxHashSet<Url> = {
+            let mut nested = self.nested_projects.write();
+            nested.retain(|folder, _| folders.contains(folder));
+            folders
+                .iter()
+                .chain(nested.values().flatten())
+                .cloned()
+                .collect()
+        };
+        self.project_folders
+            .write()
+            .retain(|root, _| kept.contains(root));
+        self.library_docs
+            .write()
+            .retain(|root, _| kept.contains(root));
+        let forgot = {
+            let mut configs = self.workspace_configs.write();
+            let before = configs.len();
+            configs.retain(|root, _| kept.contains(root));
+            configs.len() != before
+        };
+        if forgot {
+            self.refresh_dialect();
+        }
+    }
+
+    /// Gives the analysis the language rules of the primary workspace configuration
+    /// ([`ServerState::primary_workspace_config`]), IEC 61131-3 without one.
+    pub(super) fn refresh_dialect(&self) {
+        let dialect = self
+            .primary_workspace_config()
+            .and_then(|config| config.vendor_profile)
+            .and_then(|name| Dialect::from_vendor_profile(&name))
+            .unwrap_or_default();
+        let mut project = self.project.write();
+        if project.database().dialect() != dialect {
+            project.database_mut().set_dialect(dialect);
+            drop(project);
+            self.bump_document_generation();
         }
     }
 
