@@ -792,7 +792,9 @@ state has a stronger success boundary:
   except that input-path conditions degrade or fault the reported driver health
   but not the output path, so they never unconfirm a safe-state handoff. For
   MQTT these are stale or missing input and incoming-queue overflow
-  (specification 32 §8, specification 34 §11.1).
+  (specification 32 §8, specification 34 §11.1); for EtherCAT, a read's
+  failure. EtherCAT's cycle-time warning is telemetry and concerns neither
+  path (the EtherCAT driver below).
 - A worker-backed driver whose handoff is queued, reconnecting, timed out, or
   otherwise pending must therefore return a safe-state error at the runtime
   boundary. A later asynchronous delivery does not retroactively turn that
@@ -1089,13 +1091,23 @@ product contracts into IEC language decisions or deviations.
   it is not proof that the adapter exists.
 - Startup discovery diagnostics emit discovered module summary and expected
   process-image sizes.
-- Cycle-time health telemetry upgrades driver status to **degraded** when cycle
-  read/write exceeds configured warning threshold.
+- Cycle-time health telemetry upgrades driver status to **degraded** when a
+  read or write that completes within `timeout_ms` (default 250) takes longer
+  than `cycle_warn_ms` (default 5); the warning names the exchange and its
+  time, and the next read or write of the same kind within `cycle_warn_ms`
+  ends it. The warning is telemetry, not a failure: such a write completed its
+  exchange on the bus, as a Modbus handoff within its deadline does, so the
+  warning never leaves a safe-state handoff unconfirmed (safe-state handoff
+  confirmation). A read or write past `timeout_ms` is a failure.
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
   because continuing would reinterpret channel layout. Warn and ignore may
   keep the resource running only when the image shape remains valid, and must
-  preserve the failure detail in degraded health.
+  preserve the failure detail in degraded health. A read's failure concerns
+  the input path: it degrades or faults the driver's health, not its output
+  path. The driver's health is the most severe of its input path, its output
+  path and its cycle-time warnings: the output path's on a tie, and a path's
+  before a warning's.
 - Non-mock adapters are backed by EtherCrab hardware transport on unix targets
   and, with EtherCrab's `no_std` build, on chips with an Ethernet controller
   (specification 34, ARCH-11; owner, 16 October 2026). EtherCAT takes the

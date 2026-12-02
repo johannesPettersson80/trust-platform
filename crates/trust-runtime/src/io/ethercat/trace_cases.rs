@@ -121,6 +121,10 @@ slot = 2
                     let params: toml::Value = toml::from_str(
                         r#"
 adapter = "mock"
+# The case checks the exchange, not its time: on a busy computer a read may take longer than the
+# default `cycle_warn_ms = 5`, whose warning shows the driver degraded (specification 11, the
+# EtherCAT driver).
+cycle_warn_ms = 250
 mock_inputs = ["01"]
 [[modules]]
 model = "EK1100"
