@@ -902,3 +902,6 @@ fn a_store_runtime_keeps_its_pairings_and_its_history_in_the_store_folder() {
         "the bundle keeps no history"
     );
 }
+
+#[path = "computer_stopped_keeps_runtime_up/ide_deploy.rs"]
+mod ide_deploy;

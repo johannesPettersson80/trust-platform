@@ -6827,6 +6827,62 @@ deployment. (2 December 2026: the badge compared the open tabs with the sources
 of the last deployment made from the same browser session, and so showed Not
 deployed for a running program started any other way.)
 
+###### Unified Web IDE deploy contract
+
+Deploy in the Online panel installs the active project's program on the
+connected runtime and starts it: on the runtime that serves the IDE, or on the
+runtime that the panel connected to by its address. The IDE server carries out
+the deployment as one task. The browser asks the user to confirm, saves the
+open tabs that hold unsaved changes, starts the task and shows its output as it
+shows a build's; it decides nothing of the deployment itself.
+
+`POST /api/ide/deploy` needs an Editor session and the web interface's Admin
+access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
+`target` is `null` for the runtime that serves the IDE and otherwise the other
+runtime's web address (`host:port`, or a URL with `http://` or `https://`),
+and the optional `auth_basic` is the `{username, password}` that the panel
+connected with. The task sends both to the other runtime with the request's
+access token, as `/api/control/proxy` sends them. The answer is the task, as
+`POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
+kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
+(`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
+with 409 before a task starts. The task:
+
+1. asks the runtime for its `status`. Its platform names the target that the
+   program is built for: a device's board name, or the `<arch>` of a
+   computer's `<os>-<arch>` (above). A platform whose target the build does
+   not know ends the task before anything is built or stopped;
+2. builds the project for that target as `trust-runtime build --target
+   <target>` builds it (specification 44 §4.1, §4.4), with the build's output
+   in the task's output. A failed build ends the task, and the runtime keeps
+   running its program;
+3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
+   unless the runtime reports it stopped, and waits up to 10 seconds for the
+   Stopped state. A program that has not stopped by then ends the task, and
+   nothing is deployed;
+4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
+   the program image that the build wrote, with `restart: "cold"`. It sends no
+   sources and no configuration, as `trust-runtime ctl install` sends none:
+   the runtime keeps the files of its project folder, and the image holds the
+   texts of the program's files (specification 44 §5.3);
+5. waits up to 10 seconds for the runtime to report the program running, and
+   otherwise ends with the state that the runtime reports and its fault.
+
+A deployment that the runtime refuses writes nothing (above), so the task then
+starts the runtime's program again with `restart warm`, when its state was
+running before the task stopped it, and ends with the refusal. Such refusals
+include a deployment signature policy and an image that the runtime does not
+admit. A deployment without sources is not checked against the runtime's HMI
+(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
+is not. The confirmation names the project and the runtime, and says that the
+runtime's program stops and that the new program starts cold, so that its
+RETAIN variables take their initial values. When the task ends, the sync badge
+asks again (above). (2 December
+2026: the browser built the project when its own hash of the open tabs had
+changed, sent the project's `.st` files without a program image and stopped
+nothing, so a running runtime refused every deployment, and a stopped remote
+runtime restarted its old program.)
+
 ###### Standalone configuration UI workspace contract
 
 The standalone configuration UI projects the current product mode, planned

@@ -30,7 +30,6 @@ const onlineState = {
   discoveryTimer: null,
   statusTimer: null,
   scanning: false,
-  builtHash: null,
   changedFiles: [],
   syncStatus: null,
   syncComplete: true,
@@ -107,10 +106,6 @@ function onlineIsRemoteTarget(target) {
   }
 }
 
-function onlineSleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function onlineCycleMsFromStatus(status) {
   const cycle = Number(status?.metrics?.cycle_ms?.last);
   return Number.isFinite(cycle) && cycle >= 0 ? Math.round(cycle) : null;
@@ -178,36 +173,6 @@ async function runtimeControlRequest(controlRequest, options = {}) {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify(controlRequest),
-    timeoutMs,
-  });
-}
-
-async function runtimeDeployRequest(deployRequest, options = {}) {
-  const timeoutMs = Number(options.timeoutMs) || 30000;
-  const hasTargetOverride = Object.prototype.hasOwnProperty.call(options, "target");
-  const target = hasTargetOverride
-    ? onlineNormalizeTarget(options.target)
-    : onlineNormalizeTarget(onlineState.target);
-  const remote = target ? onlineIsRemoteTarget(target) : false;
-  const credentials = options.credentials || onlineConnectionCredentials();
-
-  if (remote) {
-    return await apiJson("/api/deploy/proxy", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify({
-        target,
-        deploy_request: deployRequest,
-        auth_basic: credentials || undefined,
-      }),
-      timeoutMs,
-    });
-  }
-
-  return await apiJson("/api/deploy", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(deployRequest),
     timeoutMs,
   });
 }
@@ -597,7 +562,6 @@ function onlineDisconnect() {
   onlineState.reconnectError = "";
   onlineState.dialogError = "";
   onlineState.syncStatus = null;
-  onlineState.builtHash = null;
   onlineState.changedFiles = [];
   onlineState.syncComplete = true;
   onlineState.syncError = "";
@@ -698,191 +662,39 @@ async function onlineRetryConnection() {
   }
 }
 
-// ── Deploy Flow (US-5.2) ──────────────────────────────
-
-function onlineProjectSummary() {
-  const projectName = (typeof state !== "undefined" && state.activeProject)
-    ? state.activeProject
-    : "project";
-  const pouCount = Array.isArray(state?.files)
-    ? state.files.filter((path) => String(path).toLowerCase().endsWith(".st")).length
-    : 0;
-  return { projectName, pouCount };
-}
-
-function onlineParseBundleSizeText(output) {
-  const text = String(output || "");
-  const match = text.match(/(\d+(?:\.\d+)?)\s*(?:KB|kB|bytes?|B)\b/i);
-  return match ? match[0] : "unknown";
-}
-
-async function onlineRunBuildTaskForDeploy() {
-  const task = await apiJson("/api/ide/build", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: "{}",
-    timeoutMs: 3000,
-  });
-  let current = task;
-  const startedAt = Date.now();
-  while (current && current.status !== "completed") {
-    if (Date.now() - startedAt > 120000) {
-      throw new Error("Build timed out");
-    }
-    await onlineSleep(400);
-    current = await apiJson(`/api/ide/task?id=${task.job_id}`, {
-      method: "GET",
-      headers: apiHeaders(),
-      timeoutMs: 4000,
-    });
-  }
-  if (!current?.success) {
-    const output = String(current?.output || "Build failed");
-    throw new Error(output.split("\n").slice(-3).join(" ").trim() || "Build failed");
-  }
-  const localHash = onlineComputeLocalHash();
-  onlineState.builtHash = localHash;
-  return {
-    output: String(current.output || ""),
-    sizeText: onlineParseBundleSizeText(current.output || ""),
-    localHash,
-  };
-}
+// ── Deploy (specification 11, "Unified Web IDE deploy contract") ──
+// The IDE server builds the project for the runtime, stops the runtime's program, installs the new
+// one and starts it, as one task. This module confirms, starts the task and shows its output.
 
 async function onlineDeployFlow() {
   if (onlineState.connectionState !== "online") {
     if (typeof showIdeToast === "function") showIdeToast("Connect to a runtime first.", "warn");
     return;
   }
-
-  const errorCount = (state?.diagnostics || []).filter((d) =>
-    String(d.severity || "").toLowerCase().includes("error")
-  ).length;
-  if (errorCount > 0) {
-    if (typeof showIdeToast === "function") showIdeToast(`Fix ${errorCount} error(s) before deploying.`, "error");
-    return;
-  }
-
-  const summary = onlineProjectSummary();
-  const projectName = summary.projectName;
-  const targetName = onlineState.runtimeName || onlineState.address;
-  const currentHash = onlineComputeLocalHash();
-  let buildInfo = null;
-
-  if (onlineState.builtHash !== currentHash) {
-    setStatus("Build required before deploy...");
-    try {
-      buildInfo = await onlineRunBuildTaskForDeploy();
-    } catch (err) {
-      const msg = `Build failed: ${err.message || err}`;
-      setStatus(msg);
-      if (typeof showIdeToast === "function") showIdeToast(msg, "error");
-      return;
-    }
-  } else {
-    buildInfo = {
-      output: "",
-      sizeText: "unknown",
-      localHash: currentHash,
-    };
-  }
-
+  // The project as the header names it ("." is the folder the runtime serves), and the runtime with
+  // the address that the status bar shows.
+  const folder = (typeof state !== "undefined" && state.activeProject) ? String(state.activeProject) : "";
+  const projectName = folder && folder !== "." ? folder : "the project";
+  const address = onlineState.address || "";
+  const runtimeName = onlineState.runtimeName && onlineState.runtimeName !== address
+    ? `${onlineState.runtimeName} (${address})`
+    : address;
   const proceed = await ideConfirm(
     "Deploy Project",
-    `Deploy ${projectName} to ${targetName}?\nBundle: ${buildInfo.sizeText}, ${summary.pouCount} POUs\nRuntime is currently ${onlineState.runtimeStatus || "running"}. Program will restart.`
+    `Deploy ${projectName} to the runtime ${runtimeName}?\nThe IDE builds the project for the runtime, stops the runtime's program and installs the new one. The new program starts cold: its RETAIN variables take their initial values.`
   );
   if (!proceed) return;
-
-  setStatus("Uploading bundle...");
-  if (typeof showIdeToast === "function") showIdeToast("Deploying project...", "success");
-
+  setStatus("Deploying...");
   try {
-    const sources = [];
-    if (Array.isArray(state?.files)) {
-      for (const filePath of state.files) {
-        const normalizedPath = String(filePath || "").trim();
-        if (!normalizedPath || !normalizedPath.toLowerCase().endsWith(".st")) {
-          continue;
-        }
-        try {
-          const content = await apiJson(`/api/ide/file?path=${encodeURIComponent(normalizedPath)}`, {
-            method: "GET",
-            headers: apiHeaders(),
-            timeoutMs: 3000,
-          });
-          if (content && content.content != null) {
-            sources.push({ path: normalizedPath, content: content.content });
-          }
-        } catch {
-          // Skip unreadable files
-        }
-      }
-    }
-
-    const deployResult = await runtimeDeployRequest({
-      sources,
-      restart: "cold",
-    }, {
-      credentials: onlineConnectionCredentials(),
+    await startTask("deploy", {
+      target: onlineState.targetIsRemote ? onlineNormalizeTarget(onlineState.target) : null,
+      auth_basic: onlineConnectionCredentials() || undefined,
     });
-
-    if (deployResult && deployResult.ok) {
-      void onlineUpdateSyncStatus();
-      if (typeof showIdeToast === "function") showIdeToast("Deployed successfully. Program running.", "success");
-      setStatus("Deployed successfully.");
-      return;
-    }
-
-    const err = deployResult?.error || "Unknown deploy error";
-    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${err}`, "error");
-    setStatus(`Deploy failed: ${err}`);
   } catch (err) {
-    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${err.message || err}`, "error");
-    setStatus(`Deploy error: ${err.message || err}`);
+    const message = String(err?.message || err);
+    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${message}`, "error");
+    setStatus(`Deploy failed: ${message}`);
   }
-}
-
-// ── Build before deploy ───────────────────────────────
-// The deploy flow builds first when the open tabs changed since the IDE's last build. This rule is
-// logic that moves to Rust with the deploy flow (F16 debt); the sync status below does not use it.
-
-function onlineHashText(input) {
-  const text = String(input || "");
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) {
-    hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
-  }
-  return String(hash >>> 0);
-}
-
-function onlineHashFileMap(fileHashes) {
-  const map = fileHashes && typeof fileHashes === "object" ? fileHashes : {};
-  const keys = Object.keys(map).sort((a, b) => a.localeCompare(b));
-  let acc = "";
-  for (const key of keys) {
-    acc += `${key}:${map[key]};`;
-  }
-  return onlineHashText(acc);
-}
-
-function onlineCurrentOpenFileHashes() {
-  const hashes = {};
-  if (typeof state !== "object" || !state || !(state.openTabs instanceof Map)) {
-    return hashes;
-  }
-  for (const [path, tab] of state.openTabs.entries()) {
-    if (!path || !tab) continue;
-    let content = tab.content;
-    if (state.activePath === path && state.editorView && typeof state.editorView.getValue === "function") {
-      content = state.editorView.getValue();
-    }
-    hashes[path] = onlineHashText(content);
-  }
-  return hashes;
-}
-
-function onlineComputeLocalHash() {
-  return onlineHashFileMap(onlineCurrentOpenFileHashes());
 }
 
 // ── Sync Status (specification 11, "Unified Web IDE program sync contract") ──
@@ -1147,7 +959,6 @@ function onlineInit() {
   });
   document.addEventListener("ide-project-changed", () => {
     onlineState.syncPopoverOpen = false;
-    onlineState.builtHash = null;
     onlineState.changedFiles = [];
     onlineState.syncComplete = true;
     onlineState.syncError = "";
@@ -1157,10 +968,9 @@ function onlineInit() {
   });
   document.addEventListener("ide-task-complete", (event) => {
     const detail = event?.detail || {};
-    if (detail.kind !== "build" || !detail.success) return;
-    onlineState.builtHash = onlineComputeLocalHash();
-    void onlineUpdateSyncStatus();
-    onlineUpdateDeployButtonState();
+    if (detail.kind === "deploy" || (detail.kind === "build" && detail.success)) {
+      void onlineUpdateSyncStatus();
+    }
   });
 
   onlineUpdateStatusBar();

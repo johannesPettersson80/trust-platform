@@ -273,59 +273,6 @@ pub(super) fn handle_aux_route(
         ));
         return AuxRouteOutcome::Handled;
     }
-    if *method == Method::Post && url == "/api/deploy/proxy" {
-        let request_token = match check_auth(
-            &request,
-            ctx.auth_mode,
-            ctx.auth_token,
-            ctx.pairing,
-            AccessRole::Admin,
-        ) {
-            Ok(token) => token,
-            Err(error) => {
-                let _ = request.respond(auth_error_response(error));
-                return AuxRouteOutcome::Handled;
-            }
-        };
-        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
-            let _ = request.respond(response);
-            return AuxRouteOutcome::Handled;
-        }
-        let payload: DeployProxyRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
-        {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = request.respond(json_body_error_response(error));
-                return AuxRouteOutcome::Handled;
-            }
-        };
-        let (status, response_body) = match proxy_remote_post(
-            ctx.peer_tls,
-            payload.target.as_str(),
-            "/api/deploy",
-            request_token.as_deref(),
-            payload.auth_basic.as_ref(),
-            &payload.deploy_request,
-            30_000,
-        ) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = request.respond(aux_json_response(
-                    503,
-                    json!({
-                        "ok": false,
-                        "error": error.to_string(),
-                    }),
-                ));
-                return AuxRouteOutcome::Handled;
-            }
-        };
-        let _ = request.respond(aux_json_response(
-            status,
-            normalize_proxy_response(status, response_body),
-        ));
-        return AuxRouteOutcome::Handled;
-    }
     if *method == Method::Get && url == "/api/setup/defaults" {
         // The defaults read the project's configuration, so they pass the web authentication
         // (specification 11 §6.9.7), as the setup's apply does.
@@ -630,16 +577,10 @@ struct ProbeRequest {
     password: String,
 }
 
+/// The user name and password that a browser connected to another runtime with, which a request
+/// forwarded to that runtime carries as HTTP Basic authentication.
 #[derive(Debug, Deserialize)]
-struct DeployProxyRequest {
-    target: String,
-    deploy_request: serde_json::Value,
-    #[serde(default)]
-    auth_basic: Option<ProxyBasicAuth>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ProxyBasicAuth {
+pub(super) struct ProxyBasicAuth {
     #[serde(default)]
     username: String,
     #[serde(default)]
@@ -679,7 +620,7 @@ fn normalize_proxy_target(raw: &str) -> Result<String, RuntimeError> {
 /// A proxied post connects to the other runtime within this time.
 const PROXY_CONNECT_TIMEOUT_MS: u64 = 500;
 
-fn proxy_remote_post(
+pub(super) fn proxy_remote_post(
     peer_tls: &ureq::tls::TlsConfig,
     target: &str,
     path: &str,
@@ -725,7 +666,7 @@ fn proxy_remote_post(
     Ok((status, body))
 }
 
-fn normalize_proxy_response(status: u16, body: serde_json::Value) -> serde_json::Value {
+pub(super) fn normalize_proxy_response(status: u16, body: serde_json::Value) -> serde_json::Value {
     let success = (200..300).contains(&status);
     if let serde_json::Value::Object(mut object) = body {
         let has_ok = object

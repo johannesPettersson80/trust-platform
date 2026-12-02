@@ -1,0 +1,325 @@
+//! The web IDE's deploy task (specification 11, "Unified Web IDE deploy contract"), against a runtime
+//! that answers from a script and records each request.
+
+use std::cell::{Cell, RefCell};
+
+use super::*;
+
+/// The image that the fake build gives, base64.
+const IMAGE_B64: &str = "aW1hZ2U=";
+
+/// A runtime that answers `status` with the next of its states, holding the last one, and records
+/// each request it is given.
+struct FakeRuntime {
+    platform: &'static str,
+    states: RefCell<Vec<(&'static str, Option<&'static str>)>>,
+    deploy_answer: Value,
+    requests: RefCell<Vec<String>>,
+}
+
+impl FakeRuntime {
+    /// A runtime on `platform` whose `status` reports `states` in turn, each without a fault, and
+    /// whose deployment answers `deploy_answer`.
+    fn new(platform: &'static str, states: &[&'static str], deploy_answer: Value) -> Self {
+        Self {
+            platform,
+            states: RefCell::new(states.iter().map(|state| (*state, None)).collect()),
+            deploy_answer,
+            requests: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.borrow().clone()
+    }
+}
+
+impl DeployTarget for FakeRuntime {
+    fn control(&self, request_type: &str, params: Option<Value>) -> Result<Value, String> {
+        self.requests.borrow_mut().push(match params {
+            Some(params) => format!("{request_type} {params}"),
+            None => request_type.to_string(),
+        });
+        match request_type {
+            "status" => {
+                let mut states = self.states.borrow_mut();
+                let (state, fault) = if states.len() > 1 {
+                    states.remove(0)
+                } else {
+                    states[0]
+                };
+                Ok(json!({ "platform": self.platform, "state": state, "fault": fault }))
+            }
+            "shutdown" | "restart" => Ok(json!({ "status": "ok" })),
+            other => Err(format!("unexpected request {other}")),
+        }
+    }
+
+    fn deploy(&self, request: Value) -> Result<Value, String> {
+        self.requests.borrow_mut().push(format!("deploy {request}"));
+        Ok(self.deploy_answer.clone())
+    }
+}
+
+/// The deployment that the task sends: the built image, started cold.
+fn deploy_request() -> String {
+    format!(
+        "deploy {}",
+        json!({ "program_tpi_b64": IMAGE_B64, "restart": "cold" })
+    )
+}
+
+/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the targets it was
+/// asked to build for, the lines it wrote and the pauses it made.
+struct Run {
+    outcome: Result<(), String>,
+    built_for: Vec<String>,
+    log: Vec<String>,
+    pauses: u32,
+}
+
+fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
+    let mut built_for = Vec::new();
+    let mut log = Vec::new();
+    let pauses = Cell::new(0);
+    let outcome = run_deploy(
+        runtime,
+        &mut |target: &str| {
+            built_for.push(target.to_string());
+            if build_fails {
+                Err(String::from("the build failed with exit code 1"))
+            } else {
+                Ok(BuiltProgram {
+                    image_b64: String::from(IMAGE_B64),
+                })
+            }
+        },
+        &mut |line: &str| log.push(line.to_string()),
+        &mut |pause: Duration| {
+            assert_eq!(pause, Duration::from_millis(100));
+            pauses.set(pauses.get() + 1);
+        },
+    );
+    Run {
+        outcome,
+        built_for,
+        log,
+        pauses: pauses.get(),
+    }
+}
+
+#[test]
+fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() {
+    // Steps 1 to 5: the status names the build target, the build comes first, the program is stopped and
+    // reported stopped before the image is deployed with a cold restart, and the task waits until
+    // the new program runs. Wrong behaviour: the deployment sent to a running program (which the
+    // runtime refuses), sent before the stop is reported, carrying sources or another restart, or
+    // the task ending before the program runs.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "running", "stopped", "stopped", "running"],
+        json!({ "ok": true }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(run.outcome, Ok(()));
+    assert_eq!(run.built_for, vec!["x86_64"]);
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            "shutdown".to_string(),
+            "status".to_string(),
+            "status".to_string(),
+            deploy_request(),
+            "status".to_string(),
+            "status".to_string(),
+        ]
+    );
+    assert_eq!(
+        run.pauses, 2,
+        "one pause after each answer that was not yet wanted"
+    );
+    assert_eq!(
+        run.log,
+        vec![
+            "The runtime runs on linux-x86_64, and its program is running.",
+            "Building the project for x86_64...",
+            "Stopping the runtime's program...",
+            "Installing the new program...",
+            "Starting the new program (cold)...",
+            "The new program runs.",
+        ]
+    );
+}
+
+#[test]
+fn a_stopped_program_is_deployed_without_a_stop() {
+    // Step 3: a runtime that reports its program stopped is not stopped again. Wrong behaviour: a
+    // `shutdown` sent to it.
+    let runtime = FakeRuntime::new(
+        "linux-aarch64",
+        &["stopped", "running"],
+        json!({ "ok": true }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(run.outcome, Ok(()));
+    assert_eq!(run.built_for, vec!["aarch64"]);
+    assert_eq!(
+        runtime.requests(),
+        vec!["status".to_string(), deploy_request(), "status".to_string()]
+    );
+}
+
+#[test]
+fn a_failed_build_leaves_the_program_running() {
+    // Step 2: a failed build ends the task, and the runtime keeps running its program. Wrong
+    // behaviour: the program stopped before the build, and left stopped by the failed build.
+    let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }));
+    let run = run(&runtime, true);
+    assert_eq!(
+        run.outcome,
+        Err(String::from("the build failed with exit code 1"))
+    );
+    assert_eq!(runtime.requests(), vec!["status"]);
+}
+
+#[test]
+fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
+    // A refused deployment writes nothing, so the task starts the program that ran before again
+    // with `restart warm`, and ends with the refusal. Wrong behaviour: the plant left stopped, the
+    // old program started cold (its RETAIN variables lost), or the refusal reported as a success.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "stopped"],
+        json!({ "ok": false, "error": "deploy signature required" }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime refused the deployment: deploy signature required"
+        ))
+    );
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            "shutdown".to_string(),
+            "status".to_string(),
+            deploy_request(),
+            format!("restart {}", json!({ "mode": "warm" })),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_deployment_to_a_stopped_program_starts_nothing() {
+    // The program that ran before is started again only when it was running. Wrong behaviour: a
+    // stopped program started by a deployment that failed.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["stopped"],
+        json!({ "ok": false, "error": "invalid image" }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime refused the deployment: invalid image"
+        ))
+    );
+    assert_eq!(
+        runtime.requests(),
+        vec!["status".to_string(), deploy_request()]
+    );
+}
+
+#[test]
+fn a_program_that_does_not_stop_within_ten_seconds_gets_no_deployment() {
+    // Step 3: the task asks 100 times, 100 ms apart, then ends with the state, and nothing is
+    // deployed. Wrong behaviour: a deployment sent to a program that still runs, or a wait without
+    // end.
+    let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }));
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime's program did not stop within 10 seconds: it is running"
+        ))
+    );
+    assert_eq!(run.pauses, 100);
+    let requests = runtime.requests();
+    assert_eq!(requests.len(), 102, "status, shutdown and 100 polls");
+    assert!(!requests.iter().any(|request| request.starts_with("deploy")));
+}
+
+#[test]
+fn a_new_program_that_does_not_run_ends_the_task_with_its_state_and_fault() {
+    // Step 5: a program that faults when it starts ends the task with the state and the fault that
+    // the runtime reports. Wrong behaviour: the task reporting a deployment whose program never
+    // ran as a success.
+    let runtime = FakeRuntime::new("linux-x86_64", &["stopped"], json!({ "ok": true }));
+    runtime
+        .states
+        .borrow_mut()
+        .push(("faulted", Some("division by zero in Main")));
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the new program did not start within 10 seconds: it is faulted (division by zero in Main)"
+        ))
+    );
+    assert_eq!(run.pauses, 100);
+}
+
+#[test]
+fn a_device_gets_the_project_built_for_its_board() {
+    // Step 1: a device reports its board name as its platform, and the project is built for that
+    // board, as for a computer's CPU (specification 34: a board works as trust-runtime on a
+    // computer does). Wrong behaviour: a board refused, or the project built for a computer.
+    let runtime = FakeRuntime::new(
+        "esp32c6",
+        &["running", "stopped", "running"],
+        json!({ "ok": true }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(run.outcome, Ok(()));
+    assert_eq!(run.built_for, vec!["esp32c6"]);
+    assert_eq!(run.log[1], "Building the project for esp32c6...");
+}
+
+#[test]
+fn a_runtime_whose_programs_the_ide_does_not_build_gets_nothing() {
+    // Step 1: a platform whose target the build does not know ends the task before anything is
+    // built or stopped. Wrong behaviour: the project built for the IDE server's own CPU and sent
+    // to a runtime that cannot run it.
+    for platform in ["rp2040", "linux-armv7", "host", "linux-host"] {
+        let runtime = FakeRuntime::new(platform, &["running"], json!({ "ok": true }));
+        let run = run(&runtime, false);
+        assert_eq!(
+            run.outcome,
+            Err(format!(
+                "the runtime runs on '{platform}', whose programs the IDE does not build"
+            ))
+        );
+        assert!(run.built_for.is_empty(), "{platform}");
+        assert_eq!(runtime.requests(), vec!["status"], "{platform}");
+    }
+}
+
+#[test]
+fn the_target_is_a_computers_arch_or_a_devices_board() {
+    // Specification 11 `status`: a computer reports `<os>-<arch>`, whose module is built for its
+    // CPU on every operating system (specification 44 §4.4), and a device its board name. Wrong
+    // behaviour: the operating system taken for the CPU, a Windows or macOS runtime refused, a
+    // board refused, or `host`, the IDE server's own CPU, taken for the runtime's.
+    assert_eq!(target_of("linux-x86_64"), Some("x86_64"));
+    assert_eq!(target_of("windows-x86_64"), Some("x86_64"));
+    assert_eq!(target_of("macos-aarch64"), Some("aarch64"));
+    assert_eq!(target_of("linux-aarch64"), Some("aarch64"));
+    assert_eq!(target_of("esp32c6"), Some("esp32c6"));
+    assert_eq!(target_of("stm32u5a9"), Some("stm32u5a9"));
+    assert_eq!(target_of("host"), None);
+    assert_eq!(target_of("linux-host"), None);
+}
