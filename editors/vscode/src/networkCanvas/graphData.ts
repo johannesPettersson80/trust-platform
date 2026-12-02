@@ -144,5 +144,6 @@ export function canvasGraph(
       ? { kind: fleet.banner.kind, text: fleet.banner.text, actions: fleet.banner.actions.map((action) => ({ ...action })) }
       : undefined,
     searchQuery: options.searchQuery,
+    addDraft: { ...fleet.addDraft },
   };
 }

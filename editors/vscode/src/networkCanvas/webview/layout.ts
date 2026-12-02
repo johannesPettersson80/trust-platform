@@ -8,7 +8,7 @@ import { plantMatchesSearch } from "../plant/search";
 import { plantStatePresentation } from "../plant/nodeState";
 import { protocolColor } from "./protocolMeta";
 import { t } from "./theme";
-import type { NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
+import type { NCAddDraft, NCEndpoint, NCGraph, NCHost, NCLink, NCRuntime } from "./types";
 
 const EP_W = 110;
 const EP_H = 78;
@@ -81,8 +81,14 @@ export interface DraftEndpoint {
   protocol: string;
 }
 
-function injectDraft(hosts: readonly NCHost[], draft: DraftEndpoint | undefined): readonly NCHost[] {
-  if (!draft) {
+function injectDraft(
+  hosts: readonly NCHost[],
+  draft: DraftEndpoint | undefined,
+  addDraft: NCAddDraft | undefined
+): readonly NCHost[] {
+  // The draft's name, role, health, detail and words are the server's (specification 25 §5.13); placing it at the
+  // drop is presentation.
+  if (!draft || !addDraft) {
     return hosts;
   }
   const add = (rt: NCRuntime): NCRuntime =>
@@ -92,13 +98,10 @@ function injectDraft(hosts: readonly NCHost[], draft: DraftEndpoint | undefined)
           endpoints: [
             ...rt.endpoints,
             {
+              ...addDraft,
               id: `draft:${draft.protocol}`,
               kind: "field",
               protocol: draft.protocol,
-              name: "New device",
-              role: "draft",
-              health: "pending",
-              detail: "Draft: configure and Apply",
               dimmed: false,
             },
           ],
@@ -116,7 +119,7 @@ export function buildGraph(
   draft?: DraftEndpoint,
   editMode = false
 ): { nodes: Node[]; edges: Edge[] } {
-  const hostsWithDraft = injectDraft(graph.hosts, draft);
+  const hostsWithDraft = injectDraft(graph.hosts, draft, graph.addDraft);
   const nodes: Node[] = [];
   const endpointParent = new Map<string, string>();
   const knownIds = new Set<string>();
@@ -202,7 +205,7 @@ export function buildGraph(
           browseTarget: ep.browseTarget,
           adsSummary: ep.adsSummary,
           summary: ep.summary,
-          // Whether it is a draft and its band's word, as the server words them (specification 25 §5.15).
+          // Whether it is a draft and the word of its status pill, as the server words them (specification 25 §5.15).
           draft: ep.draft,
           stateWord: ep.stateWord,
           roleWord: ep.roleWord,
