@@ -403,8 +403,8 @@ impl SymbolCollector<'_> {
 
     /// The alignment a member of type `type_id` keeps in a structure (specification 02 §3.5.2,
     /// specification 29 §1): an elementary value's size, 1 for a `STRING`, 2 for a `WSTRING`, the
-    /// address width for a reference or a pointer, an array's element's, and a structure's largest
-    /// member alignment, at most its own pack mode's.
+    /// address width for a reference or a pointer, an array's element's, a structure's largest
+    /// member alignment, at most its own pack mode's, and 1 for a `STRUCT OVERLAP`.
     fn sizeof_alignment(&self, type_id: TypeId) -> Option<u64> {
         let mut stack = Vec::new();
         self.sizeof_alignment_inner(type_id, &mut stack)
@@ -422,6 +422,10 @@ impl SymbolCollector<'_> {
                 self.sizeof_alignment_inner(*base, stack)
             }
             Type::Array { element, .. } => self.sizeof_alignment_inner(*element, stack),
+            // An overlap is held as the bytes of its backing, where its members' relative
+            // addresses place them, so it lies at the next byte wherever it is held
+            // (specification 29 §1; specification 34 MEM-12).
+            Type::Struct { .. } if self.table.is_overlapping_struct_type(type_id) => Some(1),
             Type::Struct { fields, .. } => {
                 let mut align = 1;
                 for field in fields {
