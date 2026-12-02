@@ -253,9 +253,16 @@ cannot block the scheduler indefinitely or hold the PLC at scan zero.
 
 When one raw-input worker operation drains multiple messages, the newest payload
 is the authoritative snapshot. Reconnection uses a nonzero bounded backoff and
-cannot busy-loop. Driver drop requests shutdown and returns within its bounded
-deadline even while a first connection is pending; this does not claim that a
-detached worker has already joined.
+cannot busy-loop. Dropping the driver ends a running session in order: the
+worker sends the bytes that wait, among them the last output handoff, such as
+the safe state of a deliberate stop (specification 11), then with Sparkplug B
+the NDEATH (§9) and DISCONNECT, and closes the connection. The drop waits for
+that end at most 200 ms, as a chip's driver does (specification 34, D.2), so
+that a runtime that ends its process after a stop does not end it before the
+safe state is sent. While no session runs, with a first connection pending or
+in the backoff, there is nothing to send: the drop returns at once and the
+worker ends by itself; the drop does not claim that a detached worker has
+joined.
 
 Backoff follows connection failures only: a failed connect, or a lost session,
 which a transmission that fails ends. A handoff that cannot be encoded, a point
