@@ -150,7 +150,14 @@ impl Actions {
         }
         let checked = match self.check(&request, &session, &id) {
             Ok(checked) => checked,
-            Err(refused) => return self.refused(&session, &request, *refused),
+            Err(refused) => {
+                // A repeat whose first action was recorded and executed during these checks is
+                // still a repeat: it gets the first answer, not a refusal of its own.
+                return match self.registry.replay_scoped(&session.user, &id, &payload) {
+                    Some(replay) => self.not_executed(&session, &request, None, replay),
+                    None => self.refused(&session, &request, *refused),
+                };
+            }
         };
         let ticket = match self.registry.begin_scoped(&session.user, &id, payload) {
             ScopedBegin::New(ticket) => ticket,

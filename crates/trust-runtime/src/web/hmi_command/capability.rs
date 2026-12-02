@@ -53,6 +53,11 @@ impl Commands {
         let authorized = match self.authorize_capability(&request, &session) {
             Ok(authorized) => authorized,
             Err(refused) => {
+                // A repeat whose first command was recorded and executed during these checks is
+                // still a repeat: it gets the first answer, not a refusal of its own.
+                if let Some(replay) = self.registry.replay_scoped(&session.user, &id, &payload) {
+                    return self.capability_not_executed(&request, &session, None, replay);
+                }
                 let answer = CommandAnswer::write_refused(&id, refused);
                 self.capability_audit(&request, &session, None, &answer);
                 return answer;

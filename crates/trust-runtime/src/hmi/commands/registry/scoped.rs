@@ -1,17 +1,28 @@
 //! The replay records of HMI commands, writes, alarm actions and method commands alike
 //! (specification 39, §12.8 item 5, §21.5 item 2): one per user and command id, made only once the
 //! command is authorized, so a browser's retry gets the first answer without a second write or
-//! call, and another user's command with the same id is a command of its own. A user keeps at most 64 records: the oldest answered one
-//! makes room for a new command, and a user with 64 commands still open waits for their answers.
-//! One user's records never take another user's room.
+//! call, and another user's command with the same id is a command of its own. A record is kept
+//! for its ten minutes, never forgotten earlier: a user with 64 commands still open, or with 4,096
+//! records, gets a refusal for a new command until an answer or the ten minutes make room. One
+//! user's records never take another user's room.
 use super::{CommandAnswer, CommandRegistry, Outcome, REMEMBER};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::Instant;
 
-/// The most records one user keeps, and so the most commands one user has open.
-const PER_USER: usize = 64;
-/// The longest description of a command a record keeps.
+/// The most commands one user has open.
+const OPEN_PER_USER: usize = 64;
+/// The most records one user keeps: about seven commands a second for ten minutes.
+const RECORDS_PER_USER: usize = 4096;
+/// The longest description of a command.
 const MAX_PAYLOAD: usize = 16384;
+
+/// What a command asks, kept as its SHA-256 digest so a record's size does not follow the request's.
+type Request = [u8; 32];
+
+fn request_of(payload: &str) -> Request {
+    Sha256::digest(payload.as_bytes()).into()
+}
 
 #[derive(Default)]
 pub(super) struct ScopedState {
@@ -24,7 +35,7 @@ pub(super) struct ScopedState {
 struct Record {
     created: Instant,
     /// What the command asked, so an id used again for another command is refused.
-    payload: String,
+    request: Request,
     /// Tells this record from an earlier one of the same id.
     ticket: u64,
     /// The first answer; none while the command is open.
@@ -38,8 +49,8 @@ impl Record {
 
     /// What a command of the record's id gets: the first answer for the same command, a refusal
     /// for another.
-    fn replay(&self, id: &str, payload: &str) -> Replay {
-        if self.payload != payload {
+    fn replay(&self, id: &str, request: &Request) -> Replay {
+        if self.request != *request {
             return Replay::Refused(CommandAnswer::refused(
                 id,
                 "this command id was already used for another command",
@@ -96,7 +107,9 @@ impl CommandRegistry {
         let mut state = self.lock();
         let records = state.scoped.users.get_mut(principal)?;
         forget_old(records, now);
-        records.get(id).map(|record| record.replay(id, payload))
+        records
+            .get(id)
+            .map(|record| record.replay(id, &request_of(payload)))
     }
 
     /// Records an authorized command. The user is derived by the host from the session, never
@@ -113,6 +126,7 @@ impl CommandRegistry {
         {
             return refuse("invalid command identity or payload size");
         }
+        let request = request_of(&payload);
         let now = (self.now)();
         let mut state = self.lock();
         let Some(number) = state.scoped.next.checked_add(1) else {
@@ -122,28 +136,23 @@ impl CommandRegistry {
         forget_old(records, now);
         // A repeat that arrived while this one was authorized gets the first one's answer.
         if let Some(record) = records.get(id) {
-            return ScopedBegin::Replay(record.replay(id, &payload));
+            return ScopedBegin::Replay(record.replay(id, &request));
         }
-        if records.len() >= PER_USER {
-            let oldest = records
-                .iter()
-                .filter(|(_, record)| record.answered())
-                .min_by_key(|(_, record)| (record.created, record.ticket))
-                .map(|(key, _)| key.clone());
-            match oldest {
-                Some(key) => {
-                    records.remove(&key);
-                }
-                None => {
-                    return refuse("64 of your commands are still open; wait for their answers")
-                }
-            }
+        // A record is never forgotten before its ten minutes, so that a repeat is never executed
+        // again: a full user waits instead.
+        if records.values().filter(|record| !record.answered()).count() >= OPEN_PER_USER {
+            return refuse("64 of your commands are still open; wait for their answers");
+        }
+        if records.len() >= RECORDS_PER_USER {
+            return refuse(
+                "4,096 of your commands in the last ten minutes; wait before sending more",
+            );
         }
         records.insert(
             id.to_owned(),
             Record {
                 created: now,
-                payload,
+                request,
                 ticket: number,
                 answer: None,
             },
@@ -205,6 +214,27 @@ mod tests {
         })
     }
 
+    /// The reason a command is refused with before it is recorded; `None` for a new command or
+    /// a repeat.
+    fn refusal(begin: ScopedBegin) -> Option<String> {
+        match begin {
+            ScopedBegin::Replay(Replay::Refused(answer)) => answer.reason,
+            _ => None,
+        }
+    }
+
+    fn clocked() -> (CommandRegistry, Arc<Mutex<Instant>>) {
+        let time = Arc::new(Mutex::new(Instant::now()));
+        let clock = time.clone();
+        let registry = CommandRegistry::with_clock(Arc::new(move || *clock.lock().expect("clock")));
+        (registry, time)
+    }
+
+    fn answered(registry: &CommandRegistry, user: &str, id: &str) {
+        let ticket = ticket(registry, user, id);
+        registry.answer_scoped(&ticket, CommandAnswer::new(id, Outcome::Applied));
+    }
+
     #[test]
     fn a_repeat_gets_the_first_answer_and_each_user_has_their_own_ids() {
         let registry = CommandRegistry::default();
@@ -248,15 +278,21 @@ mod tests {
         );
     }
 
+    /// Specification 39, §21.5 item 2: a user has at most 64 commands open, and only the open
+    /// ones count. Catches answered commands counted as open, and one user's open commands
+    /// refusing another user's.
     #[test]
     fn one_users_open_commands_never_take_another_users_room() {
         let registry = CommandRegistry::default();
-        for index in 0..PER_USER {
+        for index in 0..100 {
+            answered(&registry, "alice", &format!("answered-{index}"));
+        }
+        for index in 0..64 {
             ticket(&registry, "alice", &index.to_string());
         }
         assert_eq!(
-            outcome(registry.begin_scoped("alice", "overflow", PAYLOAD.into())),
-            Some(Outcome::Refused),
+            refusal(registry.begin_scoped("alice", "overflow", PAYLOAD.into())).as_deref(),
+            Some("64 of your commands are still open; wait for their answers"),
             "64 open commands of one user"
         );
         ticket(&registry, "bob", "first");
@@ -267,37 +303,52 @@ mod tests {
         );
     }
 
+    /// Specification 39, §12.5 item 3, §12.8 item 5 and §21.5 item 2: a record is kept for its ten
+    /// minutes however many commands follow, so a repeat is never executed again, and a user with
+    /// 4,096 records is refused a new command until the oldest are ten minutes old. Catches the
+    /// oldest answered record forgotten to make room, which let a late repeat write a second time.
     #[test]
-    fn the_oldest_answered_record_makes_room_for_a_new_command() {
-        let time = Arc::new(Mutex::new(Instant::now()));
-        let clock = time.clone();
-        let registry = CommandRegistry::with_clock(Arc::new(move || *clock.lock().expect("clock")));
-        for index in 0..PER_USER {
-            let ticket = ticket(&registry, "alice", &index.to_string());
-            registry.answer_scoped(
-                &ticket,
-                CommandAnswer::new(&index.to_string(), Outcome::Applied),
-            );
-            *time.lock().expect("clock") += Duration::from_millis(1);
+    fn a_record_is_kept_for_its_ten_minutes_however_many_commands_follow() {
+        let (registry, time) = clocked();
+        for index in 0..4096 {
+            answered(&registry, "alice", &index.to_string());
         }
-        ticket(&registry, "alice", "next");
+        let full = "4,096 of your commands in the last ten minutes; wait before sending more";
         assert_eq!(
-            registry.replay_scoped("alice", "0", PAYLOAD),
-            None,
-            "the oldest went"
+            refusal(registry.begin_scoped("alice", "next", PAYLOAD.into())).as_deref(),
+            Some(full)
         );
-        assert!(registry.replay_scoped("alice", "1", PAYLOAD).is_some());
+        assert_eq!(
+            replayed(registry.replay_scoped("alice", "0", PAYLOAD)),
+            Some(Outcome::Applied),
+            "the first command is still a repeat"
+        );
+        ticket(&registry, "bob", "next");
+        *time.lock().expect("clock") += Duration::from_secs(9 * 60 + 59);
+        assert_eq!(
+            refusal(registry.begin_scoped("alice", "next", PAYLOAD.into())).as_deref(),
+            Some(full),
+            "9 minutes 59 seconds later"
+        );
+        *time.lock().expect("clock") += Duration::from_secs(1);
+        ticket(&registry, "alice", "next");
     }
 
+    /// Specification 39, §12.8 item 5 and §21.8 item 2: an answered record is remembered for ten
+    /// minutes, an open one until its answer. Catches another window, and an open command
+    /// forgotten while it is executed.
     #[test]
     fn a_record_is_forgotten_after_ten_minutes_but_never_while_its_command_is_open() {
-        let time = Arc::new(Mutex::new(Instant::now()));
-        let clock = time.clone();
-        let registry = CommandRegistry::with_clock(Arc::new(move || *clock.lock().expect("clock")));
-        let answered = ticket(&registry, "alice", "answered");
-        registry.answer_scoped(&answered, CommandAnswer::new("answered", Outcome::Applied));
+        let (registry, time) = clocked();
+        answered(&registry, "alice", "answered");
         ticket(&registry, "alice", "open");
-        *time.lock().expect("clock") += REMEMBER + Duration::from_secs(1);
+        *time.lock().expect("clock") += Duration::from_secs(9 * 60 + 59);
+        assert_eq!(
+            replayed(registry.replay_scoped("alice", "answered", PAYLOAD)),
+            Some(Outcome::Applied),
+            "remembered for ten minutes"
+        );
+        *time.lock().expect("clock") += Duration::from_secs(2);
         assert_eq!(registry.replay_scoped("alice", "answered", PAYLOAD), None);
         assert!(registry.replay_scoped("alice", "open", PAYLOAD).is_some());
     }

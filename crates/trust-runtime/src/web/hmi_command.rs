@@ -144,7 +144,14 @@ impl Commands {
         }
         let plan = match self.check(&request, &session, &id) {
             Ok(plan) => plan,
-            Err(refused) => return self.refused(&session, &request, &id, *refused),
+            Err(refused) => {
+                // A repeat whose first command was recorded and executed during these checks is
+                // still a repeat: it gets the first answer, not a refusal of its own.
+                return match self.registry.replay_scoped(&session.user, &id, &payload) {
+                    Some(replay) => self.not_executed(&session, &request, &id, None, replay),
+                    None => self.refused(&session, &request, &id, *refused),
+                };
+            }
         };
         let ticket = match self.registry.begin_scoped(&session.user, &id, payload) {
             ScopedBegin::New(ticket) => ticket,

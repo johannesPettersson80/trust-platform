@@ -1693,11 +1693,16 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      pulse's end is a later `applied` with `ended` TRUE; for a pulse with a confirmation it comes
      before the confirmation's outcome.
    - A command id is the sending user's, remembered for ten minutes in that user's replay records
-     (§21.5 item 2). The user's repeat of a command gets the first answer without a second write,
-     and the user's use of the id for another command is refused ("this command id was already
-     used for another command") without a write. Another user's command with the same id is a
-     command of its own. A command refused by its checks leaves no record, so its repeat is checked
-     again. The display makes a random id for every command; an API client's ids need to be
+     (§21.5 item 2). The user's repeat of a command gets the first answer, pending while the
+     command is executed, and is no command of its own: nothing is written or audited again. It
+     is looked up before the checks, and again when they refuse it, so it gets the first answer
+     even when the checks would now refuse its command. The user's use of the id for another
+     command is refused ("this command id was already used for another command") without a
+     write, and audited as the refused command it is (§12.7). Another user's command with the
+     same id is a command of its own. A command refused by its checks (§12.2) leaves no record,
+     so its repeat is checked again; a command refused when it is executed keeps that refusal as
+     its answer, as an applied one keeps its own, so a client that wants it tried again sends a
+     new id. The display makes a random id for every command; an API client's ids need to be
      unique only among its user's commands.
    - `action` is `write` with a `value` (setpoint entry, numeric input, slider, switch), `toggle`
      with the `shown` value for a switch, the button's `action` (`set`, `reset` or `toggle`), or
@@ -3014,8 +3019,10 @@ specification that contradicts it.
    browser disconnects, the session ends or a write fails, retrying at each display boundary
    until written, and audits it.
 2. **Replay records** are created only after a command is authorized, and are counted per user
-   (at most 64 open per user); one user can no longer exhaust capacity for others. They hold
-   every command a user sends: writes, alarm actions (specification 40, §5) and method commands.
+   (at most 64 open and 4,096 in all per user); one user can no longer exhaust capacity for
+   others. They hold every command a user sends: writes, alarm actions (specification 40, §5) and
+   method commands. Each is kept for its ten minutes, and a new command beyond either limit is
+   refused with the reason.
 3. **Cross-site check:** every HMI write route (login, logout, command, alarm, settings, deploy,
    rollback) requires `Content-Type: application/json` and, when the request carries `Origin`,
    the runtime's own origin; otherwise it answers 403 without effect, as the other write routes
@@ -3044,8 +3051,11 @@ Engineer, are reviewed before acceptance.
    the control's `low-limit` and `high-limit` bindings read, and a bound limit that cannot be read
    refuses. A method that answers FALSE without a `CommandText` is refused as "not accepted".
 2. **Replay records:** a repeat is looked up before the checks, a record is made only after them.
-   A user keeps at most 64 records: the oldest answered one makes room, and with 64 still open a
-   new command is refused. A record can so be forgotten before ten minutes, never while open.
+   A user keeps at most 4,096 records, at most 64 of them open; beyond either, a new command is
+   refused until an answer or the ten minutes make room. A record is never forgotten before its
+   ten minutes, nor while its command is open (2 December 2026: forgetting the oldest answered
+   record to make room, as decided here on 7 October, let a late repeat write a second time;
+   4,096 records are about seven commands a second for ten minutes, more than operators send).
 3. **Settings route:** reading also needs an Engineer. Each setting is answered as the inspector
    shows it: `member`, `title`, `unit`, `min`, `max`, `step`, `choices`, `help`, `key`, `kind`
    (`bool`, `integer`, `real`, `time`, `text`, `other`) and `value` in its unit; a refusal is

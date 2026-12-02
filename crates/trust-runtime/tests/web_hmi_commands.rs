@@ -38,6 +38,9 @@ END_VAR
     IF Pulse THEN
         Pulses := Pulses + 1;
     END_IF;
+    IF Locked THEN
+        Permit := FALSE;
+    END_IF;
     Clamp := 10.0;
 END_PROGRAM
 "#;
@@ -447,10 +450,12 @@ fn a_denied_write_is_refused_with_its_reason() {
 /// Specification 39, §12.8 item 5 and §12.7: the user's repeat of a command gets the first answer
 /// without a second write, and the user's id used again for another command is refused, also
 /// without a write, and audited as the refused command it is. `c-twice` writes 70, and its repeat
-/// answers the same; `c-twice` with 20 is refused as an id already used, and the audit log records
-/// that refusal of 20; `c-read` then writes 55 and its audit record finds 70 there, so neither the
-/// repeat nor 20 was written. Catches a repeat written again, an id used for another command
-/// answered as the first while nothing is written (G386), and that refusal kept from the audit.
+/// answers the same; `c-twice` with 20 is refused as an id already used. The audit log records
+/// `c-twice` applied once, with 70, then refused with 20, since every executed command is audited
+/// and a repeat is not. `c-read` then writes 55 and its audit record finds 70
+/// there, so 20 was not written. Catches a repeat written again (a second applied record), an id
+/// used for another command answered as the first while nothing is written (G386), and that
+/// refusal kept from the audit.
 #[test]
 fn a_repeated_command_id_is_executed_at_most_once() {
     let plant = plant("duplicate");
@@ -467,8 +472,19 @@ fn a_repeated_command_id_is_executed_at_most_once() {
         ),
         "{other}"
     );
-    let audited = audit_record(&plant, "c-twice", "refused").expect("the refusal's audit record");
-    assert_eq!(audited["requested"], json!(20), "{audited}");
+    let trail = audit_trail(&plant, "c-twice", "refused");
+    let audited: Vec<(&Value, &Value)> = trail
+        .iter()
+        .map(|record| (&record["outcome"], &record["requested"]))
+        .collect();
+    assert_eq!(
+        audited,
+        [
+            (&json!("applied"), &json!(70)),
+            (&json!("refused"), &json!(20))
+        ],
+        "one write of 70, then the refusal of 20: {trail:?}"
+    );
     plant.command("c-read", "sp", "write", Some(json!(55)));
     let read = audit_record(&plant, "c-read", "applied").expect("c-read's audit record");
     assert_eq!(
@@ -522,6 +538,76 @@ fn a_command_refused_by_its_checks_is_checked_again_when_repeated() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(again["outcome"], json!("applied"), "checked again: {again}");
+}
+
+/// Specification 39, §12.8 item 5: a repeat is looked up before the checks, so it gets the first
+/// answer even when the checks would now refuse its command. `c-lock` sets the interlocked
+/// `locked` button once `permit` has set `Main.Permit`: applied, and the program then takes the
+/// permit away, so a new command of the button is refused with the interlock's reason ("Door
+/// open"). The repeat of `c-lock` still gets the first answer, applied. Catches a repeat checked
+/// again before its record is looked up, which refuses a command that was executed.
+#[test]
+fn a_repeat_gets_its_first_answer_even_when_the_checks_would_now_refuse_it() {
+    let plant = plant("repeat-first");
+    let permit = plant.command("c-permit", "permit", "set", None);
+    assert_eq!(permit["outcome"], json!("applied"), "{permit}");
+    let first = asked_until(|| plant.command("c-lock", "locked", "set", None), "applied");
+    assert_eq!(first["outcome"], json!("applied"), "{first}");
+    let mut attempt = 0;
+    let refused = asked_until(
+        || {
+            attempt += 1;
+            plant.command(&format!("c-probe-{attempt}"), "locked", "set", None)
+        },
+        "refused",
+    );
+    assert_eq!(refused["outcome"], json!("refused"), "{refused}");
+    assert!(
+        refused["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("Door open")),
+        "the interlock now refuses the button: {refused}"
+    );
+    let again = plant.command("c-lock", "locked", "set", None);
+    assert_eq!(
+        again, first,
+        "the first answer, not the interlock's refusal"
+    );
+}
+
+/// The answer of `ask`, asked again every 100 ms until its outcome is `outcome`, at most 3 s.
+fn asked_until(mut ask: impl FnMut() -> Value, outcome: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let answer = ask();
+        if answer["outcome"] == json!(outcome) || Instant::now() >= deadline {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The audit records of the command `id` that execute or refuse it, in order, up to its first
+/// record with `outcome`, within 10 s. A later outcome of an execution (`confirmed`, `timed out`)
+/// arrives when the program answers, so it is passed with the other commands' records.
+fn audit_trail(plant: &Plant, id: &str, outcome: &str) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut trail = Vec::new();
+    while Instant::now() < deadline {
+        if let Ok(event) = plant.audit.recv_timeout(Duration::from_millis(100))
+            && event.request_type == "hmi.command"
+            && let Some(details) = event.details
+            && details["command"] == json!(id)
+            && matches!(details["outcome"].as_str(), Some("applied" | "refused"))
+        {
+            let last = details["outcome"] == json!(outcome);
+            trail.push(details);
+            if last {
+                break;
+            }
+        }
+    }
+    trail
 }
 
 /// The audit record of the command `id` with `outcome`, within 10 s; earlier records are passed.

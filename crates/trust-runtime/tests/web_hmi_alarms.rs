@@ -210,6 +210,29 @@ fn has(list: &Value, path: &str) -> bool {
         .is_some_and(|rows| rows.iter().any(|row| row["path"] == json!(path)))
 }
 
+/// The audit records of the action `id` that execute or refuse it, in order, up to its first
+/// record with `outcome`, within 10 s. A later outcome of an execution (`confirmed`, `timed out`)
+/// arrives when the program answers, so it is passed with the other actions' records.
+fn audit_trail(plant: &Plant, id: &str, outcome: &str) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut trail = Vec::new();
+    while Instant::now() < deadline {
+        if let Ok(event) = plant.audit.recv_timeout(Duration::from_millis(100))
+            && event.request_type == "hmi.alarm"
+            && let Some(details) = event.details
+            && details["command"] == json!(id)
+            && matches!(details["outcome"].as_str(), Some("applied" | "refused"))
+        {
+            let last = details["outcome"] == json!(outcome);
+            trail.push(details);
+            if last {
+                break;
+            }
+        }
+    }
+    trail
+}
+
 fn row<'a>(list: &'a Value, path: &str) -> &'a Value {
     list.as_array()
         .and_then(|rows| rows.iter().find(|row| row["path"] == json!(path)))
@@ -418,6 +441,59 @@ fn another_users_action_with_the_same_id_is_an_action_of_its_own() {
     assert_eq!(
         records(&alarms, "Tank.High", "out-of-service")[0]["user"],
         json!("erik")
+    );
+}
+
+/// Specification 40 §5 item 3 with specification 39, §12.8 item 5 and §12.7: the user's repeat of
+/// an action gets the first answer without being checked or executed again, and the user's id
+/// used again for another action is refused and audited. Anna acknowledges `Tank.High` as `k1`:
+/// applied. Once the alarm list reads it acknowledged, `k1` again gets that answer, where a new
+/// acknowledgement would be refused: an acknowledged alarm offers none. `k1` to shelve the alarm
+/// for 60 s is refused as an id already used. The audit log holds `k1`'s acknowledgement,
+/// applied, then the refused shelving. Catches a repeat checked again (refused) or executed again
+/// (a second record), an id used for another action answered as the first, and that refusal kept
+/// from the audit.
+#[test]
+fn a_repeated_action_id_is_executed_at_most_once() {
+    let plant = plant("alarms-repeat");
+    let first = plant.act(Some(&plant.anna), "k1", "Tank.High", "acknowledge", None);
+    assert_eq!(first["outcome"], json!("applied"), "{first}");
+    plant.wait_for("the alarm read as acknowledged", |alarms| {
+        alarms["alarms"]["active"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["path"] == json!("Tank.High") && row["unacknowledged"] == json!(false)
+            })
+        })
+    });
+    let again = plant.act(Some(&plant.anna), "k1", "Tank.High", "acknowledge", None);
+    assert_eq!(again, first, "the first answer");
+    let other = plant.act(
+        Some(&plant.anna),
+        "k1",
+        "Tank.High",
+        "shelve",
+        Some(json!(60)),
+    );
+    assert_eq!(
+        (&other["outcome"], &other["reason"]),
+        (
+            &json!("refused"),
+            &json!("this command id was already used for another command")
+        ),
+        "{other}"
+    );
+    let trail = audit_trail(&plant, "k1", "refused");
+    let audited: Vec<(&Value, &Value)> = trail
+        .iter()
+        .map(|record| (&record["action"], &record["outcome"]))
+        .collect();
+    assert_eq!(
+        audited,
+        [
+            (&json!("acknowledge"), &json!("applied")),
+            (&json!("shelve"), &json!("refused"))
+        ],
+        "one acknowledgement, then the refused shelving: {trail:?}"
     );
 }
 
