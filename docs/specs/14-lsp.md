@@ -631,6 +631,7 @@ the native Rust facades; they do not by themselves prove a `wasm32`,
 | Formatting | `textDocument/formatting` | ✅ | Indentation + spacing + alignment + wrapping (configurable) |
 | Range/On-Type Formatting | `textDocument/rangeFormatting`, `textDocument/onTypeFormatting` | ✅ | Line-based formatting using document formatter |
 | Configuration | `workspace/didChangeConfiguration` | ✅ | Settings stored (formatting/indexing); project config file is separate |
+| Workspace Folders | `workspace/didChangeWorkspaceFolders` | ✅ | A folder added while the server runs is a project; a removed one is no project any more (§7.6) |
 | Code Actions | `textDocument/codeAction` | ✅ | Quick fixes for unused symbols, missing END_* / RETURN, call style conversion, namespace disambiguation, implicit conversion, etc. |
 | Execute Command | `workspace/executeCommand` | ✅ | `trust-lsp.moveNamespace` for namespace relocation across files (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66); `trust-lsp.projectInfo` surfaces build flags, targets, and library dependency graph; the five Devices & Connections commands `trust-lsp.devicesView`, `trust-lsp.devicesAct`, `trust-lsp.devicesBrowse`, `trust-lsp.devicesSearch` and `trust-lsp.devicesClose` reach the panel engine (specification 25 §5.15) |
 
@@ -803,20 +804,23 @@ program execution or an IEC 61131-3 deviation.
 
 #### 7.6 Project Configuration & Workspace Indexing
 
-- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The root of each
-  workspace folder is a project, with the documented defaults when it holds no config file, and so is every folder
-  below it that holds a config file, except a library folder that a project holds below its own folder and names: a
-  `[[libraries]]` folder, a `library_paths` folder or a `[dependencies]` package that resolves. Such a folder is the
-  project's library and no project of its own, though it holds a config file, as a package holds its manifest; its
-  files follow the project's configuration, as an outside library's do (§7.6.4), and of its manifest only its package
-  and its dependencies are read. A folder below it that holds a config file is a project of its own again, and a
-  dependency that does not resolve leaves its folder a project (30 November 2026: an example's `[dependencies]` package
-  in a folder of its own became a project of its own, whose function blocks the check reported as unused although the
-  example used them). A file belongs to the deepest project folder that holds it, so one workspace
-  folder may hold any number of projects: a folder of examples, a repository, a user's folder of several PLC
-  projects. A file outside every project folder belongs to the project whose library folder holds it (§7.6.4),
-  and a file that no library folder holds either, a file opened from another folder, belongs while it is open
-  (§7.2.1) to the root project of the first workspace folder.
+- **Projects.** A project config file is `trust-lsp.toml`, `.trust-lsp.toml`, or `trustlsp.toml`. The workspace
+  folders are the folders that the client names when the server starts and those that it adds while the server runs
+  (`workspace/didChangeWorkspaceFolders`). A folder that it removes is no project any more, nor is a project below it:
+  their configurations go at once, and their files leave the analysis, but the open ones (§7.2.1) and those that a
+  remaining project holds. The root of each workspace folder is a project, with the documented defaults when it holds
+  no config file, and so is every folder below it that holds a config file, except a library folder that a project
+  holds below its own folder and names: a `[[libraries]]` folder, a `library_paths` folder or a `[dependencies]`
+  package that resolves. Such a folder is the project's library and no project of its own, though it holds a config
+  file, as a package holds its manifest; its files follow the project's configuration, as an outside library's do
+  (§7.6.4), and of its manifest only its package and its dependencies are read. A folder below it that holds a config
+  file is a project of its own again, and a dependency that does not resolve leaves its folder a project (30 November
+  2026: an example's `[dependencies]` package in a folder of its own became a project of its own, whose function
+  blocks the check reported as unused although the example used them). A file belongs to the deepest project folder
+  that holds it, so one workspace folder may hold any number of projects: a folder of examples, a repository, a user's
+  folder of several PLC projects. A file outside every project folder belongs to the project whose library folder
+  holds it (§7.6.4), and a file that no library folder holds either, a file opened from another folder, belongs while
+  it is open (§7.2.1) to the root project of the first workspace folder.
 - **Each project is analyzed on its own**, as each PLC project of a TwinCAT or CODESYS solution is compiled on its
   own: a file's names resolve among the files of its own project and of the project's library folders (below),
   never among another project's files (§10.2), and its configuration (`[diagnostics]`, `stdlib`, its library
@@ -824,16 +828,16 @@ program execution or an IEC 61131-3 deviation.
   not the library's. Two projects that both declare `PROGRAM Main` do not collide, and completion, hover,
   references and rename in one project never reach another. A nested project's `vendor_profile` does not change
   the language rules, which follow the workspace folders' configurations (below).
-- The server finds the projects when it indexes a workspace folder, and again when a config file is created,
-  changed or deleted; a file it indexes or opens later is placed in its project before it is analyzed. A file
-  watcher can miss a config file written at once into a new folder, or its removal, so the server also judges the
-  folders of a document that opens, after the first index pass, with the configurations it holds and as the
-  indexing judges them: up to a folder that the indexing skips or reaches through a symbolic link. When they hold a
-  config file that no project has yet and that no project names as its library, or no longer hold the config file
-  of the document's project, it indexes again, once for the documents that it judges while a pass waits; it loads
-  no configuration for the judgement. A project folder made while the server runs therefore forms at the latest
-  when one of its files opens after its config file was written (30 November 2026: the snippet test's folder stayed
-  in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
+- The server finds the projects when it indexes a workspace folder, and again when a config file is created, changed
+  or deleted, and when the client adds or removes a workspace folder; a file it indexes or opens later is placed in
+  its project before it is analyzed. A file watcher can miss a config file written at once into a new folder, or its
+  removal, so the server also judges the folders of a document that opens, after the first index pass, with the
+  configurations it holds and as the indexing judges them: up to a folder that the indexing skips or reaches through a
+  symbolic link. When they hold a config file that no project has yet and that no project names as its library, or no
+  longer hold the config file of the document's project, it indexes again, once for the documents that it judges while
+  a pass waits; it loads no configuration for the judgement. A project folder made while the server runs therefore
+  forms at the latest when one of its files opens after its config file was written (30 November 2026: the snippet
+  test's folder stayed in the root project for 30 s when VS Code reported no event for its new `trust-lsp.toml`).
 - A changed configuration takes effect at once. When the server indexes again after a config file changed, a
   document that is not open and that no project folder of the new configurations holds leaves the project, as a
   closed document outside every project folder does (§7.2.1): the files of a `[[libraries]]` entry, a
