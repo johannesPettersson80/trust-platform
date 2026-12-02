@@ -13,6 +13,9 @@ use tower_lsp::lsp_types::Url;
 
 const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
 
+/// A program with an error, so that its workspace report has diagnostics for the client to keep.
+const EXTRA: &str = "PROGRAM Extra\n    Missing := 1;\nEND_PROGRAM\n";
+
 /// The trust-lsp binary as a language server on stdio.
 struct LanguageServer {
     child: Child,
@@ -217,6 +220,114 @@ fn a_workspace_folder_that_the_client_adds_is_a_project_of_its_own_until_it_remo
         &uri,
         "the removed folder's open Main is still judged in a project of its own",
         |codes| codes.iter().any(|code| code == "E104"),
+    );
+    for folder in [first, added] {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// The item of the workspace report `report` that names `uri`.
+fn workspace_item<'a>(report: &'a Value, uri: &str) -> Option<&'a Value> {
+    report["result"]["items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["uri"] == json!(uri))
+}
+
+/// Asks for the workspace report with the `previous` result ids until `settled` takes a value
+/// from one, for at most ten seconds; the next request id is `next_id`, which it advances. A
+/// report that a later change overtakes is an error (`ContentModified`), so the caller asks again.
+fn workspace_report_until<T>(
+    server: &mut LanguageServer,
+    next_id: &mut i64,
+    previous: &Value,
+    what: &str,
+    settled: impl Fn(&Value) -> Option<T>,
+) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let report = server.request(
+            *next_id,
+            "workspace/diagnostic",
+            json!({ "previousResultIds": previous }),
+        );
+        *next_id += 1;
+        if let Some(value) = settled(&report) {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{what}: {report}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_removed_workspace_folders_file_gets_one_empty_workspace_report_without_a_result_id() {
+    // Specification 14 §6.2: VS Code's client keeps each file's diagnostics from a workspace
+    // report until a later report names the file again, and sends back the result id of every
+    // file it holds one for. When the client removes a workspace folder, the folder's closed files
+    // leave the analysis (§7.6), so the next report, asked with such a file's result id, names it
+    // in an empty full report without a result id: the client clears the file's error and forgets
+    // the id, and the report after names the file no more. A server that reports only the files it
+    // holds names it not at all, and the removed folder's errors stay in VS Code's Problems view
+    // until VS Code restarts (G390). A `"resultId": null` would be sent back as a previous result
+    // id, which is a string, so every later workspace report would fail.
+    let first = folder_with_main("workspace-diagnostics-first");
+    let added = folder_with_main("workspace-diagnostics-added");
+    std::fs::write(added.join("Extra.st"), EXTRA).expect("its Extra.st");
+    let extra = Url::from_file_path(added.join("Extra.st"))
+        .expect("a file uri")
+        .to_string();
+    let (mut server, _) = LanguageServer::start(&first);
+    server.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [folder_json(&added)], "removed": [] } }),
+    );
+    // The server indexes the added folder in the background; its report names Extra.st within a
+    // moment.
+    let mut next_id = 2;
+    let result_id = workspace_report_until(
+        &mut server,
+        &mut next_id,
+        &json!([]),
+        "Extra.st's full report with its error",
+        |report| {
+            let item = workspace_item(report, &extra)?;
+            let errors = item["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty());
+            if item["kind"] != json!("full") || !errors {
+                return None;
+            }
+            item["resultId"].as_str().map(str::to_owned)
+        },
+    );
+
+    server.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [], "removed": [folder_json(&added)] } }),
+    );
+    let previous = json!([{ "uri": extra, "value": result_id }]);
+    let emptied = workspace_report_until(
+        &mut server,
+        &mut next_id,
+        &previous,
+        "Extra.st's empty report without a result id",
+        |report| {
+            let item = workspace_item(report, &extra)?;
+            (item["kind"] == json!("full") && item.get("resultId").is_none()).then(|| item.clone())
+        },
+    );
+    assert_eq!(emptied["items"], json!([]), "{emptied}");
+    let report = workspace_report_until(
+        &mut server,
+        &mut next_id,
+        &json!([]),
+        "a workspace report",
+        |report| report["result"]["items"].is_array().then(|| report.clone()),
+    );
+    assert!(
+        workspace_item(&report, &extra).is_none(),
+        "the client forgot Extra.st's result id: {report}"
     );
     for folder in [first, added] {
         let _ = std::fs::remove_dir_all(folder);

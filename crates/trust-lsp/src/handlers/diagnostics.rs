@@ -267,7 +267,7 @@ fn workspace_diagnostic_with_ticket(
         let Some(uri) = path_to_uri(&config_path) else {
             continue;
         };
-        if seen.contains(&uri) {
+        if !seen.insert(uri.clone()) {
             continue;
         }
         let (content, diagnostics) = match std::fs::read_to_string(&config_path) {
@@ -317,6 +317,26 @@ fn workspace_diagnostic_with_ticket(
                 },
             ));
         }
+    }
+
+    // Files that the client still holds a result for and that the analysis no longer covers
+    // (specification 14 §6.2): an empty report clears a file's diagnostics, and without a result id
+    // the client stops sending one for it, so the next report names it no more.
+    let unreported = previous
+        .into_keys()
+        .filter(|uri| !seen.contains(uri))
+        .collect();
+    for uri in state.uncovered_files(unreported) {
+        items.push(WorkspaceDocumentDiagnosticReport::Full(
+            WorkspaceFullDocumentDiagnosticReport {
+                uri,
+                version: None,
+                full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                    result_id: None,
+                    items: Vec::new(),
+                },
+            },
+        ));
     }
 
     if state.semantic_request_cancelled(request_ticket) {

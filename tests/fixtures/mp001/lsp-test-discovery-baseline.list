@@ -104,6 +104,10 @@ handlers::tests::core::core_part_12::lsp_openot_validation_reports_bad_value_and
 handlers::tests::core::core_part_12::lsp_signature_help_constant_parameter_mentions_constant: test
 handlers::tests::core::core_part_12::lsp_signature_help_method_var_input_mentions_method_parameters: test
 handlers::tests::core::core_part_12::lsp_workspace_symbols_mark_constant_parameters_as_constants: test
+handlers::tests::dropped_file_diagnostics::a_deleted_file_gets_one_empty_workspace_report_without_a_result_id: test
+handlers::tests::dropped_file_diagnostics::a_document_whose_text_was_evicted_gets_no_empty_workspace_report: test
+handlers::tests::dropped_file_diagnostics::a_library_file_that_the_configuration_stops_naming_gets_an_empty_workspace_report: test
+handlers::tests::dropped_file_diagnostics::vs_codes_spelling_of_a_covered_files_uri_gets_no_empty_workspace_report: test
 handlers::tests::formatting_and_navigation::lsp_call_hierarchy_cross_file_incoming: test
 handlers::tests::formatting_and_navigation::lsp_call_hierarchy_cross_file_incoming_named_args: test
 handlers::tests::formatting_and_navigation::lsp_call_hierarchy_incoming_outgoing: test
