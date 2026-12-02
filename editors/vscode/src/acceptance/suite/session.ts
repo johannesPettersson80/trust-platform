@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 
 import { setWebviewValue } from "../../test/suite/plant-rendered-harness";
 import * as cdp from "./cdp";
+import { remember } from "./teardown";
 
 /** Where the session keeps its journal and screenshots, and the profile of its window. */
 const SHOTS = required("E2E_SHOTS");
@@ -40,6 +41,7 @@ export async function open(name: string, { welcome = false } = {}): Promise<Sess
   if (!extension) throw new Error("the truST extension is not installed");
   await extension.activate();
   const wb = await cdp.workbench(USER_DATA);
+  remember(wb);
   await vscode.commands.executeCommand("workbench.view.extension.trust");
   const marker = welcome
     ? "d.body && /Start from example/.test(d.body.innerText)"

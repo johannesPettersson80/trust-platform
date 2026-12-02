@@ -88,8 +88,8 @@ struct Owning {
     name: String,
     /// Whether it answered `status` this round.
     answers: bool,
-    /// Whether its program runs.
-    runs: bool,
+    /// Whether its program runs, when its state is proven (`runtimes::runs_known`).
+    runs: Option<bool>,
     /// Whether the simulator owns it, so that the simulator's I/O values are its own.
     simulator: bool,
 }
@@ -111,7 +111,7 @@ pub(crate) fn fill(computers: &mut [Computer], topology: &Topology, context: &Co
             id: card.id.clone(),
             name: card.name.clone(),
             answers: runtimes::answers(runtime, context.facts),
-            runs: runtimes::runs(runtime, context.facts),
+            runs: runtimes::runs_known(runtime, context.facts),
             simulator: runtimes::owner(runtime, context.facts) == Owner::Simulator,
         };
         let catalog = Catalog::for_runtime(context.gathered, runtime.control_endpoint.as_deref());

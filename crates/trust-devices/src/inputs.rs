@@ -57,6 +57,9 @@ pub(crate) struct Facts {
     pub(crate) project_target: Option<ProjectTarget>,
     /// Each runtime's `status` answer, by the control endpoint it answered on.
     pub(crate) statuses: BTreeMap<String, RuntimeStatus>,
+    /// The control endpoint of the extension's own simulator, which the canvas's node of the
+    /// simulator does not name (specification 25 §5.1): its `status` answer is looked up by it.
+    pub(crate) simulator_endpoint: Option<String>,
     /// The truST version of these tools, which a runtime's version is compared with
     /// (specification 34 TARGET-05).
     pub(crate) tool_version: &'static str,
@@ -144,6 +147,8 @@ pub(crate) fn read(gathered: &Gathered, host: &HostFacts, this_computer: Option<
                 reach: report.reach.clone(),
             }),
         statuses: statuses(gathered),
+        // The panel's node of the simulator keeps its endpoint, so its answer is looked up by it.
+        simulator_endpoint: None,
         tool_version: TOOL_VERSION,
     };
     Inputs {

@@ -143,6 +143,72 @@ fn semantic_export_unsupported_top_level_kind_has_path_and_line_warning() {
 }
 
 #[test]
+fn semantic_export_names_no_exported_type_or_configuration_as_skipped() {
+    // Specification 14 Appendix C: the export carries `dataTypes` and the project model. This
+    // project's TYPE block, configuration and program are all exported, so it exports without a
+    // warning. It fails if the export calls the TYPE block or the configuration skipped while its
+    // XML holds them, as the POU pass did for every TYPE block and configuration (G371).
+    let fixture = SemanticExportFixture::new("types-and-configuration");
+    fixture.write_source("types.st", "TYPE\n  Mode : (Idle, Run);\nEND_TYPE\n");
+    fixture.write_source(
+        "configuration.st",
+        "CONFIGURATION Plant\n\
+         RESOURCE Cpu ON CPU\n\
+         \x20   TASK Fast (INTERVAL := T#100ms, PRIORITY := 1);\n\
+         \x20   PROGRAM MainInstance WITH Fast : Main;\n\
+         END_RESOURCE\n\
+         END_CONFIGURATION\n",
+    );
+    fixture.write_source("main.st", "PROGRAM Main\nEND_PROGRAM\n");
+
+    let report = fixture.export().expect("export");
+
+    assert!(report.warnings.is_empty(), "{:#?}", report.warnings);
+    assert_eq!((report.data_type_count, report.configuration_count), (1, 1));
+    let xml = fixture.xml();
+    assert!(xml.contains("<dataType name=\"Mode\">"), "{xml}");
+    assert!(xml.contains("<configuration name=\"Plant\">"), "{xml}");
+}
+
+#[test]
+fn semantic_export_warns_about_a_type_block_and_configuration_it_leaves_out() {
+    // The export takes a TYPE block whose keyword stands alone on its line, and a configuration
+    // whose name follows `CONFIGURATION` on its line. It leaves out the type `Speed` of this
+    // one-line TYPE block and this configuration whose name is on the next line, so each keeps a
+    // warning, the type's by its name. It fails if the fix of G371 silenced the warning for every
+    // TYPE block and configuration.
+    let source = export_loaded(
+        "src/odd.st",
+        "TYPE Speed : REAL; END_TYPE\n\
+         \n\
+         CONFIGURATION\n\
+         Plant\n\
+         RESOURCE Cpu ON CPU\n\
+         \x20   TASK Fast (INTERVAL := T#100ms, PRIORITY := 1);\n\
+         \x20   PROGRAM MainInstance WITH Fast : Main;\n\
+         END_RESOURCE\n\
+         END_CONFIGURATION\n\
+         \n\
+         PROGRAM Main\n\
+         END_PROGRAM\n",
+    );
+
+    let (types, _) = extract_data_type_declarations(&source);
+    let (configurations, _) = extract_configuration_declarations(&source);
+    let (declarations, warnings) = extract_pou_declarations(&source);
+
+    assert_eq!((types.len(), configurations.len()), (0, 0));
+    assert_eq!(declarations.len(), 1);
+    assert_eq!(
+        warnings,
+        [
+            "src/odd.st:1 type 'Speed' left out of the PLCopen export",
+            "src/odd.st:3 unsupported top-level node 'Configuration' skipped for PLCopen ST-complete subset",
+        ]
+    );
+}
+
+#[test]
 fn semantic_export_type_extraction_preserves_source_identity_and_order() {
     let source = export_loaded(
         "src/types.st",
@@ -836,4 +902,110 @@ fn semantic_export_generic_roundtrip_recovers_supported_identity_set() {
     }
 
     let _ = std::fs::remove_dir_all(imported_root);
+}
+
+#[test]
+fn semantic_export_creation_time_is_an_xsd_date_time() {
+    // PLCopen TC6 types the file header's `creationDateTime` as `xsd:dateTime`. Each value below
+    // is worked out by hand: day 11016 after 1970-01-01 is 29 February 2000 (10957 days to 2000,
+    // then 31 + 28); 20454 days reach 1 January 2026; day 20787 is 30 November 2026, and 37408 s
+    // into it is 10:23:28. It fails if the export writes the seconds since 1970 (`1796034208Z`,
+    // as it did, G372) or misses a leap day or a year boundary.
+    assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
+    assert_eq!(iso8601_utc(951_782_400), "2000-02-29T00:00:00Z");
+    assert_eq!(iso8601_utc(1_767_225_599), "2025-12-31T23:59:59Z");
+    assert_eq!(iso8601_utc(1_796_034_208), "2026-11-30T10:23:28Z");
+
+    let fixture = SemanticExportFixture::new("creation-time");
+    fixture.write_source("main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    fixture.export().expect("export");
+    let xml = fixture.xml();
+    let value = xml
+        .split(" creationDateTime=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("creationDateTime");
+    let shape = value.char_indices().all(|(index, character)| match index {
+        4 | 7 => character == '-',
+        10 => character == 'T',
+        13 | 16 => character == ':',
+        19 => character == 'Z',
+        _ => character.is_ascii_digit(),
+    });
+    assert!(value.len() == 20 && shape, "{value}");
+    // The time of this export, not a constant: it comes after the day this test was written.
+    assert!(value > "2026-11-30T00:00:00Z", "{value}");
+}
+
+#[test]
+fn semantic_export_reads_comments_in_type_blocks_and_warns_about_a_type_it_cannot_read() {
+    // Specification 14 Appendix C: the export reads a TYPE block line by line, and a comment is no
+    // part of a declaration: after `TYPE`, on a line of its own, after a declaration and after
+    // `END_TYPE`. So `PumpMode` and the next block's `Rate` export under their own names. A
+    // declaration that `END_TYPE` follows on its line is not read, and its type `Limit` is warned
+    // about by name. It fails if the export writes a type named `// pump states PumpMode`, takes
+    // the next block into the first, or leaves `Limit` out without a warning (#939's review).
+    let source = export_loaded(
+        "src/types.st",
+        "TYPE // the line's modes\n\
+         // pump states\n\
+         \x20 PumpMode : (Stopped, Running); (* two states *)\n\
+         END_TYPE // done\n\
+         TYPE\n\
+         \x20 Rate : REAL;\n\
+         END_TYPE\n\
+         TYPE\n\
+         \x20 Limit : INT; END_TYPE\n\
+         PROGRAM Main\n\
+         END_PROGRAM\n",
+    );
+
+    let (types, type_warnings) = extract_data_type_declarations(&source);
+    let (_, warnings) = extract_pou_declarations(&source);
+
+    assert_eq!(
+        types
+            .iter()
+            .map(|declaration| (declaration.name.as_str(), declaration.line))
+            .collect::<Vec<_>>(),
+        [("PumpMode", 3), ("Rate", 6)]
+    );
+    assert!(type_warnings.is_empty(), "{type_warnings:#?}");
+    assert_eq!(
+        warnings,
+        ["src/types.st:9 type 'Limit' left out of the PLCopen export"]
+    );
+}
+
+#[test]
+fn semantic_export_ends_a_configuration_at_an_end_that_carries_a_comment() {
+    // `END_CONFIGURATION // plant` ends the configuration `Plant`, so `Bench` after it is a
+    // configuration of its own. It fails if the comment keeps `Plant` open and takes `Bench` into
+    // it (#939's review).
+    let source = export_loaded(
+        "src/configuration.st",
+        "CONFIGURATION Plant\n\
+         RESOURCE Cpu ON CPU\n\
+         \x20   TASK Fast (INTERVAL := T#100ms, PRIORITY := 1);\n\
+         \x20   PROGRAM MainInstance WITH Fast : Main;\n\
+         END_RESOURCE\n\
+         END_CONFIGURATION // plant\n\
+         CONFIGURATION Bench\n\
+         RESOURCE Rig ON CPU\n\
+         \x20   TASK Slow (INTERVAL := T#1s, PRIORITY := 2);\n\
+         \x20   PROGRAM BenchInstance WITH Slow : Main;\n\
+         END_RESOURCE\n\
+         END_CONFIGURATION\n",
+    );
+
+    let (configurations, warnings) = extract_configuration_declarations(&source);
+
+    assert_eq!(
+        configurations
+            .iter()
+            .map(|configuration| configuration.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Plant", "Bench"]
+    );
+    assert!(warnings.is_empty(), "{warnings:#?}");
 }

@@ -97,14 +97,23 @@ pub async fn index_workspace(client: &Client, state: &ServerState) {
             truncated_roots += 1;
         }
         // The projects nested below the folder, each with its own configuration and files
-        // (specification 14 §7.6); their progress is the folder's.
-        let nested: Vec<(Url, ProjectConfig)> = nested_project_folders(&root)
-            .into_iter()
-            .filter_map(|dir| {
-                let config = ProjectConfig::load_with(&dir, state.config_load_options());
-                Url::from_directory_path(&dir).ok().map(|url| (url, config))
-            })
-            .collect();
+        // (specification 14 §7.6); their progress is the folder's. A library folder or a resolved
+        // dependency that a project holds and names is that project's library, though it holds a
+        // config file, as a package holds its manifest; a folder below it that holds one is a
+        // project of its own again. The folders come parents first, so each one's enclosing
+        // projects are known.
+        let mut enclosing_libraries = ServerState::in_tree_library_folders(&root, &config);
+        let mut nested: Vec<(Url, ProjectConfig)> = Vec::new();
+        for dir in nested_project_folders(&root) {
+            if ServerState::is_in_tree_library(&enclosing_libraries, &dir) {
+                continue;
+            }
+            let config = ProjectConfig::load_with(&dir, state.config_load_options());
+            enclosing_libraries.extend(ServerState::in_tree_library_folders(&dir, &config));
+            if let Ok(url) = Url::from_directory_path(&dir) {
+                nested.push((url, config));
+            }
+        }
         state.set_nested_projects(&folder, nested.clone());
         for (project_root, config) in &nested {
             let summary =
