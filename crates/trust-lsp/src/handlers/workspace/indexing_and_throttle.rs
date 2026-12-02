@@ -64,6 +64,22 @@ fn should_skip_dir(path: &Path) -> bool {
     matches!(name, ".git" | ".hg" | ".svn" | "node_modules" | "target")
 }
 
+/// The configuration of `dir`, a folder that holds a project config, when it is a project nested
+/// below the projects whose in-tree library folders are `enclosing_libraries`: not when one of them
+/// names it as its library (specification 14 §7.6). A project adds its own library folders.
+fn nested_project(
+    state: &ServerState,
+    enclosing_libraries: &mut Vec<PathBuf>,
+    dir: &Path,
+) -> Option<ProjectConfig> {
+    if ServerState::is_in_tree_library(enclosing_libraries, dir) {
+        return None;
+    }
+    let config = ProjectConfig::load_with(dir, state.config_load_options());
+    enclosing_libraries.extend(ServerState::in_tree_library_folders(dir, &config));
+    Some(config)
+}
+
 async fn start_progress(client: &Client, root_uri: &Url, total: usize) -> Option<ProgressToken> {
     let token = ProgressToken::String(format!("trustlsp-index-{}", root_uri));
     let params = WorkDoneProgressCreateParams {
