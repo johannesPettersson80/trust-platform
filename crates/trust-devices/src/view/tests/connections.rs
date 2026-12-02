@@ -514,3 +514,20 @@ fn ads_client_view_lists_devices_ports_and_status() {
         "the ADS inspector must not call a running runtime stopped"
     );
 }
+
+/// Specification 25 §5.5: the ADS client's sentence claims its runtime's lifecycle only from
+/// evidence. A configured client of a runtime that runs reads `Runtime running — ADS is
+/// configured.`, of one that is stopped `Runtime stopped — start it to read tags.`, and of one
+/// whose state nothing proves neither: `ADS is configured.` Catches a runtime that nobody asked
+/// called stopped, or running.
+#[test]
+fn an_ads_client_names_its_runtimes_lifecycle_only_from_evidence() {
+    use crate::view::connections::ads_client::ads_client_status;
+    let status = |runs: Option<bool>| ads_client_status("configured_policy", "", runs).0;
+    assert_eq!(status(Some(true)), "Runtime running — ADS is configured.");
+    assert_eq!(
+        status(Some(false)),
+        "Runtime stopped — start it to read tags."
+    );
+    assert_eq!(status(None), "ADS is configured.");
+}
