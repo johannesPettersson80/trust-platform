@@ -1,3 +1,5 @@
+handlers::tests::closed_document_pull::a_pull_after_the_close_of_a_file_outside_every_project_folder_reads_nothing: test
+handlers::tests::closed_document_pull::a_pull_for_a_project_file_without_its_text_reads_it_from_disk: test
 handlers::tests::code_actions_and_commands::code_actions_and_commands_part_01::lsp_code_action_create_type: test
 handlers::tests::code_actions_and_commands::code_actions_and_commands_part_01::lsp_code_action_create_var: test
 handlers::tests::code_actions_and_commands::code_actions_and_commands_part_01::lsp_code_action_implicit_conversion: test
