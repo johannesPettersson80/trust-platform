@@ -93,12 +93,23 @@ fn runtime_with_input_driver(policy: FaultPolicy, driver: Box<dyn IoDriver>) -> 
     runtime
 }
 
+/// Waits until the resource has faulted, and fails with its state if it never does. The fault comes
+/// after the panic hook, which prints a backtrace where `RUST_BACKTRACE` is set, as in CI; on the
+/// Windows runners it had not come within 2 s (2 December 2026, #944 and #947, where the whole test
+/// took 16 s), as on macOS before `runtime_panic_trace_cases` waited 30 s (24 November 2026). The
+/// wait ends as soon as the resource faults, so its bound only limits a resource that never does.
 fn wait_for_fault<C>(handle: &ResourceHandle<C>)
 where
     C: Clock + Clone,
 {
-    let deadline = Instant::now() + StdDuration::from_secs(2);
-    while handle.state() != ResourceState::Faulted && Instant::now() < deadline {
+    let deadline = Instant::now() + StdDuration::from_secs(30);
+    while handle.state() != ResourceState::Faulted {
+        assert!(
+            Instant::now() < deadline,
+            "the resource did not fault within 30 s; state={:?}, error={:?}",
+            handle.state(),
+            handle.last_error()
+        );
         std::thread::sleep(StdDuration::from_millis(1));
     }
 }

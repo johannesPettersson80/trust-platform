@@ -137,10 +137,20 @@ on_error = "warn"
     /// The example's chain on the mock bus with `timeout_ms = 250`, `cycle_warn_ms = 5` and
     /// `on_error`, discovered, whose exchanges a test times by hand.
     fn discovered_mock(on_error: &str, extra: &str) -> EthercatIoDriver {
+        discovered_mock_with_timeout(250, on_error, extra)
+    }
+
+    /// The example's chain on the mock bus with `timeout_ms`, `cycle_warn_ms = 5`, `on_error` and
+    /// the keys `extra`, discovered.
+    fn discovered_mock_with_timeout(
+        timeout_ms: u64,
+        on_error: &str,
+        extra: &str,
+    ) -> EthercatIoDriver {
         let params: toml::Value = toml::from_str(&format!(
             r#"
 adapter = "mock"
-timeout_ms = 250
+timeout_ms = {timeout_ms}
 cycle_warn_ms = 5
 on_error = "{on_error}"
 {extra}
@@ -253,5 +263,120 @@ channels = 8
         };
         assert!(error.contains("mock ethercat read failure"), "{error}");
         assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_output_path_unconfirmed_under_every_policy() {
+        // Specification 11, the EtherCAT driver and safe-state handoff confirmation: a write that
+        // the bus fails concerns the output path. Under `fault` the call fails and the output path
+        // is faulted; under `warn` and `ignore` the call returns and the output path is degraded,
+        // so a safe-state handoff that ends so is unconfirmed although the call returned. Catches
+        // a write's failure put on the input path, which leaves the output path `Ok` and a failed
+        // safe state confirmed.
+        for policy in ["fault", "warn", "ignore"] {
+            let mut driver = discovered_mock(policy, "mock_fail_write = true");
+            let written = driver.write_outputs(&[0x01]);
+            let failure = "ethercat write: i/o driver error 'mock ethercat write failure'";
+            match policy {
+                "fault" => {
+                    assert!(written.is_err(), "{policy}: the call fails");
+                    assert_eq!(
+                        driver.output_health(),
+                        IoDriverHealth::Faulted {
+                            error: failure.into()
+                        },
+                        "{policy}"
+                    );
+                }
+                _ => {
+                    assert_eq!(written, Ok(()), "{policy}: the scan goes on");
+                    assert_eq!(
+                        driver.output_health(),
+                        IoDriverHealth::Degraded {
+                            error: failure.into()
+                        },
+                        "{policy}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_write_on_the_bus_warns_and_leaves_the_output_path_ok() {
+        // Specification 11, the EtherCAT driver: the mock bus takes 20 ms or more for each
+        // exchange (`mock_latency_ms = 20`), past `cycle_warn_ms = 5` and within `timeout_ms`, here
+        // 5000 so that no stall of a loaded test machine reaches it. The write completed: the
+        // output path stays `Ok` and the health carries the write's warning. Catches a write
+        // timed as a read, whose warning names the read.
+        let mut driver = discovered_mock_with_timeout(5000, "fault", "mock_latency_ms = 20");
+        assert_eq!(driver.write_outputs(&[0x01]), Ok(()));
+        assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+        let IoDriverHealth::Degraded { error } = driver.health() else {
+            panic!("the slow write warns");
+        };
+        assert!(error.starts_with("ethercat write cycle "), "{error}");
+    }
+
+    #[test]
+    fn a_write_past_its_timeout_on_the_bus_leaves_the_output_path_unconfirmed() {
+        // Specification 11: the mock bus takes 20 ms or more for the write, past `timeout_ms = 10`,
+        // so the write failed. Under `warn` the call returns and the output path is degraded with
+        // the timeout, so a safe-state handoff that ends so is unconfirmed. Catches a write timed
+        // as a read, which puts the timeout on the input path and confirms a failed safe state.
+        let mut driver = discovered_mock_with_timeout(10, "warn", "mock_latency_ms = 20");
+        assert_eq!(driver.write_outputs(&[0x01]), Ok(()));
+        let IoDriverHealth::Degraded { error } = driver.output_health() else {
+            panic!("the timed-out write degrades the output path");
+        };
+        assert!(
+            error.starts_with("ethercat write: i/o driver error 'ethercat write timeout "),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_read_never_ends_a_writes_warning_nor_a_write_a_reads() {
+        // Specification 11, the EtherCAT driver: the next read or write of the same kind within
+        // `cycle_warn_ms` ends a warning, so an exchange of the other kind leaves it. A write of
+        // 7 ms warns; a read of 1 ms leaves the warning; a read of 9 ms warns too, and the write's
+        // warning, the output path's, is the one reported; a write of 1 ms ends it, and the read's
+        // remains. Catches one warning shared by both kinds and a warning ended by the other kind.
+        let mut driver = discovered_mock("fault", "");
+        let warning = |kind: &str, ms: u32| IoDriverHealth::Degraded {
+            error: format!("ethercat {kind} cycle {ms}.000ms exceeded 5.000ms").into(),
+        };
+        let time = |driver: &mut EthercatIoDriver, exchange, ms| {
+            driver
+                .enforce_timing(exchange, StdDuration::from_millis(ms))
+                .expect("within its timeout");
+        };
+        time(&mut driver, Exchange::Write, 7);
+        time(&mut driver, Exchange::Read, 1);
+        assert_eq!(driver.health(), warning("write", 7), "a quick read");
+        time(&mut driver, Exchange::Read, 9);
+        assert_eq!(driver.health(), warning("write", 7), "both warn");
+        time(&mut driver, Exchange::Write, 1);
+        assert_eq!(driver.health(), warning("read", 9), "a quick write");
+        assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+    }
+
+    #[test]
+    fn the_output_paths_condition_wins_a_tie_in_the_drivers_health() {
+        // Specification 11, the EtherCAT driver: the driver's health is the most severe of its
+        // input path, its output path and its warnings, the output path's on a tie. With every
+        // read and every write failing under `warn`, both paths are degraded and the health
+        // names the write's failure. Catches the input path first in the order, and a tie that
+        // the later condition wins.
+        let mut driver = discovered_mock("warn", "mock_fail_read = true\nmock_fail_write = true");
+        let mut inputs = [0u8; 1];
+        assert_eq!(driver.read_inputs(&mut inputs), Ok(()));
+        assert_eq!(driver.write_outputs(&[0x01]), Ok(()));
+        assert_eq!(
+            driver.health(),
+            IoDriverHealth::Degraded {
+                error: "ethercat write: i/o driver error 'mock ethercat write failure'".into()
+            }
+        );
     }
 }

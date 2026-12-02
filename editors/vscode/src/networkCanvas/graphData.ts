@@ -74,6 +74,9 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       attention: ep.attention,
       adsSummary: ep.adsSummary,
       summary: ep.summary,
+      draft: ep.draft,
+      stateWord: ep.stateWord,
+      hoverText: ep.hoverText,
       children: ep.children ? ep.children.map((s) => ({ ...s })) : undefined,
     })),
   };
@@ -135,5 +138,6 @@ export function canvasGraph(
       ? { kind: fleet.banner.kind, text: fleet.banner.text, actions: fleet.banner.actions.map((action) => ({ ...action })) }
       : undefined,
     searchQuery: options.searchQuery,
+    addDraft: { ...fleet.addDraft },
   };
 }

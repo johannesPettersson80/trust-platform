@@ -1095,17 +1095,19 @@ product contracts into IEC language decisions or deviations.
   read or write that completes within `timeout_ms` (default 250) takes longer
   than `cycle_warn_ms` (default 5); the warning names the exchange and its
   time, and the next read or write of the same kind within `cycle_warn_ms`
-  ends it. The warning is telemetry, not a failure: such a write delivered its
-  outputs, so the warning never leaves a safe-state handoff unconfirmed
-  (safe-state handoff confirmation). A read or write past `timeout_ms` is a
-  failure.
+  ends it. The warning is telemetry, not a failure: such a write completed its
+  exchange on the bus, as a Modbus handoff within its deadline does, so the
+  warning never leaves a safe-state handoff unconfirmed (safe-state handoff
+  confirmation). A read or write past `timeout_ms` is a failure.
 - A read or write failure follows the configured fault/warn/ignore policy,
   except that a discovered process-image size mismatch is always faulted
   because continuing would reinterpret channel layout. Warn and ignore may
   keep the resource running only when the image shape remains valid, and must
   preserve the failure detail in degraded health. A read's failure concerns
   the input path: it degrades or faults the driver's health, not its output
-  path.
+  path. The driver's health is the most severe of its input path, its output
+  path and its cycle-time warnings: the output path's on a tie, and a path's
+  before a warning's.
 - Non-mock adapters are backed by EtherCrab hardware transport on unix targets
   and, with EtherCrab's `no_std` build, on chips with an Ethernet controller
   (specification 34, ARCH-11; owner, 16 October 2026). EtherCAT takes the
@@ -2646,6 +2648,14 @@ The runtime loads retained values during resource startup and writes them on shu
 periodically (policy defined in the runtime configuration). The periodic cadence is
 rate-limited and only writes when retained values have changed.
 
+A warm restart of a program that runs, is paused or is faulted restarts it in place and loads
+no snapshot: its retained variables keep the values they hold, which are the values they had
+when the restart stopped the program (IEC 61131-3 Ed.3 §6.5.6.1, "the values the variables had
+when the resource or configuration was stopped"). This holds for a `restart` request and for
+the automatic restart of the fault policy alike, on a computer and on a chip. The store holds
+the values of its last save, which can be older, and is the source of a warm start after a stop,
+whose save it holds, and after a power loss.
+
 The file-backed retain boundary accepts `REAL` and `LREAL` values only when
 they are finite. This rule is recursive through retained arrays and structures
 and applies to both serialization and deserialization, including legacy retain
@@ -2686,9 +2696,10 @@ store/load round trip. The supported codec preserves exact names, order, and
 the concrete values asserted by the compatibility profile: Boolean and integer
 scalars, bounded arrays with their inclusive bounds, structures with their type
 and field identity, and enumeration values with their declared type and
-variant. This includes qualified retained `PROGRAM` variables. A warm restart
-loads and applies the saved snapshot after rebuilding program instances; a
-cold restart initializes retained variables and does not load the store. A
+variant. This includes qualified retained `PROGRAM` variables. A warm start
+from the store, after a stop or a power loss, loads and applies the saved
+snapshot after rebuilding program instances; a cold restart initializes
+retained variables and does not load the store. A
 missing file alone represents an empty snapshot; a path that exists
 but is not a readable retain file, or a parent path that cannot contain the
 file, returns the underlying retain operation as an error instead of silently

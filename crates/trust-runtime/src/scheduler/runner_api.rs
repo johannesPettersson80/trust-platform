@@ -250,21 +250,25 @@ impl<C: Clock + Clone> ResourceRunner<C> {
 
     /// Takes the `restart` request `mode`. A program that stopped, or that did not start, is
     /// loaded again through the program loader, when there is one, and started as a new process
-    /// starts it: its logical time begins at zero. Any other program restarts in place, as
-    /// `restart_with_retain_store` does. A program that starts after a stop can be held by the
-    /// debugger again (specification 34, STATE-08).
+    /// starts it: its logical time begins at zero, and a warm start restores the retained values
+    /// from the retain store, which the stop saved. A program that starts after a stop can be held
+    /// by the debugger again (specification 34, STATE-08). Any other program, running, paused or
+    /// faulted, restarts in place as [`Self::restart`] restarts it: a warm restart keeps the values
+    /// its retained variables hold, the values they had when the restart stopped the program (IEC
+    /// 61131-3 §6.5.6.1), and reads no retain store, which holds the values of the last save
+    /// (specification 11 §6.7).
     fn restart_or_reload(&mut self, mode: crate::RestartMode) -> Result<(), RuntimeError> {
-        let after_stop = self.reload_required;
+        if !self.reload_required {
+            return self.restart(mode);
+        }
         // A failed load leaves `reload_required` set, so the next restart loads again.
-        if !(after_stop && self.load_installed(mode)?) {
+        if !self.load_installed(mode)? {
             self.restart_with_retain_store(mode)?;
         }
-        if after_stop {
-            if let Some(debug) = self.runtime.debug_control() {
-                debug.rearm_after_stop();
-            }
-            self.reload_required = false;
+        if let Some(debug) = self.runtime.debug_control() {
+            debug.rearm_after_stop();
         }
+        self.reload_required = false;
         Ok(())
     }
 

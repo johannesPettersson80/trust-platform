@@ -152,7 +152,7 @@ impl EthercatIoDriver {
     }
 
     /// An exchange that the bus completed after `elapsed`. Past `timeout_ms` it failed, under
-    /// `on_error`. Within it, it delivered: past `cycle_warn_ms` its cycle-time warning degrades
+    /// `on_error`. Within it, it completed: past `cycle_warn_ms` its cycle-time warning degrades
     /// the reported health as telemetry, and an exchange of its kind within `cycle_warn_ms` ends
     /// the warning (specification 11, the EtherCAT driver).
     fn enforce_timing(
@@ -256,7 +256,7 @@ impl IoDriver for EthercatIoDriver {
     }
 
     /// The output path's health: a read's failure or warning concerns the inputs alone, and a
-    /// write within `timeout_ms` delivered its outputs, so neither leaves a safe-state handoff
+    /// write within `timeout_ms` completed its exchange, so neither leaves a safe-state handoff
     /// unconfirmed (specification 11, safe-state handoff confirmation).
     fn output_health(&self) -> IoDriverHealth {
         self.output.clone()
