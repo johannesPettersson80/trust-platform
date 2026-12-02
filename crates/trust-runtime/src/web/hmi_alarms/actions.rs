@@ -28,7 +28,9 @@ use crate::hmi::access::policy::require_role;
 use crate::hmi::access::sessions::SessionInfo;
 use crate::hmi::alarms::{alarm_action, allows, AlarmAction, EventKind};
 use crate::hmi::commands::plan::matches;
-use crate::hmi::commands::registry::{Begin, CommandAnswer, CommandRegistry, Outcome};
+use crate::hmi::commands::registry::{
+    CommandAnswer, CommandRegistry, Outcome, Replay, ScopedBegin,
+};
 use crate::hmi::commands::write::{path_text, Written};
 use crate::hmi::member_paths::MemberPath;
 use crate::hmi::write_value::json_of;
@@ -69,6 +71,13 @@ struct Applied {
 struct Refused {
     target: Option<MemberPath>,
     answer: CommandAnswer,
+}
+
+/// An action that passed its checks, ready to be written.
+struct Checked {
+    alarm: String,
+    action: AlarmAction,
+    target: MemberPath,
 }
 
 /// `POST /api/hmi/alarm`: the session's activity, then the action's answer.
@@ -128,10 +137,28 @@ impl Actions {
             self.finished(None, &request, None, &answer);
             return answer;
         };
-        if let Begin::Repeat(answer) = self.registry.begin(&id) {
-            return answer;
+        // The user's repeat gets the first answer, and nothing is recorded before the action
+        // passes its checks (specification 39, §12.8 item 5, §21.5 item 2).
+        let payload = json!({
+            "alarm": request.alarm,
+            "action": request.action,
+            "value": request.value,
+        })
+        .to_string();
+        if let Some(replay) = self.registry.replay_scoped(&session.user, &id, &payload) {
+            return self.not_executed(&session, &request, None, replay);
         }
-        let (answer, applied) = match self.decide(&request, &session, &id) {
+        let checked = match self.check(&request, &session, &id) {
+            Ok(checked) => checked,
+            Err(refused) => return self.refused(&session, &request, *refused),
+        };
+        let ticket = match self.registry.begin_scoped(&session.user, &id, payload) {
+            ScopedBegin::New(ticket) => ticket,
+            ScopedBegin::Replay(replay) => {
+                return self.not_executed(&session, &request, Some(checked.target), replay)
+            }
+        };
+        let (answer, applied) = match self.apply(&session, &id, checked) {
             Ok(applied) => {
                 let answer = CommandAnswer {
                     readback: json_of(&applied.written.readback),
@@ -157,27 +184,51 @@ impl Actions {
                 );
                 (answer, Some(applied))
             }
-            Err(refused) => {
-                let Refused { target, answer } = *refused;
-                self.audit(Some(&session), &request, target.as_ref(), None, &answer);
-                self.finished(Some(&session), &request, None, &answer);
-                (answer, None)
-            }
+            Err(refused) => (self.refused(&session, &request, *refused), None),
         };
-        self.registry.answer(&answer);
+        self.registry.answer_scoped(&ticket, answer.clone());
         if let Some(applied) = applied {
             self.follow(session, request, applied);
         }
         answer
     }
 
-    /// The checks of §5.1 and the write, or the refusal.
-    fn decide(
+    /// What an action that is not executed gets: a repeat its first answer, and a refusal before
+    /// it is recorded its audit record as a refused action (specification 39, §12.7).
+    fn not_executed(
+        &self,
+        session: &SessionInfo,
+        request: &AlarmActionRequest,
+        target: Option<MemberPath>,
+        replay: Replay,
+    ) -> CommandAnswer {
+        match replay {
+            Replay::First(answer) => answer,
+            Replay::Refused(answer) => self.refused(session, request, Refused { target, answer }),
+        }
+    }
+
+    /// A refused action's audit record and final outcome, and its answer.
+    fn refused(
+        &self,
+        session: &SessionInfo,
+        request: &AlarmActionRequest,
+        refused: Refused,
+    ) -> CommandAnswer {
+        let Refused { target, answer } = refused;
+        self.audit(Some(session), request, target.as_ref(), None, &answer);
+        self.finished(Some(session), request, None, &answer);
+        answer
+    }
+
+    /// The checks of §5.1, which give the alarm, the action and the request member it writes, or
+    /// the refusal.
+    fn check(
         &self,
         request: &AlarmActionRequest,
         session: &SessionInfo,
         id: &str,
-    ) -> Result<Applied, Box<Refused>> {
+    ) -> Result<Checked, Box<Refused>> {
         let refuse = |target: Option<MemberPath>, reason: String| {
             Box::new(Refused {
                 target,
@@ -208,6 +259,25 @@ impl Actions {
         }
         let target = MemberPath::parse(&format!("{alarm}.Request.{}", action.field))
             .map_err(|reason| refuse(None, reason))?;
+        Ok(Checked {
+            alarm,
+            action,
+            target,
+        })
+    }
+
+    /// The write of a checked action, or the runtime's refusal of it.
+    fn apply(
+        &self,
+        session: &SessionInfo,
+        id: &str,
+        checked: Checked,
+    ) -> Result<Applied, Box<Refused>> {
+        let Checked {
+            alarm,
+            action,
+            target,
+        } = checked;
         // The read that shows the transition records it, and that read can come at the end of
         // the scan that applies the write: the action waits as pending before the write, so that
         // the record names the user (specification 40, §5.1). A write the runtime refuses or does

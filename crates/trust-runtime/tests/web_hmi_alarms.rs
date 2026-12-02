@@ -394,6 +394,33 @@ fn an_action_needs_a_session_an_alarm_of_the_program_and_a_fitting_value() {
     assert_eq!(first, again, "a repeated id gets the first answer");
 }
 
+/// Specification 40 §5 item 3, whose repeated ids follow specification 39 §12.8 item 5: an action
+/// id is the sending user's, so another user's action with the same id is an action of its own.
+/// Anna acknowledges `Tank.High` as `x1`; Erik then takes it out of service as `x1`: his answer is
+/// applied, and the alarm list shows the alarm out of service, recorded as his. Catches the id
+/// remembered across users (G386: Erik got Anna's answer and the alarm stayed in service).
+#[test]
+fn another_users_action_with_the_same_id_is_an_action_of_its_own() {
+    let plant = plant("alarms-shared-id");
+    let acknowledged = plant.act(Some(&plant.anna), "x1", "Tank.High", "acknowledge", None);
+    assert_eq!(acknowledged["outcome"], json!("applied"), "{acknowledged}");
+    let removed = plant.act(
+        Some(&plant.erik),
+        "x1",
+        "Tank.High",
+        "remove-from-service",
+        None,
+    );
+    assert_eq!(removed["outcome"], json!("applied"), "{removed}");
+    let alarms = plant.wait_for("out of service", |alarms| {
+        has(&alarms["alarms"]["out_of_service"], "Tank.High")
+    });
+    assert_eq!(
+        records(&alarms, "Tank.High", "out-of-service")[0]["user"],
+        json!("erik")
+    );
+}
+
 #[test]
 fn shelving_and_comments_are_recorded_with_the_user_and_their_detail() {
     let plant = plant("alarms-shelve");

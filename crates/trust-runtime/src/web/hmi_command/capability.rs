@@ -7,8 +7,11 @@
 use super::*;
 use crate::hmi::access::policy::{command_role, own_limits, require_role};
 use crate::hmi::commands::{
-    capability::MethodCommand, capability_checks, plan::interlock, program_checks,
-    registry::ScopedBegin,
+    capability::MethodCommand,
+    capability_checks,
+    plan::interlock,
+    program_checks,
+    registry::{Replay, ScopedBegin},
 };
 use crate::hmi::member_paths::PathSegment;
 use crate::hmi::method_exchange::{Invocation, Reply};
@@ -44,8 +47,8 @@ impl Commands {
         })
         .to_string();
         // A retry gets the first answer; nothing is recorded before the command is authorized.
-        if let Some(answer) = self.registry.replay_scoped(&session.user, &id, &payload) {
-            return answer;
+        if let Some(replay) = self.registry.replay_scoped(&session.user, &id, &payload) {
+            return self.capability_not_executed(&request, &session, None, replay);
         }
         let authorized = match self.authorize_capability(&request, &session) {
             Ok(authorized) => authorized,
@@ -57,7 +60,14 @@ impl Commands {
         };
         let ticket = match self.registry.begin_scoped(&session.user, &id, payload) {
             ScopedBegin::New(ticket) => ticket,
-            ScopedBegin::Answer(answer) => return answer,
+            ScopedBegin::Replay(replay) => {
+                return self.capability_not_executed(
+                    &request,
+                    &session,
+                    Some(&authorized.command),
+                    replay,
+                );
+            }
         };
         let answer = self.call(&id, &authorized);
         self.capability_audit(&request, &session, Some(&authorized.command), &answer);
@@ -66,6 +76,24 @@ impl Commands {
             self.follow_capability(session, request, authorized);
         }
         answer
+    }
+
+    /// What a method command that is not executed gets: a repeat its first answer, and a refusal
+    /// before it is recorded its audit record as a refused command (§12.7).
+    fn capability_not_executed(
+        &self,
+        request: &CommandRequest,
+        session: &SessionInfo,
+        command: Option<&MethodCommand>,
+        replay: Replay,
+    ) -> CommandAnswer {
+        match replay {
+            Replay::First(answer) => answer,
+            Replay::Refused(answer) => {
+                self.capability_audit(request, session, command, &answer);
+                answer
+            }
+        }
     }
 
     /// The checks of §21.2 item 2 in order: the control on the active page and its command, the

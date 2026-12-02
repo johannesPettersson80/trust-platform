@@ -136,6 +136,15 @@ size = [200, 48]
 
 [object.bind]
 value = { path = "Main.Spare", direction = "read-write" }
+
+[[object]]
+id = "permit"
+type = "button"
+at = [0, 420]
+size = [120, 40]
+
+[object.bind]
+target = { path = "Main.Permit", direction = "write" }
 "#;
 
 const POLICY: &str = r#"
@@ -163,6 +172,10 @@ role = "operator"
 
 [[runtime.web.hmi.write]]
 path = "Main.Clamp"
+role = "operator"
+
+[[runtime.web.hmi.write]]
+path = "Main.Permit"
 role = "operator"
 "#;
 
@@ -431,14 +444,100 @@ fn a_denied_write_is_refused_with_its_reason() {
     assert_eq!(allowed["outcome"], json!("applied"), "{allowed}");
 }
 
+/// Specification 39, §12.8 item 5 and §12.7: the user's repeat of a command gets the first answer
+/// without a second write, and the user's id used again for another command is refused, also
+/// without a write, and audited as the refused command it is. `c-twice` writes 70, and its repeat
+/// answers the same; `c-twice` with 20 is refused as an id already used, and the audit log records
+/// that refusal of 20; `c-read` then writes 55 and its audit record finds 70 there, so neither the
+/// repeat nor 20 was written. Catches a repeat written again, an id used for another command
+/// answered as the first while nothing is written (G386), and that refusal kept from the audit.
 #[test]
 fn a_repeated_command_id_is_executed_at_most_once() {
     let plant = plant("duplicate");
     let first = plant.command("c-twice", "sp", "write", Some(json!(70)));
-    let again = plant.command("c-twice", "sp", "write", Some(json!(20)));
+    assert_eq!(first["outcome"], json!("applied"), "{first}");
+    let again = plant.command("c-twice", "sp", "write", Some(json!(70)));
     assert_eq!(again, first, "the first answer, without a second write");
-    let readback = plant.command("c-read", "sp", "write", Some(json!(70)));
-    assert_eq!(readback["readback"], json!(70.0));
+    let other = plant.command("c-twice", "sp", "write", Some(json!(20)));
+    assert_eq!(
+        (&other["outcome"], &other["reason"]),
+        (
+            &json!("refused"),
+            &json!("this command id was already used for another command")
+        ),
+        "{other}"
+    );
+    let audited = audit_record(&plant, "c-twice", "refused").expect("the refusal's audit record");
+    assert_eq!(audited["requested"], json!(20), "{audited}");
+    plant.command("c-read", "sp", "write", Some(json!(55)));
+    let read = audit_record(&plant, "c-read", "applied").expect("c-read's audit record");
+    assert_eq!(
+        read["old"],
+        json!(70.0),
+        "nothing written after c-twice's 70"
+    );
+}
+
+/// Specification 39, §12.8 item 5: a command id is the sending user's, so another user's command
+/// with the same id is a command of its own. Anna writes 70 as `c-shared`, then Erik writes 40 as
+/// `c-shared`: his answer is applied and reads back 40 from the program. Catches the id remembered
+/// across users (G386: Erik got Anna's answer, applied with 70, and nothing was written).
+#[test]
+fn another_users_command_with_the_same_id_is_a_command_of_its_own() {
+    let plant = plant("shared-id");
+    let anna = plant.command("c-shared", "sp", "write", Some(json!(70)));
+    assert_eq!(anna["readback"], json!(70.0), "{anna}");
+    let engineer = session_cookie(&plant.running.base, "erik");
+    let erik = plant.command_as(
+        Some(&engineer),
+        "c-shared",
+        &plant.bundle,
+        "sp",
+        "write",
+        Some(json!(40)),
+    );
+    assert_eq!(erik["outcome"], json!("applied"), "{erik}");
+    assert_eq!(erik["readback"], json!(40.0), "Erik's own write: {erik}");
+}
+
+/// Specification 39, §12.8 item 5 and §21.5 item 2: a command refused by its checks leaves no
+/// record, so its repeat is checked again. `c-door` sets the interlocked `locked` button while
+/// `Main.Permit` is FALSE: refused with the interlock's reason. Once `permit` sets it, the same
+/// `c-door` is applied (asked again until the new value is read, at most 3 s). Catches a refusal
+/// recorded and replayed, which keeps the interlock's refusal for ten minutes after its cause is
+/// gone.
+#[test]
+fn a_command_refused_by_its_checks_is_checked_again_when_repeated() {
+    let plant = plant("recheck");
+    let refused = plant.command("c-door", "locked", "set", None);
+    assert_eq!(refused["outcome"], json!("refused"), "{refused}");
+    let permit = plant.command("c-permit", "permit", "set", None);
+    assert_eq!(permit["outcome"], json!("applied"), "{permit}");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let again = loop {
+        let again = plant.command("c-door", "locked", "set", None);
+        if again["outcome"] == json!("applied") || Instant::now() >= deadline {
+            break again;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(again["outcome"], json!("applied"), "checked again: {again}");
+}
+
+/// The audit record of the command `id` with `outcome`, within 10 s; earlier records are passed.
+fn audit_record(plant: &Plant, id: &str, outcome: &str) -> Option<Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(event) = plant.audit.recv_timeout(Duration::from_millis(100))
+            && event.request_type == "hmi.command"
+            && let Some(details) = event.details
+            && details["command"] == json!(id)
+            && details["outcome"] == json!(outcome)
+        {
+            return Some(details);
+        }
+    }
+    None
 }
 
 #[test]

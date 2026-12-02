@@ -1692,8 +1692,13 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      `{ "command": { "id", "outcome", "readback"?, "reason"?, "ended"?, "error_code"? } }`. A
      pulse's end is a later `applied` with `ended` TRUE; for a pulse with a confirmation it comes
      before the confirmation's outcome.
-   - A command id is remembered for ten minutes; a repeated id gets the first answer without a
-     second write.
+   - A command id is the sending user's, remembered for ten minutes in that user's replay records
+     (§21.5 item 2). The user's repeat of a command gets the first answer without a second write,
+     and the user's use of the id for another command is refused ("this command id was already
+     used for another command") without a write. Another user's command with the same id is a
+     command of its own. A command refused by its checks leaves no record, so its repeat is checked
+     again. The display makes a random id for every command; an API client's ids need to be
+     unique only among its user's commands.
    - `action` is `write` with a `value` (setpoint entry, numeric input, slider, switch), `toggle`
      with the `shown` value for a switch, the button's `action` (`set`, `reset` or `toggle`), or
      `pulse` (pulse button).
@@ -3009,7 +3014,8 @@ specification that contradicts it.
    browser disconnects, the session ends or a write fails, retrying at each display boundary
    until written, and audits it.
 2. **Replay records** are created only after a command is authorized, and are counted per user
-   (at most 64 open per user); one user can no longer exhaust capacity for others.
+   (at most 64 open per user); one user can no longer exhaust capacity for others. They hold
+   every command a user sends: writes, alarm actions (specification 40, §5) and method commands.
 3. **Cross-site check:** every HMI write route (login, logout, command, alarm, settings, deploy,
    rollback) requires `Content-Type: application/json` and, when the request carries `Origin`,
    the runtime's own origin; otherwise it answers 403 without effect, as the other write routes

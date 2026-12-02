@@ -1,6 +1,7 @@
-//! The replay records of method commands (specification 39, §12.8 item 5, §21.5 item 2): one per
-//! user and command id, made only once the command is authorized, so a browser's retry gets the
-//! first answer without a second call. A user keeps at most 64 records: the oldest answered one
+//! The replay records of HMI commands, writes, alarm actions and method commands alike
+//! (specification 39, §12.8 item 5, §21.5 item 2): one per user and command id, made only once the
+//! command is authorized, so a browser's retry gets the first answer without a second write or
+//! call, and another user's command with the same id is a command of its own. A user keeps at most 64 records: the oldest answered one
 //! makes room for a new command, and a user with 64 commands still open waits for their answers.
 //! One user's records never take another user's room.
 use super::{CommandAnswer, CommandRegistry, Outcome, REMEMBER};
@@ -35,17 +36,20 @@ impl Record {
         self.answer.is_some()
     }
 
-    /// What a repeat of the command gets.
-    fn replay(&self, id: &str, payload: &str) -> CommandAnswer {
+    /// What a command of the record's id gets: the first answer for the same command, a refusal
+    /// for another.
+    fn replay(&self, id: &str, payload: &str) -> Replay {
         if self.payload != payload {
-            return CommandAnswer::refused(
+            return Replay::Refused(CommandAnswer::refused(
                 id,
                 "this command id was already used for another command",
-            );
+            ));
         }
-        self.answer
-            .clone()
-            .unwrap_or_else(|| CommandAnswer::new(id, Outcome::Pending))
+        Replay::First(
+            self.answer
+                .clone()
+                .unwrap_or_else(|| CommandAnswer::new(id, Outcome::Pending)),
+        )
     }
 }
 
@@ -57,12 +61,24 @@ pub(crate) struct Ticket {
     number: u64,
 }
 
+/// What a command that is not executed gets.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Replay {
+    /// The user's same command again: its first answer, or pending while it is executed. It is
+    /// no command of its own, so nothing is executed or audited again.
+    First(CommandAnswer),
+    /// Refused before it is recorded: its id used for another command, or the user's records
+    /// full. It is a command of its own, which the audit log records as refused (specification
+    /// 39, §12.7).
+    Refused(CommandAnswer),
+}
+
 /// Whether an authorized command is new.
 pub(crate) enum ScopedBegin {
     /// Recorded now: execute it and give its answer with the ticket.
     New(Ticket),
-    /// Not executed: the answer it gets.
-    Answer(CommandAnswer),
+    /// Not executed: what it gets.
+    Replay(Replay),
 }
 
 /// Forgets answered records older than ten minutes; an open command's record stays, so a command
@@ -72,15 +88,10 @@ fn forget_old(records: &mut HashMap<String, Record>, now: Instant) {
 }
 
 impl CommandRegistry {
-    /// The answer a repeated command gets, looked up before the command is authorized again:
-    /// its first answer, pending while it is executed, or a refusal when the id was used for
-    /// another command. `None` for a command id the user has not sent; nothing is recorded.
-    pub(crate) fn replay_scoped(
-        &self,
-        principal: &str,
-        id: &str,
-        payload: &str,
-    ) -> Option<CommandAnswer> {
+    /// What a repeated command gets, looked up before the command is authorized again: its first
+    /// answer, pending while it is executed, or a refusal when the id was used for another
+    /// command. `None` for a command id the user has not sent; nothing is recorded.
+    pub(crate) fn replay_scoped(&self, principal: &str, id: &str, payload: &str) -> Option<Replay> {
         let now = (self.now)();
         let mut state = self.lock();
         let records = state.scoped.users.get_mut(principal)?;
@@ -89,9 +100,11 @@ impl CommandRegistry {
     }
 
     /// Records an authorized command. The user is derived by the host from the session, never
-    /// from the request; the payload describes the command (bundle, page, object, value).
+    /// from the request; the payload describes what the command asks (its page, object, action
+    /// and value, or its alarm, action and value).
     pub(crate) fn begin_scoped(&self, principal: &str, id: &str, payload: String) -> ScopedBegin {
-        let refuse = |reason: &str| ScopedBegin::Answer(CommandAnswer::refused(id, reason));
+        let refuse =
+            |reason: &str| ScopedBegin::Replay(Replay::Refused(CommandAnswer::refused(id, reason)));
         if principal.is_empty()
             || principal.len() > 256
             || id.is_empty()
@@ -109,7 +122,7 @@ impl CommandRegistry {
         forget_old(records, now);
         // A repeat that arrived while this one was authorized gets the first one's answer.
         if let Some(record) = records.get(id) {
-            return ScopedBegin::Answer(record.replay(id, &payload));
+            return ScopedBegin::Replay(record.replay(id, &payload));
         }
         if records.len() >= PER_USER {
             let oldest = records
@@ -174,15 +187,22 @@ mod tests {
     fn ticket(registry: &CommandRegistry, user: &str, id: &str) -> Ticket {
         match registry.begin_scoped(user, id, PAYLOAD.into()) {
             ScopedBegin::New(ticket) => ticket,
-            ScopedBegin::Answer(answer) => panic!("expected a new command, got {answer:?}"),
+            ScopedBegin::Replay(replay) => panic!("expected a new command, got {replay:?}"),
         }
     }
 
     fn outcome(begin: ScopedBegin) -> Option<Outcome> {
         match begin {
             ScopedBegin::New(_) => None,
-            ScopedBegin::Answer(answer) => Some(answer.outcome),
+            ScopedBegin::Replay(replay) => replayed(Some(replay)),
         }
+    }
+
+    /// The outcome a repeat gets: the first answer's, or `Refused` for a refusal.
+    fn replayed(replay: Option<Replay>) -> Option<Outcome> {
+        replay.map(|replay| match replay {
+            Replay::First(answer) | Replay::Refused(answer) => answer.outcome,
+        })
     }
 
     #[test]
@@ -192,9 +212,7 @@ mod tests {
         let alice = ticket(&registry, "alice", "same-id");
         ticket(&registry, "bob", "same-id");
         assert_eq!(
-            registry
-                .replay_scoped("alice", "same-id", PAYLOAD)
-                .map(|answer| answer.outcome),
+            replayed(registry.replay_scoped("alice", "same-id", PAYLOAD)),
             Some(Outcome::Pending),
             "still being executed"
         );
@@ -204,23 +222,29 @@ mod tests {
             Some(Outcome::Applied)
         );
         assert_eq!(
-            registry
-                .replay_scoped("bob", "same-id", PAYLOAD)
-                .map(|answer| answer.outcome),
+            replayed(registry.replay_scoped("bob", "same-id", PAYLOAD)),
             Some(Outcome::Pending),
             "bob's command of the same id is his own"
         );
     }
 
+    /// Specification 39, §12.8 item 5 and §12.7: the user's id used again for another command is
+    /// refused as a command of its own, which the audit log records, while the same command again
+    /// is a repeat. Catches a reused id answered as a repeat, and its refusal kept from the audit.
     #[test]
     fn an_id_used_again_for_another_command_is_refused() {
         let registry = CommandRegistry::default();
         ticket(&registry, "alice", "c1");
         assert_eq!(
-            registry
-                .replay_scoped("alice", "c1", "bundle/page/stop")
-                .map(|answer| answer.outcome),
-            Some(Outcome::Refused)
+            registry.replay_scoped("alice", "c1", "bundle/page/stop"),
+            Some(Replay::Refused(CommandAnswer::refused(
+                "c1",
+                "this command id was already used for another command"
+            )))
+        );
+        assert_eq!(
+            registry.replay_scoped("alice", "c1", PAYLOAD),
+            Some(Replay::First(CommandAnswer::new("c1", Outcome::Pending)))
         );
     }
 
