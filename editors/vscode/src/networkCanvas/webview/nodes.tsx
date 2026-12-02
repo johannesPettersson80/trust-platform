@@ -9,7 +9,6 @@ import {
 } from "./connectorPresentation";
 import { useEditMode, type AddSlotRequest } from "./editMode";
 import { protocolBadgeLabel, protocolColor, protocolName } from "./protocolMeta";
-import { healthStatusLabel } from "./statusPresentation";
 import { t, tint } from "./theme";
 import {
   LOCAL_RUNTIME_NODE_ID,
@@ -136,14 +135,6 @@ function isPending(health: string): boolean {
   return PENDING_STATES.has(health);
 }
 
-const ADVANCED_PROTOCOLS = new Set(["mesh", "openot", "realtime", "realtime_t0", "runtime_cloud", "federation"]);
-function isDraftLikeEndpoint(protocol: string, role: string, health: string): boolean {
-  return (
-    role === "draft" ||
-    (ADVANCED_PROTOCOLS.has(protocol) &&
-      ["pending", "configured_policy", "not_configured", "unknown"].includes(health))
-  );
-}
 
 
 // A node card surface. Hairline border + soft role tint (theme-aware); dashed + dimmed when pending.
@@ -190,7 +181,7 @@ function StatusPill({
   live: liveDot,
 }: {
   health: string;
-  label?: string;
+  label: string;
   tone?: string;
   live?: boolean;
 }) {
@@ -218,7 +209,7 @@ function StatusPill({
         className={live ? "trust-dot trust-dot--live" : "trust-dot"}
         style={{ width: 7, height: 7, borderRadius: "50%", background: c, boxShadow: `0 0 0 3px ${tint(c, 0.16)}` }}
       />
-      {label ?? healthStatusLabel(health)}
+      {label}
     </span>
   );
 }
@@ -287,7 +278,7 @@ export const HostNode = memo(({ data }: NodeProps) => {
           {/* The word and its tone are the server's: an unreachable machine is a warning (amber). */}
           <StatusPill
             health={d.health}
-            label={d.reachabilityWord}
+            label={d.reachabilityWord ?? ""}
             tone={toneColor(d.reachabilityTone)}
             live={false}
           />
@@ -399,7 +390,12 @@ export const RuntimeNode = memo(({ id, data }: NodeProps) => {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           {/* The state's word, tone and pulse are the server's: only a running runtime is green. */}
-          <StatusPill health={d.health} label={d.stateWord} tone={toneColor(d.statePill?.tone)} live={d.statePill?.live} />
+          <StatusPill
+            health={d.health}
+            label={d.stateWord ?? ""}
+            tone={toneColor(d.statePill?.tone)}
+            live={d.statePill?.live}
+          />
           {d.runTarget === true && (
             <span
               title="Selected run target"
@@ -473,7 +469,8 @@ function connectorRows(d: EndpointNodeData): Array<[string, string]> {
 // Layout (app-icon style): protocol name on top, role in a coloured band below.
 export const EndpointNode = memo(({ data }: NodeProps) => {
   const d = data as EndpointNodeData;
-  const draftLike = isDraftLikeEndpoint(d.protocol, d.role, d.health);
+  // Whether it is a draft is the server's (specification 25 §5.3); drawing it muted and dashed is presentation.
+  const draftLike = d.draft === true;
   const pc = draftLike ? t.protocolMuted : protocolColor(d.protocol);
   const statusTone = draftLike ? t.protocolMuted : healthColor(d.health);
   const [hover, setHover] = useState(false);
@@ -542,7 +539,7 @@ export const EndpointNode = memo(({ data }: NodeProps) => {
           {d.kind === "plant" ? d.name : protocolName(d.protocol)}
         </strong>
         {(d.health === "disabled" || draftLike) && (
-          <StatusPill health={d.health} label={draftLike ? "DRAFT" : undefined} tone={draftLike ? t.protocolMuted : undefined} />
+          <StatusPill health={d.health} label={d.stateWord ?? ""} tone={draftLike ? t.protocolMuted : undefined} />
         )}
         <span
           className={!draftLike && d.health === "connected" ? "trust-dot trust-dot--live" : "trust-dot"}
