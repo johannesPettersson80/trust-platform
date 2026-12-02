@@ -35,7 +35,9 @@ use crate::hmi::access::policy::{authorize, effective_permission, within_limits}
 use crate::hmi::access::sessions::SessionInfo;
 use crate::hmi::catalogue::Catalogue;
 use crate::hmi::commands::plan::{matches, plan, Expected, Plan, WRITE_TIMEOUT};
-use crate::hmi::commands::registry::{Begin, CommandAnswer, CommandRegistry, Outcome};
+use crate::hmi::commands::registry::{
+    CommandAnswer, CommandRegistry, Outcome, Replay, ScopedBegin,
+};
 use crate::hmi::commands::write::{path_text, WriteAction, WriteRefused, Written};
 use crate::hmi::member_paths::MemberPath;
 use crate::hmi::write_value::json_of;
@@ -62,6 +64,22 @@ pub(super) struct CommandRequest {
     /// while it showed none; absent when the sender does not say.
     #[serde(default, deserialize_with = "present")]
     shown: Option<Json>,
+}
+
+/// What a write asks, which its replay record keeps, so that the user's id used again for another
+/// command is refused (§12.8 item 5): `shown` only when the sender gave it.
+fn write_payload(request: &CommandRequest) -> String {
+    let mut payload = json!({
+        "bundle": request.bundle,
+        "page": request.page,
+        "object": request.object,
+        "action": request.action,
+        "value": request.value,
+    });
+    if let Some(shown) = &request.shown {
+        payload["shown"] = shown.clone();
+    }
+    payload.to_string()
 }
 
 /// A member that is present, `null` included: absent is `None` (the member's default), `null`
@@ -118,10 +136,30 @@ impl Commands {
         if request.action == "invoke" {
             return self.execute_capability(request, session);
         }
-        if let Begin::Repeat(answer) = self.registry.begin(&id) {
-            return answer;
+        // The user's repeat gets the first answer, and nothing is recorded before the command
+        // passes its checks (§12.8 item 5, §21.5 item 2).
+        let payload = write_payload(&request);
+        if let Some(replay) = self.registry.replay_scoped(&session.user, &id, &payload) {
+            return self.not_executed(&session, &request, &id, None, replay);
         }
-        let (answer, followed) = match self.decide(&request, &session, &id) {
+        let plan = match self.check(&request, &session, &id) {
+            Ok(plan) => plan,
+            Err(refused) => {
+                // A repeat whose first command was recorded and executed during these checks is
+                // still a repeat: it gets the first answer, not a refusal of its own.
+                return match self.registry.replay_scoped(&session.user, &id, &payload) {
+                    Some(replay) => self.not_executed(&session, &request, &id, None, replay),
+                    None => self.refused(&session, &request, &id, *refused),
+                };
+            }
+        };
+        let ticket = match self.registry.begin_scoped(&session.user, &id, payload) {
+            ScopedBegin::New(ticket) => ticket,
+            ScopedBegin::Replay(replay) => {
+                return self.not_executed(&session, &request, &id, Some(plan), replay)
+            }
+        };
+        let (answer, followed) = match self.apply(&request, &session, &id, plan) {
             Ok(applied) => {
                 let answer = CommandAnswer {
                     readback: json_of(&applied.written.readback),
@@ -138,35 +176,61 @@ impl Commands {
                 );
                 (answer, Some(applied))
             }
-            Err(refused) => {
-                let Refused { plan, answer } = *refused;
-                self.audit(
-                    Some(&session),
-                    &id,
-                    plan.as_ref(),
-                    None,
-                    &request,
-                    &answer,
-                    &request.bundle,
-                );
-                self.finished(Some(&session), &request, plan.as_ref(), &answer);
-                (answer, None)
-            }
+            Err(refused) => (self.refused(&session, &request, &id, *refused), None),
         };
-        self.registry.answer(&answer);
+        self.registry.answer_scoped(&ticket, answer.clone());
         if let Some(applied) = followed {
             self.follow(session, request, applied);
         }
         answer
     }
 
-    /// The checks of §12.2 and the write, or the refusal (with the plan once it is known).
-    fn decide(
+    /// What a command that is not executed gets: a repeat its first answer, and a refusal before
+    /// it is recorded its audit record as a refused command (§12.7).
+    fn not_executed(
+        &self,
+        session: &SessionInfo,
+        request: &CommandRequest,
+        id: &str,
+        plan: Option<Plan>,
+        replay: Replay,
+    ) -> CommandAnswer {
+        match replay {
+            Replay::First(answer) => answer,
+            Replay::Refused(answer) => self.refused(session, request, id, Refused { plan, answer }),
+        }
+    }
+
+    /// A refused command's audit record and final outcome, and its answer.
+    fn refused(
+        &self,
+        session: &SessionInfo,
+        request: &CommandRequest,
+        id: &str,
+        refused: Refused,
+    ) -> CommandAnswer {
+        let Refused { plan, answer } = refused;
+        self.audit(
+            Some(session),
+            id,
+            plan.as_ref(),
+            None,
+            request,
+            &answer,
+            &request.bundle,
+        );
+        self.finished(Some(session), request, plan.as_ref(), &answer);
+        answer
+    }
+
+    /// The checks of §12.2, which give the command's plan, or the refusal (with the plan once it
+    /// is known).
+    fn check(
         &self,
         request: &CommandRequest,
         session: &SessionInfo,
         id: &str,
-    ) -> Result<Applied, Box<Refused>> {
+    ) -> Result<Plan, Box<Refused>> {
         let refuse = |plan: Option<Plan>, reason: String| {
             Box::new(Refused {
                 plan,
@@ -231,6 +295,17 @@ impl Commands {
         {
             return Err(refuse(Some(plan.clone()), refusal));
         }
+        Ok(plan)
+    }
+
+    /// The write of a checked command, or the runtime's refusal of it.
+    fn apply(
+        &self,
+        request: &CommandRequest,
+        session: &SessionInfo,
+        id: &str,
+        plan: Plan,
+    ) -> Result<Applied, Box<Refused>> {
         let mut ended = None;
         match if crate::hmi::remote_values::remote_path(&plan.path).is_some() {
             self.control_state

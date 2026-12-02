@@ -111,7 +111,8 @@ watch one bit travel from the input terminal's image to the output terminal's. Y
 process data, the `EL1008`'s channels fill the input image and the `EL2008`'s channels take the
 output image. A chain on the bus whose process image differs in size from the declared chain's
 always faults the resource, whatever `on_error` says, because running on would read the channels in
-another layout.
+another layout. The driver then refuses every exchange with that chain, the safe state's write
+included, until the runtime starts the program again.
 
 **The policy.** `timeout_ms = 250` bounds an exchange with the bus: a slower one has failed, and
 `on_error = "fault"` faults the resource when an exchange fails. An exchange slower than

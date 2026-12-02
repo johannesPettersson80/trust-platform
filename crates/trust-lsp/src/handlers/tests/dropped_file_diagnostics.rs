@@ -16,7 +16,7 @@ const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
 const EXTRA: &str = "PROGRAM Extra\n    Missing := 1;\nEND_PROGRAM\n";
 
 /// The items of the workspace report asked with the client's `previous` result ids.
-fn workspace_items(
+pub(super) fn workspace_items(
     state: &ServerState,
     previous: &[(&Url, &str)],
 ) -> Vec<WorkspaceDocumentDiagnosticReport> {
@@ -39,7 +39,7 @@ fn workspace_items(
 }
 
 /// The item of `items` that names `uri`.
-fn item<'a>(
+pub(super) fn item<'a>(
     items: &'a [WorkspaceDocumentDiagnosticReport],
     uri: &Url,
 ) -> Option<&'a WorkspaceDocumentDiagnosticReport> {
@@ -50,7 +50,7 @@ fn item<'a>(
 }
 
 /// A full item's result id and its number of diagnostics; `None` for an unchanged item.
-fn full(item: &WorkspaceDocumentDiagnosticReport) -> Option<(Option<String>, usize)> {
+pub(super) fn full(item: &WorkspaceDocumentDiagnosticReport) -> Option<(Option<String>, usize)> {
     match item {
         WorkspaceDocumentDiagnosticReport::Full(full) => Some((
             full.full_document_diagnostic_report.result_id.clone(),
@@ -62,7 +62,7 @@ fn full(item: &WorkspaceDocumentDiagnosticReport) -> Option<(Option<String>, usi
 
 /// A project folder holding an empty `trust-lsp.toml` and `files`, each indexed as a closed file
 /// of the folder's project; with the files' URIs in their order.
-fn project(name: &str, files: &[(&str, &str)]) -> (PathBuf, Arc<ServerState>, Vec<Url>) {
+pub(super) fn project(name: &str, files: &[(&str, &str)]) -> (PathBuf, Arc<ServerState>, Vec<Url>) {
     let root = temp_dir(name);
     std::fs::write(root.join("trust-lsp.toml"), "").expect("the configuration");
     let state = Arc::new(ServerState::new());
