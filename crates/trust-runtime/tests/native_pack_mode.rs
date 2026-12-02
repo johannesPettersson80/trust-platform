@@ -122,11 +122,12 @@ fn int(runtime: &CompiledRuntime, name: &str) -> i64 {
 
 /// Worked from the examples: `BOOL, INT, BOOL, BOOL` takes 5 bytes packed by 1 and 6 by 2 (0, 2, 4
 /// and 5, rounded to 2); the second example 15 bytes packed by 0, 16 by 2 and 20 by 4 and 8; `INT,
-/// BYTE` by 2 takes 4 (3 rounded to 2). Without the attribute `SIZEOF` adds the members' sizes, 5
-/// and 15, as before (specification 29 §1). `SIZEOF` in an array bound is the same constant, so the
-/// buffer of `SIZEOF(stFirst2)` bytes takes 6. Wrong behaviour caught: the attribute ignored (5 and
-/// 15 for every mode), `0` read as no packing, a size left unrounded (5 for `stFirst2`, 3 for
-/// `stTail`), and the constant evaluator and the compiled program disagreeing.
+/// BYTE` by 2 takes 4 (3 rounded to 2). Without the attribute a structure lies at natural
+/// alignment, as pack mode 8 lays it out (specification 29 §1): 6 and 20. `SIZEOF` in an array
+/// bound is the same constant, so the buffer of `SIZEOF(stFirst2)` bytes takes 6. Wrong behaviour
+/// caught: the attribute ignored (the unpacked sizes for every mode), `0` read as no packing, a
+/// size left unrounded (5 for `stFirst2`, 3 for `stTail`), a structure without the attribute summed
+/// (5 and 15), and the constant evaluator and the compiled program disagreeing.
 #[test]
 fn sizeof_gives_the_size_the_pack_mode_lays_out() {
     let mut runtime = build(
@@ -163,12 +164,12 @@ END_PROGRAM
     for (name, bytes) in [
         ("first1", 5),
         ("first2", 6),
-        ("first", 5),
+        ("first", 6),
         ("second0", 15),
         ("second2", 16),
         ("second4", 20),
         ("second8", 20),
-        ("second", 15),
+        ("second", 20),
         ("tail", 4),
         ("bufferBytes", 6),
     ] {
@@ -236,6 +237,183 @@ END_PROGRAM
         [0, 0, 0, 0, 5, 6, 0, 0],
         "an array of stTail"
     );
+}
+
+/// Specification 02 §3.5.2: a packed structure holds a structure without the attribute at that
+/// structure's own layout, its size included (specification 29 §1). Packed by 1, `DINT, BOOL`,
+/// padded to 8 bytes, and then a `BYTE` put the BYTE at byte 8: `d := 16#04030201; b := TRUE;
+/// last := 16#AA` shows 01 02 03 04 01 00 00 00 AA. `BOOL, INT`, the INT at 2, and then a BYTE put
+/// it at byte 4: 01 00 01 02 AA. `SIZEOF` gives 9 and 5, the bytes the overlap shows. Wrong
+/// behaviour caught: the inner structure's end padding left out of the backing (AA at byte 5), its
+/// members summed in `SIZEOF` (6 and 4), and `SIZEOF` and the backing disagreeing.
+#[test]
+fn a_packed_structure_holds_an_unpacked_one_at_its_size() {
+    let mut runtime = build(
+        r"
+TYPE stPair :
+STRUCT
+    d : DINT;
+    b : BOOL;
+END_STRUCT
+END_TYPE
+
+{attribute 'pack_mode' := '1'}
+TYPE stPairHolder :
+STRUCT
+    p : stPair;
+    last : BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE stFlags :
+STRUCT
+    b : BOOL;
+    i : INT;
+END_STRUCT
+END_TYPE
+
+{attribute 'pack_mode' := '1'}
+TYPE stFlagsHolder :
+STRUCT
+    f : stFlags;
+    last : BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE ovPair : STRUCT OVERLAP
+    held AT %B0 : stPairHolder;
+    raw AT %B0 : ARRAY[0..8] OF BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE ovFlags : STRUCT OVERLAP
+    held AT %B0 : stFlagsHolder;
+    raw AT %B0 : ARRAY[0..4] OF BYTE;
+END_STRUCT
+END_TYPE
+
+PROGRAM Main
+VAR
+    pair : ovPair;
+    flags : ovFlags;
+    rp : ARRAY[0..8] OF BYTE;
+    rf : ARRAY[0..4] OF BYTE;
+    pairBytes : DINT;
+    flagsBytes : DINT;
+END_VAR
+pair.held.p.d := 16#04030201;
+pair.held.p.b := TRUE;
+pair.held.last := 16#AA;
+rp := pair.raw;
+flags.held.f.b := TRUE;
+flags.held.f.i := 16#0201;
+flags.held.last := 16#AA;
+rf := flags.raw;
+pairBytes := SIZEOF(stPairHolder);
+flagsBytes := SIZEOF(stFlagsHolder);
+END_PROGRAM
+",
+    )
+    .unwrap_or_else(|error| panic!("the program compiles: {error}"));
+    cycle(&mut runtime);
+    assert_eq!(
+        bytes(&runtime, "rp"),
+        [1, 2, 3, 4, 1, 0, 0, 0, 0xAA],
+        "DINT, BOOL and a BYTE"
+    );
+    assert_eq!(
+        bytes(&runtime, "rf"),
+        [1, 0, 1, 2, 0xAA],
+        "BOOL, INT and a BYTE"
+    );
+    assert_eq!(int(&runtime, "pairBytes"), 9, "SIZEOF(stPairHolder)");
+    assert_eq!(int(&runtime, "flagsBytes"), 5, "SIZEOF(stFlagsHolder)");
+}
+
+/// Specification 29 §1 and specification 02 §3.6: a structure without the attribute that holds a
+/// packed one lies in a backing as `SIZEOF` lays it out, with the packed structure aligned by its
+/// pack mode, not as its storage holds it. Packed by 1, `BOOL, INT` takes bytes 0 to 2, 3 bytes
+/// aligned at 1, so a structure of it and then a `BYTE` puts the BYTE at byte 3: `t.b := TRUE;
+/// t.i := 16#0201; last := 16#AA` shows 01 01 02 AA, and `SIZEOF` gives 4. Packed by 1 again,
+/// that structure and then a `BYTE` put the BYTE at byte 4: `o.last := 16#AA; tail := 16#BB`
+/// shows 00 00 00 AA BB, and `SIZEOF` gives 5. Wrong behaviour caught: the structure laid out as
+/// its storage holds it, where the packed structure keeps the natural layout (4 bytes aligned at
+/// 2), so its BYTE at byte 4 and 01 01 02 00; and its size in the packed holder taken from its
+/// storage (6 bytes), so the holder's BYTE at byte 6 and 00 00 00 AA 00.
+#[test]
+fn a_structure_holds_a_packed_one_at_its_sizeof_layout_in_an_overlap() {
+    let mut runtime = build(
+        r"
+{attribute 'pack_mode' := '1'}
+TYPE stTight :
+STRUCT
+    b : BOOL;
+    i : INT;
+END_STRUCT
+END_TYPE
+
+TYPE stOuter :
+STRUCT
+    t : stTight;
+    last : BYTE;
+END_STRUCT
+END_TYPE
+
+{attribute 'pack_mode' := '1'}
+TYPE stOuterHolder :
+STRUCT
+    o : stOuter;
+    tail : BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE ovOuter : STRUCT OVERLAP
+    held AT %B0 : stOuter;
+    raw AT %B0 : ARRAY[0..3] OF BYTE;
+END_STRUCT
+END_TYPE
+
+TYPE ovOuterHolder : STRUCT OVERLAP
+    held AT %B0 : stOuterHolder;
+    raw AT %B0 : ARRAY[0..4] OF BYTE;
+END_STRUCT
+END_TYPE
+
+PROGRAM Main
+VAR
+    outer : ovOuter;
+    holder : ovOuterHolder;
+    ro : ARRAY[0..3] OF BYTE;
+    rh : ARRAY[0..4] OF BYTE;
+    outerBytes : DINT;
+    holderBytes : DINT;
+END_VAR
+outer.held.t.b := TRUE;
+outer.held.t.i := 16#0201;
+outer.held.last := 16#AA;
+ro := outer.raw;
+holder.held.o.last := 16#AA;
+holder.held.tail := 16#BB;
+rh := holder.raw;
+outerBytes := SIZEOF(stOuter);
+holderBytes := SIZEOF(stOuterHolder);
+END_PROGRAM
+",
+    )
+    .unwrap_or_else(|error| panic!("the program compiles: {error}"));
+    cycle(&mut runtime);
+    assert_eq!(
+        bytes(&runtime, "ro"),
+        [1, 1, 2, 0xAA],
+        "BOOL, INT packed by 1, then a BYTE"
+    );
+    assert_eq!(
+        bytes(&runtime, "rh"),
+        [0, 0, 0, 0xAA, 0xBB],
+        "that structure packed by 1, then a BYTE"
+    );
+    assert_eq!(int(&runtime, "outerBytes"), 4, "SIZEOF(stOuter)");
+    assert_eq!(int(&runtime, "holderBytes"), 5, "SIZEOF(stOuterHolder)");
 }
 
 /// The bytes of the `ARRAY OF BYTE` in `P1.<name>`.
