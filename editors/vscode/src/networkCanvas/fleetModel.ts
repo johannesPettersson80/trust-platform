@@ -31,6 +31,12 @@ export interface CanvasFleetEndpoint {
   /** The summary the panel's inspector shows for it: of its settings when the catalog describes its protocol, else
    * its protocol, role and state. */
   readonly summary?: readonly CanvasSummaryRow[];
+  /** Whether it is a draft that nothing has applied yet (specification 25 §5.3). */
+  readonly draft: boolean;
+  /** Its state as the panel words it, `DRAFT` for a draft: the word of its node's band. */
+  readonly stateWord: string;
+  /** Its state and detail as a link to it shows them on hover. */
+  readonly hoverText: string;
 }
 
 /** A row of a connection's summary, as the server words it. */
@@ -152,6 +158,19 @@ export interface CanvasFleetLink {
   readonly status: string;
   readonly detail?: string;
   readonly secure: boolean;
+  /** Its status and detail as the panel's hover shows them. */
+  readonly hoverText: string;
+}
+
+/** The connection that the add flow places on a runtime before Apply, as the server words it (specification 25 §5.13). */
+export interface CanvasAddDraft {
+  readonly name: string;
+  readonly role: string;
+  readonly health: string;
+  readonly detail: string;
+  readonly draft: boolean;
+  readonly stateWord: string;
+  readonly hoverText: string;
 }
 
 export interface CanvasFleetExternal {
@@ -193,4 +212,6 @@ export interface CanvasFleet {
   readonly summary: string;
   readonly faults: readonly CanvasFleetFault[];
   readonly banner?: CanvasBanner;
+  /** The connection that the add flow places before Apply, worded as a draft. */
+  readonly addDraft: CanvasAddDraft;
 }

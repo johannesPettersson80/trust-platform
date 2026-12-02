@@ -167,7 +167,7 @@ fn a_failing_scan_halts_the_program_until_a_restart_recovers_it() {
     assert_eq!(
         fixture.take_calls(),
         [
-            restart_from(RetainSource::Checkpoint),
+            restart_from(RetainSource::Memory),
             timing(40),
             scan(40, None)
         ],
@@ -181,24 +181,26 @@ fn a_failing_scan_halts_the_program_until_a_restart_recovers_it() {
 
 #[test]
 fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
-    let unreadable = RuntimeError::RetainStore(SmolStr::new("checkpoint unreadable"));
+    // A restart in place reads no checkpoint (specification 11 §6.7); it fails when the program's
+    // restart faults, as its warm-start initialization can (specification 44 §6.7).
+    let failed = RuntimeError::Overflow;
 
     let fixture = Fixture::board_probe();
     fixture
         .script
         .borrow_mut()
         .failing_restarts
-        .push_back(unreadable.clone());
+        .push_back(failed.clone());
     let mut runner = fixture.runner();
     fixture.pass_at(&mut runner, 0);
     let _ = fixture.take_calls();
     let _ = fixture.call_at(&mut runner, 3, &warm_restart(1));
     fixture.pass_at(&mut runner, 10);
     assert_eq!(runner.resource_state(), ResourceState::Faulted);
-    assert_eq!(runner.last_error(), Some(unreadable.clone()));
+    assert_eq!(runner.last_error(), Some(failed.clone()));
     assert_eq!(
         fixture.take_calls(),
-        [restart_from(RetainSource::Checkpoint)],
+        [restart_from(RetainSource::Memory)],
         "the failed restart halts without a fault action and without a scan, as on the host"
     );
 
@@ -206,7 +208,7 @@ fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
     {
         let mut script = fixture.script.borrow_mut();
         script.failing_scans.push_back(RuntimeError::DivisionByZero);
-        script.failing_restarts.push_back(unreadable.clone());
+        script.failing_restarts.push_back(failed.clone());
     }
     let mut runner = fixture.runner();
     fixture.pass_at(&mut runner, 0);
@@ -215,7 +217,7 @@ fn a_failed_restart_faults_a_running_program_and_keeps_a_faulted_one_faulted() {
     assert_eq!(runner.resource_state(), ResourceState::Faulted);
     assert_eq!(
         runner.last_error(),
-        Some(unreadable),
+        Some(failed),
         "the new error replaces the root fault"
     );
     let _ = fixture.call(&mut runner, &warm_restart(2));
@@ -471,26 +473,34 @@ fn a_stop_attempts_both_steps_and_faults_with_the_first_failure() {
 }
 
 #[test]
-fn the_retained_values_a_restart_dropped_are_recorded_at_the_programs_time() {
+fn the_retained_values_a_start_dropped_are_the_new_programs_first_events() {
+    // Specification 34 STATE-08 and specification 11 §6.7: a warm start after a stop restores the
+    // checkpoint the stop saved, as a new trust-runtime process does, so the retained values the
+    // restore dropped are the first events of the program it starts, at its logical time zero. A
+    // warm restart in place restores no checkpoint and drops none. Catches events recorded at the
+    // stopped program's time, or lost with its records.
     let fixture = Fixture::board_probe();
     let mut runner = fixture.runner();
     fixture.pass_at(&mut runner, 0);
     fixture.pass_at(&mut runner, 10);
+    let _ = fixture.call_at(&mut runner, 12, &request(1, "shutdown"));
+    fixture.pass_at(&mut runner, 20);
+    assert_eq!(runner.resource_state(), ResourceState::Stopped);
     fixture.script.borrow_mut().restart_events = alloc::vec![RetainApplyEvent::Orphan {
         name: SmolStr::new("old_total"),
     }];
-    let _ = fixture.call_at(&mut runner, 13, &warm_restart(1));
-    fixture.pass_at(&mut runner, 20);
+    let _ = fixture.call_at(&mut runner, 23, &warm_restart(2));
+    assert_eq!(runner.resource_state(), ResourceState::Running);
     let newest = fixture.call(
         &mut runner,
-        &json!({"id": 2, "type": "events.tail", "params": {"limit": 3}}),
+        &json!({"id": 3, "type": "events.tail", "params": {"limit": 3}}),
     );
     assert_eq!(
         newest["result"]["events"],
         json!([
-            {"type": "retain_orphan_dropped", "name": "old_total", "time_ns": 10_000_000},
+            {"type": "retain_orphan_dropped", "name": "old_total", "time_ns": 0},
         ]),
-        "the program's time is its last scan's until the restart starts its task timing again"
+        "the start's events begin the new program's records, at its time zero"
     );
 }
 

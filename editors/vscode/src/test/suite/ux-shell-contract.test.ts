@@ -16,7 +16,6 @@ import {
 import { pickAuthToken } from "../../runtimeAuthModel";
 import { CHECK_PROGRAM_COMMAND } from "../../checkProgram";
 import { summarizeCheck } from "../../checkProgramModel";
-import { healthStatusLabel } from "../../networkCanvas/webview/statusPresentation";
 
 // HMI examples deliberately publish operator/operator and engineer/engineer logins. Accept
 // only hashes that actually verify those documented demo passwords, never arbitrary hashes.
@@ -2195,26 +2194,31 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
   test("node inspector maps raw health ids to user-facing labels", () => {
     const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
     const nodes = readSrc("networkCanvas/webview/nodes.tsx");
-    const presentation = readSrc("networkCanvas/webview/statusPresentation.ts");
-    // Every node's inspector rows are the server's, worded by the panel's rules (specification 25
-    // §5.15): the Rust tests in crates/trust-devices/src/canvas/runtime_rows_tests.rs and node_rows_tests.rs.
-    assert.ok(!src.includes("statusPresentation"), "NodeInspector keeps no status translator of its own");
+    const edge = readSrc("networkCanvas/webview/CasedEdge.tsx");
+    // Every node's words and inspector rows, and every link's words, are the server's, worded by the
+    // panel's rules (specification 25 §5.15): the Rust tests in crates/trust-devices/src/canvas/
+    // runtime_rows_tests.rs and node_rows_tests.rs. The webview keeps no status translator of its own.
     assert.ok(
-      /case "configured_policy":[\s\S]*return "Configured";/.test(presentation),
-      "configured_policy must render as Configured, never as the raw backend enum"
+      !fs.existsSync(path.join(extensionRoot(), "src", "networkCanvas", "webview", "statusPresentation.ts")),
+      "the canvas keeps no status translator: statusPresentation.ts is gone"
+    );
+    for (const [name, source] of [["NodeInspector", src], ["nodes", nodes], ["CasedEdge", edge]] as const) {
+      assert.ok(!source.includes("healthStatusLabel"), `${name} words no health id itself`);
+    }
+    assert.ok(
+      edge.includes("data?.hoverText") && !edge.includes('"Link"'),
+      "a link's hover text is the server's"
     );
     assert.ok(
-      nodes.includes('import { healthStatusLabel } from "./statusPresentation"') &&
-        nodes.includes("label ?? healthStatusLabel(health)") &&
-        !nodes.includes("function statusLabel"),
-      "runtime status pills must use the same product status translator as inspectors and links"
+      nodes.includes("const draftLike = d.draft === true;") && !nodes.includes("function isDraftLikeEndpoint"),
+      "whether a connection is a draft is the server's"
     );
     assert.ok(
-      nodes.includes("label={d.stateWord}") && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
+      nodes.includes('label={d.stateWord ?? ""}') && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
       "the runtime band shows the server's state word"
     );
     assert.ok(
-      nodes.includes("label={d.reachabilityWord}") && !nodes.includes('? "Unreachable" : "Reachable"'),
+      nodes.includes('label={d.reachabilityWord ?? ""}') && !nodes.includes('? "Unreachable" : "Reachable"'),
       "the computer band shows the server's reachability word"
     );
     for (const copy of [
@@ -3341,10 +3345,11 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
       nodes.includes('"unknown", "disabled"') &&
         nodes.includes('(d.health === "disabled" || draftLike)') &&
         nodes.includes("<StatusPill health={d.health}") &&
-        nodes.includes('label={draftLike ? "DRAFT" : undefined}'),
+        nodes.includes('label={d.stateWord ?? ""}'),
       "disabled endpoints must render a visible Disabled state in the graph, not only a color dot"
     );
-    assert.strictEqual(healthStatusLabel("disabled"), "Disabled");
+    // The word `Disabled` is the server's: the Rust test
+    // `an_endpoint_and_a_link_carry_the_panels_words` (crates/trust-devices/src/canvas/node_rows_tests.rs).
 
     const panel = readSrcSet(
       "networkCanvas/networkCanvasPanel.ts",

@@ -1,6 +1,8 @@
-//! Tutorial 18 (simulation with `simulation.toml`) as its README writes it: its project's schedule
-//! on the simulation clock, which `trust-runtime simulate` moves, and its Try-its.
+//! The simulation tutorials as their READMEs write them: tutorial 09 (a program on simulated I/O
+//! in a simulation), and tutorial 18 (simulation with `simulation.toml`), its project's schedule on
+//! the simulation clock, which `trust-runtime simulate` moves, and its Try-its.
 
+use super::runtime_process::hold_for;
 use super::simulator_support::Simulator;
 use super::*;
 use serde_json::{json, Value};
@@ -178,5 +180,208 @@ fn tutorial_18_try_its_report_the_mode_and_refuse_an_unknown_kind() {
         String::from_utf8_lossy(&refused.stderr).contains(expected),
         "validate's error: {}",
         describe(&refused)
+    );
+}
+
+/// Tutorial 09's example, `examples/tutorials/09_simulation_coupling`.
+const TUTORIAL_09: &str = "tutorials/09_simulation_coupling";
+
+/// Writes the raw level `level` to `%IW0` as the README does, and waits until a scan has taken it.
+fn write_level(runtime: &Runtime, level: u16) {
+    runtime.ctl_ok(&["io-write", "%IW0", &level.to_string()]);
+    let word = format!("Word({level})");
+    runtime.wait_until(
+        STEP,
+        &format!("the level {level} in the input image"),
+        || {
+            runtime
+                .snapshot()
+                .is_some_and(|snapshot| snapshot.text("%IW0") == word)
+        },
+    );
+}
+
+/// The `scan=` and `time_ns=` of the header that `ctl read` prints first.
+fn read_header(runtime: &Runtime) -> (u64, u64) {
+    let printed = runtime.ctl_ok(&["read", "P1.TankLevelRaw"]);
+    let header = printed.lines().next().unwrap_or_default();
+    let field = |key: &str| -> u64 {
+        header
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix(key))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no {key} in the header `{header}`"))
+    };
+    (field("scan="), field("time_ns="))
+}
+
+#[test]
+fn tutorial_09_raises_its_alarm_at_500_and_a_stop_drives_the_safe_state_as_its_readme_writes_it() {
+    // examples/tutorials/09_simulation_coupling/README.md, steps 4 to 8. simulation.toml makes the
+    // run a simulation: `config-get` reports `simulation.enabled` true, the mode `simulation` and
+    // the warning (specification 11, the launch's simulation selection), and its time moves by
+    // exactly one cycle, 100 ms, at each scan (specification 46 §6.1 item 1), so a read's header
+    // names the scan times 100,000,000 ns. `HighLevelAlarm := WORD_TO_UINT(TankLevelRaw) >= 500`
+    // keeps `%QX0.0` off at 300 and 499 and sets it at 500. A stop drives `%QX0.0` to the safe value
+    // FALSE of io.toml and marks the snapshot `"safe_state": true`, while the variable keeps the last
+    // scan's TRUE (specification 11, the safe state). Catches a limit off by one (`> 500`), a
+    // project that no longer runs as a simulation, a simulation time read from the wall clock, and
+    // a stop that leaves the output as the last scan drove it.
+    let runtime = ExampleRuntime::new(TUTORIAL_09).start();
+    runtime.wait_for_snapshot(STEP, "the first scan", |_| true);
+
+    let settings = runtime.ctl_result(&["config-get"]);
+    assert_eq!(settings["simulation.enabled"], json!(true), "{settings}");
+    assert_eq!(
+        settings["simulation.mode"],
+        json!("simulation"),
+        "{settings}"
+    );
+    assert_eq!(settings["simulation.time_scale"], json!(1), "{settings}");
+    assert_eq!(
+        settings["simulation.warning"],
+        json!("Simulation mode active (time scale x1). Not for live hardware."),
+        "{settings}"
+    );
+    let (scan, time_ns) = read_header(&runtime);
+    assert_eq!(
+        time_ns,
+        scan * 100_000_000,
+        "the simulation's time is the scan times the 100 ms cycle"
+    );
+
+    for (level, alarm) in [(300, false), (499, false), (500, true)] {
+        write_level(&runtime, level);
+        holds(
+            &runtime,
+            &[("%QX0.0", alarm)],
+            &format!("the alarm at {level}"),
+        );
+        assert_eq!(variable(&runtime, "P1.TankLevelRaw"), level.to_string());
+        assert_eq!(variable(&runtime, "P1.HighLevelAlarm"), alarm.to_string());
+    }
+
+    runtime.ctl_ok(&["shutdown"]);
+    runtime.wait_until(STEP, "the stopped program", || {
+        runtime.status().state == "stopped"
+    });
+    let image = runtime.ctl_result(&["io-read"]);
+    let snapshot = &image["snapshot"];
+    assert_eq!(snapshot["safe_state"], json!(true), "{image}");
+    let alarm_output = snapshot["outputs"]
+        .as_array()
+        .and_then(|outputs| outputs.iter().find(|entry| entry["address"] == "%QX0.0"))
+        .unwrap_or_else(|| panic!("%QX0.0 in the image: {image}"));
+    assert_eq!(alarm_output["value"], json!("Bool(false)"), "{image}");
+    assert_eq!(
+        variable(&runtime, "P1.HighLevelAlarm"),
+        "true",
+        "the variable keeps the last scan's value"
+    );
+}
+
+#[test]
+fn tutorial_09_try_it_a_force_wins_over_a_write_and_its_release_keeps_the_forced_level() {
+    // The README's first Try-it (specification 11: an accepted write applies at the scan boundary
+    // before the forces, so a force on the same address wins; a release writes no replacement
+    // value): `io-force %IW0 300` turns the alarm off, a write of 700 leaves the level at 300 while
+    // the force holds, `io-unforce %IW0` releases it and the simulated driver, which has no level of
+    // its own, keeps 300; a write of 700 then sets the alarm. Catches a write that overrides a
+    // force, a release that brings back the value written while forced, and a release that leaves
+    // the input forced.
+    let runtime = ExampleRuntime::new(TUTORIAL_09).start();
+    runtime.wait_for_snapshot(STEP, "the first scan", |_| true);
+    runtime.ctl_ok(&["io-force", "%IW0", "300"]);
+    runtime.wait_until(STEP, "the forced level", || {
+        runtime
+            .snapshot()
+            .is_some_and(|snapshot| snapshot.forced("%IW0") && snapshot.text("%IW0") == "Word(300)")
+    });
+    holds(&runtime, &[("%QX0.0", false)], "the alarm under the force");
+
+    runtime.ctl_ok(&["io-write", "%IW0", "700"]);
+    hold_for(Duration::from_millis(500));
+    let forced = runtime.snapshot().expect("a snapshot");
+    assert_eq!(
+        forced.text("%IW0"),
+        "Word(300)",
+        "the force wins over the write"
+    );
+    assert_eq!(forced.text("%QX0.0"), "Bool(false)");
+
+    runtime.ctl_ok(&["io-unforce", "%IW0"]);
+    runtime.wait_until(STEP, "the released input", || {
+        runtime
+            .snapshot()
+            .is_some_and(|snapshot| !snapshot.forced("%IW0"))
+    });
+    hold_for(Duration::from_millis(500));
+    let released = runtime.snapshot().expect("a snapshot");
+    assert_eq!(
+        released.text("%IW0"),
+        "Word(300)",
+        "the release keeps the forced level"
+    );
+    assert_eq!(released.text("%QX0.0"), "Bool(false)");
+
+    write_level(&runtime, 700);
+    holds(&runtime, &[("%QX0.0", true)], "the alarm at 700");
+}
+
+#[test]
+fn tutorial_09_try_it_a_warning_at_400_comes_on_before_the_alarm() {
+    // The README's second Try-it: `HighLevelWarning := WORD_TO_UINT(TankLevelRaw) >= 400` at
+    // `%QX0.1` sets neither output at 350, the warning only at 450 and both at 550. At a stop only
+    // `%QX0.0`, which io.toml names, takes a safe value; `%QX0.1` keeps the last scan's TRUE, as the
+    // README warns. Catches edits that do not build as the README words them, a warning bound to
+    // the wrong output, and a safe state that drives outputs io.toml does not name.
+    let runtime = ExampleRuntime::new(TUTORIAL_09)
+        .edit_source(
+            "src/main.st",
+            "    HighLevelAlarm : BOOL;\n",
+            "    HighLevelAlarm : BOOL;\n    HighLevelWarning : BOOL;\n",
+        )
+        .edit_source(
+            "src/main.st",
+            "HighLevelAlarm := WORD_TO_UINT(TankLevelRaw) >= 500;",
+            "HighLevelWarning := WORD_TO_UINT(TankLevelRaw) >= 400;\nHighLevelAlarm := WORD_TO_UINT(TankLevelRaw) >= 500;",
+        )
+        .edit_source(
+            "src/main.st",
+            "    P1.HighLevelAlarm AT %QX0.0 : BOOL;\n",
+            "    P1.HighLevelAlarm AT %QX0.0 : BOOL;\n    P1.HighLevelWarning AT %QX0.1 : BOOL;\n",
+        )
+        .start();
+    runtime.wait_for_snapshot(STEP, "the first scan", |_| true);
+    for (level, warning, alarm) in [(350, false, false), (450, true, false), (550, true, true)] {
+        write_level(&runtime, level);
+        holds(
+            &runtime,
+            &[("%QX0.1", warning), ("%QX0.0", alarm)],
+            &format!("the warning and the alarm at {level}"),
+        );
+    }
+
+    runtime.ctl_ok(&["shutdown"]);
+    runtime.wait_until(STEP, "the stopped program", || {
+        runtime.status().state == "stopped"
+    });
+    let image = runtime.ctl_result(&["io-read"]);
+    let value = |address: &str| {
+        image["snapshot"]["outputs"]
+            .as_array()
+            .and_then(|outputs| outputs.iter().find(|entry| entry["address"] == address))
+            .map(|entry| entry["value"].clone())
+            .unwrap_or_else(|| panic!("{address} in the image: {image}"))
+    };
+    assert_eq!(
+        value("%QX0.0"),
+        json!("Bool(false)"),
+        "the named output's safe value"
+    );
+    assert_eq!(
+        value("%QX0.1"),
+        json!("Bool(true)"),
+        "an output io.toml does not name keeps the last scan's value"
     );
 }

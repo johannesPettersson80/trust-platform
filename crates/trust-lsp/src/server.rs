@@ -378,7 +378,11 @@ impl LanguageServer for StLanguageServer {
     // =========================================================================
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let uri = params.text_document.uri.clone();
         handlers::did_open(&self.client, &self.state, params).await;
+        // A project folder whose config file the file watcher missed forms when one of its
+        // documents opens (specification 14 §7.6).
+        handlers::form_unseen_project(self.client.clone(), Arc::clone(&self.state), uri);
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
