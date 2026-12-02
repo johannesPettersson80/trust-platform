@@ -45,6 +45,20 @@ fn with_status(mut runtime: Value, status: &Value) -> Value {
     runtime
 }
 
+/// The fleet of the runtime at 10.0.0.5 that answered with `report`, and whose `status` answer
+/// says that its program runs: a runtime is running only from that evidence (specification 25
+/// §5.5).
+fn running_fleet(report: Value) -> CanvasFleet {
+    fleet_of(json!({
+        "primary": with_status(
+            answered("tcp://10.0.0.5:9901", "Line 1", report),
+            &json!({ "state": "running" }),
+        ),
+        "run_mode": "online",
+        "now_ms": NOW_MS,
+    }))
+}
+
 /// Each row's label and value.
 fn pairs(rows: &[Row]) -> Vec<(&str, &str)> {
     rows.iter()
@@ -318,7 +332,7 @@ fn every_node_carries_the_panels_hover_rows_and_role_words() {
     // system's presents, state and scope. A connection's band shows its role word (`PUB/SUB` for
     // MQTT, `DRAFT` for a draft) and its inspector's kind the caption (`Pub/Sub`, `Peer`). A wrong
     // implementation keeps the canvas's raw rows (`health: connected`) or its own role words.
-    let fleet = fleet(report(
+    let fleet = running_fleet(report(
         &[
             endpoint(
                 "endpoint:RESOURCE:mqtt:0",
