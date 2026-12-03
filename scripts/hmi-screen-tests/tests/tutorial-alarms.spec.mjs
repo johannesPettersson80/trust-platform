@@ -32,12 +32,16 @@ async function mode(page, option) {
   });
 }
 
-/** Acknowledges every alarm of the active list that still waits for it. */
+/**
+ * Acknowledges every alarm of the active list that still waits for it, one at a time: after each press it waits until
+ * one alarm fewer waits. A row keeps its button until the runtime's next summary, and a second press of it is refused
+ * and logged as an operator action, which pushed step 13's events down the event log (checklist G421).
+ */
 async function acknowledgeAll(page) {
   const buttons = page.locator('[data-part="alarm-row"] [data-alarm-action="acknowledge"]');
-  while ((await buttons.count()) > 0) {
+  for (let waiting = await buttons.count(); waiting > 0; waiting = await buttons.count()) {
     await buttons.first().click();
-    await page.waitForTimeout(500);
+    await expect.poll(() => buttons.count(), { timeout: 15_000 }).toBeLessThan(waiting);
   }
 }
 
