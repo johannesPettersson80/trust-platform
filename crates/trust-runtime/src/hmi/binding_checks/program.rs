@@ -74,8 +74,8 @@ pub trait CheckedProgram {
     fn named(&self, path: &MemberPath) -> Option<Named>;
 
     /// Why what `path` names cannot be written from outside the program, if it cannot: it is a
-    /// constant, or an output of a function block or of a block it extends (specification 39, §7
-    /// item 6). `None` also where the path names nothing.
+    /// constant, an output of a function block or of a block it extends, or a property the HMI can
+    /// only read (specification 39, §7 item 6). `None` also where the path names nothing.
     fn write_block(&self, path: &MemberPath) -> Option<String>;
 
     /// The names and numbers of the values of the enumeration `type_name`; `None` for a type

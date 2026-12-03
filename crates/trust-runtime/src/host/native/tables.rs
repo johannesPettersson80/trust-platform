@@ -637,14 +637,14 @@ fn alias_detail(
         return 0;
     };
     let mut written = 0;
-    for alias in model.types.defs.property_aliases_of(owner) {
+    for (alias, writable) in model.types.defs.property_aliases_of(owner) {
         let Some(member) = members
             .iter()
             .find(|member| member.name.eq_ignore_ascii_case(&alias.member))
         else {
             continue;
         };
-        let constant = if alias.writable {
+        let constant = if writable {
             0
         } else {
             u32::from(SYMBOL_CONSTANT)

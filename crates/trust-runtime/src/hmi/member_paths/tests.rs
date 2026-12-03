@@ -204,7 +204,8 @@ END_PROGRAM
 }
 
 /// Members a function block inherits (IEC 61131-3 Edition 3, 6.6.5.3) are reached through the
-/// derived instance's path, with the declaring type reported for the write checks.
+/// derived instance's path. The write checks get the instance's own type and find the type that
+/// declares the member from it, so an inherited output names its base.
 #[test]
 fn inherited_members_resolve_through_the_derived_instance() {
     let source = r#"
@@ -257,8 +258,13 @@ END_PROGRAM
     assert!(
         owners
             .last()
-            .is_some_and(|owner| owner.eq_ignore_ascii_case("Base.Result")),
-        "the declaring type: {owners:?}"
+            .is_some_and(|owner| owner.eq_ignore_ascii_case("Derived.Result")),
+        "the instance's own type: {owners:?}"
+    );
+    assert_eq!(
+        crate::hmi::binding_checks::member_write_block(metadata, "Derived", "Result").as_deref(),
+        Some("is an output of Base"),
+        "the type that declares the output"
     );
 }
 

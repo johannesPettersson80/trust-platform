@@ -175,8 +175,9 @@ pub fn resolve_member<'a>(
 }
 
 /// Resolves a path like [`resolve_member`] and reports each step that names a member of a
-/// program, function block or class instance, with the type that declares it and the member's
-/// name, a property's for a property.
+/// program, function block or class instance, with the instance's own type and the member's name,
+/// a property's for a property. The write checks search the instance's chain from its own type,
+/// as a call of a property's SET reaches the nearest block that declares a SET of it.
 pub fn resolve_member_with<'a>(
     path: &MemberPath,
     metadata: &RuntimeMetadata,
@@ -188,8 +189,9 @@ pub fn resolve_member_with<'a>(
         current = match segment {
             PathSegment::Field(name) => match current {
                 Value::Instance(id) => {
-                    let (declaring, found) = instance_member(metadata, storage, *id, name)?;
-                    on_instance_member(declaring.as_str(), name.as_str());
+                    let own_type = &storage.get_instance(*id)?.type_name;
+                    let (_, found) = instance_member(metadata, storage, *id, name)?;
+                    on_instance_member(own_type.as_str(), name.as_str());
                     found
                 }
                 Value::Struct(structure) => find_ignoring_case(structure.fields(), name)?,

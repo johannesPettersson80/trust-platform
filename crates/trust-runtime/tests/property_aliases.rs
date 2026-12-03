@@ -92,11 +92,22 @@ END_GET
 END_PROPERTY
 END_FUNCTION_BLOCK
 
+FUNCTION_BLOCK FB_PIDF EXTENDS FB_PID
+PUBLIC PROPERTY Kp : REAL
+SET
+    _rKp := 10.0;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
 PROGRAM Main
 VAR
     fbPID : FB_PID;
+    fbClamped : FB_PIDF;
 END_VAR
 fbPID();
+fbClamped.Kp := 20.0;
+fbClamped();
 END_PROGRAM
 
 CONFIGURATION Plant
@@ -204,5 +215,32 @@ fn a_derived_block_reads_and_writes_the_properties_it_inherits() {
     assert_eq!(
         value(&mut runtime, "Loop.fbPID._rKp"),
         Some(Value::Real(4.0))
+    );
+}
+
+/// Specification 44 §5.8 and specification 39 §7 item 2: a call of a property's SET reaches the
+/// nearest block that declares it. `FB_PIDF` declares only `Kp`'s SET again, which stores 10.0 in
+/// `_rKp` whatever is written, so the program's `fbClamped.Kp := 20.0` stores 10.0, which `Kp`
+/// reads through `FB_PI`'s GET; and a write of `Kp` from outside, which would store into `_rKp`
+/// past that SET, is refused as a constant's. Wrong behaviour caught: a write from the HMI or `ctl` storing 20.0
+/// into `_rKp` around the derived block's SET, as the base's alias allowed before.
+#[test]
+fn a_set_that_a_derived_block_declares_again_is_never_written_around() {
+    let mut runtime = runtime(DERIVED);
+    cycle(&mut runtime);
+    assert_eq!(
+        value(&mut runtime, "Loop.fbClamped.Kp"),
+        Some(Value::Real(10.0))
+    );
+    let refused = runtime.with_program(|program| {
+        resolve_for_write(&program.program_image(), "Loop.fbClamped.Kp", &|_| None)
+    });
+    assert!(
+        matches!(refused, Err(PathError::Constant(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        value(&mut runtime, "Loop.fbClamped._rKp"),
+        Some(Value::Real(10.0))
     );
 }

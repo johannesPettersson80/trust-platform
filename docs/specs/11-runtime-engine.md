@@ -4794,9 +4794,12 @@ field; `debug.evaluate` and the other expression surfaces use the compiled form
 of section 6.13.2. An absent snapshot returns
 `no snapshot available`; an unknown name returns `unknown identifier`.
 A property of a function block or class whose GET only returns one of its
-variables is a name too, as CODESYS monitors it: reading it reads that variable,
-and `set`, `var.force` and the debugger's writes write it when the property's SET
-only assigns that variable; otherwise the property reads as constant. A property
+variables is a name too, as CODESYS monitors it, an inherited one included:
+reading it reads that variable, and `set`, `var.force` and the debugger's writes
+write it when the SET that a write of the property reaches is its GET's block's
+and only assigns that variable; otherwise the property reads as constant. Of a
+property that a block declares again, the GET and the SET that a call reaches
+count (specification 44 §5.8). A property
 whose GET does more runs code, which no name read runs, so it is an unknown
 identifier (specification 44 §5.8).
 A successful read answers the value's type and the value as JSON,

@@ -15,8 +15,8 @@ use smol_str::SmolStr;
 use super::types::{lay_out, mangle, Elem, Kind, Member, Ty, TypeInfo, Types};
 use super::NativeError;
 use crate::program_model::{
-    ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef, InterfaceDef, MethodDef, Param,
-    PropertyAlias, VarDef,
+    property_setter_method_name, ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef,
+    InterfaceDef, MethodDef, Param, PropertyAlias, VarDef,
 };
 
 /// The project's function blocks, classes and interfaces, by their names in capitals.
@@ -203,23 +203,35 @@ impl<'a> Defs<'a> {
     }
 
     /// The properties that a name read of an instance of `owner` reads as one of its variables
-    /// (specification 44 §5.8): its own and those it inherits. Of a property that a block declares
-    /// again, the one its instances reach, as a call of the property's GET reaches the nearest
-    /// block's, so that a GET that does more hides its base's alias.
+    /// (specification 44 §5.8), its own and those it inherits, each with whether a write of it
+    /// writes that variable. A call of a property's GET reaches the nearest block that declares a
+    /// GET of it, and a call of its SET the nearest that declares a SET. So of a property that a
+    /// block declares again, the alias is the nearest GET's, and a GET that does more hides its
+    /// base's alias; and the alias is written only when the nearest SET is its own block's and only
+    /// assigns the variable, so that a SET a derived block declares is never written around.
     pub(in crate::native) fn property_aliases_of(
         &self,
         owner: Owner<'a>,
-    ) -> Vec<&'a PropertyAlias> {
+    ) -> Vec<(&'a PropertyAlias, bool)> {
+        let reached_in = |name: &str, here: Owner<'a>| {
+            self.method(owner, name)
+                .is_some_and(|(declaring, _)| declaring.same(here))
+        };
         let mut aliases = Vec::new();
         let mut current = Some(owner);
         for _ in 0..=self.function_blocks.len() + self.classes.len() {
             let Some(here) = current else {
                 break;
             };
-            aliases.extend(here.property_aliases().iter().filter(|alias| {
-                self.method(owner, &alias.name)
-                    .is_some_and(|(declaring, _)| declaring.same(here))
-            }));
+            aliases.extend(
+                here.property_aliases()
+                    .iter()
+                    .filter(|alias| reached_in(&alias.name, here))
+                    .map(|alias| {
+                        let setter = property_setter_method_name(&alias.name);
+                        (alias, alias.writable && reached_in(&setter, here))
+                    }),
+            );
             current = self.base(here);
         }
         aliases

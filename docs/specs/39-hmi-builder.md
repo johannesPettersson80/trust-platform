@@ -967,13 +967,18 @@ Planned with the user on 3 October 2026.
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
    - a path may name a property of a function block or class instance whose GET only returns one of
-     its block's variables (`Setpoint := Position;`): the program keeps it as an alias of that
-     variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads the
-     variable, and writes it when the property's SET only assigns it (`Position := Setpoint;`). A
-     block's properties include those it inherits; of a property that a block declares again, its own
-     counts, as a call of the property reaches it. A property whose GET does more names nothing,
-     because reading it would run the program's code outside its scan; decided on 3 December 2026
-     (checklist G404), when the runtime took such a binding and the editor refused it;
+     the variables its block declares (`Setpoint := Position;`): the program keeps it as an alias of
+     that variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads
+     the variable. A block's properties include those it inherits through any number of blocks. A
+     call of a property's GET reaches the nearest block that declares a GET of it, and a call of its
+     SET the nearest block that declares a SET of it, so of a property that a block declares again,
+     the GET and the SET that a call reaches count. The binding
+     writes the variable when that SET is declared by the same block as that GET and only assigns the
+     variable (`Position := Setpoint;`), so that a SET a derived block declares again is never
+     written around. A property whose GET does more names nothing, because reading it would run the
+     program's code outside its scan, and so does a property over a variable that its block
+     inherits; decided on 3 December 2026 (checklist G404), when the runtime took such a binding
+     and the binding checks refused it;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -994,8 +999,9 @@ Planned with the user on 3 October 2026.
    - a variable whose kind of value the property does not accept;
    - a direction the property does not allow;
    - a binding that writes to a target that cannot be written: a constant, of a program, a
-     function block or a class; a function block output; or a property whose SET does not only
-     assign its variable (item 2), which the error calls a read-only property.
+     function block or a class; a function block output; or a property without the SET of item 2,
+     one with no SET, or whose SET that a write reaches does more than assign its variable or is
+     another block's than its GET, which the error calls `is a property the HMI can only read`.
 
    Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026: the editor checks every page
    and popup file of a project when it opens or changes and when a source file of the project is
