@@ -223,6 +223,9 @@ pub struct ControlClient {
     /// answers the first request that another client holds its connection; none for a stream that
     /// the caller connected.
     endpoint: Option<(ControlEndpoint, Duration)>,
+    /// The endpoint as the client's errors name it: the one it connected to, or the one that the
+    /// caller who connected the stream gave ([`Self::with_endpoint_name`]).
+    endpoint_name: Option<String>,
     /// Whether a request has been written on the connection: only its first request is sent again
     /// to a busy device.
     sent: bool,
@@ -271,6 +274,7 @@ impl ControlClient {
     ) -> Result<Self, ControlError> {
         let mut client = Self::with_stream(open_stream(endpoint, timeout)?, auth);
         client.endpoint = Some((endpoint.clone(), timeout));
+        client.endpoint_name = Some(endpoint.to_string());
         client.timeout.set(Some(timeout));
         Ok(client)
     }
@@ -293,10 +297,20 @@ impl ControlClient {
                 .map(str::to_string),
             response_limit: None,
             endpoint: None,
+            endpoint_name: None,
             sent: false,
             checking_version: false,
             timeout: Cell::new(None),
         }
+    }
+
+    /// Names `endpoint`, as it was given (`tcp://127.0.0.1:5500`), in the errors of a client over a
+    /// stream that the caller connected, as [`Self::connect`] names its own (specification 11
+    /// §6.8.1). The client still connects no second time.
+    #[must_use]
+    pub fn with_endpoint_name(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint_name = Some(endpoint.into());
+        self
     }
 
     /// Refuses as malformed every following response line longer than `bytes`, newline included,
@@ -437,9 +451,9 @@ impl ControlClient {
             return ControlError::io(error);
         }
         let from = self
-            .endpoint
+            .endpoint_name
             .as_ref()
-            .map(|(endpoint, _)| format!(" from {endpoint}"))
+            .map(|endpoint| format!(" from {endpoint}"))
             .unwrap_or_default();
         let within = self
             .timeout
