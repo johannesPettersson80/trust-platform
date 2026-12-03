@@ -3038,7 +3038,13 @@ specification that contradicts it.
 3. **Cross-site check:** every HMI write route (login, logout, command, alarm, settings, deploy,
    rollback) requires `Content-Type: application/json` and, when the request carries `Origin`,
    the runtime's own origin; otherwise it answers 403 without effect, as the other write routes
-   do.
+   do. The value streams (`/ws/hmi`) take the same `Origin` check first, before authentication
+   and before the upgrade. A request whose `Origin` is not the runtime's own is answered 403 and
+   is not upgraded, whatever page, popup or faceplate it names. A request without `Origin`, as
+   a program and the extension host's bridge (§11) send it, is upgraded. Browsers let any page
+   open a websocket to any address, so without the check another site's page could read the
+   stream of a runtime that the browser reaches. (3 December 2026: the streams checked no
+   `Origin`; checklist G424.)
 4. **Bundle:** the active bundle is read and hashed once when activated (start, deploy,
    rollback) and again only when its files change; requests use that snapshot.
 
