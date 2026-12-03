@@ -202,7 +202,7 @@ pub fn start_with(
         access,
         &[program],
         audit,
-        false,
+        Setup::default(),
     )
 }
 
@@ -216,7 +216,29 @@ pub fn start_with_historian(project_root: &Path, program: &str) -> Running {
         HmiAccessConfig::default(),
         &[program],
         None,
-        true,
+        Setup {
+            historian: true,
+            ..Setup::default()
+        },
+    )
+}
+
+/// Starts the web server on `project_root` as [`start_with`] does, with local access, but as the web
+/// server of a runtime that holds no program: it reads the running program's image through a debug
+/// control that was never given a program, so it finds none. The resource still runs `program`,
+/// which nothing the server reads names.
+pub fn start_holding_no_program(project_root: &Path, program: &str) -> Running {
+    start_inner(
+        project_root,
+        WebAuthMode::Local,
+        None,
+        HmiAccessConfig::default(),
+        &[program],
+        None,
+        Setup {
+            no_program: true,
+            ..Setup::default()
+        },
     )
 }
 
@@ -236,8 +258,19 @@ pub fn start_with_sources(
         access,
         programs,
         audit,
-        false,
+        Setup::default(),
     )
+}
+
+/// How the runtime under test differs from one that `trust-runtime run` starts.
+#[derive(Clone, Copy, Default)]
+struct Setup {
+    /// The historian records every value each 100 ms into the project's
+    /// `history/historian.jsonl`.
+    historian: bool,
+    /// The web server finds no program: the debug control it reads was never given one, as in a
+    /// runtime that holds no program (specification 39, §16.2 item 2).
+    no_program: bool,
 }
 
 fn start_inner(
@@ -247,7 +280,7 @@ fn start_inner(
     access: HmiAccessConfig,
     programs: &[&str],
     audit: Option<std::sync::mpsc::Sender<trust_runtime::control::ControlAuditEvent>>,
-    historian: bool,
+    setup: Setup,
 ) -> Running {
     let mut sources = vec![HMI_LIBRARY];
     sources.extend_from_slice(programs);
@@ -255,7 +288,7 @@ fn start_inner(
     let mut harness = TestHarness::from_sources(&sources).expect("the program compiles");
     let debug = trust_runtime::debug::DebugControl::new();
     harness.runtime_mut().set_debug_control(debug.clone());
-    let historian = historian.then(|| {
+    let historian = setup.historian.then(|| {
         let service = trust_runtime::historian::HistorianService::new(
             trust_runtime::historian::HistorianConfig {
                 enabled: true,
@@ -279,7 +312,11 @@ fn start_inner(
     .spawn("hmi-display-test")
     .expect("the resource starts");
     let state = Arc::new(ControlState {
-        debug,
+        debug: if setup.no_program {
+            trust_runtime::debug::DebugControl::new()
+        } else {
+            debug
+        },
         identify: trust_runtime::io::IdentifyHandle::default(),
         resource: handle.control(),
         // Empty, as `trust-runtime run` gives it: the web server reads the running program's
