@@ -31,6 +31,11 @@ async function retryLastFailedAction() {
     await startTask(action.kind);
     return;
   }
+  // A deployment is retried through its confirmation, to the runtime connected now.
+  if (action.kind === "deploy" && typeof onlineDeployFlow === "function") {
+    await onlineDeployFlow();
+    return;
+  }
   setStatus(`Unsupported retry action: ${action.kind}`);
 }
 
@@ -153,6 +158,8 @@ async function pollActiveTask() {
           const sizeMatch = (task.output || "").match(/(\d+(?:\.\d+)?)\s*(?:KB|kB|bytes?|B)\b/i);
           const sizeText = sizeMatch ? ` (${sizeMatch[0]})` : "";
           showIdeToast(`Build successful${sizeText}`, "success");
+        } else if (task.kind === "deploy") {
+          showIdeToast("Deployed: the new program runs.", "success");
         } else if (task.kind === "test") {
           const summaryMatch = (task.output || "").match(/(\d+)\s+passed,\s+(\d+)\s+failed,\s+(\d+)\s+errors?/i);
           if (summaryMatch) {
@@ -198,7 +205,7 @@ async function pollActiveTask() {
   }
 }
 
-async function startTask(kind) {
+async function startTask(kind, body = {}) {
   try {
     await flushDirtyTabs();
     // US-3.3: Build gating – abort if diagnostics contain errors
@@ -220,11 +227,13 @@ async function startTask(kind) {
       ? "/api/ide/build"
       : kind === "validate"
         ? "/api/ide/validate"
-        : "/api/ide/test";
+        : kind === "deploy"
+          ? "/api/ide/deploy"
+          : "/api/ide/test";
     const task = await apiJson(endpoint, {
       method: "POST",
       headers: apiHeaders(),
-      body: "{}",
+      body: JSON.stringify(body),
       timeoutMs: 3000,
     });
     state.activeTaskId = task.job_id;
