@@ -103,7 +103,7 @@ pub struct Program<'a> {
 
 impl CheckedProgram for Program<'_> {
     fn named(&self, path: &MemberPath) -> Option<Named> {
-        match resolve_member_with(path, self.storage, |_, _| {})? {
+        match resolve_member_with(path, self.metadata, self.storage, |_, _| {})? {
             Value::Instance(id) => {
                 // A program instance that a configuration names is of its program's type, not
                 // of its own name, which its storage holds (IEC 61131-3 §6.8.1, Table 62
@@ -127,7 +127,7 @@ impl CheckedProgram for Program<'_> {
 
     fn write_block(&self, path: &MemberPath) -> Option<String> {
         let mut block = global_write_block(self.metadata, &path.root);
-        resolve_member_with(path, self.storage, |type_name, member| {
+        resolve_member_with(path, self.metadata, self.storage, |type_name, member| {
             if block.is_none() {
                 block = member_write_block(self.metadata, type_name, member);
             }

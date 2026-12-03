@@ -4,7 +4,7 @@ use serde::Serialize;
 use trust_hir::symbols::ParamDirection;
 
 use super::catalogue::{Catalogue, ComponentDef, ValueKind};
-use super::member_paths::{find_ignoring_case as find, MemberPath};
+use super::member_paths::{declared_property, find_ignoring_case as find, MemberPath};
 use super::page_files::{HmiBinding, HmiBindingDirection, HmiObject, HmiPage, MODE_NAMES};
 use crate::program_model::{FunctionBlockBase, VarDef};
 use crate::runtime::RuntimeMetadata;
@@ -31,6 +31,8 @@ mod pair_tests;
 mod pipe_tests;
 #[cfg(test)]
 mod running_configured_tests;
+#[cfg(test)]
+mod running_property_tests;
 #[cfg(test)]
 mod running_tests;
 #[cfg(test)]
@@ -352,14 +354,23 @@ pub(super) fn global_write_block(metadata: &RuntimeMetadata, name: &str) -> Opti
         .then(|| "is a constant".to_string())
 }
 
-/// Why a member of an instance cannot be written from outside it, if it cannot: it is a
-/// constant, or an output of a function block (or of a block it extends). The variable picker
-/// uses the same rule (§7.1).
+/// Why a member of an instance cannot be written from outside it, if it cannot (§7 item 6): it is
+/// a property without a SET that only assigns its variable, an output of a function block (or of
+/// a block it extends), or a constant of a program, a function block or a class (or of a type it
+/// extends). The variable picker uses the same rule (§7.1).
 pub(super) fn member_write_block(
     metadata: &RuntimeMetadata,
     type_name: &str,
     member: &str,
 ) -> Option<String> {
+    // A property is written as the variable it is an alias of (specification 44 §5.8).
+    if let Some(Some(alias)) = declared_property(metadata, type_name, member) {
+        return if alias.writable {
+            member_write_block(metadata, type_name, &alias.member)
+        } else {
+            Some("is a read-only property".to_string())
+        };
+    }
     let is_constant = |vars: &[VarDef]| {
         vars.iter()
             .any(|var| var.constant && var.name.eq_ignore_ascii_case(member))
@@ -367,26 +378,35 @@ pub(super) fn member_write_block(
     if let Some(program) = find(metadata.program_templates(), type_name) {
         return is_constant(&program.vars).then(|| "is a constant".to_string());
     }
-    let mut block = find(metadata.function_blocks(), type_name)?;
+    let mut owner = type_name;
     // Inheritance chains are short; the bound only guards against a malformed cycle.
     for _ in 0..32 {
-        if let Some(param) = block
-            .params
-            .iter()
-            .find(|param| param.name.eq_ignore_ascii_case(member))
-        {
-            return (param.direction == ParamDirection::Out)
-                .then(|| format!("is an output of {}", block.name));
-        }
-        if is_constant(&block.vars) {
-            return Some("is a constant".to_string());
-        }
-        match &block.base {
-            Some(FunctionBlockBase::FunctionBlock(base)) => {
-                block = find(metadata.function_blocks(), base)?;
+        let base = match find(metadata.function_blocks(), owner) {
+            Some(block) => {
+                if let Some(param) = block
+                    .params
+                    .iter()
+                    .find(|param| param.name.eq_ignore_ascii_case(member))
+                {
+                    return (param.direction == ParamDirection::Out)
+                        .then(|| format!("is an output of {}", block.name));
+                }
+                if is_constant(&block.vars) {
+                    return Some("is a constant".to_string());
+                }
+                match block.base.as_ref()? {
+                    FunctionBlockBase::FunctionBlock(base) | FunctionBlockBase::Class(base) => base,
+                }
             }
-            _ => return None,
-        }
+            None => {
+                let class = find(metadata.classes(), owner)?;
+                if is_constant(&class.vars) {
+                    return Some("is a constant".to_string());
+                }
+                class.base.as_ref()?
+            }
+        };
+        owner = base.as_str();
     }
     None
 }

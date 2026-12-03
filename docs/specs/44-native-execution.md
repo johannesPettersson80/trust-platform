@@ -615,7 +615,10 @@ interface it implements itself, through a base or through an interface that exte
 and the instances that implement an interface, without the sources; a standard function block has
 no base and no interface. A function block's or class's members are followed, before its base, by
 the aliases of its properties whose GET only returns one of its variables (`Prop := Var;`, a
-`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11): each the property's
+`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11). Its properties
+include those it inherits; of a property that a block declares again, the alias is the one its
+instances reach, as a call of the property reaches the nearest block's GET, so that a GET that does
+more hides its base's alias. Each alias is the property's
 name with that variable's type, offset and flags and the flag `MEMBER_ALIAS` (bit 8 of the member's
 flags), and `SYMBOL_CONSTANT` too unless the property's SET only assigns that variable
 (`Var := Prop;`). The record's count includes them. A name lookup finds an alias, so that a read of

@@ -966,6 +966,14 @@ Planned with the user on 3 October 2026.
    - bindings use runtime instance paths, for example `FeedArea.P101.Running`;
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
+   - a path may name a property of a function block or class instance whose GET only returns one of
+     its block's variables (`Setpoint := Position;`): the program keeps it as an alias of that
+     variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads the
+     variable, and writes it when the property's SET only assigns it (`Position := Setpoint;`). A
+     block's properties include those it inherits; of a property that a block declares again, its own
+     counts, as a call of the property reaches it. A property whose GET does more names nothing,
+     because reading it would run the program's code outside its scan; decided on 3 December 2026
+     (checklist G404), when the runtime took such a binding and the editor refused it;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -985,8 +993,9 @@ Planned with the user on 3 October 2026.
    - a path that does not resolve in the program;
    - a variable whose kind of value the property does not accept;
    - a direction the property does not allow;
-   - a binding that writes to a target that cannot be written: a constant or a function block
-     output.
+   - a binding that writes to a target that cannot be written: a constant, of a program, a
+     function block or a class; a function block output; or a property whose SET does not only
+     assign its variable (item 2), which the error calls a read-only property.
 
    Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026: the editor checks every page
    and popup file of a project when it opens or changes and when a source file of the project is

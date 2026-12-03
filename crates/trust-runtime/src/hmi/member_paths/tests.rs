@@ -231,26 +231,29 @@ END_VAR
 END_PROGRAM
 "#;
     let declarations = declarations(source);
-    let storage = declarations.storage();
+    let (metadata, storage) = (declarations.metadata(), declarations.storage());
     let path = |text: &str| MemberPath::parse(text).expect("a path");
     assert_eq!(
-        resolve_member(&path("Main.Block.Value"), storage),
+        resolve_member(&path("Main.Block.Value"), metadata, storage),
         Some(&Value::Int(2))
     );
     assert_eq!(
-        resolve_member(&path("Main.Block.Gain"), storage),
+        resolve_member(&path("Main.Block.Gain"), metadata, storage),
         Some(&Value::Int(4)),
         "an inherited input"
     );
     assert_eq!(
-        resolve_member(&path("Main.Block.Result"), storage),
+        resolve_member(&path("Main.Block.Result"), metadata, storage),
         Some(&Value::Int(9)),
         "an inherited output"
     );
     let mut owners = Vec::new();
-    resolve_member_with(&path("Main.Block.Result"), storage, |type_name, member| {
-        owners.push(format!("{type_name}.{member}"))
-    });
+    resolve_member_with(
+        &path("Main.Block.Result"),
+        metadata,
+        storage,
+        |type_name, member| owners.push(format!("{type_name}.{member}")),
+    );
     assert!(
         owners
             .last()
@@ -305,6 +308,50 @@ fn an_inherited_member_names_the_base_that_declares_it() {
         Some(PathStep::Member {
             declaring_type: "Base".into()
         })
+    );
+}
+
+/// Specification 39, §7 item 2 and §7.8: a property that the program keeps as an alias of a
+/// variable names the block that declares it, a base for an inherited one, so that a rename of the
+/// property follows the path; a property whose GET computes, and one that a block declares again
+/// with such a GET, name nothing. Catches a property that does not resolve in the declarations,
+/// as before G404, and a block's own GET that does not hide its base's alias.
+#[test]
+fn a_property_names_the_block_that_declares_it() {
+    let source = "FUNCTION_BLOCK Base\nVAR\n    Raw : INT := 7;\nEND_VAR\nPUBLIC PROPERTY Level : INT\nGET\n    Level := Raw;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Scaled : INT\nGET\n    Scaled := Raw;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Derived EXTENDS Base\nPUBLIC PROPERTY Scaled : INT\nGET\n    Scaled := Raw * 10;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Block : Derived;\nEND_VAR\n    Block();\nEND_PROGRAM\n";
+    let declarations = declarations(source);
+    let path = |text: &str| MemberPath::parse(text).expect("a path");
+    assert_eq!(
+        path_steps(&path("Main.Block.Level"), &declarations),
+        Some(vec![
+            PathStep::Root {
+                instance_type: Some("Main".into())
+            },
+            PathStep::Member {
+                declaring_type: "Main".into()
+            },
+            PathStep::Member {
+                declaring_type: "Base".into()
+            },
+        ])
+    );
+    assert_eq!(
+        resolve_member(
+            &path("Main.Block.Level"),
+            declarations.metadata(),
+            declarations.storage()
+        ),
+        Some(&Value::Int(7)),
+        "the property reads Raw"
+    );
+    assert_eq!(path_steps(&path("Main.Block.Scaled"), &declarations), None);
+    assert_eq!(
+        resolve_member(
+            &path("Main.Block.Scaled"),
+            declarations.metadata(),
+            declarations.storage()
+        ),
+        None
     );
 }
 

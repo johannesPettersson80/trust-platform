@@ -10,8 +10,8 @@ use std::fmt;
 use serde_json::{json, Value as Json};
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{
-    type_kind, Image, MemberDetail, SectionId, TypeRecord, MEMBER_BYTES, SYMBOL_CONSTANT,
-    SYMBOL_OUTPUT, SYMBOL_PROGRAM,
+    type_kind, Image, MemberDetail, SectionId, TypeRecord, MEMBER_ALIAS, MEMBER_BYTES,
+    SYMBOL_CONSTANT, SYMBOL_OUTPUT, SYMBOL_PROGRAM,
 };
 use trust_runtime_core::native::memory::{
     enum_value, enum_values, type_name, type_shape, TypeShape,
@@ -297,19 +297,25 @@ pub(crate) fn write_block(image: &Image<'_>, path: &MemberPath) -> Option<String
     None
 }
 
-/// Why the member `name` of an instance of type `type_index` cannot be written from outside it:
-/// a function block's output names the block that declares it.
+/// Why the member `name` of an instance of type `type_index` cannot be written from outside it
+/// (specification 39 §7 item 6): a property without a SET that only assigns its variable, a
+/// function block's output, which names the block that declares it, or a constant of a program,
+/// a function block or a class.
 fn member_block(image: &Image<'_>, type_index: u32, name: &str) -> Option<String> {
     let kind = image.table::<TypeRecord>().ok()?.get(type_index)?.kind;
     let flags = member_flags(image, type_index, name)?;
+    let constant = flags & u32::from(SYMBOL_CONSTANT) != 0;
+    // A property's alias is constant unless its SET only assigns its variable (specification 44
+    // §5.8).
+    if constant && flags & MEMBER_ALIAS != 0 {
+        return Some("is a read-only property".to_string());
+    }
     match kind {
         type_kind::FUNCTION_BLOCK if flags & u32::from(SYMBOL_OUTPUT) != 0 => Some(format!(
             "is an output of {}",
             declaring_type(image, type_index, name)
         )),
-        type_kind::FUNCTION_BLOCK | type_kind::PROGRAM
-            if flags & u32::from(SYMBOL_CONSTANT) != 0 =>
-        {
+        type_kind::FUNCTION_BLOCK | type_kind::CLASS | type_kind::PROGRAM if constant => {
             Some("is a constant".to_string())
         }
         _ => None,

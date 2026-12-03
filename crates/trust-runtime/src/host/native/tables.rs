@@ -623,9 +623,9 @@ fn member_detail(
     offset
 }
 
-/// The aliases of a function block's or class's properties after its members (specification 44 §5.8):
-/// each the place and type of the variable its GET returns, with `MEMBER_ALIAS`, and constant unless
-/// its SET only assigns that variable. Returns how many it wrote.
+/// The aliases of a function block's or class's properties after its members (specification 44 §5.8),
+/// those it inherits included: each the place and type of the variable its GET returns, with
+/// `MEMBER_ALIAS`, and constant unless its SET only assigns that variable. Returns how many it wrote.
 fn alias_detail(
     pool: &mut StringPool,
     details: &mut Vec<u8>,
@@ -637,7 +637,7 @@ fn alias_detail(
         return 0;
     };
     let mut written = 0;
-    for alias in owner.property_aliases() {
+    for alias in model.types.defs.property_aliases_of(owner) {
         let Some(member) = members
             .iter()
             .find(|member| member.name.eq_ignore_ascii_case(&alias.member))

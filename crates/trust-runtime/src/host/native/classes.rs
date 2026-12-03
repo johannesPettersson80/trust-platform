@@ -16,7 +16,7 @@ use super::types::{lay_out, mangle, Elem, Kind, Member, Ty, TypeInfo, Types};
 use super::NativeError;
 use crate::program_model::{
     ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef, InterfaceDef, MethodDef, Param,
-    VarDef,
+    PropertyAlias, VarDef,
 };
 
 /// The project's function blocks, classes and interfaces, by their names in capitals.
@@ -202,6 +202,29 @@ impl<'a> Defs<'a> {
         None
     }
 
+    /// The properties that a name read of an instance of `owner` reads as one of its variables
+    /// (specification 44 §5.8): its own and those it inherits. Of a property that a block declares
+    /// again, the one its instances reach, as a call of the property's GET reaches the nearest
+    /// block's, so that a GET that does more hides its base's alias.
+    pub(in crate::native) fn property_aliases_of(
+        &self,
+        owner: Owner<'a>,
+    ) -> Vec<&'a PropertyAlias> {
+        let mut aliases = Vec::new();
+        let mut current = Some(owner);
+        for _ in 0..=self.function_blocks.len() + self.classes.len() {
+            let Some(here) = current else {
+                break;
+            };
+            aliases.extend(here.property_aliases().iter().filter(|alias| {
+                self.method(owner, &alias.name)
+                    .is_some_and(|(declaring, _)| declaring.same(here))
+            }));
+            current = self.base(here);
+        }
+        aliases
+    }
+
     /// The method named `name` of interface `interface` or of an interface it extends, through
     /// any of its bases.
     pub(in crate::native) fn interface_method(
@@ -254,8 +277,9 @@ impl<'a> Owner<'a> {
         }
     }
 
-    /// The properties a name read reads as one of the owner's variables (specification 44 §5.8).
-    pub(in crate::native) fn property_aliases(self) -> &'a [crate::program_model::PropertyAlias] {
+    /// The properties that the owner declares and a name read reads as one of its variables
+    /// (specification 44 §5.8); [`Defs::property_aliases_of`] adds those it inherits.
+    pub(in crate::native) fn property_aliases(self) -> &'a [PropertyAlias] {
         match self {
             Self::Fb(def) => &def.property_aliases,
             Self::Class(def) => &def.property_aliases,
