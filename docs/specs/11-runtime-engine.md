@@ -3164,6 +3164,26 @@ The deprecated `config-ui serve` alias emits its deprecation warning before
 entering this same standalone-IDE validation and startup path; it does not own
 a second project-selection or server mode.
 
+The standalone IDE keeps one live connection to a runtime, whose Runtime Cloud
+state the workspace's Runtime Cloud view shows over the topology of its
+configuration (`/api/config-ui/live/*`). `GET /api/config-ui/live/targets`
+(Viewer) lists the saved targets; `POST /api/config-ui/live/targets` and
+`POST /api/config-ui/live/targets/remove` (Engineer) save and remove one; and
+`POST /api/config-ui/live/connect` (Engineer) connects to the target that its
+body names, or else to the connected one, with the token that its body gives,
+or else the request's own. The POSTs take the admission rules of section 6.9.7.
+A target is a runtime's web origin: `http://` (the default) or `https://`, a
+host and an optional port. The server keeps the token for the target it was
+given for: a connection to another target without a token sends none, and
+removing the connected target forgets it. `GET /api/config-ui/live/state`
+(Viewer) reads the connected target's Runtime Cloud state, with its token, and
+changes no connection: a `target` query that names another runtime, or any
+runtime while none is connected, is refused with 400 and `live_state_failed`,
+and nothing is sent. (3 December 2026, checklist G428: the state read connected
+to the target that its query named and sent it the kept token, so another
+site's page could take the token with an image request, and a connection to
+another target sent it the previous target's token.)
+
 ##### Runtime conformance case runner
 
 `trust-runtime conformance` consumes an explicit suite directory or the
