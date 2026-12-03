@@ -6897,8 +6897,11 @@ the running runtime's project folder, so it follows the rule of `program.install
 Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
-refuses it. A refused deployment writes nothing, and the refusal comes after the
-authorization and before the deployment's signature or any file is read. A
+refuses it. A refused deployment writes nothing. The refusal comes after the
+authorization and after the check of the active HMI's bindings against the program the
+deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
+files, so that a program that breaks bindings is answered with them whatever the state; it
+comes before the deployment's signature or any other file is read. A
 deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which

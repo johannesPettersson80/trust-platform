@@ -1,10 +1,11 @@
 //! Program changes and the HMI (specification 39, §16.3, §16.4 item 6). Before a program
 //! deployment through the runtime writes anything, the active bundle's bindings are checked
 //! against the new program: the image the deployment brings, read by its symbol and type tables as
-//! the running program is (§16.2 item 2). Broken bindings refuse the deployment, unless it carries
-//! an updated bundle that passes against the new program, or accepts them; then they show as "not
-//! in running program". A deployment without an image installs no program, so only an updated
-//! bundle it carries is checked, against the running program.
+//! the running program is (§16.2 item 2). The bindings it breaks, those the running program takes
+//! and the new one does not, refuse the deployment, unless it carries an updated bundle that
+//! passes against the new program, or accepts them; then they show as "not in running program". A
+//! deployment without an image installs no program, so only an updated bundle it carries is
+//! checked, against the running program.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
