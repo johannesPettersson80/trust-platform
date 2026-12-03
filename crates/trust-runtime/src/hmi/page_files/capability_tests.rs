@@ -122,7 +122,12 @@ size=[200,720]
         .to_vec(),
     );
     let storage = crate::memory::VariableStorage::default();
-    assert!(crate::hmi::binding_checks::check_placements(&page, &bundle, &storage).is_empty());
+    let metadata = crate::runtime::RuntimeMetadata::default();
+    let program = crate::hmi::binding_checks::Program {
+        metadata: &metadata,
+        storage: &storage,
+    };
+    assert!(crate::hmi::binding_checks::check_placements(&page, &bundle, &program).is_empty());
     bundle.files.insert(
         file.into(),
         b"format=1
@@ -133,7 +138,7 @@ settings=true
         .to_vec(),
     );
     assert_eq!(
-        crate::hmi::binding_checks::check_placements(&page, &bundle, &storage).len(),
+        crate::hmi::binding_checks::check_placements(&page, &bundle, &program).len(),
         1
     );
 }

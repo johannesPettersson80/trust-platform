@@ -4,21 +4,18 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::{check_binding_with_remote, check_direction, BindingProblem};
+use super::{check_binding_with_remote, check_direction, BindingProblem, CheckedProgram};
 use crate::hmi::catalogue::{Catalogue, ComponentCategory, ComponentDef, PropertyDef, ValueKind};
 use crate::hmi::page_files::{HmiBindingDirection, HmiPage};
-use crate::memory::VariableStorage;
-use crate::runtime::RuntimeMetadata;
 
 pub(super) fn check_pipes(
     page: &HmiPage,
     catalogue: &Catalogue,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
     remote: &BTreeMap<String, serde_json::Value>,
 ) -> Vec<BindingProblem> {
     check_pipes_using(page, catalogue, &|component, property, binding| {
-        check_binding_with_remote(component, property, binding, metadata, storage, remote)
+        check_binding_with_remote(component, property, binding, program, remote)
     })
 }
 
