@@ -6678,7 +6678,11 @@ Session removal is atomic across session authority, frontend telemetry,
 analysis cache, and every document's open-handle set. Expiry removes entries
 whose deadline is less than or equal to the current second and leaves later
 deadlines intact. Generated session tokens are URL-safe unpadded encodings of
-32 random bytes.
+32 bytes from the operating-system secure random source. If that source fails,
+`POST /api/ide/session` issues no session and answers with HTTP status 500; it
+never substitutes zero-filled bytes or another predictable token. (3 December
+2026, checklist G429: the token was then 32 zero bytes, the same for every
+session.)
 
 The standalone IDE resource contract is:
 
