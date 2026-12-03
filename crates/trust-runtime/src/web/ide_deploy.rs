@@ -222,7 +222,7 @@ pub(super) fn start_ide_deploy_job(
 }
 
 /// Builds the project in `project_root` for `target` as `trust-runtime build --target` builds it, its
-/// output in the task `job_id`, and gives the image that the build reported.
+/// output in the task `job_id`, and gives the image that the build wrote for `target`.
 fn build_for(
     project_root: &Path,
     target: &str,
@@ -247,15 +247,22 @@ fn build_for(
             status.code().unwrap_or(-1)
         ));
     }
-    let report_path = project_root.join("build").join("build.json");
-    let report: Value = std::fs::read_to_string(&report_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        .map_err(|error| format!("cannot read {}: {error}", report_path.display()))?;
-    let image_path = report["image"]
-        .as_str()
-        .map(|image| project_root.join(image))
-        .ok_or_else(|| format!("{} names no image", report_path.display()))?;
+    built_image(project_root, target)
+}
+
+/// The image that the task's build wrote for `target`, `build/program.<triple>.tpi`
+/// (specification 11, "Unified Web IDE deploy contract", step 4). Never the image that the
+/// project's build report names: every build of the project rewrites `build/build.json`, so a
+/// build that ran after the task's own, for this computer or for another target, names its own
+/// image there.
+///
+/// # Errors
+///
+/// The build knows no target `target`, or the image cannot be read.
+fn built_image(project_root: &Path, target: &str) -> Result<BuiltProgram, String> {
+    let target = crate::native::target_named(target)
+        .ok_or_else(|| format!("the build knows no target '{target}'"))?;
+    let image_path = crate::bundle_builder::target_image_path(project_root, target);
     let image = std::fs::read(&image_path)
         .map_err(|error| format!("cannot read {}: {error}", image_path.display()))?;
     Ok(BuiltProgram {

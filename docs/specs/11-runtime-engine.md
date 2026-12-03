@@ -6856,9 +6856,7 @@ with 409 before a task starts. The IDE server runs one deployment at a time,
 whatever its target: while one runs, a request is refused with 409 and the
 error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
 is the running task's number, and starts no task. So the steps of two
-deployments from one IDE server never interleave, and neither sends the
-other's image: each build names its image in the project's one build report,
-`build/build.json`. The task:
+deployments from one IDE server never interleave. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
@@ -6873,7 +6871,12 @@ other's image: each build names its image in the project's one build report,
    Stopped state. A program that has not stopped by then ends the task, and
    nothing is deployed;
 4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
-   the program image that the build wrote, with `restart: "cold"`. It sends no
+   the program image that its build wrote for the target,
+   `build/program.<triple>.tpi` (section 6.8.1d), with `restart: "cold"`. It
+   never takes the image that the project's build report, `build/build.json`,
+   names: every build of the project rewrites the report, so a build that runs
+   after the task's own (a Build in the IDE or a build from a command line, for
+   this computer or for another target) names its own image there. It sends no
    sources and no configuration, as `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
    texts of the program's files (specification 44 §5.3);
