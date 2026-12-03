@@ -19,3 +19,5 @@ include!("retain/store_tests.rs");
 include!("retain/place_tests.rs");
 include!("retain/codec.rs");
 include!("retain/reader.rs");
+
+mod writer;
