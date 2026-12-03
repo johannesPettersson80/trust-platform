@@ -10,6 +10,10 @@ use std::time::Duration;
 
 use runtime_process::{hold_for, stderr_text, ExampleRuntime, Runtime, CLIMB, WAIT};
 
+/// examples/web_ui_complete_project, the motor station, as its README walks it.
+#[path = "runtime_ctl_journeys/web_ui_complete_project.rs"]
+mod web_ui_complete_project;
+
 /// The stable refusal in control/program_handlers.rs (STEP_REQUIRES_HOLD_MESSAGE).
 const STEP_REQUIRES_HOLD: &str =
     "stepping requires the scan to be held by the debugger (a breakpoint or a debug-mode pause)";
