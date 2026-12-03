@@ -665,7 +665,9 @@ missing.
    - a row per alarm in the order of §13.6, item 3: the priority mark, blinking while the alarm is
      unacknowledged and its data fresh; the message; and the time it became active, its path and
      its state (Unacknowledged, Acknowledged, or Cleared, unacknowledged);
-   - an unacknowledged row has an Acknowledge button. Selecting a row opens the alarm: its path,
+   - an unacknowledged row has an Acknowledge button, which says Sending… in the pending colour
+     and takes no press while its acknowledgement is on its way (§13.5, item 4). Selecting a row
+     opens the alarm: its path,
      priority, state, time, first out and how often it was raised, and the actions its state
      allows (specification 40, §4): acknowledge; shelve for 15 minutes or 1, 4, 8 or 24 hours;
      unshelve; reset, for a latching alarm; a comment; and, for an Engineer, out of service and
@@ -1805,6 +1807,15 @@ operator to act; anything that needs no action is an event.
    outcome is shown like any command outcome.
 3. The requests for the alarm list, the records and the operator actions are specified in
    specification 40, §5.1.
+4. **One press, one action** (3 December 2026, checklist G422): an action is on its way from the
+   operator's press until the runtime answers it. An applied action stays on its way until the
+   next alarm list, or its final outcome (confirmed or timed out), arrives on the value stream, so
+   that the list shows what the action did. A refusal, a timeout or an unknown outcome ends it at
+   once: the alarm keeps the action, and the notice says why. While an action is on its way, a
+   press of the same action for the same alarm sends nothing, on the alarm list's row or in the
+   alarm's dialog. A second press would be a new command, which the runtime refuses once the
+   first has applied (an acknowledged alarm cannot be acknowledged) and records as the
+   operator's action.
 
 ### 13.6 Display
 

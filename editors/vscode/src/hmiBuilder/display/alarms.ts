@@ -69,9 +69,10 @@ export class AlarmView {
     this.sound.silence(this.summary);
   }
 
-  /** What the drawing gets for alarm lists and event logs. */
-  frame(stale: boolean): AlarmFrame {
-    return { summary: this.summary, records: this.records, stale, views: this.views };
+  /** What the drawing gets for alarm lists and event logs, with the operator actions on their way
+   * (§13.5 item 4). */
+  frame(stale: boolean, pending?: Record<string, string[]>): AlarmFrame {
+    return { summary: this.summary, records: this.records, stale, views: this.views, pending };
   }
 
   receive(message: AlarmMessage): void {

@@ -330,6 +330,9 @@ export interface AlarmFrame {
   stale?: boolean;
   /** Each list's view, by object id. */
   views?: Record<string, ListView>;
+  /** The operator actions on their way, by alarm path (§13.5 item 4): a pending action's button
+   * says so and takes no press. */
+  pending?: Record<string, string[]>;
   /** Where the alarms show, when the drawing has no alarm source (§11, item 6): an alarm list
    * says this instead of drawing tabs, counts, filters or rows. */
   unavailable?: string;

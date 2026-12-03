@@ -35,7 +35,8 @@ export const ERIK = {
   session: "s2",
 };
 
-export type Answer = { status: number; body: unknown } | "fail";
+/** A reply to a request: an answer, a lost connection, or an answer the test gives later. */
+export type Answer = { status: number; body: unknown } | "fail" | Promise<{ status: number; body: unknown }>;
 
 export class FakeSocket implements SocketLike {
   onmessage: ((event: { data: unknown }) => void) | null = null;

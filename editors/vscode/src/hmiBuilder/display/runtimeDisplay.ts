@@ -403,7 +403,7 @@ export async function startDisplay(
       placed: placedFaceplates.frame(),
       asset: host.asset ?? assetUrl,
       ...displaySpeech(),
-      alarms: alarms.frame(store.isStale(host.now())),
+      alarms: alarms.frame(store.isStale(host.now()), operation.alarms.pendingActions()),
     };
     drawn = patchSurface(surface, drawing.drawPage(adapted.page, drawFrame), drawing.renderToString, drawn, valuePaint);
     valuePaint.flush();
@@ -563,6 +563,8 @@ export async function startDisplay(
       // The alarm list and records (specification 40, §5.1).
       if ("alarms" in message || "events" in message) {
         alarms.receive(message as AlarmMessage);
+        // A popup's stream sends the same lists; the page's ends the applied actions (§13.5 item 4).
+        if ("alarms" in message) operation.alarms.listed();
         redraw();
         return;
       }
