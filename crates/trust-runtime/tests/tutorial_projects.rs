@@ -673,6 +673,9 @@ fn tutorial_15_configurations_build_and_validate() {
     }
 }
 
+#[path = "tutorial_projects/hmi_alarms.rs"]
+mod hmi_alarms;
+
 #[path = "tutorial_projects/io_backends.rs"]
 mod io_backends;
 

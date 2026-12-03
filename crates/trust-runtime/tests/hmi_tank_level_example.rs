@@ -183,15 +183,25 @@ fn a_high_high_level_trips_the_pump_and_is_the_first_out_until_reset() {
     let mut process = Process::new(1.5);
     process.set_mode("Manual", 1);
     process.set("ManualOpening", Value::LReal(100.0));
+    // Each scan calls the vessel, whose alarms read the level, before the pump, so the trip
+    // stops the inflow in the scan the high-high alarm comes in, not one scan later.
     assert!(
-        process.run_until(60.0, |p| p.flag("Tank.Pump.Tripped")),
-        "tripped at 2.8 m: {}",
+        process.run_until(60.0, |p| p.flag("Tank.Vessel.HighHigh.Active")),
+        "the high-high alarm at 2.8 m: {}",
         process.level
+    );
+    assert!(
+        process.flag("Tank.Pump.Tripped"),
+        "the pump tripped in the scan the alarm came in"
+    );
+    assert_eq!(
+        process.real("Tank.Inflow"),
+        0.0,
+        "no inflow from the scan the alarm came in"
     );
     let trip = process.alarm("Tank.Vessel.HighHigh");
     assert!(trip.active && trip.first_out, "{trip:?}");
     assert_eq!(trip.priority, Priority::High);
-    assert_eq!(process.real("Tank.Inflow"), 0.0, "no inflow while tripped");
     process.run(30.0);
     assert!(process.level < 2.7, "the level falls: {}", process.level);
     assert!(
