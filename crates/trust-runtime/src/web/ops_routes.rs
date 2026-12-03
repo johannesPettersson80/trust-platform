@@ -206,22 +206,10 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
-        let payload: DeployRequest = match serde_json::from_str(&body) {
+        let payload: DeployRequest = match read_json_body(&mut request, MAX_DEPLOY_REQUEST_BYTES) {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return OpsRouteOutcome::Handled;
             }
         };
@@ -252,16 +240,16 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
+        // A malformed body is refused before anything rolls back; an empty one asks for no
+        // restart (specification 11 §6.8.2).
         let payload: RollbackRequest =
-            serde_json::from_str(&body).unwrap_or(RollbackRequest { restart: None });
+            match read_optional_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return OpsRouteOutcome::Handled;
+                }
+            };
         let Some(bundle_root) = bundle_root.as_ref() else {
             let response = Response::from_string(
                 json!({ "ok": false, "error": "project folder unavailable" }).to_string(),

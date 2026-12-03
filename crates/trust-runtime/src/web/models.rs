@@ -22,7 +22,8 @@ pub(super) struct SetupApplyRequest {
     pub(super) use_system_io: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+/// The body of `POST /api/rollback`; an empty body is the request without a restart.
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct RollbackRequest {
     pub(super) restart: Option<String>,
 }
