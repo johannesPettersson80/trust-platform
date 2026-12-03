@@ -1588,7 +1588,9 @@ is specific to boards.
   `Disabled` while its health is `disabled`. The add flow's draft, the
   connection that it places on a runtime before Apply, is named `New device`,
   with the health `pending` and the detail `Draft: configure and Apply`, so its
-  hover reads `Pending — Draft: configure and Apply`.
+  hover reads `Pending — Draft: configure and Apply`; its band reads `DRAFT`,
+  and its hover card shows its role, state and detail, its protocol being the
+  one the user drops, which the tile's title names.
 - A Rust service that holds a service token of a running runtime (specification
   11 §6.8.1a, "Service clients"; specification 48 RU-64) is a connection of the
   type `Rust service`, named after the service, with the role word `CLIENT`. Its
@@ -1794,9 +1796,11 @@ notices:
   describes its protocol (§5.2), else its protocol, role and state, also while
   the canvas holds no catalog (§5.13), the word of its status pill (`DRAFT` for a
   draft and `Disabled` for a disabled connection, else its health's product
-  word, §5.13) and its hover text; the links, each with its hover text as the
-  panel words it (§5.7, §5.13); the add flow's draft connection, worded as a
-  draft (§5.13); the shared and external
+  word, §5.13), its role word and the word its inspector's kind writes (§5.13),
+  and its hover text; each node's hover card, as the panel's hover card of the
+  item words it; the links, each with its hover text as the panel words it
+  (§5.7, §5.13); the add flow's draft connection, worded as a draft (§5.13); the
+  shared and external
   systems, each with its label, what it presents, its kind and its inspector's
   rows as the panel's card of the system words them (§5.13); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the

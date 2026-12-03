@@ -37,6 +37,12 @@ export interface CanvasFleetEndpoint {
   readonly stateWord: string;
   /** Its state and detail as a link to it shows them on hover. */
   readonly hoverText: string;
+  /** The role word of its band, `DRAFT` for a draft. */
+  readonly roleWord: string;
+  /** Its role word as its inspector's kind writes it, such as `Pub/Sub`. */
+  readonly roleCaption: string;
+  /** The facts its hover card shows, as the panel's hover card of the connection shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 /** A row of a connection's summary, as the server words it. */
@@ -95,6 +101,8 @@ export interface CanvasFleetRuntime {
   readonly look: CanvasLook;
   /** Its inspector's rows as the panel's inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the runtime shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 /** One control of a runtime node, as the language server gives it. */
@@ -115,6 +123,8 @@ export interface CanvasFleetContainer {
   readonly kindLabel: string;
   /** Its inspector's rows as the panel's container inspector words them (specification 25 §5.12). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows: its image and state. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 /** The colour role of a status word, as the server gives it; the canvas draws each in its theme's colour. */
@@ -147,6 +157,8 @@ export interface CanvasFleetHost {
   readonly kindLabel: string;
   /** Its inspector's rows as the panel's computer inspector words them (specification 25 §5.15). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the computer shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetLink {
@@ -171,6 +183,10 @@ export interface CanvasAddDraft {
   readonly draft: boolean;
   readonly stateWord: string;
   readonly hoverText: string;
+  /** Its band's role word, its inspector's kind word and its hover card's rows. */
+  readonly roleWord: string;
+  readonly roleCaption: string;
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetExternal {
@@ -185,6 +201,8 @@ export interface CanvasFleetExternal {
   readonly kindLabel: string;
   /** Its inspector's rows as the panel's system card words them (specification 25 §5.13). */
   readonly summary: readonly CanvasSummaryRow[];
+  /** The facts its hover card shows, as the panel's hover card of the system shows them. */
+  readonly hover: readonly CanvasSummaryRow[];
 }
 
 export interface CanvasFleetFault {

@@ -12,8 +12,8 @@ use crate::texts::forms::{GHOST_DETAIL, GHOST_NAME};
 use crate::texts::graph as texts;
 use crate::topology::Endpoint;
 use crate::view::devices::{self, Graph};
-use crate::view::health;
 use crate::view::types::{Inspector, Row};
+use crate::view::{connections, health};
 
 /// The rows of every section of a panel inspector, in order.
 pub(super) fn rows_of(inspector: &Inspector) -> Vec<Row> {
@@ -41,6 +41,7 @@ pub(super) fn external_view(graph: &Graph, id: &str, name: &str, kind: &str) -> 
         summary: card
             .map(|card| rows_of(&card.inspector))
             .unwrap_or_default(),
+        hover: card.map(|card| card.hover.rows.clone()).unwrap_or_default(),
     }
 }
 
@@ -63,30 +64,64 @@ pub(super) fn link_view(link: &FleetLink) -> FleetLinkView {
 
 /// The words of a connection's state.
 pub(super) struct EndpointState {
-    /// Whether it is a draft that nothing has applied yet (§5.3).
+    /// Whether it is a draft that nothing has applied yet (§5.13).
     pub(super) draft: bool,
-    /// The word of its band: `DRAFT` for a draft, else its health's product word.
+    /// The word of its status pill: `DRAFT` for a draft, else its health's product word.
     pub(super) word: String,
     /// Its health's product word and its detail, as a link to it shows them on hover.
     pub(super) hover_text: String,
+    /// The role word of its band, `DRAFT` for a draft (§5.13).
+    pub(super) role_word: String,
+    /// Its role word as its inspector's kind writes it, such as `Pub/Sub`.
+    pub(super) role_caption: String,
+    /// The facts its hover card shows: its protocol, role and state, its connector's rows and its
+    /// detail.
+    pub(super) hover: Vec<Row>,
 }
 
 /// The words of `endpoint`'s state, as the panel words them.
 pub(super) fn endpoint_state(endpoint: &Endpoint) -> EndpointState {
-    state_words(
+    let StateWords {
+        draft,
+        word,
+        hover_text,
+    } = state_words(
         &endpoint.protocol,
         endpoint.role.as_deref().unwrap_or_default(),
         &endpoint.health,
         &endpoint.detail,
-    )
+    );
+    let (role_word, role_caption) = connections::role_words(endpoint);
+    EndpointState {
+        draft,
+        word,
+        hover_text,
+        role_word: if draft {
+            connection_texts::DRAFT.to_owned()
+        } else {
+            role_word
+        },
+        role_caption,
+        hover: connections::hover_summary(endpoint),
+    }
+}
+
+/// The words of a connection's state that its health and role decide.
+struct StateWords {
+    /// Whether it is a draft that nothing has applied yet (§5.13).
+    draft: bool,
+    /// The word of its status pill: `DRAFT` for a draft, else its health's product word.
+    word: String,
+    /// Its health's product word and its detail, joined as a hover shows them.
+    hover_text: String,
 }
 
 /// The words of the state of a connection of `protocol`, with the runtime's `role` on it, its
 /// `health` and its `detail`, as the panel words them (§5.13).
-fn state_words(protocol: &str, role: &str, health: &str, detail: &str) -> EndpointState {
+fn state_words(protocol: &str, role: &str, health: &str, detail: &str) -> StateWords {
     let draft = health::draft_like(protocol, role, health);
     let health = texts::health_word(health);
-    EndpointState {
+    StateWords {
         draft,
         word: if draft {
             connection_texts::DRAFT.to_owned()
@@ -117,6 +152,12 @@ pub struct AddDraftView {
     pub state_word: String,
     /// Its state and detail on hover, `Pending — Draft: configure and Apply`.
     pub hover_text: String,
+    /// Its band's role word, `DRAFT`.
+    pub role_word: String,
+    /// Its role word as its inspector's kind writes it, `Draft`.
+    pub role_caption: String,
+    /// The facts its hover card shows: its role, state and detail; the protocol is the drop's.
+    pub hover: Vec<Row>,
 }
 
 /// The add flow's draft connection, named as the panel's ghost tile and worded as every draft is
@@ -125,6 +166,7 @@ pub(super) fn add_draft() -> AddDraftView {
     const ROLE: &str = "draft";
     const HEALTH: &str = "pending";
     let state = state_words("", ROLE, HEALTH, GHOST_DETAIL);
+    let (role_word, role_caption, hover) = connections::draft_words(ROLE, HEALTH, GHOST_DETAIL);
     AddDraftView {
         name: GHOST_NAME.to_owned(),
         role: ROLE.to_owned(),
@@ -133,5 +175,8 @@ pub(super) fn add_draft() -> AddDraftView {
         draft: state.draft,
         state_word: state.word,
         hover_text: state.hover_text,
+        role_word,
+        role_caption,
+        hover,
     }
 }
