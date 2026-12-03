@@ -67,7 +67,7 @@ fn resolve_web_role(
 /// loopback address or as `localhost`. A web page whose own name an attacker has re-resolved to a
 /// loopback address (DNS rebinding) connects from loopback, but its browser names the server by
 /// the page's name, so the page is no local client.
-fn is_local_client(request: &tiny_http::Request) -> bool {
+pub(super) fn is_local_client(request: &tiny_http::Request) -> bool {
     request
         .remote_addr()
         .is_some_and(|addr| addr.ip().is_loopback())
