@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::auth_helpers::{auth_error_response, check_auth};
+use super::auth_helpers::{auth_error_response, check_auth, AuthDenial};
 use super::pairing::PairingStore;
 use super::web_helpers::query_value;
 use crate::config::WebAuthMode;
@@ -281,7 +281,7 @@ fn project_asset(request: Request, path: &str, ctx: &HmiRouteContext<'_>) {
     }
 }
 
-fn authorise(request: &Request, ctx: &HmiRouteContext<'_>) -> Result<(), &'static str> {
+fn authorise(request: &Request, ctx: &HmiRouteContext<'_>) -> Result<(), AuthDenial> {
     check_auth(
         request,
         ctx.auth_mode,

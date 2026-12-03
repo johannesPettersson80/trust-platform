@@ -4,13 +4,41 @@
 
 use super::*;
 
+/// Why the web interface refuses a request (specification 11, §6.9.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AuthDenial {
+    /// The request carries no authority: 401 `unauthorized`.
+    Unauthorized,
+    /// `local` authentication refuses a client that is not local: 401 `unauthorized` with
+    /// [`LOCAL_CLIENT_HINT`] (checklist G425).
+    NotLocalClient,
+    /// The request's role is below the route's: 403 `forbidden`.
+    Forbidden,
+}
+
+impl AuthDenial {
+    /// The refusal's stable error text.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Unauthorized | Self::NotLocalClient => "unauthorized",
+            Self::Forbidden => "forbidden",
+        }
+    }
+}
+
+/// What a refusal of `local` authentication says to do (specification 11, §6.9.7).
+pub(super) const LOCAL_CLIENT_HINT: &str = "local authentication admits only a browser or program \
+    on the runtime's own computer that opens it as localhost or 127.0.0.1 with the same port; to \
+    open it under another name or from another computer, set auth = \"token\" under \
+    [runtime.web] in runtime.toml";
+
 pub(super) fn check_auth(
     request: &tiny_http::Request,
     auth_mode: WebAuthMode,
     token: &Arc<Mutex<Option<smol_str::SmolStr>>>,
     pairing: Option<&PairingStore>,
     required_role: AccessRole,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<String>, AuthDenial> {
     check_auth_with_role(request, auth_mode, token, pairing, required_role)
         .map(|(_role, request_token)| request_token)
 }
@@ -21,12 +49,10 @@ pub(super) fn check_auth_with_role(
     token: &Arc<Mutex<Option<smol_str::SmolStr>>>,
     pairing: Option<&PairingStore>,
     required_role: AccessRole,
-) -> Result<(AccessRole, Option<String>), &'static str> {
-    let Some((role, request_token)) = resolve_web_role(request, auth_mode, token, pairing) else {
-        return Err("unauthorized");
-    };
+) -> Result<(AccessRole, Option<String>), AuthDenial> {
+    let (role, request_token) = resolve_web_role(request, auth_mode, token, pairing)?;
     if !role.allows(required_role) {
-        return Err("forbidden");
+        return Err(AuthDenial::Forbidden);
     }
     Ok((role, request_token))
 }
@@ -36,13 +62,24 @@ fn resolve_web_role(
     auth_mode: WebAuthMode,
     token: &Arc<Mutex<Option<smol_str::SmolStr>>>,
     pairing: Option<&PairingStore>,
-) -> Option<(AccessRole, Option<String>)> {
+) -> Result<(AccessRole, Option<String>), AuthDenial> {
     if matches!(auth_mode, WebAuthMode::Local) {
         if is_local_client(request) {
-            return Some((AccessRole::Admin, None));
+            return Ok((AccessRole::Admin, None));
         }
-        return None;
+        return Err(AuthDenial::NotLocalClient);
     }
+    resolve_token_role(request, token, pairing).ok_or(AuthDenial::Unauthorized)
+}
+
+/// The role that a request's `X-Trust-Token` grants in `token` authentication: Admin for the
+/// primary token, the stored role for an enabled pairing token, and nothing otherwise, also when
+/// the primary token cannot be read.
+fn resolve_token_role(
+    request: &tiny_http::Request,
+    token: &Arc<Mutex<Option<smol_str::SmolStr>>>,
+    pairing: Option<&PairingStore>,
+) -> Option<(AccessRole, Option<String>)> {
     let expected = token.lock().ok()?.as_ref().cloned();
     let header = request
         .headers()
@@ -101,13 +138,16 @@ fn host_names_this_computer(host: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-pub(super) fn auth_error_response(error: &str) -> Response<std::io::Cursor<Vec<u8>>> {
-    let status = if error == "forbidden" {
-        StatusCode(403)
-    } else {
-        StatusCode(401)
+pub(super) fn auth_error_response(error: AuthDenial) -> Response<std::io::Cursor<Vec<u8>>> {
+    let status = match error {
+        AuthDenial::Forbidden => StatusCode(403),
+        AuthDenial::Unauthorized | AuthDenial::NotLocalClient => StatusCode(401),
     };
-    Response::from_string(json!({ "ok": false, "error": error }).to_string())
+    let mut body = json!({ "ok": false, "error": error.as_str() });
+    if error == AuthDenial::NotLocalClient {
+        body["hint"] = json!(LOCAL_CLIENT_HINT);
+    }
+    Response::from_string(body.to_string())
         .with_status_code(status)
         .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
 }

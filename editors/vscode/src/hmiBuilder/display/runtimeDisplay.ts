@@ -66,6 +66,8 @@ export interface PageData {
   page: { name: string; model: HmiPageModel } | null;
   errors: Array<{ file: string; line: number; message: string }>;
   error?: string;
+  /** What a refusal says to do, such as one of `local` authentication (specification 11, §6.9.7). */
+  hint?: string;
   /** The version of the HMI files the page is drawn from; commands carry it (§12.8). */
   bundle?: string;
   /** The project's own symbols the page places (§14.4). */
@@ -193,7 +195,11 @@ export async function startDisplay(
   // The page speaks its language: screen readers, and the CJK font of that language (§14.5).
   container.ownerDocument.documentElement.setAttribute("lang", data?.language ?? "en");
   if (answer.status !== 200 || !data?.screen || !data.page) {
-    const lines = (data?.errors ?? []).map((error) => `${error.file}:${error.line}: ${error.message}`);
+    // A refusal may say what to do: the page shows it under the refusal (specification 11, §6.9.7).
+    const lines = [
+      ...(data?.hint ? [data.hint] : []),
+      ...(data?.errors ?? []).map((error) => `${error.file}:${error.line}: ${error.message}`),
+    ];
     const heading =
       data?.error ?? (lines.length > 0 ? say("This page does not load") : say("There is no page to show"));
     showMessage(container, drawing, heading, lines);

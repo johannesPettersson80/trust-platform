@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::auth_helpers::{auth_error_response, check_auth};
+use super::auth_helpers::{auth_error_response, check_auth, AuthDenial};
 use super::http_post_policy::hmi_write_route;
 use super::pairing::PairingStore;
 use crate::config::WebAuthMode;
@@ -237,7 +237,7 @@ fn settings(mut request: Request, ctx: &HmiOperateContext<'_>) {
     respond(request, 200, &answer, None);
 }
 
-fn viewer(request: &Request, ctx: &HmiOperateContext<'_>) -> Result<(), &'static str> {
+fn viewer(request: &Request, ctx: &HmiOperateContext<'_>) -> Result<(), AuthDenial> {
     check_auth(
         request,
         ctx.auth_mode,
