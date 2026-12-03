@@ -97,7 +97,12 @@ owned exception in `editors/vscode/audit-exceptions.toml`, with the same fields 
 the advisory's GitHub id. `scripts/check_npm_audit.py` checks it in CI, in the
 release build, and in the preflight of a promoted release, which builds
 nothing; an advisory without an owned exception fails, and an exception whose
-advisory npm no longer reports is named for removal. The release evidence's
+advisory npm no longer reports is named for removal. An answer of npm that its
+request to the registry failed (`request to <url> failed, reason: …`) says
+nothing about the lockfile, so the check asks again after 15 and then 30
+seconds, three attempts in all, and fails with npm's answer when the third
+fails too; any other answer is judged at once (3 December 2026: one reset
+connection failed a pull request's VS Code job). The release evidence's
 dependency trace (`SEC_DEP_AUDIT_001`, `scripts/release_claim_contract.py`)
 checks both exception lists against this policy and that CI and the release
 build run the VS Code audit; it reads no registry, so no test depends on the

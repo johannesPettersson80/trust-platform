@@ -557,8 +557,9 @@ canonical name, and browse by parent. A path with indices (`Main.Pumps[2, 1].Run
 by the longest part of it that the symbol table names and then through the type table: each further
 name a member of a structure, union, function block, class or program instance (a derived block's
 inherited members included, its hidden `__BASE` and `__CLASS` not), and each index list an element
-of an array in row-major order within its declared bounds; a path outside the program is refused
-with its reason. A walk of the type table finds every function block and class instance where it is
+of an array in row-major order within its declared bounds; an index list of an open array's type
+(the sentinel bounds of §5.8) names nothing, as its elements and their bounds are the caller's
+array's (§7.3); a path outside the program is refused with its reason. A walk of the type table finds every function block and class instance where it is
 declared, the elements of an array of instances in row-major order. The private state of a library block, which no program
 declares (a timer's start time, the memory of `R_TRIG`, IEC §6.6.3.5.3), is in the type table's
 member list, for its layout, and has no symbol, as the runtime does not name it either. Frame variables (`VAR` of functions and methods, `VAR_TEMP`)
@@ -603,7 +604,8 @@ One 24-byte record per type: kind (4: an elementary type 1 `BOOL`, 2 `SINT`, 3 `
 113 program), name (string offset, 4,
 or 0), size (4), alignment (4), detail offset (4, into a type detail list), count (4). The detail
 list holds, per kind: an enumeration's values (name offset, value i64); a subrange's base type and
-bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each); a structure's,
+bounds (i64, i64); an array's element type and dimensions (lower, upper i64 each, the lower at most
+the upper and at most `i64::MAX` below it); a structure's,
 union's, FB's or class's members (name offset, type index, byte offset, flags: the symbol flags
 of §5.7 in bits 0 to 7, and bit 9 for a member hidden by `{attribute 'hide'}` or its type's
 `{attribute 'hide_all_locals'}`, which a list of members leaves out; specification 10 §4.8); a
@@ -1605,7 +1607,9 @@ Before an image runs, on every device, in this order, and the first failure name
    alignment, `SIGN` last.
 4. The signature (§5.11) against the device's trusted keys.
 5. Every offset in every table inside its section or area; every entry offset inside `CODE`; every
-   symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
+   array type's dimensions inside `TYPES`, each lower bound at most its upper bound and at most
+   `i64::MAX` below it, as an open array's sentinel is (`image TYPES record <n>: array bounds out of
+   order or too wide`); every symbol's offset + size inside its area; every task's programs existing; every I/O binding inside
    its process image, its byte and width inside the input, output or marker area the area table
    sizes (`I/O binding <n> lies outside its process image`); every retain record inside `R`; every
    crate's name and version a string of the pool that is not empty, its source 1, 2 or 3, the last

@@ -70,7 +70,7 @@ transports = [{links}]
     )
 }
 
-fn io_toml(driver_name: &str, params: &str) -> String {
+pub(super) fn io_toml(driver_name: &str, params: &str) -> String {
     format!(
         r#"
 [io]
@@ -81,7 +81,7 @@ drivers = [
     )
 }
 
-fn create_runtime_project(root: &Path, folder: &str, runtime_text: &str, io_text: &str) {
+pub(super) fn create_runtime_project(root: &Path, folder: &str, runtime_text: &str, io_text: &str) {
     let runtime_root = root.join(folder);
     std::fs::create_dir_all(runtime_root.join("src")).expect("create runtime src");
     std::fs::write(runtime_root.join("runtime.toml"), runtime_text).expect("write runtime.toml");

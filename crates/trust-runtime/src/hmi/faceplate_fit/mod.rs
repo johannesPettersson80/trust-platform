@@ -3,16 +3,15 @@
 //! block names, else as the member of the field's own name, holding a kind of value the field
 //! takes. A placed faceplate may be bound to any instance it fits.
 
+use crate::hmi::binding_checks::{CheckedProgram, Named, Program};
 use crate::hmi::catalogue::ValueKind;
 use crate::hmi::instance_walk::instances_where;
-use crate::hmi::member_paths::{resolve_member, MemberPath};
+use crate::hmi::member_paths::MemberPath;
 use std::collections::BTreeMap;
 
 use crate::hmi::page_files::{
     pair_member_path, HmiFaceplate, HmiField, HmiObject, HmiPair, PLACED_FACEPLATE,
 };
-use crate::memory::VariableStorage;
-use crate::value::Value;
 
 /// Why the instance at `instance` cannot show the faceplate, one reason per field it lacks or
 /// holds as another kind of value; empty when it fits. `pairs` are the faceplate's pairs.
@@ -20,15 +19,12 @@ pub fn misfits(
     faceplate: &HmiFaceplate,
     pairs: &[HmiPair],
     instance: &str,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Vec<String> {
-    let Some(Value::Instance(id)) = member(instance, storage) else {
+    let Some(Named::Instance(type_name)) = member(instance, program) else {
         return vec![format!("\"{instance}\" is not an instance of the program")];
     };
-    let type_name = storage
-        .get_instance(*id)
-        .map(|data| data.type_name.to_string());
-    let members = choose_pair(pairs, type_name.as_deref()).map(|pair| &pair.fields);
+    let members = choose_pair(pairs, Some(&type_name)).map(|pair| &pair.fields);
     faceplate
         .fields
         .iter()
@@ -37,11 +33,11 @@ pub fn misfits(
                 .and_then(|fields| fields.get(field))
                 .map_or(field.as_str(), String::as_str);
             let path = pair_member_path(instance, name);
-            match member(&path, storage) {
+            match member(&path, program) {
                 None => Some(format!(
                     "{instance} has no member {name} for the field {field}"
                 )),
-                Some(value) if !takes(rule, value) => Some(format!(
+                Some(named) if !takes(rule, &named) => Some(format!(
                     "{path} is not {} for the field {field}",
                     kinds(rule)
                 )),
@@ -63,6 +59,7 @@ pub fn fitting_instances(
 ) -> Vec<String> {
     let storage = declarations.storage();
     let metadata = declarations.metadata();
+    let program = Program { metadata, storage };
     let holdings = crate::hmi::instance_holdings::Holdings::new(
         metadata.function_blocks(),
         metadata.classes(),
@@ -73,7 +70,7 @@ pub fn fitting_instances(
         storage
             .get_instance(id)
             .is_some_and(|data| !is_program(data.type_name.as_str()))
-            && misfits(faceplate, pairs, path, storage).is_empty()
+            && misfits(faceplate, pairs, path, &program).is_empty()
     };
     instances_where(storage, &holdings, limit, &takes)
 }
@@ -192,8 +189,8 @@ pub fn choose_pair<'a>(pairs: &'a [HmiPair], instance_type: Option<&str>) -> Opt
     (pairs.len() == 1).then(|| &pairs[0])
 }
 
-fn member<'a>(path: &str, storage: &'a VariableStorage) -> Option<&'a Value> {
-    resolve_member(&MemberPath::parse(path).ok()?, storage)
+fn member(path: &str, program: &dyn CheckedProgram) -> Option<Named> {
+    program.named(&MemberPath::parse(path).ok()?)
 }
 
 /// The kinds a field takes; any when it names none, or a kind truST does not know.
@@ -211,9 +208,12 @@ pub fn accepts_declared_kinds(rule: &HmiField, actual: &[ValueKind]) -> bool {
     expected.is_empty() || expected.iter().any(|kind| actual.contains(kind))
 }
 
-fn takes(rule: &HmiField, value: &Value) -> bool {
+/// Whether a field takes what a member names: anything when the field names no kind, else a value
+/// of one of its kinds. No kind of value is an instance.
+fn takes(rule: &HmiField, named: &Named) -> bool {
     let kinds = kinds_of(rule);
-    kinds.is_empty() || kinds.iter().any(|kind| kind.matches(value))
+    kinds.is_empty()
+        || matches!(named, Named::Value(held) if kinds.iter().any(|kind| held.is(*kind)))
 }
 
 fn kinds(rule: &HmiField) -> String {

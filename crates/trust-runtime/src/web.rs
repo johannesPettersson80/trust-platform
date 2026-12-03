@@ -67,6 +67,7 @@ mod auth_helpers;
 mod aux_routes;
 mod config_ui_routes;
 mod deploy;
+mod deploy_here;
 mod hmi_alarms;
 mod hmi_command;
 mod hmi_deploy;
@@ -75,6 +76,7 @@ mod hmi_operate;
 mod hmi_program_check;
 mod http_post_policy;
 pub mod ide;
+mod ide_deploy;
 mod ide_routes;
 mod ide_tasks;
 mod models;
@@ -97,15 +99,20 @@ mod web_helpers;
 
 use ads_routes::{handle_ads_route, AdsRouteContext, AdsRouteOutcome};
 use auth_helpers::*;
-use aux_routes::{handle_aux_route, AuxRouteContext, AuxRouteOutcome};
+use aux_routes::{
+    handle_aux_route, normalize_proxy_response, proxy_remote_post, AuxRouteContext,
+    AuxRouteOutcome, ProxyBasicAuth,
+};
 use config_ui_routes::{handle_config_ui_route, ConfigUiRouteContext, ConfigUiRouteOutcome};
-use deploy::{apply_deploy, apply_rollback, refusal_unless_stopped, DeployRequest};
+use deploy::{apply_rollback, refusal_unless_stopped, DeployRequest};
 use hmi_deploy::{handle_hmi_deploy_route, HmiDeployContext, HmiDeployOutcome};
 pub use hmi_display::{drawing_assets, placed_faceplates};
 use hmi_display::{handle_hmi_route, HmiRouteContext, HmiRouteOutcome};
 pub use hmi_operate::SESSION_COOKIE as HMI_SESSION_COOKIE;
 use hmi_operate::{handle_hmi_operate_route, HmiOperateContext, HmiOperateOutcome};
-use http_post_policy::{api_post_policy_check, json_body_error_response, read_json_body};
+use http_post_policy::{
+    api_post_policy_check, json_body_error_response, post_to_runtime, read_json_body,
+};
 use ide::{IdeError, IdeRole, IdeSyncRequest, WebIdeFrontendTelemetry, WebIdeState};
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
 use ide_tasks::*;

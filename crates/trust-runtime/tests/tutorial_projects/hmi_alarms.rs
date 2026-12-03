@@ -348,10 +348,13 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             );
         },
     );
+    // `ctl read` polls, so the scan it reads can come a few scans after the alarm's: the level at
+    // the alarm is the alarm's own record, checked below. From the alarm on, the level rises
+    // toward the setpoint 2.6 m, so every scan shows it above the limit.
     let level = number(&values[1]);
     assert!(
-        level > 2.5 && level < 2.51,
-        "step 5: the alarm comes in as the level passes 2.5 m: {level}"
+        level > 2.5,
+        "step 5: the alarm is active with the level above 2.5 m: {level}"
     );
     assert!(
         (36.0..=39.5).contains(&(high - written)),
@@ -535,9 +538,14 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             );
         },
     );
+    // As at step 5, the level at the alarm is its own record, checked below: the tank drains at
+    // 0.1·√0.3 ≈ 0.055 m/s there, 0.01 m in 0.18 s, and main's CI on macOS read 0.285 m, about
+    // 0.28 s after the level passed 0.3 m (3 December 2026). Until the reset the level falls, so
+    // every scan from the alarm on shows it below the limit, the high-high alarm latched and the
+    // pump tripped.
     let level = number(&values[1]);
     assert!(
-        level < 0.3 && level > 0.29 && values[2..] == ["true", "true"],
+        level < 0.3 && values[2..] == ["true", "true"],
         "step 11: the low alarm below 0.3 m, the high-high alarm latched, the pump tripped: \
          {values:?}"
     );
@@ -557,6 +565,18 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
         ),
         (&json!(true), &json!(false), &json!(false)),
         "step 11: the high-high alarm stays the first out; the high alarm cleared, still listed"
+    );
+    // The scan that raised the low alarm is the first below 0.3 m. The tank falls 0.0055 m in
+    // one 100 ms cycle there, so its level lies within 0.01 m of the limit.
+    let raised = &entry(&alarms, "active", "Tank.Vessel.Low").expect("listed")["raised"];
+    assert!(
+        raised["limit"] == json!(0.3)
+            && raised["high"] == json!(false)
+            && raised["value"]
+                .as_f64()
+                .is_some_and(|value| value < 0.3 && value > 0.29),
+        "step 11: the level against its limit when the low alarm came in, just below 0.3 m: \
+         {raised}"
     );
 
     // The README's run pressed Reset trip at 0.10 m, and how far the level falls after the reset
@@ -604,6 +624,11 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             if level < lowest.1 {
                 lowest = (time, level);
             }
+            assert!(
+                level <= 0.35,
+                "step 12: the low alarm still active above 0.35 m, the limit and its deadband: \
+                 {values:?}"
+            );
         },
     );
     assert!(
@@ -616,9 +641,12 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
         lowest.0 - running,
         lowest.1
     );
+    // The alarm keeps no reading of its clearing, and the scan read can come a few scans after
+    // it while the level rises: every scan read while the alarm was active showed the level at
+    // most 0.35 m, above, and every scan from the clearing on shows it above.
     let level = number(&values[1]);
     assert!(
-        level > 0.35 && level < 0.36 && (15.0..=20.0).contains(&(cleared - running)),
+        level > 0.35 && (15.0..=20.0).contains(&(cleared - running)),
         "step 12: the low alarm returns to normal above 0.35 m, the limit and its deadband, 17.2 s \
          after the reset in the README's run: {level} m, {} s",
         cleared - running
