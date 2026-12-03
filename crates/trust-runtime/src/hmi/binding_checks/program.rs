@@ -104,10 +104,23 @@ pub struct Program<'a> {
 impl CheckedProgram for Program<'_> {
     fn named(&self, path: &MemberPath) -> Option<Named> {
         match resolve_member_with(path, self.storage, |_, _| {})? {
-            Value::Instance(id) => self
-                .storage
-                .get_instance(*id)
-                .map(|instance| Named::Instance(instance.type_name.clone())),
+            Value::Instance(id) => {
+                // A program instance that a configuration names is of its program's type, not
+                // of its own name, which its storage holds (IEC 61131-3 §6.8.1, Table 62
+                // feature 6a), as `member_paths::path_steps` reads it.
+                let program = path
+                    .segments
+                    .is_empty()
+                    .then(|| self.metadata.program_type(&path.root))
+                    .flatten();
+                match program {
+                    Some(program) => Some(Named::Instance(program.clone())),
+                    None => self
+                        .storage
+                        .get_instance(*id)
+                        .map(|instance| Named::Instance(instance.type_name.clone())),
+                }
+            }
             value => Some(Named::Value(Held::of(value))),
         }
     }

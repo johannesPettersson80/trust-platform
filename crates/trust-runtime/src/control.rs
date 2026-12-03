@@ -363,12 +363,6 @@ impl ControlState {
         self.debug.program_image()
     }
 
-    /// The source files of the program the resource runs, as a reload last replaced them
-    /// (specification 39, §16.4).
-    pub(crate) fn source_files(&self) -> Arc<Vec<SourceFile>> {
-        self.sources.files()
-    }
-
     /// Records that the web listener is bound at `address`, which the fleet topology then reports
     /// (specification 11, fleet topology): with a configured port 0, the port the system chose. The
     /// address is recorded before the bound flag is set with release ordering, so a reader that
