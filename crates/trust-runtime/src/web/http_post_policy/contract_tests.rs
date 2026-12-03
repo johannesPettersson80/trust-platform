@@ -482,3 +482,53 @@ fn a_proxied_post_names_the_other_runtime_so_that_it_admits_it_from_another_comp
         "{head:?}"
     );
 }
+
+/// Specification 11 §6.9.7: what `post_to_runtime` names for an address of another runtime, worked
+/// from the rules: `Host` is the URL's host with its port as written, an IPv6 address in brackets,
+/// and `Origin` its scheme with that host, so a peer at 192.168.1.20, which is no loopback, is
+/// admitted by a runtime with TLS for `https` and without for `http`. A URL without a host names
+/// nothing. Wrong behaviour caught: an IPv6 host without brackets or an `Origin` with another
+/// scheme, which the other runtime refuses with 403.
+#[test]
+fn a_post_to_another_runtime_names_its_host_and_origin_as_its_rules_compare_them() {
+    for (url, host, origin, tls) in [
+        (
+            "http://192.0.2.10:8080/api/control",
+            "192.0.2.10:8080",
+            "http://192.0.2.10:8080",
+            false,
+        ),
+        (
+            "http://[2001:db8::1]:8080/api/io/config",
+            "[2001:db8::1]:8080",
+            "http://[2001:db8::1]:8080",
+            false,
+        ),
+        (
+            "https://plc.example/api/control",
+            "plc.example",
+            "https://plc.example",
+            true,
+        ),
+    ] {
+        assert_eq!(
+            host_and_origin(url),
+            Some((host.to_string(), origin.to_string())),
+            "{url}"
+        );
+        assert!(
+            accepted_policy(
+                "192.168.1.20:5000",
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Host", host),
+                    ("Origin", origin)
+                ],
+                tls,
+                true
+            ),
+            "{url}"
+        );
+    }
+    assert_eq!(host_and_origin("/api/control"), None);
+}
