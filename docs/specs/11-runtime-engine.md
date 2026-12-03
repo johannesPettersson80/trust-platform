@@ -7802,6 +7802,14 @@ before parsing or dispatch:
   limit is parsed; a larger body returns HTTP 413. Empty or malformed JSON
   returns HTTP 400. Limit arithmetic is overflow-safe for every `usize` value.
 
+Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
+rules, with JSON required, before its session or authentication check: the
+route that opens a session, the routes that change the project, and the
+analysis routes, which send a document in their body and change nothing. (3
+December 2026, checklist G419c: only `/api/ide/deploy` took them, so in `local`
+authentication another site's page could open sessions of the IDE and push the
+IDE's own open session out of its sixteen.)
+
 POST-policy denials are JSON with `Content-Type: application/json`, `ok:
 false`, a stable `denial_code`, and the documented error text. Admission proves
 only request framing, origin, and body shape; route authentication,
