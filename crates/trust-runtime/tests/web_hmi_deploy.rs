@@ -246,6 +246,38 @@ fn a_bundle_is_checked_against_the_running_program_never_the_project_sources() {
     assert_eq!(answer["active"], json!(level.short_version()), "{answer}");
 }
 
+/// Specification 39, §16.2 item 2: while the runtime holds no program, a bundle is refused with 503,
+/// since there is no running program to check it against, and the active bundle stays. Catches a
+/// bundle activated unchecked, one checked against nothing and refused for each binding (422),
+/// and a refusal that changes the active bundle.
+#[test]
+fn a_bundle_is_refused_while_the_runtime_holds_no_program() {
+    let root = project(
+        "deploy-no-program",
+        &[
+            ("runtime.toml", RUNTIME_TOML),
+            ("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n"),
+        ],
+    );
+    let first = bundle("First", "Main.Level");
+    first.write(&root).expect("the first bundle");
+    let running = start_holding_no_program(&root, PROGRAM);
+    let (status, answer, _) = post(
+        &running.base,
+        "/api/hmi/deploy",
+        bundle("Second", "Main.Level").to_json(),
+        &[],
+    );
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(
+        answer,
+        json!({ "ok": false, "error": "the running program cannot be read" })
+    );
+    let data = page_data(&running.base, &[]);
+    assert_eq!(data["page"]["model"]["title"], json!("First"), "{data}");
+    assert_eq!(data["bundle"], json!(first.short_version()), "{data}");
+}
+
 #[test]
 fn an_invalid_bundle_is_refused_and_the_previous_one_keeps_running() {
     let plant = plant("deploy-invalid", WebAuthMode::Local, None);

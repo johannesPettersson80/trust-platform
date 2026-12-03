@@ -30,6 +30,8 @@ mod pair_tests;
 #[cfg(test)]
 mod pipe_tests;
 #[cfg(test)]
+mod running_configured_tests;
+#[cfg(test)]
 mod running_tests;
 #[cfg(test)]
 mod tests;
