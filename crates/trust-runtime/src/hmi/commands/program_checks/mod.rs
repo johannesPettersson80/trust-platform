@@ -65,11 +65,78 @@ pub(crate) fn method_inputs(
     command: &MethodCommand,
     entered: Option<&Json>,
 ) -> Result<Vec<(SmolStr, Value)>, WriteRefused> {
+    let Call {
+        method,
+        arguments: mut given,
+    } = call(image, at.type_index, command)?;
+    let takes_value = given
+        .iter()
+        .any(|(_, argument)| matches!(argument, Argument::Input { .. }));
+    if entered.is_some() && !takes_value {
+        return Err("this control sends no value".into());
+    }
+    given.sort_unstable_by_key(|(input, _)| *input);
+    given
+        .into_iter()
+        .map(|(input, argument)| {
+            let (name, type_index) = &method.inputs[input];
+            let requested = match argument {
+                Argument::Input { .. } => entered.cloned().ok_or("this control needs a value")?,
+                Argument::Constant(value) => scalar(value),
+            };
+            Ok((
+                name.clone(),
+                converted(image, name, *type_index, &requested)?,
+            ))
+        })
+        .collect()
+}
+
+/// Whether an instance of type `type_index` takes `command` whatever value its control sends:
+/// the checks of [`method_inputs`] but the entered value's, which the control's own checks and the
+/// call check when the value is sent. A bundle's commands are checked so against the running
+/// program before it is deployed (§16.2 item 2).
+///
+/// # Errors
+///
+/// The [`WriteRefused`] of the first check that fails.
+pub(crate) fn check_command(
+    image: &Image<'_>,
+    type_index: u32,
+    command: &MethodCommand,
+) -> Result<(), WriteRefused> {
+    let Call { method, arguments } = call(image, type_index, command)?;
+    for (input, argument) in arguments {
+        if let Argument::Constant(value) = argument {
+            let (name, input_type) = &method.inputs[input];
+            converted(image, name, *input_type, &scalar(value))?;
+        }
+    }
+    Ok(())
+}
+
+/// A method command as the method it calls takes it.
+struct Call<'c> {
+    /// The method.
+    method: Signature,
+    /// Each argument, by the place of the input it names.
+    arguments: Vec<(usize, &'c Argument)>,
+}
+
+/// The call `command` makes on an instance of type `type_index`, after the checks of
+/// [`method_inputs`] that need no value: the type implements the interface, the interface
+/// declares the method, which a tool can call and which returns BOOL, every argument names an
+/// input, and at most one takes the entered value.
+fn call<'c>(
+    image: &Image<'_>,
+    type_index: u32,
+    command: &'c MethodCommand,
+) -> Result<Call<'c>, WriteRefused> {
     command.validate()?;
-    if !type_implements(image, at.type_index, &command.interface).unwrap_or(false) {
+    if !type_implements(image, type_index, &command.interface).unwrap_or(false) {
         return Err(format!(
             "{} does not implement {}",
-            type_name(image, at.type_index),
+            type_name(image, type_index),
             command.interface
         )
         .into());
@@ -104,24 +171,24 @@ pub(crate) fn method_inputs(
     if takes_value > 1 {
         return Err("One visual control supplies one entered value".into());
     }
-    if entered.is_some() && takes_value == 0 {
-        return Err("this control sends no value".into());
-    }
-    given.sort_unstable_by_key(|(input, _)| *input);
-    given
-        .into_iter()
-        .map(|(input, argument)| {
-            let (name, type_index) = &method.inputs[input];
-            let requested = match argument {
-                Argument::Input { .. } => entered.cloned().ok_or("this control needs a value")?,
-                Argument::Constant(value) => scalar(value),
-            };
-            let value = input_value(image, *type_index, &requested)
-                .map_err(|reason| format!("{name}: {reason}"))?;
-            fits_capacity(image, *type_index, &value, name)?;
-            Ok((name.clone(), value))
-        })
-        .collect()
+    Ok(Call {
+        method,
+        arguments: given,
+    })
+}
+
+/// `requested` as a value of the input `name` of type `type_index`, which it fits, a text within
+/// the input's capacity.
+fn converted(
+    image: &Image<'_>,
+    name: &str,
+    type_index: u32,
+    requested: &Json,
+) -> Result<Value, WriteRefused> {
+    let value =
+        input_value(image, type_index, requested).map_err(|reason| format!("{name}: {reason}"))?;
+    fits_capacity(image, type_index, &value, name)?;
+    Ok(value)
 }
 
 /// The values of the enumeration `name` of the member at `path`, by their names and numbers as the
@@ -141,7 +208,7 @@ pub(crate) fn member_enumeration(
 /// or a program instance (§7.2), then members, fields and elements as
 /// [`locate_member`](crate::hmi::member_paths::locate_member) walks them; `None` for a path that
 /// names nothing, a remote path among them.
-fn locate(image: &Image<'_>, path: &MemberPath) -> Option<Located> {
+pub(crate) fn locate(image: &Image<'_>, path: &MemberPath) -> Option<Located> {
     let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
     if root.parent != NONE || root.area == 0 {
         return None;

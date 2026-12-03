@@ -76,8 +76,7 @@ in [`trust-lsp.toml`](../reference/config/trust-lsp-toml.md) to name them all.
 Connect the IDE to a runtime, then click **Deploy** beside **Build** in the
 header. The IDE asks you to confirm and saves your open files. Then it:
 
-1. builds the project for the runtime: for its CPU on a computer (x86-64 or
-   64-bit Arm), or for its board (ESP32-C6 or STM32U5A9);
+1. builds the project for the runtime's CPU (x86-64 or 64-bit Arm);
 2. stops the runtime's program;
 3. installs the new program on the runtime and starts it cold: its `RETAIN`
    variables take their initial values.

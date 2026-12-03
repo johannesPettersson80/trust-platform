@@ -7,6 +7,7 @@
 use super::capability::{Argument, MethodCommand};
 use crate::{
     hmi::page_files::{HmiObject, HmiScalar},
+    hmi::write_value::{declared_capacity, text_fits},
     program_model::{ClassDef, FunctionBlockBase, FunctionBlockDef, InterfaceDef, MethodDef},
     runtime::RuntimeMetadata,
     value::Value,
@@ -14,6 +15,8 @@ use crate::{
 use serde_json::{json, Value as Json};
 use std::collections::BTreeSet;
 use trust_hir::symbols::ParamDirection;
+use trust_hir::types::{ArrayDimensionExt, TypeRegistry};
+use trust_hir::Type;
 
 /// Whether a class or FB implements an interface, including inherited capabilities.
 pub fn implements(metadata: &RuntimeMetadata, block: &str, interface: &str) -> bool {
@@ -128,8 +131,9 @@ pub(crate) fn declared_method_in<'a>(
 /// Validate a declared command without executing the PLC or changing any instance: `block`
 /// implements the interface, the interface declares the method, the method returns BOOL (TRUE
 /// when the instance accepts the command) and takes inputs only, and the arguments name its
-/// inputs, each fixed value fitting its type. An input the arguments leave out is no error: a call
-/// gives it the initial value the interface declares (IEC 61131-3 §6.6.1).
+/// inputs, each fixed value fitting its type, a text within its input's declared capacity, as the
+/// runtime checks it (specification 39, §21.2 item 5). An input the arguments leave out is no
+/// error: a call gives it the initial value the interface declares (IEC 61131-3 §6.6.1).
 pub fn check(
     metadata: &RuntimeMetadata,
     block: &str,
@@ -150,11 +154,11 @@ pub fn check(
             command.interface, command.method
         ));
     }
-    if method
-        .params
-        .iter()
-        .any(|p| p.direction != ParamDirection::In)
-    {
+    // A method that takes an output, an in-out, a function block instance or an `ARRAY[*]` has
+    // no tool entry in the program's image, so the runtime refuses its command (§21.2 item 5).
+    if method.params.iter().any(|p| {
+        p.direction != ParamDirection::In || !holds_a_value(metadata.registry(), p.type_id)
+    }) {
         return Err("HMI methods accept only input parameters".into());
     }
     let mut entered = 0;
@@ -167,8 +171,12 @@ pub fn check(
         match value {
             Argument::Input { .. } => entered += 1,
             Argument::Constant(value) => {
-                convert(metadata, parameter.type_id, &scalar(value))
-                    .map_err(|e| format!("{name}: {e}"))?;
+                // The messages name the input as the method declares it, as the runtime's do.
+                let converted = convert(metadata, parameter.type_id, &scalar(value))
+                    .map_err(|e| format!("{}: {e}", parameter.name))?;
+                if let Some(capacity) = declared_capacity(metadata.registry(), parameter.type_id) {
+                    text_fits(capacity, &converted, &parameter.name)?;
+                }
             }
         }
     }
@@ -176,6 +184,25 @@ pub fn check(
         return Err("One visual control supplies one entered value".into());
     }
     Ok(())
+}
+
+/// Whether an input of type `id` holds its value in the call block of the method's tool entry
+/// (specification 44 §5.7): not a function block or class instance, which a call passes as the
+/// caller's own instance, nor an `ARRAY[*]`, whose bounds the caller supplies (IEC 61131-3
+/// §6.5.3). An alias is its target's type.
+fn holds_a_value(registry: &TypeRegistry, id: trust_hir::TypeId) -> bool {
+    let mut current = id;
+    for _ in 0..16 {
+        match registry.get(current) {
+            Some(Type::Alias { target, .. }) => current = *target,
+            Some(Type::FunctionBlock { .. } | Type::Class { .. }) => return false,
+            Some(Type::Array { dimensions, .. }) => {
+                return !dimensions.iter().any(ArrayDimensionExt::is_wildcard);
+            }
+            _ => return true,
+        }
+    }
+    true
 }
 
 /// The value a control sends with its method command, checked against the control: a selector's

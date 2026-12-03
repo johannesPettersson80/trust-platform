@@ -16,3 +16,5 @@ mod web_ide_integration_part_08;
 mod web_ide_integration_part_09;
 #[path = "web_ide_integration/web_ide_integration_part_10.rs"]
 mod web_ide_integration_part_10;
+#[path = "web_ide_integration/web_ide_integration_part_11.rs"]
+mod web_ide_integration_part_11;

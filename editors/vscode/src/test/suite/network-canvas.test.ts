@@ -20,13 +20,7 @@ import { buildGraph } from "../../networkCanvas/webview/layout";
 import type { EndpointNodeData, NCGraph } from "../../networkCanvas/webview/types";
 import { classifyRuntimeStartFailure } from "../../networkCanvas/runtimeFailures";
 import { applyFilter, filterReport } from "../../networkCanvas/webview/filter";
-import {
-  connectorConnectionLabel,
-  connectorHealthLabel,
-  connectorSignalsSummary,
-  discoveryConfidenceLabel,
-  discoverySourceLabel,
-} from "../../networkCanvas/webview/connectorPresentation";
+import { discoveryConfidenceLabel, discoverySourceLabel } from "../../networkCanvas/webview/connectorPresentation";
 import {
   visibleSchemaFields,
   type CommProtocolSchema,
@@ -344,8 +338,8 @@ suite("Network Canvas", function () {
     );
     const data = node?.data as Record<string, unknown> | undefined;
     assert.deepStrictEqual(
-      [data?.name, data?.detail, data?.draft, data?.stateWord],
-      ["New device", "Draft: configure and Apply", true, "DRAFT"]
+      [data?.name, data?.detail, data?.draft, data?.stateWord, data?.roleWord],
+      ["New device", "Draft: configure and Apply", true, "DRAFT", "DRAFT"]
     );
   });
 
@@ -451,17 +445,11 @@ suite("Network Canvas", function () {
     });
   });
 
+  // A connection's connector rows (Connection, Health, Verification, Signals) are the server's, in the
+  // hover card the panel words (specification 25 §5.15): the Rust test `connector_rows_use_product_words`.
   test("connector status presentation uses first-user vocabulary", () => {
-    assert.strictEqual(connectorConnectionLabel("ready"), "Ready");
-    assert.strictEqual(connectorConnectionLabel("not_ready"), "Needs attention");
-    assert.strictEqual(connectorHealthLabel("ok"), "OK");
-    assert.strictEqual(connectorHealthLabel("degraded"), "Degraded");
     assert.strictEqual(discoveryConfidenceLabel("port_reachable"), "Port reachable only");
     assert.strictEqual(discoverySourceLabel("tcp_connect"), "Known address");
-    assert.strictEqual(
-      connectorSignalsSummary({ good: 1, degraded: 1, unavailable: 1 }),
-      "1 good, 2 need attention"
-    );
     assert.ok(!discoveryConfidenceLabel("port_reachable").includes("tcp-only"));
     assert.ok(!discoveryConfidenceLabel("port_reachable").includes("port_reachable"));
     assert.ok(!discoverySourceLabel("tcp_connect").includes("tcp_connect"));
@@ -615,6 +603,64 @@ suite("Network Canvas", function () {
         `link ${link.id} references known nodes`
       );
     }
+  });
+
+  // Where a link's arrow points is the server's, by the link's direction (specification 25 §5.7): the
+  // Rust test `a_link_points_its_arrow_by_its_direction`. This proves that the edge draws it there.
+  test("a link draws its arrow at the end the server names", () => {
+    const link = (id: string, arrow: "from" | "to" | "none") => ({
+      id,
+      from: `endpoint:${id}`,
+      to: `external:${id}`,
+      protocol: "opcua",
+      role: "client",
+      status: "connected",
+      secure: false,
+      arrow,
+    });
+    const ids = ["out", "in", "pubsub"];
+    const graph = buildGraph({
+      kind: "graph",
+      title: "Devices & Connections",
+      summary: "",
+      hosts: [
+        {
+          id: "host:local",
+          hostname: "this computer",
+          label: "local host",
+          health: "connected",
+          containers: [],
+          runtimes: [
+            {
+              id: "runtime:local",
+              name: "truST runtime",
+              mode: "online",
+              health: "connected",
+              detail: "",
+              endpoints: ids.map((id) => ({
+                id: `endpoint:${id}`,
+                kind: "field",
+                protocol: "opcua",
+                name: id,
+                role: "client",
+                health: "connected",
+                detail: "",
+                draft: false,
+                stateWord: "Connected",
+                hoverText: "Connected",
+              })),
+            },
+          ],
+        },
+      ],
+      links: [link("out", "to"), link("in", "from"), link("pubsub", "none")],
+      external: ids.map((id) => ({ id: `external:${id}`, name: id, kind: "server" })),
+      faults: [],
+    });
+    const edge = (id: string) => graph.edges.find((candidate) => candidate.id === id);
+    assert.ok(edge("out")?.markerEnd && !edge("out")?.markerStart, "outbound: the arrow points at the counterpart");
+    assert.ok(edge("in")?.markerStart && !edge("in")?.markerEnd, "inbound: the arrow points at the runtime's end");
+    assert.ok(!edge("pubsub")?.markerStart && !edge("pubsub")?.markerEnd, "another direction draws no arrow");
   });
 
   test("draft/pending wire links render dashed, connected links stay solid (honest: not yet a live link)", () => {

@@ -6848,7 +6848,9 @@ access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
 runtime's web address (`host:port`, or a URL with `http://` or `https://`),
 and the optional `auth_basic` is the `{username, password}` that the panel
 connected with. The task sends both to the other runtime with the request's
-access token, as `/api/control/proxy` sends them. The answer is the task, as
+access token, as `/api/control/proxy` sends them. Both name the other runtime
+in `Host` and `Origin` (its address as given, with its scheme), so that it
+admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
@@ -6863,7 +6865,10 @@ other's image: each build names its image in the project's one build report,
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
    computer's `<os>-<arch>` (above). A platform whose target the build does
-   not know ends the task before anything is built or stopped;
+   not know ends the task before anything is built or stopped, and so does a
+   runtime whose program is not stopped and whose `program_control` is not
+   `keeps_control` (above, or not reported), as its `shutdown` would end its
+   process;
 2. builds the project for that target as `trust-runtime build --target
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
@@ -6871,18 +6876,26 @@ other's image: each build names its image in the project's one build report,
 3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
-   nothing is deployed;
+   nothing is deployed. A `shutdown` that the runtime does not answer ends the
+   task with the error and the state that the runtime reports when asked once
+   more;
 4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
    the program image that the build wrote, with `restart: "cold"`. It sends no
    sources and no configuration, as `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
-   texts of the program's files (specification 44 §5.3);
+   texts of the program's files (specification 44 §5.3). A deployment whose
+   answer does not come (the connection fails, or 30 seconds pass) ends the
+   task with the error and the state that the runtime then reports, and
+   nothing is started again, as the runtime may have installed the program;
 5. waits up to 10 seconds for the runtime to report the program running, and
-   otherwise ends with the state that the runtime reports and its fault.
+   otherwise ends with the state that the runtime reports and its fault. While
+   the task waits, a `status` that the runtime does not answer counts as the
+   state `not answering`, with the error.
 
 A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
-running before the task stopped it, and ends with the refusal. Such refusals
+running before the task stopped it, and ends with the refusal, followed by
+the error of that restart when the runtime does not answer it. Such refusals
 include a deployment signature policy and an image that the runtime does not
 admit. A deployment without sources is not checked against the runtime's HMI
 (specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
@@ -7696,8 +7709,24 @@ than silently selecting an insecure configuration.
 
 The embedded web surface applies one shared authentication contract before a
 route may read or mutate runtime state. In `local` mode, authority is derived
-only from the request socket: an IPv4 or IPv6 loopback peer receives Admin and
-every non-loopback or unavailable peer identity is unauthenticated. In `token`
+from the request socket and its Host: a local client receives Admin, and every
+other client is unauthenticated. A local client is an IPv4 or IPv6 loopback
+peer whose request carries no Host or names the server in Host by a loopback
+address (an IPv4 address in 127.0.0.0/8 or the bracketed IPv6 address `[::1]`)
+or as `localhost`, with or without a port of one to five digits; `localhost`
+is matched ASCII-case-insensitively. A loopback peer that names the server
+otherwise, or sends a malformed Host, is not a local client. A web page whose
+own name an attacker has re-resolved to a loopback address (DNS rebinding)
+connects from loopback, its browser sends the page's name as Host, and its
+Origin matches that Host, so the socket alone would make the page Admin.
+Another address in Host means that a forwarder on the server's computer
+passed on a client of another computer, and a name under `localhost` is
+refused because not every client resolves it on its own computer. A
+non-loopback or unavailable peer is not a local client. A reverse proxy or
+port forwarder on the server's computer that names the server by a loopback
+address makes every client it passes on a local client, so the server behind
+one uses `token` mode. (3 December 2026: a loopback peer
+received Admin whatever its Host; checklist G423.) In `token`
 mode, the first `X-Trust-Token` header name is matched
 ASCII-case-insensitively, while its value is byte-exact and is not trimmed. An
 exact primary web token grants Admin. Otherwise, an exact enabled pairing token
@@ -7799,6 +7828,17 @@ POST-policy denials are JSON with `Content-Type: application/json`, `ok:
 false`, a stable `denial_code`, and the documented error text. Admission proves
 only request framing, origin, and body shape; route authentication,
 authorization, and semantic validation remain separate mandatory checks.
+
+A runtime's own POSTs to another runtime meet these rules from another
+computer. Runtime Cloud's dispatch, control proxy and I/O configuration proxy,
+`/api/control/proxy`, the Web IDE's deploy to another runtime and the probe
+`/api/probe` send `Content-Type: application/json` and name the other runtime
+in `Host` and `Origin`, as its own pages do. `Host` is the host of the address
+that the request gives or discovery announces, with its port as written and an
+IPv6 address in brackets; `Origin` is that address's scheme with that host.
+(3 December 2026: Runtime Cloud's dispatch and control proxy and the probe sent
+no `Origin`, so a runtime on another computer refused them with 403, and the
+I/O configuration proxy sent none either; checklist G419e.)
 
 Shared web helper grammar is deterministic:
 
@@ -8053,7 +8093,20 @@ Rules:
   `/api/probe` accepts exactly `POST /api/probe`, whose JSON body
   carries `url`, `username` and `password`; credentials never travel in the URL,
   and every other request on that path, a GET or any request that carries a
-  query string, is refused with `405`.
+  query string, is refused with `405`. The probe makes the runtime send a
+  request, with the credentials it is given, so it takes the POST admission
+  rules of section 6.9.7 before it reads its body, as a route that changes the
+  runtime does: another site's page is refused with 403, and a body that is not
+  JSON with 415. `url` is the probed runtime's web origin: `http://` or
+  `https://`, a host (a name of ASCII letters, digits, `-`, `.` and `_`, an IPv4
+  address, or an IPv6 address in brackets) and an optional port up to 65535,
+  with at most one terminal slash. Anything else, a path, a query, a fragment or
+  user-info included, is refused with 400 and `invalid url`, and nothing is
+  sent. The probe then sends its `status` request to `<origin>/api/control`.
+  (3 December 2026, checklist G427: the probe took neither rule, so another
+  site's page could make a runtime post to its own routes, for example with the
+  `url` `http://127.0.0.1:8080/api/setup/apply#`, whose fragment the request
+  drops.)
 - A resolved service replaces the entry with the same runtime ID and receives a
   fresh observation timestamp. A removal event matches the exact entry ID or
   runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix
@@ -8344,7 +8397,8 @@ Dispatch evaluates the selected target before any operation. An unreachable
 target or exhausted bounded query budget returns a visible denial and must not
 fall back to applying the request on the local runtime. A local target remains
 operational when an unrelated peer is partitioned. A successful remote status,
-configuration, or I/O proxy request returns the remote payload. Configuration
+configuration, or I/O proxy request returns the remote payload. A remote request
+names the target runtime in `Host` and `Origin` (section 6.9.7). Configuration
 dispatch preserves one request correlation through the target control audit,
 and both successful and failed target operations retain their matching audit
 identity and semantic result.

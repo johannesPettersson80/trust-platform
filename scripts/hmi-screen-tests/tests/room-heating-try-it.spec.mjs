@@ -66,9 +66,11 @@ test("room heating, Try it steps 1 and 4: the sequence heats the room, low water
   await expect(
     page.locator('[data-part="alarm-row"][data-alarm="Main.LSL101.SwitchAlarm"] [data-alarm-action="acknowledge"]'),
   ).toBeVisible({ timeout: 15_000 });
-  while ((await acknowledge.count()) > 0) {
+  // One press each: a row keeps its button until the runtime's next summary, and a second press of it is refused
+  // (checklist G421).
+  for (let waiting = await acknowledge.count(); waiting > 0; waiting = await acknowledge.count()) {
     await acknowledge.first().click();
-    await page.waitForTimeout(500);
+    await expect.poll(() => acknowledge.count(), { timeout: 15_000 }).toBeLessThan(waiting);
   }
   await press(page, "Reset");
   await expect(page.locator('[data-object="value-1"]')).toContainText("Idle", { timeout: 15_000 });

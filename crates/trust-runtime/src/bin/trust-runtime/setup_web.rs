@@ -205,7 +205,8 @@ pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
         Arc::new(DiscoveryState::new()),
     )?;
 
-    let token = if options.token_required {
+    let token_required = options.token_required;
+    let token = if token_required {
         Some(generate_token()?)
     } else {
         None
@@ -223,6 +224,13 @@ pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
     print_setup_urls(&state, &announcement);
     let server = Server::http(&listen).map_err(|err| anyhow::anyhow!("setup web bind: {err}"))?;
     for mut request in server.incoming_requests() {
+        // Before routing, the runtime's request rules (specification 22, "Browser setup
+        // admission"): a page of another site can neither read the defaults nor apply setup.
+        if let Err(refusal) = trust_runtime::web::browser_setup_admission(&request, token_required)
+        {
+            let _ = request.respond(refusal);
+            continue;
+        }
         let path = request.url().to_string();
         let (path, query) = split_query(&path);
         let method = request.method().clone();

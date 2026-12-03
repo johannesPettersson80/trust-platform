@@ -23,6 +23,7 @@ use core::marker::PhantomData;
 use smol_str::SmolStr;
 use trust_plc_abi as abi;
 
+use super::values::Types;
 use crate::error::RuntimeError;
 use crate::stdlib::conversions::ConversionProfile;
 
@@ -924,9 +925,12 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
-    /// Every type's name and detail inside their sections; returns the number of types.
+    /// Every type's name and detail inside their sections, and each dimension of an array with its
+    /// lower bound at most its upper bound and at most `i64::MAX` below it, as an open array's
+    /// sentinel `(0, i64::MAX)` is (§5.8); returns the number of types.
     fn check_types(&self) -> Result<u32, ImageError> {
         let types = self.table::<TypeRecord>()?;
+        let reader = Types::of(self).map_err(|_| ImageError::Table(SectionId::Types))?;
         let types_bytes = self.section_bytes(SectionId::Types).len() as u64;
         for (index, ty) in (0u32..).zip(types.iter()) {
             if ty.name != 0 && self.string(ty.name).is_none() {
@@ -934,6 +938,20 @@ impl<'a> Image<'a> {
             }
             if u64::from(ty.detail) > types_bytes {
                 return Err(record(SectionId::Types, index, "detail outside TYPES"));
+            }
+            if ty.kind == type_kind::ARRAY {
+                let (_, mut dimensions) = reader
+                    .array(&ty)
+                    .map_err(|_| record(SectionId::Types, index, "detail outside TYPES"))?;
+                if !dimensions
+                    .all(|(lower, upper)| upper.checked_sub(lower).is_some_and(|span| span >= 0))
+                {
+                    return Err(record(
+                        SectionId::Types,
+                        index,
+                        "array bounds out of order or too wide",
+                    ));
+                }
             }
         }
         Ok(types.len())

@@ -30,8 +30,10 @@ fn problems(objects: &str) -> Vec<(String, Option<String>, String)> {
     check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage(),
+        },
     )
     .into_iter()
     .map(|problem| (problem.object, problem.property, problem.message))

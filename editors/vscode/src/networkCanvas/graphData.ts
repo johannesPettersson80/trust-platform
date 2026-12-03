@@ -58,6 +58,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
     statePill: rt.statePill,
     look: rt.look,
     summary: rt.summary,
+    hover: rt.hover,
     endpoints: rt.endpoints.map((ep) => ({
       id: ep.id,
       kind: ep.kind,
@@ -77,6 +78,9 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       draft: ep.draft,
       stateWord: ep.stateWord,
       hoverText: ep.hoverText,
+      roleWord: ep.roleWord,
+      roleCaption: ep.roleCaption,
+      hover: ep.hover,
       children: ep.children ? ep.children.map((s) => ({ ...s })) : undefined,
     })),
   };
@@ -120,6 +124,7 @@ export function canvasGraph(
       look: host.look,
       kindLabel: host.kindLabel,
       summary: host.summary,
+      hover: host.hover,
       runtimes: host.runtimes.map(mapRuntime),
       containers: host.containers.map((container) => ({
         id: container.id,
@@ -128,6 +133,7 @@ export function canvasGraph(
         status: container.status,
         kindLabel: container.kindLabel,
         summary: container.summary,
+        hover: container.hover,
         runtimes: container.runtimes.map(mapRuntime),
       })),
     })),

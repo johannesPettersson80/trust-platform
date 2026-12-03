@@ -279,7 +279,7 @@ pub(super) fn handle_post_dispatch(
             ctx.site,
             ctx.profile.requires_secure_transport(),
         ) {
-            let mut remote = agent.post(&url).header("Content-Type", "application/json");
+            let mut remote = post_to_runtime(&agent, &url);
             if let Some(token) = request_token.as_deref() {
                 remote = remote.header("X-Trust-Token", token);
             }

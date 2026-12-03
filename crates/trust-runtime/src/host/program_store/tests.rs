@@ -458,6 +458,48 @@ fn an_install_into_a_store_takes_the_next_sequence() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// Spec 34 §11.2 (a deployment copies the running bundle) and spec 39 §16.4 item 6 (an installation
+/// carries no HMI and leaves the active one as it is): an install into a store keeps the running
+/// bundle's HMI in the new bundle, the active bundle in `hmi/` and the previous one in
+/// `.hmi-previous/`, which the web server reads through `current`. Wrong behaviour: the new bundle
+/// copies only the runtime's files, so the runtime serves no HMI from the moment `current` moves,
+/// and the HMI is lost once the old bundle is removed.
+#[test]
+fn an_install_into_a_store_keeps_the_hmi_of_the_running_bundle() {
+    let root = scratch("install-keeps-hmi");
+    let first = compile(EMPTY_PROGRAM);
+    let bundle = first_deployment(&root, "first", &first);
+    let hmi = [
+        ("hmi/screen.toml", "format = 1\n"),
+        ("hmi/pages/overview.toml", "title = \"Overview\"\n"),
+        (".hmi-previous/hmi/screen.toml", "format = 1\n"),
+        (
+            ".hmi-previous/hmi/pages/overview.toml",
+            "title = \"Before\"\n",
+        ),
+    ];
+    for (path, text) in hmi {
+        let file = bundle.join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("create the HMI folders");
+        fs::write(file, text).expect("write an HMI file");
+    }
+    let project = root.join(CURRENT_LINK);
+    install(&project, &compile(COUNTING_PROGRAM)).expect("the program installs");
+    assert_ne!(
+        resolved(&project),
+        resolved(&bundle),
+        "current names the new bundle"
+    );
+    for (path, text) in hmi {
+        assert_eq!(
+            fs::read_to_string(project.join(path)).ok().as_deref(),
+            Some(text),
+            "{path}"
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
 /// Spec 11 §6.7.1 and 34 §11.2 (decision G13): the new program's warm start must restore the retained
 /// values of the retain file, and a value it cannot restore refuses the install before any write. The
 /// old program saves `r` as 100; the new one declares `r` as `INT(0..10)`, the subrange the spec gives

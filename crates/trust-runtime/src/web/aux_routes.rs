@@ -175,6 +175,13 @@ pub(super) fn handle_aux_route(
             ));
             return AuxRouteOutcome::Handled;
         }
+        // The probe makes this runtime send a request with the credentials it is given, so it takes
+        // the POST admission rules before it reads its body, as a route that changes the runtime
+        // does: another site's page must not drive it (§6.9.7, checklist G427).
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let payload: ProbeRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
             Ok(value) => value,
             Err(error) => {
@@ -182,10 +189,9 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
-        let target = payload.url.trim();
-        let target = if target.starts_with("http://") || target.starts_with("https://") {
-            target.trim_end_matches('/').to_string()
-        } else {
+        // A runtime's web origin and nothing more: a path, a query or a fragment would send the
+        // probe's request to another route than `/api/control` (checklist G427).
+        let Some(target) = runtime_web_origin(&payload.url) else {
             let response =
                 Response::from_string(json!({ "ok": false, "error": "invalid url" }).to_string())
                     .with_status_code(400);
@@ -541,9 +547,7 @@ fn probe_remote_runtime(
         .build();
     let agent: ureq::Agent = config.into();
     let body = json!({ "id": 1u64, "type": "status" }).to_string();
-    let mut probe_request = agent
-        .post(&control_url)
-        .header("Content-Type", "application/json");
+    let mut probe_request = post_to_runtime(&agent, &control_url);
     if !username.is_empty() {
         let auth = STANDARD.encode(format!("{username}:{password}"));
         probe_request = probe_request.header("Authorization", &format!("Basic {auth}"));
@@ -638,7 +642,7 @@ pub(super) fn proxy_remote_post(
         .http_status_as_error(false)
         .build();
     let agent: ureq::Agent = config.into();
-    let mut request = agent.post(&url).header("Content-Type", "application/json");
+    let mut request = post_to_runtime(&agent, &url);
     if let Some(token) = request_token
         .map(str::trim)
         .filter(|value| !value.is_empty())
