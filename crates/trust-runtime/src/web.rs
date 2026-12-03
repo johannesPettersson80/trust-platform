@@ -93,6 +93,7 @@ mod runtime_cloud_helpers;
 mod runtime_cloud_routes;
 mod runtime_cloud_state;
 mod server;
+mod setup_admission;
 mod setup_support;
 mod ui_routes;
 mod web_helpers;
@@ -127,6 +128,7 @@ use runtime_cloud_routes::{
 };
 use runtime_cloud_state::*;
 pub use server::{start_web_server, start_web_server_with_mode, WebServer};
+pub use setup_admission::browser_setup_admission;
 use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;
