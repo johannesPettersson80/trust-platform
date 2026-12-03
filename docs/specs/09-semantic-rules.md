@@ -464,7 +464,7 @@ Ambiguous identifiers caused by multiple USING directives must be qualified with
 | FINAL class | Cannot extend a FINAL class |
 | Abstract instantiation | Cannot instantiate ABSTRACT class |
 | Abstract class | ABSTRACT class must declare at least one ABSTRACT method (IEC 61131-3 Ed.3 §6.6.5.8.2) |
-| Inherited name conflict | Derived class declares a variable that conflicts with inherited variables (except PRIVATE) or a method with the name of an inherited variable (IEC 61131-3 Ed.3 §6.6.5.5.5) |
+| Inherited name conflict | A derived class or function block declares a variable named like a variable of its base chain (a `PRIVATE` one excepted), a method or property named like one, or a variable named like a property of the chain (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2, §6.6.7.2.8, §6.6.7.2.9 item 3; specification 04, rule 6 of sections 3 and 5) |
 
 ```
 CLASS A EXTENDS B

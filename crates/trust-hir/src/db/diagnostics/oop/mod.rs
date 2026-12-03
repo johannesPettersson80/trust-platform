@@ -49,13 +49,6 @@ pub(in crate::db) fn check_class_semantics(
             .map(|sym| sym.id)
             .collect();
 
-        let declared_vars: Vec<SymbolId> = symbols
-            .iter()
-            .filter(|sym| sym.parent == Some(class_id))
-            .filter(|sym| matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant))
-            .map(|sym| sym.id)
-            .collect();
-
         modifiers::check_class_modifiers(
             symbols,
             class_symbol,
@@ -101,16 +94,9 @@ pub(in crate::db) fn check_class_semantics(
             }
         }
 
-        let inherited_vars = collect_inherited_variables(symbols, class_id);
         let inherited_methods = collect_inherited_methods(symbols, class_id);
 
-        shadowing::check_member_shadowing(
-            symbols,
-            &declared_vars,
-            &declared_methods,
-            &inherited_vars,
-            diagnostics,
-        );
+        shadowing::check_inherited_names(symbols, class_id, diagnostics);
 
         overrides::check_method_overrides(
             symbols,
@@ -307,6 +293,7 @@ pub(in crate::db) fn check_extends_implements_semantics(
                         "function block inheritance cycle detected",
                     );
                 }
+                shadowing::check_inherited_names(symbols, fb_id, diagnostics);
             }
             _ => {}
         }
@@ -440,35 +427,6 @@ fn extends_chain_cycle(
         current = Some(base_id);
     }
     false
-}
-
-pub(in crate::db) fn collect_inherited_variables(
-    symbols: &SymbolTable,
-    class_id: SymbolId,
-) -> FxHashMap<SmolStr, SymbolId> {
-    let mut vars = FxHashMap::default();
-    let mut visited = FxHashSet::default();
-    let mut current = resolve_extends_symbol(symbols, class_id);
-    while let Some(base_id) = current {
-        if !visited.insert(base_id) {
-            break;
-        }
-        for sym in symbols.iter() {
-            if sym.parent != Some(base_id) {
-                continue;
-            }
-            if !matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant) {
-                continue;
-            }
-            if !member_is_inherited(symbols, sym, class_id) {
-                continue;
-            }
-            let key = normalize_member_name(sym.name.as_str());
-            vars.entry(key).or_insert(sym.id);
-        }
-        current = resolve_extends_symbol(symbols, base_id);
-    }
-    vars
 }
 
 pub(in crate::db) fn collect_inherited_methods(

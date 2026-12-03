@@ -845,3 +845,29 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
   - Completion offers what an `INTERNAL` namespace holds where code may name it, the parent included.
 - Reason:
   - The figure is the standard's rule, and its separate column for the parent says that an `INTERNAL` namespace is internal to its parent, as a nested module that only its owner uses. Keeping a sibling out follows the figure's "All Namespaces except parent namespace" column literally.
+
+## 2026-12-03 - Unique names along a function block's base chain
+
+- Area: function block inheritance (`FUNCTION_BLOCK ... EXTENDS ...`): the names of the derived
+  block's variables, methods and properties
+- IEC context: IEC 61131-3 Ed.3 §6.6.7.2.8 says that "The inheritance of function block is like the
+  inheritance of classes". For a class, §6.6.5.5.5 item 1 makes an error of a variable "with the
+  name of a variable already contained in its base class, whether defined there or inherited", and
+  adds "This rule does not apply on PRIVATE variables"; item 2 makes an error of a method with such
+  a name. §6.6.7.2.9, on `SUPER()` in a derived block's body, says in item 3 that "The names of the
+  variables in the base and the derived function blocks shall be unique", without the exception.
+- Decision:
+  - A derived function block follows the class rule: it may not declare a variable named like a
+    variable of its base chain, nor a method or property named like one, and a `PRIVATE` variable
+    of the base chain leaves its name free (specification 04, rule 6 of sections 3 and 5).
+  - "Contained in its base class" covers each variable of the base chain that is not `PRIVATE`,
+    whether the derived block inherits it or not: an `INTERNAL` variable of a base in another
+    namespace reserves its name.
+  - Item 3's "variables" include a base's `VAR_TEMP` variables under the IEC rules; the CODESYS
+    profile leaves their names free (`docs/IEC_DEVIATIONS.md` DEV-050).
+- Reason:
+  - §6.6.7.2.8 gives function blocks the class rules, and a `PRIVATE` variable is named only by its
+    own block, so no name of the derived block can be taken for it. Reading item 3 without the
+    exception would make a block stricter than a class for no gain.
+  - An `INTERNAL` variable is named as `instance.name` inside its namespace, so a derived variable
+    of that name would give the access two meanings there; item 1 exempts only `PRIVATE`.
