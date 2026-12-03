@@ -7,6 +7,7 @@
 use super::capability::{Argument, MethodCommand};
 use crate::{
     hmi::page_files::{HmiObject, HmiScalar},
+    hmi::write_value::{declared_capacity, text_fits},
     program_model::{ClassDef, FunctionBlockBase, FunctionBlockDef, InterfaceDef, MethodDef},
     runtime::RuntimeMetadata,
     value::Value,
@@ -128,8 +129,9 @@ pub(crate) fn declared_method_in<'a>(
 /// Validate a declared command without executing the PLC or changing any instance: `block`
 /// implements the interface, the interface declares the method, the method returns BOOL (TRUE
 /// when the instance accepts the command) and takes inputs only, and the arguments name its
-/// inputs, each fixed value fitting its type. An input the arguments leave out is no error: a call
-/// gives it the initial value the interface declares (IEC 61131-3 §6.6.1).
+/// inputs, each fixed value fitting its type, a text within its input's declared capacity, as the
+/// runtime checks it (specification 39, §21.2 item 5). An input the arguments leave out is no
+/// error: a call gives it the initial value the interface declares (IEC 61131-3 §6.6.1).
 pub fn check(
     metadata: &RuntimeMetadata,
     block: &str,
@@ -167,8 +169,12 @@ pub fn check(
         match value {
             Argument::Input { .. } => entered += 1,
             Argument::Constant(value) => {
-                convert(metadata, parameter.type_id, &scalar(value))
-                    .map_err(|e| format!("{name}: {e}"))?;
+                // The messages name the input as the method declares it, as the runtime's do.
+                let converted = convert(metadata, parameter.type_id, &scalar(value))
+                    .map_err(|e| format!("{}: {e}", parameter.name))?;
+                if let Some(capacity) = declared_capacity(metadata.registry(), parameter.type_id) {
+                    text_fits(capacity, &converted, &parameter.name)?;
+                }
             }
         }
     }
