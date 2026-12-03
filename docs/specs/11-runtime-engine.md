@@ -6790,6 +6790,49 @@ prove rendering, interaction, routing, focus, accessibility state, or
 cross-tab synchronization. Final acceptance also retains a real rendered
 screenshot or recording for the Hardware and Settings journeys.
 
+###### Unified Web IDE program sync contract
+
+While the IDE is connected to a runtime, the online status bar and the header
+show whether the runtime runs the active project's sources. The IDE server
+decides it, and the browser only asks and renders. The browser asks the runtime
+`program.sources` (specification 34 §11.2) through the connection that carries
+its status requests. It sends the result, or `null` when the runtime did not
+answer, with the text of each open tab that holds unsaved changes, to
+`POST /api/ide/sync-status`, which a session of either role may call. A body
+over 1 MiB is refused with 413, and an unsaved text longer than the IDE's file
+limit with `too_large`.
+
+The server takes the project's sources as its build collects and labels them:
+the files of its `src` folder and of its local package dependencies, each
+labelled by its path under the project folder with `/` separators
+(specification 44 §5.3). An open tab's unsaved text takes the place of its
+saved file's text, and a tab of a file that the build does not compile changes
+nothing. The answer is `{state, changed, complete}`, where `state` is:
+
+- `in_sync` when the hash of those sources (specification 44 §5.2) is the
+  program's `source_sha256`, also for a program that holds no texts;
+- `modified` otherwise. `changed` names each file that differs, sorted by path,
+  with its change: `modified` for a file of both whose text's SHA-256 differs
+  from the program's, `added` for a source of the project that the program
+  lacks, and `removed` for a file of the program that the project lacks.
+  `complete` is false when the program holds no text of a file that the
+  project also has (specification 44 §5.3), so that whether that file differs
+  cannot be told; it is otherwise true;
+- `not_deployed` when the runtime holds no program;
+- `unknown` when the runtime did not answer `program.sources`, as a runtime of
+  an older version does not.
+
+The badge reads In sync, Modified (with the number of changed files in the
+header), Not deployed or Unknown, and Checking until the first answer. Its
+popover names up to 12 changed files, each opening its file, and says when the
+list is incomplete; for an unknown state it shows the runtime's error. The
+browser asks again when it connects or reconnects, when the runtime's state
+changes (after a restart, for example), when a file is saved, when a tab gains
+or loses unsaved changes, when another project opens, and after a build or a
+deployment. (2 December 2026: the badge compared the open tabs with the sources
+of the last deployment made from the same browser session, and so showed Not
+deployed for a running program started any other way.)
+
 ###### Standalone configuration UI workspace contract
 
 The standalone configuration UI projects the current product mode, planned

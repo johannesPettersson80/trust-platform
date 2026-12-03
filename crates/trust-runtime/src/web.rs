@@ -106,7 +106,7 @@ use hmi_display::{handle_hmi_route, HmiRouteContext, HmiRouteOutcome};
 pub use hmi_operate::SESSION_COOKIE as HMI_SESSION_COOKIE;
 use hmi_operate::{handle_hmi_operate_route, HmiOperateContext, HmiOperateOutcome};
 use http_post_policy::{api_post_policy_check, json_body_error_response, read_json_body};
-use ide::{IdeError, IdeRole, WebIdeFrontendTelemetry, WebIdeState};
+use ide::{IdeError, IdeRole, IdeSyncRequest, WebIdeFrontendTelemetry, WebIdeState};
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
 use ide_tasks::*;
 use models::*;

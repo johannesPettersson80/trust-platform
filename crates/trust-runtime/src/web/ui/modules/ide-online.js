@@ -30,12 +30,13 @@ const onlineState = {
   discoveryTimer: null,
   statusTimer: null,
   scanning: false,
-  deployedHash: null,
   builtHash: null,
-  localHash: null,
-  deployedFileHashes: {},
   changedFiles: [],
-  syncStatus: "not-deployed",
+  syncStatus: null,
+  syncComplete: true,
+  syncError: "",
+  syncFailed: false,
+  syncSequence: 0,
   syncPopoverOpen: false,
   dialogError: "",
 };
@@ -377,6 +378,7 @@ async function onlinePollStatus() {
         credentials: onlineConnectionCredentials(),
       },
     );
+    const previousRuntimeStatus = onlineState.runtimeStatus;
     onlineState.connected = true;
     onlineState.connectionState = "online";
     onlineState.reconnectStartedMs = 0;
@@ -386,6 +388,9 @@ async function onlinePollStatus() {
     onlineState.latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     onlineUpdateStatusBar();
     onlineNotifyConnected(previous);
+    if (previous !== "online" || previousRuntimeStatus !== onlineState.runtimeStatus) {
+      void onlineUpdateSyncStatus();
+    }
   } catch (err) {
     const now = Date.now();
     if (!onlineState.reconnectStartedMs) {
@@ -542,7 +547,7 @@ async function onlineConnect(address, name, options = {}) {
     }
     setStatus(`Connected to ${resolvedName}`);
 
-    onlineUpdateSyncStatus();
+    void onlineUpdateSyncStatus();
     onlineNotifyConnected(previous);
     return true;
   } catch (err) {
@@ -591,11 +596,12 @@ function onlineDisconnect() {
   onlineState.reconnectStartedMs = 0;
   onlineState.reconnectError = "";
   onlineState.dialogError = "";
-  onlineState.syncStatus = "not-deployed";
-  onlineState.deployedHash = null;
+  onlineState.syncStatus = null;
   onlineState.builtHash = null;
-  onlineState.deployedFileHashes = {};
   onlineState.changedFiles = [];
+  onlineState.syncComplete = true;
+  onlineState.syncError = "";
+  onlineState.syncFailed = false;
   onlineState.syncPopoverOpen = false;
   onlineStopStatusPolling();
 
@@ -821,10 +827,7 @@ async function onlineDeployFlow() {
     });
 
     if (deployResult && deployResult.ok) {
-      onlineState.deployedFileHashes = onlineHashesFromSources(sources);
-      onlineState.deployedHash = onlineHashFileMap(onlineState.deployedFileHashes);
-      onlineState.localHash = onlineComputeLocalHash();
-      onlineUpdateSyncStatus();
+      void onlineUpdateSyncStatus();
       if (typeof showIdeToast === "function") showIdeToast("Deployed successfully. Program running.", "success");
       setStatus("Deployed successfully.");
       return;
@@ -839,7 +842,9 @@ async function onlineDeployFlow() {
   }
 }
 
-// ── Sync Status (US-5.3) ──────────────────────────────
+// ── Build before deploy ───────────────────────────────
+// The deploy flow builds first when the open tabs changed since the IDE's last build. This rule is
+// logic that moves to Rust with the deploy flow (F16 debt); the sync status below does not use it.
 
 function onlineHashText(input) {
   const text = String(input || "");
@@ -876,67 +881,79 @@ function onlineCurrentOpenFileHashes() {
   return hashes;
 }
 
-function onlineHashesFromSources(sources) {
-  const hashes = {};
-  if (!Array.isArray(sources)) return hashes;
-  for (const source of sources) {
-    const path = String(source?.path || "").trim();
-    if (!path) continue;
-    hashes[path] = onlineHashText(source?.content ?? "");
-  }
-  return hashes;
-}
-
-function onlineComputeChangedFiles(currentHashes) {
-  const current = currentHashes && typeof currentHashes === "object" ? currentHashes : {};
-  const deployed = onlineState.deployedFileHashes && typeof onlineState.deployedFileHashes === "object"
-    ? onlineState.deployedFileHashes
-    : {};
-  const changed = new Set();
-  for (const [path, hash] of Object.entries(current)) {
-    if (deployed[path] !== hash) changed.add(path);
-  }
-  if (typeof state === "object" && state && state.openTabs instanceof Map) {
-    for (const [path, tab] of state.openTabs.entries()) {
-      if (tab?.dirty) changed.add(path);
-    }
-  }
-  return Array.from(changed).sort((a, b) => a.localeCompare(b));
-}
-
 function onlineComputeLocalHash() {
   return onlineHashFileMap(onlineCurrentOpenFileHashes());
 }
 
-function onlineUpdateSyncStatus() {
+// ── Sync Status (specification 11, "Unified Web IDE program sync contract") ──
+// The IDE server decides the status. This module asks the runtime for the sources of its program,
+// forwards the answer with the open tabs' unsaved texts, and renders the server's answer.
+
+function onlineUnsavedSources() {
+  const unsaved = [];
+  if (typeof state !== "object" || !state || !(state.openTabs instanceof Map)) {
+    return unsaved;
+  }
+  for (const [path, tab] of state.openTabs.entries()) {
+    if (path && tab?.dirty) {
+      unsaved.push({ path, content: String(tab.content ?? "") });
+    }
+  }
+  return unsaved;
+}
+
+async function onlineUpdateSyncStatus() {
+  const sequence = ++onlineState.syncSequence;
   if (!onlineState.connected) {
-    onlineState.syncStatus = "not-deployed";
-    onlineState.changedFiles = [];
     onlineUpdateSyncBadge();
     return;
   }
-  const currentHashes = onlineCurrentOpenFileHashes();
-  const currentHash = onlineHashFileMap(currentHashes);
-  onlineState.localHash = currentHash;
-  if (!onlineState.deployedHash) {
-    onlineState.syncStatus = "not-deployed";
-    onlineState.changedFiles = [];
-  } else {
-    const changedFiles = onlineComputeChangedFiles(currentHashes);
-    onlineState.changedFiles = changedFiles;
-    onlineState.syncStatus = changedFiles.length > 0 ? "modified" : "in-sync";
+  let programSources = null;
+  let error = "";
+  try {
+    programSources = await runtimeControlRequest(
+      { id: 1, type: "program.sources" },
+      {
+        target: onlineState.targetIsRemote ? onlineNormalizeTarget(onlineState.target) : null,
+        timeoutMs: 2500,
+        credentials: onlineConnectionCredentials(),
+      },
+    );
+  } catch (err) {
+    error = String(err?.message || err || "");
   }
+  let sync = null;
+  let failed = false;
+  try {
+    sync = await apiJson("/api/ide/sync-status", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({ program_sources: programSources, unsaved: onlineUnsavedSources() }),
+      timeoutMs: 5000,
+    });
+  } catch (err) {
+    error = String(err?.message || err || "");
+    failed = true;
+  }
+  if (sequence !== onlineState.syncSequence) return;
+  onlineState.syncStatus = sync?.state || "unknown";
+  onlineState.changedFiles = Array.isArray(sync?.changed) ? sync.changed : [];
+  onlineState.syncComplete = sync?.complete !== false;
+  onlineState.syncError = error;
+  onlineState.syncFailed = failed;
   onlineUpdateSyncBadge();
 }
 
 function onlineSyncLabel() {
-  if (onlineState.syncStatus === "in-sync") return "In sync";
+  if (onlineState.syncStatus === "in_sync") return "In sync";
   if (onlineState.syncStatus === "modified") return "Modified";
-  return "Not deployed";
+  if (onlineState.syncStatus === "not_deployed") return "Not deployed";
+  if (onlineState.syncStatus === "unknown") return "Unknown";
+  return "Checking";
 }
 
 function onlineSyncClass() {
-  if (onlineState.syncStatus === "in-sync") return "sync-ok";
+  if (onlineState.syncStatus === "in_sync") return "sync-ok";
   if (onlineState.syncStatus === "modified") return "sync-modified";
   return "sync-none";
 }
@@ -956,18 +973,33 @@ function onlineRenderSyncPopover() {
   const syncLabel = onlineSyncLabel();
   const className = onlineSyncClass();
   let html = `<div class="ide-sync-popover-head"><span class="online-sync-badge ${className}">${escapeHtml(syncLabel)}</span></div>`;
-  if (onlineState.syncStatus === "in-sync") {
-    html += '<p class="muted">Runtime matches local project.</p>';
+  if (onlineState.syncStatus === "in_sync") {
+    html += '<p class="muted">The runtime runs the project\'s sources.</p>';
   } else if (onlineState.syncStatus === "modified") {
+    html += '<p class="muted">The runtime\'s program was built from other sources.</p>';
     const changed = onlineState.changedFiles.slice(0, 12);
-    html += `<p class="muted">${changed.length} changed file(s) since last deploy.</p>`;
-    html += '<ul class="ide-sync-popover-list">';
-    for (const filePath of changed) {
-      html += `<li><button type="button" data-sync-open-file="${escapeAttr(filePath)}">${escapeHtml(filePath)}</button></li>`;
+    if (changed.length > 0) {
+      html += '<ul class="ide-sync-popover-list">';
+      for (const file of changed) {
+        const filePath = String(file?.path || "");
+        const change = String(file?.change || "");
+        const disabled = change === "removed" ? " disabled" : "";
+        html += `<li><button type="button" data-sync-open-file="${escapeAttr(filePath)}"${disabled}>${escapeHtml(filePath)} <span class="muted">${escapeHtml(change)}</span></button></li>`;
+      }
+      html += "</ul>";
     }
-    html += "</ul>";
-  } else {
-    html += '<p class="muted">Project has not been deployed to this runtime.</p>';
+    if (!onlineState.syncComplete) {
+      html += '<p class="muted">The program holds no text of some of its files, so those files cannot be compared one by one.</p>';
+    }
+  } else if (onlineState.syncStatus === "not_deployed") {
+    html += '<p class="muted">The runtime holds no program.</p>';
+  } else if (onlineState.syncStatus === "unknown") {
+    html += onlineState.syncFailed
+      ? '<p class="muted">The IDE could not compare the project with the runtime\'s program.</p>'
+      : '<p class="muted">The runtime did not report the sources of its program.</p>';
+    if (onlineState.syncError) {
+      html += `<p class="muted">${escapeHtml(onlineState.syncError)}</p>`;
+    }
   }
   html += `<div class="ide-sync-popover-actions"><button type="button" class="btn secondary" id="syncPopoverDeployBtn">Deploy Now</button></div>`;
   popover.innerHTML = html;
@@ -1108,29 +1140,26 @@ function onlineInit() {
   });
 
   document.addEventListener("ide-file-saved", () => {
-    if (onlineState.connected) onlineUpdateSyncStatus();
+    if (onlineState.connected) void onlineUpdateSyncStatus();
   });
   document.addEventListener("ide-tab-dirty-change", () => {
-    if (onlineState.connected) onlineUpdateSyncStatus();
-  });
-  document.addEventListener("ide-active-path-change", () => {
-    if (onlineState.connected) onlineUpdateSyncStatus();
+    if (onlineState.connected) void onlineUpdateSyncStatus();
   });
   document.addEventListener("ide-project-changed", () => {
     onlineState.syncPopoverOpen = false;
-    onlineState.deployedHash = null;
     onlineState.builtHash = null;
-    onlineState.deployedFileHashes = {};
     onlineState.changedFiles = [];
-    onlineState.localHash = null;
-    onlineState.syncStatus = "not-deployed";
-    onlineUpdateSyncStatus();
+    onlineState.syncComplete = true;
+    onlineState.syncError = "";
+    onlineState.syncFailed = false;
+    onlineState.syncStatus = null;
+    void onlineUpdateSyncStatus();
   });
   document.addEventListener("ide-task-complete", (event) => {
     const detail = event?.detail || {};
     if (detail.kind !== "build" || !detail.success) return;
     onlineState.builtHash = onlineComputeLocalHash();
-    onlineUpdateSyncStatus();
+    void onlineUpdateSyncStatus();
     onlineUpdateDeployButtonState();
   });
 
