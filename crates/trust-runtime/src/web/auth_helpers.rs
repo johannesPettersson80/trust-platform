@@ -63,27 +63,31 @@ fn resolve_web_role(
 }
 
 /// Whether `local` authentication makes a request's client Admin (specification 11 §6.9.7): its
-/// socket peer is a loopback address, and its `Host`, when it carries one, names the server by an
-/// IP address, as `localhost` or as a name under `localhost`. A web page whose own name an
-/// attacker has re-resolved to a loopback address (DNS rebinding) connects from loopback, but its
-/// browser names the server by the page's name, so the page is no local client.
+/// socket peer is a loopback address, and its `Host`, when it carries one, names the server by a
+/// loopback address or as `localhost`. A web page whose own name an attacker has re-resolved to a
+/// loopback address (DNS rebinding) connects from loopback, but its browser names the server by
+/// the page's name, so the page is no local client.
 fn is_local_client(request: &tiny_http::Request) -> bool {
     request
         .remote_addr()
         .is_some_and(|addr| addr.ip().is_loopback())
-        && header_value(request, "Host").is_none_or(|host| host_names_no_other_site(&host))
+        && header_value(request, "Host").is_none_or(|host| host_names_this_computer(&host))
 }
 
-/// Whether a `Host` value, with or without its port, is an IP address, `localhost` or a name under
-/// `localhost` (RFC 6761 §6.3): names under which no other site's page can be served.
-fn host_names_no_other_site(host: &str) -> bool {
+/// Whether a `Host` value, with or without its port, names this computer: a loopback IPv4
+/// address, the bracketed IPv6 loopback address or `localhost`. No other site's page is served
+/// under these names, and a client of another computer that a forwarder on this one passes on
+/// names the forwarder's own address instead.
+fn host_names_this_computer(host: &str) -> bool {
     let is_port = |port: &str| {
         (1..=5).contains(&port.len()) && port.bytes().all(|byte| byte.is_ascii_digit())
     };
     if let Some(rest) = host.strip_prefix('[') {
         return rest.split_once(']').is_some_and(|(address, port)| {
             (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
-                && address.parse::<std::net::Ipv6Addr>().is_ok()
+                && address
+                    .parse::<std::net::Ipv6Addr>()
+                    .is_ok_and(|address| address.is_loopback())
         });
     }
     let name = match host.split_once(':') {
@@ -91,12 +95,10 @@ fn host_names_no_other_site(host: &str) -> bool {
         Some(_) => return false,
         None => host,
     };
-    let suffix = b".localhost";
-    let bytes = name.as_bytes();
-    name.parse::<std::net::Ipv4Addr>().is_ok()
-        || name.eq_ignore_ascii_case("localhost")
-        || (bytes.len() > suffix.len()
-            && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix))
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 pub(super) fn auth_error_response(error: &str) -> Response<std::io::Cursor<Vec<u8>>> {

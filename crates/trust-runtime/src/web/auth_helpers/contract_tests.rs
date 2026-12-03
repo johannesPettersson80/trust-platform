@@ -91,22 +91,20 @@ fn local_mode_grants_admin_to_ipv6_loopback() {
     assert_eq!(result, Ok((AccessRole::Admin, None)));
 }
 
-/// A loopback client that names the server by an IP address, as `localhost` or as a name under
-/// `localhost`, with or without a port, is Admin in local mode, as one that sends no `Host` is
-/// above (specification 11 §6.9.7). An address of another computer is admitted too, as an SSH
-/// tunnel to the runtime sends it: no other site's page is served under an address. Catches a rule
-/// that refuses the runtime's own computer.
+/// A loopback client that names the server by a loopback address or as `localhost`, with or
+/// without a port, is Admin in local mode, as one that sends no `Host` is above (specification 11
+/// §6.9.7). Every address of 127.0.0.0/8 is a loopback address. Catches a rule that refuses the
+/// runtime's own computer.
 #[test]
-fn local_mode_grants_admin_to_a_loopback_client_that_names_the_server_by_an_address_or_localhost() {
+fn local_mode_admits_a_loopback_client_that_names_the_server_by_loopback_or_localhost() {
     for host in [
         "127.0.0.1:8080",
         "127.0.0.1",
+        "127.0.0.2:8080",
         "[::1]:8080",
         "[::1]",
         "localhost",
         "LocalHost:80",
-        "plc.localhost:8080",
-        "192.0.2.10:8080",
     ] {
         let request = request("127.0.0.1:4100", &[("Host", host)]);
         let result = check_auth_with_role(
@@ -120,15 +118,20 @@ fn local_mode_grants_admin_to_a_loopback_client_that_names_the_server_by_an_addr
     }
 }
 
-/// A loopback client that names the server by any other name is unauthenticated in local mode: a
-/// web page whose own name an attacker has re-resolved to a loopback address (DNS rebinding)
-/// connects from loopback and its browser sends the page's name as `Host` (checklist G423). A
-/// malformed `Host` is refused too. Catches the socket alone granting Admin.
+/// A loopback client that names the server by any other name or address is unauthenticated in
+/// local mode: a web page whose own name an attacker has re-resolved to a loopback address (DNS
+/// rebinding) connects from loopback and its browser sends the page's name as `Host` (checklist
+/// G423). Another address or a name under `localhost` comes through a forwarder on the computer or
+/// a resolver that may answer for it. A malformed `Host` is refused too. Catches the socket alone
+/// granting Admin.
 #[test]
 fn local_mode_refuses_a_loopback_client_that_names_the_server_otherwise() {
     for host in [
         "attacker.example:8080",
         "attacker.example",
+        "192.0.2.10:8080",
+        "[2001:db8::1]:8080",
+        "plc.localhost:8080",
         "localhost.attacker.example",
         "localhost.",
         ".localhost",

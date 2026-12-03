@@ -253,10 +253,12 @@ Accepted keys:
 `auth` decides who may use the web pages' data and the web API:
 
 - `local`: a browser or program on the runtime's own computer is Admin without a credential when
-  it opens the runtime by an IP address or as `localhost`, for example `http://127.0.0.1:8080` or
-  `http://localhost:8080`. Under any other name, such as the computer's host name, it is refused:
-  that is how a web page of another site would reach the runtime through the browser (DNS
-  rebinding). A client on another computer is always refused.
+  it opens the runtime as `localhost` or by a loopback address, for example `http://localhost:8080`
+  or `http://127.0.0.1:8080`. Under any other name or address, such as the computer's host name,
+  it is refused: a web page of another site would reach the runtime through the browser under a
+  name of its own (DNS rebinding). A client on another computer is always refused. Behind a
+  reverse proxy or port forwarder on the runtime's computer, use `token`: every client it passes
+  on would be local.
 - `token`: every client sends the `X-Trust-Token` header with `runtime.control.auth_token` or a
   token from pairing.
 
