@@ -82,6 +82,18 @@ pub(super) fn hmi_post_policy_check(
         .map_err(|refusal| refusal.with_status_code(StatusCode(403)))
 }
 
+/// The cross-site check of the HMI's value streams (specification 39, §21.5 item 3): a request that
+/// carries `Origin` must carry the runtime's own, on the connection's scheme. Browsers let any page
+/// open a websocket to any address, so without this check another site's page could open a stream
+/// and read it. A request without `Origin`, which only a program sends, is admitted. Every refusal
+/// answers 403.
+pub(super) fn hmi_stream_policy_check(
+    request: &tiny_http::Request,
+) -> Result<(), Response<std::io::Cursor<Vec<u8>>>> {
+    post_policy_check(request, request.secure(), false, MissingOrigin::Allowed)
+        .map_err(|refusal| refusal.with_status_code(StatusCode(403)))
+}
+
 /// Runs an HMI write route behind [`hmi_post_policy_check`]: a refused request is answered at
 /// once and never reaches the route, so it has no effect.
 pub(super) fn hmi_write_route(request: tiny_http::Request, route: impl FnOnce(tiny_http::Request)) {

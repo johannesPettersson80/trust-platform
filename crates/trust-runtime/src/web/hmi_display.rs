@@ -304,6 +304,12 @@ fn shell(request: Request, exists: bool) {
 }
 
 fn open_stream(request: Request, url: &str, ctx: &HmiRouteContext<'_>) {
+    // First, so that another site's page learns neither whether it is authenticated nor which
+    // pages exist (§21.5 item 3).
+    if let Err(refusal) = super::http_post_policy::hmi_stream_policy_check(&request) {
+        let _ = request.respond(refusal);
+        return;
+    }
     if let Err(error) = authorise(&request, ctx) {
         let _ = request.respond(auth_error_response(error));
         return;
