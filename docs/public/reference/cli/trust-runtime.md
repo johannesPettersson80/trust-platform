@@ -799,9 +799,9 @@ Important control subcommands:
 - `io-unforce`
 - `restart`
 - `install <container> [--restart cold|warm] [--accept-broken-bindings]` (any `--endpoint`,
-  also `serial:///dev/ttyACM0`; a program that would break bindings of the runtime's HMI is
-  refused with `hmi_bindings_broken`, naming them, and `--accept-broken-bindings` installs it
-  all the same and prints them)
+  also `serial:///dev/ttyACM0`; a program that breaks bindings of the runtime's HMI, those that
+  the running program takes, is refused with `hmi_bindings_broken`, naming them, and
+  `--accept-broken-bindings` installs it all the same and prints them)
 - `firmware <image> [--wait <seconds>]` (a chip's truST firmware, while its program is stopped)
 - `record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` (the resource's next
   cycles, saved as a cycle trace)

@@ -84,7 +84,15 @@ pub(super) fn check_program_change(
     if let Some(updated) = hmi {
         return check_updated(updated, &program, "the new program", access, remote);
     }
-    let broken = broken_bindings(store, access, remote, &program);
+    let broken = match broken_bindings(store, access, remote, &program, running) {
+        Ok(broken) => broken,
+        Err(error) => {
+            return refuse(
+                500,
+                json!({ "ok": false, "error": format!("the HMI binding check could not run: {error}") }),
+            )
+        }
+    };
     if broken.is_empty() {
         return ProgramCheck::Proceed {
             hmi: None,

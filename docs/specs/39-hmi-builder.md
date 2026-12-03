@@ -2296,9 +2296,12 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    install` sends; specification 34 §11.2) is checked the same way, against the program image
    that its container holds, as its last check, so a program that is refused for another reason
    is refused for that reason:
-   - when bindings would break, nothing is written and the request is refused with the error
-     code `hmi_bindings_broken`; the error names each broken binding by file, line and message,
-     and the result lists them (`broken`, as above);
+   - when it breaks bindings, those that the running program takes (as above), nothing is
+     written and the request is refused with the error code `hmi_bindings_broken`; the error
+     names each broken binding by file, line and message, and the result lists them (`broken`,
+     as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is written;
    - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
      the program is installed and the reply lists the broken bindings (`broken`);
    - an installation carries no bundle: an updated bundle is deployed with the program through

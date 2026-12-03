@@ -543,15 +543,17 @@ impl RecordsPort for ControlState {
     }
 
     /// The bindings of the HMI that this runtime's web server serves which the admitted program
-    /// would break (specification 39 §16.4 item 6), read from the program's image as the web
-    /// server reads the running program's (§16.2 item 2). None while no HMI is served.
+    /// would break, those that the running program takes and it does not (specification 39 §16.4
+    /// item 6), read from the program's image as the web server reads the running program's
+    /// (§16.2 item 2). None while no HMI is served or no program runs.
     fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
         let image = trust_runtime_core::native::image::Image::parse(admitted.program)
             .map_err(|error| format!("the program image cannot be read: {error}"))?;
         let program = crate::hmi::binding_checks::RunningProgram::new(image);
+        let running = self.program_image();
         let broken = crate::control::hmi_ports::hmi_exchange(self)
             .program_change
-            .broken(&program)?;
+            .broken(&program, running.as_deref())?;
         Ok(broken
             .into_iter()
             .map(|problem| BrokenBinding {
