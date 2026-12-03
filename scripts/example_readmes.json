@@ -201,7 +201,6 @@
 
     "examples/openot_multi_program/README.md",
 
-    "examples/plant_demo/README.md",
 
     "examples/plcopen_motion_oop_feeder_axis/README.md",
 
@@ -236,18 +235,15 @@
 
 
 
-    "examples/tutorials/12_hmi_pid_process_dashboard/README.md",
 
 
 
     "examples/tutorials/22_neovim_zed_workflow/README.md",
 
-    "examples/tutorials/24_hmi_alarms/README.md",
 
     "examples/tutorials/README.md",
 
-    "examples/twincat-ads/README.md",
+    "examples/twincat-ads/README.md"
 
-    "examples/web_ui_complete_project/README.md"
   ]
 }

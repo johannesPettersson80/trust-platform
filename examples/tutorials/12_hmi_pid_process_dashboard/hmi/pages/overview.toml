@@ -178,7 +178,7 @@ size = [1220, 176]
 label = "Pressure"
 unit = "bar"
 min = 0
-max = 6
+max = 10
 span = 120
 
 [object.bind]

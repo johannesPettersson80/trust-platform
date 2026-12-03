@@ -11,7 +11,8 @@ use trust_runtime::bundle::detect_bundle_path;
 use trust_runtime::bundle_builder::collect_project_source_files;
 use trust_runtime::harness::CompileSession;
 use trust_runtime::hmi::access::config::hmi_access_from_runtime_toml;
-use trust_runtime::hmi::bundle::checks::{check_bundle, Program};
+use trust_runtime::hmi::binding_checks::Program;
+use trust_runtime::hmi::bundle::checks::check_bundle;
 use trust_runtime::hmi::bundle::HmiBundle;
 use trust_runtime::hmi::catalogue::Catalogue;
 

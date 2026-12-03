@@ -113,6 +113,7 @@ function simulatorFleet(health: string): CanvasFleet {
         look: "normal",
         kindLabel: "Computer",
         summary: [],
+        hover: [],
         containers: [],
         runtimes: [
           {
@@ -140,6 +141,7 @@ function simulatorFleet(health: string): CanvasFleet {
               { label: "State", value: health === "connected" ? "Running" : "Stopped", wide: false },
               { label: "Mode", value: health === "connected" ? "Simulation ×7 of ×10" : "Simulator", wide: false },
             ],
+            hover: [],
           },
         ],
       },
@@ -158,6 +160,13 @@ function simulatorFleet(health: string): CanvasFleet {
       draft: true,
       stateWord: "DRAFT",
       hoverText: "Pending — Draft: configure and Apply",
+      roleWord: "DRAFT",
+      roleCaption: "Draft",
+      hover: [
+        { label: "Role", value: "DRAFT", wide: false },
+        { label: "State", value: "Pending", wide: false },
+        { label: "Detail", value: "Draft: configure and Apply", wide: false },
+      ],
     },
   };
 }

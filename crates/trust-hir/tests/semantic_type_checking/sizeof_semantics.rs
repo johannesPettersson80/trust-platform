@@ -505,6 +505,61 @@ fn test_relative_layout_gives_a_nested_structure_its_padding() {
     assert!(!overlaps("%B8"));
 }
 
+/// Specification 29 §1 and specification 02 §3.6: a `STRUCT OVERLAP` is aligned to 1, so it lies
+/// at the next byte of a structure that holds it. `Ov4` is a `DINT` at `%B0` (4 bytes) and `Ov5` a
+/// `DINT` at `%B0` and a `BYTE` at `%B4` (5 bytes). A `BYTE` and then `Ov4` take 5 bytes (`Ov4` at
+/// byte 1); `Ov4` and then a `BYTE` 5 (every alignment being 1, nothing pads the end); a `BYTE`,
+/// `Ov5` and a `DINT` 12 (`Ov5` at bytes 1 to 5, the `DINT` at 8, the end at 12, a multiple of 4);
+/// and three of the first 15. Catches an overlap aligned at its `DINT` (8, 8, 16 and 24), which
+/// the bytes of the program's storage contradict.
+#[test]
+fn test_sizeof_lays_an_overlap_at_the_next_byte_in_array_bounds() {
+    let mut db = Database::new();
+    let file = FileId(0);
+    db.set_source_text(
+        file,
+        r#"
+TYPE
+    Ov4 : STRUCT OVERLAP d AT %B0 : DINT; END_STRUCT;
+    Ov5 : STRUCT OVERLAP d AT %B0 : DINT; b AT %B4 : BYTE; END_STRUCT;
+    ByteThenOv : STRUCT b : BYTE; o : Ov4; END_STRUCT;
+    OvThenByte : STRUCT o : Ov4; b : BYTE; END_STRUCT;
+    OvBetween : STRUCT b : BYTE; o : Ov5; d : DINT; END_STRUCT;
+    ThreeByteThenOv : ARRAY[0..2] OF ByteThenOv;
+END_TYPE
+
+PROGRAM Test
+VAR
+    sizeOv4 : ARRAY[1..SIZEOF(Ov4)] OF BYTE;
+    sizeOv5 : ARRAY[1..SIZEOF(Ov5)] OF BYTE;
+    sizeByteThenOv : ARRAY[1..SIZEOF(ByteThenOv)] OF BYTE;
+    sizeOvThenByte : ARRAY[1..SIZEOF(OvThenByte)] OF BYTE;
+    sizeOvBetween : ARRAY[1..SIZEOF(OvBetween)] OF BYTE;
+    sizeThree : ARRAY[1..SIZEOF(ThreeByteThenOv)] OF BYTE;
+END_VAR
+END_PROGRAM
+"#
+        .to_string(),
+    );
+
+    let symbols = db.file_symbols(file);
+    for (name, expected) in [
+        ("sizeOv4", 4),
+        ("sizeOv5", 5),
+        ("sizeByteThenOv", 5),
+        ("sizeOvThenByte", 5),
+        ("sizeOvBetween", 12),
+        ("sizeThree", 15),
+    ] {
+        let variable = symbols.iter().find(|s| s.name == name).unwrap();
+        let type_id = symbols.resolve_alias_type(variable.type_id);
+        let Type::Array { dimensions, .. } = symbols.type_by_id(type_id).unwrap() else {
+            panic!("expected array type for {name}");
+        };
+        assert_eq!(dimensions, &vec![(1, expected)], "{name}");
+    }
+}
+
 #[test]
 fn test_sizeof_result_binds_unsigned_and_warns_into_narrower_integers() {
     // CODESYS parity: SIZEOF yields an unsigned magnitude (the vendor

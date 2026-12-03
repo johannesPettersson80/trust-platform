@@ -21,6 +21,7 @@ mod ads;
 mod ads_tags;
 mod catalog;
 mod comm;
+mod controls;
 mod fleet;
 mod hosts;
 mod identify;
