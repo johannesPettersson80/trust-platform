@@ -54,6 +54,16 @@ VAR_INPUT
     Wide : Tag;
 END_VAR
 END_METHOD
+METHOD Follow : BOOL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+END_METHOD
+METHOD SetMany : BOOL
+VAR_INPUT
+    Values : ARRAY[*] OF REAL;
+END_VAR
+END_METHOD
 END_INTERFACE
 
 FUNCTION_BLOCK Pump IMPLEMENTS ISetpoint
@@ -84,6 +94,18 @@ VAR_INPUT
     Wide : Tag;
 END_VAR
     SetName := LEN(Name) > 0;
+END_METHOD
+METHOD PUBLIC Follow : BOOL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+    Follow := Leader.Q;
+END_METHOD
+METHOD PUBLIC SetMany : BOOL
+VAR_INPUT
+    Values : ARRAY[*] OF REAL;
+END_VAR
+    SetMany := TRUE;
 END_METHOD
     Running := StartCmd;
 END_FUNCTION_BLOCK
@@ -282,6 +304,8 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
         name(&[("Name", text("toolong"))]),
         name(&[("Name", text("pümp"))]),
         name(&[("Wide", text("abcd"))]),
+        command("Main.P101", "ISetpoint", "Follow", &[]),
+        command("Main.P101", "ISetpoint", "SetMany", &[]),
     ];
     for command in &commands {
         let at = path(&command.instance);
@@ -383,5 +407,19 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
             "the declarations"
         );
         assert_eq!(check(index), refused, "the image");
+    }
+    // A method that takes a function block instance or an `ARRAY[*]` has no tool entry, since its
+    // call block cannot hold the caller's variable that such an input names (§21.2 item 5). The
+    // declarations refuse it as the image does (G401).
+    for index in [16, 17] {
+        let command = &commands[index];
+        let refused = Err("HMI methods accept only input parameters".to_string());
+        assert_eq!(
+            compiled.check_command(&path(&command.instance), command),
+            refused,
+            "the declarations, {}",
+            command.method
+        );
+        assert_eq!(check(index), refused, "the image, {}", command.method);
     }
 }

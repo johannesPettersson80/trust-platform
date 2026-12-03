@@ -15,6 +15,8 @@ use crate::{
 use serde_json::{json, Value as Json};
 use std::collections::BTreeSet;
 use trust_hir::symbols::ParamDirection;
+use trust_hir::types::{ArrayDimensionExt, TypeRegistry};
+use trust_hir::Type;
 
 /// Whether a class or FB implements an interface, including inherited capabilities.
 pub fn implements(metadata: &RuntimeMetadata, block: &str, interface: &str) -> bool {
@@ -152,11 +154,11 @@ pub fn check(
             command.interface, command.method
         ));
     }
-    if method
-        .params
-        .iter()
-        .any(|p| p.direction != ParamDirection::In)
-    {
+    // A method that takes an output, an in-out, a function block instance or an `ARRAY[*]` has
+    // no tool entry in the program's image, so the runtime refuses its command (§21.2 item 5).
+    if method.params.iter().any(|p| {
+        p.direction != ParamDirection::In || !holds_a_value(metadata.registry(), p.type_id)
+    }) {
         return Err("HMI methods accept only input parameters".into());
     }
     let mut entered = 0;
@@ -182,6 +184,25 @@ pub fn check(
         return Err("One visual control supplies one entered value".into());
     }
     Ok(())
+}
+
+/// Whether an input of type `id` holds its value in the call block of the method's tool entry
+/// (specification 44 §5.7): not a function block or class instance, which a call passes as the
+/// caller's own instance, nor an `ARRAY[*]`, whose bounds the caller supplies (IEC 61131-3
+/// §6.5.3). An alias is its target's type.
+fn holds_a_value(registry: &TypeRegistry, id: trust_hir::TypeId) -> bool {
+    let mut current = id;
+    for _ in 0..16 {
+        match registry.get(current) {
+            Some(Type::Alias { target, .. }) => current = *target,
+            Some(Type::FunctionBlock { .. } | Type::Class { .. }) => return false,
+            Some(Type::Array { dimensions, .. }) => {
+                return !dimensions.iter().any(ArrayDimensionExt::is_wildcard);
+            }
+            _ => return true,
+        }
+    }
+    true
 }
 
 /// The value a control sends with its method command, checked against the control: a selector's
