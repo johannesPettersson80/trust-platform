@@ -1,10 +1,11 @@
 //! Program changes and the HMI (specification 39, §16.3, §16.4 item 6). Before a program
 //! deployment through the runtime writes anything, the active bundle's bindings are checked
 //! against the new program: the image the deployment brings, read by its symbol and type tables as
-//! the running program is (§16.2 item 2). Broken bindings refuse the deployment, unless it carries
-//! an updated bundle that passes against the new program, or accepts them; then they show as "not
-//! in running program". A deployment without an image installs no program, so only an updated
-//! bundle it carries is checked, against the running program.
+//! the running program is (§16.2 item 2). The bindings it breaks, those the running program takes
+//! and the new one does not, refuse the deployment, unless it carries an updated bundle that
+//! passes against the new program, or accepts them; then they show as "not in running program". A
+//! deployment without an image installs no program, so only an updated bundle it carries is
+//! checked, against the running program.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -83,17 +84,14 @@ pub(super) fn check_program_change(
     if let Some(updated) = hmi {
         return check_updated(updated, &program, "the new program", access, remote);
     }
-    let active = store.read(HmiBundle::read).unwrap_or_default();
-    let broken = if active.files.is_empty() {
-        Vec::new()
-    } else {
-        check_bundle_with_remote(
-            &active,
-            Catalogue::shipped(),
-            &program,
-            &access.write,
-            remote,
-        )
+    let broken = match broken_bindings(store, access, remote, &program, running) {
+        Ok(broken) => broken,
+        Err(error) => {
+            return refuse(
+                500,
+                json!({ "ok": false, "error": format!("the HMI binding check could not run: {error}") }),
+            )
+        }
     };
     if broken.is_empty() {
         return ProgramCheck::Proceed {
@@ -115,6 +113,48 @@ pub(super) fn check_program_change(
             "broken": listed(&broken),
         }),
     )
+}
+
+/// The bindings of the active bundle in `store` that `program` breaks: the problems the bundle has
+/// against `program` and not against the program that runs, `running`. A problem the bundle has
+/// already, such as a binding of a variable the running program lacks or a remote value whose
+/// owner has not declared it lately, is not the deployment's and refuses nothing. While the
+/// runtime holds no program no binding works, so `program` breaks none. An empty store holds no
+/// bundle.
+///
+/// # Errors
+///
+/// When the active bundle cannot be read, so its bindings cannot be checked.
+fn broken_bindings(
+    store: &BundleStore,
+    access: &HmiAccessConfig,
+    remote: &std::collections::BTreeMap<String, Value>,
+    program: &dyn CheckedProgram,
+    running: Option<&AdmittedImage>,
+) -> Result<Vec<BundleProblem>, String> {
+    let Some(running) = running else {
+        return Ok(Vec::new());
+    };
+    let active = store
+        .read(HmiBundle::read)
+        .map_err(|error| format!("the active HMI bundle cannot be read: {error}"))?;
+    if active.files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let problems = |program: &dyn CheckedProgram| {
+        check_bundle_with_remote(
+            &active,
+            Catalogue::shipped(),
+            program,
+            &access.write,
+            remote,
+        )
+    };
+    let before = problems(&RunningProgram::new(running.image()));
+    Ok(problems(program)
+        .into_iter()
+        .filter(|problem| !before.contains(problem))
+        .collect())
 }
 
 /// The updated bundle a deployment carries, checked against `program`, the program that runs
