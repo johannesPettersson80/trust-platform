@@ -406,3 +406,79 @@ fn invalid_json_response_has_stable_contract() {
         })
     );
 }
+
+/// Specification 11, the POST admission rules and "Unified Web IDE deploy contract": a POST that
+/// this runtime proxies to another one (`/api/control/proxy`, the IDE's deploy task) names that
+/// runtime in `Host` and `Origin`, so that the other runtime admits it from another computer. Worked
+/// from the rules: a peer at 192.168.1.20, which is no loopback, is admitted only with the Origin
+/// `http://<Host>`. Wrong behaviour caught: a proxied POST without `Origin`, which a runtime on
+/// another computer refuses with 403 `missing Origin header` (checklist G395's review).
+#[test]
+fn a_proxied_post_names_the_other_runtime_so_that_it_admits_it_from_another_computer() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let address = listener.local_addr().expect("its address");
+    let other_runtime = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("the proxied request");
+        let mut reader = BufReader::new(stream);
+        let mut head = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a header line");
+            if line.trim_end().is_empty() {
+                break;
+            }
+            head.push(line.trim_end().to_string());
+        }
+        let length = head
+            .iter()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("Content-Length")
+                    .then(|| value.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).expect("the request body");
+        let answer = "{\"ok\":true}";
+        write!(
+            reader.get_mut(),
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+        .expect("the answer");
+        head
+    });
+    let (status, _) = crate::web::aux_routes::proxy_remote_post(
+        &ureq::tls::TlsConfig::default(),
+        &address.to_string(),
+        "/api/control",
+        None,
+        None,
+        &serde_json::json!({ "type": "status" }),
+        5_000,
+    )
+    .expect("the proxy posts");
+    assert_eq!(status, 200);
+    let head = other_runtime.join().expect("the other runtime's thread");
+    // The head is replayed below without its body, so without the body's length.
+    let headers: Vec<(&str, &str)> = head
+        .iter()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("Content-Length"))
+        .collect();
+    let origin = format!("http://{address}");
+    assert!(
+        headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("Origin") && *value == origin),
+        "{head:?}"
+    );
+    assert!(
+        accepted_policy("192.168.1.20:5000", &headers, false, true),
+        "{head:?}"
+    );
+}

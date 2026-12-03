@@ -6848,7 +6848,9 @@ access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
 runtime's web address (`host:port`, or a URL with `http://` or `https://`),
 and the optional `auth_basic` is the `{username, password}` that the panel
 connected with. The task sends both to the other runtime with the request's
-access token, as `/api/control/proxy` sends them. The answer is the task, as
+access token, as `/api/control/proxy` sends them. Both name the other runtime
+in `Host` and `Origin` (its address as given, with its scheme), so that it
+admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
@@ -6857,7 +6859,10 @@ with 409 before a task starts. The task:
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
    computer's `<os>-<arch>` (above). A platform whose target the build does
-   not know ends the task before anything is built or stopped;
+   not know ends the task before anything is built or stopped, and so does a
+   runtime whose program is not stopped and whose `program_control` is not
+   `keeps_control` (above, or not reported), as its `shutdown` would end its
+   process;
 2. builds the project for that target as `trust-runtime build --target
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
@@ -6865,18 +6870,26 @@ with 409 before a task starts. The task:
 3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
-   nothing is deployed;
+   nothing is deployed. A `shutdown` that the runtime does not answer ends the
+   task with the error and the state that the runtime reports when asked once
+   more;
 4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
    the program image that the build wrote, with `restart: "cold"`. It sends no
    sources and no configuration, as `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
-   texts of the program's files (specification 44 §5.3);
+   texts of the program's files (specification 44 §5.3). A deployment whose
+   answer does not come (the connection fails, or 30 seconds pass) ends the
+   task with the error and the state that the runtime then reports, and
+   nothing is started again, as the runtime may have installed the program;
 5. waits up to 10 seconds for the runtime to report the program running, and
-   otherwise ends with the state that the runtime reports and its fault.
+   otherwise ends with the state that the runtime reports and its fault. While
+   the task waits, a `status` that the runtime does not answer counts as the
+   state `not answering`, with the error.
 
 A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
-running before the task stopped it, and ends with the refusal. Such refusals
+running before the task stopped it, and ends with the refusal, followed by
+the error of that restart when the runtime does not answer it. Such refusals
 include a deployment signature policy and an image that the runtime does not
 admit. A deployment without sources is not checked against the runtime's HMI
 (specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
