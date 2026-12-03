@@ -76,7 +76,7 @@ impl Commands {
         };
         let answer = self.call(&id, &authorized);
         self.capability_audit(&request, &session, Some(&authorized.command), &answer);
-        self.registry.answer_scoped(&ticket, answer.clone());
+        ticket.answer(answer.clone());
         if answer.outcome == Outcome::Applied {
             self.follow_capability(session, request, authorized);
         }

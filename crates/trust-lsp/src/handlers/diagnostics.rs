@@ -378,24 +378,55 @@ fn workspace_diagnostic_with_ticket(
         .filter(|uri| !seen.contains(uri))
         .collect();
     for uri in state.uncovered_files(unreported) {
-        items.push(WorkspaceDocumentDiagnosticReport::Full(
-            WorkspaceFullDocumentDiagnosticReport {
-                uri,
-                version: None,
-                full_document_diagnostic_report: FullDocumentDiagnosticReport {
-                    result_id: None,
-                    items: Vec::new(),
-                },
-            },
+        seen.insert(uri.clone());
+        items.push(empty_workspace_report(uri, None));
+    }
+
+    // Files that left the analysis since the last report (§6.2). VS Code forgets a document's
+    // result id when it closes, so a file that leaves at its close, or while open, gets no id back.
+    // Each gets an empty report with a result id, which the client stores even when it skips the
+    // report for a document it still pulls; it sends the id back, and the rule above names the
+    // file once more without one.
+    let left = state.left_analysis();
+    let unnamed = left
+        .iter()
+        .filter(|uri| !seen.contains(*uri))
+        .cloned()
+        .collect();
+    for uri in state.uncovered_files(unnamed) {
+        items.push(empty_workspace_report(
+            uri,
+            Some(LEFT_ANALYSIS_RESULT_ID.to_string()),
         ));
     }
 
     if state.semantic_request_cancelled(request_ticket) {
         return Err(content_modified_error());
     }
+    // Only a delivered report names them; a cancelled one leaves them for the next.
+    state.forget_left_analysis(&left);
     Ok(WorkspaceDiagnosticReportResult::Report(
         WorkspaceDiagnosticReport { items },
     ))
+}
+
+/// The result id of a file's empty report as it leaves the analysis. The server's own result ids
+/// are `diag-<n>`, so it never matches one.
+const LEFT_ANALYSIS_RESULT_ID: &str = "left-analysis";
+
+/// A full workspace report for `uri` with no diagnostics.
+fn empty_workspace_report(
+    uri: Url,
+    result_id: Option<String>,
+) -> WorkspaceDocumentDiagnosticReport {
+    WorkspaceDocumentDiagnosticReport::Full(WorkspaceFullDocumentDiagnosticReport {
+        uri,
+        version: None,
+        full_document_diagnostic_report: FullDocumentDiagnosticReport {
+            result_id,
+            items: Vec::new(),
+        },
+    })
 }
 
 #[cfg(test)]

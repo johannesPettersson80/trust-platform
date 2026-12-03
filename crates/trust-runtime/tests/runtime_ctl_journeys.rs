@@ -858,3 +858,73 @@ fn filling_line_example_keeps_the_level_in_its_band_while_started() {
     );
     runtime.assert_running_without_fault();
 }
+
+#[test]
+fn plant_demo_example_starts_its_pump_through_its_ramp_and_stops_it() {
+    // examples/plant_demo/README.md, steps 4 to 7: `PumpController` is a `CASE` state machine. With
+    // Start (%IX0.0) off it is `Idle` at speed 0; with Start on it goes to `Starting`, where its `TON`
+    // holds it for `RampTime`, 1 s, ten scans of the 100 ms task, then to `Running` at the set point
+    // %IW2, here 1500; Start off takes it back to `Idle` at speed 0. It fails if the pump leaves `Idle`
+    // without Start, skips the ramp (`Running` within a few scans of `Starting`), runs at another speed
+    // than its set point, or keeps running once Start is off.
+    let mut runtime = ExampleRuntime::new("plant_demo").start();
+    runtime.wait_for_snapshot(WAIT, "the first scan", |_| true);
+    // The scan of the read, and the pump's state, running flag and speed as `ctl read` prints them.
+    let pump = || {
+        let text = runtime.ctl_ok(&[
+            "read",
+            "P1.Status.State",
+            "P1.Status.Running",
+            "P1.Status.ActualSpeed",
+        ]);
+        let scan = text
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix("scan="))
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("a scan in the read:\n{text}"));
+        let value = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(prefix))
+                .unwrap_or_else(|| panic!("{prefix} in the read:\n{text}"))
+                .to_owned()
+        };
+        (
+            scan,
+            (
+                value("P1.Status.State : PumpState = "),
+                value("P1.Status.Running : BOOL = ") == "true",
+                value("P1.Status.ActualSpeed : REAL = "),
+            ),
+        )
+    };
+    let idle = ("\"Idle\"".to_owned(), false, "0.0".to_owned());
+    assert_eq!(pump().1, idle, "the pump rests before Start");
+
+    runtime.ctl_ok(&["io-write", "%IW2", "1500"]);
+    runtime.ctl_ok(&["io-write", "%IX0.0", "TRUE"]);
+    let mut starting = 0;
+    runtime.wait_until(WAIT, "the ramp to begin", || {
+        let (scan, (state, _, _)) = pump();
+        starting = scan;
+        state == "\"Starting\""
+    });
+    let mut running = 0;
+    runtime.wait_until(WAIT, "the pump to run", || {
+        let (scan, (state, _, _)) = pump();
+        running = scan;
+        state == "\"Running\""
+    });
+    assert!(
+        running >= starting + 5,
+        "the TON holds the pump in Starting for its 1 s, ten scans: Starting at scan {starting}, \
+         Running at scan {running}"
+    );
+    let at_set_point = ("\"Running\"".to_owned(), true, "1500.0".to_owned());
+    runtime.wait_until(WAIT, "the pump at its set point", || {
+        pump().1 == at_set_point
+    });
+
+    runtime.ctl_ok(&["io-write", "%IX0.0", "FALSE"]);
+    runtime.wait_until(WAIT, "the pump back at rest", || pump().1 == idle);
+    runtime.assert_running_without_fault();
+}

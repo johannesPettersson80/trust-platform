@@ -1587,7 +1587,8 @@ backend change, delivered with its own tests in milestone 1B.
    - **confirmed**: the feedback named by the control (for example Running becomes TRUE) reached
      the expected state within the control's confirmation time;
    - **timed out**: not applied, or not confirmed, within its time limit;
-   - **unknown**: the connection was lost before the outcome was known; never assumed successful.
+   - **unknown**: the connection was lost, or the command's execution ended without an answer
+     (§21.5 item 2), before the outcome was known; never assumed successful.
 3. **Duplicates:** a repeated request with the same command id is executed at most once.
 4. **No replay:** after a reconnection, commands are never resent automatically.
 5. **Readback:** a write-value command shows the value read back from the program, not the value
@@ -3058,6 +3059,9 @@ Engineer, are reviewed before acceptance.
    ten minutes, nor while its command is open (2 December 2026: forgetting the oldest answered
    record to make room, as decided here on 7 October, let a late repeat write a second time;
    4,096 records are about seven commands a second for ten minutes, more than operators send).
+   A command whose execution ends without an answer, as when it fails inside the runtime and the
+   runtime carries on, answers **unknown** (§12.5 item 2): its record is no longer open, and its
+   repeats get unknown, not pending until the runtime restarts.
 3. **Settings route:** reading also needs an Engineer. Each setting is answered as the inspector
    shows it: `member`, `title`, `unit`, `min`, `max`, `step`, `choices`, `help`, `key`, `kind`
    (`bool`, `integer`, `real`, `time`, `text`, `other`) and `value` in its unit; a refusal is
