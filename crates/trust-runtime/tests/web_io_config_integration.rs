@@ -77,3 +77,5 @@ mod web_io_config_integration_part_24;
 mod web_io_config_integration_part_25;
 #[path = "web_io_config_integration/web_io_config_integration_part_27.rs"]
 mod web_io_config_integration_part_27;
+#[path = "web_io_config_integration/web_io_config_integration_part_28.rs"]
+mod web_io_config_integration_part_28;

@@ -7823,6 +7823,17 @@ false`, a stable `denial_code`, and the documented error text. Admission proves
 only request framing, origin, and body shape; route authentication,
 authorization, and semantic validation remain separate mandatory checks.
 
+A runtime's own POSTs to another runtime meet these rules from another
+computer. Runtime Cloud's dispatch, control proxy and I/O configuration proxy,
+`/api/control/proxy`, the Web IDE's deploy to another runtime and the probe
+`/api/probe` send `Content-Type: application/json` and name the other runtime
+in `Host` and `Origin`, as its own pages do. `Host` is the host of the address
+that the request gives or discovery announces, with its port as written and an
+IPv6 address in brackets; `Origin` is that address's scheme with that host.
+(3 December 2026: Runtime Cloud's dispatch and control proxy and the probe sent
+no `Origin`, so a runtime on another computer refused them with 403, and the
+I/O configuration proxy sent none either; checklist G419e.)
+
 Shared web helper grammar is deterministic:
 
 - Header names are ASCII-case-insensitive; the first matching value is trimmed
@@ -8367,7 +8378,8 @@ Dispatch evaluates the selected target before any operation. An unreachable
 target or exhausted bounded query budget returns a visible denial and must not
 fall back to applying the request on the local runtime. A local target remains
 operational when an unrelated peer is partitioned. A successful remote status,
-configuration, or I/O proxy request returns the remote payload. Configuration
+configuration, or I/O proxy request returns the remote payload. A remote request
+names the target runtime in `Host` and `Origin` (section 6.9.7). Configuration
 dispatch preserves one request correlation through the target control audit,
 and both successful and failed target operations retain their matching audit
 identity and semantic result.

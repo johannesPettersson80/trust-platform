@@ -193,6 +193,33 @@ fn post_policy_check(
     Ok(())
 }
 
+/// A JSON POST from this runtime to a state-changing route of the runtime at `url`. That runtime
+/// applies the POST admission rules above, which admit a request from another computer only with
+/// the runtime's own `Origin` (specification 11 §6.9.7), so the request names the address it goes
+/// to in `Host` and in `Origin`, as that runtime's own pages do.
+pub(super) fn post_to_runtime(
+    agent: &ureq::Agent,
+    url: &str,
+) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+    let request = agent.post(url).header("Content-Type", "application/json");
+    match host_and_origin(url) {
+        Some((host, origin)) => request.header("Host", &host).header("Origin", &origin),
+        None => request,
+    }
+}
+
+/// The `Host` of a request to `url`, its host with the port as written, and its `Origin`, the
+/// scheme with that host; `None` for a URL without a host.
+fn host_and_origin(url: &str) -> Option<(String, String)> {
+    let uri: ureq::http::Uri = url.parse().ok()?;
+    let host = match uri.port_u16() {
+        Some(port) => format!("{}:{port}", uri.host()?),
+        None => uri.host()?.to_string(),
+    };
+    let origin = format!("{}://{host}", uri.scheme_str()?);
+    Some((host, origin))
+}
+
 #[cfg(test)]
 #[path = "http_post_policy/contract_tests.rs"]
 mod contract_tests;

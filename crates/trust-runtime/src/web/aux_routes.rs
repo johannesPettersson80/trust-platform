@@ -541,9 +541,7 @@ fn probe_remote_runtime(
         .build();
     let agent: ureq::Agent = config.into();
     let body = json!({ "id": 1u64, "type": "status" }).to_string();
-    let mut probe_request = agent
-        .post(&control_url)
-        .header("Content-Type", "application/json");
+    let mut probe_request = post_to_runtime(&agent, &control_url);
     if !username.is_empty() {
         let auth = STANDARD.encode(format!("{username}:{password}"));
         probe_request = probe_request.header("Authorization", &format!("Basic {auth}"));
@@ -617,18 +615,6 @@ fn normalize_proxy_target(raw: &str) -> Result<String, RuntimeError> {
     Ok(normalized)
 }
 
-/// The `Host` of a request to `url`, its host with the port as written, and its `Origin`, the
-/// scheme with that host; `None` for a URL without a host.
-fn proxy_host_and_origin(url: &str) -> Option<(String, String)> {
-    let uri: ureq::http::Uri = url.parse().ok()?;
-    let host = match uri.port_u16() {
-        Some(port) => format!("{}:{port}", uri.host()?),
-        None => uri.host()?.to_string(),
-    };
-    let origin = format!("{}://{host}", uri.scheme_str()?);
-    Some((host, origin))
-}
-
 /// A proxied post connects to the other runtime within this time.
 const PROXY_CONNECT_TIMEOUT_MS: u64 = 500;
 
@@ -650,13 +636,7 @@ pub(super) fn proxy_remote_post(
         .http_status_as_error(false)
         .build();
     let agent: ureq::Agent = config.into();
-    let mut request = agent.post(&url).header("Content-Type", "application/json");
-    // Another runtime admits a POST from another computer only with an `Origin` that names it
-    // (specification 11, the POST admission rules), so the proxy names the address it posts to in
-    // `Host` and in `Origin`, as that runtime's own pages do.
-    if let Some((host, origin)) = proxy_host_and_origin(&url) {
-        request = request.header("Host", &host).header("Origin", &origin);
-    }
+    let mut request = post_to_runtime(&agent, &url);
     if let Some(token) = request_token
         .map(str::trim)
         .filter(|value| !value.is_empty())
