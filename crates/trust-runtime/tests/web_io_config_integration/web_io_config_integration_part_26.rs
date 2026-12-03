@@ -2,16 +2,13 @@
 //! admission rules before it reads its body or acts. In the default `local` authentication a
 //! loopback client is Admin with no credential, and a page that the user's browser shows is such a
 //! client: the rules are what keeps a page of another site, which the browser sends with that
-//! site's `Origin`, from deploying, rolling back, pairing or rewriting the I/O configuration. Every
-//! request here comes from loopback, which the authentication admits, so a refusal can only be the
-//! rules'. Checklist G419: these routes read their bodies with no admission at all.
+//! site's `Origin`, from deploying, rolling back, pairing, rewriting the I/O configuration or
+//! applying setup. Every request here comes from loopback, which the authentication admits, so a
+//! refusal can only be the rules'. Checklist G419: these routes read their bodies with no admission
+//! at all.
 
+use super::web_io_config_integration_part_27::{post, post_text, FOREIGN_ORIGIN, JSON, TEXT};
 use super::*;
-
-const JSON: (&str, &str) = ("Content-Type", "application/json");
-const TEXT: (&str, &str) = ("Content-Type", "text/plain");
-/// The `Origin` that a browser sends with a request of another site's page.
-const FOREIGN_ORIGIN: (&str, &str) = ("Origin", "http://evil.example");
 
 /// The I/O configuration that `POST /api/io/config` would save, one Modbus TCP driver.
 fn io_config() -> Value {
@@ -32,8 +29,9 @@ fn io_config() -> Value {
 
 /// The routes of the runtime's web API that change it, each with a body it would act on, and
 /// whether the body must be JSON (§6.9.7: `/api/pair/start` takes no body and `/api/rollback` an
-/// optional one).
-fn routes(code: &str) -> [(&'static str, Value, bool); 7] {
+/// optional one). `/api/setup/apply` would set up the runtime's own project, which then holds a
+/// `runtime.toml`.
+fn routes(code: &str) -> [(&'static str, Value, bool); 8] {
     [
         (
             "/api/deploy",
@@ -54,24 +52,12 @@ fn routes(code: &str) -> [(&'static str, Value, bool); 7] {
             json!({ "broker": "127.0.0.1:1883", "timeout_ms": 100 }),
             true,
         ),
+        (
+            "/api/setup/apply",
+            json!({ "resource_name": "Res", "cycle_ms": 100, "driver": "loopback" }),
+            true,
+        ),
     ]
-}
-
-/// The status and JSON answer of `POST <route>` with `headers` and `body`.
-fn post(base: &str, route: &str, headers: &[(&str, &str)], body: &Value) -> (u16, Value) {
-    let mut request = ureq::post(&format!("{base}{route}"))
-        .config()
-        .http_status_as_error(false)
-        .build();
-    for (name, value) in headers {
-        request = request.header(*name, *value);
-    }
-    let mut response = request
-        .send(body.to_string().as_str())
-        .unwrap_or_else(|error| panic!("POST {route}: {error}"));
-    let status = response.status().as_u16();
-    let text = response.body_mut().read_to_string().unwrap_or_default();
-    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
 /// A `local` runtime on a project of its own, with a pairing store whose pending code is the
@@ -90,29 +76,40 @@ fn local_runtime(name: &str) -> (PathBuf, String, Arc<PairingStore>, String) {
     (project, base, pairing, code)
 }
 
-/// Every route that changes the runtime refuses another site's request, sent with the JSON it
-/// would act on, with 403 and `permission_denied`, and none of them acts: the I/O configuration is
-/// not saved, and the pending pairing code is neither replaced, as a start would, nor taken, as a
-/// claim would, so its owner still claims it. Catches a route that reads its body with no
-/// admission, as each of these did (G419).
+/// Every route that changes the runtime refuses another site's request with 403 and
+/// `permission_denied`, both when it carries the JSON that the route would act on and when its body
+/// is not JSON at all, which a route that parsed its body before the rules would answer with 400
+/// (§6.9.7: the rules apply "before parsing or dispatch"). None of them acts: the I/O configuration
+/// is not saved, setup writes no `runtime.toml`, and the pending pairing code is neither replaced,
+/// as a start would, nor taken, as a claim would, so its owner still claims it. Catches a route
+/// that reads its body with no admission, as each of these did (G419), or before it.
 #[test]
 fn another_sites_request_is_refused_by_every_route_that_changes_the_runtime() {
     let (project, base, pairing, code) = local_runtime("post-admission-foreign-origin");
-    let answers: Vec<_> = routes(&code)
-        .into_iter()
-        .map(|(route, body, _)| (route, post(&base, route, &[JSON, FOREIGN_ORIGIN], &body)))
-        .collect();
+    let mut answers = Vec::new();
+    for (route, body, _) in routes(&code) {
+        let foreign = [JSON, FOREIGN_ORIGIN];
+        answers.push((route, "its JSON", post(&base, route, &foreign, &body)));
+        answers.push((
+            route,
+            "a body that is not JSON",
+            post_text(&base, route, &foreign, "{"),
+        ));
+    }
     let io_saved = project.join("io.toml").exists();
+    let set_up = project.join("runtime.toml").exists();
     let claimed = pairing.claim(&code, None);
     let _ = std::fs::remove_dir_all(&project);
-    for (route, (status, answer)) in answers {
+    assert_eq!(answers.len(), 16, "eight routes, two bodies each");
+    for (route, body, (status, answer)) in answers {
         assert_eq!(
             (status, &answer["ok"], answer["denial_code"].as_str()),
             (403, &json!(false), Some("permission_denied")),
-            "{route}: {answer}"
+            "{route} with {body}: {answer}"
         );
     }
     assert!(!io_saved, "a refused request saved the I/O configuration");
+    assert!(!set_up, "a refused request applied setup");
     assert!(
         claimed.is_some(),
         "a refused request replaced or took the code"
@@ -132,12 +129,13 @@ fn a_route_whose_body_is_json_refuses_another_content_type() {
         .map(|(route, body, _)| (route, post(&base, route, &[TEXT], &body)))
         .collect();
     let io_saved = project.join("io.toml").exists();
+    let set_up = project.join("runtime.toml").exists();
     let claimed = pairing.claim(&code, None);
     let _ = std::fs::remove_dir_all(&project);
     assert_eq!(
         answers.len(),
-        5,
-        "deploy, claim, I/O save and both I/O tests"
+        6,
+        "deploy, claim, I/O save, both I/O tests and setup"
     );
     for (route, (status, answer)) in answers {
         assert_eq!(
@@ -147,17 +145,37 @@ fn a_route_whose_body_is_json_refuses_another_content_type() {
         );
     }
     assert!(!io_saved, "a refused request saved the I/O configuration");
+    assert!(!set_up, "a refused request applied setup");
     assert!(claimed.is_some(), "a refused claim took the code");
 }
 
-/// The runtime's own page, whose `Origin` is the runtime's, pairs and saves the I/O configuration,
-/// and a program on the same computer, which sends no `Origin`, pairs: the rules refuse another
-/// site, never the runtime's own clients. Catches rules that compare `Origin` with something other
-/// than the request's own `Host`, or that require an `Origin` from loopback.
+/// The runtime's own page, whose `Origin` is the runtime's, and a program on the same computer,
+/// which sends no `Origin`, reach every route that changes the runtime: the rules refuse another
+/// site, never the runtime's own clients. Each answer is the route's own:
+///
+/// - a body that is not JSON reaches each route that takes JSON, which refuses it with 400 (§6.9.7:
+///   "Empty or malformed JSON returns HTTP 400"), so nothing is deployed or set up;
+/// - a rollback without a body or a `Content-Type` reaches the rollback, which refuses it with
+///   `resource_not_running`, because the test runtime's resource is Ready, never started, and a
+///   rollback needs it Stopped (specification 34 §11.2, decision Q11);
+/// - the page pairs, claims the code and saves the I/O configuration, and the program pairs.
+///
+/// Catches rules that compare `Origin` with something other than the request's own `Host`, that
+/// require an `Origin` from loopback, or that require JSON of the rollback, whose body is optional.
 #[test]
 fn the_runtimes_own_page_and_a_program_on_the_same_computer_are_admitted() {
-    let (project, base, _pairing, _code) = local_runtime("post-admission-own-page");
+    let (project, base, _pairing, code) = local_runtime("post-admission-own-page");
     let own_origin = ("Origin", base.as_str());
+    let mut parsed = Vec::new();
+    for (route, _, json_body) in routes(&code) {
+        if json_body {
+            for (client, headers) in [("page", &[JSON, own_origin][..]), ("program", &[JSON][..])] {
+                parsed.push((route, client, post_text(&base, route, headers, "{")));
+            }
+        }
+    }
+    let rollbacks = [("page", &[own_origin][..]), ("program", &[][..])]
+        .map(|(client, headers)| (client, post_text(&base, "/api/rollback", headers, "")));
     let (started, start) = post(&base, "/api/pair/start", &[own_origin], &json!({}));
     let code = start["code"].as_str().unwrap_or_default().to_string();
     let (claimed, claim) = post(
@@ -170,6 +188,21 @@ fn the_runtimes_own_page_and_a_program_on_the_same_computer_are_admitted() {
     let io_toml = std::fs::read_to_string(project.join("io.toml")).unwrap_or_default();
     let (local_start, local) = post(&base, "/api/pair/start", &[], &json!({}));
     let _ = std::fs::remove_dir_all(&project);
+    assert_eq!(
+        parsed.len(),
+        12,
+        "six routes that take JSON, from the page and the program"
+    );
+    for (route, client, (status, answer)) in parsed {
+        assert_eq!(status, 400, "{route} from the {client}: {answer}");
+    }
+    for (client, (status, answer)) in rollbacks {
+        assert_eq!(
+            (status, &answer["ok"], answer["error_code"].as_str()),
+            (200, &json!(false), Some("resource_not_running")),
+            "the rollback from the {client}: {answer}"
+        );
+    }
     assert_eq!((started, code.len()), (200, 6), "{start}");
     assert_eq!(claimed, 200, "{claim}");
     assert_eq!(claim["token"].as_str().map(str::len), Some(43), "{claim}");
