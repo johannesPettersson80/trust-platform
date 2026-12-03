@@ -172,6 +172,8 @@ export interface CanvasFleetLink {
   readonly secure: boolean;
   /** Its status and detail as the panel's hover shows them. */
   readonly hoverText: string;
+  /** The end its arrow points at, by its direction: `to` the counterpart, `from` it, or `none`. */
+  readonly arrow: "from" | "to" | "none";
 }
 
 /** The connection that the add flow places on a runtime before Apply, as the server words it (specification 25 §5.13). */

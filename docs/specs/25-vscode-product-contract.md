@@ -1799,8 +1799,8 @@ notices:
   word, §5.13), its role word and the word its inspector's kind writes (§5.13),
   and its hover text; each node's hover card, as the panel's hover card of the
   item words it; the links, each with its hover text as the panel words it
-  (§5.7, §5.13); the add flow's draft connection, worded as a draft (§5.13); the
-  shared and external
+  (§5.7, §5.13) and the end its arrow points at by its direction (§5.7); the
+  add flow's draft connection, worded as a draft (§5.13); the shared and external
   systems, each with its label, what it presents, its kind and its inspector's
   rows as the panel's card of the system words them (§5.13); the faults, one for a blocking start or Connect failure and one for
   the form's refused result, which belongs to the form and is hidden while the

@@ -59,6 +59,7 @@ pub(super) fn link_view(link: &FleetLink) -> FleetLinkView {
         detail: link.detail.clone(),
         secure: link.secure,
         hover_text: panel.hover_text.unwrap_or_default(),
+        arrow: panel.arrow,
     }
 }
 

@@ -252,8 +252,9 @@ export interface NCLink {
   status: string;
   detail?: string;
   secure: boolean;
-  // Its status and detail on hover, as the server words them (specification 25 §5.15).
+  // Its hover text and the end its arrow points at, as the server gives them (specification 25 §5.7 and §5.15).
   hoverText?: string;
+  arrow?: "from" | "to" | "none";
   dimmed?: boolean;
 }
 

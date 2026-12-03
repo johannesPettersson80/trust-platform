@@ -25,7 +25,7 @@ use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeO
 use crate::view::devices;
 use crate::view::health::{self, Health};
 use crate::view::lifecycle::Owner;
-use crate::view::types::{Computer, Look, Pill, Row, Tone};
+use crate::view::types::{ArrowAt, Computer, Look, Pill, Row, Tone};
 use crate::view::{address, computers, connections, runtimes};
 
 /// The fleet view: the computers with their containers, runtimes and connections, the links, the
@@ -284,6 +284,10 @@ pub struct FleetLinkView {
     pub secure: bool,
     /// Its status and detail as the panel's hover shows them: `Degraded — Broker is slow.`
     pub hover_text: String,
+    /// The end its arrow points at, by its direction (specification 25 §5.7): `to` the
+    /// counterpart for outbound traffic, `from` it, at the runtime's end, for inbound traffic, and
+    /// `none` for another direction, such as `publish_subscribe`, `observed` or `policy`.
+    pub arrow: ArrowAt,
 }
 
 /// A shared or external system, as a node of the canvas.

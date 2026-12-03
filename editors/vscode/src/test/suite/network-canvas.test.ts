@@ -605,6 +605,64 @@ suite("Network Canvas", function () {
     }
   });
 
+  // Where a link's arrow points is the server's, by the link's direction (specification 25 §5.7): the
+  // Rust test `a_link_points_its_arrow_by_its_direction`. This proves that the edge draws it there.
+  test("a link draws its arrow at the end the server names", () => {
+    const link = (id: string, arrow: "from" | "to" | "none") => ({
+      id,
+      from: `endpoint:${id}`,
+      to: `external:${id}`,
+      protocol: "opcua",
+      role: "client",
+      status: "connected",
+      secure: false,
+      arrow,
+    });
+    const ids = ["out", "in", "pubsub"];
+    const graph = buildGraph({
+      kind: "graph",
+      title: "Devices & Connections",
+      summary: "",
+      hosts: [
+        {
+          id: "host:local",
+          hostname: "this computer",
+          label: "local host",
+          health: "connected",
+          containers: [],
+          runtimes: [
+            {
+              id: "runtime:local",
+              name: "truST runtime",
+              mode: "online",
+              health: "connected",
+              detail: "",
+              endpoints: ids.map((id) => ({
+                id: `endpoint:${id}`,
+                kind: "field",
+                protocol: "opcua",
+                name: id,
+                role: "client",
+                health: "connected",
+                detail: "",
+                draft: false,
+                stateWord: "Connected",
+                hoverText: "Connected",
+              })),
+            },
+          ],
+        },
+      ],
+      links: [link("out", "to"), link("in", "from"), link("pubsub", "none")],
+      external: ids.map((id) => ({ id: `external:${id}`, name: id, kind: "server" })),
+      faults: [],
+    });
+    const edge = (id: string) => graph.edges.find((candidate) => candidate.id === id);
+    assert.ok(edge("out")?.markerEnd && !edge("out")?.markerStart, "outbound: the arrow points at the counterpart");
+    assert.ok(edge("in")?.markerStart && !edge("in")?.markerEnd, "inbound: the arrow points at the runtime's end");
+    assert.ok(!edge("pubsub")?.markerStart && !edge("pubsub")?.markerEnd, "another direction draws no arrow");
+  });
+
   test("draft/pending wire links render dashed, connected links stay solid (honest: not yet a live link)", () => {
     const graph = buildGraph({
       kind: "graph",
