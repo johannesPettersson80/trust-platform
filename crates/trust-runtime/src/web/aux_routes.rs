@@ -360,6 +360,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -418,6 +422,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -455,6 +463,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -490,6 +502,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
