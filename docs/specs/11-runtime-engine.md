@@ -3625,27 +3625,31 @@ message that says so. `ctl` also takes `--project`, `--endpoint` and `--token` a
 action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl --endpoint
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
-`ctl install <container> [--restart cold|warm]` installs a program on a chip and on a
-computer alike (specification 34, §11.2 and PORT-05). `<container>` is a file that holds a
-`TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with the file's
-length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each part of the
-`part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest), in order,
-with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked against
-the `next_offset` of its reply; and `program.install {transfer}`. A part whose reply does not
-arrive in time is sent again, at most twice: the runtime acknowledges the repeat of a part it
-has received (specification 34, PORT-05). The reply to `program.install` is awaited at most
-120 seconds on every endpoint, because the runtime writes the program before it replies (a
-chip one erase unit per loop pass, specification 34 §5.1); the other replies are awaited as
-above. The command prints the identity that the reply gives, on one line: `installed
-sequence=<n> program_sha256=<64 hex digits> bytes=<n>`. When a step after `transfer.begin`
-fails, the command sends `transfer.abort {transfer}` so that no upload stays open on the
-runtime, ignores a failure of that abort, and exits non-zero with the text of the first
-failure: the runtime's own text for a refusal, such as `resource_not_running` from
+`ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
+the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
+part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
+in order, with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked
+against the `next_offset` of its reply; and `program.install {transfer}`, with
+`accept_broken_bindings: true` when the command has `--accept-broken-bindings`. A part whose
+reply does not arrive in time is sent again, at most twice: the runtime acknowledges the repeat
+of a part it has received (specification 34, PORT-05). The reply to `program.install` is
+awaited at most 120 seconds on every endpoint, because the runtime writes the program before it
+replies (a chip one erase unit per loop pass, specification 34 §5.1); the other replies are
+awaited as above. The command prints the identity that the reply gives, on one line: `installed
+sequence=<n> program_sha256=<64 hex digits> bytes=<n>`, and then one line for each HMI binding
+that the install accepted as broken, `broken <file>:<line>: <message>`. When a step after
+`transfer.begin` fails, the command sends `transfer.abort {transfer}` so that no upload stays
+open on the runtime, ignores a failure of that abort, and exits non-zero with the text of the
+first failure: the runtime's own text for a refusal, such as `resource_not_running` from
 `program.install` while the program runs (the program is stopped first with `ctl shutdown`,
-specification 34 STATE-08). With `--restart` the command then sends `restart {mode}` and
-`status` until `state` is `running`, for at most 10 seconds, and prints `restarted
-mode=<mode> state=running`; a `faulted` state ends the wait at once and fails with the
-fault. Without `--restart` the installed program does not start.
+specification 34 STATE-08), or `hmi_bindings_broken` from a program that would break bindings
+of the runtime's HMI, whose text names them (specification 39 §16.4 item 6); with
+`--accept-broken-bindings` the program is installed all the same. With `--restart` the command
+then sends `restart {mode}` and `status` until `state` is `running`, for at most 10 seconds,
+and prints `restarted mode=<mode> state=running`; a `faulted` state ends the wait at once and
+fails with the fault. Without `--restart` the installed program does not start.
 
 `ctl firmware <image> [--wait <seconds>]` updates a chip's truST firmware (specification 34
 TARGET-04; the firmware update contract above). It sends `capabilities` and `status` first and

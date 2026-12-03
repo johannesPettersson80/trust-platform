@@ -2292,6 +2292,20 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
 
+   An installation through the control protocol (`program.install`, which `trust-runtime ctl
+   install` sends; specification 34 §11.2) is checked the same way, against the program image
+   that its container holds, as its last check, so a program that is refused for another reason
+   is refused for that reason:
+   - when bindings would break, nothing is written and the request is refused with the error
+     code `hmi_bindings_broken`; the error names each broken binding by file, line and message,
+     and the result lists them (`broken`, as above);
+   - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
+     the program is installed and the reply lists the broken bindings (`broken`);
+   - an installation carries no bundle: an updated bundle is deployed with the program through
+     `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
+   - the runtime serves its HMI through its web server, so a runtime whose web server is off
+     serves no HMI, and an installation into it has no bindings to check.
+
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
 

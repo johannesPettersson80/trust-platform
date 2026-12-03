@@ -19,6 +19,7 @@ use crate::hmi::bundle::checks::{check_bundle_with_remote, BundleProblem};
 use crate::hmi::bundle::store::BundleStore;
 use crate::hmi::bundle::HmiBundle;
 use crate::hmi::catalogue::Catalogue;
+use crate::hmi::program_change::broken_bindings;
 
 /// What the check decided.
 pub(super) enum ProgramCheck {
@@ -83,18 +84,7 @@ pub(super) fn check_program_change(
     if let Some(updated) = hmi {
         return check_updated(updated, &program, "the new program", access, remote);
     }
-    let active = store.read(HmiBundle::read).unwrap_or_default();
-    let broken = if active.files.is_empty() {
-        Vec::new()
-    } else {
-        check_bundle_with_remote(
-            &active,
-            Catalogue::shipped(),
-            &program,
-            &access.write,
-            remote,
-        )
-    };
+    let broken = broken_bindings(store, access, remote, &program);
     if broken.is_empty() {
         return ProgramCheck::Proceed {
             hmi: None,

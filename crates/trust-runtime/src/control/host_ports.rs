@@ -30,8 +30,8 @@ use trust_runtime_services::live_values::RequestQueueFull;
 use trust_runtime_services::method_call::{MethodCall, MethodCallRefusal};
 use trust_runtime_services::metrics::RuntimeMetricsSnapshot;
 use trust_runtime_services::ports::{
-    AccessPort, AuditRecord, AuditSink, EventSink, ExtensionDispatch, ProgramControl,
-    ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
+    AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
+    ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
 use trust_runtime_services::resource::commands::CommandSendError;
@@ -540,6 +540,26 @@ impl RecordsPort for ControlState {
             .as_deref()
             .ok_or_else(|| RuntimeError::InvalidBundle("no project folder".into()))?;
         crate::deployment::program_store::check_retained(root, admitted.program)
+    }
+
+    /// The bindings of the HMI that this runtime's web server serves which the admitted program
+    /// would break (specification 39 §16.4 item 6), read from the program's image as the web
+    /// server reads the running program's (§16.2 item 2). None while no HMI is served.
+    fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
+        let image = trust_runtime_core::native::image::Image::parse(admitted.program)
+            .map_err(|error| format!("the program image cannot be read: {error}"))?;
+        let program = crate::hmi::binding_checks::RunningProgram::new(image);
+        let broken = crate::control::hmi_ports::hmi_exchange(self)
+            .program_change
+            .broken(&program)?;
+        Ok(broken
+            .into_iter()
+            .map(|problem| BrokenBinding {
+                file: problem.file,
+                line: problem.line,
+                message: problem.message,
+            })
+            .collect())
     }
 
     /// Commits the checked container as the project's program through the program store (specification

@@ -141,6 +141,13 @@ pub fn start_web_server_with_mode(
     let hmi_store = Arc::new(crate::hmi::bundle::store::BundleStore::new(
         super::default_bundle_root(&bundle_root),
     ));
+    // Every installation of a program into this runtime is checked against the HMI served here
+    // (specification 39 §16.4 item 6).
+    crate::hmi::program_change::serve(
+        &crate::control::hmi_ports::hmi_exchange(&control_state),
+        hmi_store.clone(),
+        hmi_access.clone(),
+    );
     let hmi_generation = Arc::new(AtomicU64::new(0));
     // The runtime keeps the active bundle's trended values from the start (§5.9 item 1).
     super::hmi_display::trends::share_trended_paths(

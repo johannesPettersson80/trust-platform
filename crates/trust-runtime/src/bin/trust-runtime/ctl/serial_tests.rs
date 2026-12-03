@@ -53,7 +53,12 @@ fn the_cli_accepts_a_serial_endpoint() {
         let Some(Command::Ctl {
             endpoint,
             token,
-            action: ControlAction::Install { container, restart },
+            action:
+                ControlAction::Install {
+                    container,
+                    restart,
+                    accept_broken_bindings,
+                },
             ..
         }) = cli.command
         else {
@@ -63,6 +68,10 @@ fn the_cli_accepts_a_serial_endpoint() {
         assert_eq!(token.as_deref(), Some("secret"));
         assert_eq!(container, PathBuf::from("program.trsta"));
         assert_eq!(restart.as_deref(), Some("cold"));
+        assert!(
+            !accept_broken_bindings,
+            "only the flag accepts broken bindings"
+        );
     }
 
     let target = resolve_control_target(
