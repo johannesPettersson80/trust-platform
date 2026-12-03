@@ -1285,7 +1285,7 @@ re-check them against this rule when touched.
 
 ## 2026-12-03 - CODESYS language profile: a derived function block may reuse a base's VAR_TEMP name
 
-- ID: DEV-050
+- ID: DEV-063
 - Area: the names of a derived function block's variables (`FUNCTION_BLOCK ... EXTENDS ...`) under
   a CODESYS `vendor_profile` (`codesys`, `beckhoff` or `twincat`; specification 14).
 - Normative IEC requirement: IEC 61131-3 Ed.3 section 6.6.7.2.9 item 3: "The names of the variables
@@ -1300,7 +1300,7 @@ re-check them against this rule when touched.
 - Impact: a CODESYS project whose base and derived blocks each declare a temporary variable of one
   name, a loop counter for instance, compiles; under the IEC rules it gets the error.
 - Mitigation: the exception is a base's `VAR_TEMP` alone, whose variables exist only during one
-  call of the body that declares them (section 6.5.2.2: they are "allocated and initialized with a
+  call of the body that declares them (section 6.5.2.1: they are "allocated and initialized with a
   type specific default value at each call, and do not persist between calls"), so no instance
   holds both; every other name stays unique under both rules, and trust-hir's tests pin both
   profiles.

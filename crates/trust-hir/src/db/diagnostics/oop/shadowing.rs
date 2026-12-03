@@ -1,24 +1,30 @@
 //! The names along a base chain (specification 04, rule 6 of sections 3 and 5): a derived class or
-//! function block may not declare a variable named like a variable of its base chain, nor a method
-//! or property named like one, nor a variable named like a property of the chain (IEC 61131-3 Ed.3
-//! §6.6.5.5.5 items 1 and 2, §6.6.7.2.8, §6.6.7.2.9 item 3). A `PRIVATE` member of the chain
-//! leaves its name free, and under the CODESYS profile a base's `VAR_TEMP` variable does too
-//! (`docs/IEC_DEVIATIONS.md` DEV-050).
+//! function block may not declare a variable named like a variable or property of its base chain,
+//! nor a method or property named like a variable of it (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2,
+//! §6.6.7.2.8, §6.6.7.2.9 item 3). A derived class's variable alone may take the name of a
+//! `PRIVATE` member, and under the CODESYS profile a base's `VAR_TEMP` variable leaves its name free
+//! (`docs/IEC_DEVIATIONS.md` DEV-063).
 
 use super::super::super::queries::*;
 use super::super::super::*;
 use super::resolve_extends_symbol;
 
-/// The members of a base chain that reserve their names, by normalized name, the nearest
-/// declaration of each name kept.
-#[derive(Default)]
-struct ReservedNames {
-    variables: FxHashMap<SmolStr, SymbolId>,
-    properties: FxHashMap<SmolStr, SymbolId>,
+/// A name that the base chain holds: its nearest declaration, and whether that one is `PRIVATE`.
+#[derive(Clone, Copy)]
+struct Reserved {
+    id: SymbolId,
+    private: bool,
 }
 
-/// Reports each member of `derived_id`, a class or function block, whose name its base chain
-/// reserves.
+/// The variables and properties of a base chain, by normalized name.
+#[derive(Default)]
+struct ReservedNames {
+    variables: FxHashMap<SmolStr, Reserved>,
+    properties: FxHashMap<SmolStr, Reserved>,
+}
+
+/// Reports each member of `derived_id`, a class or function block, that takes a name its base chain
+/// holds.
 pub(super) fn check_inherited_names(
     symbols: &SymbolTable,
     derived_id: SymbolId,
@@ -28,22 +34,29 @@ pub(super) fn check_inherited_names(
     if reserved.variables.is_empty() && reserved.properties.is_empty() {
         return;
     }
-    let base_name = |found: Option<&SymbolId>| {
+    // §6.6.5.5.5 item 1 frees a `PRIVATE` name for a derived class's variable; §6.6.7.2.9 item 3
+    // names every variable of a function block's base chain.
+    let class = symbols
+        .get(derived_id)
+        .is_some_and(|derived| matches!(derived.kind, SymbolKind::Class));
+    let base_name = |found: Option<&Reserved>| {
         found
-            .and_then(|id| symbols.get(*id))
+            .and_then(|reserved| symbols.get(reserved.id))
             .map(|base| base.name.clone())
     };
+    let taken_by_variable =
+        |found: Option<&Reserved>| base_name(found.filter(|reserved| !(class && reserved.private)));
     for member in symbols.iter().filter(|sym| sym.parent == Some(derived_id)) {
         let key = normalize_member_name(member.name.as_str());
-        let variable = base_name(reserved.variables.get(&key));
+        let variable = reserved.variables.get(&key);
         let message = match member.kind {
             SymbolKind::Variable { .. } | SymbolKind::Constant | SymbolKind::Parameter { .. } => {
-                if let Some(base) = variable {
+                if let Some(base) = taken_by_variable(variable) {
                     format!(
                         "member '{}' conflicts with inherited variable '{base}'",
                         member.name
                     )
-                } else if let Some(base) = base_name(reserved.properties.get(&key)) {
+                } else if let Some(base) = taken_by_variable(reserved.properties.get(&key)) {
                     format!(
                         "member '{}' conflicts with inherited property '{base}'",
                         member.name
@@ -52,14 +65,14 @@ pub(super) fn check_inherited_names(
                     continue;
                 }
             }
-            SymbolKind::Method { .. } => match variable {
+            SymbolKind::Method { .. } => match base_name(variable) {
                 Some(base) => format!(
                     "method '{}' conflicts with inherited variable '{base}'",
                     member.name
                 ),
                 None => continue,
             },
-            SymbolKind::Property { .. } => match variable {
+            SymbolKind::Property { .. } => match base_name(variable) {
                 Some(base) => format!(
                     "property '{}' conflicts with inherited variable '{base}'",
                     member.name
@@ -72,10 +85,10 @@ pub(super) fn check_inherited_names(
     }
 }
 
-/// The names that the base chain of `derived_id` reserves: every variable and property of each
-/// class or block above it, whether `derived_id` inherits it or not, except a `PRIVATE` one and,
-/// under the CODESYS profile, a `VAR_TEMP` variable. A chain that comes back to `derived_id`, an
-/// inheritance cycle reported on its own, stops there, so a member never conflicts with itself.
+/// The names that the base chain of `derived_id` holds: every variable and property of each class
+/// or block above it, whether `derived_id` inherits it or not, except, under the CODESYS profile, a
+/// `VAR_TEMP` variable. A chain that comes back to `derived_id`, an inheritance cycle reported on its
+/// own, stops there, so a member never conflicts with itself.
 fn reserved_names(symbols: &SymbolTable, derived_id: SymbolId) -> ReservedNames {
     let codesys = symbols.dialect().is_codesys();
     let mut reserved = ReservedNames::default();
@@ -87,9 +100,6 @@ fn reserved_names(symbols: &SymbolTable, derived_id: SymbolId) -> ReservedNames 
             break;
         }
         for member in symbols.iter().filter(|sym| sym.parent == Some(base_id)) {
-            if member.visibility == Visibility::Private {
-                continue;
-            }
             let names = match member.kind {
                 SymbolKind::Variable {
                     qualifier: VarQualifier::Temp,
@@ -102,7 +112,10 @@ fn reserved_names(symbols: &SymbolTable, derived_id: SymbolId) -> ReservedNames 
             };
             names
                 .entry(normalize_member_name(member.name.as_str()))
-                .or_insert(member.id);
+                .or_insert(Reserved {
+                    id: member.id,
+                    private: member.visibility == Visibility::Private,
+                });
         }
         current = resolve_extends_symbol(symbols, base_id);
     }

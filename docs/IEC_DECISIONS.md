@@ -846,28 +846,42 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
 - Reason:
   - The figure is the standard's rule, and its separate column for the parent says that an `INTERNAL` namespace is internal to its parent, as a nested module that only its owner uses. Keeping a sibling out follows the figure's "All Namespaces except parent namespace" column literally.
 
-## 2026-12-03 - Unique names along a function block's base chain
+## 2026-12-03 - Unique names along a base chain
 
-- Area: function block inheritance (`FUNCTION_BLOCK ... EXTENDS ...`): the names of the derived
-  block's variables, methods and properties
-- IEC context: IEC 61131-3 Ed.3 §6.6.7.2.8 says that "The inheritance of function block is like the
-  inheritance of classes". For a class, §6.6.5.5.5 item 1 makes an error of a variable "with the
-  name of a variable already contained in its base class, whether defined there or inherited", and
-  adds "This rule does not apply on PRIVATE variables"; item 2 makes an error of a method with such
-  a name. §6.6.7.2.9, on `SUPER()` in a derived block's body, says in item 3 that "The names of the
-  variables in the base and the derived function blocks shall be unique", without the exception.
+- Area: class and function block inheritance (`EXTENDS`): the names of the derived type's
+  variables, methods and properties
+- IEC context:
+  - For a class, IEC 61131-3 Ed.3 §6.6.5.5.5 item 1 makes an error of a variable "with the name of
+    a variable already contained in its base class, whether defined there or inherited", and adds
+    "This rule does not apply on PRIVATE variables"; item 2 makes an error of "a method with the
+    name of a variable already contained in its base class", without the exception.
+  - For a function block, §6.6.7.2.9 item 3 says that "The names of the variables in the base and
+    the derived function blocks shall be unique", without the exception, and §6.6.7.2.8 that "The
+    inheritance of function block is like the inheritance of classes".
+  - The standard has no properties; truST's are the CODESYS kind (specification 04).
 - Decision:
-  - A derived function block follows the class rule: it may not declare a variable named like a
-    variable of its base chain, nor a method or property named like one, and a `PRIVATE` variable
-    of the base chain leaves its name free (specification 04, rule 6 of sections 3 and 5).
-  - "Contained in its base class" covers each variable of the base chain that is not `PRIVATE`,
-    whether the derived block inherits it or not: an `INTERNAL` variable of a base in another
-    namespace reserves its name.
+  - A derived function block may not declare a variable named like a variable of its base chain,
+    whatever that variable's access specifier, nor a method or property named like one
+    (specification 04, rule 6 of section 3).
+  - A derived class may not either (rule 6 of section 5), with item 1's exception: a derived
+    class's variable may take the name of a `PRIVATE` variable of the base chain. A method or
+    property may not.
+  - "Contained in its base class" covers each variable of the base chain, whether the derived type
+    inherits it or not: an `INTERNAL` variable of a base in another namespace reserves its name.
+  - A property counts as its `GET` and `SET` methods, so item 2 applies to it. A variable may not
+    be named like a property of the base chain either; a derived class's variable may take a
+    `PRIVATE` property's name, as it may a `PRIVATE` variable's.
   - Item 3's "variables" include a base's `VAR_TEMP` variables under the IEC rules; the CODESYS
-    profile leaves their names free (`docs/IEC_DEVIATIONS.md` DEV-050).
+    profile leaves their names free (`docs/IEC_DEVIATIONS.md` DEV-063).
 - Reason:
-  - §6.6.7.2.8 gives function blocks the class rules, and a `PRIVATE` variable is named only by its
-    own block, so no name of the derived block can be taken for it. Reading item 3 without the
-    exception would make a block stricter than a class for no gain.
+  - Each rule is read as written: item 1's exception is for a class's variables, and neither item 2
+    nor §6.6.7.2.9 item 3 has one. §6.6.7.2.8 describes how function blocks inherit; it does not
+    lift item 3's rule, which is the one written for them. CODESYS refuses every repeated variable
+    name in a block and its base except a `VAR_TEMP` one (compiler error C0097, "Duplicate
+    definition of variable").
   - An `INTERNAL` variable is named as `instance.name` inside its namespace, so a derived variable
     of that name would give the access two meanings there; item 1 exempts only `PRIVATE`.
+  - A property is read and written as `instance.name`, as a variable is, so a variable of the same
+    name would give that access two meanings.
+- Until 3 December 2026 a function block got none of these checks, and a class accepted a method
+  or property named like a `PRIVATE` base variable.
