@@ -8060,7 +8060,20 @@ Rules:
   `/api/probe` accepts exactly `POST /api/probe`, whose JSON body
   carries `url`, `username` and `password`; credentials never travel in the URL,
   and every other request on that path, a GET or any request that carries a
-  query string, is refused with `405`.
+  query string, is refused with `405`. The probe makes the runtime send a
+  request, with the credentials it is given, so it takes the POST admission
+  rules of section 6.9.7 before it reads its body, as a route that changes the
+  runtime does: another site's page is refused with 403, and a body that is not
+  JSON with 415. `url` is the probed runtime's web origin: `http://` or
+  `https://`, a host (a name of ASCII letters, digits, `-`, `.` and `_`, an IPv4
+  address, or an IPv6 address in brackets) and an optional port up to 65535,
+  with at most one terminal slash. Anything else, a path, a query, a fragment or
+  user-info included, is refused with 400 and `invalid url`, and nothing is
+  sent. The probe then sends its `status` request to `<origin>/api/control`.
+  (3 December 2026, checklist G427: the probe took neither rule, so another
+  site's page could make a runtime post to its own routes, for example with the
+  `url` `http://127.0.0.1:8080/api/setup/apply#`, whose fragment the request
+  drops.)
 - A resolved service replaces the entry with the same runtime ID and receives a
   fresh observation timestamp. A removal event matches the exact entry ID or
   runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix
