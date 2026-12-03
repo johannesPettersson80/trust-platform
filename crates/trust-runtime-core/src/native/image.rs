@@ -772,6 +772,19 @@ impl<'a> Image<'a> {
         core::str::from_utf8(rest.get(..end)?).ok()
     }
 
+    /// The text of `file` as written, which `SOURCE` holds when the image embeds its sources
+    /// (specification 44 §5.3); none for a file whose record names no text, or a text that is not
+    /// UTF-8.
+    #[must_use]
+    pub fn source_text(&self, file: &FileRecord) -> Option<&'a str> {
+        if file.source_offset == NONE {
+            return None;
+        }
+        let start = usize::try_from(file.source_offset).ok()?;
+        let end = start.checked_add(usize::try_from(file.source_length).ok()?)?;
+        core::str::from_utf8(self.section_bytes(SectionId::Source).get(start..end)?).ok()
+    }
+
     /// The program list of the task table: the entry index of each program, in order.
     pub fn task_programs(&self, task: &TaskRecord) -> impl Iterator<Item = u32> + 'a {
         let bytes = self.section_bytes(SectionId::Tasks);
