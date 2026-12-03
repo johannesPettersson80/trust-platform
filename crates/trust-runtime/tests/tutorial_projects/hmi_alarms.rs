@@ -279,8 +279,9 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
     //   Unshelve brings it back unacknowledged, since the level is still high;
     // - Try-it: an engineer takes it out of service and returns it, unacknowledged; an operator
     //   is offered neither;
-    // - step 9: Manual at 100 % brings the rise alarm, which is no longer suppressed, and above
-    //   2.8 m, 3.6 s later in the run, the high-high alarm trips the pump in the same scan;
+    // - step 9: Manual at 100 % brings the rise alarm, which is no longer suppressed, and just
+    //   above 2.8 m, 3.6 s later in the run, the high-high alarm comes in and trips the pump: the
+    //   inflow stops and the level falls;
     // - step 10: the high-high alarm is High, latching, the first out, and offers Reset;
     // - step 11: back in Auto the rise alarm is suppressed again; the tank drains, the high alarm
     //   is cleared but listed, and below 0.3 m, 22.5 s after the trip by (2A/c)(√2.8 − √0.3), the
@@ -466,10 +467,12 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
             );
         },
     );
-    let level = number(&values[1]);
+    // `ctl read` polls, so the scan it reads can come a few scans after the trip, when the level
+    // already falls inside the alarm's deadband: the level at the trip is the alarm's own record,
+    // checked below. From the trip on, every scan shows the pump tripped and no inflow.
     assert!(
-        level > 2.8 && level < 2.82 && values[2..4] == ["true", "0.0"],
-        "step 9: the trip above 2.8 m stops the inflow in the same scan: {values:?}"
+        number(&values[1]) < 2.82 && values[2..4] == ["true", "0.0"],
+        "step 9: the trip stops the inflow: {values:?}"
     );
     assert!(
         (2.5..=5.0).contains(&(trip - opened)),
@@ -493,6 +496,15 @@ fn tutorial_24_handles_the_tank_alarms_as_its_readme_walks_them() {
         ),
         (&json!("high"), &json!(true), &json!(true), true),
         "step 10: the high-high alarm, the first out: {tripped}"
+    );
+    let raised = &tripped["raised"];
+    assert!(
+        raised["limit"] == json!(2.8)
+            && raised["high"] == json!(true)
+            && raised["value"]
+                .as_f64()
+                .is_some_and(|value| value > 2.8 && value < 2.82),
+        "step 9: the level against its limit when the trip came in, just above 2.8 m: {raised}"
     );
 
     operator.command("mode-selector-1", "write", Some(json!("Auto")));
