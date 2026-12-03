@@ -142,7 +142,9 @@ pub fn copy_bundle(source: &Path, dest: &Path, runtime: &RuntimeConfig) -> Resul
 }
 
 /// Copies the files that every bundle carries: `runtime.toml` and its program, `program.tpi`, and
-/// the optional `io.toml`, `simulation.toml`, deployment record and `src` folder.
+/// the optional `io.toml`, `simulation.toml`, deployment record and `src` folder, and the HMI that
+/// the runtime serves from the bundle, its active and previous bundles (specification 39 §16.4
+/// item 6).
 pub(super) fn copy_bundle_files(source: &Path, dest: &Path) -> Result<(), StoreError> {
     fs::create_dir_all(dest)
         .map_err(|error| io_error(format!("create bundle '{}'", dest.display()), error))?;
@@ -163,7 +165,11 @@ pub(super) fn copy_bundle_files(source: &Path, dest: &Path) -> Result<(), StoreE
         &source.join(DEPLOYMENT_RECORD_FILE),
         &dest.join(DEPLOYMENT_RECORD_FILE),
     )?;
-    copy_optional_dir(&source.join("src"), &dest.join("src"))
+    copy_optional_dir(&source.join("src"), &dest.join("src"))?;
+    for folder in crate::hmi::bundle::store::FOLDERS {
+        copy_optional_dir(&source.join(folder), &dest.join(folder))?;
+    }
+    Ok(())
 }
 
 /// Copies the sidecar files that `runtime` enables, `[runtime.ads]` and `[runtime.opcua_client]`,
