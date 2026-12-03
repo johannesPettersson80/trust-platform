@@ -6845,9 +6845,16 @@ shows a build's; it decides nothing of the deployment itself.
 `POST /api/ide/deploy` needs an Editor session and the web interface's Admin
 access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
 `target` is `null` for the runtime that serves the IDE and otherwise the other
-runtime's web address (`host:port`, or a URL with `http://` or `https://`),
-and the optional `auth_basic` is the `{username, password}` that the panel
-connected with. The task sends both to the other runtime with the request's
+runtime's web origin: `host:port`, or `http://` or `https://` with a host and
+an optional port and at most one terminal slash, the host and port as
+`/api/probe` takes them. Anything more, a path, a query, a fragment or
+user-info included, is refused with 400 and `invalid target` before a task
+starts, and nothing is sent. `/api/control/proxy`, which forwards the Online
+panel's `control_request` to the runtime its `target` names, takes the target
+by the same rule and refuses another with the same answer (3 December 2026,
+checklist G427b: both appended their route to the target as given, so a path
+or a fragment there chose another route of that runtime). The optional
+`auth_basic` is the `{username, password}` that the panel connected with. The task sends both to the other runtime with the request's
 access token, as `/api/control/proxy` sends them. Both name the other runtime
 in `Host` and `Origin` (its address as given, with its scheme), so that it
 admits their POSTs from another computer (the POST admission rules below). The answer is the task, as

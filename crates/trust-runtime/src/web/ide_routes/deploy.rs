@@ -3,6 +3,7 @@
 //! "Unified Web IDE deploy contract").
 
 use super::*;
+use crate::web::aux_routes::proxy_target_origin;
 use crate::web::ide_deploy::{
     start_ide_deploy_job, DeployTarget, IdeDeployRequest, RemoteRuntime, ThisRuntimeTarget,
 };
@@ -65,12 +66,21 @@ pub(super) fn handle_deploy_route(
         return IdeRouteOutcome::Handled;
     };
     let target: Box<dyn DeployTarget + Send> = match payload.target {
-        Some(target) => Box::new(RemoteRuntime {
-            target,
-            request_token,
-            auth_basic: payload.auth_basic,
-            peer_tls: ctx.peer_tls.clone(),
-        }),
+        Some(target) => {
+            // Only the other runtime's web origin, so that each request reaches the route it names
+            // (checklist G427b).
+            let Some(target) = proxy_target_origin(&target) else {
+                let body = json!({ "ok": false, "error": "invalid target" });
+                let _ = request.respond(json_response(400, &body));
+                return IdeRouteOutcome::Handled;
+            };
+            Box::new(RemoteRuntime {
+                target,
+                request_token,
+                auth_basic: payload.auth_basic,
+                peer_tls: ctx.peer_tls.clone(),
+            })
+        }
         None if ctx.mode == WebServerMode::StandaloneIde => {
             let body = json!({
                 "ok": false,
