@@ -36,10 +36,6 @@ pub(super) fn handle_deploy_route(
             return IdeRouteOutcome::Handled;
         }
     };
-    if let Err(response) = api_post_policy_check(&request, request.secure(), true) {
-        let _ = request.respond(response);
-        return IdeRouteOutcome::Handled;
-    }
     let Some(session_token) = ide_session_token(&request) else {
         let body = json!({ "ok": false, "error": "missing X-Trust-Ide-Session" });
         let _ = request.respond(json_response(401, &body));

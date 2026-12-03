@@ -43,6 +43,15 @@ pub(super) fn handle_ide_route(
     url: &str,
     ctx: IdeRouteContext<'_>,
 ) -> IdeRouteOutcome {
+    // Every POST of the Web IDE carries JSON and takes the POST admission rules before its
+    // session or authentication check (specification 11, section 6.9.7; checklist G419c).
+    if *method == Method::Post
+        && url.starts_with("/api/ide/")
+        && let Err(response) = api_post_policy_check(&request, request.secure(), true)
+    {
+        let _ = request.respond(response);
+        return IdeRouteOutcome::Handled;
+    }
     let request = match basic::handle_basic_route(request, method, url, &ctx) {
         IdeRouteOutcome::Handled => return IdeRouteOutcome::Handled,
         IdeRouteOutcome::NotHandled(request) => request,
