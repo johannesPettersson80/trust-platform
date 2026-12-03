@@ -172,6 +172,7 @@ pub(super) fn close_document(state: &ServerState, uri: &Url) -> bool {
     } else {
         None
     };
+    let leaves = durable.is_none();
     let changed = if let Some(content) = durable {
         let changed = doc.content != content;
         doc.file_id = project.set_source_text(key, content.clone());
@@ -187,8 +188,12 @@ pub(super) fn close_document(state: &ServerState, uri: &Url) -> bool {
     };
     drop(docs);
     drop(project);
-    state.semantic_tokens.write().remove(uri);
-    state.diagnostics.write().remove(uri);
+    if leaves {
+        forget_departed(state, uri);
+    } else {
+        state.semantic_tokens.write().remove(uri);
+        state.diagnostics.write().remove(uri);
+    }
     invalidate_project_caches(state);
     enforce_memory_budget(state);
     changed
@@ -206,6 +211,20 @@ impl ServerState {
             .read()
             .values()
             .any(|folders| folders.holds(&file))
+    }
+
+    /// The files that left the analysis since a pull client's last workspace report (specification
+    /// 14 §6.2).
+    pub(crate) fn left_analysis(&self) -> Vec<Url> {
+        self.left_analysis.read().iter().cloned().collect()
+    }
+
+    /// Forgets `uris`, which a workspace report has named or found in the analysis again.
+    pub(crate) fn forget_left_analysis(&self, uris: &[Url]) {
+        let mut left = self.left_analysis.write();
+        for uri in uris {
+            left.remove(uri);
+        }
     }
 
     /// Removes the sources that no project folder holds any more and that no open document
@@ -276,11 +295,21 @@ pub(super) fn remove_document(state: &ServerState, uri: &Url) -> Option<FileId> 
     drop(project);
     state.cancel_semantic_requests();
     for uri in uris {
-        state.semantic_tokens.write().remove(&uri);
-        state.diagnostics.write().remove(&uri);
+        forget_departed(state, &uri);
     }
     invalidate_project_caches(state);
     Some(file_id)
+}
+
+/// Drops the caches of `uri`, whose document left the analysis, and keeps it for a pull client's
+/// next workspace report, which names the file (specification 14 §6.2): VS Code forgets a closed
+/// document's result id and keeps its diagnostics for a workspace report to replace.
+fn forget_departed(state: &ServerState, uri: &Url) {
+    state.semantic_tokens.write().remove(uri);
+    state.diagnostics.write().remove(uri);
+    if state.use_pull_diagnostics() {
+        state.left_analysis.write().insert(uri.clone());
+    }
 }
 
 pub(super) fn rename_document(state: &ServerState, old_uri: &Url, new_uri: &Url) -> Option<FileId> {
@@ -308,8 +337,7 @@ pub(super) fn rename_document(state: &ServerState, old_uri: &Url, new_uri: &Url)
     docs.insert(new_uri.clone(), entry);
     drop(docs);
     drop(project);
-    state.semantic_tokens.write().remove(old_uri);
-    state.diagnostics.write().remove(old_uri);
+    forget_departed(state, old_uri);
     invalidate_project_caches(state);
     Some(file_id)
 }
@@ -410,8 +438,7 @@ fn remove_sources(
     drop(project);
     state.cancel_semantic_requests();
     for uri in uris {
-        state.semantic_tokens.write().remove(&uri);
-        state.diagnostics.write().remove(&uri);
+        forget_departed(state, &uri);
     }
     invalidate_project_caches(state);
     removed.len()

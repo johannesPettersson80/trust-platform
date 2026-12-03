@@ -119,6 +119,8 @@ pub struct ServerState {
     semantic_tokens: RwLock<FxHashMap<Url, SemanticTokensCache>>,
     /// Cached diagnostics for pull requests.
     diagnostics: RwLock<FxHashMap<Url, DiagnosticCache>>,
+    /// Files that left the analysis since a pull client's last workspace report (§6.2).
+    left_analysis: RwLock<FxHashSet<Url>>,
     /// Cached call-hierarchy incoming responses for the current document generation.
     call_hierarchy_incoming: RwLock<FxHashMap<String, Vec<CallHierarchyIncomingCall>>>,
     /// Cached call-hierarchy outgoing responses for the current document generation.
@@ -182,6 +184,7 @@ impl ServerState {
             documents: RwLock::new(FxHashMap::default()),
             semantic_tokens: RwLock::new(FxHashMap::default()),
             diagnostics: RwLock::new(FxHashMap::default()),
+            left_analysis: RwLock::new(FxHashSet::default()),
             call_hierarchy_incoming: RwLock::new(FxHashMap::default()),
             call_hierarchy_outgoing: RwLock::new(FxHashMap::default()),
             semantic_tokens_id: AtomicU64::new(1),
