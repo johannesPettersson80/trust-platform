@@ -101,17 +101,20 @@ it. The boot loader still prints its own lines before the first reply.
 
 The chip answers the same operations as `trust-runtime` (`status`, `capabilities`, `health`,
 `tasks.stats`, `events.tail`, `faults`, `pause`, `resume`, `restart`, `shutdown`, the transfer
-operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and `transfer.abort`,
-`program.install`, `program.active` and `bytecode.reload`); the endpoint is the board's
-`/dev/serial/by-id` path (specification 11 §6.9). `program.active` reports the installed program and
-the one before it, reading the header and the record of each container from the two program slots in
-reads of at most 256 bytes, and never the program. `bytecode.reload` changes the running program
+operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and
+`transfer.abort`, `program.install`, `program.active`, `program.sources` and `bytecode.reload`); the
+endpoint is the board's `/dev/serial/by-id` path (specification 11 §6.9). `program.active` reports
+the installed program and the one before it, reading the header and the record of each container
+from the two program slots in reads of at most 256 bytes, and never the program. `program.sources`
+names the files of the program the chip loaded, with `null` for each file's SHA-256 unless its
+project embeds the texts (`[build] embed_source`). `bytecode.reload` changes the running program
 online, as it does on `trust-runtime`: it is applied at the program's next scan boundary, without a
-reset and without writing flash, the program keeps its pins and their output levels, and its retained
-values, function-block instances and references carry over when the new program declares the same
-retained storage (specification 34 §11.3). The reply is the one reply in flight until the change is
-applied or refused. Requests and replies are bounded by the link's frame; a request or a reply above
-it is refused with the clear error, never cut.
+reset and without writing flash, the program keeps its pins and their output levels, and its
+retained values, function-block instances and references carry over when the new program declares
+the same retained storage (specification 34 §11.3). The reply is the one reply in flight until the
+change is applied or refused. A request is bounded by the link's frame: a longer one is refused with
+the clear error, never cut. A reply longer than the frame is held whole and read in parts with
+`transfer.get` (PORT-05).
 
 ## Build
 

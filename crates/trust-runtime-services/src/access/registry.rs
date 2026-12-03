@@ -152,6 +152,11 @@ pub(super) const OPERATION_POLICIES: &[OperationPolicy] = &[
         false,
     ),
     operation(
+        "program.sources",
+        RolePolicy::Fixed(AccessRole::Viewer),
+        false,
+    ),
+    operation(
         "control.recording.start",
         RolePolicy::Fixed(AccessRole::Viewer),
         false,
