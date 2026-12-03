@@ -1,13 +1,11 @@
 //! A faceplate placed on a page (specification 39, §8.9 item 2): it is bound to a function block
 //! instance of the program; its objects are bound to that instance's members as its popup's are.
 
-use super::{problem, BindingProblem};
+use super::{problem, BindingProblem, CheckedProgram, Named};
 use crate::hmi::bundle::HmiBundle;
 use crate::hmi::faceplate_fit::misfits;
-use crate::hmi::member_paths::{resolve_member, MemberPath};
+use crate::hmi::member_paths::MemberPath;
 use crate::hmi::page_files::{HmiObject, HmiPage, PLACED_FACEPLATE};
-use crate::memory::VariableStorage;
-use crate::value::Value;
 
 /// The problems of a page's placed faceplates against the faceplates and pairs of the bundle: a
 /// faceplate it lacks, at the `faceplate` key, and each field the instance's block lacks, at the
@@ -15,7 +13,7 @@ use crate::value::Value;
 pub fn check_placements(
     page: &HmiPage,
     bundle: &HmiBundle,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Vec<BindingProblem> {
     let mut problems = Vec::new();
     for object in &page.objects {
@@ -44,7 +42,7 @@ pub fn check_placements(
         let (Some(name), Some(instance)) = (&object.faceplate, &object.instance) else {
             continue;
         };
-        if object.kind != PLACED_FACEPLATE || !is_instance(instance, storage) {
+        if object.kind != PLACED_FACEPLATE || !is_instance(instance, program) {
             continue;
         }
         match bundle.faceplate(name) {
@@ -56,7 +54,7 @@ pub fn check_placements(
             // The faceplate file's own errors are reported at that file.
             Some(Err(_)) => {}
             Some(Ok(faceplate)) => problems.extend(
-                misfits(&faceplate, &bundle.pairs_of(name), instance, storage)
+                misfits(&faceplate, &bundle.pairs_of(name), instance, program)
                     .into_iter()
                     .map(|message| problem(object, Some("instance"), message)),
             ),
@@ -68,13 +66,13 @@ pub fn check_placements(
 /// The problem with a placed faceplate's instance, at its `instance` key; none for another object.
 pub(super) fn check_placed(
     object: &HmiObject,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Option<BindingProblem> {
     if object.kind != PLACED_FACEPLATE {
         return None;
     }
     let instance = object.instance.as_ref()?;
-    (!is_instance(instance, storage)).then(|| {
+    (!is_instance(instance, program)).then(|| {
         problem(
             object,
             Some("instance"),
@@ -84,9 +82,9 @@ pub(super) fn check_placed(
 }
 
 /// Whether a path names a function block instance of the program.
-fn is_instance(instance: &str, storage: &VariableStorage) -> bool {
+fn is_instance(instance: &str, program: &dyn CheckedProgram) -> bool {
     let found = MemberPath::parse(instance)
         .ok()
-        .and_then(|path| resolve_member(&path, storage));
-    matches!(found, Some(Value::Instance(_)))
+        .and_then(|path| program.named(&path));
+    matches!(found, Some(Named::Instance(_)))
 }

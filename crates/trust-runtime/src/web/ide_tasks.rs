@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
+pub(super) fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
     IdeTaskSnapshot {
         job_id: job.job_id,
         kind: job.kind.clone(),
@@ -89,7 +89,11 @@ pub(super) fn ide_task_snapshot(
     guard.get(&job_id).map(ide_task_to_snapshot)
 }
 
-fn ide_task_append_output(store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>, job_id: u64, chunk: &str) {
+pub(super) fn ide_task_append_output(
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    job_id: u64,
+    chunk: &str,
+) {
     const MAX_OUTPUT_BYTES: usize = 512 * 1024;
     if let Ok(mut guard) = store.lock()
         && let Some(job) = guard.get_mut(&job_id)
@@ -102,7 +106,7 @@ fn ide_task_append_output(store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>, job_id: 
     }
 }
 
-fn ide_task_finish(
+pub(super) fn ide_task_finish(
     store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
     job_id: u64,
     success: bool,
@@ -146,12 +150,12 @@ fn configure_ide_task_command(command: &mut Command, kind: &str, project_root: &
     }
 }
 
-pub(super) fn start_ide_task_job(
+/// Records a new task of `kind` as running, and gives it.
+pub(super) fn begin_ide_task_job(
     kind: &str,
-    project_root: PathBuf,
-    store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
-    seq: Arc<AtomicU64>,
-) -> IdeTaskSnapshot {
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: &AtomicU64,
+) -> IdeTaskJob {
     let job_id = seq.fetch_add(1, Ordering::Relaxed);
     let job = IdeTaskJob {
         job_id,
@@ -165,7 +169,46 @@ pub(super) fn start_ide_task_job(
     if let Ok(mut guard) = store.lock() {
         guard.insert(job_id, job.clone());
     }
+    job
+}
 
+/// Runs `command` with its output streamed into the task `job_id`, standard error marked
+/// `[stderr] `: its exit status, or the line that ends the task when it could not run.
+pub(super) fn run_ide_task_process(
+    mut command: Command,
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    job_id: u64,
+) -> Result<std::process::ExitStatus, String> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("[error] failed to start task: {err}\n"))?;
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|stdout| stream_pipe_to_job(stdout, "", store.clone(), job_id));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|stderr| stream_pipe_to_job(stderr, "[stderr] ", store.clone(), job_id));
+    let wait_result = child.wait();
+    if let Some(handle) = stdout_handle {
+        let _ = handle.join();
+    }
+    if let Some(handle) = stderr_handle {
+        let _ = handle.join();
+    }
+    wait_result.map_err(|err| format!("\n[error] failed waiting for task: {err}\n"))
+}
+
+pub(super) fn start_ide_task_job(
+    kind: &str,
+    project_root: PathBuf,
+    store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: Arc<AtomicU64>,
+) -> IdeTaskSnapshot {
+    let job = begin_ide_task_job(kind, &store, &seq);
+    let job_id = job.job_id;
     let kind_text = kind.to_string();
     let store_bg = store.clone();
     thread::spawn(move || {
@@ -183,42 +226,8 @@ pub(super) fn start_ide_task_job(
         };
         let mut command = Command::new(exe);
         configure_ide_task_command(&mut command, kind_text.as_str(), project_root.as_path());
-        command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .current_dir(project_root);
-
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                ide_task_finish(
-                    &store_bg,
-                    job_id,
-                    false,
-                    format!("[error] failed to start task: {err}\n").as_str(),
-                );
-                return;
-            }
-        };
-
-        let stdout_handle = child
-            .stdout
-            .take()
-            .map(|stdout| stream_pipe_to_job(stdout, "", store_bg.clone(), job_id));
-        let stderr_handle = child
-            .stderr
-            .take()
-            .map(|stderr| stream_pipe_to_job(stderr, "[stderr] ", store_bg.clone(), job_id));
-
-        let wait_result = child.wait();
-        if let Some(handle) = stdout_handle {
-            let _ = handle.join();
-        }
-        if let Some(handle) = stderr_handle {
-            let _ = handle.join();
-        }
-
-        match wait_result {
+        command.current_dir(project_root);
+        match run_ide_task_process(command, &store_bg, job_id) {
             Ok(status) => {
                 let success = status.success();
                 let tail = if success {
@@ -231,14 +240,7 @@ pub(super) fn start_ide_task_job(
                 };
                 ide_task_finish(&store_bg, job_id, success, tail.as_str());
             }
-            Err(err) => {
-                ide_task_finish(
-                    &store_bg,
-                    job_id,
-                    false,
-                    format!("\n[error] failed waiting for task: {err}\n").as_str(),
-                );
-            }
+            Err(tail) => ide_task_finish(&store_bg, job_id, false, tail.as_str()),
         }
     });
     ide_task_to_snapshot(&job)

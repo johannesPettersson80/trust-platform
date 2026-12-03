@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 
 use super::deploy::DeployRequest;
 use crate::hmi::access::config::HmiAccessConfig;
-use crate::hmi::bundle::checks::{check_bundle_with_remote, BundleProblem, Program};
+use crate::hmi::binding_checks::Program;
+use crate::hmi::bundle::checks::{check_bundle_with_remote, BundleProblem};
 use crate::hmi::bundle::store::BundleStore;
 use crate::hmi::bundle::HmiBundle;
 use crate::hmi::catalogue::Catalogue;

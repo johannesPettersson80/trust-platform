@@ -223,8 +223,15 @@ fn element_position(dimensions: &[(i64, i64)], indices: &[i64]) -> Result<usize,
                 upper: *upper,
             });
         }
-        let length = usize::try_from(upper - lower + 1).map_err(|_| RuntimeError::Overflow)?;
-        let offset = usize::try_from(index - lower).map_err(|_| RuntimeError::Overflow)?;
+        let length = upper
+            .checked_sub(*lower)
+            .and_then(|span| usize::try_from(span).ok())
+            .and_then(|span| span.checked_add(1))
+            .ok_or(RuntimeError::Overflow)?;
+        let offset = index
+            .checked_sub(*lower)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .ok_or(RuntimeError::Overflow)?;
         position = position
             .checked_mul(length)
             .and_then(|position| position.checked_add(offset))
@@ -284,4 +291,27 @@ fn within<'a>(value: &'a Value, path: &[RefSegment]) -> Result<&'a Value, Runtim
         });
     }
     Ok(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Specification 44 §5.8: the harness finds an element of an array of instances at its
+    /// row-major position from the array's bounds, also within the widest bounds admission takes,
+    /// `i64::MAX` apart. Worked by hand: in `(i64::MIN + 1, 0) × (1, 3)`, element
+    /// `[i64::MIN + 3, 3]` is 2 × 3 + (3 − 1) = 8. Bounds more than `i64::MAX` apart give an
+    /// overflow. Wrong behaviour caught: `upper - lower + 1` overflowing `i64`, which panics a debug
+    /// build (checklist G405).
+    #[test]
+    fn an_element_of_the_widest_bounds_is_found_and_wider_bounds_overflow() {
+        assert_eq!(
+            element_position(&[(i64::MIN + 1, 0), (1, 3)], &[i64::MIN + 3, 3]),
+            Ok(8)
+        );
+        assert_eq!(
+            element_position(&[(i64::MIN, i64::MAX)], &[0]),
+            Err(RuntimeError::Overflow)
+        );
+    }
 }
