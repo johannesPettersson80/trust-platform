@@ -167,7 +167,7 @@ const PATHS: &[&str] = &[
 
 /// The program's image after one scan, as the web server reads it: from the runtime's debug
 /// control, here with debugging disabled, the production default.
-fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
+pub(super) fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
     let mut harness = TestHarness::from_source(source).expect("the program builds");
     let debug = DebugControl::new().with_enabled_flag(Arc::new(AtomicBool::new(false)));
     harness.runtime_mut().set_debug_control(debug.clone());
@@ -179,7 +179,7 @@ fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
     (harness, image)
 }
 
-fn command(
+pub(super) fn command(
     instance: &str,
     interface: &str,
     method: &str,
@@ -196,7 +196,7 @@ fn command(
     }
 }
 
-fn path(text: &str) -> MemberPath {
+pub(super) fn path(text: &str) -> MemberPath {
     MemberPath::parse(text).expect("a path")
 }
 
