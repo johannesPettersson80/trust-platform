@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::auth_helpers::check_auth_with_role;
+use super::auth_helpers::{check_auth_with_role, AuthDenial};
 use super::hmi_operate::session_token;
 use super::http_post_policy::hmi_write_route;
 use super::pairing::PairingStore;
@@ -87,9 +87,13 @@ fn permission(request: &Request, ctx: &HmiDeployContext<'_>) -> Permission {
         Ok((role, _)) => role,
         Err(error) => {
             return Permission::Refused {
-                status: if error == "forbidden" { 403 } else { 401 },
+                status: if error == AuthDenial::Forbidden {
+                    403
+                } else {
+                    401
+                },
                 who: "unknown".to_string(),
-                reason: error,
+                reason: error.as_str(),
             }
         }
     };

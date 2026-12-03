@@ -363,7 +363,10 @@ async function requestNewSession(preferredRole) {
   const text = await response.text();
   const payload = text ? JSON.parse(text) : {};
   if (!response.ok || payload.ok === false) {
-    const message = payload.error || `session refresh failed (${response.status})`;
+    // A refusal may say what to do (specification 11, §6.9.7): the message shows it.
+    const message = [payload.error || `session refresh failed (${response.status})`, payload.hint]
+      .filter(Boolean)
+      .join(": ");
     clearStoredIdeSession();
     throw new Error(message);
   }
@@ -404,7 +407,10 @@ async function apiJson(url, options = {}) {
       payload = {ok: false, error: text || "invalid response"};
     }
     if (!response.ok || payload.ok === false) {
-      const message = payload.error || `request failed (${response.status})`;
+      // A refusal may say what to do (specification 11, §6.9.7): the message shows it.
+      const message = [payload.error || `request failed (${response.status})`, payload.hint]
+        .filter(Boolean)
+        .join(": ");
       const normalizedMessage = String(message || "").toLowerCase();
       const sessionAuthError = (
         normalizedMessage.includes(SESSION_EXPIRED_TEXT) ||

@@ -154,7 +154,11 @@ fn local_mode_refuses_a_loopback_client_that_names_the_server_otherwise() {
                 None,
                 AccessRole::Viewer,
             );
-            assert_eq!(result, Err("unauthorized"), "Host: {host} from {remote}");
+            assert_eq!(
+                result,
+                Err(AuthDenial::NotLocalClient),
+                "Host: {host} from {remote}"
+            );
         }
     }
 }
@@ -169,7 +173,7 @@ fn local_mode_rejects_non_loopback_even_with_a_token_header() {
         None,
         AccessRole::Viewer,
     );
-    assert_eq!(result, Err("unauthorized"));
+    assert_eq!(result, Err(AuthDenial::NotLocalClient));
 }
 
 #[test]
@@ -211,7 +215,7 @@ fn token_mode_rejects_a_missing_header() {
             None,
             AccessRole::Viewer,
         ),
-        Err("unauthorized")
+        Err(AuthDenial::Unauthorized)
     );
 }
 
@@ -226,7 +230,7 @@ fn token_mode_rejects_an_unknown_header_value() {
             None,
             AccessRole::Viewer,
         ),
-        Err("unauthorized")
+        Err(AuthDenial::Unauthorized)
     );
 }
 
@@ -241,7 +245,7 @@ fn token_values_are_byte_exact_and_not_trimmed() {
             None,
             AccessRole::Viewer,
         ),
-        Err("unauthorized")
+        Err(AuthDenial::Unauthorized)
     );
 }
 
@@ -279,7 +283,7 @@ fn pairing_role_below_the_requirement_is_forbidden() {
             Some(&pairing.store),
             AccessRole::Operator,
         ),
-        Err("forbidden")
+        Err(AuthDenial::Forbidden)
     );
 }
 
@@ -294,7 +298,7 @@ fn pairing_token_is_rejected_when_no_pairing_store_is_configured() {
             None,
             AccessRole::Viewer,
         ),
-        Err("unauthorized")
+        Err(AuthDenial::Unauthorized)
     );
 }
 
@@ -321,13 +325,13 @@ fn poisoned_primary_credential_state_fails_closed_before_pairing() {
             Some(&pairing.store),
             AccessRole::Viewer,
         ),
-        Err("unauthorized")
+        Err(AuthDenial::Unauthorized)
     );
 }
 
 #[test]
 fn unauthorized_response_has_stable_status_and_payload() {
-    let response = auth_error_response("unauthorized");
+    let response = auth_error_response(AuthDenial::Unauthorized);
     assert_eq!(response.status_code(), StatusCode(401));
     assert_eq!(
         response_json(response),
@@ -335,9 +339,36 @@ fn unauthorized_response_has_stable_status_and_payload() {
     );
 }
 
+/// A refusal of `local` authentication says what to do (specification 11, §6.9.7; checklist
+/// G425): 401 with the stable `unauthorized` and `hint`, the text that names localhost,
+/// 127.0.0.1 and `token` authentication. Wrong behaviour caught: the bare 401 that a browser on
+/// the runtime's own computer got after G423 when it opened the runtime by the computer's name, as
+/// Debian, Ubuntu and Raspberry Pi OS resolve it to 127.0.1.1; a changed error text; and a hint on a
+/// refusal of `token` authentication, where it would be wrong.
+#[test]
+fn a_local_refusal_says_what_to_do() {
+    let refusal = auth_error_response(AuthDenial::NotLocalClient);
+    assert_eq!(refusal.status_code(), StatusCode(401));
+    assert_eq!(
+        response_json(refusal),
+        json!({
+            "ok": false,
+            "error": "unauthorized",
+            "hint": "local authentication admits only a browser or program on the runtime's own \
+                     computer that opens it as localhost or 127.0.0.1 with the same port; to open it \
+                     under another name or from another computer, set auth = \"token\" under \
+                     [runtime.web] in runtime.toml"
+        })
+    );
+    assert_eq!(
+        response_json(auth_error_response(AuthDenial::Unauthorized)),
+        json!({"ok": false, "error": "unauthorized"})
+    );
+}
+
 #[test]
 fn forbidden_response_has_stable_status_and_payload() {
-    let response = auth_error_response("forbidden");
+    let response = auth_error_response(AuthDenial::Forbidden);
     assert_eq!(response.status_code(), StatusCode(403));
     assert_eq!(
         response_json(response),
@@ -348,10 +379,10 @@ fn forbidden_response_has_stable_status_and_payload() {
 #[test]
 fn authentication_denials_are_declared_as_json() {
     assert!(response_has_json_content_type(&auth_error_response(
-        "unauthorized"
+        AuthDenial::Unauthorized
     )));
     assert!(response_has_json_content_type(&auth_error_response(
-        "forbidden"
+        AuthDenial::Forbidden
     )));
 }
 

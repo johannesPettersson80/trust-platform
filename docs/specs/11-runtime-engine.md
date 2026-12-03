@@ -7752,6 +7752,15 @@ Role authorization follows the hierarchy in section 6.9.5. An authenticated
 role below the route requirement returns `forbidden`; absent authority returns
 `unauthorized`. Both denials are JSON objects with `ok: false` and the stable
 error text, use `application/json`, and return HTTP 403 and 401 respectively.
+When `local` mode refuses a client that is not local, the denial also carries
+`hint`, which says what to do: "local authentication admits only a browser or
+program on the runtime's own computer that opens it as localhost or 127.0.0.1
+with the same port; to open it under another name or from another computer,
+set auth = "token" under [runtime.web] in runtime.toml". The Web IDE shows the
+hint in the message of a failed start, and the HMI page shows it under its
+refusal. (3 December 2026, checklist G425: Debian, Ubuntu and Raspberry Pi OS
+resolve the computer's own name to 127.0.1.1, so a browser on the runtime's
+computer that opened it by that name got a bare `unauthorized` after G423.)
 The accepted token value is forwarded to control dispatch. A server-owned
 internal control token is used only when the web request supplied no token; it
 must not replace an explicit token.
