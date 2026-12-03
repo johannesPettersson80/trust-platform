@@ -38,10 +38,7 @@ fn resolve_web_role(
     pairing: Option<&PairingStore>,
 ) -> Option<(AccessRole, Option<String>)> {
     if matches!(auth_mode, WebAuthMode::Local) {
-        if request
-            .remote_addr()
-            .is_some_and(|addr| addr.ip().is_loopback())
-        {
+        if is_local_client(request) {
             return Some((AccessRole::Admin, None));
         }
         return None;
@@ -63,6 +60,43 @@ fn resolve_web_role(
         .as_ref()
         .and_then(|store| store.validate_with_role(header.as_str()))
         .map(|role| (role, Some(header)))
+}
+
+/// Whether `local` authentication makes a request's client Admin (specification 11 §6.9.7): its
+/// socket peer is a loopback address, and its `Host`, when it carries one, names the server by an
+/// IP address, as `localhost` or as a name under `localhost`. A web page whose own name an
+/// attacker has re-resolved to a loopback address (DNS rebinding) connects from loopback, but its
+/// browser names the server by the page's name, so the page is no local client.
+fn is_local_client(request: &tiny_http::Request) -> bool {
+    request
+        .remote_addr()
+        .is_some_and(|addr| addr.ip().is_loopback())
+        && header_value(request, "Host").is_none_or(|host| host_names_no_other_site(&host))
+}
+
+/// Whether a `Host` value, with or without its port, is an IP address, `localhost` or a name under
+/// `localhost` (RFC 6761 §6.3): names under which no other site's page can be served.
+fn host_names_no_other_site(host: &str) -> bool {
+    let is_port = |port: &str| {
+        (1..=5).contains(&port.len()) && port.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(address, port)| {
+            (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
+                && address.parse::<std::net::Ipv6Addr>().is_ok()
+        });
+    }
+    let name = match host.split_once(':') {
+        Some((name, port)) if is_port(port) => name,
+        Some(_) => return false,
+        None => host,
+    };
+    let suffix = b".localhost";
+    let bytes = name.as_bytes();
+    name.parse::<std::net::Ipv4Addr>().is_ok()
+        || name.eq_ignore_ascii_case("localhost")
+        || (bytes.len() > suffix.len()
+            && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix))
 }
 
 pub(super) fn auth_error_response(error: &str) -> Response<std::io::Cursor<Vec<u8>>> {

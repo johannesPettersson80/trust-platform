@@ -7634,8 +7634,21 @@ than silently selecting an insecure configuration.
 
 The embedded web surface applies one shared authentication contract before a
 route may read or mutate runtime state. In `local` mode, authority is derived
-only from the request socket: an IPv4 or IPv6 loopback peer receives Admin and
-every non-loopback or unavailable peer identity is unauthenticated. In `token`
+from the request socket and its Host: a local client receives Admin, and every
+other client is unauthenticated. A local client is an IPv4 or IPv6 loopback
+peer whose request carries no Host or names the server in Host by an IP
+address, as `localhost` or as a name under `localhost` (RFC 6761 §6.3), with
+or without a port of one to five digits; the names are matched
+ASCII-case-insensitively and an IPv6 address is bracketed. A loopback peer
+that names the server otherwise, for example by a DNS name, or sends a
+malformed Host, is not a local client: a web page whose own name an attacker
+has re-resolved to a loopback address (DNS rebinding) connects from loopback,
+its browser sends the page's name as Host, and its Origin matches that Host,
+so the socket alone would make the page Admin. An address of another computer
+in Host is admitted from a loopback peer, as an SSH tunnel to the server sends
+it, since no other site's page is served under an address. A non-loopback or
+unavailable peer is not a local client. (3 December 2026: a loopback peer
+received Admin whatever its Host; checklist G423.) In `token`
 mode, the first `X-Trust-Token` header name is matched
 ASCII-case-insensitively, while its value is byte-exact and is not trimmed. An
 exact primary web token grants Admin. Otherwise, an exact enabled pairing token
