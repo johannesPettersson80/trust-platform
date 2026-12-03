@@ -39,8 +39,10 @@ fn problems(pipes: &str) -> Vec<BindingProblem> {
     check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage(),
+        },
     )
 }
 

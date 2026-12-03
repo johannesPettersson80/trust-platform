@@ -1,15 +1,14 @@
 //! Editor placement checks extend native field fitting with unbound generic panels.
 use trust_runtime::hmi::{
-    binding_checks::BindingProblem,
+    binding_checks::{BindingProblem, CheckedProgram},
     bundle::HmiBundle,
     page_files::{HmiPage, PLACED_FACEPLATE},
 };
-use trust_runtime::memory::VariableStorage;
 
 pub(crate) fn check(
     page: &HmiPage,
     bundle: &HmiBundle,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Vec<BindingProblem> {
     let mut problems = Vec::new();
     for object in &page.objects {
@@ -56,7 +55,7 @@ pub(crate) fn check(
                     &panel,
                     &super::bundle::pairs_of(bundle, name),
                     instance,
-                    storage,
+                    program,
                 )
                 .into_iter()
                 .map(|message| problem("instance", message)),
@@ -69,6 +68,7 @@ pub(crate) fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trust_runtime::hmi::binding_checks::Program;
     #[test]
     fn generic_panels_need_no_instance_but_equipment_panels_do() {
         let text="format=1\ntitle='Main'\n[[object]]\nid='sidebar'\ntype='faceplate'\nfaceplate='navigation'\nat=[0,0]\nsize=[200,720]\n";
@@ -77,17 +77,21 @@ mod tests {
             trust_runtime::harness::CompileSession::from_source("PROGRAM Main END_PROGRAM")
                 .declarations()
                 .unwrap();
+        let program = Program {
+            metadata: runtime.metadata(),
+            storage: runtime.storage(),
+        };
         let mut bundle = HmiBundle::default();
         bundle.files.insert(
             "hmi/panels/navigation.toml".into(),
             b"format=1\ntitle='Navigation'\nsize=[200,720]\n".to_vec(),
         );
-        assert!(check(&page, &bundle, runtime.storage()).is_empty());
+        assert!(check(&page, &bundle, &program).is_empty());
         bundle.files.insert(
             "hmi/panels/navigation.toml".into(),
             b"format=1\ntitle='Pump'\nsize=[200,720]\nsettings=true\n".to_vec(),
         );
-        let problems = check(&page, &bundle, runtime.storage());
+        let problems = check(&page, &bundle, &program);
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].property.as_deref(), Some("instance"));
     }

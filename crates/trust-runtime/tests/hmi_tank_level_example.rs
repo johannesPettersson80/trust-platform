@@ -286,7 +286,8 @@ fn the_example_screens_pass_the_deployment_checks_against_its_program() {
     // The screens were built in the HMI Builder (the 1D acceptance, step 1); a deployment
     // checks them against the running program and the runtime's write policy (§16.4).
     use trust_runtime::hmi::access::config::hmi_access_from_runtime_toml;
-    use trust_runtime::hmi::bundle::checks::{check_bundle, Program};
+    use trust_runtime::hmi::binding_checks::Program;
+    use trust_runtime::hmi::bundle::checks::check_bundle;
     use trust_runtime::hmi::bundle::HmiBundle;
     use trust_runtime::hmi::catalogue::Catalogue;
     let process = Process::new(1.5);

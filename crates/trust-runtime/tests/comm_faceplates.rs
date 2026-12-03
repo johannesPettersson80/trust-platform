@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use trust_runtime::harness::{CompileSession, SourceFile};
-use trust_runtime::hmi::binding_checks::{check_faceplate, check_pair};
+use trust_runtime::hmi::binding_checks::{check_faceplate, check_pair, Program};
 use trust_runtime::hmi::catalogue::Catalogue;
 use trust_runtime::hmi::page_files::{
     parse_faceplate, parse_pair, write_faceplate, write_pair, HmiBindingDirection, HmiFaceplate,
@@ -68,7 +68,14 @@ fn the_link_block_is_paired_with_the_link_faceplate_and_symbol_and_checks_clean(
     );
     let catalogue = Catalogue::shipped();
     assert_eq!(
-        check_faceplate(&faceplate, catalogue, metadata, declarations.storage()),
+        check_faceplate(
+            &faceplate,
+            catalogue,
+            &Program {
+                metadata,
+                storage: declarations.storage()
+            },
+        ),
         vec![]
     );
     assert!(
