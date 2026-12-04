@@ -167,7 +167,7 @@ fn unified_shell_online_module_defaults_connection_to_same_origin_and_auto_conne
         "online module must migrate stale legacy 18080 default to current origin port"
     );
     assert!(
-        body.contains("void onlineConnect(withPort, null, { silent: true });"),
+        body.contains("void onlineConnect(addr, port, null, { silent: true });"),
         "online module must auto-connect silently at startup in same-origin runtime mode"
     );
 

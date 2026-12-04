@@ -40,19 +40,6 @@ const onlineState = {
   dialogError: "",
 };
 
-function onlineNormalizeTarget(address) {
-  const trimmed = String(address || "").trim();
-  if (!trimmed) return null;
-  const withScheme = trimmed.startsWith("http://") || trimmed.startsWith("https://")
-    ? trimmed
-    : `http://${trimmed}`;
-  const normalized = withScheme.replace(/\/+$/, "");
-  if (normalized === "http:" || normalized === "https:" || normalized.endsWith("://")) {
-    return null;
-  }
-  return normalized;
-}
-
 function onlineTargetDisplay(target) {
   return String(target || "").replace(/^https?:\/\//, "");
 }
@@ -66,21 +53,6 @@ function onlineDefaultConnectPort() {
   const pagePort = String(window.location.port || "").trim();
   if (pagePort) return pagePort;
   return window.location.protocol === "https:" ? "443" : "80";
-}
-
-function onlineBuildConnectTarget(address, port) {
-  const host = String(address || "").trim();
-  if (!host) return null;
-  if (host.includes("://")) return host;
-
-  const portText = String(port || "").trim();
-  const isBareIpv6Literal = host.includes(":") && host.split(":").length > 2
-    && !host.startsWith("[") && !host.includes("]");
-  if (isBareIpv6Literal) {
-    return portText ? `[${host}]:${portText}` : `[${host}]`;
-  }
-  if (host.includes(":")) return host;
-  return portText ? `${host}:${portText}` : host;
 }
 
 function onlineSeedConnectionDefaults() {
@@ -97,15 +69,6 @@ function onlineSeedConnectionDefaults() {
   }
 }
 
-function onlineIsRemoteTarget(target) {
-  try {
-    const parsed = new URL(String(target || ""));
-    return parsed.origin !== window.location.origin;
-  } catch {
-    return true;
-  }
-}
-
 function onlineCycleMsFromStatus(status) {
   const cycle = Number(status?.metrics?.cycle_ms?.last);
   return Number.isFinite(cycle) && cycle >= 0 ? Math.round(cycle) : null;
@@ -116,6 +79,10 @@ function onlineReadAuthCredentialsFromDialog() {
   const password = String(el.connectPassword?.value || "");
   if (!username) return null;
   return { username, password };
+}
+
+function onlineRemoteTarget() {
+  return onlineState.targetIsRemote ? onlineState.target : null;
 }
 
 function onlineConnectionCredentials() {
@@ -147,16 +114,16 @@ function onlineNotifyConnected(transition) {
 
 // ── Runtime API Bridge ─────────────────────────────────
 
+// A request goes to this runtime, or through it to the other runtime whose origin the probe
+// answered when the panel connected (specification 11, runtime discovery): `options.target` is
+// that origin, or null for this runtime.
 async function runtimeControlRequest(controlRequest, options = {}) {
   const timeoutMs = Number(options.timeoutMs) || 5000;
   const hasTargetOverride = Object.prototype.hasOwnProperty.call(options, "target");
-  const target = hasTargetOverride
-    ? onlineNormalizeTarget(options.target)
-    : onlineNormalizeTarget(onlineState.target);
-  const remote = target ? onlineIsRemoteTarget(target) : false;
+  const target = hasTargetOverride ? options.target : onlineRemoteTarget();
   const credentials = options.credentials || onlineConnectionCredentials();
 
-  if (remote) {
+  if (target) {
     return await apiJson("/api/control/proxy", {
       method: "POST",
       headers: apiHeaders(),
@@ -310,7 +277,7 @@ function onlineRenderDiscovered() {
 
   container.querySelectorAll("[data-connect-addr]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      onlineConnect(btn.dataset.connectAddr, btn.dataset.connectName);
+      onlineConnect(btn.dataset.connectAddr, "", btn.dataset.connectName);
     });
   });
 }
@@ -330,15 +297,14 @@ function onlineStopStatusPolling() {
 }
 
 async function onlinePollStatus() {
-  const target = onlineNormalizeTarget(onlineState.target);
-  if (!target) return;
+  if (!onlineState.target) return;
   const previous = onlineState.connectionState;
   const startedAt = performance.now();
   try {
     const status = await runtimeControlRequest(
       { id: 1, type: "status" },
       {
-        target: onlineState.targetIsRemote ? target : null,
+        target: onlineRemoteTarget(),
         timeoutMs: 2500,
         credentials: onlineConnectionCredentials(),
       },
@@ -409,14 +375,14 @@ function onlineRenderRecent() {
   for (const entry of recent) {
     const ago = onlineTimeAgo(entry.ts);
     html += `<button type="button" class="online-recent-entry" data-connect-addr="${escapeAttr(entry.address)}" data-connect-name="${escapeAttr(entry.name || "")}">
-      <span>${escapeHtml(entry.address)}</span>
+      <span>${escapeHtml(onlineTargetDisplay(entry.address))}</span>
       <span class="muted" style="font-size:10px">${entry.name ? `(${escapeHtml(entry.name)}) ` : ""}${ago}</span>
     </button>`;
   }
   container.innerHTML = html;
   container.querySelectorAll("[data-connect-addr]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      onlineConnect(btn.dataset.connectAddr, btn.dataset.connectName);
+      onlineConnect(btn.dataset.connectAddr, "", btn.dataset.connectName);
     });
   });
 }
@@ -431,13 +397,16 @@ function onlineTimeAgo(ts) {
 
 // ── Connect / Disconnect ───────────────────────────────
 
-async function onlineProbeTarget(target, credentials) {
+// The probe decides what the address and the port that a user typed name, and whether that is
+// this runtime (specification 11, runtime discovery).
+async function onlineProbeTarget(address, port, credentials) {
   const username = String(credentials?.username || "").trim();
   return await apiJson("/api/probe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      url: target,
+      url: String(address || ""),
+      port: String(port || ""),
       username,
       password: username ? String(credentials?.password || "") : "",
     }),
@@ -445,16 +414,8 @@ async function onlineProbeTarget(target, credentials) {
   });
 }
 
-async function onlineConnect(address, name, options = {}) {
+async function onlineConnect(address, port, name, options = {}) {
   const silent = !!options.silent;
-  const target = onlineNormalizeTarget(address);
-  if (!target) {
-    if (!silent && typeof showIdeToast === "function") {
-      showIdeToast("Invalid runtime address.", "error");
-    }
-    return false;
-  }
-
   onlineState.dialogError = "";
   if (!silent) {
     onlineRenderDialogState();
@@ -466,27 +427,25 @@ async function onlineConnect(address, name, options = {}) {
   }
 
   try {
-    const targetIsRemote = onlineIsRemoteTarget(target);
     const credentials = onlineReadAuthCredentialsFromDialog();
-    const probe = targetIsRemote
-      ? await onlineProbeTarget(target, credentials)
-      : { ok: true };
+    const probe = await onlineProbeTarget(address, port, credentials);
+    const targetIsRemote = !probe.this_runtime;
     const status = await runtimeControlRequest(
       { id: 1, type: "status" },
-      { target: targetIsRemote ? target : null, timeoutMs: 5000, credentials },
+      { target: targetIsRemote ? probe.origin : null, timeoutMs: 5000, credentials },
     );
 
     const resolvedName = name
       || status?.plc_name
       || status?.resource
       || probe?.name
-      || onlineTargetDisplay(target);
+      || onlineTargetDisplay(probe.origin);
 
     const previous = onlineState.connectionState;
     onlineState.connected = true;
     onlineState.connectionState = "online";
-    onlineState.address = onlineTargetDisplay(target);
-    onlineState.target = target;
+    onlineState.address = onlineTargetDisplay(probe.origin);
+    onlineState.target = probe.origin;
     onlineState.targetIsRemote = targetIsRemote;
     onlineState.authRequired = false;
     onlineState.authUsername = String(credentials?.username || "");
@@ -499,7 +458,7 @@ async function onlineConnect(address, name, options = {}) {
     onlineState.reconnectError = "";
     onlineState.dialogError = "";
 
-    onlineSaveRecent(onlineState.address, resolvedName);
+    onlineSaveRecent(onlineState.target, resolvedName);
     onlineStartStatusPolling();
     onlineUpdateStatusBar();
     if (!silent) {
@@ -687,7 +646,7 @@ async function onlineDeployFlow() {
   setStatus("Deploying...");
   try {
     await startTask("deploy", {
-      target: onlineState.targetIsRemote ? onlineNormalizeTarget(onlineState.target) : null,
+      target: onlineRemoteTarget(),
       auth_basic: onlineConnectionCredentials() || undefined,
     });
   } catch (err) {
@@ -726,7 +685,7 @@ async function onlineUpdateSyncStatus() {
     programSources = await runtimeControlRequest(
       { id: 1, type: "program.sources" },
       {
-        target: onlineState.targetIsRemote ? onlineNormalizeTarget(onlineState.target) : null,
+        target: onlineRemoteTarget(),
         timeoutMs: 2500,
         credentials: onlineConnectionCredentials(),
       },
@@ -889,10 +848,7 @@ function onlineInit() {
       const addr = (el.connectAddress && el.connectAddress.value.trim()) || "";
       const port = (el.connectPort && el.connectPort.value.trim()) || onlineDefaultConnectPort();
       if (addr) {
-        const withPort = onlineBuildConnectTarget(addr, port);
-        if (withPort) {
-          void onlineConnect(withPort);
-        }
+        void onlineConnect(addr, port);
       }
     });
   }
@@ -981,10 +937,7 @@ function onlineInit() {
   // Auto-connecting here removes manual connect friction and unlocks Deploy.
   const addr = (el.connectAddress && el.connectAddress.value.trim()) || onlineDefaultConnectAddress();
   const port = (el.connectPort && el.connectPort.value.trim()) || onlineDefaultConnectPort();
-  const withPort = onlineBuildConnectTarget(addr, port);
-  if (withPort) {
-    void onlineConnect(withPort, null, { silent: true });
-  }
+  void onlineConnect(addr, port, null, { silent: true });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
