@@ -65,6 +65,9 @@ impl SqlServerDocumentSink {
             .map_err(|error| sql_error("parse connection string", error))?;
         config.encryption(EncryptionLevel::Required);
         config.trust_cert_ca(ca.display().to_string());
+        // The TLS library takes the process's rustls provider (specification 11, 6.9.6).
+        crate::security::ensure_rustls_crypto_provider()
+            .map_err(|error| PersistenceError::Commit(format!("SQL Server TLS: {error}")))?;
         let runtime = tokio::runtime::Runtime::new()
             .map_err(|error| PersistenceError::Commit(format!("SQL Server runtime: {error}")))?;
         let client = runtime.block_on(async {
@@ -829,7 +832,18 @@ fn commit_error(message: &str) -> PersistenceError {
     PersistenceError::Commit(format!("SQL Server {message}"))
 }
 
+/// A failed connect. A refused TLS handshake is final, as a refused login is (specification 33):
+/// tiberius reports a certificate that rustls refuses as a TLS error, and any other refusal, a TLS
+/// version or cipher suite that the server and rustls do not share or an alert from the server,
+/// as an I/O error of invalid data, which no retry fixes.
 fn sqlserver_connect_error(error: tiberius::error::Error) -> PersistenceError {
+    if let tiberius::error::Error::Io {
+        kind: std::io::ErrorKind::InvalidData,
+        ..
+    } = error
+    {
+        return PersistenceError::Commit(format!("SQL Server connect with required TLS: {error}"));
+    }
     sqlserver_error("connect with required TLS", error)
 }
 
@@ -848,6 +862,10 @@ fn sqlserver_error(context: &str, error: tiberius::error::Error) -> PersistenceE
 pub(super) fn sql_error(context: &str, error: tiberius::error::Error) -> PersistenceError {
     sqlserver_error(context, error)
 }
+
+#[cfg(test)]
+#[path = "sqlserver_tls_tests.rs"]
+mod tls_tests;
 
 #[cfg(test)]
 mod tests {

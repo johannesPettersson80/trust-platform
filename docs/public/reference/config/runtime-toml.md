@@ -305,16 +305,24 @@ trusts the public roots. A bundle that holds no certificate stops the runtime's 
 
 truST's TLS connections offer the hybrid post-quantum key exchange X25519MLKEM768, ML-KEM-768 together
 with X25519, before the classical X25519, secp256r1 and secp384r1. That holds for the web server and
-the mesh, which use the certificates above, for MQTT I/O and MySQL connections, and for every HTTPS
-request that the runtime, the language server and `trust-dev` make: alert webhooks, InfluxDB 3, calls
-to other runtimes, toolchain downloads, the HMI Builder's deployment and `trust-dev rust audit`. A
-browser or server that supports the hybrid, as current Chrome, Edge and Firefox do, negotiates it, so
-traffic recorded today cannot be decrypted later with a quantum computer. One without it negotiates
-X25519 and connects as before. Nothing needs configuring, and the certificates stay as they are.
+the mesh, which use the certificates above, for MQTT I/O, for PostgreSQL, TimescaleDB, MySQL and
+SQL Server connections, for the search's probe of MQTT brokers, for the language server's connection
+to a simulator, and for every HTTPS request that the runtime, the language server and `trust-dev`
+make: alert webhooks, InfluxDB 3, calls to other runtimes, toolchain downloads, the HMI Builder's
+deployment and `trust-dev rust audit`. A browser or server that supports the hybrid, as current
+Chrome, Edge and Firefox do, negotiates it, so traffic recorded today cannot be decrypted later with a
+quantum computer. One without it negotiates X25519 and connects as before. Nothing needs configuring,
+and the certificates stay as they are.
 
 The hybrid belongs to TLS 1.3. A TLS 1.2 connection, which MQTT I/O accepts from older brokers, uses
-classical ECDHE. PostgreSQL and SQL Server connections use the platform's native TLS library and the
-key exchange that it offers.
+classical ECDHE. So does a SQL Server connection: SQL Server speaks TLS 1.3 only with the strict
+encryption of TDS 8.0, which truST does not use.
+
+Every TLS client of truST is rustls, the same on Windows, macOS and Linux. It speaks TLS 1.2 and 1.3
+with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, and it accepts a server's certificate only
+when the certificate's subject alternative names hold the host name or address that truST connects
+to, as browsers require. A server limited to TLS 1.0 or 1.1, or whose certificate names it only in
+its common name, does not connect: give the server a current TLS configuration and certificate.
 
 ### `[runtime.deploy]`
 

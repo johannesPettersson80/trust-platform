@@ -125,6 +125,24 @@ instead of `schema`; `sqlserver` uses `schema`. InfluxDB 3 uses `host_env`,
 `examples/openot_multi_program/runtime.*.toml` files for complete parse-tested
 configurations.
 
+### TLS
+
+Every database connection uses TLS 1.2 or 1.3 with rustls, and offers the
+post-quantum key exchange X25519MLKEM768 first
+([runtime.toml](../reference/config/runtime-toml.md#post-quantum-key-exchange)).
+`ca_cert_path` names a PEM file of the certificates that signed the database
+server's certificate; it may hold several. PostgreSQL, TimescaleDB and SQL
+Server trust each certificate of that file together with the certificates that
+the computer trusts. The server's certificate must name the host name or
+address of the connection URL among its subject alternative names; one that
+names it only in its common name is refused.
+
+When a PostgreSQL, TimescaleDB or SQL Server server refuses the TLS handshake,
+or its certificate is refused, persistence faults at once instead of retrying:
+the status names the TLS error. Fix the server's certificate or TLS settings,
+then restart the runtime. SQL Server connections use encrypted TDS 7.4, over
+which SQL Server speaks TLS 1.2 only, so they negotiate classical ECDHE.
+
 ## Inspect and operate
 
 For SQL products, normal operator queries use descriptive public objects. For

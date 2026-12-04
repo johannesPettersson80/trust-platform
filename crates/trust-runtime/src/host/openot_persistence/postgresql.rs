@@ -1,9 +1,10 @@
 use std::{error::Error as _, fs, path::Path};
 
-use native_tls::{Certificate, TlsConnector};
 use postgres::error::SqlState;
 use postgres::Client;
-use postgres_native_tls::MakeTlsConnector;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
@@ -76,27 +77,18 @@ impl PostgreSqlDocumentSink {
         let ca_pem = fs::read(ca_cert_path).map_err(|error| {
             PersistenceError::Commit(format!("PostgreSQL read CA certificate: {error}"))
         })?;
-        let ca = Certificate::from_pem(&ca_pem).map_err(|error| {
-            PersistenceError::Commit(format!("PostgreSQL parse CA certificate: {error}"))
-        })?;
-        let mut connector = TlsConnector::builder();
-        connector.add_root_certificate(ca);
-        let connector = connector.build().map_err(|error| {
-            PersistenceError::Commit(format!("PostgreSQL build TLS connector: {error}"))
-        })?;
+        let tls = postgresql_tls(&ca_pem)?;
         let config: postgres::Config = connection_url.parse().map_err(|error| {
             PersistenceError::Commit(format!("PostgreSQL connection URL is invalid: {error}"))
         })?;
-        let mut client = config
-            .connect(MakeTlsConnector::new(connector))
-            .map_err(|error| {
-                let message = format!("PostgreSQL connect with required TLS: {error}");
-                if postgresql_connect_error_is_transient(&error) {
-                    PersistenceError::Connection(message)
-                } else {
-                    PersistenceError::Commit(message)
-                }
-            })?;
+        let mut client = config.connect(tls).map_err(|error| {
+            let message = format!("PostgreSQL connect with required TLS: {error}");
+            if postgresql_connect_error_is_transient(&error) {
+                PersistenceError::Connection(message)
+            } else {
+                PersistenceError::Commit(message)
+            }
+        })?;
         initialize_schema(&mut client, schema, timescale)?;
         let projector = LoggingProjector::new(definitions)?;
         Ok(Self {
@@ -224,6 +216,35 @@ impl PostgreSqlDocumentSink {
     }
 }
 
+/// PostgreSQL's TLS (specification 11, 6.9.6): rustls with the aws-lc-rs provider, trusting the
+/// certificates that the system trusts and every certificate of the CA file `ca_pem`, as the
+/// platform's TLS library trusted them before. The connection binds SCRAM's authentication to the
+/// server's certificate (`tls-server-end-point`) when the server offers SCRAM-SHA-256-PLUS.
+fn postgresql_tls(ca_pem: &[u8]) -> Result<MakeRustlsConnect, PersistenceError> {
+    let unreadable = |reason: &dyn std::fmt::Display| {
+        PersistenceError::Commit(format!("PostgreSQL parse CA certificate: {reason}"))
+    };
+    let certificates = CertificateDer::pem_slice_iter(ca_pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| unreadable(&error))?;
+    if certificates.is_empty() {
+        return Err(unreadable(&"the file holds no certificate"));
+    }
+    let mut roots = crate::security::system_root_certificates().clone();
+    for certificate in certificates {
+        roots.add(certificate).map_err(|error| unreadable(&error))?;
+    }
+    let config =
+        rustls::ClientConfig::builder_with_provider(crate::security::tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|error| {
+                PersistenceError::Commit(format!("PostgreSQL build TLS connector: {error}"))
+            })?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    Ok(MakeRustlsConnect::new(config))
+}
+
 fn postgresql_connect_error_is_transient(error: &postgres::Error) -> bool {
     if error.is_closed() {
         return true;
@@ -243,13 +264,27 @@ fn postgresql_connect_error_is_transient(error: &postgres::Error) -> bool {
 fn error_source_is_transient(mut source: Option<&(dyn std::error::Error + 'static)>) -> bool {
     let mut has_io_error = false;
     while let Some(cause) = source {
-        if cause.downcast_ref::<native_tls::Error>().is_some() {
+        if is_tls_failure(cause) {
             return false;
         }
         has_io_error |= cause.downcast_ref::<std::io::Error>().is_some();
         source = cause.source();
     }
     has_io_error
+}
+
+/// A failure of TLS, which no retry fixes: rustls's refusal of the server, its certificate or its
+/// TLS version, or a host name that TLS cannot check. The TLS connector carries rustls's error inside
+/// an I/O error, whose `source` skips it, so the I/O error's own content is looked at too.
+fn is_tls_failure(cause: &(dyn std::error::Error + 'static)) -> bool {
+    fn tls(error: &(dyn std::error::Error + 'static)) -> bool {
+        error.is::<rustls::Error>() || error.is::<rustls::pki_types::InvalidDnsNameError>()
+    }
+    tls(cause)
+        || cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .is_some_and(|inner| tls(inner))
 }
 
 fn initialize_schema(
@@ -792,6 +827,10 @@ fn decode_u64(bytes: &[u8], context: &str) -> Result<u64, PersistenceError> {
 }
 
 #[cfg(test)]
+#[path = "postgresql_tls_tests.rs"]
+mod tls_tests;
+
+#[cfg(test)]
 mod connection_error_tests {
     use super::error_source_is_transient;
     #[cfg(feature = "openot-real-database-tests")]
@@ -805,13 +844,18 @@ mod connection_error_tests {
         assert!(error_source_is_transient(Some(&error)));
     }
 
+    /// Catches a TLS failure taken for a lost connection: rustls's error reaches the connect's error
+    /// inside an I/O error, which alone is retryable (specification 33).
     #[test]
     fn typed_tls_error_is_permanent_even_when_it_wraps_connection_text() {
-        let error = match native_tls::Certificate::from_pem(b"not a certificate") {
-            Ok(_) => panic!("invalid PEM must produce a typed TLS error"),
-            Err(error) => error,
-        };
-        assert!(!error_source_is_transient(Some(&error)));
+        let refusal = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        assert!(!error_source_is_transient(Some(&refusal)));
+        let carried = std::io::Error::new(std::io::ErrorKind::InvalidData, refusal);
+        assert!(!error_source_is_transient(Some(&carried)));
+        let name = rustls::pki_types::ServerName::try_from("not a host name!")
+            .expect_err("a name that TLS cannot check");
+        let carried = std::io::Error::new(std::io::ErrorKind::InvalidInput, name);
+        assert!(!error_source_is_transient(Some(&carried)));
     }
 
     #[test]
