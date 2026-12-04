@@ -2232,6 +2232,11 @@ When a program deployment would break bindings of the active HMI bundle, the dep
 
 Bindings that remain broken are shown as "not in running program".
 
+The web IDE's Deploy sends a project that has an HMI with its bundle, which the runtime checks
+against the new program and activates with it. For a project without an HMI, it lists the
+bindings of the runtime's HMI that the program breaks and offers to deploy the program with them
+accepted (Deploy Anyway, specification 11, "Unified Web IDE deploy contract"; checklist G402).
+
 ### 16.4 Bundle and requests
 
 Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026.
