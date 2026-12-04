@@ -2273,19 +2273,51 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    version changes. A page therefore learns of a bundle activated between loading the page and
    opening its stream (8 November 2026: a deployment in that moment was never told). A page drawn
    from another version tells the user to reload, and its commands are refused as out of date.
-6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with new
-   sources) checks the active bundle's bindings against the new program before it writes
-   anything:
-   - when bindings would break, nothing changes and the answer lists them (`broken`, each with
+6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with a new
+   program image, `program_tpi_b64`) checks the active bundle's bindings against the new image
+   before it writes anything. The image is the program that will run, and it is read as §16.2
+   item 2 reads the running program; source files that come with it are not compiled. A
+   deployment breaks a binding that the running program takes and the new one does not: the
+   active bundle is checked against both, and only the problems it has against the new program
+   and not against the running one count. A problem the bundle has already is not caused by the
+   deployment and refuses nothing: a binding of a variable the running program lacks, a remote
+   value whose owning runtime has not declared it within the freshness bound (Cross-runtime
+   operation contract refinement, §20), or a fault in a page file. While the runtime holds no
+   program, no binding works, so a deployment breaks none:
+   - when it breaks bindings, nothing changes and the answer lists them (`broken`, each with
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
    - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
      broken bindings;
-   - the check runs before the resource's state is looked at, so a deployment that would break
+   - an image that cannot be read is refused with 422, and nothing is written;
+   - an active bundle that cannot be read cannot be checked, so the deployment is refused with
+     500 (`the HMI binding check could not run`, with the reason) and nothing is written;
+   - a deployment without an image installs no program, so the active bundle's bindings stay as
+     they are and are not checked. An updated bundle that it carries is checked against the
+     running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
+     no program it is refused;
+   - the check runs before the resource's state is looked at, so a deployment that breaks
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
+
+   An installation through the control protocol (`program.install`, which `trust-runtime ctl
+   install` sends; specification 34 §11.2) is checked the same way, against the program image
+   that its container holds, as its last check, so a program that is refused for another reason
+   is refused for that reason:
+   - when it breaks bindings, those that the running program takes (as above), nothing is
+     written and the request is refused with the error code `hmi_bindings_broken`; the error
+     names each broken binding by file, line and message, and the result lists them (`broken`,
+     as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is written;
+   - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
+     the program is installed and the reply lists the broken bindings (`broken`);
+   - an installation carries no bundle: an updated bundle is deployed with the program through
+     `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
+   - the runtime serves its HMI through its web server, so a runtime whose web server is off
+     serves no HMI, and an installation into it has no bindings to check.
 
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).

@@ -2689,9 +2689,25 @@ contract:
   failure is reported as an error; the runtime does not claim that the new
   snapshot is durable. The in-memory snapshot remains dirty so a later save may
   retry.
-- A due periodic save failure fails that scan before physical outputs are
-  committed. A requested-stop save failure is exposed as the resource's retain
-  error rather than reported as a successful stop.
+- A due periodic save does not make a scan wait for the storage (3 December
+  2026, checklist G414; specification 34 §10 selects this storage worker): the
+  write, with its two synchronizations, takes milliseconds to tens of
+  milliseconds, more than a fast task's cycle. The scan captures its retained
+  values at the pre-output-sample checkpoint, and the runtime's retain writer,
+  a thread of its own, writes them as the item above says while the next scans
+  run. One write is in flight at a time: a scan at which a save falls due while
+  one is written captures nothing, and the first due scan after the write ends
+  captures the newest values, so no save is lost and none waits in a queue. A
+  failed write is taken at the next scan's checkpoint, which fails with
+  `RuntimeError::RetainStore` before physical outputs are committed, as a chip's
+  latched checkpoint failure does (specification 34 §10); the values stay dirty,
+  so a later save retries. A warm restart loads the retain store after the
+  write in flight ends, and a failure of that write fails the first scan after
+  the restart in the same way.
+- A requested stop waits for the write in flight and then writes the newest
+  values before the resource reports Stopped. A requested-stop save failure is
+  exposed as the resource's retain error rather than reported as a successful
+  stop.
 - Cold restart does not load the retain store and therefore cannot silently
   reinterpret a failed warm-load attempt as cold-start success.
 
@@ -2789,7 +2805,8 @@ incompatible entry rejects the whole snapshot without exposing earlier staged
 values.
 
 **Power-loss guidance:** retained values are only guaranteed to persist if the most recent
-snapshot has been flushed to the retain store (i.e., at shutdown or after the save cadence).
+snapshot has been flushed to the retain store (i.e., at shutdown, or once the retain writer has
+written the save that the cadence made due).
 Here, shutdown means the explicit requested-stop path. Plain destruction of a
 `Runtime` or `TestHarness` is not a graceful-stop request and does not
 implicitly publish dirty retained state. Unflushed changes may be lost on
@@ -3645,27 +3662,31 @@ message that says so. `ctl` also takes `--project`, `--endpoint` and `--token` a
 action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl --endpoint
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
-`ctl install <container> [--restart cold|warm]` installs a program on a chip and on a
-computer alike (specification 34, §11.2 and PORT-05). `<container>` is a file that holds a
-`TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with the file's
-length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each part of the
-`part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest), in order,
-with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked against
-the `next_offset` of its reply; and `program.install {transfer}`. A part whose reply does not
-arrive in time is sent again, at most twice: the runtime acknowledges the repeat of a part it
-has received (specification 34, PORT-05). The reply to `program.install` is awaited at most
-120 seconds on every endpoint, because the runtime writes the program before it replies (a
-chip one erase unit per loop pass, specification 34 §5.1); the other replies are awaited as
-above. The command prints the identity that the reply gives, on one line: `installed
-sequence=<n> program_sha256=<64 hex digits> bytes=<n>`. When a step after `transfer.begin`
-fails, the command sends `transfer.abort {transfer}` so that no upload stays open on the
-runtime, ignores a failure of that abort, and exits non-zero with the text of the first
-failure: the runtime's own text for a refusal, such as `resource_not_running` from
+`ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
+the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
+part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
+in order, with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked
+against the `next_offset` of its reply; and `program.install {transfer}`, with
+`accept_broken_bindings: true` when the command has `--accept-broken-bindings`. A part whose
+reply does not arrive in time is sent again, at most twice: the runtime acknowledges the repeat
+of a part it has received (specification 34, PORT-05). The reply to `program.install` is
+awaited at most 120 seconds on every endpoint, because the runtime writes the program before it
+replies (a chip one erase unit per loop pass, specification 34 §5.1); the other replies are
+awaited as above. The command prints the identity that the reply gives, on one line: `installed
+sequence=<n> program_sha256=<64 hex digits> bytes=<n>`, and then one line for each HMI binding
+that the install accepted as broken, `broken <file>:<line>: <message>`. When a step after
+`transfer.begin` fails, the command sends `transfer.abort {transfer}` so that no upload stays
+open on the runtime, ignores a failure of that abort, and exits non-zero with the text of the
+first failure: the runtime's own text for a refusal, such as `resource_not_running` from
 `program.install` while the program runs (the program is stopped first with `ctl shutdown`,
-specification 34 STATE-08). With `--restart` the command then sends `restart {mode}` and
-`status` until `state` is `running`, for at most 10 seconds, and prints `restarted
-mode=<mode> state=running`; a `faulted` state ends the wait at once and fails with the
-fault. Without `--restart` the installed program does not start.
+specification 34 STATE-08), or `hmi_bindings_broken` from a program that would break bindings
+of the runtime's HMI, whose text names them (specification 39 §16.4 item 6); with
+`--accept-broken-bindings` the program is installed all the same. With `--restart` the command
+then sends `restart {mode}` and `status` until `state` is `running`, for at most 10 seconds,
+and prints `restarted mode=<mode> state=running`; a `faulted` state ends the wait at once and
+fails with the fault. Without `--restart` the installed program does not start.
 
 `ctl firmware <image> [--wait <seconds>]` updates a chip's truST firmware (specification 34
 TARGET-04; the firmware update contract above). It sends `capabilities` and `status` first and
@@ -6885,7 +6906,13 @@ admits their POSTs from another computer (the POST admission rules below). The a
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
-with 409 before a task starts. The task:
+with 409 before a task starts. The IDE server runs one deployment at a time,
+whatever its target: while one runs, a request is refused with 409 and the
+error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
+is the running task's number, and starts no task. So the steps of two
+deployments from one IDE server never interleave, and neither sends the
+other's image: each build names its image in the project's one build report,
+`build/build.json`. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
@@ -6921,10 +6948,11 @@ A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
 the error of that restart when the runtime does not answer it. Such refusals
-include a deployment signature policy and an image that the runtime does not
-admit. A deployment without sources is not checked against the runtime's HMI
-(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
-is not. The confirmation names the project and the runtime, and says that the
+include a deployment signature policy, an image that the runtime does not
+admit, and a program that breaks a binding of the runtime's active HMI
+(specification 39 §16.4 item 6), which the runtime answers with the bindings
+that it breaks, as the task sends no HMI bundle. The confirmation names the
+project and the runtime, and says that the
 runtime's program stops and that the new program starts cold, so that its
 RETAIN variables take their initial values. When the task ends, the sync badge
 asks again (above). (2 December
@@ -7036,8 +7064,11 @@ the running runtime's project folder, so it follows the rule of `program.install
 Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
-refuses it. A refused deployment writes nothing, and the refusal comes after the
-authorization and before the deployment's signature or any file is read. A
+refuses it. A refused deployment writes nothing. The refusal comes after the
+authorization and after the check of the active HMI's bindings against the program the
+deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
+files, so that a program that breaks bindings is answered with them whatever the state; it
+comes before the deployment's signature or any other file is read. A
 deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which

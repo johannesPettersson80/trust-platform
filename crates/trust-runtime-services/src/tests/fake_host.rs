@@ -34,8 +34,8 @@ use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
-    AccessPort, AuditRecord, AuditSink, EventSink, ExtensionDispatch, ProgramControl,
-    ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
+    AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
+    ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
 use crate::protocol::{ControlRequest, ControlResponse};
@@ -180,6 +180,11 @@ pub(crate) struct FakeHost {
     pub(crate) has_program_store: bool,
     /// The retained-value check's refusal text, when the check refuses.
     pub(crate) retained_refusal: Option<&'static str>,
+    /// What the HMI binding check of an install answers: the bindings the program breaks, or why
+    /// the check could not run.
+    pub(crate) hmi_bindings: Result<Vec<BrokenBinding>, &'static str>,
+    /// The programs whose HMI bindings were checked, in order.
+    pub(crate) binding_checks: RefCell<Vec<Vec<u8>>>,
     /// The containers the commit was asked to store, in order.
     pub(crate) commits: RefCell<Vec<Vec<u8>>>,
     /// The identity a commit gives the program; `None` refuses every commit.
@@ -261,6 +266,8 @@ impl FakeHost {
             identify: None,
             has_program_store: false,
             retained_refusal: None,
+            hmi_bindings: Ok(Vec::new()),
+            binding_checks: RefCell::new(Vec::new()),
             commits: RefCell::new(Vec::new()),
             commit_identity: None,
             steps: RefCell::new(Vec::new()),
@@ -561,6 +568,13 @@ impl RecordsPort for FakeHost {
             Some(text) => Err(RuntimeError::RetainMigration(text.into())),
             None => Ok(()),
         }
+    }
+
+    fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
+        self.binding_checks
+            .borrow_mut()
+            .push(admitted.program.to_vec());
+        self.hmi_bindings.clone().map_err(String::from)
     }
 
     fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {

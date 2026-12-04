@@ -186,5 +186,7 @@ fn retained_library_blocks_keep_their_state_over_a_power_loss() {
     assert_continued(&after, 1);
     scan(&mut after);
     assert_continued(&after, 2);
+    // The scans began writes; the harness's end waits for them before the file goes.
+    drop(after);
     let _ = std::fs::remove_file(&path);
 }
