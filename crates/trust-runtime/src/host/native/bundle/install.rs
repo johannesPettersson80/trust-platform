@@ -349,7 +349,7 @@ fn fetch_text(url: &str) -> Result<String, NativeError> {
 }
 
 /// Downloads `url` into the file `path`, reporting its progress, and returns its SHA-256.
-fn fetch_file(
+pub(super) fn fetch_file(
     url: &str,
     path: &Path,
     report: &mut dyn FnMut(Progress),

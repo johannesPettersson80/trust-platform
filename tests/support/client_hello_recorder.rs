@@ -1,6 +1,9 @@
 // The key exchange groups that a TLS client offers, as a listener on 127.0.0.1 reads them from the
 // ClientHello that opens the client's handshake (specification 11, 6.9.6). The tests of each crate
-// whose TLS clients specification 11 names include this file.
+// whose TLS clients specification 11 names include this file. They hold under nextest, which runs
+// each test in its own process, as CI does: in one process shared by many tests, as `cargo test`
+// runs them, a provider that another test installed for the whole process could stand in for a
+// client that names none.
 
 /// The key exchange groups that every rustls client of truST offers, in its order of preference
 /// (specification 11, 6.9.6): the hybrid post-quantum X25519MLKEM768 first, then X25519, secp256r1
