@@ -97,6 +97,8 @@ jobs:
         run: |
           cargo install wasm-pack --version 0.15.0 --locked
           cargo install cross --version 0.2.5 --locked
+          # cross pulls its image once, with no retry; the script tries three times (checklist W59).
+          bash "$GITHUB_WORKSPACE/scripts/ci_pull_cross_image.sh" x86_64-unknown-linux-gnu
           npm --prefix scripts/captures ci
           npm --prefix scripts/captures run capture:install
 
