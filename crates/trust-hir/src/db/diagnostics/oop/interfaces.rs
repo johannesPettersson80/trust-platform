@@ -3,7 +3,7 @@ use super::super::super::*;
 use super::super::context::{
     find_symbol_by_name_range, method_signature_from_table, method_signatures_match_with_table,
     property_signature_from_table, property_signatures_match_with_table,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    resolve_header_type_symbol_outcome,
 };
 use crate::diagnostics::Diagnostic;
 use crate::semantic::SemanticOutcome;
@@ -38,25 +38,22 @@ pub(in crate::db) fn check_interface_conformance(
 
         for (iface_parts, iface_range) in implements_clause_names(&clause) {
             let iface_name = qualified_name_string(&iface_parts);
-            let Some(owner_scope) = symbols.scope_for_owner(owner_id) else {
+            if symbols.scope_for_owner(owner_id).is_none() {
                 diagnostics.error(
                     DiagnosticCode::CannotResolve,
                     iface_range,
                     format!("cannot resolve owner scope for '{}'", owner_name),
                 );
                 continue;
-            };
-            let interface_id = match resolve_type_symbol_by_name_in_scope_outcome(
-                symbols,
-                iface_name.as_str(),
-                owner_scope,
-            ) {
-                SemanticOutcome::Resolved(interface_id) => interface_id,
-                // Missing, ambiguous, and wrong-kind type references are reported by
-                // pending type resolution. The conformance pass only validates resolved
-                // type symbols that are not interfaces.
-                _ => continue,
-            };
+            }
+            let interface_id =
+                match resolve_header_type_symbol_outcome(symbols, owner_id, iface_name.as_str()) {
+                    SemanticOutcome::Resolved(interface_id) => interface_id,
+                    // Missing, ambiguous, and wrong-kind type references are reported by
+                    // pending type resolution. The conformance pass only validates resolved
+                    // type symbols that are not interfaces.
+                    _ => continue,
+                };
 
             let Some(interface_symbol) = symbols.get(interface_id) else {
                 continue;
@@ -164,15 +161,15 @@ pub(super) fn check_base_prototypes(
     let Some(interface) = symbols.get(interface_id) else {
         return;
     };
-    let Some(scope_id) = symbols.scope_for_owner(interface_id) else {
+    if symbols.scope_for_owner(interface_id).is_none() {
         return;
-    };
+    }
     let mut methods: FxHashMap<SmolStr, (SmolStr, MethodSignature)> = FxHashMap::default();
     let mut properties: FxHashMap<SmolStr, (SmolStr, PropertySignature)> = FxHashMap::default();
     for (parts, base_range) in implements_clause_names(clause) {
         let base_name = qualified_name_string(&parts);
         let SemanticOutcome::Resolved(base_id) =
-            resolve_type_symbol_by_name_in_scope_outcome(symbols, base_name.as_str(), scope_id)
+            resolve_header_type_symbol_outcome(symbols, interface_id, base_name.as_str())
         else {
             continue;
         };

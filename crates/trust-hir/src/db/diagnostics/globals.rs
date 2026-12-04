@@ -2,7 +2,7 @@ use super::super::queries::*;
 use super::super::*;
 use super::context::{
     find_symbol_by_name_range, is_global_symbol, namespace_path_for_symbol, normalized_name,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    resolve_header_type_symbol_outcome, resolve_type_symbol_by_name_in_scope_outcome,
 };
 use super::expression::is_expression_kind;
 use crate::semantic::SemanticOutcome;
@@ -13,11 +13,15 @@ pub(in crate::db) fn resolve_pending_types_with_table(
     diagnostics: &mut DiagnosticBuilder,
 ) {
     for entry in pending {
-        match resolve_type_symbol_by_name_in_scope_outcome(
-            symbols,
-            entry.name.as_str(),
-            entry.scope_id,
-        ) {
+        let outcome = match entry.header_of {
+            Some(owner) => resolve_header_type_symbol_outcome(symbols, owner, entry.name.as_str()),
+            None => resolve_type_symbol_by_name_in_scope_outcome(
+                symbols,
+                entry.name.as_str(),
+                entry.scope_id,
+            ),
+        };
+        match outcome {
             SemanticOutcome::Resolved(_) => {}
             SemanticOutcome::WrongKind { symbol_id, .. } => {
                 let Some(symbol) = symbols.get(symbol_id) else {

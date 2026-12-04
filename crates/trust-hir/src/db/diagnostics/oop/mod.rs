@@ -1,8 +1,7 @@
 use super::super::queries::*;
 use super::super::*;
 use super::context::{
-    find_symbol_by_name_range, namespace_path_for_symbol,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    find_symbol_by_name_range, namespace_path_for_symbol, resolve_header_type_symbol_outcome,
 };
 use crate::semantic::SemanticOutcome;
 
@@ -221,19 +220,15 @@ pub(in crate::db) fn check_extends_implements_semantics(
                 else {
                     continue;
                 };
-                let Some(scope_id) = symbols.scope_for_owner(interface_id) else {
+                if symbols.scope_for_owner(interface_id).is_none() {
                     continue;
-                };
+                }
                 // Each base, at its place in the list (specification 04, "Interface
                 // Inheritance"; IEC 61131-3 Ed.3 §6.6.6.6.2).
                 for (parts, base_range) in implements_clause_names(&clause) {
                     let base_name = qualified_name_string(&parts);
                     let SemanticOutcome::Resolved(base_id) =
-                        resolve_type_symbol_by_name_in_scope_outcome(
-                            symbols,
-                            base_name.as_str(),
-                            scope_id,
-                        )
+                        resolve_header_type_symbol_outcome(symbols, interface_id, &base_name)
                     else {
                         continue;
                     };
@@ -331,13 +326,13 @@ pub(in crate::db) fn resolve_extends_symbol_outcome(
     let Some(name) = symbols.extends_name(owner) else {
         return SemanticOutcome::Unknown { name: None, range };
     };
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return SemanticOutcome::InvariantViolation {
             message: SmolStr::new("cannot resolve owner scope for EXTENDS declaration"),
             range,
         };
-    };
-    match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+    }
+    match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
         SemanticOutcome::Resolved(symbol_id) => SemanticOutcome::Resolved(symbol_id),
         SemanticOutcome::Unknown { name, .. } => SemanticOutcome::Unknown { name, range },
         SemanticOutcome::Ambiguous { name, .. } => SemanticOutcome::Ambiguous { name, range },
@@ -371,14 +366,14 @@ pub(in crate::db) fn resolve_extends_interfaces(
     symbols: &SymbolTable,
     owner: SymbolId,
 ) -> Vec<SymbolId> {
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return Vec::new();
-    };
+    }
     symbols
         .extends_names(owner)
         .into_iter()
         .filter_map(|name| {
-            match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+            match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
                 SemanticOutcome::Resolved(base_id) => Some(base_id),
                 _ => None,
             }
