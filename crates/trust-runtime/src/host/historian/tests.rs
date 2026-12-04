@@ -335,3 +335,29 @@ fn allowlist_mode_records_matching_paths_of_a_compiled_program_only() {
         .collect();
     assert_eq!(recorded, vec!["Vat.Timer.Q", "Speed"]);
 }
+
+/// Specification 11, 6.9.6: an alert's webhook offers the hybrid post-quantum key exchange
+/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1; the webhook goes to a listener that
+/// records its ClientHello. Catches a webhook posted with ureq's own TLS settings, which take
+/// rustls's ring provider in a process that installed none, and so offer X25519, secp256r1 and
+/// secp384r1 only.
+#[test]
+fn an_alert_webhook_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let recorder = ClientHelloRecorder::start();
+    let webhook = HookTarget::Webhook(SmolStr::new(format!(
+        "https://{}/alerts",
+        recorder.address()
+    )));
+    let event = HistorianAlertEvent {
+        timestamp_ms: 1,
+        rule: String::from("level-high"),
+        variable: String::from("Main.Level"),
+        state: AlertState::Triggered,
+        value: Some(9.5),
+        threshold: String::from("above 9"),
+    };
+    dispatch_hook(&webhook, &event);
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

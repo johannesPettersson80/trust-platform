@@ -85,6 +85,7 @@ fn dispatch_hook(target: &HookTarget, event: &HistorianAlertEvent) {
                 Err(_) => return,
             };
             let config = ureq::Agent::config_builder()
+                .tls_config(crate::security::https_tls_config().build())
                 .timeout_connect(Some(Duration::from_millis(500)))
                 .timeout_recv_response(Some(Duration::from_millis(800)))
                 .build();
