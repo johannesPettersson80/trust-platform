@@ -165,6 +165,7 @@ fn send_to_web_server(
 /// followed, so the token reaches only the runtime's web server.
 fn post(url: &str, token: Option<&str>, body: &Value) -> Result<(u16, Value), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(trust_runtime::security::https_tls_config().build())
         .timeout_global(Some(DEPLOY_TIMEOUT))
         .http_status_as_error(false)
         .proxy(None)

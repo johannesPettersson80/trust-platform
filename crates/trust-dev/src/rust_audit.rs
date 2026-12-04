@@ -113,6 +113,7 @@ pub(crate) fn kept_database(url: &str, data: &Path) -> anyhow::Result<(PathBuf, 
 /// `data`, in place of the copy kept before, which stays when anything fails.
 pub(crate) fn download(url: &str, data: &Path) -> anyhow::Result<()> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(trust_runtime::security::https_tls_config().build())
         .timeout_global(Some(DOWNLOAD_TIMEOUT))
         .build()
         .into();

@@ -98,6 +98,7 @@ pub(super) fn handle_deploy_route(
     let answer = match start_ide_deploy_job(
         project_root,
         target,
+        payload.accept_broken_bindings,
         ctx.ide_task_store.clone(),
         ctx.ide_task_seq.clone(),
     ) {

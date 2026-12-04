@@ -8,6 +8,12 @@ mod hmi_deploy_tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
+    /// The key exchange groups that the deployment's TLS offers, as the runtime's web server reads
+    /// them (specification 11, 6.9.6).
+    mod client_hello_recorder {
+        include!("../../../../../tests/support/client_hello_recorder.rs");
+    }
+
     const SOURCE: &str = "PROGRAM Main\nVAR\n    Level : REAL;\nEND_VAR\nEND_PROGRAM\n";
     const SCREEN: &str = "format = 1\nsize = [1280, 720]\ntheme = \"dark\"\nsymbols = \"flat\"\n";
 
@@ -121,6 +127,13 @@ mod hmi_deploy_tests {
         json!({ "schema_version": 1, "hosts": [{ "host_id": "h", "runtimes": [{ "runtime_id": "r", "endpoints": endpoints }], "containers": [] }] })
     }
 
+    /// The `fleet.topology` answer of a runtime whose own web server listens on `listen` with TLS.
+    fn tls_topology(listen: String) -> Value {
+        let mut topology = topology(Some(listen));
+        topology["hosts"][0]["runtimes"][0]["endpoints"][0]["params"]["tls"] = json!(true);
+        topology
+    }
+
     /// A runtime on a loopback port whose web server listens on every interface at `web`'s port.
     fn runtime_with(web: &WebServer) -> FakeRuntime {
         FakeRuntime::answering(topology(Some(format!("0.0.0.0:{}", web.port))))
@@ -169,6 +182,25 @@ mod hmi_deploy_tests {
         let requests = runtime.requests();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert_eq!((&requests[0]["type"], &requests[0]["auth"]), (&json!("fleet.topology"), &json!("secret")));
+        std::fs::remove_dir_all(root).expect("remove temp dir");
+    }
+
+    /// Specification 11, 6.9.6: the deployment to a runtime whose web server uses TLS offers the
+    /// hybrid post-quantum key exchange X25519MLKEM768 first, then X25519, secp256r1 and
+    /// secp384r1; the web server is a listener that records the ClientHello. Catches a deployment
+    /// made with ureq's own TLS settings, which take rustls's ring provider in a process that
+    /// installed none, and so offer X25519, secp256r1 and secp384r1 only.
+    #[test]
+    fn hmi_deploy_offers_the_hybrid_post_quantum_key_exchange_first() {
+        use client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+        let (root, root_uri, context) = project(&[("overview", page("Overview", "Main.Level"))]);
+        let recorder = ClientHelloRecorder::start();
+        let runtime =
+            FakeRuntime::answering(tls_topology(format!("0.0.0.0:{}", recorder.address().port())));
+        let outcome = deploy(&context, &root_uri, line_1(&runtime.endpoint));
+        assert_eq!(outcome["ok"], json!(false), "{outcome}");
+        assert_eq!(recorder.offered(), OFFERED_GROUPS);
         std::fs::remove_dir_all(root).expect("remove temp dir");
     }
 

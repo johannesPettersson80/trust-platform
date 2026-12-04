@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 
+mod hmi;
+
 /// The image that the fake build gives, base64.
 const IMAGE_B64: &str = "aW1hZ2U=";
 
@@ -166,17 +168,39 @@ fn check_request() -> String {
     )
 }
 
-/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the targets it was
-/// asked to build for, the lines it wrote, the pauses it made and the time it took.
+/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the message that
+/// ended it, whether it offers to accept broken bindings, the targets it was asked to build for,
+/// the lines it wrote, the pauses it made and the time it took.
 struct Run {
     outcome: Result<(), String>,
+    acceptable: bool,
     built_for: Vec<String>,
     log: Vec<String>,
     pauses: u32,
     took: Duration,
 }
 
+/// How a test starts the task: whether its build fails, the project's HMI bundle, why that bundle
+/// cannot be read, and whether the deployment accepts broken bindings.
+#[derive(Default)]
+struct Start {
+    build_fails: bool,
+    hmi: Option<Value>,
+    hmi_unreadable: Option<&'static str>,
+    accept_broken_bindings: bool,
+}
+
 fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
+    run_started(
+        runtime,
+        Start {
+            build_fails,
+            ..Start::default()
+        },
+    )
+}
+
+fn run_started(runtime: &FakeRuntime, start: Start) -> Run {
     let mut built_for = Vec::new();
     let mut log = Vec::new();
     let mut clock = FakeClock {
@@ -185,9 +209,10 @@ fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
     };
     let outcome = run_deploy(
         runtime,
+        start.accept_broken_bindings,
         &mut |target: &str| {
             built_for.push(target.to_string());
-            if build_fails {
+            if start.build_fails {
                 Err(String::from("the build failed with exit code 1"))
             } else {
                 Ok(BuiltProgram {
@@ -195,11 +220,18 @@ fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
                 })
             }
         },
+        &mut || match start.hmi_unreadable {
+            Some(reason) => Err(reason.to_string()),
+            None => Ok(start.hmi.clone()),
+        },
         &mut |line: &str| log.push(line.to_string()),
         &mut clock,
     );
     Run {
-        outcome,
+        acceptable: outcome
+            .as_ref()
+            .is_err_and(|failure| failure.bindings_acceptable),
+        outcome: outcome.map_err(|failure| failure.message),
         built_for,
         log,
         pauses: clock.pauses,
@@ -308,6 +340,7 @@ fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
             "the runtime refused the deployment: deploy signature required"
         ))
     );
+    assert!(!run.acceptable, "only broken bindings may be accepted");
     assert_eq!(
         runtime.requests(),
         vec![
