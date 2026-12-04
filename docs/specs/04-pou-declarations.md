@@ -918,6 +918,22 @@ default as a method. The access check occurs before the getter/setter
 capability check: an inaccessible getter or setter remains inaccessible even
 when that accessor exists.
 
+A property declares both accessors, only `GET` (read-only), or only `SET`
+(write-only), as CODESYS allows (online help, "Object: Property"). Inside its
+`SET`, the property's name is the setter's input, the value being written,
+whether or not the property declares a `GET`; it is not a read of the property.
+Elsewhere, a read of a property runs the `GET` of the nearest block of the
+inheritance chain that declares the property with a `GET`, and a write runs the
+`SET` of the nearest block that declares it with a `SET`, as a call of a method
+runs the nearest declaration of the method. A block that declares a base's
+property again with one accessor thus keeps the other from its base. Only a base
+declaration of the same name and type counts: a nearer base that declares the
+name as another kind of member, or with another type, ends the search. An
+inherited accessor is accessible as its own declaration is. A read that reaches
+no `GET` is rejected with "property '<name>' has no getter", and a write that
+reaches no `SET` with "property '<name>' has no setter" (3 December 2026,
+G418).
+
 For the inherited-name rules (rule 6 of sections 3 and 5) a property counts as
 its `GET` and `SET` methods, so a derived class or function block may not
 declare a property named like a variable of its base chain (IEC 61131-3 Ed.3
