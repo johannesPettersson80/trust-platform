@@ -6885,7 +6885,13 @@ admits their POSTs from another computer (the POST admission rules below). The a
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
-with 409 before a task starts. The task:
+with 409 before a task starts. The IDE server runs one deployment at a time,
+whatever its target: while one runs, a request is refused with 409 and the
+error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
+is the running task's number, and starts no task. So the steps of two
+deployments from one IDE server never interleave, and neither sends the
+other's image: each build names its image in the project's one build report,
+`build/build.json`. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
