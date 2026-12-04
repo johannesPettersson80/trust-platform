@@ -473,6 +473,53 @@ fn the_target_is_a_computers_arch_or_a_devices_board() {
 }
 
 #[test]
+fn the_task_deploys_the_image_its_build_wrote_for_the_target_not_the_one_the_report_names() {
+    // Step 4: the task deploys the image that its build wrote for the runtime's target,
+    // `build/program.<triple>.tpi` (specification 11 §6.8.1d; the ESP32-C6's triple is
+    // `riscv32imac-unknown-none-elf` and the STM32U5A9's `thumbv8m.main-none-eabihf`,
+    // specification 44 §4.4). A Build for this computer that ran after the task's build leaves
+    // `build/build.json` naming `program.tpi`. Wrong behaviour: the task takes the image that the
+    // shared report names, and sends a board this computer's image (G399).
+    use base64::Engine as _;
+
+    let project = trust_test_support::unique_temp_path("ide-deploy-target-image");
+    std::fs::create_dir_all(project.join("build")).expect("create the build folder");
+    std::fs::write(
+        project.join("build/program.riscv32imac-unknown-none-elf.tpi"),
+        b"the board's image",
+    )
+    .expect("write the board's image");
+    std::fs::write(project.join("program.tpi"), b"this computer's image")
+        .expect("write this computer's image");
+    std::fs::write(
+        project.join("build/build.json"),
+        json!({
+            "command": "build",
+            "target": "x86_64-unknown-linux-gnu",
+            "image": project.join("program.tpi").display().to_string(),
+        })
+        .to_string(),
+    )
+    .expect("write the later build's report");
+
+    let built = built_image(&project, "esp32c6").expect("the board's image");
+    assert_eq!(built.image_b64, STANDARD.encode(b"the board's image"));
+    // No image was built for the STM32U5A9, whatever the report names. The path is formed as the
+    // task forms it, one part at a time, so that it names the file with this system's separator.
+    let missing = project
+        .join("build")
+        .join("program.thumbv8m.main-none-eabihf.tpi");
+    let error = built_image(&project, "stm32u5a9")
+        .err()
+        .expect("no image for the STM32U5A9");
+    assert!(
+        error.starts_with(&format!("cannot read {}: ", missing.display())),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
 fn a_runtime_whose_stop_ends_its_process_gets_nothing_stopped_or_built() {
     // Step 1: a runtime that reports `program_control` other than `keeps_control`, or none, ends
     // its process at `shutdown` (specification 11, `status`), so its running program is not
