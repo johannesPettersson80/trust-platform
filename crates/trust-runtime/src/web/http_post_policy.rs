@@ -82,6 +82,18 @@ pub(super) fn hmi_post_policy_check(
         .map_err(|refusal| refusal.with_status_code(StatusCode(403)))
 }
 
+/// The cross-site check of the HMI's value streams (specification 39, §21.5 item 3): a request that
+/// carries `Origin` must carry the runtime's own, on the connection's scheme. Browsers let any page
+/// open a websocket to any address, so without this check another site's page could open a stream
+/// and read it. A request without `Origin`, which only a program sends, is admitted. Every refusal
+/// answers 403.
+pub(super) fn hmi_stream_policy_check(
+    request: &tiny_http::Request,
+) -> Result<(), Response<std::io::Cursor<Vec<u8>>>> {
+    post_policy_check(request, request.secure(), false, MissingOrigin::Allowed)
+        .map_err(|refusal| refusal.with_status_code(StatusCode(403)))
+}
+
 /// Runs an HMI write route behind [`hmi_post_policy_check`]: a refused request is answered at
 /// once and never reaches the route, so it has no effect.
 pub(super) fn hmi_write_route(request: tiny_http::Request, route: impl FnOnce(tiny_http::Request)) {
@@ -179,6 +191,33 @@ fn post_policy_check(
         .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()));
     }
     Ok(())
+}
+
+/// A JSON POST from this runtime to a state-changing route of the runtime at `url`. That runtime
+/// applies the POST admission rules above, which admit a request from another computer only with
+/// the runtime's own `Origin` (specification 11 §6.9.7), so the request names the address it goes
+/// to in `Host` and in `Origin`, as that runtime's own pages do.
+pub(super) fn post_to_runtime(
+    agent: &ureq::Agent,
+    url: &str,
+) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+    let request = agent.post(url).header("Content-Type", "application/json");
+    match host_and_origin(url) {
+        Some((host, origin)) => request.header("Host", &host).header("Origin", &origin),
+        None => request,
+    }
+}
+
+/// The `Host` of a request to `url`, its host with the port as written, and its `Origin`, the
+/// scheme with that host; `None` for a URL without a host.
+fn host_and_origin(url: &str) -> Option<(String, String)> {
+    let uri: ureq::http::Uri = url.parse().ok()?;
+    let host = match uri.port_u16() {
+        Some(port) => format!("{}:{port}", uri.host()?),
+        None => uri.host()?.to_string(),
+    };
+    let origin = format!("{}://{host}", uri.scheme_str()?);
+    Some((host, origin))
 }
 
 #[cfg(test)]

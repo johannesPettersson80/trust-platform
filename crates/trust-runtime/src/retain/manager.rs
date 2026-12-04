@@ -18,10 +18,16 @@ pub trait RetainStore: Send {
 }
 
 /// The hosted persistence adapter: a store plus the capture rule shared with the chips
-/// (`trust-runtime-core::retain::capture`, specification 11 §6.7, specification 34 §10).
+/// (`trust-runtime-core::retain::capture`, specification 11 §6.7, specification 34 §10). A due
+/// save is written by the retain writer, a thread of its own, so that no scan waits for the
+/// storage.
 pub struct RetainManager {
-    store: Option<Box<dyn RetainStore>>,
+    store: Option<writer::SharedStore>,
     capture: RetainCapture,
+    /// The writer of the due saves, started at the first one.
+    writer: Option<writer::RetainWriter>,
+    /// A failed write, which the next scan's capture fails with.
+    failed: Option<RuntimeError>,
 }
 
 impl Default for RetainManager {
@@ -29,6 +35,8 @@ impl Default for RetainManager {
         Self {
             store: None,
             capture: RetainCapture::new(),
+            writer: None,
+            failed: None,
         }
     }
 }
@@ -41,6 +49,10 @@ impl std::fmt::Debug for RetainManager {
             .field("last_save", &self.capture.last_save())
             .field("dirty", &self.capture.is_dirty())
             .field("has_snapshot", &self.capture.has_image())
+            .field(
+                "writing",
+                &self.writer.as_ref().is_some_and(writer::RetainWriter::busy),
+            )
             .finish()
     }
 }
@@ -52,7 +64,10 @@ impl RetainManager {
         save_interval: Option<Duration>,
         now: Duration,
     ) {
-        self.store = store;
+        // The write in flight of the store being replaced ends first.
+        self.writer = None;
+        self.failed = None;
+        self.store = store.map(|store| std::sync::Arc::new(std::sync::Mutex::new(store)));
         self.capture.configure(save_interval, now);
     }
 
@@ -78,7 +93,7 @@ impl RetainManager {
         let Some(store) = self.store.as_ref() else {
             return Ok(RetainSnapshot::default());
         };
-        store.load()
+        writer::with_store(store, |store| store.load())
     }
 
     /// Whether the shared capture rule wants a checkpoint now (specification 11 §6.7).
@@ -94,16 +109,33 @@ impl RetainManager {
         snapshot: RetainSnapshot,
         now: Duration,
     ) -> Result<(), RuntimeError> {
-        let Some(store) = self.store.as_ref() else {
+        let Some(store) = self.store.clone() else {
             return Ok(());
         };
+        // The staged image is the one in flight until its write ends.
+        self.settle(true);
         if !stage_image(&mut self.capture, snapshot.values())? {
             self.capture.unchanged(now);
             return Ok(());
         }
-        store.store(&snapshot)?;
+        writer::with_store(&store, |store| store.store(&snapshot))?;
         self.capture.accept(now);
         Ok(())
+    }
+
+    /// Takes the end of the write in flight, waiting for it when `wait`: a written image is the
+    /// written payload as of its scan, and a failed write is kept for the next scan's capture
+    /// (specification 11 §6.7).
+    fn settle(&mut self, wait: bool) {
+        let Some((captured_at, result)) =
+            self.writer.as_mut().and_then(|writer| writer.ended(wait))
+        else {
+            return;
+        };
+        match result {
+            Ok(()) => self.capture.accept(captured_at),
+            Err(error) => self.failed = Some(error),
+        }
     }
 }
 
@@ -143,14 +175,21 @@ impl trust_runtime_services::runner::CycleRetain for RetainManager {
         if self.store.is_none() {
             return Ok(());
         }
+        // The end of a write is taken before this scan's dirty mark, which its acceptance clears.
+        self.settle(false);
         self.capture.mark_dirty();
-        if !self.capture.should_save(now) {
+        if let Some(error) = self.failed.take() {
+            return Err(error);
+        }
+        let writing = self.writer.as_ref().is_some_and(writer::RetainWriter::busy);
+        if writing || !self.capture.should_save(now) {
             return Ok(());
         }
-        self.write_captured(now, fill)
+        self.begin_write(now, fill)
     }
 
-    /// A computer writes its retain file at once, so no save waits for a step.
+    /// A computer's retain writer writes the file on a thread of its own, so no save waits for a
+    /// step; a scan's capture takes the end of a write.
     fn step(&mut self) {}
 
     fn set_save_interval(&mut self, interval: Option<Duration>) {
@@ -165,24 +204,30 @@ impl trust_runtime_services::runner::CycleRetain for RetainManager {
         if self.store.is_none() {
             return Ok(());
         }
+        // The stop's save of the newest values supersedes a failure of the write in flight.
+        self.settle(true);
+        self.failed = None;
         self.write_captured(now, fill)
     }
 
+    /// Loads the retain file once the write in flight ends; a failure of that write stays for the
+    /// first scan after the restart (specification 11 §6.7).
     fn recover(&mut self) -> Result<trust_runtime_core::retain::RetainSnapshot, RuntimeError> {
+        self.settle(true);
         self.load().map(|snapshot| snapshot.inner)
     }
 }
 
 impl RetainManager {
-    /// Captures the values with `fill` and writes them when they differ from the values written
-    /// last (specification 11 §6.7). A failed write leaves the capture dirty, so a later save
-    /// retries.
+    /// Captures the values with `fill` and writes them, before it returns, when they differ from
+    /// the values written last: a stop's save (specification 11 §6.7). A failed write leaves the
+    /// capture dirty, so a later save retries.
     fn write_captured(
         &mut self,
         now: Duration,
         fill: &mut dyn FnMut(&mut RetainCapture) -> Result<(), RuntimeError>,
     ) -> Result<(), RuntimeError> {
-        let Some(store) = self.store.as_ref() else {
+        let Some(store) = self.store.clone() else {
             return Ok(());
         };
         fill(&mut self.capture)?;
@@ -190,8 +235,33 @@ impl RetainManager {
             self.capture.unchanged(now);
             return Ok(());
         }
-        store.store_payload(self.capture.staged_payload())?;
+        writer::with_store(&store, |store| {
+            store.store_payload(self.capture.staged_payload())
+        })?;
         self.capture.accept(now);
         Ok(())
+    }
+
+    /// Captures the values with `fill` and, when they differ from the values written last, gives
+    /// them to the retain writer, which writes them while the next scans run (specification 11
+    /// §6.7). The capture stays as staged until the write ends.
+    fn begin_write(
+        &mut self,
+        now: Duration,
+        fill: &mut dyn FnMut(&mut RetainCapture) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
+        let Some(store) = self.store.clone() else {
+            return Ok(());
+        };
+        fill(&mut self.capture)?;
+        if !self.capture.image_changed() {
+            self.capture.unchanged(now);
+            return Ok(());
+        }
+        let writer = match self.writer.as_mut() {
+            Some(writer) => writer,
+            None => self.writer.insert(writer::RetainWriter::start(store)?),
+        };
+        writer.begin(self.capture.staged_payload(), now)
     }
 }

@@ -80,6 +80,42 @@ pub(crate) fn enumeration_values(
     None
 }
 
+/// The capacity that a text type of the declarations declares, through its aliases: `n` of
+/// `STRING[n]` or `WSTRING[n]`; `None` for another type.
+pub(crate) fn declared_capacity(registry: &TypeRegistry, id: trust_hir::TypeId) -> Option<u32> {
+    let mut current = id;
+    for _ in 0..16 {
+        match registry.get(current)? {
+            Type::Alias { target, .. } => current = *target,
+            Type::String { max_len } | Type::WString { max_len } => return *max_len,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether `value` fits a text type of `capacity` (specification 39, §12.8 item 5, §21.2 item
+/// 5): a `STRING` holds at most `capacity` bytes of UTF-8 and a `WSTRING` `capacity` UTF-16 code
+/// units. A text that does not fit is refused, never cut; the refusal names `shown`, what it was
+/// meant for. Every other value fits.
+///
+/// # Errors
+///
+/// `"<shown>" holds at most <capacity> <unit>; the text has <length>`.
+pub(crate) fn text_fits(capacity: u32, value: &Value, shown: &str) -> Result<(), String> {
+    let (length, unit) = match value {
+        Value::String(text) => (text.len(), "bytes of UTF-8"),
+        Value::WString(text) => (text.encode_utf16().count(), "UTF-16 code units"),
+        _ => return Ok(()),
+    };
+    if u64::try_from(length).unwrap_or(u64::MAX) <= u64::from(capacity) {
+        return Ok(());
+    }
+    Err(format!(
+        "\"{shown}\" holds at most {capacity} {unit}; the text has {length}"
+    ))
+}
+
 /// The value to write to a point that holds `current`, or why `requested` cannot be written.
 pub fn value_for_target(current: &Value, requested: &Json) -> Result<Value, String> {
     match current {

@@ -13,6 +13,9 @@ use trust_runtime::native::{
 };
 use trust_runtime::value::{Duration, Value};
 
+#[path = "native_objects/property_accessors.rs"]
+mod property_accessors;
+
 /// The lighting example of IEC §6.6.8.3 and §6.6.8.4, `THIS` of §6.6.8.5, and `SUPER` of §6.6.5.7.
 const BINDING: &str = "
 CLASS LIGHTROOM

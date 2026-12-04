@@ -127,8 +127,9 @@ fn millis(ms: i64) -> Duration {
 /// Specification 44 §8.8 with specification 11 §6.7 and §12, worked by hand from the two sources
 /// and the periodic rule of specification 10 §4.3 (a task is due at each of its nominal deadlines,
 /// every `INTERVAL` from its start). Scans at 0, 10, 20 and 30 ms run the 10 ms task at 10,
-/// 20 and 30 ms, which leaves `count` 3, `kept` 6 and the lamp on (3 is odd); the retain file, saved
-/// at every changed scan, then holds `kept` 6. A second runtime of the same image, restarted warm
+/// 20 and 30 ms, which leaves `count` 3, `kept` 6 and the lamp on (3 is odd); the stop's save then
+/// leaves the retain file holding `kept` 6 (a periodic save is written by the retain writer after
+/// its scan, so the newest scan's values are durable only once a save of them ends). A second runtime of the same image, restarted warm
 /// from that file at 0 ms, starts with `kept` 6 and `count` 0. Changed online, it keeps both and
 /// `added` takes 7; a scan at 10 ms, when the task's schedule makes it due, then makes `count` 1 and
 /// `kept` 9. A cold restart gives 0 and 0. Catches a cycle that does not run the task, an output the scan does not set, a retain file
@@ -164,6 +165,9 @@ fn a_computer_runs_a_compiled_program_with_its_retain_file_and_changes_it_online
         first.read_io(&IoAddress::parse("%QX0.0").expect("an address")),
         Ok(Value::Bool(true))
     );
+    first
+        .save_retain_store()
+        .expect("the stop saves the newest values");
     drop(first);
 
     let mut second = CompiledRuntime::load(running, "Cpu").expect("the image loads");
@@ -194,6 +198,9 @@ fn a_computer_runs_a_compiled_program_with_its_retain_file_and_changes_it_online
     second.restart(RestartMode::Cold).expect("the cold restart");
     assert_eq!(value(&second, "P.count"), Some(Value::DInt(0)));
     assert_eq!(value(&second, "P.kept"), Some(Value::DInt(0)));
+    // The scan after the change began a write; the runtime's end waits for it before the file
+    // goes.
+    drop(second);
     let _ = std::fs::remove_file(&retain);
 }
 

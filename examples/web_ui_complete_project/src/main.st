@@ -1,34 +1,38 @@
+// A motor station: the motor M1 runs from a press of Start until Stop, and an overload of its motor
+// protection stops it and latches a fault, which a press of Reset clears once the overload is gone.
 PROGRAM Main
 VAR
-  StartBtn : BOOL := FALSE;
-  StopBtn : BOOL := FALSE;
-  FaultReset : BOOL := FALSE;
-  Overload : BOOL := FALSE;
-  MotorRun : BOOL := FALSE;
-  FaultLatched : BOOL := FALSE;
-  RunHours : REAL := 0.0;
-  CycleSeconds : REAL := 0.02;
+    StartBtn AT %IX0.0 : BOOL;     // the Start push button, TRUE while pressed
+    StopBtn AT %IX0.1 : BOOL;      // the Stop push button, TRUE while pressed
+    FaultReset AT %IX0.2 : BOOL;   // the Reset push button, TRUE while pressed
+    Overload AT %IX0.3 : BOOL;     // the motor protection's overload contact, TRUE while tripped
+    MotorRun AT %QX0.0 : BOOL;     // the motor's contactor
+    FaultLatched AT %QX0.1 : BOOL; // the fault lamp
+    RunHours : LREAL := 0.0;       // the hours the motor has run
+    CycleSeconds : LREAL := 0.02;  // the interval of the task MainTask, T#20ms, in seconds
+    StartPressed : R_TRIG;
+    ResetPressed : R_TRIG;
 END_VAR
 
-IF StopBtn THEN
-  MotorRun := FALSE;
-END_IF;
+StartPressed(CLK := StartBtn);
+ResetPressed(CLK := FaultReset);
 
+// The overload latches the fault. A press of Reset clears it only once the overload is gone.
 IF Overload THEN
-  FaultLatched := TRUE;
-  MotorRun := FALSE;
+    FaultLatched := TRUE;
+ELSIF ResetPressed.Q THEN
+    FaultLatched := FALSE;
 END_IF;
 
-IF FaultReset THEN
-  FaultLatched := FALSE;
-END_IF;
-
-IF StartBtn AND NOT FaultLatched THEN
-  MotorRun := TRUE;
+// Stop and the fault win over Start, and only a new press of Start starts the motor.
+IF StopBtn OR FaultLatched THEN
+    MotorRun := FALSE;
+ELSIF StartPressed.Q THEN
+    MotorRun := TRUE;
 END_IF;
 
 IF MotorRun THEN
-  RunHours := RunHours + (CycleSeconds / 3600.0);
+    RunHours := RunHours + CycleSeconds / 3600.0;
 END_IF;
 END_PROGRAM
 

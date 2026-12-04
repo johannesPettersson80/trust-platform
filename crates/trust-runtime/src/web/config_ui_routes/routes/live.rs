@@ -42,6 +42,10 @@ pub(in crate::web::config_ui_routes) fn handle_live_routes(
                 return ConfigUiRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, request.secure(), true) {
+            let _ = request.respond(response);
+            return ConfigUiRouteOutcome::Handled;
+        }
         let payload: ConfigLiveTargetUpsertRequest =
             match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
                 Ok(value) => value,
@@ -81,6 +85,10 @@ pub(in crate::web::config_ui_routes) fn handle_live_routes(
                 return ConfigUiRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, request.secure(), true) {
+            let _ = request.respond(response);
+            return ConfigUiRouteOutcome::Handled;
+        }
         let payload: ConfigLiveTargetRemoveRequest =
             match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
                 Ok(value) => value,
@@ -120,6 +128,10 @@ pub(in crate::web::config_ui_routes) fn handle_live_routes(
                 return ConfigUiRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, request.secure(), true) {
+            let _ = request.respond(response);
+            return ConfigUiRouteOutcome::Handled;
+        }
         let payload: ConfigLiveConnectRequest =
             match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
                 Ok(value) => value,

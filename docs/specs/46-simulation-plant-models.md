@@ -507,9 +507,10 @@ substep. A dropout is initially inactive.
 A cold runtime start and a cold restart recreate every plant from configuration
 and reset all plant-local random streams. Given the same effective seed and
 input history, both produce the same trace. A restart's plants start at the
-process time the restarted runtime continues from (§6.1 item 4): its first cycle
-finds them in their initial state, as the first cycle of a start does, and they
-integrate no time from before the restart.
+process time of the restarted program's first cycle (§6.1 item 4): the time the
+runtime continues from after a restart in place, and zero after a restart from
+the Stopped state. That cycle finds them in their initial state, as the first
+cycle of a start does, and they integrate no time from before the restart.
 
 A warm PLC restart also resets simulated plants in the first version. Plant
 state is not retained through the PLC retain store. Runtime status shall expose
@@ -555,9 +556,12 @@ duration do not enter plant equations.
    of theirs. Late cycles are not overruns in simulation; the achieved speed
    reports them.
 4. **Pause and restart.** While the resource is paused, simulation time does not
-   advance. A warm or cold restart continues simulation time from its last
-   value. After a pause, a restart or a speed change the schedule restarts at
-   the next cycle.
+   advance. A warm or cold restart of a running, paused or faulted resource
+   restarts the program in place and continues simulation time from its last
+   value. A restart that finds the resource Stopped, after a `shutdown`, starts
+   the installed program as a new runtime process would, so its simulation time
+   starts again at zero (specification 34, STATE-08). After a pause, a restart
+   or a speed change the schedule restarts at the next cycle.
 5. **Changing the speed while running.** `config.set` with the key
    `simulation.time_scale` changes the speed of a running simulation. The new
    speed applies from the next cycle and never moves simulation time. The change

@@ -337,6 +337,11 @@ pub fn start_web_server_with_mode(
                 ide_state: &ide_state,
                 ide_task_store: &ide_task_store,
                 ide_task_seq: &ide_task_seq,
+                mode,
+                peer_tls: &peer_tls,
+                hmi_store: &hmi_store,
+                hmi_access: &hmi_access,
+                hmi_generation: &hmi_generation,
             },
         ) {
             IdeRouteOutcome::Handled => return,

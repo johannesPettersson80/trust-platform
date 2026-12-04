@@ -148,6 +148,8 @@ project.
 | `dependencies_offline` | bool | `false` | Disables network fetch/clone for git deps. |
 | `dependencies_locked` | bool | `false` | Requires pinned revisions or lock entries. |
 | `dependency_lockfile` | string | `trust-lsp.lock` | Lock file path. |
+| `debug` | bool | `true` | `false` makes `trust-runtime build` compile a release image, without the debugger's hooks. |
+| `embed_source` | bool | `true` for a computer, `false` for a chip | The program image holds the text of the project's sources, so that a tool can tell which files differ from the program a runtime runs. `false` leaves the text out of a computer's image; `true` puts it in a chip's, which takes its flash. |
 
 `[[targets]]` can override `profile`, `flags`, and `defines` per named target.
 

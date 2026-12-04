@@ -70,7 +70,7 @@ transports = [{links}]
     )
 }
 
-fn io_toml(driver_name: &str, params: &str) -> String {
+pub(super) fn io_toml(driver_name: &str, params: &str) -> String {
     format!(
         r#"
 [io]
@@ -81,7 +81,7 @@ drivers = [
     )
 }
 
-fn create_runtime_project(root: &Path, folder: &str, runtime_text: &str, io_text: &str) {
+pub(super) fn create_runtime_project(root: &Path, folder: &str, runtime_text: &str, io_text: &str) {
     let runtime_root = root.join(folder);
     std::fs::create_dir_all(runtime_root.join("src")).expect("create runtime src");
     std::fs::write(runtime_root.join("runtime.toml"), runtime_text).expect("write runtime.toml");
@@ -613,6 +613,45 @@ fn config_ui_live_targets_and_live_state_endpoints_roundtrip() {
     assert_eq!(
         state_value.get("active_target").and_then(Value::as_str),
         Some(UNREACHABLE_TARGET)
+    );
+
+    // A state read that names another target, as another site's image request can, is refused
+    // and leaves the connection as it was (specification 11, the standalone IDE's live
+    // connection; checklist G428: it connected to that target and sent it the kept token).
+    let mut other = ureq::get(&format!(
+        "{base}/api/config-ui/live/state?target=http%3A%2F%2F127.0.0.1%3A2"
+    ))
+    .config()
+    .http_status_as_error(false)
+    .build()
+    .call()
+    .expect("read the state of another target");
+    let other_status = other.status().as_u16();
+    let other_value: Value = serde_json::from_str(
+        &other
+            .body_mut()
+            .read_to_string()
+            .expect("read the refusal body"),
+    )
+    .expect("parse the refusal body");
+    let after_value: Value = serde_json::from_str(
+        &ureq::get(&format!("{base}/api/config-ui/live/state"))
+            .call()
+            .expect("get live state again")
+            .body_mut()
+            .read_to_string()
+            .expect("read live state body again"),
+    )
+    .expect("parse live state body again");
+    assert_eq!(
+        (other_status, &other_value["error_code"]),
+        (400, &json!("live_state_failed")),
+        "{other_value}"
+    );
+    assert_eq!(
+        after_value.get("active_target").and_then(Value::as_str),
+        Some(UNREACHABLE_TARGET),
+        "{after_value}"
     );
 
     let remove_payload = json!({ "target": UNREACHABLE_TARGET });

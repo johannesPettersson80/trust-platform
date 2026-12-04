@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
+pub(super) fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
     IdeTaskSnapshot {
         job_id: job.job_id,
         kind: job.kind.clone(),
@@ -89,7 +89,11 @@ pub(super) fn ide_task_snapshot(
     guard.get(&job_id).map(ide_task_to_snapshot)
 }
 
-fn ide_task_append_output(store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>, job_id: u64, chunk: &str) {
+pub(super) fn ide_task_append_output(
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    job_id: u64,
+    chunk: &str,
+) {
     const MAX_OUTPUT_BYTES: usize = 512 * 1024;
     if let Ok(mut guard) = store.lock()
         && let Some(job) = guard.get_mut(&job_id)
@@ -102,7 +106,7 @@ fn ide_task_append_output(store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>, job_id: 
     }
 }
 
-fn ide_task_finish(
+pub(super) fn ide_task_finish(
     store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
     job_id: u64,
     success: bool,
@@ -146,26 +150,93 @@ fn configure_ide_task_command(command: &mut Command, kind: &str, project_root: &
     }
 }
 
-pub(super) fn start_ide_task_job(
+/// Records a new task of `kind` as running, and gives it.
+pub(super) fn begin_ide_task_job(
     kind: &str,
-    project_root: PathBuf,
-    store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
-    seq: Arc<AtomicU64>,
-) -> IdeTaskSnapshot {
-    let job_id = seq.fetch_add(1, Ordering::Relaxed);
-    let job = IdeTaskJob {
-        job_id,
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: &AtomicU64,
+) -> IdeTaskJob {
+    let job = new_ide_task_job(kind, seq);
+    if let Ok(mut guard) = store.lock() {
+        guard.insert(job.job_id, job.clone());
+    }
+    job
+}
+
+/// Records a new task of `kind` as running and gives it, unless a task of that kind runs: then the
+/// number of the one that runs. One lock covers the look and the record, so of two requests at once
+/// only one begins (specification 11, "Unified Web IDE deploy contract": one deployment at a time).
+pub(super) fn begin_sole_ide_task_job(
+    kind: &str,
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: &AtomicU64,
+) -> Result<IdeTaskJob, u64> {
+    let mut guard = store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(running) = guard
+        .values()
+        .filter(|job| job.kind == kind && job.status == "running")
+        .map(|job| job.job_id)
+        .min()
+    {
+        return Err(running);
+    }
+    let job = new_ide_task_job(kind, seq);
+    guard.insert(job.job_id, job.clone());
+    Ok(job)
+}
+
+/// A new task of `kind`, running, with the next number.
+fn new_ide_task_job(kind: &str, seq: &AtomicU64) -> IdeTaskJob {
+    IdeTaskJob {
+        job_id: seq.fetch_add(1, Ordering::Relaxed),
         kind: kind.to_string(),
         status: "running".to_string(),
         success: None,
         output: String::new(),
         started_ms: now_ms(),
         finished_ms: None,
-    };
-    if let Ok(mut guard) = store.lock() {
-        guard.insert(job_id, job.clone());
     }
+}
 
+/// Runs `command` with its output streamed into the task `job_id`, standard error marked
+/// `[stderr] `: its exit status, or the line that ends the task when it could not run.
+pub(super) fn run_ide_task_process(
+    mut command: Command,
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    job_id: u64,
+) -> Result<std::process::ExitStatus, String> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("[error] failed to start task: {err}\n"))?;
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|stdout| stream_pipe_to_job(stdout, "", store.clone(), job_id));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|stderr| stream_pipe_to_job(stderr, "[stderr] ", store.clone(), job_id));
+    let wait_result = child.wait();
+    if let Some(handle) = stdout_handle {
+        let _ = handle.join();
+    }
+    if let Some(handle) = stderr_handle {
+        let _ = handle.join();
+    }
+    wait_result.map_err(|err| format!("\n[error] failed waiting for task: {err}\n"))
+}
+
+pub(super) fn start_ide_task_job(
+    kind: &str,
+    project_root: PathBuf,
+    store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: Arc<AtomicU64>,
+) -> IdeTaskSnapshot {
+    let job = begin_ide_task_job(kind, &store, &seq);
+    let job_id = job.job_id;
     let kind_text = kind.to_string();
     let store_bg = store.clone();
     thread::spawn(move || {
@@ -183,42 +254,8 @@ pub(super) fn start_ide_task_job(
         };
         let mut command = Command::new(exe);
         configure_ide_task_command(&mut command, kind_text.as_str(), project_root.as_path());
-        command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .current_dir(project_root);
-
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                ide_task_finish(
-                    &store_bg,
-                    job_id,
-                    false,
-                    format!("[error] failed to start task: {err}\n").as_str(),
-                );
-                return;
-            }
-        };
-
-        let stdout_handle = child
-            .stdout
-            .take()
-            .map(|stdout| stream_pipe_to_job(stdout, "", store_bg.clone(), job_id));
-        let stderr_handle = child
-            .stderr
-            .take()
-            .map(|stderr| stream_pipe_to_job(stderr, "[stderr] ", store_bg.clone(), job_id));
-
-        let wait_result = child.wait();
-        if let Some(handle) = stdout_handle {
-            let _ = handle.join();
-        }
-        if let Some(handle) = stderr_handle {
-            let _ = handle.join();
-        }
-
-        match wait_result {
+        command.current_dir(project_root);
+        match run_ide_task_process(command, &store_bg, job_id) {
             Ok(status) => {
                 let success = status.success();
                 let tail = if success {
@@ -231,14 +268,7 @@ pub(super) fn start_ide_task_job(
                 };
                 ide_task_finish(&store_bg, job_id, success, tail.as_str());
             }
-            Err(err) => {
-                ide_task_finish(
-                    &store_bg,
-                    job_id,
-                    false,
-                    format!("\n[error] failed waiting for task: {err}\n").as_str(),
-                );
-            }
+            Err(tail) => ide_task_finish(&store_bg, job_id, false, tail.as_str()),
         }
     });
     ide_task_to_snapshot(&job)
@@ -247,6 +277,25 @@ pub(super) fn start_ide_task_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Specification 11, "Unified Web IDE deploy contract": a deployment begins only while none
+    /// runs. Catches a second deployment begun beside the first, a running build that blocks a
+    /// deployment, and a guard that stays after the first has ended.
+    #[test]
+    fn a_sole_task_begins_only_while_none_of_its_kind_runs() {
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let seq = AtomicU64::new(1);
+        let build = begin_ide_task_job("build", &store, &seq);
+        let first = begin_sole_ide_task_job("deploy", &store, &seq).expect("no deployment runs");
+        assert_ne!(first.job_id, build.job_id);
+        assert_eq!(
+            begin_sole_ide_task_job("deploy", &store, &seq).map(|job| job.job_id),
+            Err(first.job_id)
+        );
+        ide_task_finish(&store, first.job_id, false, "");
+        let second = begin_sole_ide_task_job("deploy", &store, &seq).expect("the first has ended");
+        assert_eq!(second.job_id, first.job_id + 1);
+    }
 
     #[test]
     fn parse_task_location_line_extracts_st_coordinates() {

@@ -70,6 +70,8 @@ mod project_diagnostics_stability;
 mod project_imports;
 #[path = "semantic_type_checking/project_scopes.rs"]
 mod project_scopes;
+#[path = "semantic_type_checking/property_accessors.rs"]
+mod property_accessors;
 #[path = "semantic_type_checking/reference_contract_acceptance.rs"]
 mod reference_contract_acceptance;
 #[path = "semantic_type_checking/reference_contract_rejection.rs"]

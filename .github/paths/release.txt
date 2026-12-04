@@ -8,6 +8,7 @@ scripts/release_plan.py
 scripts/check_release_bundle.py
 scripts/check_published_release.py
 scripts/ci_apt_install.sh
+scripts/ci_pull_cross_image.sh
 scripts/ci_changes.py
 scripts/check_dependency_exceptions.py
 scripts/check_glibc_baseline.py

@@ -319,3 +319,6 @@ fn probe_takes_credentials_in_the_body() {
         json!({"ok": false, "error": "invalid url"})
     );
 }
+
+#[path = "discovery_routes_auth/probe_admission.rs"]
+mod probe_admission;

@@ -9,6 +9,8 @@
 
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
+#[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]
+mod simulation_time;
 
 use std::fs;
 use std::time::Duration;
@@ -377,13 +379,107 @@ fn the_web_rollback_while_running_answers_resource_not_running() {
     );
 }
 
+/// `program.sources` of the program `runtime` holds (specification 34 §11.2).
+fn program_sources(runtime: &Runtime, id: u64) -> Value {
+    let reply = runtime.control_request(json!({"id": id, "type": "program.sources"}));
+    result_of(&reply)["program"].clone()
+}
+
+/// The SHA-256 that `program` names for the file `label`.
+fn file_sha256<'p>(program: &'p Value, label: &str) -> &'p Value {
+    program["files"]
+        .as_array()
+        .and_then(|files| files.iter().find(|file| file["label"] == json!(label)))
+        .map_or(&Value::Null, |file| &file["sha256"])
+}
+
+/// Asserts that `program` names the files of `project` as written: the project's sources by their
+/// paths under the folder, each file with the SHA-256 of its text, and the hash of them all that
+/// the image's header carries, the SHA-256 of each label, a zero byte, its text and a zero byte,
+/// in the order of the labels (specification 44 §5.2, §5.3).
+fn assert_names_the_files_of(project: &std::path::Path, program: &Value) {
+    let files = program["files"].as_array().expect("the program's files");
+    let mut labels: Vec<&str> = files
+        .iter()
+        .map(|file| file["label"].as_str().expect("a label"))
+        .collect();
+    for label in ["src/Configuration.st", "src/Main.st"] {
+        assert!(labels.contains(&label), "{label} is named: {program}");
+    }
+    for &label in &labels {
+        let text = fs::read(project.join(label)).expect("read the named file");
+        assert_eq!(
+            file_sha256(program, label),
+            &json!(hex(&Sha256::digest(&text))),
+            "{label}"
+        );
+    }
+    labels.sort_unstable();
+    let mut sources = Sha256::new();
+    for label in labels {
+        let text = fs::read(project.join(label)).expect("read the named file");
+        sources.update(label.as_bytes());
+        sources.update([0]);
+        sources.update(&text);
+        sources.update([0]);
+    }
+    assert_eq!(
+        program["source_sha256"],
+        json!(hex(&sources.finalize())),
+        "{program}"
+    );
+}
+
+/// The web IDE's sync status of `runtime`'s project with `program`, as `program.sources` names it,
+/// with the open tabs' `unsaved` texts (specification 11, "Unified Web IDE program sync contract"),
+/// asked through a Viewer session of the runtime's own IDE, whose project is the runtime's.
+fn ide_sync_status(runtime: &Runtime, program: &Value, unsaved: Value) -> Value {
+    let base = runtime.web_base();
+    let session = ureq::post(&format!("{base}/api/ide/session"))
+        .header("Content-Type", "application/json")
+        .send(json!({"role": "viewer"}).to_string())
+        .expect("the IDE opens a session")
+        .body_mut()
+        .read_to_string()
+        .expect("read the session");
+    let session: Value = serde_json::from_str(&session).expect("the session is JSON");
+    let token = session["result"]["token"]
+        .as_str()
+        .expect("a session token");
+    let answer = ureq::post(&format!("{base}/api/ide/sync-status"))
+        .header("Content-Type", "application/json")
+        .header("X-Trust-Ide-Session", token)
+        .send(json!({"program_sources": {"program": program}, "unsaved": unsaved}).to_string())
+        .expect("the IDE answers the sync status")
+        .body_mut()
+        .read_to_string()
+        .expect("read the sync status");
+    let answer: Value = serde_json::from_str(&answer).expect("the sync status is JSON");
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    answer["result"].clone()
+}
+
 #[test]
 fn a_program_installed_while_stopped_runs_after_restart() {
     // Specification 34 §11.2 and STATE-08: a deployment installed while the resource is Stopped
     // replaces the program, and the `restart` that follows runs the new program: the counter that
     // climbed by one in each scan now climbs by two. Wrong behaviour: the restart runs the program
     // that stopped again, or the install is refused in the Stopped state.
+    //
+    // `program.sources` names the program the resource runs, and the one it ran last while it is
+    // Stopped, until the restart loads another (§11.2). Wrong behaviour: it names the installed
+    // program before the restart, or reads the project folder, whose `src/Main.st` the deployment
+    // of an image leaves as it was, rather than the running image.
+    //
+    // The runtime's own web IDE compares its project with the program it runs (specification 11,
+    // "Unified Web IDE program sync contract"). Wrong behaviour: the IDE collects or labels the
+    // project's sources otherwise than the build, so that the running program, built from them,
+    // is not in sync; or it names a file that both hold as written.
     let runtime = ExampleRuntime::new(EXAMPLE).web().start();
+    let running = program_sources(&runtime, 3);
+    assert_names_the_files_of(runtime.project(), &running);
+    let in_sync = json!({"state": "in_sync", "changed": [], "complete": true});
+    assert_eq!(ide_sync_status(&runtime, &running, json!([])), in_sync);
     let before = run_until_the_counter_is_high(&runtime);
     let first = runtime.wait_for_snapshot(WAIT, "a later scan", |s| s.scan() > before);
     let second = runtime.wait_for_snapshot(WAIT, "a later scan", |s| s.scan() >= first.scan() + 3);
@@ -412,8 +508,45 @@ fn a_program_installed_while_stopped_runs_after_restart() {
         "stopped",
         "an install does not start"
     );
+    assert_eq!(
+        program_sources(&runtime, 7),
+        running,
+        "the stopped resource's program until the restart"
+    );
     start_the_program(&runtime);
     assert_climbs_by(&runtime, before, 2);
+    // The build of the second program wrote `src/Main.st` with LF line ends and the second step.
+    let main = fs::read_to_string(runtime.project().join("src/Main.st")).expect("read src/Main.st");
+    let second_main = main.replace("\r\n", "\n").replace(STEP_ONE, STEP_TWO);
+    let restarted = program_sources(&runtime, 8);
+    assert_eq!(
+        file_sha256(&restarted, "src/Main.st"),
+        &json!(hex(&Sha256::digest(second_main.as_bytes()))),
+        "the running program's src/Main.st, not the project folder's: {restarted}"
+    );
+    assert_eq!(
+        file_sha256(&restarted, "src/Configuration.st"),
+        file_sha256(&running, "src/Configuration.st"),
+        "a file both programs hold as written"
+    );
+    // The project folder's `src/Main.st` still climbs by one: the only file that differs from the
+    // running program, until a tab holds the running program's text unsaved.
+    assert_eq!(
+        ide_sync_status(&runtime, &restarted, json!([])),
+        json!({
+            "state": "modified",
+            "changed": [{"path": "src/Main.st", "change": "modified"}],
+            "complete": true,
+        })
+    );
+    assert_eq!(
+        ide_sync_status(
+            &runtime,
+            &restarted,
+            json!([{"path": "src/Main.st", "content": second_main}])
+        ),
+        in_sync
+    );
 }
 
 #[test]
@@ -771,3 +904,6 @@ fn a_store_runtime_keeps_its_pairings_and_its_history_in_the_store_folder() {
         "the bundle keeps no history"
     );
 }
+
+#[path = "computer_stopped_keeps_runtime_up/ide_deploy.rs"]
+mod ide_deploy;
