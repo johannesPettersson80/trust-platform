@@ -202,13 +202,16 @@ pub struct Runner<L, W, Y, P, C> {
     /// specification 11 §6.8.1). A step of another generation is no step since the resource
     /// stopped: every start and every restart of the program installs the next generation.
     last_step: Cell<Option<(Generation, value::Duration)>>,
-    /// How long the last block of an upload's hash took ([`Runner::step_hash`]), which the loop
-    /// keeps free before the next boundary for the next block.
+    /// How long the last step of the work on an upload's signature took ([`Runner::step_hash`]),
+    /// which the loop keeps free before the next boundary for the next step.
     hash_block: TimeSpan,
+    /// Whether the loop may take one step of the work on an upload's signature that no time before
+    /// the next boundary leaves room for: once after each boundary, while the requests wait for it.
+    hash_grant: bool,
 }
 
-/// What the loop assumes a block of an upload's hash takes until it has measured one: the ESP32-C6
-/// takes about 1.6 ms (specification 44 §5.11).
+/// What the loop assumes a step of the work on an upload's signature takes until it has measured
+/// one: the ESP32-C6 hashes a block in about 1.6 ms (specification 44 §5.11).
 const FIRST_HASH_BLOCK: TimeSpan = TimeSpan::new(core::time::Duration::from_millis(2));
 
 /// The longest the loop hashes in one pass when no boundary is due, a program that has ended: the
@@ -299,6 +302,7 @@ where
             restarts: AutomaticRestartLimiter::default(),
             request_grant: false,
             hash_block: FIRST_HASH_BLOCK,
+            hash_grant: false,
             last_step: Cell::new(None),
         }
     }
@@ -350,6 +354,7 @@ where
             restarts: AutomaticRestartLimiter::default(),
             request_grant: false,
             hash_block: FIRST_HASH_BLOCK,
+            hash_grant: false,
             last_step: Cell::new(None),
         }
     }
@@ -554,12 +559,15 @@ where
         }
     }
 
-    /// Hashes an image upload's signed bytes between scans (specification 44 §5.11): one block at a
-    /// time, while the next boundary leaves time for one more block as long as the last took, and
-    /// for at most [`HASH_PASS_WITHOUT_BOUNDARY`] when there is no boundary. A device that trusts no
-    /// key hashes nothing.
+    /// Does the work on an image upload's signature between scans (specification 44 §5.11): hashes
+    /// its signed bytes a block at a time, then verifies its SLH-DSA signature a step at a time,
+    /// while the next boundary leaves time for one more step as long as the last took, and for at
+    /// most [`HASH_PASS_WITHOUT_BOUNDARY`] when there is no boundary. While the requests wait for
+    /// the work and no step fits, it takes one step anyway after each boundary, or in each pass when
+    /// there is none, so that the work ends however little time the scans leave, each scan then late
+    /// by one step at most. A device that trusts no key does no such work.
     fn step_hash(&mut self) {
-        // The clock is read only while there is something to hash (checklist P1-6).
+        // The clock is read only while there is work (checklist P1-6).
         if !self.shell.hash_work() {
             return;
         }
@@ -567,9 +575,12 @@ where
         let limit = self
             .next_boundary
             .unwrap_or_else(|| start.saturating_add(HASH_PASS_WITHOUT_BOUNDARY));
+        let mut grant = self.next_boundary.is_none() || core::mem::take(&mut self.hash_grant);
         loop {
             let before = self.clock.now();
-            if before.saturating_add(self.hash_block) >= limit {
+            if before.saturating_add(self.hash_block) >= limit
+                && !(self.shell.hash_owed() && core::mem::take(&mut grant))
+            {
                 return;
             }
             if !self.shell.hash_step() {
@@ -593,9 +604,9 @@ where
                 self.shell.hold_back(received);
                 return true;
             }
-            // An image upload whose hash is still owed holds the requests back until the loop has
-            // hashed it between scans, so the request that takes it never hashes it while the
-            // program runs (specification 44 §5.11).
+            // An image upload whose signature's work is still owed holds the requests back until
+            // the loop has done it between scans, so the request that takes the upload never hashes
+            // it or verifies its signature while the program runs (specification 44 §5.11).
             if self.shell.hash_owed() {
                 self.shell.hold_back(received);
                 return true;
@@ -690,6 +701,9 @@ mod reset_contract_tests;
 
 #[cfg(test)]
 mod scan_contract_tests;
+
+#[cfg(test)]
+mod signature_work_contract_tests;
 
 #[cfg(test)]
 mod step_contract_tests;

@@ -14,10 +14,11 @@ use base64::engine::general_purpose::STANDARD;
 use base64::{DecodeSliceError, Engine as _};
 use trust_runtime_core::crc32;
 use trust_runtime_core::deployment::{sha256, Sha256Stream};
-use trust_runtime_core::native::signature::{signed_end, Prehash};
+use trust_runtime_core::native::signature::Prehash;
 
 use super::ids::{IdSequence, TransferId};
 use super::reply_parts::{reserve_part, PartReserve, ReplyParts};
+use super::signed::Signed;
 
 /// The length of every part of an upload but the last, and the longest part a held reply is read
 /// in (specification 34, PORT-05).
@@ -358,53 +359,6 @@ struct Upload {
     signed: Option<Signed>,
 }
 
-/// The bytes of an upload that a program image's signature covers, every byte before `SIGN`, the
-/// image's last section, and their SHA-512, which the loop builds a block at a time between scans
-/// ([`TransferSession::hash_step`]). A device then checks the signature of an online change
-/// without hashing the image while its program runs (specification 44 §5.11).
-#[derive(Debug)]
-struct Signed {
-    /// The end of the signed bytes: where `SIGN` starts.
-    end: usize,
-    /// The signed bytes hashed so far.
-    hashed: usize,
-    hash: Prehash,
-}
-
-impl Signed {
-    /// The signed bytes of an upload of `bytes` bytes whose first part is `first`: those of a
-    /// program image before `SIGN`, which its section table places, and none of any other upload.
-    fn of(first: &[u8], bytes: usize) -> Option<Self> {
-        Some(Self {
-            end: signed_end(first).filter(|end| *end <= bytes)?,
-            hashed: 0,
-            hash: Prehash::new(),
-        })
-    }
-
-    /// Hashes the next block, at most [`HASH_BLOCK_BYTES`], of the signed bytes among the first
-    /// `received` bytes of `buffer`, and returns whether there was one.
-    fn step(&mut self, buffer: &[u8], received: usize) -> bool {
-        let stop = self.end.min(received);
-        if self.hashed >= stop {
-            return false;
-        }
-        let next = stop.min(self.hashed + HASH_BLOCK_BYTES);
-        self.hash.update(&buffer[self.hashed..next]);
-        self.hashed = next;
-        true
-    }
-
-    /// Whether every signed byte is hashed.
-    fn done(&self) -> bool {
-        self.hashed >= self.end
-    }
-}
-
-/// The bytes the loop hashes in one step between scans: one SHA-512 block, which the ESP32-C6 hashes
-/// in about 1.6 ms (the S5 bench of 25 October 2026: 12 µs a byte).
-pub const HASH_BLOCK_BYTES: usize = 128;
-
 /// Where an upload's received bytes are (specification 34, PORT-05 and §5.1).
 #[derive(Debug)]
 enum Held {
@@ -484,9 +438,9 @@ impl TransferSession {
         self
     }
 
-    /// Hashes the next block of the open image upload's received signed bytes, between scans, and
-    /// returns whether there was one (specification 44 §5.11). The loop calls it while the next
-    /// scan leaves time for a block.
+    /// Takes the next step of the work on the open image upload's signature between scans, a block of
+    /// its signed bytes or, once it is complete, a step of its SLH-DSA signature's verification, and
+    /// returns whether there was one (specification 44 §5.11).
     pub fn hash_step(&mut self) -> bool {
         let Some(upload) = self.upload.as_mut() else {
             return false;
@@ -497,21 +451,20 @@ impl TransferSession {
         signed.step(buffer, upload.next_offset)
     }
 
-    /// Whether the open upload has received signed bytes that are not hashed yet, which
-    /// [`Self::hash_step`] would hash.
+    /// Whether [`Self::hash_step`] has work on the open upload.
     #[must_use]
     pub fn hash_work(&self) -> bool {
         self.upload.as_ref().is_some_and(|upload| {
             upload
                 .signed
                 .as_ref()
-                .is_some_and(|signed| signed.hashed < signed.end.min(upload.next_offset))
+                .is_some_and(|signed| signed.work(upload.next_offset, upload.bytes))
         })
     }
 
-    /// Whether the open upload is complete and its signed bytes are not all hashed yet: the loop
-    /// holds the requests back until they are, so that the request that takes the upload never
-    /// hashes them itself (specification 44 §5.11).
+    /// Whether the open upload is complete and the work on its signature is not done: the loop
+    /// holds the requests back until it is, so that the request that takes the upload never does
+    /// that work itself (specification 44 §5.11).
     #[must_use]
     pub fn hash_owed(&self) -> bool {
         self.upload.as_ref().is_some_and(|upload| {
@@ -861,12 +814,9 @@ impl TransferSession {
         let complete = self.upload.take().ok_or(TransferError::Unknown)?;
         Ok(match complete.held {
             Held::Memory(buffer) => {
-                // The loop hashes the signed bytes between scans and holds the requests back until
-                // they are all hashed; what is left is hashed here, which a loop never leaves.
-                let prehash = complete.signed.map(|mut signed| {
-                    while signed.step(&buffer, buffer.len()) {}
-                    signed.hash
-                });
+                // The loop does the work on the signature between scans and holds the requests back
+                // until it is done; what is left is done here, which a loop never leaves.
+                let prehash = complete.signed.map(|signed| signed.finish(&buffer));
                 Complete::Memory(buffer, prehash)
             }
             Held::Store(stored) => Complete::Store(StoredUpload {

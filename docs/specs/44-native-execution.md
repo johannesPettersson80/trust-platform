@@ -715,14 +715,29 @@ nothing that the record's hash (§10.2 step 1) does not. It admits signed and un
 and reports `signature: none`, so that development needs no setup. An online change is admitted as
 an install is, against the same list. A chip reads its list once at boot, so a list that
 `device.set` changes applies from the next boot (specification 34 TARGET-02). A chip that trusts
-keys hashes an online change's upload between scans: its loop hashes the signed bytes that have
-arrived a SHA-512 block (128 bytes) at a time, only while the next scan leaves time for one more
-block as long as the last one took, and once the upload is complete it holds the requests back until
-every signed byte is hashed, so the request that takes the upload never hashes it while the program
-runs. A chip that trusts no key hashes nothing. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
+keys does the work of an online change's signature check between scans. Its loop hashes the signed
+bytes that have arrived a SHA-512 block (128 bytes) at a time, and once the upload is complete and
+they are all hashed, it verifies the SLH-DSA signature of an image of algorithm 3 over that hash in
+steps: one that reads `SIGN`, then 267, FIPS 205's 14 FORS trees, the FORS key, and for each of its
+7 layers 35 WOTS+ chains and the tree's root, the longest step a layer's root of about 19
+compressions of SHA-256. It takes a step only while the next scan leaves time for one more as long
+as the last one took. While the requests wait for the work and no step fits, it takes one step after
+each scan, or in each pass of its loop while no program runs, so that the work ends however little
+time the scans leave, each scan then late by one step at most. Once the upload is complete it holds
+the requests back until the work is done, so the request that takes the upload never does it while
+the program runs, and the check at the online change's boundary takes the verdict instead of
+verifying the signature again: a verdict on the image's own SLH-DSA key over the same hash, and no
+other. The verification does not judge the signer, which the check does: an image signed by a key
+the chip does not trust is verified too, and then refused. A chip that trusts no key does none of
+this work. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
 of 4,096 bytes, which, hashed in the request, stalled the scans by that much (S5 bench, 25 October
 2026); the pure Ed25519 of 0.20 hashed a 90 KB image in one block of 0.85 s (bench, 24 October 2026),
-which an online change took from the running scan. Its signature code is built at `opt-level = 3`
+which an online change took from the running scan. Verified in one go at the boundary, as 0.61 did,
+the SLH-DSA signature of an online change held a running program on the ESP32-C6 back by 13
+activations of its 10 ms task; in steps between scans, by 3, which the Ed25519ph check at the
+boundary takes, as a refused change that loads nothing shows. The change answered after 151 ms
+either way (a program whose scans take 0.13 ms, a change of 9,868 bytes signed with both; device
+run of 4 December 2026, checklist G450b). Its signature code is built at `opt-level = 3`
 in the firmware's profile (`sha2`, `curve25519-dalek` and `ed25519-dalek`), with the precomputed
 tables of the base point. Signing is for authenticity and integrity; it hides nothing, and the symbol table and the
 optional sources keep the program readable on the device.
@@ -2319,6 +2334,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.59 | 19 November 2026 | The service table `SERVICES` (§5.14, image format version 6, which 0.58 brought; specification 48 RU-63; checklist G198, R5b1b, decided under the owner's delegation of 18 November 2026: only the variables the project declares writable by a service): each service's `writes` from `trust.toml`, checked by the build and by every image check (§10.2, step 5), in the signed image so that a chip holds a service to them as a computer does. |
 | 0.60 | 24 November 2026 | §12.2 says what the copy plan does with a located variable: the images' bytes are carried by address and the variable by its name, as specification 11 §6.7.1 decides for `%M`, so a variable renamed at the same address starts at its initial value and is reported as new. The earlier "follows its address, not its name" read as if it took its address's value (checklist G297, found by the replay of a changed build, specification 48 RU-60). No behaviour changes. |
 | 0.61 | 4 December 2026 | §5.11: post-quantum signatures (checklist G450; the owner's decision of 4 December 2026: Ed25519ph and SLH-DSA together, both required, a signer's Ed25519 key alone still trusted while the signer moves). Algorithm 3 signs an image with Ed25519ph and with FIPS 205's HashSLH-DSA of SLH-DSA-SHA2-128s over SHA-512, deterministic, both with the image's context over the one SHA-512, in a `SIGN` of 7,988 bytes, and is signed only when both verify; algorithm 0 takes 100 bytes or 7,988. A trusted key is 64 hexadecimal digits, an Ed25519 key, which trusts algorithms 2 and 3, or 128, a signer's Ed25519 and SLH-DSA keys, which trust only algorithm 3 signed by both. A device that receives an image reads where `SIGN` starts from the section table in the upload's first part. |
+| 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). While the requests wait for that work and no step fits before the next scan, the loop takes one step after each scan, so that the work ends however little time a program's scans leave. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
