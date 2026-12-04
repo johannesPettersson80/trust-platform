@@ -4,8 +4,9 @@
 //! (RFC 8032 §5.1) and, for a key of both, HashSLH-DSA with SHA-512 (FIPS 205 Algorithm 23) in its
 //! deterministic form (FIPS 205 §9.2), so that signing the same bytes again writes the same bytes.
 //!
-//! The crate stands alone so that the workspace compiles it optimized in every profile (its
-//! `Cargo.toml`, `[profile.dev.package.trust-signer]`): Cargo optimizes crate by crate, and the
+//! The crate stands alone so that the workspace compiles it optimized in every profile (the
+//! workspace's `Cargo.toml`, `[profile.dev.package.trust-signer]`, which the test profile inherits;
+//! a release build is optimized anyway): Cargo optimizes crate by crate, and the
 //! SLH-DSA library's generic code compiles in the crate that names its parameter set, this one.
 //! Unoptimized, one signature takes about ten seconds; optimized, with `sha2`, about a third of one
 //! (checklist G450c).
@@ -15,7 +16,7 @@ use ed25519_dalek::pkcs8::{EncodePrivateKey as _, PrivateKeyInfoRef, SecretDocum
 use sha2::{Digest as _, Sha512};
 use slh_dsa::signature::Keypair as _;
 use slh_dsa::{ParameterSet as _, Sha2_128s};
-use zeroize::Zeroizing;
+pub use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,10 @@ pub enum KeyError {
     /// A PEM document that does not decode, or a private key that is not PKCS#8.
     #[error("holds a PEM document that is not a private key in PKCS#8")]
     Malformed,
+    /// A PEM boundary out of place, at the line it names: indented, damaged, or without its other
+    /// half, so that a document would otherwise be passed over as explanatory text.
+    #[error("holds a PEM boundary out of place at line {0}: indented, damaged or without its other half")]
+    Boundary(usize),
     /// A key of another algorithm, which its object identifier names.
     #[error(
         "holds a key of algorithm {0}, where a key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key"
@@ -138,12 +143,16 @@ impl SigningKey {
     /// The key that the PEM documents of `text` hold: an Ed25519 key in PKCS#8, as
     /// `openssl genpkey -algorithm ed25519` writes it, alone or with an SLH-DSA-SHA2-128s key in
     /// PKCS#8, as `openssl genpkey -algorithm SLH-DSA-SHA2-128s` of OpenSSL 3.5 writes it, in either
-    /// order. Text outside the documents is explanatory, which RFC 7468 §2 lets a file hold.
+    /// order. Text outside the documents is explanatory, which RFC 7468 §2 lets a file hold, but a
+    /// line in it with five dashes, a boundary indented, damaged or without its other half, makes
+    /// the file no key file: passed over, its document would leave a key of both signing with
+    /// Ed25519 alone.
     ///
     /// # Errors
     ///
     /// The [`KeyError`] of a file without an Ed25519 key, with a document that is no private key
-    /// in PKCS#8, a key of another algorithm, or a second key of one algorithm.
+    /// in PKCS#8, a PEM boundary out of place, a key of another algorithm, or a second key of one
+    /// algorithm.
     pub fn from_pem(text: &str) -> Result<Self, KeyError> {
         let mut ed25519 = None;
         let mut slh_dsa = None;
@@ -262,25 +271,31 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// The PEM documents of `text`, each from its `-----BEGIN` line to its `-----END` line.
+/// The PEM documents of `text`, each from its `-----BEGIN` line to its `-----END` line. A line
+/// outside them that holds five dashes, as a boundary does, is a boundary out of place, and so are
+/// a `-----BEGIN` line inside a document, an `-----END` line outside one, and a document without
+/// its end ([`KeyError::Boundary`], with the line's number, from 1).
 fn pem_documents(text: &str) -> Result<Vec<&str>, KeyError> {
     let mut documents = Vec::new();
-    let mut begin = None;
+    let mut begin: Option<(usize, usize)> = None;
     let mut offset = 0;
-    for line in text.split_inclusive('\n') {
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let number = index + 1;
         let content = line.trim_end();
         if content.starts_with("-----BEGIN ") {
-            if begin.replace(offset).is_some() {
-                return Err(KeyError::Malformed);
+            if begin.replace((offset, number)).is_some() {
+                return Err(KeyError::Boundary(number));
             }
         } else if content.starts_with("-----END ") {
-            let start = begin.take().ok_or(KeyError::Malformed)?;
+            let (start, _) = begin.take().ok_or(KeyError::Boundary(number))?;
             documents.push(&text[start..offset + line.len()]);
+        } else if begin.is_none() && content.contains("-----") {
+            return Err(KeyError::Boundary(number));
         }
         offset += line.len();
     }
-    if begin.is_some() {
-        return Err(KeyError::Malformed);
+    if let Some((_, number)) = begin {
+        return Err(KeyError::Boundary(number));
     }
     Ok(documents)
 }

@@ -221,9 +221,11 @@ incremental = true
 [profile.dev.package.insta]
 opt-level = 3
 
-# The signer of program images, optimized in every profile (specification 44 §5.11, checklist G450c).
-# Cargo optimizes crate by crate, and the SLH-DSA library's generic code compiles in trust-signer:
-# unoptimized, with sha2, one signature took 10.6 s on the builder, against 0.3 s optimized.
+# The signer of program images and the SHA-2 it hashes with, optimized in the dev profile too, which
+# the test profile inherits; release builds are optimized anyway (specification 44 §5.11, checklist
+# G450c). Cargo optimizes crate by crate, and the SLH-DSA library's generic code compiles in
+# trust-signer: unoptimized, with sha2, one signature took 10.6 s on the builder, against 0.3 s
+# optimized. The sha2 override holds for every crate of the workspace that hashes with it.
 [profile.dev.package.trust-signer]
 opt-level = 3
 
