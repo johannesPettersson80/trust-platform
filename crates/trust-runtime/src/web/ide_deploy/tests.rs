@@ -395,8 +395,11 @@ fn the_task_deploys_the_image_its_build_wrote_for_the_target_not_the_one_the_rep
 
     let built = built_image(&project, "esp32c6").expect("the board's image");
     assert_eq!(built.image_b64, STANDARD.encode(b"the board's image"));
-    // No image was built for the STM32U5A9, whatever the report names.
-    let missing = project.join("build/program.thumbv8m.main-none-eabihf.tpi");
+    // No image was built for the STM32U5A9, whatever the report names. The path is formed as the
+    // task forms it, one part at a time, so that it names the file with this system's separator.
+    let missing = project
+        .join("build")
+        .join("program.thumbv8m.main-none-eabihf.tpi");
     let error = built_image(&project, "stm32u5a9")
         .err()
         .expect("no image for the STM32U5A9");
