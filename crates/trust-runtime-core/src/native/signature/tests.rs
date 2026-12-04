@@ -1,7 +1,7 @@
 //! A device's check of an image's signature (specification 44 §5.11, §10.2 step 4).
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -68,7 +68,7 @@ fn signed(bytes: Vec<u8>, seed: u8) -> (Vec<u8>, TrustedKey) {
 
 /// The public key of the key of `seed`, trusted alone.
 fn public(seed: u8) -> TrustedKey {
-    TrustedKey {
+    TrustedKey::Signer {
         ed25519: SigningKey::from_bytes(&[seed; 32])
             .verifying_key()
             .to_bytes(),
@@ -236,6 +236,47 @@ fn a_prehash_built_part_by_part_admits_as_hashing_the_whole_does() {
     assert_eq!(check_prehashed(&parsed, &[], short), Ok(()));
 }
 
+/// Specification 44 §5.11: a device whose list holds an entry it cannot read, such as a later
+/// firmware's key form, admits no image: neither one that a key it reads signed, with algorithm 2
+/// or 3, nor an unsigned one, one without `SIGN` or one whose `SIGN` is malformed, with a prehash
+/// or without, and the refusal names the entry. Catches a device that skips the entry and admits by
+/// the keys it reads, or with none checks no signature, and a refusal for another reason, which
+/// would hide why every program is refused.
+#[test]
+fn a_device_that_cannot_read_an_entry_of_its_list_admits_no_image() {
+    const WHY: &str = "signing.trusted_keys: '0a' is not 64 or 128 hexadecimal digits";
+    let unreadable = TrustedKey::Unreadable(WHY);
+    let (image, key) = signed(reserved(), 7);
+    let (both, pair) = hybrid();
+    let without = crate::native::program::tests::image(0, 100, 50, Target::X86_64);
+    let mut malformed = image.clone();
+    let start = sign_start(&malformed);
+    malformed[start] = 9;
+    let refused = Err(SignatureError::Unreadable(WHY));
+    for (bytes, trusted) in [
+        (&image, [key, unreadable]),
+        (&image, [unreadable, key]),
+        (&both, [pair, unreadable]),
+        (&reserved(), [unreadable, unreadable]),
+        (&without, [key, unreadable]),
+        (&malformed, [key, unreadable]),
+    ] {
+        assert_eq!(check_bytes(bytes, &trusted), refused);
+    }
+    let parsed = Image::parse(&image).expect("the image parses");
+    let mut prehash = Prehash::new();
+    prehash.update(&image[..sign_start(&image)]);
+    assert_eq!(check_prehashed(&parsed, &[key], prehash.clone()), Ok(()));
+    assert_eq!(
+        check_prehashed(&parsed, &[key, unreadable], prehash),
+        refused
+    );
+    assert_eq!(
+        crate::native::program::Refusal::Signature(SignatureError::Unreadable(WHY)).to_string(),
+        format!("the device admits no program, since it cannot read its trusted keys: {WHY}")
+    );
+}
+
 /// The DER encoding of SHA-512's object identifier, 2.16.840.1.101.3.4.2.3 (RFC 5754 §2.4, FIPS
 /// 205 Algorithm 25), written here from the standards, not taken from the code under test.
 const SHA512_OID: [u8; 11] = [
@@ -281,13 +322,24 @@ fn hybrid() -> (Vec<u8>, TrustedKey) {
             sign[36..68].copy_from_slice(&slh_dsa_key);
             sign[68..132].copy_from_slice(&ed25519_signature);
             sign[132..].copy_from_slice(&slh_dsa_signature);
-            let pair = TrustedKey {
+            let pair = TrustedKey::Signer {
                 ed25519: ed25519.verifying_key().to_bytes(),
                 slh_dsa: Some(slh_dsa_key),
             };
             (bytes, pair)
         })
         .clone()
+}
+
+/// The Ed25519 key alone of a signer's pair of keys.
+fn ed25519_alone(pair: TrustedKey) -> TrustedKey {
+    match pair {
+        TrustedKey::Signer { ed25519, .. } => TrustedKey::Signer {
+            ed25519,
+            slh_dsa: None,
+        },
+        TrustedKey::Unreadable(_) => pair,
+    }
 }
 
 /// Where the SLH-DSA key, the Ed25519ph signature and the SLH-DSA signature start in an image's
@@ -309,10 +361,7 @@ const SLH_DSA_SIGNATURE_AT: usize = 132;
 #[test]
 fn a_hybrid_image_is_admitted_as_its_keys_are_trusted() {
     let (image, pair) = hybrid();
-    let alone = TrustedKey {
-        slh_dsa: None,
-        ..pair
-    };
+    let alone = ed25519_alone(pair);
     assert_eq!(check_bytes(&image, &[pair]), Ok(()), "the pair");
     assert_eq!(
         check_bytes(&image, &[alone]),
@@ -373,10 +422,7 @@ fn a_hybrid_image_is_admitted_as_its_keys_are_trusted() {
 #[test]
 fn both_signatures_of_a_hybrid_image_must_verify() {
     let (image, pair) = hybrid();
-    let alone = TrustedKey {
-        slh_dsa: None,
-        ..pair
-    };
+    let alone = ed25519_alone(pair);
     let start = sign_start(&image);
     let code = Image::parse(&image)
         .expect("the image parses")
@@ -436,14 +482,14 @@ fn a_trusted_key_is_64_or_128_hexadecimal_digits() {
     ed25519_bytes[31] = 0xff;
     assert_eq!(
         TrustedKey::parse(&ed25519),
-        Some(TrustedKey {
+        Some(TrustedKey::Signer {
             ed25519: ed25519_bytes,
             slh_dsa: None
         })
     );
     assert_eq!(
         TrustedKey::parse(&(ed25519.clone() + &slh_dsa)),
-        Some(TrustedKey {
+        Some(TrustedKey::Signer {
             ed25519: ed25519_bytes,
             slh_dsa: Some([0x11; 32])
         })

@@ -36,7 +36,8 @@ pub struct DeviceDescriptor {
     /// has no maximum.
     pub program_memory_bytes: Option<u64>,
     /// The keys whose signatures the device trusts (specification 44 §5.11): a device that names
-    /// keys admits only an image one of them signed; one that names none checks no signature.
+    /// keys admits only an image one of them signed; one that names none checks no signature; one
+    /// whose list holds an entry it cannot read admits none.
     pub trusted_keys: &'static [TrustedKey],
     /// What the device offers compiled programs, on a device whose versions name
     /// [`ProgramVersion::NATIVE_IMAGE`] (specification 44 §10.2).

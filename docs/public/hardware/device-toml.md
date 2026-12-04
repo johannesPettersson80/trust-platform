@@ -171,6 +171,11 @@ trusted_keys = ["<the 128 hexadecimal digits that trust-runtime build prints>"]
   (`the program's signature does not verify: it was changed after signing`). `status` reports
   `signature: trusted`. An online change is checked against the same list.
 - The chip reads the list once at boot, so a changed list applies from its next boot.
+- A chip whose list holds a key its firmware cannot read, such as a key form of a later firmware,
+  admits no program and names the key
+  (`the device admits no program, since it cannot read its trusted keys: <why>`). `status` reports
+  `signature: trusted`. Store keys it reads with `ctl device-set`, or install the later firmware
+  again.
 - Firmware older than keys of 128 digits (see the changelog) skips a key of 128 digits, and a chip
   whose keys it skips all checks no signature. After installing such firmware, store keys of 64
   digits with `ctl device-set`.
@@ -256,6 +261,19 @@ with those it booted with.
   ends leaves the settings before it.
 - `firmware install` and firmware updates leave both sectors as they are, so a chip keeps its
   settings across them.
+- A chip whose firmware cannot read the newest record, such as settings that a later firmware
+  stored with a key this one does not know, does not go back to the older record, whose control
+  token or trusted keys you may have replaced since. It keeps the record's control token, so every
+  request still needs it, over USB too. Otherwise it starts as a chip without settings, so with no
+  network, and it admits no program. `device-get` says why:
+  `the stored settings of sequence <n> cannot be read: <reason>`. The reason names a setting, or
+  where a value is, and never shows a value. Store the settings again over USB with
+  `ctl device-set`, or install the firmware that stored them.
+- A chip whose flash cannot read one of the two sectors does the same, since that sector may hold
+  the newest record: `the flash cannot read sector <n> of the device settings`. `ctl device-set`
+  writes that sector.
+- Every firmware keeps the magic `TRSTDS01` and adds a new setting as a new field, so an earlier
+  firmware always finds the newest record.
 
 ## On A Computer
 
