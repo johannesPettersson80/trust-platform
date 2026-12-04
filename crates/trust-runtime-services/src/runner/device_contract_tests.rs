@@ -205,7 +205,11 @@ fn a_runtime_without_device_settings_refuses_them() {
 /// that checks every program's signature, which the C6 bench of 25 October 2026 found.
 #[test]
 fn status_reports_the_platforms_signature_check() {
-    static KEYS: [[u8; 32]; 1] = [[7; 32]];
+    use trust_runtime_core::native::signature::TrustedKey;
+    static KEYS: [TrustedKey; 1] = [TrustedKey {
+        ed25519: [7; 32],
+        slh_dsa: None,
+    }];
     let rig = Rig::new();
     let trusting = TestPlatform {
         device_descriptor: trust_runtime_core::deployment::DeviceDescriptor {

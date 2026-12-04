@@ -6,6 +6,7 @@ use super::{
     ProgramVersion, RequestedLimits, SchedulingProfile, TimingEvidence,
 };
 use crate::error::RuntimeError;
+use crate::native::signature::TrustedKey;
 
 /// What a device runs and how much it admits (specification 34 COMPAT-02, §5.1.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,10 +35,9 @@ pub struct DeviceDescriptor {
     /// (specification 44 §10.4). A chip measures it at boot, before it loads a program; a computer
     /// has no maximum.
     pub program_memory_bytes: Option<u64>,
-    /// The Ed25519 public keys whose signatures the device trusts (specification 44 §5.11): a device
-    /// that names keys admits only an image one of them signed; one that names none checks no
-    /// signature.
-    pub trusted_keys: &'static [[u8; 32]],
+    /// The keys whose signatures the device trusts (specification 44 §5.11): a device that names
+    /// keys admits only an image one of them signed; one that names none checks no signature.
+    pub trusted_keys: &'static [TrustedKey],
     /// What the device offers compiled programs, on a device whose versions name
     /// [`ProgramVersion::NATIVE_IMAGE`] (specification 44 §10.2).
     pub native: Option<NativeTarget>,
@@ -65,7 +65,7 @@ impl NativeTarget {
     pub fn device(
         self,
         program_memory_bytes: Option<u64>,
-        trusted_keys: &'static [[u8; 32]],
+        trusted_keys: &'static [TrustedKey],
     ) -> crate::native::program::Device {
         crate::native::program::Device {
             target: self.target,

@@ -1,5 +1,7 @@
 //! A device's check of an image's signature (specification 44 §5.11, §10.2 step 4).
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -46,33 +48,35 @@ fn with_claim(
 }
 
 /// `bytes` signed by the key of `seed` with `context`: Ed25519ph over the SHA-512 of every byte
-/// before `SIGN`.
-fn signed_with(bytes: Vec<u8>, seed: u8, context: &[u8]) -> (Vec<u8>, [u8; 32]) {
+/// before `SIGN`; with the key, trusted alone.
+fn signed_with(bytes: Vec<u8>, seed: u8, context: &[u8]) -> (Vec<u8>, TrustedKey) {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let start = sign_start(&bytes);
     let signature = key
         .sign_prehashed(Sha512::new_with_prefix(&bytes[..start]), Some(context))
         .expect("the context fits");
-    let public = key.verifying_key().to_bytes();
     (
         with_claim(bytes, ED25519PH, &key, signature.to_bytes()),
-        public,
+        public(seed),
     )
 }
 
 /// `bytes` signed by the key of `seed`, as a tool that deploys signs (specification 44 §5.11).
-fn signed(bytes: Vec<u8>, seed: u8) -> (Vec<u8>, [u8; 32]) {
+fn signed(bytes: Vec<u8>, seed: u8) -> (Vec<u8>, TrustedKey) {
     signed_with(bytes, seed, CONTEXT)
 }
 
-/// The public key of the key of `seed`.
-fn public(seed: u8) -> [u8; 32] {
-    SigningKey::from_bytes(&[seed; 32])
-        .verifying_key()
-        .to_bytes()
+/// The public key of the key of `seed`, trusted alone.
+fn public(seed: u8) -> TrustedKey {
+    TrustedKey {
+        ed25519: SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+        slh_dsa: None,
+    }
 }
 
-fn check_bytes(bytes: &[u8], trusted: &[[u8; 32]]) -> Result<(), SignatureError> {
+fn check_bytes(bytes: &[u8], trusted: &[TrustedKey]) -> Result<(), SignatureError> {
     check(&Image::parse(bytes).expect("the image parses"), trusted)
 }
 
@@ -230,4 +234,267 @@ fn a_prehash_built_part_by_part_admits_as_hashing_the_whole_does() {
         Err(SignatureError::Invalid)
     );
     assert_eq!(check_prehashed(&parsed, &[], short), Ok(()));
+}
+
+/// The DER encoding of SHA-512's object identifier, 2.16.840.1.101.3.4.2.3 (RFC 5754 §2.4, FIPS
+/// 205 Algorithm 25), written here from the standards, not taken from the code under test.
+const SHA512_OID: [u8; 11] = [
+    0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
+];
+
+/// The test image signed with algorithm 3 by the Ed25519 key of seed 7 and an SLH-DSA-SHA2-128s
+/// key, as specification 44 §5.11 defines it: both sign the SHA-512 of every byte before `SIGN`,
+/// Ed25519ph with the context `truST program image`, and SLH-DSA as FIPS 205's HashSLH-DSA with
+/// SHA-512, its message M′ = 1, the context's length, the context, SHA-512's identifier and the
+/// hash (Algorithm 23), signed by slh-dsa 0.2.0's internal signing in its deterministic form; with
+/// the signer's pair of keys, trusted together. Signed once in a process, as SLH-DSA-SHA2-128s
+/// signs slowly.
+fn hybrid() -> (Vec<u8>, TrustedKey) {
+    static HYBRID: std::sync::OnceLock<(Vec<u8>, TrustedKey)> = std::sync::OnceLock::new();
+    HYBRID
+        .get_or_init(|| {
+            use ::slh_dsa::signature::Keypair as _;
+            let mut bytes = with_sign(HYBRID_SIGN_BYTES);
+            let start = sign_start(&bytes);
+            let ed25519 = SigningKey::from_bytes(&[7; 32]);
+            let ed25519_signature = ed25519
+                .sign_prehashed(Sha512::new_with_prefix(&bytes[..start]), Some(CONTEXT))
+                .expect("the context fits")
+                .to_bytes();
+            let slh_dsa = ::slh_dsa::SigningKey::<::slh_dsa::Sha2_128s>::slh_keygen_internal(
+                &[1; 16], &[2; 16], &[3; 16],
+            );
+            let digest: [u8; 64] = Sha512::new_with_prefix(&bytes[..start]).finalize().into();
+            let context_length = [1, u8::try_from(CONTEXT.len()).expect("a short context")];
+            let slh_dsa_signature = slh_dsa
+                .slh_sign_internal(&[&context_length, CONTEXT, &SHA512_OID, &digest], None)
+                .to_bytes();
+            let slh_dsa_key: [u8; 32] = slh_dsa
+                .verifying_key()
+                .to_bytes()
+                .as_slice()
+                .try_into()
+                .expect("32 bytes");
+            let sign = &mut bytes[start..];
+            sign[..4].copy_from_slice(&ED25519PH_SLH_DSA.to_le_bytes());
+            sign[4..36].copy_from_slice(ed25519.verifying_key().as_bytes());
+            sign[36..68].copy_from_slice(&slh_dsa_key);
+            sign[68..132].copy_from_slice(&ed25519_signature);
+            sign[132..].copy_from_slice(&slh_dsa_signature);
+            let pair = TrustedKey {
+                ed25519: ed25519.verifying_key().to_bytes(),
+                slh_dsa: Some(slh_dsa_key),
+            };
+            (bytes, pair)
+        })
+        .clone()
+}
+
+/// Where the SLH-DSA key, the Ed25519ph signature and the SLH-DSA signature start in an image's
+/// `SIGN` of algorithm 3 (specification 44 §5.11): after the algorithm (4) and the Ed25519 key (32),
+/// then after the SLH-DSA key (32), then after the Ed25519ph signature (64).
+const SLH_DSA_KEY_AT: usize = 36;
+const ED25519_SIGNATURE_AT: usize = 68;
+const SLH_DSA_SIGNATURE_AT: usize = 132;
+
+/// Specification 44 §5.11: an image of algorithm 3 is admitted by a device that trusts its signer's
+/// pair of keys, by one that trusts the signer's Ed25519 key alone, the transition, and by one that
+/// trusts no key, and refused by one that trusts another signer; also when its prehash is built part
+/// by part, as an upload's is. A device that trusts the pair refuses the same signer's image of
+/// algorithm 2, which Ed25519ph alone signs, and an image of algorithm 3 that names another SLH-DSA
+/// key, before it verifies; a device that trusts the Ed25519 key alone admits the image of
+/// algorithm 2. Catches a pair that admits Ed25519ph alone, which a quantum computer could forge,
+/// an Ed25519 key that refuses its signer's hybrid images, which would stop the transition, and a
+/// device that does not judge the SLH-DSA key.
+#[test]
+fn a_hybrid_image_is_admitted_as_its_keys_are_trusted() {
+    let (image, pair) = hybrid();
+    let alone = TrustedKey {
+        slh_dsa: None,
+        ..pair
+    };
+    assert_eq!(check_bytes(&image, &[pair]), Ok(()), "the pair");
+    assert_eq!(
+        check_bytes(&image, &[alone]),
+        Ok(()),
+        "the Ed25519 key alone"
+    );
+    assert_eq!(check_bytes(&image, &[]), Ok(()), "no key");
+    assert_eq!(
+        check_bytes(&image, &[public(8)]),
+        Err(SignatureError::Untrusted),
+        "another signer"
+    );
+    let start = sign_start(&image);
+    let parsed = Image::parse(&image).expect("the image parses");
+    let mut parts = Prehash::new();
+    parts.update(&image[..start / 3]);
+    parts.update(&image[start / 3..start]);
+    assert_eq!(
+        check_prehashed(&parsed, &[pair], parts),
+        Ok(()),
+        "prehashed"
+    );
+
+    let (classic, _) = signed(reserved(), 7);
+    assert_eq!(
+        check_bytes(&classic, &[pair]),
+        Err(SignatureError::Untrusted),
+        "algorithm 2 on a device that trusts the pair"
+    );
+    assert_eq!(
+        check_bytes(&classic, &[alone]),
+        Ok(()),
+        "algorithm 2, the key alone"
+    );
+
+    let mut other_key = image.clone();
+    other_key[start + SLH_DSA_KEY_AT] ^= 0x01;
+    assert_eq!(
+        check_bytes(&other_key, &[pair]),
+        Err(SignatureError::Untrusted),
+        "another SLH-DSA key, the pair trusted"
+    );
+    assert_eq!(
+        check_bytes(&other_key, &[alone]),
+        Err(SignatureError::Invalid),
+        "another SLH-DSA key, the Ed25519 key alone trusted: its signature does not verify"
+    );
+}
+
+/// Specification 44 §5.11: an image of algorithm 3 is signed only when both its signatures verify,
+/// so one bit changed in its SLH-DSA signature, in its Ed25519ph signature or in its code fails it on
+/// a device that trusts the pair and on one that trusts the Ed25519 key alone. A `SIGN` whose length
+/// is not its algorithm's, 7,988 bytes for algorithm 3, 100 for algorithm 2 and either for algorithm
+/// 0, is malformed on every device; an unsigned `SIGN` of 7,988 bytes, which a build reserves for a
+/// key with both halves, is unsigned. Catches a check that verifies one signature of the two, which
+/// a forger who breaks either algorithm would pass, a length taken from another algorithm, and an
+/// unsigned image refused for the room its build left for the signature.
+#[test]
+fn both_signatures_of_a_hybrid_image_must_verify() {
+    let (image, pair) = hybrid();
+    let alone = TrustedKey {
+        slh_dsa: None,
+        ..pair
+    };
+    let start = sign_start(&image);
+    let code = Image::parse(&image)
+        .expect("the image parses")
+        .section(SectionId::Code)
+        .expect("CODE")
+        .offset as usize;
+    let mut accepted = Vec::new();
+    for (what, at) in [
+        ("the SLH-DSA signature", start + SLH_DSA_SIGNATURE_AT + 100),
+        ("the Ed25519ph signature", start + ED25519_SIGNATURE_AT + 10),
+        ("the code", code),
+    ] {
+        let mut changed = image.clone();
+        changed[at] ^= 0x01;
+        for (trust, key) in [("the pair", pair), ("the key alone", alone)] {
+            let checked = check_bytes(&changed, &[key]);
+            if checked != Err(SignatureError::Invalid) {
+                accepted.push(format!("{what} changed, {trust} trusted: {checked:?}"));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "not refused as invalid: {accepted:#?}");
+
+    let mut short = with_sign(SIGN_BYTES);
+    let short_start = sign_start(&short);
+    short[short_start..short_start + 4].copy_from_slice(&ED25519PH_SLH_DSA.to_le_bytes());
+    assert_eq!(
+        check_bytes(&short, &[]),
+        Err(SignatureError::Malformed),
+        "3 in 100 bytes"
+    );
+    let mut long = with_sign(HYBRID_SIGN_BYTES);
+    let long_start = sign_start(&long);
+    assert_eq!(check_bytes(&long, &[]), Ok(()), "0 in 7,988 bytes, no key");
+    assert_eq!(
+        check_bytes(&long, &[pair]),
+        Err(SignatureError::Untrusted),
+        "0 in 7,988 bytes, a key"
+    );
+    long[long_start..long_start + 4].copy_from_slice(&ED25519PH.to_le_bytes());
+    assert_eq!(
+        check_bytes(&long, &[]),
+        Err(SignatureError::Malformed),
+        "2 in 7,988 bytes"
+    );
+}
+
+/// Specification 44 §5.11: a trusted key is written as 64 hexadecimal digits, an Ed25519 public key,
+/// or 128, an Ed25519 public key and the same signer's SLH-DSA-SHA2-128s public key, in either
+/// case; any other length or a character that is not a hexadecimal digit is no key. Catches a key
+/// split at the wrong place, a pair taken for one key, and a text of another length taken.
+#[test]
+fn a_trusted_key_is_64_or_128_hexadecimal_digits() {
+    let ed25519 = "00".repeat(31) + "fF";
+    let slh_dsa = "1".repeat(64);
+    let mut ed25519_bytes = [0u8; 32];
+    ed25519_bytes[31] = 0xff;
+    assert_eq!(
+        TrustedKey::parse(&ed25519),
+        Some(TrustedKey {
+            ed25519: ed25519_bytes,
+            slh_dsa: None
+        })
+    );
+    assert_eq!(
+        TrustedKey::parse(&(ed25519.clone() + &slh_dsa)),
+        Some(TrustedKey {
+            ed25519: ed25519_bytes,
+            slh_dsa: Some([0x11; 32])
+        })
+    );
+    for text in [
+        String::new(),
+        "0".repeat(63),
+        "0".repeat(65),
+        "0".repeat(127),
+        "0".repeat(129),
+        "0".repeat(63) + "g",
+        "0".repeat(127) + " ",
+        "+".repeat(64),
+    ] {
+        assert_eq!(TrustedKey::parse(&text), None, "{text:?}");
+    }
+}
+
+/// Specification 44 §5.2, §5.3 and §5.11: where the signed bytes end is read from the start of an
+/// image, as a device that receives it in parts learns it from the first part: the offset of `SIGN`
+/// that the section table names, for a `SIGN` of 100 bytes and for the hybrid's 7,988, from a prefix
+/// that ends with `SIGN`'s entry's offset; nothing from a prefix one byte shorter, from an image
+/// without `SIGN`, or from bytes without the image's magic. Catches an end taken from the image's
+/// length less 100, which a hybrid image would break, and a table read past the bytes that arrived.
+#[test]
+fn the_signed_bytes_end_where_the_section_table_places_sign() {
+    for sign in [SIGN_BYTES, HYBRID_SIGN_BYTES] {
+        let bytes = with_sign(sign);
+        let word = |at: usize| {
+            usize::try_from(u32::from_le_bytes(
+                bytes[at..at + 4].try_into().expect("4 bytes"),
+            ))
+            .expect("a word")
+        };
+        // The header's section count at 112 and the table's offset at 116; entries of 16 bytes,
+        // the section's number first and its offset at 8.
+        let entry = (0..word(112))
+            .map(|index| word(116) + index * 16)
+            .find(|at| word(*at) == 16)
+            .expect("SIGN's entry");
+        assert_eq!(sign_start(&bytes) + sign, bytes.len(), "SIGN is last");
+        assert_eq!(
+            signed_end(&bytes[..entry + 12]),
+            Some(sign_start(&bytes)),
+            "a SIGN of {sign} bytes"
+        );
+        assert_eq!(signed_end(&bytes[..entry + 11]), None, "{sign}, cut");
+    }
+    let without = crate::native::program::tests::image(0, 100, 50, Target::X86_64);
+    assert_eq!(signed_end(&without), None, "no SIGN");
+    let mut other = with_sign(SIGN_BYTES);
+    other[0] ^= 0x01;
+    assert_eq!(signed_end(&other), None, "another magic");
 }

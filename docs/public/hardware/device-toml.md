@@ -142,7 +142,7 @@ The ESP32-C6 accepts `enabled = true`. Its firmware does not use Bluetooth yet.
 
 | Key | Type | Default | Rules |
 | --- | --- | --- | --- |
-| `trusted_keys` | array of strings | empty | at most 8 Ed25519 public keys, each 64 hexadecimal digits |
+| `trusted_keys` | array of strings | empty | at most 8 keys, each 64 or 128 hexadecimal digits |
 
 ```toml
 [signing]
@@ -151,13 +151,29 @@ trusted_keys = ["<the 64 hexadecimal digits that trust-runtime build prints>"]
 
 - `trust-runtime build` signs every program image it writes and prints the public key it signed
   with: `Signed by the key <64 hexadecimal digits>`.
+- A key of 64 hexadecimal digits is a signer's Ed25519 public key. It trusts the programs that key
+  signs, whether signed with Ed25519 alone or with Ed25519 and SLH-DSA together.
+- A key of 128 hexadecimal digits is a signer's Ed25519 public key followed by the same signer's
+  SLH-DSA public key. It trusts only programs signed with both, and refuses one signed with Ed25519
+  alone. SLH-DSA (FIPS 205) is a post-quantum signature whose security rests on hash functions
+  alone, so a quantum computer that could forge an Ed25519 signature still cannot get a program
+  admitted by such a key. `trust-runtime build` signs with Ed25519 alone for now, so a chip whose
+  keys are all 128 digits refuses the programs it builds.
+- A key of 64 digits names no SLH-DSA key, so a program it admits may carry an SLH-DSA signature by
+  anyone's key. A chip that lists a signer's key of 64 digits, alone or beside the signer's pair,
+  therefore has only Ed25519's protection for that signer: remove the key of 64 digits once all of
+  the signer's programs carry both signatures.
 - With an empty list, the chip checks no signature and admits signed and unsigned programs alike.
   `status` reports `signature: none`.
 - With keys, the chip refuses a program that is unsigned or signed by another key
-  (`the program is not signed by a key this device trusts`) and one changed after signing
+  (`the program is not signed by a key this device trusts`) and one changed after signing, whose
+  signature, or either of its two signatures, does not verify
   (`the program's signature does not verify: it was changed after signing`). `status` reports
   `signature: trusted`. An online change is checked against the same list.
 - The chip reads the list once at boot, so a changed list applies from its next boot.
+- Firmware older than keys of 128 digits (see the changelog) skips a key of 128 digits, and a chip
+  whose keys it skips all checks no signature. After installing such firmware, store keys of 64
+  digits with `ctl device-set`.
 
 ## `[hardware]`
 
@@ -215,7 +231,8 @@ with those it booted with.
 ## On A Computer
 
 `trust-runtime` on Linux, macOS and Windows reads one key of `device.toml`,
-`[signing] trusted_keys`, from truST's configuration folder of the user that runs it:
+`[signing] trusted_keys`, with the same keys of 64 or 128 hexadecimal digits, from truST's
+configuration folder of the user that runs it:
 
 | Computer | File |
 | --- | --- |

@@ -509,7 +509,11 @@ fn an_install_on_a_device_that_trusts_keys_refuses_an_unsigned_program_before_an
     // refuses it as untrusted, before the store writes a byte; the device that trusts none admits it.
     // Catches an install check that ignores the device's keys, which a chip only found at the next
     // load, after the install had replaced the program it would boot.
-    static KEYS: [[u8; 32]; 1] = [[0x5A; 32]];
+    use trust_runtime_core::native::signature::TrustedKey;
+    static KEYS: [TrustedKey; 1] = [TrustedKey {
+        ed25519: [0x5A; 32],
+        slh_dsa: None,
+    }];
     let (flash, mut store) = erased_store();
     let trusting = DeviceDescriptor {
         trusted_keys: &KEYS,

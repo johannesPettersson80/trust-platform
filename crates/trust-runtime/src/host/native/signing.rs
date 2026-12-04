@@ -13,7 +13,7 @@ use rand::TryRng;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha512};
 use trust_runtime_core::native::image::{Image, SectionId};
-use trust_runtime_core::native::signature::{CONTEXT, ED25519PH, SIGN_BYTES};
+use trust_runtime_core::native::signature::{TrustedKey, CONTEXT, ED25519PH, SIGN_BYTES};
 
 use super::settings::signing_key_setting;
 use super::NativeError;
@@ -187,13 +187,14 @@ struct DeviceSigning {
 }
 
 /// The keys `[signing] trusted_keys` of the device settings file at `path` names, each 64
-/// hexadecimal digits; none without the file.
+/// hexadecimal digits, an Ed25519 public key, or 128, the same signer's Ed25519 and SLH-DSA public
+/// keys (specification 44 §5.11); none without the file.
 ///
 /// # Errors
 ///
 /// [`NativeError::Signing`] for a file that cannot be read, is not TOML, or names a key that is
-/// not 32 bytes in hexadecimal.
-pub fn trusted_keys_in(path: &Path) -> Result<Vec<[u8; 32]>, NativeError> {
+/// not 64 or 128 hexadecimal digits.
+pub fn trusted_keys_in(path: &Path) -> Result<Vec<TrustedKey>, NativeError> {
     if !path.is_file() {
         return Ok(Vec::new());
     }
@@ -204,10 +205,11 @@ pub fn trusted_keys_in(path: &Path) -> Result<Vec<[u8; 32]>, NativeError> {
         .trusted_keys
         .iter()
         .map(|text| {
-            let bytes = hex::decode(text.trim())
-                .map_err(|_| invalid(format!("the trusted key '{text}' is not hexadecimal")))?;
-            <[u8; 32]>::try_from(bytes.as_slice())
-                .map_err(|_| invalid(format!("the trusted key '{text}' is not 32 bytes")))
+            TrustedKey::parse(text.trim()).ok_or_else(|| {
+                invalid(format!(
+                    "the trusted key '{text}' is not 64 or 128 hexadecimal digits"
+                ))
+            })
         })
         .collect()
 }
@@ -219,8 +221,8 @@ pub fn trusted_keys_in(path: &Path) -> Result<Vec<[u8; 32]>, NativeError> {
 ///
 /// [`NativeError::Signing`] for a file that cannot be read or a key it names that is not one, every
 /// time it is asked, so that a computer whose trust cannot be read admits no image.
-pub fn computer_trusted_keys() -> Result<&'static [[u8; 32]], NativeError> {
-    static TRUSTED: OnceLock<Result<&'static [[u8; 32]], String>> = OnceLock::new();
+pub fn computer_trusted_keys() -> Result<&'static [TrustedKey], NativeError> {
+    static TRUSTED: OnceLock<Result<&'static [TrustedKey], String>> = OnceLock::new();
     TRUSTED
         .get_or_init(|| {
             let keys = match config_folder() {

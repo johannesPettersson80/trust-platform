@@ -833,43 +833,58 @@ fn a_transfer_id_of_fifteen_digits_is_refused() {
 }
 
 /// An upload of a program image on a device that trusts keys keeps the SHA-512 of the bytes its
-/// signature covers, every byte but the last 100 (`SIGN`, the image's last section; specification 44
-/// §5.11), which the loop builds between scans a block of 128 bytes at a time: a 9,000-byte image
-/// arrives in parts at 0, 4,096 and 8,192, a repeat of the first part changes nothing, and the
-/// session owes the hash from the last part until every one of the 8,900 signed bytes is hashed:
-/// 8,900 / 128 = 69.53, so 70 steps, the last of 68 bytes. The hash is that of bytes 0 to 8,900 in
-/// one block. A device that trusts no key hashes nothing, and an upload that does not start with the
-/// image's magic `TRSTI001`, or an image shorter than `SIGN`, keeps no hash. Catches a hash that
-/// takes `SIGN` or a repeat in, which would refuse every signed online change; a session that hashes
-/// on a device that checks no signature, which stalled the C6's scans for 50 ms a part (S5 bench,
-/// 25 October 2026); and requests answered while the hash is owed.
+/// signature covers, every byte before `SIGN`, the image's last section, whose offset the section
+/// table in the first part names (specification 44 §5.2, §5.11), which the loop builds between
+/// scans a block of 128 bytes at a time: a 9,000-byte image with a `SIGN` of 100 bytes arrives in
+/// parts at 0, 4,096 and 8,192, a repeat of the first part changes nothing, and the session owes the
+/// hash from the last part until every one of the 8,900 signed bytes is hashed: 8,900 / 128 =
+/// 69.53, so 70 steps, the last of 68 bytes. The hash is that of bytes 0 to 8,900 in one block. With
+/// the hybrid's `SIGN` of 7,988 bytes, at 9,000 − 7,988 = 1,012, the signed bytes all come in the
+/// first part: 1,012 / 128 = 7.9, so 8 steps, and the hash is that of bytes 0 to 1,012. A device
+/// that trusts no key hashes nothing, and an upload that does not start with the image's magic
+/// `TRSTI001`, an image shorter than its header, and one whose table names no `SIGN` keep no hash.
+/// Catches a hash that takes `SIGN` or a repeat in, which would refuse every signed online change; a
+/// `SIGN` taken as 100 bytes whatever the table says, which would refuse every hybrid-signed online
+/// change; a session that hashes on a device that checks no signature, which stalled the C6's scans
+/// for 50 ms a part (S5 bench, 25 October 2026); and requests answered while the hash is owed.
 #[test]
 fn an_image_upload_keeps_the_hash_of_its_signed_bytes() {
     use trust_runtime_core::deployment::sha256;
     use trust_runtime_core::native::signature::Prehash;
 
+    // The image's magic and a pattern, but for the header's section count (1) at 112 and the
+    // section table's offset (128) at 116, and the table's one entry at 128: its section's number
+    // (`SIGN`, 16), its flags, its offset and its length, the rest of the image.
+    let table = |image: &mut Vec<u8>, number: u32, sign: u32| {
+        for (at, word) in [(112, 1), (116, 128), (128, number), (132, 0), (136, sign)] {
+            image[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        image[140..144].copy_from_slice(&(9_000 - sign).to_le_bytes());
+    };
     let mut image = b"TRSTI001".to_vec();
     image.extend(pattern(9_000 - 8));
+    table(&mut image, 16, 8_900);
     let part = |bytes: &[u8]| (encoded(bytes), trust_runtime_core::crc32::checksum(bytes));
-    let upload = |session: &mut TransferSession, steps: bool| -> (TransferId, usize) {
-        let id = session
-            .begin(9_000, sha256(&image))
-            .expect("a 9,000-byte upload opens");
-        let mut hashed = 0;
-        for (offset, end) in [(0, 4_096), (0, 4_096), (4_096, 8_192), (8_192, 9_000)] {
-            let (text, crc) = part(&image[offset..end]);
-            session
-                .part(id, offset as u64, &text, crc)
-                .expect("the part is taken");
-            while steps && end < 9_000 && session.hash_step() {
-                hashed += 1;
+    let upload =
+        |session: &mut TransferSession, image: &[u8], steps: bool| -> (TransferId, usize) {
+            let id = session
+                .begin(9_000, sha256(image))
+                .expect("a 9,000-byte upload opens");
+            let mut hashed = 0;
+            for (offset, end) in [(0, 4_096), (0, 4_096), (4_096, 8_192), (8_192, 9_000)] {
+                let (text, crc) = part(&image[offset..end]);
+                session
+                    .part(id, offset as u64, &text, crc)
+                    .expect("the part is taken");
+                while steps && end < 9_000 && session.hash_step() {
+                    hashed += 1;
+                }
             }
-        }
-        (id, hashed)
-    };
+            (id, hashed)
+        };
 
     let mut session = TransferSession::new(1, 10_000, 1_000).with_prehash(true);
-    let (id, before_last) = upload(&mut session, true);
+    let (id, before_last) = upload(&mut session, &image, true);
     // 8,192 bytes had arrived before the last part: 64 blocks.
     assert_eq!(before_last, 64);
     assert!(
@@ -891,14 +906,39 @@ fn an_image_upload_keeps_the_hash_of_its_signed_bytes() {
     );
 
     // A request that takes the upload before the loop hashed it gets the same hash.
-    let (id, _) = upload(&mut session, false);
+    let (id, _) = upload(&mut session, &image, false);
     assert_eq!(
         session.take_complete(id),
         Ok(Complete::Memory(image.clone(), Some(expected)))
     );
 
+    let mut hybrid = image.clone();
+    table(&mut hybrid, 16, 1_012);
+    let (id, steps) = upload(&mut session, &hybrid, true);
+    assert_eq!(
+        steps, 8,
+        "the hybrid's signed bytes, hashed after the first part"
+    );
+    assert!(!session.hash_owed());
+    let mut expected = Prehash::new();
+    expected.update(&hybrid[..1_012]);
+    assert_eq!(
+        session.take_complete(id),
+        Ok(Complete::Memory(hybrid, Some(expected)))
+    );
+
+    // The table's one entry is the code's (1), not `SIGN`.
+    let mut without_sign = image.clone();
+    table(&mut without_sign, 1, 8_900);
+    let (id, steps) = upload(&mut session, &without_sign, true);
+    assert_eq!(steps, 0, "an image without SIGN hashes nothing");
+    assert_eq!(
+        session.take_complete(id),
+        Ok(Complete::Memory(without_sign, None))
+    );
+
     let mut keyless = TransferSession::new(1, 10_000, 1_000);
-    let (id, steps) = upload(&mut keyless, true);
+    let (id, steps) = upload(&mut keyless, &image, true);
     assert_eq!(steps, 0, "a device that trusts no key hashes nothing");
     assert!(!keyless.hash_owed());
     assert_eq!(keyless.take_complete(id), Ok(Complete::Memory(image, None)));

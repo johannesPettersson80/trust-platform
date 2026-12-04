@@ -38,14 +38,25 @@ fn a_chips_settings_are_taken() {
     let settings = DeviceSettings::from_value(&plant()).expect("the settings read");
     assert_eq!(settings.check(&C6), Ok(()));
     assert_eq!(settings.device.name.as_deref(), Some("line-3"));
-    assert_eq!(
-        settings.trusted_keys(),
-        vec![[
-            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
-            0xEE, 0xFF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB,
-            0xCC, 0xDD, 0xEE, 0xFF
-        ]]
-    );
+    let key = [
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
+        0xFF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
+        0xEE, 0xFF,
+    ];
+    let alone = TrustedKey {
+        ed25519: key,
+        slh_dsa: None,
+    };
+    assert_eq!(settings.trusted_keys(), vec![alone]);
+    // The key's 64 digits twice: a signer's Ed25519 and SLH-DSA keys, here of the same bytes.
+    let pair = DeviceSettings::from_value(&json!({"signing": {"trusted_keys": [KEY.repeat(2)]}}))
+        .expect("the settings read");
+    assert_eq!(pair.check(&C6), Ok(()));
+    let both = TrustedKey {
+        slh_dsa: Some(key),
+        ..alone
+    };
+    assert_eq!(pair.trusted_keys(), vec![both]);
     let fixed = json!({"network": {"wifi": {"ssid": "Plant", "address": "192.168.1.50/24",
         "gateway": "192.168.1.1", "dns": ["192.168.1.1", "9.9.9.9"]}}});
     let fixed = DeviceSettings::from_value(&fixed).expect("the settings read");
@@ -83,7 +94,12 @@ fn a_setting_the_device_cannot_take_is_refused_with_its_reason() {
     );
     assert_eq!(
         with("/signing/trusted_keys", json!([&KEY[1..]])),
-        "signing.trusted_keys: '".to_string() + &KEY[1..] + "' is not 64 hexadecimal digits"
+        "signing.trusted_keys: '".to_string() + &KEY[1..] + "' is not 64 or 128 hexadecimal digits"
+    );
+    let long = KEY.repeat(2) + "0";
+    assert_eq!(
+        with("/signing/trusted_keys", json!([&long])),
+        "signing.trusted_keys: '".to_string() + &long + "' is not 64 or 128 hexadecimal digits"
     );
     assert_eq!(
         refusal(&json!({"network": {"wifi": {"ssid": "Plant", "address": "192.168.1.300/24"}}})),

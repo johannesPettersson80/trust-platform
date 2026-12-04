@@ -9,7 +9,7 @@ use trust_plc_abi::INTERFACE_VERSION;
 
 use super::image::{Image, ImageError, IoBindRecord, Target};
 use super::library::{library_hash, PROGRAM_LIBRARY};
-use super::signature::{self, Prehash, SignatureError};
+use super::signature::{self, Prehash, SignatureError, TrustedKey};
 use crate::error::RuntimeError;
 
 /// What a device offers a program (specification 44 §10.2, steps 2 and 6).
@@ -23,9 +23,9 @@ pub struct Device {
     pub task_stack: u64,
     /// The statements one activation may execute (specification 44 §8.4).
     pub max_statements: u32,
-    /// The public keys the device trusts (§5.11): only an image one of them signed is admitted; with
-    /// none, every image, its signature unchecked.
-    pub trusted_keys: &'static [[u8; 32]],
+    /// The keys the device trusts (§5.11): only an image one of them signed is admitted; with none,
+    /// every image, its signature unchecked.
+    pub trusted_keys: &'static [TrustedKey],
 }
 
 /// Why a device refuses an image; the first failed check names its reason (specification 44

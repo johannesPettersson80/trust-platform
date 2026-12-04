@@ -28,6 +28,7 @@ use trust_platform_memory::reset::{ResetCause, ResetRecord};
 use trust_runtime_core::deployment::{ControlMode, DeviceDescriptor};
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
+use trust_runtime_core::native::signature::TrustedKey;
 use trust_runtime_core::ports::{
     CheckpointStorage, CheckpointStore, HardwareWatchdog, MonotonicInstant, TimeSpan, WallClock,
 };
@@ -164,7 +165,7 @@ pub struct ChipPlatform<C, W> {
     device: Option<RefCell<SettingsStore>>,
     /// The keys whose signatures the chip trusts, the device settings' `[signing] trusted_keys` read
     /// at boot (specification 44 §5.11); empty for a chip that keeps none, which checks no signature.
-    trusted_keys: &'static [[u8; 32]],
+    trusted_keys: &'static [TrustedKey],
     /// The chip's network, which the idle work keeps (specification 34 ARCH-12); `None` for a chip
     /// without one, and for one whose device settings name no network.
     network: Option<Rc<RefCell<dyn ChipNetwork>>>,
@@ -919,13 +920,14 @@ mod tests {
     /// A chip whose device settings name a trusted key reads it at boot, admits against it and says
     /// `signature: trusted`; a chip without device settings names no key and says `none`
     /// (specification 44 §5.11). The key is the 64 digits `0011…eeff` twice, so its bytes are 0x00,
-    /// 0x11, … 0xFF, then the same again. Catches keys that stay in the settings and never reach
+    /// 0x11, … 0xFF, then the same again; the second entry, those 64 digits twice, is a pair whose
+    /// SLH-DSA key has the same bytes. Catches keys that stay in the settings and never reach
     /// admission, so that a chip set to trust a key would still run unsigned programs.
     #[test]
     fn a_chip_trusts_the_keys_its_device_settings_name_and_says_so() {
         let key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
         let settings = DeviceSettings::from_value(&serde_json::json!({
-            "signing": {"trusted_keys": [key]},
+            "signing": {"trusted_keys": [key, key.repeat(2)]},
         }))
         .expect("the settings read");
         let record = crate::device_settings::encode(&settings, 1, 4_096).expect("it fits");
@@ -933,22 +935,18 @@ mod tests {
         padded.resize(4_096, 0xFF);
         let platform = platform_with(reset_of(ResetCauseName::PowerOn, "", 1))
             .with_device_settings(Box::new(Sectors([padded, alloc::vec![0xFF; 4_096]])));
-        let half = [
-            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
-            0xEE, 0xFF,
-        ];
-        let mut bytes = [0u8; 32];
-        bytes[..16].copy_from_slice(&half);
-        bytes[16..].copy_from_slice(&half);
-        assert_eq!(
-            StatusPort::device_descriptor(&platform).trusted_keys,
-            &[bytes][..]
-        );
+        let ed25519: [u8; 32] =
+            core::array::from_fn(|index| 0x11 * u8::try_from(index % 16).expect("a digit"));
+        let trusted = StatusPort::device_descriptor(&platform).trusted_keys;
+        let keys: Vec<_> = trusted
+            .iter()
+            .map(|key| (key.ed25519, key.slh_dsa))
+            .collect();
+        assert_eq!(keys, [(ed25519, None), (ed25519, Some(ed25519))]);
         assert_eq!(StatusPort::signature(&platform), "trusted");
 
         let bare = platform_with(reset_of(ResetCauseName::PowerOn, "", 1));
-        let none: &[[u8; 32]] = &[];
-        assert_eq!(StatusPort::device_descriptor(&bare).trusted_keys, none);
+        assert_eq!(StatusPort::device_descriptor(&bare).trusted_keys, []);
         assert_eq!(StatusPort::signature(&bare), "none");
     }
 
