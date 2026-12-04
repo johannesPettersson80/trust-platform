@@ -660,16 +660,21 @@ signer's public keys and signatures. Algorithm 2 takes 100 bytes: the signer's E
 Algorithm 0 takes either length; the build writes zeros after it. The Ed25519ph signature is Ed25519ph of
 RFC 8032 §5.1, the prehashed Ed25519, with the context `truST program image` (19 bytes). The SLH-DSA
 signature is HashSLH-DSA of FIPS 205 (Algorithms 23 and 25) with the parameter set
-SLH-DSA-SHA2-128s and the prehash SHA-512, in its deterministic form, with the same context. Both
-sign the SHA-512 of bytes 0 to the start of `SIGN`, which is always the last section, so the bytes
-they cover are the image less `SIGN`. An image of algorithm 3 is signed only when both its
-signatures verify, so it stays signed while either algorithm holds: SLH-DSA, whose security rests
-on SHA-256 alone, against a quantum computer that would break Ed25519, and Ed25519 against a fault
-yet to be found in the younger SLH-DSA (owner, 4 December 2026, checklist G450). A device can hash
+SLH-DSA-SHA2-128s and the prehash SHA-512, in its deterministic form, with the same context. The
+deterministic form is the signer's rule, so that signing an image again writes the same bytes;
+verification cannot tell it from the hedged form, and a device verifies either. Both sign the
+SHA-512 of bytes 0 to the start of `SIGN`, which is always the last section, so the bytes they
+cover are the image less `SIGN`. An image of algorithm 3 is signed only when both its signatures
+verify, so that on a device that trusts the signer's pair of keys (below) it stays signed while
+either algorithm holds: SLH-DSA, whose security rests on hash functions alone, against a quantum
+computer that would break Ed25519, and Ed25519 against a fault yet to be found in the younger
+SLH-DSA (owner, 4 December 2026, checklist G450). Both rest on the one SHA-512 that they sign. A
+device can hash
 the signed bytes as they arrive, in the parts of an upload (specification 34 PORT-05), as the
 section table (§5.2, §5.3) in the first part says where `SIGN` starts, and its check at an install
-or an online change then costs only the signatures' own arithmetic; a device that admits an image
-from its store hashes the bytes where they lie. The context keeps a signature over an image from
+or an online change then costs only the signatures' own arithmetic, which for algorithm 3 includes
+the SLH-DSA verification, about 2,200 compressions of SHA-256; a device that admits an image from
+its store hashes the bytes where they lie. The context keeps a signature over an image from
 ever being taken for a signature over anything else the same key signs. Algorithm 1, the pure
 Ed25519 of 0.20 to 0.29, is malformed now: a tool signs again what it signed before. The native
 build always writes `SIGN`, unsigned (algorithm 0 and zeros), so that signing fills it in place
@@ -693,7 +698,10 @@ or 128, the signer's Ed25519 public key followed by its SLH-DSA public key: a ch
 trust-runtime, read once when it first admits an image. An entry of 64 digits trusts the images its
 key signs, with algorithm 2 or 3, so that a device keeps admitting a signer's programs while the
 signer moves to algorithm 3; an entry of 128 digits trusts only the images of algorithm 3 that both
-its keys sign, which a quantum computer cannot forge (owner, 4 December 2026, G450). At step 4 of
+its keys sign, which a quantum computer cannot forge (owner, 4 December 2026, G450). An entry of 64
+digits names no SLH-DSA key, so it admits an image of algorithm 3 whose SLH-DSA signature verifies
+under the key that the image itself carries: a list that trusts a signer by an entry of 64 digits,
+alone or beside its pair, protects that signer's images only as far as Ed25519 does. At step 4 of
 §10.2 every device refuses an image whose `SIGN` names another algorithm, or has another length
 than its algorithm takes (`the program's signature section is malformed`). A device whose list
 names keys refuses an image that is unsigned or signed by keys that no entry trusts (`the program is
