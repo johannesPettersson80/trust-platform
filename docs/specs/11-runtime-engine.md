@@ -7792,6 +7792,29 @@ certificate and rejects malformed or empty trust roots. Provider installation
 is process-wide and repeatable; failure remains a visible control error rather
 than silently selecting an insecure configuration.
 
+Every rustls configuration that truST builds names the aws-lc-rs provider,
+never the process's default provider: the web server's, the runtime's server
+and client configurations, MQTT I/O's, and that of every HTTPS request, among
+them alert webhooks, InfluxDB 3, bundle downloads, requests to peer runtimes,
+the language server's HMI deployment and `trust-dev`'s Rust audit. The
+libraries that take the process's provider for their own configurations, Zenoh
+for the mesh and MySQL, find aws-lc-rs installed as that provider before they
+connect. Each of these connections offers the hybrid post-quantum key exchange
+X25519MLKEM768 first, ML-KEM-768 of FIPS 203 together with X25519, then X25519,
+secp256r1 and secp384r1. A peer that offers the hybrid negotiates it, and the
+hybrid stays secure while either of its two parts does, so traffic recorded now
+cannot be read later by breaking X25519 with a quantum computer; a peer without
+it negotiates a classical group and still connects. The hybrid is TLS 1.3's: a
+TLS 1.2 connection, which MQTT I/O accepts (specification 32), uses ECDHE.
+PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
+the language server's connection to the simulator use each platform's native
+TLS library instead, OpenSSL on Linux, Schannel on Windows and Secure
+Transport on macOS, and offer its key exchange.
+(4 December 2026, checklist G449: an HTTPS request took the process's provider,
+and rustls's ring provider, which offers no post-quantum group, where none was
+installed; and the mesh's library installs ring as the process's provider when
+it opens a TLS connection before anything else installed one.)
+
 ##### 6.9.7 Runtime web authentication and POST admission
 
 The embedded web surface applies one shared authentication contract before a

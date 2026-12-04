@@ -19,7 +19,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use trust_runtime_services::io_drivers::mqtt::MqttParams;
 
 use crate::error::RuntimeError;
-use crate::security::ensure_rustls_crypto_provider;
+use crate::security::tls_crypto_provider;
 
 /// The TLS client of a driver, which each of its connections uses.
 #[derive(Debug, Clone)]
@@ -55,8 +55,9 @@ pub(super) fn client(params: &MqttParams) -> Result<Option<TlsClient>, RuntimeEr
             .add(certificate)
             .map_err(|error| not_an_authority(error.to_string()))?;
     }
-    ensure_rustls_crypto_provider()?;
-    let builder = ClientConfig::builder_with_protocol_versions(&[&TLS13, &TLS12])
+    let builder = ClientConfig::builder_with_provider(tls_crypto_provider())
+        .with_protocol_versions(&[&TLS13, &TLS12])
+        .map_err(|error| refused(format!("mqtt tls: {error}")))?
         .with_root_certificates(roots);
     let mut config = match pair {
         None => builder.with_no_client_auth(),
