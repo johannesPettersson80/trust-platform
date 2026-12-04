@@ -552,6 +552,10 @@ END_TYPE
 - In an `OVERLAP` structure, intersecting relative fields share the same
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
+- An `OVERLAP` structure is aligned to 1: it is held as the bytes of its
+  backing, so it lies at the next byte wherever it is held, as a member of
+  another structure too, and its `SIZEOF` is the end of its last field
+  (specification 29 §1).
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own

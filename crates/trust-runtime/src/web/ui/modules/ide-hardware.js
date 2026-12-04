@@ -4814,6 +4814,7 @@ async function hwSaveWorkspaceIoConfig(payload) {
   } catch {
     return await apiJson("/api/io/config", {
       method: "POST",
+      headers: apiHeaders(),
       body: JSON.stringify(payload),
       timeoutMs: 4000,
     });

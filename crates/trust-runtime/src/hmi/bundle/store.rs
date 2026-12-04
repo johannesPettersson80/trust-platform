@@ -12,6 +12,11 @@ use super::HmiBundle;
 /// The previous bundle, beside `hmi/`.
 const PREVIOUS: &str = ".hmi-previous";
 
+/// The folders of a project that hold its HMI: the active bundle and the previous one. A program
+/// store's new bundle copies them from the running one, so that installing a program leaves the HMI
+/// as it is (specification 39 §16.4 item 6; specification 34 §11.2).
+pub(crate) const FOLDERS: [&str; 2] = ["hmi", PREVIOUS];
+
 /// The active and previous versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Versions {

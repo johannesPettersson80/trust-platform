@@ -96,6 +96,10 @@ export interface NCEndpoint {
   draft: boolean;
   stateWord: string;
   hoverText: string;
+  // Its role words and its hover card's rows, as the server words them (specification 25 §5.15).
+  roleWord?: string;
+  roleCaption?: string;
+  hover?: readonly CanvasSummaryRow[];
   live?: {
     value?: unknown;
     last_seen_ms?: number;
@@ -136,6 +140,7 @@ export interface NCRuntime {
   statePill?: CanvasPill;
   look?: CanvasLook;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
   endpoints: NCEndpoint[];
   plants?: NCPlant[];
   // `Identify`: whether it can be asked now, and why not (server's answer).
@@ -214,9 +219,11 @@ export interface NCContainer {
   image: string;
   status: string;
   runtimes: NCRuntime[];
-  // What its inspector calls it and its inspector rows, as the server words them (specification 25 §5.15).
+  // What its inspector calls it, and its inspector and hover rows, as the server words them
+  // (specification 25 §5.15).
   kindLabel?: string;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
 }
 
 export interface NCHost {
@@ -233,6 +240,7 @@ export interface NCHost {
   look?: CanvasLook;
   kindLabel?: string;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
 }
 
 export interface NCLink {
@@ -244,8 +252,9 @@ export interface NCLink {
   status: string;
   detail?: string;
   secure: boolean;
-  // Its status and detail on hover, as the server words them (specification 25 §5.15).
+  // Its hover text and the end its arrow points at, as the server gives them (specification 25 §5.7 and §5.15).
   hoverText?: string;
+  arrow?: "from" | "to" | "none";
   dimmed?: boolean;
 }
 
@@ -258,6 +267,9 @@ export interface NCAddDraft {
   draft: boolean;
   stateWord: string;
   hoverText: string;
+  roleWord: string;
+  roleCaption: string;
+  hover: readonly CanvasSummaryRow[];
 }
 
 export interface NCExternal {
@@ -269,6 +281,7 @@ export interface NCExternal {
   presents?: string;
   kindLabel?: string;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
   dimmed?: boolean;
 }
 
@@ -331,6 +344,7 @@ export interface HostNodeData extends Record<string, unknown> {
   look?: CanvasLook;
   kindLabel?: string;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
 }
 export interface ContainerNodeData extends Record<string, unknown> {
   label: string;
@@ -338,6 +352,7 @@ export interface ContainerNodeData extends Record<string, unknown> {
   status: string;
   kindLabel?: string;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
 }
 export interface RuntimeNodeData extends Record<string, unknown> {
   label: string;
@@ -353,11 +368,13 @@ export interface RuntimeNodeData extends Record<string, unknown> {
   managed?: boolean;
   managedName?: string;
   runTarget?: boolean;
-  // Its state, the state's tone and pulse, and its inspector rows as the server words them (see NCRuntime).
+  // Its state, the state's tone and pulse, and its inspector and hover rows as the server words them
+  // (see NCRuntime).
   stateWord?: string;
   statePill?: CanvasPill;
   look?: CanvasLook;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
   plantSimulationSupported: boolean;
   plantDropState?: "eligible" | "current" | "ineligible";
   plantDropLabel?: string;
@@ -371,6 +388,9 @@ export interface EndpointNodeData extends Record<string, unknown> {
   health: string;
   draft?: boolean;
   stateWord?: string;
+  roleWord?: string;
+  roleCaption?: string;
+  hover?: readonly CanvasSummaryRow[];
   dimmed: boolean;
   browseTarget?: Record<string, unknown>;
   live?: {
@@ -391,6 +411,7 @@ export interface ExternalNodeData extends Record<string, unknown> {
   sub: string;
   dimmed: boolean;
   summary?: readonly CanvasSummaryRow[];
+  hover?: readonly CanvasSummaryRow[];
 }
 // v4 (§0.4): an empty-slot placeholder rendered in Edit mode (dashed ghost cell).
 export interface SlotNodeData extends Record<string, unknown> {

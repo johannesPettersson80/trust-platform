@@ -2641,6 +2641,7 @@ async function settingsSaveIoConfig(payload) {
     if (!message.includes("request failed (404)")) throw err;
     return await apiJson("/api/io/config", {
       method: "POST",
+      headers: apiHeaders(),
       body: JSON.stringify(payload),
       timeoutMs: 5000,
     });

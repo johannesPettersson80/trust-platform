@@ -2213,6 +2213,13 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       nodes.includes("const draftLike = d.draft === true;") && !nodes.includes("function isDraftLikeEndpoint"),
       "whether a connection is a draft is the server's"
     );
+    // A node's hover card and a connection's role words are the server's too (the Rust test
+    // `every_node_carries_the_panels_hover_rows_and_role_words`).
+    for (const copy of ["function roleWord", "function connectorRows", '["health", d.health]', '["scope", "external system"]']) {
+      assert.ok(!nodes.includes(copy), `the nodes keep no copy of the server's words: found ${copy}`);
+    }
+    assert.ok(nodes.includes("{d.roleWord ?? \"\"}") && nodes.includes("rows={serverRows(d.hover)}"), "the bands and hover cards draw the server's words");
+    assert.ok(!src.includes("function roleCap") && src.includes("str(d.roleCaption)"), "the inspector's kind takes the server's role caption");
     assert.ok(
       nodes.includes('label={d.stateWord ?? ""}') && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
       "the runtime band shows the server's state word"
@@ -2236,7 +2243,7 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       assert.ok(!src.includes(copy), `node inspector rows keep no copy of the server's wording: found ${copy}`);
     }
     const layout = readSrc("networkCanvas/webview/layout.ts");
-    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole"]) {
+    for (const copy of ["function externalLabel", "function externalSub", "function counterpartRole", 'link.role === "server"']) {
       assert.ok(!layout.includes(copy), `an external node's words are the server's: found ${copy}`);
     }
     // An endpoint's summary rows, product labels included, are the server's (specification 25

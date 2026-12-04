@@ -1,5 +1,6 @@
 //! The project's build settings in its settings file, `trust-lsp.toml` (specification 14): `[build]
-//! debug`, which chooses the image it compiles into (specification 44 §13.2), `[signing] key`, the
+//! debug`, which chooses the image it compiles into (specification 44 §13.2), `[build]
+//! embed_source`, whether the image holds the sources' text (§5.3), `[signing] key`, the
 //! key a deployed image is signed with (§5.11), and `[project] vendor_profile`, which chooses the
 //! conversion rules the program is compiled with (specification 07 §2.10).
 
@@ -30,6 +31,7 @@ struct ProjectSection {
 #[derive(Default, Deserialize)]
 struct BuildSection {
     debug: Option<bool>,
+    embed_source: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -96,6 +98,18 @@ pub fn conversion_profile(root: &Path) -> Result<ConversionProfile, NativeError>
             VENDOR_PROFILES.join(", ")
         ))
     })
+}
+
+/// Whether the image of the project in folder `root` holds its sources' text: its `[build]
+/// embed_source`, or `None` when the setting or the settings file is absent, so that the build
+/// takes its target's default, true on a computer and false on a chip (specification 44 §5.3).
+///
+/// # Errors
+///
+/// [`NativeError::Settings`] when the settings file cannot be read, is not TOML, or has an
+/// `embed_source` that is not a Boolean.
+pub(super) fn embed_source(root: &Path) -> Result<Option<bool>, NativeError> {
+    Ok(settings_file(root)?.build.embed_source)
 }
 
 /// The key file `[signing] key` names for the project in folder `root`, relative to it; `None`
@@ -266,6 +280,28 @@ mod tests {
             let _ = std::fs::remove_file(root.join(name));
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_embed_source_setting_is_read_and_its_absence_leaves_the_targets_default() {
+        // Specification 44 §5.3 and specification 14: `[build] embed_source` in the project's
+        // `trust-lsp.toml`; absent, the build takes its target's default, so the reader answers
+        // none. Catches an absent setting read as `false`, which would leave every computer's image
+        // without its sources, and a setting read from another key.
+        let none = project("embed-none", None);
+        assert_eq!(embed_source(&none).expect("no settings file"), None);
+        let absent = project("embed-absent", Some("[build]\ndebug = false\n"));
+        assert_eq!(embed_source(&absent).expect("no embed_source key"), None);
+        let off = project("embed-off", Some("[build]\nembed_source = false\n"));
+        assert_eq!(embed_source(&off).expect("a setting"), Some(false));
+        let on = project("embed-on", Some("[build]\nembed_source = true\n"));
+        assert_eq!(embed_source(&on).expect("a setting"), Some(true));
+        let text = project("embed-text", Some("[build]\nembed_source = \"true\"\n"));
+        let error = embed_source(&text).expect_err("a text is no Boolean");
+        assert!(error.to_string().contains("trust-lsp.toml"), "{error}");
+        for root in [none, absent, off, on, text] {
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     #[test]

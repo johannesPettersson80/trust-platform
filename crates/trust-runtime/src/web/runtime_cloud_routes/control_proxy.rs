@@ -184,9 +184,7 @@ pub(super) fn handle_post_control_proxy(
             .http_status_as_error(false)
             .build();
         let agent: ureq::Agent = agent_config.into();
-        let mut remote = agent
-            .post(url.as_str())
-            .header("Content-Type", "application/json");
+        let mut remote = post_to_runtime(&agent, url.as_str());
         if let Some(token) = request_token.as_deref() {
             remote = remote.header("X-Trust-Token", token);
         }

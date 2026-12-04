@@ -316,6 +316,7 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "transfer.begin" | "transfer.part" | "transfer.status" | "transfer.get"
         | "transfer.abort" => transfers::answer_transfer(request, host),
         "program.active" => transfers::program_active(id, host),
+        "program.sources" => program_sources::program_sources(id, host),
         "pair.start" => pairing::start(id, host),
         "pair.claim" => pairing::claim(id, request.params.clone(), host),
         "pair.list" => pairing::list(id, host),
@@ -355,6 +356,7 @@ fn audited<H: ControlHost>(
 mod device;
 mod link_reply;
 mod pairing;
+mod program_sources;
 pub(crate) mod transfers;
 
 #[cfg(test)]

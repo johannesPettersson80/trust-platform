@@ -50,6 +50,21 @@ effectively unbounded credential lifetime. Local loopback setup remains
 token-free; remote setup accepts the unexpired token from `X-Setup-Token` or
 the `token` query parameter.
 
+Browser setup admission. The setup server admits each request before it routes
+it, with the request rules of the runtime's web server (specification 11
+§6.9.7). When setup needs no token, as with local access, it admits only a
+local client: a loopback peer whose `Host`, when present, names this computer
+by a loopback address or `localhost`. Any other request is answered 403, so a
+page of another site that renamed itself to this computer's address (DNS
+rebinding) can neither read the defaults, which hold the project's path, nor
+apply setup. Every `POST` takes the POST admission rules: `Content-Type:
+application/json`, otherwise 415, and an `Origin` equal to the setup page's
+own, `http://<Host>`, otherwise 403; only a loopback client may omit `Origin`.
+A page of another site can therefore not apply setup with a form or a
+`no-cors` request either. With a token, as with remote access, the token
+protects the routes and the address is not checked. (3 December 2026: the setup
+server admitted every request; checklist G419d.)
+
 Guided setup modes have explicit side-effect boundaries. Browser and CLI dry
 runs report their effective project, access, and device defaults without
 creating project or system files or binding a server. System-I/O setup flags
@@ -667,6 +682,16 @@ contract:
   command line or in the log. GitHub had refused three anonymous clones in a
   row on 22 November 2026 (`scripts/tests/test_workflow_downloads.py` pins the
   rule);
+- every job that builds in `cross` pulls the image of each target it builds
+  for first, through `scripts/ci_pull_cross_image.sh`, after it installs
+  `cross` and before its first `cross` build. The image is the one the
+  installed `cross` runs, `ghcr.io/cross-rs/<target>:<cross version>`, and the
+  pull is tried three times, after pauses of 15 and 30 seconds; the step fails
+  when the third pull fails, naming the image. `cross` pulls a missing image
+  itself, once and without a retry: on 2 December 2026, during GitHub's outage
+  of Actions, docker could not pull the x86-64 image and failed the Release
+  workflow's x86-64 Linux build twice, before anything was built
+  (`scripts/tests/test_ci_pull_cross_image.py` pins the rule);
 - every Python test module under `scripts/tests` runs in CI: a workflow, or a
   script that a workflow runs, names it, because a module that nothing names
   never runs. On 13 November 2026 five of the 34 ran nowhere, and the comms

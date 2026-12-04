@@ -627,3 +627,6 @@ fn a_page_comes_with_the_projects_symbols_it_places() {
         json!("rotor")
     );
 }
+
+#[path = "web_hmi_display/cross_site.rs"]
+mod cross_site;

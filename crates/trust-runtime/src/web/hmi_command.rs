@@ -178,7 +178,7 @@ impl Commands {
             }
             Err(refused) => (self.refused(&session, &request, &id, *refused), None),
         };
-        self.registry.answer_scoped(&ticket, answer.clone());
+        ticket.answer(answer.clone());
         if let Some(applied) = followed {
             self.follow(session, request, applied);
         }

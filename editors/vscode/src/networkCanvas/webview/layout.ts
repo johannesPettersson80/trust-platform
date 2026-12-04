@@ -167,6 +167,7 @@ export function buildGraph(
         statePill: rt.statePill,
         look: rt.look,
         summary: rt.summary,
+        hover: rt.hover,
         // `plants` is populated only when the project simulation service has
         // attached its typed configuration to this runtime. That is the
         // capability boundary; runtime IDs and display names are not.
@@ -207,6 +208,9 @@ export function buildGraph(
           // Whether it is a draft and the word of its status pill, as the server words them (specification 25 §5.15).
           draft: ep.draft,
           stateWord: ep.stateWord,
+          roleWord: ep.roleWord,
+          roleCaption: ep.roleCaption,
+          hover: ep.hover,
           category: ep.category,
           profile: ep.profile,
           display_name: ep.display_name,
@@ -356,6 +360,7 @@ export function buildGraph(
         look: host.look,
         kindLabel: host.kindLabel,
         summary: host.summary,
+        hover: host.hover,
       },
       style: { width: size.w, height: size.h },
       draggable: true,
@@ -385,7 +390,7 @@ export function buildGraph(
         type: "container",
         parentId: host.id,
         position: { x, y: rowY },
-        data: { label: c.name, image: c.image, status: c.status, kindLabel: c.kindLabel, summary: c.summary },
+        data: { label: c.name, image: c.image, status: c.status, kindLabel: c.kindLabel, summary: c.summary, hover: c.hover },
         style: { width: inner.w, height: inner.h },
         draggable: false,
         selectable: true,
@@ -498,6 +503,7 @@ export function buildGraph(
         sub: ext.presents ?? "",
         kindLabel: ext.kindLabel,
         summary: ext.summary,
+        hover: ext.hover,
         dimmed: Boolean(ext.dimmed) || externalDimmed(ext.id),
       },
       style: { width: EXT_W, height: EXT_H },
@@ -522,8 +528,8 @@ export function buildGraph(
           ? t.danger
           : protocolColor(link.protocol);
     const marker = { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 };
-    // truST as server → clients connect INBOUND (arrow points at truST); else outbound.
-    const inbound = link.role === "server";
+    // The end the arrow points at is the server's, by the link's direction (specification 25 §5.7).
+    const arrow = link.arrow ?? "none";
     edges.push({
       id: link.id,
       source: link.from,
@@ -539,8 +545,8 @@ export function buildGraph(
         centerY: channelTop + lane * LANE_GAP,
         dimmed: linkDimmed(link),
       },
-      markerStart: inbound ? marker : undefined,
-      markerEnd: inbound ? undefined : marker,
+      markerStart: arrow === "from" ? marker : undefined,
+      markerEnd: arrow === "to" ? marker : undefined,
     });
   });
 

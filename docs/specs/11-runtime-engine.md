@@ -2689,9 +2689,25 @@ contract:
   failure is reported as an error; the runtime does not claim that the new
   snapshot is durable. The in-memory snapshot remains dirty so a later save may
   retry.
-- A due periodic save failure fails that scan before physical outputs are
-  committed. A requested-stop save failure is exposed as the resource's retain
-  error rather than reported as a successful stop.
+- A due periodic save does not make a scan wait for the storage (3 December
+  2026, checklist G414; specification 34 §10 selects this storage worker): the
+  write, with its two synchronizations, takes milliseconds to tens of
+  milliseconds, more than a fast task's cycle. The scan captures its retained
+  values at the pre-output-sample checkpoint, and the runtime's retain writer,
+  a thread of its own, writes them as the item above says while the next scans
+  run. One write is in flight at a time: a scan at which a save falls due while
+  one is written captures nothing, and the first due scan after the write ends
+  captures the newest values, so no save is lost and none waits in a queue. A
+  failed write is taken at the next scan's checkpoint, which fails with
+  `RuntimeError::RetainStore` before physical outputs are committed, as a chip's
+  latched checkpoint failure does (specification 34 §10); the values stay dirty,
+  so a later save retries. A warm restart loads the retain store after the
+  write in flight ends, and a failure of that write fails the first scan after
+  the restart in the same way.
+- A requested stop waits for the write in flight and then writes the newest
+  values before the resource reports Stopped. A requested-stop save failure is
+  exposed as the resource's retain error rather than reported as a successful
+  stop.
 - Cold restart does not load the retain store and therefore cannot silently
   reinterpret a failed warm-load attempt as cold-start success.
 
@@ -2789,7 +2805,8 @@ incompatible entry rejects the whole snapshot without exposing earlier staged
 values.
 
 **Power-loss guidance:** retained values are only guaranteed to persist if the most recent
-snapshot has been flushed to the retain store (i.e., at shutdown or after the save cadence).
+snapshot has been flushed to the retain store (i.e., at shutdown, or once the retain writer has
+written the save that the cadence made due).
 Here, shutdown means the explicit requested-stop path. Plain destruction of a
 `Runtime` or `TestHarness` is not a graceful-stop request and does not
 implicitly publish dirty retained state. Unflushed changes may be lost on
@@ -3163,6 +3180,26 @@ nor an IEC deviation.
 The deprecated `config-ui serve` alias emits its deprecation warning before
 entering this same standalone-IDE validation and startup path; it does not own
 a second project-selection or server mode.
+
+The standalone IDE keeps one live connection to a runtime, whose Runtime Cloud
+state the workspace's Runtime Cloud view shows over the topology of its
+configuration (`/api/config-ui/live/*`). `GET /api/config-ui/live/targets`
+(Viewer) lists the saved targets; `POST /api/config-ui/live/targets` and
+`POST /api/config-ui/live/targets/remove` (Engineer) save and remove one; and
+`POST /api/config-ui/live/connect` (Engineer) connects to the target that its
+body names, or else to the connected one, with the token that its body gives,
+or else the request's own. The POSTs take the admission rules of section 6.9.7.
+A target is a runtime's web origin: `http://` (the default) or `https://`, a
+host and an optional port. The server keeps the token for the target it was
+given for: a connection to another target without a token sends none, and
+removing the connected target forgets it. `GET /api/config-ui/live/state`
+(Viewer) reads the connected target's Runtime Cloud state, with its token, and
+changes no connection: a `target` query that names another runtime, or any
+runtime while none is connected, is refused with 400 and `live_state_failed`,
+and nothing is sent. (3 December 2026, checklist G428: the state read connected
+to the target that its query named and sent it the kept token, so another
+site's page could take the token with an image request, and a connection to
+another target sent it the previous target's token.)
 
 ##### Runtime conformance case runner
 
@@ -6678,7 +6715,11 @@ Session removal is atomic across session authority, frontend telemetry,
 analysis cache, and every document's open-handle set. Expiry removes entries
 whose deadline is less than or equal to the current second and leaves later
 deadlines intact. Generated session tokens are URL-safe unpadded encodings of
-32 random bytes.
+32 bytes from the operating-system secure random source. If that source fails,
+`POST /api/ide/session` issues no session and answers with HTTP status 500; it
+never substitutes zero-filled bytes or another predictable token. (3 December
+2026, checklist G429: the token was then 32 zero bytes, the same for every
+session.)
 
 The standalone IDE resource contract is:
 
@@ -6789,6 +6830,131 @@ surface. Module-source string checks may lock packaging details but do not
 prove rendering, interaction, routing, focus, accessibility state, or
 cross-tab synchronization. Final acceptance also retains a real rendered
 screenshot or recording for the Hardware and Settings journeys.
+
+###### Unified Web IDE program sync contract
+
+While the IDE is connected to a runtime, the online status bar and the header
+show whether the runtime runs the active project's sources. The IDE server
+decides it, and the browser only asks and renders. The browser asks the runtime
+`program.sources` (specification 34 §11.2) through the connection that carries
+its status requests. It sends the result, or `null` when the runtime did not
+answer, with the text of each open tab that holds unsaved changes, to
+`POST /api/ide/sync-status`, which a session of either role may call. A body
+over 1 MiB is refused with 413, and an unsaved text longer than the IDE's file
+limit with `too_large`.
+
+The server takes the project's sources as its build collects and labels them:
+the files of its `src` folder and of its local package dependencies, each
+labelled by its path under the project folder with `/` separators
+(specification 44 §5.3). An open tab's unsaved text takes the place of its
+saved file's text, and a tab of a file that the build does not compile changes
+nothing. The answer is `{state, changed, complete}`, where `state` is:
+
+- `in_sync` when the hash of those sources (specification 44 §5.2) is the
+  program's `source_sha256`, also for a program that holds no texts;
+- `modified` otherwise. `changed` names each file that differs, sorted by path,
+  with its change: `modified` for a file of both whose text's SHA-256 differs
+  from the program's, `added` for a source of the project that the program
+  lacks, and `removed` for a file of the program that the project lacks.
+  `complete` is false when the program holds no text of a file that the
+  project also has (specification 44 §5.3), so that whether that file differs
+  cannot be told; it is otherwise true;
+- `not_deployed` when the runtime holds no program;
+- `unknown` when the runtime did not answer `program.sources`, as a runtime of
+  an older version does not.
+
+The badge reads In sync, Modified (with the number of changed files in the
+header), Not deployed or Unknown, and Checking until the first answer. Its
+popover names up to 12 changed files, each opening its file, and says when the
+list is incomplete; for an unknown state it shows the runtime's error. The
+browser asks again when it connects or reconnects, when the runtime's state
+changes (after a restart, for example), when a file is saved, when a tab gains
+or loses unsaved changes, when another project opens, and after a build or a
+deployment. (2 December 2026: the badge compared the open tabs with the sources
+of the last deployment made from the same browser session, and so showed Not
+deployed for a running program started any other way.)
+
+###### Unified Web IDE deploy contract
+
+Deploy in the Online panel installs the active project's program on the
+connected runtime and starts it: on the runtime that serves the IDE, or on the
+runtime that the panel connected to by its address. The IDE server carries out
+the deployment as one task. The browser asks the user to confirm, saves the
+open tabs that hold unsaved changes, starts the task and shows its output as it
+shows a build's; it decides nothing of the deployment itself.
+
+`POST /api/ide/deploy` needs an Editor session and the web interface's Admin
+access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
+`target` is `null` for the runtime that serves the IDE and otherwise the other
+runtime's web origin: `host:port`, or `http://` or `https://` with a host and
+an optional port and at most one terminal slash, the host and port as
+`/api/probe` takes them. Anything more, a path, a query, a fragment or
+user-info included, is refused with 400 and `invalid target` before a task
+starts, and nothing is sent. `/api/control/proxy`, which forwards the Online
+panel's `control_request` to the runtime its `target` names, takes the target
+by the same rule and refuses another with the same answer (3 December 2026,
+checklist G427b: both appended their route to the target as given, so a path
+or a fragment there chose another route of that runtime). The optional
+`auth_basic` is the `{username, password}` that the panel connected with. The task sends both to the other runtime with the request's
+access token, as `/api/control/proxy` sends them. Both name the other runtime
+in `Host` and `Origin` (its address as given, with its scheme), so that it
+admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
+`POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
+kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
+(`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
+with 409 before a task starts. The IDE server runs one deployment at a time,
+whatever its target: while one runs, a request is refused with 409 and the
+error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
+is the running task's number, and starts no task. So the steps of two
+deployments from one IDE server never interleave, and neither sends the
+other's image: each build names its image in the project's one build report,
+`build/build.json`. The task:
+
+1. asks the runtime for its `status`. Its platform names the target that the
+   program is built for: a device's board name, or the `<arch>` of a
+   computer's `<os>-<arch>` (above). A platform whose target the build does
+   not know ends the task before anything is built or stopped, and so does a
+   runtime whose program is not stopped and whose `program_control` is not
+   `keeps_control` (above, or not reported), as its `shutdown` would end its
+   process;
+2. builds the project for that target as `trust-runtime build --target
+   <target>` builds it (specification 44 §4.1, §4.4), with the build's output
+   in the task's output. A failed build ends the task, and the runtime keeps
+   running its program;
+3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
+   unless the runtime reports it stopped, and waits up to 10 seconds for the
+   Stopped state. A program that has not stopped by then ends the task, and
+   nothing is deployed. A `shutdown` that the runtime does not answer ends the
+   task with the error and the state that the runtime reports when asked once
+   more;
+4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
+   the program image that the build wrote, with `restart: "cold"`. It sends no
+   sources and no configuration, as `trust-runtime ctl install` sends none:
+   the runtime keeps the files of its project folder, and the image holds the
+   texts of the program's files (specification 44 §5.3). A deployment whose
+   answer does not come (the connection fails, or 30 seconds pass) ends the
+   task with the error and the state that the runtime then reports, and
+   nothing is started again, as the runtime may have installed the program;
+5. waits up to 10 seconds for the runtime to report the program running, and
+   otherwise ends with the state that the runtime reports and its fault. While
+   the task waits, a `status` that the runtime does not answer counts as the
+   state `not answering`, with the error.
+
+A deployment that the runtime refuses writes nothing (above), so the task then
+starts the runtime's program again with `restart warm`, when its state was
+running before the task stopped it, and ends with the refusal, followed by
+the error of that restart when the runtime does not answer it. Such refusals
+include a deployment signature policy and an image that the runtime does not
+admit. A deployment without sources is not checked against the runtime's HMI
+(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
+is not. The confirmation names the project and the runtime, and says that the
+runtime's program stops and that the new program starts cold, so that its
+RETAIN variables take their initial values. When the task ends, the sync badge
+asks again (above). (2 December
+2026: the browser built the project when its own hash of the open tabs had
+changed, sent the project's `.st` files without a program image and stopped
+nothing, so a running runtime refused every deployment, and a stopped remote
+runtime restarted its old program.)
 
 ###### Standalone configuration UI workspace contract
 
@@ -7403,7 +7569,7 @@ The explicit operation matrix is:
 
 | Minimum role | Operations |
 |---|---|
-| Viewer | `status`, `capabilities`, `health`, `tasks.stats`, `events.tail`, `events`, `faults`, `config.get`, `connectors.status`, ADS/discovery/status/route-plan reads, `comm.capabilities`, `comm.schema`, `comm.discover`, `comm.search.start` without a confirmed fieldbus scan, `comm.search.status`, `comm.search.cancel`, `comm.compare`, `fleet.topology`, `io.list`, `io.read`, `variables.read` (section 6.8.1, "Reading variables"), `service.heartbeat` (section 6.8.1, "Service heartbeats"), `hmi.read` (specification 39, §11), historian reads, debug state/stack/scope/variable/location reads, `breakpoints.list`, `var.forced`, `program.active` |
+| Viewer | `status`, `capabilities`, `health`, `tasks.stats`, `events.tail`, `events`, `faults`, `config.get`, `connectors.status`, ADS/discovery/status/route-plan reads, `comm.capabilities`, `comm.schema`, `comm.discover`, `comm.search.start` without a confirmed fieldbus scan, `comm.search.status`, `comm.search.cancel`, `comm.compare`, `fleet.topology`, `io.list`, `io.read`, `variables.read` (section 6.8.1, "Reading variables"), `service.heartbeat` (section 6.8.1, "Service heartbeats"), `hmi.read` (specification 39, §11), historian reads, debug state/stack/scope/variable/location reads, `breakpoints.list`, `var.forced`, `program.active`, `program.sources` |
 | Operator | `pause`, `resume`, `restart`, `identify`, `pair.claim` |
 | Engineer | `device.get` (specification 34 TARGET-02), `variables.write` (section 6.8.1, "Writing variables"), step operations, `cycle.step`, `simulator.advance`, `method.call`, `trace.record`, `trace.read`, `trace.stop`, `simulator.replay`, breakpoint mutation, `eval`, `set`, `debug.set` (section 6.13.4), variable and I/O write/force/release, `clock.set`, `debug.evaluate`, communication apply/test, a confirmed fieldbus scan (`comm.search.start` with `confirm_fieldbus_scan = true`), ADS server doctor actions |
 | Admin | `shutdown`, `bytecode.reload`, `program.install` (specification 34 §11.2, refused unless the resource is Stopped), `firmware.install` (specification 34 TARGET-04, refused unless the resource is Stopped), `device.set` and `device.reset` (specification 34 TARGET-02, refused unless the resource is Stopped), the transfer operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and `transfer.abort` (specification 34, PORT-05), ADS route add/remove, pairing start/list/revoke, service tokens (`pair.service`), and security/exposure configuration listed below |
@@ -7594,8 +7760,24 @@ than silently selecting an insecure configuration.
 
 The embedded web surface applies one shared authentication contract before a
 route may read or mutate runtime state. In `local` mode, authority is derived
-only from the request socket: an IPv4 or IPv6 loopback peer receives Admin and
-every non-loopback or unavailable peer identity is unauthenticated. In `token`
+from the request socket and its Host: a local client receives Admin, and every
+other client is unauthenticated. A local client is an IPv4 or IPv6 loopback
+peer whose request carries no Host or names the server in Host by a loopback
+address (an IPv4 address in 127.0.0.0/8 or the bracketed IPv6 address `[::1]`)
+or as `localhost`, with or without a port of one to five digits; `localhost`
+is matched ASCII-case-insensitively. A loopback peer that names the server
+otherwise, or sends a malformed Host, is not a local client. A web page whose
+own name an attacker has re-resolved to a loopback address (DNS rebinding)
+connects from loopback, its browser sends the page's name as Host, and its
+Origin matches that Host, so the socket alone would make the page Admin.
+Another address in Host means that a forwarder on the server's computer
+passed on a client of another computer, and a name under `localhost` is
+refused because not every client resolves it on its own computer. A
+non-loopback or unavailable peer is not a local client. A reverse proxy or
+port forwarder on the server's computer that names the server by a loopback
+address makes every client it passes on a local client, so the server behind
+one uses `token` mode. (3 December 2026: a loopback peer
+received Admin whatever its Host; checklist G423.) In `token`
 mode, the first `X-Trust-Token` header name is matched
 ASCII-case-insensitively, while its value is byte-exact and is not trimmed. An
 exact primary web token grants Admin. Otherwise, an exact enabled pairing token
@@ -7607,6 +7789,15 @@ Role authorization follows the hierarchy in section 6.9.5. An authenticated
 role below the route requirement returns `forbidden`; absent authority returns
 `unauthorized`. Both denials are JSON objects with `ok: false` and the stable
 error text, use `application/json`, and return HTTP 403 and 401 respectively.
+When `local` mode refuses a client that is not local, the denial also carries
+`hint`, which says what to do: "local authentication admits only a browser or
+program on the runtime's own computer that opens it as localhost or 127.0.0.1
+with the same port; to open it under another name or from another computer,
+set auth = "token" under [runtime.web] in runtime.toml". The Web IDE shows the
+hint in the message of a failed start, and the HMI page shows it under its
+refusal. (3 December 2026, checklist G425: Debian, Ubuntu and Raspberry Pi OS
+resolve the computer's own name to 127.0.1.1, so a browser on the runtime's
+computer that opened it by that name got a bare `unauthorized` after G423.)
 The accepted token value is forwarded to control dispatch. A server-owned
 internal control token is used only when the web request supplied no token; it
 must not replace an explicit token.
@@ -7693,10 +7884,29 @@ before parsing or dispatch:
   limit is parsed; a larger body returns HTTP 413. Empty or malformed JSON
   returns HTTP 400. Limit arithmetic is overflow-safe for every `usize` value.
 
+Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
+rules, with JSON required, before its session or authentication check: the
+route that opens a session, the routes that change the project, and the
+analysis routes, which send a document in their body and change nothing. (3
+December 2026, checklist G419c: only `/api/ide/deploy` took them, so in `local`
+authentication another site's page could open sessions of the IDE and push the
+IDE's own open session out of its sixteen.)
+
 POST-policy denials are JSON with `Content-Type: application/json`, `ok:
 false`, a stable `denial_code`, and the documented error text. Admission proves
 only request framing, origin, and body shape; route authentication,
 authorization, and semantic validation remain separate mandatory checks.
+
+A runtime's own POSTs to another runtime meet these rules from another
+computer. Runtime Cloud's dispatch, control proxy and I/O configuration proxy,
+`/api/control/proxy`, the Web IDE's deploy to another runtime and the probe
+`/api/probe` send `Content-Type: application/json` and name the other runtime
+in `Host` and `Origin`, as its own pages do. `Host` is the host of the address
+that the request gives or discovery announces, with its port as written and an
+IPv6 address in brackets; `Origin` is that address's scheme with that host.
+(3 December 2026: Runtime Cloud's dispatch and control proxy and the probe sent
+no `Origin`, so a runtime on another computer refused them with 403, and the
+I/O configuration proxy sent none either; checklist G419e.)
 
 Shared web helper grammar is deterministic:
 
@@ -7951,7 +8161,20 @@ Rules:
   `/api/probe` accepts exactly `POST /api/probe`, whose JSON body
   carries `url`, `username` and `password`; credentials never travel in the URL,
   and every other request on that path, a GET or any request that carries a
-  query string, is refused with `405`.
+  query string, is refused with `405`. The probe makes the runtime send a
+  request, with the credentials it is given, so it takes the POST admission
+  rules of section 6.9.7 before it reads its body, as a route that changes the
+  runtime does: another site's page is refused with 403, and a body that is not
+  JSON with 415. `url` is the probed runtime's web origin: `http://` or
+  `https://`, a host (a name of ASCII letters, digits, `-`, `.` and `_`, an IPv4
+  address, or an IPv6 address in brackets) and an optional port up to 65535,
+  with at most one terminal slash. Anything else, a path, a query, a fragment or
+  user-info included, is refused with 400 and `invalid url`, and nothing is
+  sent. The probe then sends its `status` request to `<origin>/api/control`.
+  (3 December 2026, checklist G427: the probe took neither rule, so another
+  site's page could make a runtime post to its own routes, for example with the
+  `url` `http://127.0.0.1:8080/api/setup/apply#`, whose fragment the request
+  drops.)
 - A resolved service replaces the entry with the same runtime ID and receives a
   fresh observation timestamp. A removal event matches the exact entry ID or
   runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix
@@ -8242,7 +8465,8 @@ Dispatch evaluates the selected target before any operation. An unreachable
 target or exhausted bounded query budget returns a visible denial and must not
 fall back to applying the request on the local runtime. A local target remains
 operational when an unrelated peer is partitioned. A successful remote status,
-configuration, or I/O proxy request returns the remote payload. Configuration
+configuration, or I/O proxy request returns the remote payload. A remote request
+names the target runtime in `Host` and `Origin` (section 6.9.7). Configuration
 dispatch preserves one request correlation through the target control audit,
 and both successful and failed target operations retain their matching audit
 identity and semantic result.

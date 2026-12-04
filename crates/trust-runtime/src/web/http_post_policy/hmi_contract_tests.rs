@@ -152,3 +152,56 @@ fn the_other_write_routes_keep_their_policy() {
     .expect_err("not JSON");
     assert_eq!(not_json.status_code(), StatusCode(415));
 }
+
+/// A value stream's upgrade request: a GET without a body.
+fn stream_request(remote: &str, https: bool, headers: &[(&str, &str)]) -> Request {
+    let mut request = TestRequest::new()
+        .with_method(Method::Get)
+        .with_remote_addr(remote.parse::<SocketAddr>().expect("socket"));
+    if https {
+        request = request.with_https();
+    }
+    for (name, value) in headers {
+        request = request.with_header(
+            Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid header"),
+        );
+    }
+    request.into()
+}
+
+/// Specification 39, §21.5 item 3: a value stream's upgrade request is checked for its `Origin`
+/// only. Worked from the rules: without `Origin` any client is admitted, a program on another
+/// computer among them, as the extension host's bridge to a runtime there is; with `Origin`, only
+/// `<scheme>://<Host>` on the connection's own scheme, also from loopback, where the user's
+/// browser runs; every refusal answers 403. Wrong behaviour caught: a stream that requires a JSON
+/// body, refuses a client of another computer without `Origin`, or answers a refusal otherwise.
+#[test]
+fn a_value_stream_is_checked_for_its_origin_only() {
+    let host = ("Host", "runtime.example:8080");
+    for (https, headers) in [
+        (false, vec![host]),
+        (false, vec![host, ("Origin", "http://runtime.example:8080")]),
+        (
+            true,
+            vec![
+                ("Host", "runtime.example"),
+                ("Origin", "https://runtime.example"),
+            ],
+        ),
+    ] {
+        assert!(
+            hmi_stream_policy_check(&stream_request("192.0.2.10:4100", https, &headers)).is_ok(),
+            "{headers:?}"
+        );
+    }
+    for headers in [
+        vec![host, ("Origin", "http://attacker.example")],
+        vec![host, ("Origin", "null")],
+        vec![host, ("Origin", "https://runtime.example:8080")],
+        vec![("Origin", "http://runtime.example:8080")],
+    ] {
+        let refusal = hmi_stream_policy_check(&stream_request("127.0.0.1:4100", false, &headers))
+            .expect_err("a refusal");
+        assert_eq!(refusal.status_code(), StatusCode(403), "{headers:?}");
+    }
+}

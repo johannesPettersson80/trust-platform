@@ -388,6 +388,12 @@ jobs:
         if: matrix.cross
         run: cargo install cross --version 0.2.5 --locked
 
+      - name: Pull cross's image
+        # cross pulls its image once, with no retry: a pull that failed during GitHub's outage of
+        # 2 December 2026 failed this build twice (checklist W59). The script tries three times.
+        if: matrix.cross
+        run: bash "$GITHUB_WORKSPACE/scripts/ci_pull_cross_image.sh" "${{ matrix.target }}"
+
       - name: Install Windows vendored OpenSSL Perl prerequisites
         if: runner.os == 'Windows'
         shell: powershell

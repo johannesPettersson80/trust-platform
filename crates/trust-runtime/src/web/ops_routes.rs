@@ -66,6 +66,10 @@ pub(super) fn handle_ops_route(
                     return OpsRouteOutcome::Handled;
                 }
             };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, false) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         // The same rules and refusals as `pair.start` (specification 11 §6.9.6).
         let body = match pairing {
             Some(store) => match PairingService::start(store, store.now_secs()) {
@@ -83,6 +87,10 @@ pub(super) fn handle_ops_route(
         return OpsRouteOutcome::Handled;
     }
     if *method == Method::Post && url == "/api/pair/claim" {
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let payload: serde_json::Value = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
         {
             Ok(value) => value,
@@ -194,6 +202,10 @@ pub(super) fn handle_ops_route(
                 return OpsRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response =
@@ -213,69 +225,16 @@ pub(super) fn handle_ops_route(
                 return OpsRouteOutcome::Handled;
             }
         };
-        let Some(bundle_root) = bundle_root.as_ref() else {
-            let response = Response::from_string(
-                json!({ "ok": false, "error": "project folder unavailable" }).to_string(),
-            )
-            .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
+        let here = super::deploy_here::ThisRuntime {
+            control_state,
+            bundle_root: bundle_root.as_deref(),
+            hmi_store: ctx.hmi_store,
+            hmi_access: ctx.hmi_access,
+            hmi_generation: ctx.hmi_generation,
         };
-        // The new program is checked against the HMI's bindings first (specification 39 §16.4
-        // item 6), so a deployment that would break them is answered with them in any state.
-        let (hmi, broken) = match super::hmi_program_check::check_program_change(
-            &payload,
-            ctx.control_state.program_image().as_deref(),
-            ctx.hmi_store,
-            ctx.hmi_access,
-            &ctx.control_state
-                .resource
-                .hmi_exchange()
-                .remote_values
-                .catalogue(),
-        ) {
-            super::hmi_program_check::ProgramCheck::Proceed { hmi, broken } => (hmi, broken),
-            super::hmi_program_check::ProgramCheck::Refuse { status, body } => {
-                let response = Response::from_string(body.to_string())
-                    .with_status_code(StatusCode(status))
-                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(response);
-                return OpsRouteOutcome::Handled;
-            }
-        };
-        // A deployment installs a program, so it is accepted only while the resource is Stopped,
-        // as `program.install` is (specification 34 §11.2). A refusal writes nothing.
-        if let Some(refusal) = refusal_unless_stopped(&**control_state) {
-            let response = Response::from_string(refusal.to_string())
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
-        let result = apply_deploy(bundle_root, payload);
-        let body = match result {
-            Ok(result) => {
-                let hmi = hmi.map(|bundle| match ctx.hmi_store.activate(&bundle) {
-                    Ok(versions) => {
-                        ctx.hmi_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                        super::hmi_display::trends::share_trended_paths(ctx.hmi_store, &crate::control::hmi_ports::hmi_exchange(ctx.control_state));
-                        let short = |version: Option<String>| version.map(|version| version[..16].to_string());
-                        json!({ "active": short(versions.active), "previous": short(versions.previous) })
-                    }
-                    Err(error) => json!({ "error": format!("the HMI bundle could not be activated: {error}") }),
-                });
-                if let Some(restart) = result.restart.as_ref() {
-                    let _ = dispatch_control_request(
-                        json!({ "id": 1, "type": "restart", "params": { "mode": restart } }),
-                        control_state,
-                        Some("web"),
-                        request_token.as_deref(),
-                    );
-                }
-                json!({ "ok": true, "written": result.written, "restart": result.restart, "hmi": hmi, "broken": broken })
-            }
-            Err(err) => json!({ "ok": false, "error": err.to_string() }),
-        };
+        let (status, body) = here.deploy(payload, request_token.as_deref());
         let response = Response::from_string(body.to_string())
+            .with_status_code(StatusCode(status))
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
         let _ = request.respond(response);
         return OpsRouteOutcome::Handled;
@@ -289,6 +248,10 @@ pub(super) fn handle_ops_route(
                 return OpsRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, false) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response =

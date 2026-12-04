@@ -89,6 +89,7 @@ package "Computer: trust-runtime run (specification 44 §8.8)" as hostPkg #Laven
     component "Cycle trace (runtime/compiled/trace.rs, spec 48 RU-59)\nthe shared TraceSession (trust-runtime-services):\nthe observer fills its reserved memory each scan:\nstart state, changes, activations, CURRENT_DT\nreadings, images, fault; the shared TraceSlot: the\nrunning, ended and fault's traces, served in parts" as hostTrace
     component "Flight recorder (runtime/compiled/flight.rs, RU-59)\nFlightSession: two recordings of n cycles, armed at\nstart, restart and online change, fed beside the\nrecording on demand; a hand-over's start state is\ntaken after the scan; the fault's trace goes to TraceSlot" as hostFlight
     component "Replay (runtime/compiled/replay.rs, spec 48 RU-60)\nsimulator.replay before the first cycle: the recorded\nmemory, then each recorded cycle's tasks on its input\nimage (ResourceCycle::replay_scan); outputs compared" as hostReplay
+    component "Retain writer thread (retain/writer.rs, spec 11 §6.7)\nwrites a due image: temporary file, fsync,\nrename, folder fsync; one write at a time" as hostRetainWriter
     hostImage --> hostRuntime
     hostTrust ..> hostRuntime : admits at load and\nat each online change
     hostRunner --> hostRuntime
@@ -104,6 +105,7 @@ package "Computer: trust-runtime run (specification 44 §8.8)" as hostPkg #Laven
     hostControl --> hostTrace : trace.read: state and\nthe file's parts, the fault's too
     hostRunner --> hostReplay : replay_trace
     hostReplay --> hostRuntime : execute_cycle_with:\nthe recorded cycle
+    hostRuntime --> hostRetainWriter : the image a due scan captured;\nthe next capture takes its end,\na stop and a warm restart wait for it
 }
 
 note bottom of chipPkg

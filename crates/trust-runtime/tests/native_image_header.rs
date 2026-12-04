@@ -4,8 +4,13 @@
 //!
 //! The test needs the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.
 
+#[allow(dead_code)]
+mod openot_support;
+
 use trust_runtime::harness::SourceFile;
-use trust_runtime::native::{build, Options, Target, Toolchain};
+use trust_runtime::native::{build, build_project, Options, Target, Toolchain};
+use trust_runtime::stdlib::conversions::ConversionProfile;
+use trust_runtime_core::native::image::{FileRecord, Image, SectionId};
 
 /// A counter in a 10 ms task.
 const COUNTER: &str = "
@@ -237,4 +242,181 @@ fn a_built_image_holds_its_entries_tasks_bindings_and_statements() {
         .collect();
     assert_eq!(files.len(), 1);
     assert_eq!(image.string(files[0].label), Some("src/probe.st"));
+}
+
+/// The program `Counter` and the configuration that runs it in a 10 ms task, each in a file of its
+/// own.
+const COUNTER_PROGRAM: &str =
+    "PROGRAM Counter\nVAR\n    Count : UDINT;\nEND_VAR\nCount := Count + 1;\nEND_PROGRAM\n";
+const COUNTER_CONFIGURATION: &str = "CONFIGURATION Probe\nRESOURCE Probe ON PLC\n    TASK Fast \
+     (INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM Main WITH Fast : Counter;\nEND_RESOURCE\n\
+     END_CONFIGURATION\n";
+
+/// `COUNTER_PROGRAM` and `COUNTER_CONFIGURATION` as two source files.
+fn counter_files() -> [SourceFile; 2] {
+    [
+        SourceFile::with_path("src/program.st", COUNTER_PROGRAM),
+        SourceFile::with_path("src/configuration.st", COUNTER_CONFIGURATION),
+    ]
+}
+
+/// Each file of `image` by its label, with the text the image holds for it, in label order; and
+/// whether the image has a `SOURCE` section.
+fn embedded_texts(image: &[u8]) -> (Vec<(String, Option<String>)>, bool) {
+    let image = Image::parse(image).expect("the image parses");
+    let mut files: Vec<(String, Option<String>)> = image
+        .table::<FileRecord>()
+        .expect("the files")
+        .iter()
+        .map(|file| {
+            (
+                image.string(file.label).expect("a label").to_owned(),
+                image.source_text(&file).map(str::to_owned),
+            )
+        })
+        .collect();
+    files.sort();
+    (files, image.section(SectionId::Source).is_some())
+}
+
+/// `sources` built for `target` with the debugger's hooks.
+fn built_for(target: Target, sources: &[SourceFile], name: &str) -> Vec<u8> {
+    let toolchain =
+        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    let work = trust_test_support::unique_temp_path(name);
+    let built = build(
+        sources,
+        &Options {
+            target,
+            hooks: true,
+        },
+        &toolchain,
+        &work,
+    );
+    let _ = std::fs::remove_dir_all(&work);
+    built.expect("the program builds").image
+}
+
+/// Specification 44 §5.3: a computer's image holds the text of each source file in `SOURCE`, the
+/// file table naming where each text lies, when the project sets nothing (`build.embed_source`,
+/// default true on computers). Worked by hand: `src/configuration.st` holds
+/// `COUNTER_CONFIGURATION` and `src/program.st` holds `COUNTER_PROGRAM`, byte for byte. Catches an
+/// image without the texts, which no tool could compare with a project's files, a text given to
+/// another file's record, and texts run together.
+#[test]
+fn a_computers_image_holds_each_files_text() {
+    let host = Target::this_cpu().expect("a computer target");
+    let image = built_for(host, &counter_files(), "trust-native-embed-host");
+    assert_eq!(
+        embedded_texts(&image),
+        (
+            vec![
+                (
+                    "src/configuration.st".to_owned(),
+                    Some(COUNTER_CONFIGURATION.to_owned())
+                ),
+                (
+                    "src/program.st".to_owned(),
+                    Some(COUNTER_PROGRAM.to_owned())
+                ),
+            ],
+            true
+        )
+    );
+}
+
+/// Specification 44 §5.3: a chip's image holds no source text when the project sets nothing
+/// (`build.embed_source`, default false on chips): no `SOURCE` section, and no file record names a
+/// text. Catches the computer's default applied to a chip, whose flash would then hold the
+/// project's sources.
+#[test]
+fn a_chips_image_holds_no_source_text_by_default() {
+    let image = built_for(Target::Rv32imac, &counter_files(), "trust-native-embed-c6");
+    assert_eq!(
+        embedded_texts(&image),
+        (
+            vec![
+                ("src/configuration.st".to_owned(), None),
+                ("src/program.st".to_owned(), None),
+            ],
+            false
+        )
+    );
+}
+
+/// Specification 44 §5.3 and specification 14: the project's `[build] embed_source` in its
+/// `trust-lsp.toml` decides over the target's default: `false` leaves a computer's image without
+/// the texts, `true` puts them in a chip's. Catches the setting ignored either way.
+#[test]
+fn a_projects_embed_source_setting_decides_over_its_targets_default() {
+    let toolchain =
+        Toolchain::find().expect("TRUST_TOOLCHAIN names the toolchain of specification 44 §4.6");
+    let host = Target::this_cpu().expect("a computer target");
+    for (target, setting, embedded) in [(host, "false", false), (Target::Rv32imac, "true", true)] {
+        let root = trust_test_support::unique_temp_path("trust-native-embed-setting");
+        std::fs::create_dir_all(&root).expect("the project folder");
+        std::fs::write(
+            root.join("trust-lsp.toml"),
+            format!("[build]\nembed_source = {setting}\n"),
+        )
+        .expect("the settings file");
+        let built = build_project(
+            &root,
+            &counter_files(),
+            &[],
+            &Options {
+                target,
+                hooks: true,
+            },
+            ConversionProfile::Iec,
+            &toolchain,
+            &root.join("build/native"),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let image = built.expect("the project builds").image;
+        let text = |text: &str| embedded.then(|| text.to_owned());
+        assert_eq!(
+            embedded_texts(&image),
+            (
+                vec![
+                    (
+                        "src/configuration.st".to_owned(),
+                        text(COUNTER_CONFIGURATION)
+                    ),
+                    ("src/program.st".to_owned(), text(COUNTER_PROGRAM)),
+                ],
+                embedded
+            ),
+            "{target:?} with embed_source = {setting}"
+        );
+    }
+}
+
+/// A program with an OpenOT value, which the build compiles with the producer it adds
+/// (specification 27 §10.3).
+const OPENOT_MAIN: &str = "PROGRAM Main\nVAR\n    Level : REAL {attribute 'oot' := 'value', \
+     'deadband' := '0.5'};\nEND_VAR\nLevel := REAL#1.0;\nEND_PROGRAM\n";
+
+/// Specification 44 §5.3 with §5.2: the image holds each text as written, as the header's hash
+/// takes it, not as the build compiles it: `main.st` holds `OPENOT_MAIN` byte for byte, though the
+/// build compiled it with an `OotProducer : OPENOT_Producer` added. Catches the compiled text
+/// embedded, by which every file with an OpenOT value would differ from its project's file.
+#[test]
+fn an_image_holds_each_text_as_written() {
+    let host = Target::this_cpu().expect("a computer target");
+    let sources = openot_support::openot_st_source_files(OPENOT_MAIN);
+    let image = built_for(host, &sources, "trust-native-embed-openot");
+    let (files, embedded) = embedded_texts(&image);
+    assert!(embedded, "a computer's image embeds its sources");
+    let mut written: Vec<(String, Option<String>)> = sources
+        .iter()
+        .map(|source| {
+            (
+                source.path.clone().expect("a label"),
+                Some(source.text.clone()),
+            )
+        })
+        .collect();
+    written.sort();
+    assert_eq!(files, written);
 }
