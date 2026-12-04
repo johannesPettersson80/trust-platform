@@ -12,8 +12,7 @@ use trust_hir::{Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use super::super::types::CompileError;
-use super::super::util::node_text;
-use super::types::qualify_with_namespaces;
+use super::super::util::{namespace_qualified_name, node_text};
 
 /// Gives each structure of `syntaxes` declared with `EXTENDS` its base's fields, ahead of its own.
 pub(crate) fn add_struct_bases(
@@ -30,7 +29,7 @@ pub(crate) fn add_struct_bases(
             for child in declaration.children() {
                 match child.kind() {
                     SyntaxKind::Name => {
-                        derived = Some(qualify_with_namespaces(&declaration, &node_text(&child)));
+                        derived = Some(namespace_qualified_name(&declaration, &node_text(&child)));
                     }
                     SyntaxKind::ExtendsClause => {
                         let base = child
@@ -38,7 +37,7 @@ pub(crate) fn add_struct_bases(
                             .find(|node| node.kind() == SyntaxKind::Name)
                             .map(|name| node_text(&name));
                         if let (Some(derived), Some(base)) = (derived.clone(), base) {
-                            let qualified = qualify_with_namespaces(&declaration, &base);
+                            let qualified = namespace_qualified_name(&declaration, &base);
                             extended.push((derived, qualified, SmolStr::new(base)));
                         }
                     }

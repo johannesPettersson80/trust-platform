@@ -1073,7 +1073,19 @@ END_VAR
 2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66)
 3. USING brings names from the referenced namespace into scope (direct members only)
 4. Qualified names can always be used
-5. Name conflicts resolved by qualification
+5. A one-part type name names its nearest declaration (IEC 61131-3 Ed.3 §6.9.1, §6.9.3, §6.9.4, Table 65
+   NOTE, Table 66; docs/IEC_DECISIONS.md, 2026-12-04). The lookup starts at the scope that names the type
+   and goes outward: the POU (a method's or property's own scope, then its block's or class's), each
+   enclosing namespace from the innermost, and the global namespace. At each scope, the scope's own
+   declarations of the name come first, then those that the scope's `USING` directives bring in. A
+   namespace's own declarations are those under its path, the global namespace's those outside every
+   namespace, and a POU has none. A declaration counts the same whichever file of the project holds it: a
+   namespace declared in several files is one namespace. Two different declarations that one scope's
+   directives bring in make the name ambiguous, an error even when an outer scope declares the name;
+   qualification resolves it. A variable or function of the name does not end the lookup. The standard
+   function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
+   name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
+   name
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3

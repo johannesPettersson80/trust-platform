@@ -305,3 +305,165 @@ fn cross_file_project_errors_are_listed_per_file_in_a_stable_order() {
     // hash order before the project analysis walked symbol tables in declaration order.
     assert_eq!(message, expected.join("\n"), "in declaration order");
 }
+
+/// Three structures named `Item`, each starting with its own `value`; two function blocks named
+/// `Base`, of which only `Mid`'s has a method `Which`, answering 2; and `Lib.TON`, named like the
+/// standard timer, whose `Which` answers 3.
+const NEAREST_DECLARATIONS: &str = r#"
+TYPE Item : STRUCT value : INT := 1; END_STRUCT END_TYPE
+
+FUNCTION_BLOCK Base
+END_FUNCTION_BLOCK
+
+NAMESPACE Mid
+TYPE Item : STRUCT value : INT := 2; END_STRUCT END_TYPE
+
+FUNCTION_BLOCK Base
+METHOD PUBLIC Which : INT
+Which := 2;
+END_METHOD
+END_FUNCTION_BLOCK
+END_NAMESPACE
+
+NAMESPACE Lib
+TYPE Item : STRUCT value : INT := 3; END_STRUCT END_TYPE
+
+FUNCTION_BLOCK TON
+METHOD PUBLIC Which : INT
+Which := 3;
+END_METHOD
+END_FUNCTION_BLOCK
+END_NAMESPACE
+"#;
+
+/// Functions that each read the `value` of an `Item` they name from a different place, a structure
+/// of `Mid.Inner` with an `Item`, a block in `Mid` that extends `Base`, a function with a `TON`, and
+/// a program that keeps what each gives. The file's `USING Lib` is in the global namespace.
+const NEAREST_READERS: &str = r#"
+USING Lib;
+
+NAMESPACE Mid
+FUNCTION InNamespace : INT
+VAR x : Item; END_VAR
+InNamespace := x.value;
+END_FUNCTION
+
+FUNCTION OwnUsingInNamespace : INT
+USING Lib;
+VAR x : Item; END_VAR
+OwnUsingInNamespace := x.value;
+END_FUNCTION
+
+FUNCTION_BLOCK Derived EXTENDS Base
+END_FUNCTION_BLOCK
+END_NAMESPACE
+
+NAMESPACE Mid.Inner
+TYPE Holder : STRUCT x : Item; END_STRUCT END_TYPE
+END_NAMESPACE
+
+NAMESPACE User
+USING Lib;
+FUNCTION NamespaceUsing : INT
+VAR x : Item; END_VAR
+NamespaceUsing := x.value;
+END_FUNCTION
+END_NAMESPACE
+
+FUNCTION OwnUsing : INT
+USING Lib;
+VAR x : Item; END_VAR
+OwnUsing := x.value;
+END_FUNCTION
+
+FUNCTION TopLevel : INT
+VAR x : Item; END_VAR
+TopLevel := x.value;
+END_FUNCTION
+
+FUNCTION GlobalUsing : INT
+VAR t : TON; END_VAR
+GlobalUsing := t.Which();
+END_FUNCTION
+
+PROGRAM Main
+VAR
+    d : Mid.Derived;
+    h : Mid.Inner.Holder;
+    gotInNamespace : INT;
+    gotInInner : INT;
+    gotOwnUsingInNamespace : INT;
+    gotNamespaceUsing : INT;
+    gotOwnUsing : INT;
+    gotTopLevel : INT;
+    gotBase : INT;
+    gotGlobalUsing : INT;
+END_VAR
+gotInNamespace := Mid.InNamespace();
+gotInInner := h.x.value;
+gotOwnUsingInNamespace := Mid.OwnUsingInNamespace();
+gotNamespaceUsing := User.NamespaceUsing();
+gotOwnUsing := OwnUsing();
+gotTopLevel := TopLevel();
+gotBase := d.Which();
+gotGlobalUsing := GlobalUsing();
+END_PROGRAM
+"#;
+
+/// Specification 04 §9, rule 5: a type's name names its nearest declaration, each scope's own
+/// declarations before the names its `USING` directives bring in and a standard function block
+/// after every scope, in one file and with the declarations in another file alike. Worked by hand:
+/// `Mid`'s function reads `Mid.Item`'s 2, and so does the structure of `Mid.Inner`, which `Mid`
+/// encloses; a function with its own `USING Lib`, in `Mid` or not, and one in a namespace with
+/// `USING Lib` read `Lib.Item`'s 3; the global function reads the global `Item`'s 1, the global
+/// namespace's own declaration before its `USING Lib`; `Mid.Derived` extends `Mid.Base`, whose
+/// `Which` gives 2; and the global `TON` is `Lib.TON`, whose `Which` gives 3. Catches the runtime
+/// build looking a name up as the global name first (G438): every reader gives 1, the global
+/// `Item`'s, and the build fails, as neither the global `Base` nor the standard timer has a
+/// `Which`.
+#[test]
+fn a_type_name_names_its_nearest_declaration_in_the_running_program() {
+    use trust_runtime::value::Value;
+    let one_file = format!("{NEAREST_DECLARATIONS}{NEAREST_READERS}");
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, sources) in [
+        ("one file", vec![one_file.as_str()]),
+        ("two files", vec![NEAREST_DECLARATIONS, NEAREST_READERS]),
+    ] {
+        let read = match TestHarness::from_sources(&sources) {
+            Ok(mut harness) => {
+                harness.cycle();
+                [
+                    "gotInNamespace",
+                    "gotInInner",
+                    "gotOwnUsingInNamespace",
+                    "gotNamespaceUsing",
+                    "gotOwnUsing",
+                    "gotTopLevel",
+                    "gotBase",
+                    "gotGlobalUsing",
+                ]
+                .into_iter()
+                .map(|name| (name, harness.get_output(name)))
+                .collect()
+            }
+            Err(error) => vec![("the build", Some(Value::String(error.to_string().into())))],
+        };
+        actual.push((case, read));
+        expected.push((
+            case,
+            vec![
+                ("gotInNamespace", Some(Value::Int(2))),
+                ("gotInInner", Some(Value::Int(2))),
+                ("gotOwnUsingInNamespace", Some(Value::Int(3))),
+                ("gotNamespaceUsing", Some(Value::Int(3))),
+                ("gotOwnUsing", Some(Value::Int(3))),
+                ("gotTopLevel", Some(Value::Int(1))),
+                ("gotBase", Some(Value::Int(2))),
+                ("gotGlobalUsing", Some(Value::Int(3))),
+            ],
+        ));
+    }
+    assert_eq!(actual, expected);
+}

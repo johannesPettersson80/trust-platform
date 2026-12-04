@@ -37,8 +37,7 @@ pub(crate) fn lower_configuration(
             "implicit resource TASK/PROGRAM content cannot be mixed with an explicit RESOURCE",
         ));
     }
-    let using = collect_using_directives(&config);
-    let mut ctx = inputs.context(registry, using);
+    let mut ctx = inputs.context(registry, &config);
     let mut globals = Vec::new();
     let mut tasks = Vec::new();
     let mut programs = Vec::new();

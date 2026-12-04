@@ -5,7 +5,15 @@ use super::context::{
     resolve_type_symbol_by_name_in_scope_outcome,
 };
 use super::expression::is_expression_kind;
-use crate::semantic::SemanticOutcome;
+use crate::semantic::{QualifiedName, SemanticOutcome};
+
+/// The error for a type name that two declarations of one scope's `USING` directives share.
+pub(in crate::db) fn ambiguous_type_message(name: &QualifiedName) -> String {
+    format!(
+        "ambiguous type reference to '{}'; qualify the name",
+        name.display()
+    )
+}
 
 pub(in crate::db) fn resolve_pending_types_with_table(
     symbols: &SymbolTable,
@@ -38,10 +46,7 @@ pub(in crate::db) fn resolve_pending_types_with_table(
             SemanticOutcome::Ambiguous { name, .. } => diagnostics.error(
                 DiagnosticCode::CannotResolve,
                 entry.range,
-                format!(
-                    "ambiguous type reference to '{}'; qualify the name",
-                    name.display()
-                ),
+                ambiguous_type_message(&name),
             ),
             SemanticOutcome::SuppressedCascade { .. } => {}
             SemanticOutcome::InvariantViolation { message, .. } => diagnostics.error(
