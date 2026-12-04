@@ -2,8 +2,21 @@ use super::super::super::queries::*;
 use super::super::super::*;
 use super::super::context::find_symbol_by_name_range;
 
+/// The bodies that end one declaration of a `TYPE` block, as the collector registers them: every
+/// type definition that the parser builds is one of these.
+const TYPE_BODIES: [SyntaxKind; 5] = [
+    SyntaxKind::StructDef,
+    SyntaxKind::UnionDef,
+    SyntaxKind::EnumDef,
+    SyntaxKind::ArrayType,
+    SyntaxKind::TypeRef,
+];
+
 /// CODESYS DUT inheritance (`TYPE x EXTENDS y`, vendor extension): validate
 /// that the base is a STRUCT type, reject cycles, and reject field shadowing.
+/// A `TYPE` block may declare several types, as specification 02 §3.5.1 shows:
+/// an `EXTENDS` clause belongs to the name before it and the body after it, as
+/// the collector pairs them.
 pub(in crate::db) fn check_dut_extends_semantics(
     symbols: &SymbolTable,
     root: &SyntaxNode,
@@ -13,107 +26,130 @@ pub(in crate::db) fn check_dut_extends_semantics(
         .descendants()
         .filter(|node| node.kind() == SyntaxKind::TypeDecl)
     {
-        let Some(clause) = type_decl
-            .children()
-            .find(|child| child.kind() == SyntaxKind::ExtendsClause)
-        else {
-            continue;
-        };
-        let clause_range = qualified_name_parts(&clause)
-            .map(|(_, range)| range)
-            .unwrap_or_else(|| clause.text_range());
-
-        let Some((type_name, name_range)) = type_decl
-            .children()
-            .find(|child| child.kind() == SyntaxKind::Name)
-            .and_then(|child| name_from_node(&child))
-        else {
-            continue;
-        };
-        let Some(symbol_id) = find_symbol_by_name_range(symbols, type_name.as_str(), name_range)
-        else {
-            continue;
-        };
-
-        let has_struct_body = type_decl
-            .children()
-            .any(|child| child.kind() == SyntaxKind::StructDef);
-        if !has_struct_body {
-            diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                clause_range,
-                "EXTENDS is only supported on STRUCT type declarations",
-            );
-            continue;
+        let mut name = None;
+        let mut clause = None;
+        for child in type_decl.children() {
+            match child.kind() {
+                SyntaxKind::Name => name = name_from_node(&child),
+                SyntaxKind::ExtendsClause => clause = Some(child),
+                kind if TYPE_BODIES.contains(&kind) => {
+                    let Some((type_name, name_range)) = name.take() else {
+                        continue;
+                    };
+                    if let Some(clause) = clause.take() {
+                        check_extends_clause(
+                            symbols,
+                            &type_name,
+                            name_range,
+                            &clause,
+                            kind == SyntaxKind::StructDef,
+                            diagnostics,
+                        );
+                    }
+                }
+                _ => {}
+            }
         }
+    }
+}
 
-        let Some((parts, _)) = qualified_name_parts(&clause) else {
-            continue;
-        };
-        let names: Vec<SmolStr> = parts.iter().map(|(name, _)| name.clone()).collect();
-        let base_name = qualified_name_string(&names);
+/// Checks the `EXTENDS` clause `clause` of the type `type_name`, whose name is at `name_range`
+/// and whose body is a structure when `struct_body` holds.
+fn check_extends_clause(
+    symbols: &SymbolTable,
+    type_name: &str,
+    name_range: TextRange,
+    clause: &SyntaxNode,
+    struct_body: bool,
+    diagnostics: &mut DiagnosticBuilder,
+) {
+    let clause_range = qualified_name_parts(clause)
+        .map(|(_, range)| range)
+        .unwrap_or_else(|| clause.text_range());
+    let Some(symbol_id) = find_symbol_by_name_range(symbols, type_name, name_range) else {
+        return;
+    };
+    if !struct_body {
+        diagnostics.error(
+            DiagnosticCode::InvalidOperation,
+            clause_range,
+            "EXTENDS is only supported on STRUCT type declarations",
+        );
+        return;
+    }
 
-        // An unresolvable base is not reported anywhere else: the EXTENDS
-        // clause is the only place the name appears, so diagnose it here.
-        let Some(base_id) = symbols.resolve_global_or_qualified_name(&base_name) else {
+    let Some((parts, _)) = qualified_name_parts(clause) else {
+        return;
+    };
+    let names: Vec<SmolStr> = parts.iter().map(|(name, _)| name.clone()).collect();
+    let base_name = qualified_name_string(&names);
+    // The collector records the base as the declaration that its name names where the
+    // structure is declared (specification 04 §9, rule 5), and records none for a name that
+    // it reported ambiguous.
+    let Some(recorded) = symbols.extends_name(symbol_id) else {
+        return;
+    };
+
+    // An unresolvable base is not reported anywhere else: the EXTENDS
+    // clause is the only place the name appears, so diagnose it here.
+    let Some(base_id) = symbols.resolve_global_or_qualified_name(recorded) else {
+        diagnostics.error(
+            DiagnosticCode::UndefinedType,
+            clause_range,
+            format!("cannot resolve type '{base_name}'"),
+        );
+        return;
+    };
+    let Some(base_symbol) = symbols.get(base_id) else {
+        return;
+    };
+    if !matches!(base_symbol.kind, SymbolKind::Type) {
+        diagnostics.error(
+            DiagnosticCode::InvalidOperation,
+            clause_range,
+            format!(
+                "EXTENDS base '{}' is not a structured type",
+                base_symbol.name
+            ),
+        );
+        return;
+    }
+    let base_type = symbols.resolve_alias_type(base_symbol.type_id);
+    if !matches!(symbols.type_by_id(base_type), Some(Type::Struct { .. })) {
+        diagnostics.error(
+            DiagnosticCode::InvalidOperation,
+            clause_range,
+            format!("EXTENDS base '{}' is not a STRUCT type", base_symbol.name),
+        );
+        return;
+    }
+
+    if type_inheritance_cycle(symbols, symbol_id) {
+        diagnostics.error(
+            DiagnosticCode::CyclicDependency,
+            clause_range,
+            "type inheritance cycle detected",
+        );
+        return;
+    }
+
+    let Some(symbol) = symbols.get(symbol_id) else {
+        return;
+    };
+    let derived_type = symbols.resolve_alias_type(symbol.type_id);
+    let Some(Type::Struct { fields, .. }) = symbols.type_by_id(derived_type) else {
+        return;
+    };
+    for field in fields {
+        if let Some(source_name) = find_inherited_field_owner(symbols, symbol_id, &field.name) {
             diagnostics.error(
-                DiagnosticCode::UndefinedType,
-                clause_range,
-                format!("cannot resolve type '{base_name}'"),
-            );
-            continue;
-        };
-        let Some(base_symbol) = symbols.get(base_id) else {
-            continue;
-        };
-        if !matches!(base_symbol.kind, SymbolKind::Type) {
-            diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                clause_range,
+                DiagnosticCode::DuplicateDeclaration,
+                name_range,
                 format!(
-                    "EXTENDS base '{}' is not a structured type",
-                    base_symbol.name
+                    "field '{}' redeclares inherited field from '{}'",
+                    field.name, source_name
                 ),
             );
-            continue;
-        }
-        let base_type = symbols.resolve_alias_type(base_symbol.type_id);
-        if !matches!(symbols.type_by_id(base_type), Some(Type::Struct { .. })) {
-            diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                clause_range,
-                format!("EXTENDS base '{}' is not a STRUCT type", base_symbol.name),
-            );
-            continue;
-        }
-
-        if type_inheritance_cycle(symbols, symbol_id) {
-            diagnostics.error(
-                DiagnosticCode::CyclicDependency,
-                clause_range,
-                "type inheritance cycle detected",
-            );
-            continue;
-        }
-
-        let Some(symbol) = symbols.get(symbol_id) else {
-            continue;
-        };
-        let derived_type = symbols.resolve_alias_type(symbol.type_id);
-        let Some(Type::Struct { fields, .. }) = symbols.type_by_id(derived_type) else {
-            continue;
-        };
-        for field in fields {
-            if let Some(source_name) = find_inherited_field_owner(symbols, symbol_id, &field.name) {
-                diagnostics.error(
-                    DiagnosticCode::DuplicateDeclaration,
-                    name_range,
-                    format!(
-                        "field '{}' redeclares inherited field from '{}'",
-                        field.name, source_name
-                    ),
-                );
-            }
         }
     }
 }

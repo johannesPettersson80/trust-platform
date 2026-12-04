@@ -294,6 +294,66 @@ mod computer {
         assert_climbs_by(&runtime, before, 2);
         let _ = fs::remove_file(file);
     }
+
+    #[test]
+    fn ctl_install_refuses_a_program_that_breaks_the_served_hmi_unless_it_is_accepted() {
+        // Specification 39 §16.4 item 6, specification 34 §11.2 and specification 11 6.8.1: a
+        // runtime that serves the example's HMI checks the program it installs against the
+        // HMI's bindings. The page binds `P1.CounterLatched` twice, as a value on line 30 and as
+        // a trend's series on line 42, and the second program renames the variable `Latched`.
+        // Without `--accept-broken-bindings` the install is refused with `hmi_bindings_broken`
+        // and both bindings named, and nothing is written; with it the program is installed as
+        // the store's first, and both bindings are printed. Wrong behaviour: the program is
+        // installed unchecked and the page shows "not in running program" only afterwards, the
+        // refusal does not say which bindings break, or the flag does not install the program.
+        const BROKEN: &str = "\"P1.CounterLatched\" is not a variable of the program";
+        let runtime = ExampleRuntime::new(EXAMPLE).web().store().start();
+        runtime.ctl_ok(&["shutdown"]);
+        runtime.wait_until(WAIT, "the stopped state", || {
+            runtime.status().state == "stopped"
+        });
+        let renamed = build_program(
+            EXAMPLE,
+            &[
+                ("src/Main.st", "CounterLatched", "Latched"),
+                ("src/Configuration.st", "P1.CounterLatched", "P1.Latched"),
+            ],
+        );
+        let container = encode_image(1, &renamed.program, &renamed.record)
+            .expect("encode the container of the renamed program");
+        let file = container_file(&container);
+        let path = file.to_str().expect("the temporary path is text");
+
+        let refused = runtime.ctl(&["install", path]);
+
+        assert!(!refused.status.success(), "{}", describe(&refused));
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "program.install failed: the program would break bindings of the active HMI: \
+                 hmi/pages/overview.toml:30: {BROKEN}; hmi/pages/overview.toml:42: {BROKEN}; \
+                 deploy it with an updated HMI bundle, or accept the broken bindings \
+                 (hmi_bindings_broken)"
+            )),
+            "{stderr}"
+        );
+
+        let installed = runtime.ctl(&["install", path, "--accept-broken-bindings"]);
+
+        assert!(installed.status.success(), "{}", describe(&installed));
+        let digest: [u8; 32] = Sha256::digest(&renamed.program).into();
+        assert_eq!(
+            String::from_utf8_lossy(&installed.stdout),
+            format!(
+                "installed sequence=1 program_sha256={} bytes={}\n\
+                 broken hmi/pages/overview.toml:30: {BROKEN}\n\
+                 broken hmi/pages/overview.toml:42: {BROKEN}\n",
+                hex::encode(digest),
+                renamed.program.len()
+            )
+        );
+        let _ = fs::remove_file(file);
+    }
 }
 
 /// The next offset of a part that an in-memory session took.

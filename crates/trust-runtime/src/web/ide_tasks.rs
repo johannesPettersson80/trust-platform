@@ -14,6 +14,7 @@ pub(super) fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
         locations: parse_task_locations(job.output.as_str()),
         started_ms: job.started_ms,
         finished_ms: job.finished_ms,
+        accept_broken_bindings_offered: job.accept_broken_bindings_offered,
     }
 }
 
@@ -156,20 +157,49 @@ pub(super) fn begin_ide_task_job(
     store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
     seq: &AtomicU64,
 ) -> IdeTaskJob {
-    let job_id = seq.fetch_add(1, Ordering::Relaxed);
-    let job = IdeTaskJob {
-        job_id,
+    let job = new_ide_task_job(kind, seq);
+    if let Ok(mut guard) = store.lock() {
+        guard.insert(job.job_id, job.clone());
+    }
+    job
+}
+
+/// Records a new task of `kind` as running and gives it, unless a task of that kind runs: then the
+/// number of the one that runs. One lock covers the look and the record, so of two requests at once
+/// only one begins (specification 11, "Unified Web IDE deploy contract": one deployment at a time).
+pub(super) fn begin_sole_ide_task_job(
+    kind: &str,
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    seq: &AtomicU64,
+) -> Result<IdeTaskJob, u64> {
+    let mut guard = store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(running) = guard
+        .values()
+        .filter(|job| job.kind == kind && job.status == "running")
+        .map(|job| job.job_id)
+        .min()
+    {
+        return Err(running);
+    }
+    let job = new_ide_task_job(kind, seq);
+    guard.insert(job.job_id, job.clone());
+    Ok(job)
+}
+
+/// A new task of `kind`, running, with the next number.
+fn new_ide_task_job(kind: &str, seq: &AtomicU64) -> IdeTaskJob {
+    IdeTaskJob {
+        job_id: seq.fetch_add(1, Ordering::Relaxed),
         kind: kind.to_string(),
         status: "running".to_string(),
         success: None,
         output: String::new(),
         started_ms: now_ms(),
         finished_ms: None,
-    };
-    if let Ok(mut guard) = store.lock() {
-        guard.insert(job_id, job.clone());
+        accept_broken_bindings_offered: false,
     }
-    job
 }
 
 /// Runs `command` with its output streamed into the task `job_id`, standard error marked
@@ -249,6 +279,25 @@ pub(super) fn start_ide_task_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Specification 11, "Unified Web IDE deploy contract": a deployment begins only while none
+    /// runs. Catches a second deployment begun beside the first, a running build that blocks a
+    /// deployment, and a guard that stays after the first has ended.
+    #[test]
+    fn a_sole_task_begins_only_while_none_of_its_kind_runs() {
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let seq = AtomicU64::new(1);
+        let build = begin_ide_task_job("build", &store, &seq);
+        let first = begin_sole_ide_task_job("deploy", &store, &seq).expect("no deployment runs");
+        assert_ne!(first.job_id, build.job_id);
+        assert_eq!(
+            begin_sole_ide_task_job("deploy", &store, &seq).map(|job| job.job_id),
+            Err(first.job_id)
+        );
+        ide_task_finish(&store, first.job_id, false, "");
+        let second = begin_sole_ide_task_job("deploy", &store, &seq).expect("the first has ended");
+        assert_eq!(second.job_id, first.job_id + 1);
+    }
 
     #[test]
     fn parse_task_location_line_extracts_st_coordinates() {

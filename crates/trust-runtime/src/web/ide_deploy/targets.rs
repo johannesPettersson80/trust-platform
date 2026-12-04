@@ -56,18 +56,31 @@ impl DeployTarget for ThisRuntimeTarget {
         result_of(&response)
     }
 
+    fn check(&self, request: Value) -> Result<Option<Value>, String> {
+        let payload: DeployRequest =
+            serde_json::from_value(request).map_err(|error| error.to_string())?;
+        let (_status, body) = self.here().check(&payload);
+        Ok(Some(body))
+    }
+
     fn deploy(&self, request: Value) -> Result<Value, String> {
         let payload: DeployRequest =
             serde_json::from_value(request).map_err(|error| error.to_string())?;
-        let here = crate::web::deploy_here::ThisRuntime {
+        let (_status, body) = self.here().deploy(payload, self.request_token.as_deref());
+        Ok(body)
+    }
+}
+
+impl ThisRuntimeTarget {
+    /// This runtime, as its web deployment reaches it.
+    fn here(&self) -> crate::web::deploy_here::ThisRuntime<'_> {
+        crate::web::deploy_here::ThisRuntime {
             control_state: &self.control_state,
             bundle_root: self.bundle_root.as_deref(),
             hmi_store: &self.hmi_store,
             hmi_access: &self.hmi_access,
             hmi_generation: &self.hmi_generation,
-        };
-        let (_status, body) = here.deploy(payload, self.request_token.as_deref());
-        Ok(body)
+        }
     }
 }
 
@@ -82,8 +95,9 @@ pub(in crate::web) struct RemoteRuntime {
 }
 
 impl RemoteRuntime {
-    fn post(&self, path: &str, body: &Value, timeout_ms: u64) -> Result<Value, String> {
-        let (status, answer) = proxy_remote_post(
+    /// The HTTP status and the answer of the runtime's `POST <path>` with `body`.
+    fn post(&self, path: &str, body: &Value, timeout_ms: u64) -> Result<(u16, Value), String> {
+        proxy_remote_post(
             &self.peer_tls,
             &self.target,
             path,
@@ -92,22 +106,35 @@ impl RemoteRuntime {
             body,
             timeout_ms,
         )
-        .map_err(|error| error.to_string())?;
-        Ok(normalize_proxy_response(status, answer))
+        .map_err(|error| error.to_string())
     }
 }
 
 impl DeployTarget for RemoteRuntime {
     fn control(&self, request_type: &str, params: Option<Value>) -> Result<Value, String> {
-        let response = self.post(
+        let (status, answer) = self.post(
             "/api/control",
             &control_request(request_type, params),
             CONTROL_TIMEOUT_MS,
         )?;
-        result_of(&response)
+        result_of(&normalize_proxy_response(status, answer))
+    }
+
+    /// The check does what the deployment does short of writing, so it has the deployment's time.
+    fn check(&self, request: Value) -> Result<Option<Value>, String> {
+        let (status, answer) = self.post("/api/deploy/check", &request, DEPLOY_TIMEOUT_MS)?;
+        Ok(check_answer(status, answer))
     }
 
     fn deploy(&self, request: Value) -> Result<Value, String> {
-        self.post("/api/deploy", &request, DEPLOY_TIMEOUT_MS)
+        let (status, answer) = self.post("/api/deploy", &request, DEPLOY_TIMEOUT_MS)?;
+        Ok(normalize_proxy_response(status, answer))
     }
+}
+
+/// The answer of another runtime to the check of a deployment with the HTTP status `status`, or
+/// `None` when the runtime has no check: a runtime of an earlier release answers the route with 404,
+/// which no answer of the check has (specification 11, "Unified Web IDE deploy contract", step 3).
+pub(super) fn check_answer(status: u16, answer: Value) -> Option<Value> {
+    (status != 404).then(|| normalize_proxy_response(status, answer))
 }

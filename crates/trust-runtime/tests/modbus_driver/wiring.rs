@@ -159,33 +159,48 @@ fn an_output_handoff_pending_at_its_deadline_is_written_later() {
 /// the reported driver health but not the output path, so they never unconfirm a safe-state
 /// handoff": the read of input register 7 is refused with exception 2 and faults the driver as the
 /// typed `IoAddress` error, while the write of 12 34 that the server then answers leaves the output
-/// path ok, the health the runtime reads to confirm a safe state. The server takes one connection,
-/// so the write also proves that a valid exception keeps the connection. Catches a safe state
-/// unconfirmed by an input fault (the computer's output path was its whole health), an exception
-/// rewritten to a transport error, and a connection given up after a valid exception.
+/// path ok, the health the runtime reads to confirm a safe state. The server takes one connection
+/// and answers every request on it, so the write also proves that a valid exception keeps the
+/// connection. It holds its answer to the first read past the 40 ms deadline, as a loaded runner
+/// is late: that read is `modbus input refresh pending`, and each read after it is a refresh of its
+/// own, a request on the wire. A server that answered two requests had closed the connection by
+/// the write, on a Windows runner (checklist W63). On such a runner the write's handoff may also be
+/// pending at its deadline ("returns `IoTransport`" under `fault`); it is written later. Catches a
+/// safe state unconfirmed by an input fault (the computer's output path was its whole health), an
+/// exception rewritten to a transport error, and a connection given up after a valid exception.
 #[test]
 fn an_input_failure_leaves_the_output_path_confirmed() {
     let state = Arc::new(Mutex::new(ModbusTestState::with_registers(
         vec![0],
         vec![0],
     )));
-    let addr = start_modbus_server(Arc::clone(&state), 2);
+    let (addr, release) = start_withholding_modbus_server(Arc::clone(&state), 0);
     let mut driver = driver_at(addr, "input_start = 7");
     let exception =
         "modbus exception code 2 (ILLEGAL DATA ADDRESS): 0x04 Read Input Registers at address 7";
 
     assert_eq!(
+        driver.read_inputs(&mut [0; 2]),
+        Err(RuntimeError::IoTransport(INPUT_PENDING.into()))
+    );
+    release.send(()).expect("the server holds the first read");
+    assert_eq!(
         super::read_settled(&mut driver, &mut [0; 2]),
         Err(RuntimeError::IoAddress(exception.into()))
     );
-    assert_eq!(driver.write_outputs(&[0x12, 0x34]), Ok(()));
-
-    assert_eq!(driver.output_health(), IoDriverHealth::Ok);
-    assert_eq!(driver.health(), faulted(exception));
-    assert_eq!(
-        state.lock().expect("modbus state lock").holding_registers,
-        [0x1234]
+    let written = driver.write_outputs(&[0x12, 0x34]);
+    assert!(
+        written.is_ok() || written == Err(RuntimeError::IoTransport(OUTPUT_PENDING.into())),
+        "{written:?}"
     );
+    wait_until(
+        "the write must reach the server on the same connection and confirm the output path",
+        || {
+            state.lock().expect("modbus state lock").holding_registers == [0x1234]
+                && driver.output_health() == IoDriverHealth::Ok
+        },
+    );
+    assert_eq!(driver.health(), faulted(exception));
 }
 
 /// "Reconnect uses a non-zero bounded backoff and cannot spin on an unavailable endpoint", and the

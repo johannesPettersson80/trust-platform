@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use ureq::{
-    tls::{Certificate, RootCerts, TlsConfig},
+    tls::{Certificate, RootCerts},
     Agent,
 };
 
@@ -553,7 +553,7 @@ impl InfluxDb3DocumentSink {
 fn tls_agent(ca_pem: &[u8]) -> Result<Agent, PersistenceError> {
     let ca = Certificate::from_pem(ca_pem)
         .map_err(|e| PersistenceError::Commit(format!("InfluxDB 3 parse CA certificate: {e}")))?;
-    let tls = TlsConfig::builder()
+    let tls = crate::security::https_tls_config()
         .root_certs(RootCerts::new_with_certs(&[ca]))
         .build();
     Ok(Agent::config_builder().tls_config(tls).build().into())

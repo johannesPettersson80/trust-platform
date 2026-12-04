@@ -682,6 +682,32 @@ contract:
   command line or in the log. GitHub had refused three anonymous clones in a
   row on 22 November 2026 (`scripts/tests/test_workflow_downloads.py` pins the
   rule);
+- the Supply Chain gate (`scripts/supply_chain_gate.sh`) fetches from github.com
+  with the job's token in the same way: its step sets `GITHUB_TOKEN` to
+  `${{ github.token }}`, and the gate gives it to git through git's environment
+  configuration. Cargo fetches the git dependencies through git
+  (`CARGO_NET_GIT_FETCH_WITH_CLI`), and cargo-deny clones its advisory database
+  with git, so both carry it. cargo-audit fetches with a library that reads no
+  such configuration, so the gate fetches cargo-audit's database with git into
+  `target/advisory-db`, a clone the first time and an update in place after, up
+  to three times, after pauses of 15 and 30 seconds, and every `cargo audit`
+  reads it there without fetching (`--db`, `--no-fetch`); when the third fetch
+  fails, the audits do not run and the gate fails, after its other checks. On
+  4 December 2026 GitHub answered every anonymous fetch of a Supply Chain job
+  with 403 for about 50 seconds, cargo's fetch of the OpenOT git dependency and
+  cargo-deny's clone of the advisory database alike (xtask's
+  `portability::supply_chain_tests` and `scripts/tests/test_workflow_downloads.py`
+  pin the rule);
+- every job that builds in `cross` pulls the image of each target it builds
+  for first, through `scripts/ci_pull_cross_image.sh`, after it installs
+  `cross` and before its first `cross` build. The image is the one the
+  installed `cross` runs, `ghcr.io/cross-rs/<target>:<cross version>`, and the
+  pull is tried three times, after pauses of 15 and 30 seconds; the step fails
+  when the third pull fails, naming the image. `cross` pulls a missing image
+  itself, once and without a retry: on 2 December 2026, during GitHub's outage
+  of Actions, docker could not pull the x86-64 image and failed the Release
+  workflow's x86-64 Linux build twice, before anything was built
+  (`scripts/tests/test_ci_pull_cross_image.py` pins the rule);
 - every Python test module under `scripts/tests` runs in CI: a workflow, or a
   script that a workflow runs, names it, because a module that nothing names
   never runs. On 13 November 2026 five of the 34 ran nowhere, and the comms

@@ -87,8 +87,9 @@ hmac = { version = "0.13.0", optional = true }
 # The toolchain bundle, a gzip-compressed tar archive (specification 44 §4.6).
 flate2 = { version = "1.1.10", optional = true }
 tar = { version = "0.4.44", default-features = false, optional = true }
-# Signing program images with the project's Ed25519 key, kept in PKCS#8 PEM (specification 44 §5.11).
-ed25519-dalek = { version = "3.0.0", default-features = false, features = ["digest", "pkcs8", "pem", "zeroize"], optional = true }
+# Signing program images with the project's key, an Ed25519 key alone or with an SLH-DSA key, in
+# PKCS#8 PEM (specification 44 §5.11).
+trust-signer = { workspace = true, optional = true }
 signal-hook = { version = "0.4.5", optional = true }
 rustls = { version = "0.23.45", optional = true }
 tiverse-mmap = { version = "1.0.0", optional = true }
@@ -234,7 +235,7 @@ full = [
     "dep:sha2",
     "dep:hex",
     "dep:hmac",
-    "dep:ed25519-dalek",
+    "dep:trust-signer",
     "dep:flate2",
     "dep:tar",
     "dep:signal-hook",

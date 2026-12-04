@@ -3,6 +3,7 @@
 //! "Unified Web IDE deploy contract").
 
 use super::*;
+use crate::web::aux_routes::proxy_target_origin;
 use crate::web::ide_deploy::{
     start_ide_deploy_job, DeployTarget, IdeDeployRequest, RemoteRuntime, ThisRuntimeTarget,
 };
@@ -61,12 +62,21 @@ pub(super) fn handle_deploy_route(
         return IdeRouteOutcome::Handled;
     };
     let target: Box<dyn DeployTarget + Send> = match payload.target {
-        Some(target) => Box::new(RemoteRuntime {
-            target,
-            request_token,
-            auth_basic: payload.auth_basic,
-            peer_tls: ctx.peer_tls.clone(),
-        }),
+        Some(target) => {
+            // Only the other runtime's web origin, so that each request reaches the route it names
+            // (checklist G427b).
+            let Some(target) = proxy_target_origin(&target) else {
+                let body = json!({ "ok": false, "error": "invalid target" });
+                let _ = request.respond(json_response(400, &body));
+                return IdeRouteOutcome::Handled;
+            };
+            Box::new(RemoteRuntime {
+                target,
+                request_token,
+                auth_basic: payload.auth_basic,
+                peer_tls: ctx.peer_tls.clone(),
+            })
+        }
         None if ctx.mode == WebServerMode::StandaloneIde => {
             let body = json!({
                 "ok": false,
@@ -84,15 +94,23 @@ pub(super) fn handle_deploy_route(
             request_token,
         }),
     };
-    let snapshot = start_ide_deploy_job(
+    // One deployment at a time: a request while one runs starts nothing.
+    let answer = match start_ide_deploy_job(
         project_root,
         target,
+        payload.accept_broken_bindings,
         ctx.ide_task_store.clone(),
         ctx.ide_task_seq.clone(),
-    );
-    let _ = request.respond(json_response(
-        200,
-        &json!({ "ok": true, "result": snapshot }),
-    ));
+    ) {
+        Ok(snapshot) => json_response(200, &json!({ "ok": true, "result": snapshot })),
+        Err(running) => json_response(
+            409,
+            &json!({
+                "ok": false,
+                "error": format!("deployment #{running} is running: deploy again when it has ended"),
+            }),
+        ),
+    };
+    let _ = request.respond(answer);
     IdeRouteOutcome::Handled
 }

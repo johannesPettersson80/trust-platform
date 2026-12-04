@@ -458,3 +458,31 @@ fn a_broker_that_closes_a_tls_session_closes_the_connection() {
         driver.output_health() == degraded("mqtt disconnected: the broker closed the connection")
     });
 }
+
+/// Specification 11, 6.9.6: the driver's TLS connection to its broker offers the hybrid
+/// post-quantum key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1; the
+/// connection goes to a listener that records its ClientHello. Catches a TLS client built on
+/// rustls's ring provider, which offers X25519, secp256r1 and secp384r1 only.
+#[test]
+fn the_tls_client_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let recorder = ClientHelloRecorder::start();
+    let ca = tls_fixture("server-cert.pem");
+    let params = read(&format!(
+        "broker = \"{}\"\nclient_id = \"post-quantum-test\"\ntls = true\ntls_ca_path = \"{ca}\"",
+        recorder.address()
+    ))
+    .expect("TLS parameters");
+    let client = super::super::tls::client(&params)
+        .expect("the TLS client")
+        .expect("TLS is on");
+    let socket = std::net::TcpStream::connect(recorder.address()).expect("the connection");
+    let mut connection = client
+        .connection("localhost", socket)
+        .expect("the TLS session");
+    connection
+        .handshake()
+        .expect_err("the listener answers nothing");
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

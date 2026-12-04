@@ -901,6 +901,22 @@ default as a method. The access check occurs before the getter/setter
 capability check: an inaccessible getter or setter remains inaccessible even
 when that accessor exists.
 
+A property declares both accessors, only `GET` (read-only), or only `SET`
+(write-only), as CODESYS allows (online help, "Object: Property"). Inside its
+`SET`, the property's name is the setter's input, the value being written,
+whether or not the property declares a `GET`; it is not a read of the property.
+Elsewhere, a read of a property runs the `GET` of the nearest block of the
+inheritance chain that declares the property with a `GET`, and a write runs the
+`SET` of the nearest block that declares it with a `SET`, as a call of a method
+runs the nearest declaration of the method. A block that declares a base's
+property again with one accessor thus keeps the other from its base. Only a base
+declaration of the same name and type counts: a nearer base that declares the
+name as another kind of member, or with another type, ends the search. An
+inherited accessor is accessible as its own declaration is. A read that reaches
+no `GET` is rejected with "property '<name>' has no getter", and a write that
+reaches no `SET` with "property '<name>' has no setter" (3 December 2026,
+G418).
+
 An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
 signature is rejected. An implementing property must be `PUBLIC` or
@@ -1033,6 +1049,39 @@ NAMESPACE Company
 END_NAMESPACE
 ```
 
+A nested namespace may also be declared by its qualified name, or by a qualified name around
+lexically nested declarations. Every declaration of one qualified name adds to the same namespace, in
+one file or in several, and its elements are named alike whichever form declared them (IEC 61131-3
+Ed.3 §6.9.2, Table 65 and its NOTE). The three declarations below add `TimeTick`, `TimeResolution`
+and `TimeLimit` to the one namespace `Company.Project.Module`, so the first is named
+`Company.Project.Module.TimeTick` from outside and `TimeTick` inside the namespace:
+
+```
+NAMESPACE Company
+  NAMESPACE Project
+    NAMESPACE Module
+      FUNCTION TimeTick : DWORD
+        // ...
+      END_FUNCTION
+    END_NAMESPACE
+  END_NAMESPACE
+END_NAMESPACE
+
+NAMESPACE Company.Project.Module
+  FUNCTION TimeResolution : DWORD
+    // ...
+  END_FUNCTION
+END_NAMESPACE
+
+NAMESPACE Company.Project
+  NAMESPACE Module
+    FUNCTION TimeLimit : DWORD
+      // ...
+    END_FUNCTION
+  END_NAMESPACE
+END_NAMESPACE
+```
+
 ### USING Directive
 
 ```
@@ -1058,7 +1107,19 @@ END_VAR
 2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66)
 3. USING brings names from the referenced namespace into scope (direct members only)
 4. Qualified names can always be used
-5. Name conflicts resolved by qualification
+5. A one-part type name names its nearest declaration (IEC 61131-3 Ed.3 §6.9.1, §6.9.3, §6.9.4, Table 65
+   NOTE, Table 66; docs/IEC_DECISIONS.md, 2026-12-04). The lookup starts at the scope that names the type
+   and goes outward: the POU (a method's or property's own scope, then its block's or class's), each
+   enclosing namespace from the innermost, and the global namespace. At each scope, the scope's own
+   declarations of the name come first, then those that the scope's `USING` directives bring in. A
+   namespace's own declarations are those under its path, the global namespace's those outside every
+   namespace, and a POU has none. A declaration counts the same whichever file of the project holds it: a
+   namespace declared in several files is one namespace. Two different declarations that one scope's
+   directives bring in make the name ambiguous, an error even when an outer scope declares the name;
+   qualification resolves it. A variable or function of the name does not end the lookup. The standard
+   function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
+   name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
+   name
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3
