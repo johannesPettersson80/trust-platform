@@ -470,3 +470,119 @@ fn a_type_name_names_its_nearest_declaration_in_the_running_program() {
     }
     assert_eq!(actual, expected);
 }
+
+/// Three structures named `Shape`, each starting its `kind` at its own value.
+const SHAPE_BASES: &str = r#"
+TYPE Shape : STRUCT kind : INT := 1; END_STRUCT END_TYPE
+
+NAMESPACE Mid
+TYPE Shape : STRUCT kind : INT := 2; END_STRUCT END_TYPE
+END_NAMESPACE
+
+NAMESPACE Lib
+TYPE Shape : STRUCT kind : INT := 3; END_STRUCT END_TYPE
+END_NAMESPACE
+"#;
+
+/// Structures that each extend a `Shape` they name from a different place, and a program that keeps
+/// the `kind` each starts with and the `kind` of a `Mid.Shape` that a derived structure is copied
+/// to. The file's `USING Lib` is in the global namespace.
+const SHAPE_EXTENSIONS: &str = r#"
+USING Lib;
+
+NAMESPACE Mid
+TYPE InNamespace EXTENDS Shape : STRUCT own : INT; END_STRUCT END_TYPE
+END_NAMESPACE
+
+NAMESPACE Mid.Inner
+TYPE InInner EXTENDS Shape : STRUCT own : INT; END_STRUCT END_TYPE
+END_NAMESPACE
+
+NAMESPACE User
+USING Lib;
+TYPE NamespaceUsing EXTENDS Shape : STRUCT own : INT; END_STRUCT END_TYPE
+END_NAMESPACE
+
+TYPE TopLevel EXTENDS Shape : STRUCT own : INT; END_STRUCT END_TYPE
+
+TYPE Qualified EXTENDS Mid.Shape : STRUCT own : INT; END_STRUCT END_TYPE
+
+PROGRAM Main
+VAR
+    inNamespace : Mid.InNamespace;
+    inInner : Mid.Inner.InInner;
+    namespaceUsing : User.NamespaceUsing;
+    topLevel : TopLevel;
+    qualified : Qualified;
+    copied : Mid.Shape;
+    gotInNamespace : INT;
+    gotInInner : INT;
+    gotNamespaceUsing : INT;
+    gotTopLevel : INT;
+    gotQualified : INT;
+    gotCopied : INT;
+END_VAR
+gotInNamespace := inNamespace.kind;
+gotInInner := inInner.kind;
+gotNamespaceUsing := namespaceUsing.kind;
+gotTopLevel := topLevel.kind;
+gotQualified := qualified.kind;
+inNamespace.kind := 20;
+copied := inNamespace;
+gotCopied := copied.kind;
+END_PROGRAM
+"#;
+
+/// Specification 02 §3.5.1 with rule 5 of specification 04 §9: a structure's base is the nearest
+/// declaration of its name from where the structure is declared, in one file and with the bases in
+/// another file alike, and a qualified base the declaration of that name. Worked by hand: the
+/// structure of `Mid` starts at `Mid.Shape`'s 2, and so does the one of `Mid.Inner`, which `Mid`
+/// encloses; the one in `User`, whose `USING Lib` brings in `Lib.Shape`, starts at 3; the global
+/// one at the global `Shape`'s 1, the global namespace's own declaration before its `USING Lib`;
+/// the one that extends `Mid.Shape` at 2; and the structure of `Mid`, its `kind` set to 20 after it
+/// was read, copies 20 to a `Mid.Shape`. Catches a base looked up as a global name: the
+/// structures of `Mid`, `Mid.Inner` and `User` start at the global `Shape`'s 1; and a qualified
+/// base ignored, as the runtime build did before G443, so that its structure has no `kind` and the
+/// build fails ("the member kind is not compiled yet").
+#[test]
+fn a_structures_base_names_its_nearest_declaration_in_the_running_program() {
+    use trust_runtime::value::Value;
+    let one_file = format!("{SHAPE_BASES}{SHAPE_EXTENSIONS}");
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, sources) in [
+        ("one file", vec![one_file.as_str()]),
+        ("two files", vec![SHAPE_BASES, SHAPE_EXTENSIONS]),
+    ] {
+        let read = match TestHarness::from_sources(&sources) {
+            Ok(mut harness) => {
+                harness.cycle();
+                [
+                    "gotInNamespace",
+                    "gotInInner",
+                    "gotNamespaceUsing",
+                    "gotTopLevel",
+                    "gotQualified",
+                    "gotCopied",
+                ]
+                .into_iter()
+                .map(|name| (name, harness.get_output(name)))
+                .collect()
+            }
+            Err(error) => vec![("the build", Some(Value::String(error.to_string().into())))],
+        };
+        actual.push((case, read));
+        expected.push((
+            case,
+            vec![
+                ("gotInNamespace", Some(Value::Int(2))),
+                ("gotInInner", Some(Value::Int(2))),
+                ("gotNamespaceUsing", Some(Value::Int(3))),
+                ("gotTopLevel", Some(Value::Int(1))),
+                ("gotQualified", Some(Value::Int(2))),
+                ("gotCopied", Some(Value::Int(20))),
+            ],
+        ));
+    }
+    assert_eq!(actual, expected);
+}

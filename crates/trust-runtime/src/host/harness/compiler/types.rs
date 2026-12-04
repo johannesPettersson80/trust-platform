@@ -480,7 +480,7 @@ pub(crate) fn resolve_type_name(
 }
 
 /// The type that `name` names in the scopes `scopes`, as [`resolve_type_name`] finds it.
-fn resolve_type_id(
+pub(crate) fn resolve_type_id(
     registry: &trust_hir::types::TypeRegistry,
     name: &str,
     scopes: &NameScopes,
