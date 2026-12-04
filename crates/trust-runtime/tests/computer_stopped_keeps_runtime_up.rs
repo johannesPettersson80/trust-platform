@@ -7,6 +7,8 @@
 //!
 //! The tests need the toolchain of specification 44 §4.6 at TRUST_TOOLCHAIN.
 
+#[path = "computer_stopped_keeps_runtime_up/deploy_check.rs"]
+mod deploy_check;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]

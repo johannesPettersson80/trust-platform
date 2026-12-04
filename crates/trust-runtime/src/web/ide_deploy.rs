@@ -1,9 +1,10 @@
 //! The web IDE's deploy task (specification 11, "Unified Web IDE deploy contract"): the IDE server
-//! builds the active project for the connected runtime's CPU, stops the runtime's program, deploys
-//! the new one through the runtime's web deployment and starts it cold. The browser only confirms,
-//! starts the task and shows its output.
+//! builds the active project for the connected runtime's CPU, has the runtime check the deployment,
+//! stops the runtime's program, deploys the new one through the runtime's web deployment and starts
+//! it cold. The browser only confirms, starts the task and shows its output.
 
 use std::process::Command;
+use std::time::Instant;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -15,10 +16,10 @@ mod targets;
 
 pub(super) use targets::{RemoteRuntime, ThisRuntimeTarget};
 
-/// How many times the task asks for the runtime's state while it waits for the program to stop or
-/// to run, and the pause after each answer: 100 times 100 ms, at least the 10 seconds of the
-/// specification.
-const STATE_POLLS: u32 = 100;
+/// How long the task waits for the program to stop or to run, from its first question for the
+/// runtime's state however long each answer takes, and the pause after each answer that is not the
+/// state it waits for (specification 11, "Unified Web IDE deploy contract").
+const STATE_WAIT: Duration = Duration::from_secs(10);
 const STATE_POLL: Duration = Duration::from_millis(100);
 
 /// The body of `POST /api/ide/deploy`. It has no `Debug`, which would print the password.
@@ -37,9 +38,36 @@ pub(super) trait DeployTarget {
     /// runtime's error.
     fn control(&self, request_type: &str, params: Option<Value>) -> Result<Value, String>;
 
+    /// The answer of the runtime's check of the deployment `request` (specification 11, `POST
+    /// /api/deploy/check`), `None` for a runtime without the check, or why the runtime could not be
+    /// asked.
+    fn check(&self, request: Value) -> Result<Option<Value>, String>;
+
     /// The answer of the runtime's web deployment to `request` (specification 11, "A deployment
     /// through the web interface"), or why the runtime could not be asked.
     fn deploy(&self, request: Value) -> Result<Value, String>;
+}
+
+/// The time that the task's waits measure, and their pauses.
+pub(super) trait Clock {
+    /// The time since an instant that stays the same while the task runs.
+    fn now(&self) -> Duration;
+
+    /// Waits for `duration`.
+    fn pause(&mut self, duration: Duration);
+}
+
+/// The computer's clock, from the instant it holds.
+struct SystemClock(Instant);
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        thread::sleep(duration);
+    }
 }
 
 /// The program that the build gave the deployment.
@@ -90,7 +118,8 @@ fn target_of(platform: &str) -> Option<&str> {
 
 /// Carries out a deployment to `target` (specification 11, "Unified Web IDE deploy contract"):
 /// `build` builds the project for the build target it is given, `log` takes each line of the task's
-/// output and `pause` waits between two questions for the runtime's state.
+/// output and `clock` measures the waits for the runtime's state and pauses between their
+/// questions.
 ///
 /// # Errors
 ///
@@ -100,7 +129,7 @@ pub(super) fn run_deploy(
     target: &dyn DeployTarget,
     build: &mut dyn FnMut(&str) -> Result<BuiltProgram, String>,
     log: &mut dyn FnMut(&str),
-    pause: &mut dyn FnMut(Duration),
+    clock: &mut dyn Clock,
 ) -> Result<(), String> {
     let status = target
         .control("status", None)
@@ -125,6 +154,31 @@ pub(super) fn run_deploy(
     ));
     log(&format!("Building the project for {target_name}..."));
     let built = build(target_name)?;
+    let request = json!({ "program_tpi_b64": built.image_b64, "restart": "cold" });
+
+    // The runtime checks the deployment while its program still runs, so that what it would
+    // refuse ends the task before anything is stopped.
+    log("Checking the deployment with the runtime...");
+    match target.check(request.clone()) {
+        Ok(Some(answer)) if answer["ok"] == json!(true) => {}
+        Ok(Some(answer)) => {
+            return Err(format!(
+                "the runtime refused the deployment when it checked it: {}; nothing was stopped \
+                 or deployed",
+                refusal_of(&answer)
+            ))
+        }
+        Ok(None) => log(
+            "The runtime cannot check a deployment, as a runtime of an earlier release cannot, \
+             so it can refuse the deployment only after its program has stopped.",
+        ),
+        Err(error) => {
+            return Err(format!(
+                "the runtime did not answer the check of the deployment: {error}; nothing was \
+                 stopped or deployed"
+            ))
+        }
+    }
 
     if before.state != "stopped" {
         log("Stopping the runtime's program...");
@@ -134,7 +188,7 @@ pub(super) fn run_deploy(
                 state_now(target)
             ));
         }
-        wait_for(target, "stopped", pause).map_err(|state| {
+        wait_for(target, "stopped", clock).map_err(|state| {
             format!(
                 "the runtime's program did not stop within 10 seconds: it is {}",
                 state.describe()
@@ -143,15 +197,9 @@ pub(super) fn run_deploy(
     }
 
     log("Installing the new program...");
-    let request = json!({ "program_tpi_b64": built.image_b64, "restart": "cold" });
     let refusal = match target.deploy(request) {
         Ok(answer) if answer["ok"] == json!(true) => None,
-        Ok(answer) => Some(
-            answer["error"]
-                .as_str()
-                .unwrap_or("the runtime gave no reason")
-                .to_string(),
-        ),
+        Ok(answer) => Some(refusal_of(&answer)),
         // Without an answer the runtime may have installed the program, so nothing is started
         // again.
         Err(error) => {
@@ -179,7 +227,7 @@ pub(super) fn run_deploy(
     }
 
     log("Starting the new program (cold)...");
-    wait_for(target, "running", pause).map_err(|state| {
+    wait_for(target, "running", clock).map_err(|state| {
         format!(
             "the new program did not start within 10 seconds: it is {}",
             state.describe()
@@ -189,7 +237,18 @@ pub(super) fn run_deploy(
     Ok(())
 }
 
-/// Asks for the runtime's state until it is `wanted`, at most [`STATE_POLLS`] times.
+/// The reason in a refusal `answer` of the runtime.
+fn refusal_of(answer: &Value) -> String {
+    answer["error"]
+        .as_str()
+        .unwrap_or("the runtime gave no reason")
+        .to_string()
+}
+
+/// Asks for the runtime's state until it is `wanted`, for [`STATE_WAIT`] from the first question
+/// however long each answer takes: after each other answer it pauses [`STATE_POLL`], or until the
+/// wait ends when that comes sooner, and asks again, and the first answer that comes once the wait
+/// has ended is the last.
 ///
 /// # Errors
 ///
@@ -197,31 +256,27 @@ pub(super) fn run_deploy(
 fn wait_for(
     target: &dyn DeployTarget,
     wanted: &str,
-    pause: &mut dyn FnMut(Duration),
+    clock: &mut dyn Clock,
 ) -> Result<(), RuntimeState> {
-    let mut last = RuntimeState {
-        state: String::from("unknown"),
-        fault: None,
-    };
-    for _ in 0..STATE_POLLS {
-        match target.control("status", None) {
-            Ok(status) => {
-                last = RuntimeState::of(&status);
-                if last.state == wanted {
-                    return Ok(());
-                }
-            }
+    let end = clock.now() + STATE_WAIT;
+    loop {
+        let last = match target.control("status", None) {
+            Ok(status) => RuntimeState::of(&status),
             // The last state is that the runtime does not answer, not one it reported before.
-            Err(error) => {
-                last = RuntimeState {
-                    state: String::from("not answering"),
-                    fault: Some(error),
-                }
-            }
+            Err(error) => RuntimeState {
+                state: String::from("not answering"),
+                fault: Some(error),
+            },
+        };
+        if last.state == wanted {
+            return Ok(());
         }
-        pause(STATE_POLL);
+        let now = clock.now();
+        if now >= end {
+            return Err(last);
+        }
+        clock.pause(STATE_POLL.min(end - now));
     }
-    Err(last)
 }
 
 /// The runtime's state as it reports it now, or that it does not answer.
@@ -247,8 +302,8 @@ pub(super) fn start_ide_deploy_job(
         let mut log =
             |line: &str| ide_task_append_output(&store, job_id, format!("{line}\n").as_str());
         let mut build = |target: &str| build_for(&project_root, target, &store, job_id);
-        let mut pause = thread::sleep;
-        match run_deploy(&*target, &mut build, &mut log, &mut pause) {
+        let mut clock = SystemClock(Instant::now());
+        match run_deploy(&*target, &mut build, &mut log, &mut clock) {
             Ok(()) => ide_task_finish(&store, job_id, true, "\n[done] deployed\n"),
             Err(error) => {
                 ide_task_finish(

@@ -1,7 +1,7 @@
 //! A deployment to the runtime that serves the web interface (specification 11, "A deployment
-//! through the web interface"): the answer of `POST /api/deploy` once the client is authorized, which
-//! the web IDE's deploy task gives a deployment to this runtime as well (specification 11, "Unified
-//! Web IDE deploy contract").
+//! through the web interface"): the answers of `POST /api/deploy` and of its check, `POST
+//! /api/deploy/check`, once the client is authorized, which the web IDE's deploy task gives a
+//! deployment to this runtime as well (specification 11, "Unified Web IDE deploy contract").
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,13 +9,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Value};
 
 use super::auth_helpers::dispatch_control_request;
-use super::deploy::{apply_deploy, refusal_unless_stopped, DeployRequest};
+use super::deploy::{apply_deploy, check_deploy, refusal_unless_stopped, DeployRequest};
 use super::hmi_display::trends::share_trended_paths;
 use super::hmi_program_check::{check_program_change, ProgramCheck};
 use crate::control::hmi_ports::hmi_exchange;
 use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::bundle::store::BundleStore;
+use crate::hmi::bundle::HmiBundle;
+
+/// A deployment that this runtime admits in any state of the resource: the project folder that it
+/// goes to, and the updated HMI bundle and the broken bindings that it accepts.
+struct Admitted<'a> {
+    bundle_root: &'a Path,
+    hmi: Option<HmiBundle>,
+    broken: Vec<Value>,
+}
 
 /// What a deployment to this runtime reaches: its control state, its project folder and its HMI.
 pub(super) struct ThisRuntime<'a> {
@@ -34,24 +43,13 @@ impl ThisRuntime<'_> {
         payload: DeployRequest,
         request_token: Option<&str>,
     ) -> (u16, Value) {
-        let Some(bundle_root) = self.bundle_root else {
-            return (
-                400,
-                json!({ "ok": false, "error": "project folder unavailable" }),
-            );
-        };
-        // The new program is checked against the HMI's bindings first (specification 39 §16.4
-        // item 6), so a deployment that would break them is answered with them in any state.
-        let exchange = hmi_exchange(self.control_state);
-        let (hmi, broken) = match check_program_change(
-            &payload,
-            self.control_state.program_image().as_deref(),
-            self.hmi_store,
-            self.hmi_access,
-            &exchange.remote_values.catalogue(),
-        ) {
-            ProgramCheck::Proceed { hmi, broken } => (hmi, broken),
-            ProgramCheck::Refuse { status, body } => return (status, body),
+        let Admitted {
+            bundle_root,
+            hmi,
+            broken,
+        } = match self.admitted(&payload) {
+            Ok(admitted) => admitted,
+            Err(refusal) => return refusal,
         };
         // A deployment installs a program, so it is accepted only while the resource is Stopped,
         // as `program.install` is (specification 34 §11.2). A refusal writes nothing.
@@ -65,7 +63,7 @@ impl ThisRuntime<'_> {
         let hmi = hmi.map(|bundle| match self.hmi_store.activate(&bundle) {
             Ok(versions) => {
                 self.hmi_generation.fetch_add(1, Ordering::AcqRel);
-                share_trended_paths(self.hmi_store, &exchange);
+                share_trended_paths(self.hmi_store, &hmi_exchange(self.control_state));
                 let short =
                     |version: Option<String>| version.map(|version| version[..16].to_string());
                 json!({ "active": short(versions.active), "previous": short(versions.previous) })
@@ -92,5 +90,46 @@ impl ThisRuntime<'_> {
                 "broken": broken,
             }),
         )
+    }
+
+    /// The answer to a check of the deployment `payload` (specification 11, `POST
+    /// /api/deploy/check`): in any state of the resource, the answer that the deployment would get
+    /// while the resource is Stopped, short of what writing the files can refuse. It writes nothing
+    /// and restarts nothing.
+    pub(super) fn check(&self, payload: &DeployRequest) -> (u16, Value) {
+        let bundle_root = match self.admitted(payload) {
+            Ok(admitted) => admitted.bundle_root,
+            Err(refusal) => return refusal,
+        };
+        match check_deploy(bundle_root, payload) {
+            Ok(()) => (200, json!({ "ok": true })),
+            Err(error) => (200, json!({ "ok": false, "error": error.to_string() })),
+        }
+    }
+
+    /// The deployment of `payload` as this runtime admits it, or the answer that refuses it in any
+    /// state: a runtime without a project folder, or a program that breaks the HMI's bindings
+    /// (specification 39 §16.4 item 6).
+    fn admitted(&self, payload: &DeployRequest) -> Result<Admitted<'_>, (u16, Value)> {
+        let Some(bundle_root) = self.bundle_root else {
+            return Err((
+                400,
+                json!({ "ok": false, "error": "project folder unavailable" }),
+            ));
+        };
+        match check_program_change(
+            payload,
+            self.control_state.program_image().as_deref(),
+            self.hmi_store,
+            self.hmi_access,
+            &hmi_exchange(self.control_state).remote_values.catalogue(),
+        ) {
+            ProgramCheck::Proceed { hmi, broken } => Ok(Admitted {
+                bundle_root,
+                hmi,
+                broken,
+            }),
+            ProgramCheck::Refuse { status, body } => Err((status, body)),
+        }
     }
 }

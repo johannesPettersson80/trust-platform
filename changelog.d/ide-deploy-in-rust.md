@@ -1,9 +1,13 @@
 ### Fixed
 
 - The browser IDE's **Deploy** now deploys. The IDE server builds the project for the connected
-  runtime's CPU, stops the runtime's program, installs the new program and starts it cold, and the
-  task panel shows each step. One deployment runs at a time: while one runs, another is refused with
-  the running task's number. Before, the browser sent the project's sources without a program, so a
+  runtime's CPU, has the runtime check the deployment (`POST /api/deploy/check`), stops the
+  runtime's program, installs the new program and starts it cold, and the task panel shows each
+  step. A deployment that the runtime refuses when it checks it, such as an unsigned program under a
+  signature policy, ends with the refusal while the program keeps running; a runtime of an earlier
+  release, which has no check, is named so in the task's output. The task waits at most 10 seconds
+  for the program to stop and for the new one to run, however slowly the runtime answers. One
+  deployment runs at a time: while one runs, another is refused with the running task's number. Before, the browser sent the project's sources without a program, so a
   running runtime refused every deployment and a stopped one started its old program
   again. A refused deployment now starts the program that ran before again with a warm restart. The
   deployment is decided in Rust behind `POST /api/ide/deploy` (specification 11, "Unified Web IDE

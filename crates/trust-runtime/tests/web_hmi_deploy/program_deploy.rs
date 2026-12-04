@@ -84,6 +84,27 @@ fn a_program_deployment_that_would_break_bindings_lists_them_and_changes_nothing
     assert!(!root.join("src/main.st").exists(), "nothing was written");
 }
 
+/// Specification 11, `POST /api/deploy/check`, and specification 39 §16.4 item 6: the check of a
+/// program deployment that would break the HMI's bindings answers as the deployment does, in any
+/// state, with the bindings, and writes nothing. Catches a check that leaves out the binding check,
+/// so that the web IDE's deploy task stops the program for a deployment that the runtime then
+/// refuses (G420).
+#[test]
+fn the_check_of_a_program_deployment_that_would_break_bindings_answers_as_the_deployment() {
+    let plant = plant("program-breaks-check", WebAuthMode::Local, None);
+    let body = json!({
+        "program_tpi_b64": image_of(RENAMED),
+        "sources": [{ "path": "src/main.st", "content": RENAMED }],
+    });
+    let (checked_status, checked, _) =
+        post(&plant.running.base, "/api/deploy/check", body.clone(), &[]);
+    let written = plant_root(&plant).join("src/main.st").exists();
+    let (status, answer, _) = post(&plant.running.base, "/api/deploy", body, &[]);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!((checked_status, &checked), (status, &answer));
+    assert!(!written, "the check wrote nothing");
+}
+
 #[test]
 fn the_program_deploys_together_with_an_updated_bundle() {
     let plant = plant("program-with-hmi", WebAuthMode::Local, None);
