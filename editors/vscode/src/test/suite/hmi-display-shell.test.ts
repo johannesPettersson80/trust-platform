@@ -444,4 +444,21 @@ suite("HMI display: browser shell", () => {
     assert.ok(element.textContent?.includes("the project has no page `missing`"), element.textContent ?? "");
     assert.strictEqual(host.sockets.length, 0);
   });
+
+  test("a refusal that says what to do shows it under the refusal, and opens no stream", async () => {
+    // Specification 11, §6.9.7 (checklist G425): a refusal of `local` authentication carries a hint,
+    // which the page shows; a browser that opened the runtime by the computer's name saw only
+    // "unauthorized" before.
+    const hint =
+      "local authentication admits only a browser or program on the runtime's own computer that opens it as " +
+      'localhost or 127.0.0.1 with the same port; to open it under another name or from another computer, set auth = "token" ' +
+      "under [runtime.web] in runtime.toml";
+    const host = new FakeHost("/hmi/overview", { status: 401, body: { ok: false, error: "unauthorized", hint } });
+    const element = container();
+    await startDisplay(element, host, drawing);
+    host.paint();
+    assert.ok(element.textContent?.includes("unauthorized"), element.textContent ?? "");
+    assert.ok(element.textContent?.includes(hint), element.textContent ?? "");
+    assert.strictEqual(host.sockets.length, 0);
+  });
 });

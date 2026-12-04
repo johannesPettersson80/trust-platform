@@ -66,6 +66,10 @@ pub(super) fn handle_ops_route(
                     return OpsRouteOutcome::Handled;
                 }
             };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, false) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         // The same rules and refusals as `pair.start` (specification 11 §6.9.6).
         let body = match pairing {
             Some(store) => match PairingService::start(store, store.now_secs()) {
@@ -83,6 +87,10 @@ pub(super) fn handle_ops_route(
         return OpsRouteOutcome::Handled;
     }
     if *method == Method::Post && url == "/api/pair/claim" {
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let payload: serde_json::Value = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
         {
             Ok(value) => value,
@@ -194,6 +202,10 @@ pub(super) fn handle_ops_route(
                 return OpsRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response =
@@ -236,6 +248,10 @@ pub(super) fn handle_ops_route(
                 return OpsRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, web_tls_enabled, false) {
+            let _ = request.respond(response);
+            return OpsRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response =

@@ -12,10 +12,10 @@ use super::web_io_config_integration_part_21::{create_runtime_project, io_toml, 
 use super::*;
 use std::path::Path;
 
-const JSON: (&str, &str) = ("Content-Type", "application/json");
-const TEXT: (&str, &str) = ("Content-Type", "text/plain");
+pub(super) const JSON: (&str, &str) = ("Content-Type", "application/json");
+pub(super) const TEXT: (&str, &str) = ("Content-Type", "text/plain");
 /// The `Origin` that a browser sends with a request of another site's page.
-const FOREIGN_ORIGIN: (&str, &str) = ("Origin", "http://evil.example");
+pub(super) const FOREIGN_ORIGIN: (&str, &str) = ("Origin", "http://evil.example");
 /// The program that a source write would save.
 const CHANGED_SOURCE: &str = "PROGRAM Main\nVAR\n  x : INT := 42;\nEND_VAR\nEND_PROGRAM\n";
 /// The parameters of the Modbus TCP driver that an I/O write would save.
@@ -54,7 +54,23 @@ fn get(base: &str, route: &str) -> Value {
 }
 
 /// The status and JSON answer of `POST <route>` with `headers` and `body`.
-fn post(base: &str, route: &str, headers: &[(&str, &str)], body: &Value) -> (u16, Value) {
+pub(super) fn post(
+    base: &str,
+    route: &str,
+    headers: &[(&str, &str)],
+    body: &Value,
+) -> (u16, Value) {
+    post_text(base, route, headers, &body.to_string())
+}
+
+/// The status and JSON answer of `POST <route>` with `headers` and the body `text`, which need not
+/// be JSON; an answer that is not JSON is `Value::Null`.
+pub(super) fn post_text(
+    base: &str,
+    route: &str,
+    headers: &[(&str, &str)],
+    text: &str,
+) -> (u16, Value) {
     let mut request = ureq::post(&format!("{base}{route}"))
         .config()
         .http_status_as_error(false)
@@ -63,7 +79,7 @@ fn post(base: &str, route: &str, headers: &[(&str, &str)], body: &Value) -> (u16
         request = request.header(*name, *value);
     }
     let mut response = request
-        .send(body.to_string().as_str())
+        .send(text)
         .unwrap_or_else(|error| panic!("POST {route}: {error}"));
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().unwrap_or_default();

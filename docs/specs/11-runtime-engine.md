@@ -3164,6 +3164,26 @@ The deprecated `config-ui serve` alias emits its deprecation warning before
 entering this same standalone-IDE validation and startup path; it does not own
 a second project-selection or server mode.
 
+The standalone IDE keeps one live connection to a runtime, whose Runtime Cloud
+state the workspace's Runtime Cloud view shows over the topology of its
+configuration (`/api/config-ui/live/*`). `GET /api/config-ui/live/targets`
+(Viewer) lists the saved targets; `POST /api/config-ui/live/targets` and
+`POST /api/config-ui/live/targets/remove` (Engineer) save and remove one; and
+`POST /api/config-ui/live/connect` (Engineer) connects to the target that its
+body names, or else to the connected one, with the token that its body gives,
+or else the request's own. The POSTs take the admission rules of section 6.9.7.
+A target is a runtime's web origin: `http://` (the default) or `https://`, a
+host and an optional port. The server keeps the token for the target it was
+given for: a connection to another target without a token sends none, and
+removing the connected target forgets it. `GET /api/config-ui/live/state`
+(Viewer) reads the connected target's Runtime Cloud state, with its token, and
+changes no connection: a `target` query that names another runtime, or any
+runtime while none is connected, is refused with 400 and `live_state_failed`,
+and nothing is sent. (3 December 2026, checklist G428: the state read connected
+to the target that its query named and sent it the kept token, so another
+site's page could take the token with an image request, and a connection to
+another target sent it the previous target's token.)
+
 ##### Runtime conformance case runner
 
 `trust-runtime conformance` consumes an explicit suite directory or the
@@ -6678,7 +6698,11 @@ Session removal is atomic across session authority, frontend telemetry,
 analysis cache, and every document's open-handle set. Expiry removes entries
 whose deadline is less than or equal to the current second and leaves later
 deadlines intact. Generated session tokens are URL-safe unpadded encodings of
-32 random bytes.
+32 bytes from the operating-system secure random source. If that source fails,
+`POST /api/ide/session` issues no session and answers with HTTP status 500; it
+never substitutes zero-filled bytes or another predictable token. (3 December
+2026, checklist G429: the token was then 32 zero bytes, the same for every
+session.)
 
 The standalone IDE resource contract is:
 
@@ -6845,9 +6869,16 @@ shows a build's; it decides nothing of the deployment itself.
 `POST /api/ide/deploy` needs an Editor session and the web interface's Admin
 access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
 `target` is `null` for the runtime that serves the IDE and otherwise the other
-runtime's web address (`host:port`, or a URL with `http://` or `https://`),
-and the optional `auth_basic` is the `{username, password}` that the panel
-connected with. The task sends both to the other runtime with the request's
+runtime's web origin: `host:port`, or `http://` or `https://` with a host and
+an optional port and at most one terminal slash, the host and port as
+`/api/probe` takes them. Anything more, a path, a query, a fragment or
+user-info included, is refused with 400 and `invalid target` before a task
+starts, and nothing is sent. `/api/control/proxy`, which forwards the Online
+panel's `control_request` to the runtime its `target` names, takes the target
+by the same rule and refuses another with the same answer (3 December 2026,
+checklist G427b: both appended their route to the target as given, so a path
+or a fragment there chose another route of that runtime). The optional
+`auth_basic` is the `{username, password}` that the panel connected with. The task sends both to the other runtime with the request's
 access token, as `/api/control/proxy` sends them. Both name the other runtime
 in `Host` and `Origin` (its address as given, with its scheme), so that it
 admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
@@ -7738,6 +7769,15 @@ Role authorization follows the hierarchy in section 6.9.5. An authenticated
 role below the route requirement returns `forbidden`; absent authority returns
 `unauthorized`. Both denials are JSON objects with `ok: false` and the stable
 error text, use `application/json`, and return HTTP 403 and 401 respectively.
+When `local` mode refuses a client that is not local, the denial also carries
+`hint`, which says what to do: "local authentication admits only a browser or
+program on the runtime's own computer that opens it as localhost or 127.0.0.1
+with the same port; to open it under another name or from another computer,
+set auth = "token" under [runtime.web] in runtime.toml". The Web IDE shows the
+hint in the message of a failed start, and the HMI page shows it under its
+refusal. (3 December 2026, checklist G425: Debian, Ubuntu and Raspberry Pi OS
+resolve the computer's own name to 127.0.1.1, so a browser on the runtime's
+computer that opened it by that name got a bare `unauthorized` after G423.)
 The accepted token value is forwarded to control dispatch. A server-owned
 internal control token is used only when the web request supplied no token; it
 must not replace an explicit token.
@@ -7823,6 +7863,14 @@ before parsing or dispatch:
   malformed JSON body without unbounded allocation. A body of exactly the
   limit is parsed; a larger body returns HTTP 413. Empty or malformed JSON
   returns HTTP 400. Limit arithmetic is overflow-safe for every `usize` value.
+
+Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
+rules, with JSON required, before its session or authentication check: the
+route that opens a session, the routes that change the project, and the
+analysis routes, which send a document in their body and change nothing. (3
+December 2026, checklist G419c: only `/api/ide/deploy` took them, so in `local`
+authentication another site's page could open sessions of the IDE and push the
+IDE's own open session out of its sixteen.)
 
 POST-policy denials are JSON with `Content-Type: application/json`, `ok:
 false`, a stable `denial_code`, and the documented error text. Admission proves

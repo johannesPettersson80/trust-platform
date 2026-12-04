@@ -3104,7 +3104,10 @@
     setSpeech(data?.texts ?? {}, data?.language ?? "en");
     container.ownerDocument.documentElement.setAttribute("lang", data?.language ?? "en");
     if (answer.status !== 200 || !data?.screen || !data.page) {
-      const lines = (data?.errors ?? []).map((error) => `${error.file}:${error.line}: ${error.message}`);
+      const lines = [
+        ...data?.hint ? [data.hint] : [],
+        ...(data?.errors ?? []).map((error) => `${error.file}:${error.line}: ${error.message}`)
+      ];
       const heading = data?.error ?? (lines.length > 0 ? say("This page does not load") : say("There is no page to show"));
       showMessage(container, drawing, heading, lines);
       return;
