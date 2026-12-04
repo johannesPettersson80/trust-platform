@@ -1,5 +1,7 @@
 include!("web_ide_integration/helpers.rs");
 
+#[path = "web_ide_integration/post_admission.rs"]
+mod post_admission;
 #[path = "web_ide_integration/web_ide_integration_part_01.rs"]
 mod web_ide_integration_part_01;
 #[path = "web_ide_integration/web_ide_integration_part_02.rs"]
@@ -16,3 +18,5 @@ mod web_ide_integration_part_08;
 mod web_ide_integration_part_09;
 #[path = "web_ide_integration/web_ide_integration_part_10.rs"]
 mod web_ide_integration_part_10;
+#[path = "web_ide_integration/web_ide_integration_part_11.rs"]
+mod web_ide_integration_part_11;

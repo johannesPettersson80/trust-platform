@@ -110,6 +110,15 @@ pub(super) fn run_deploy(
     let target_name = target_of(platform).ok_or_else(|| {
         format!("the runtime runs on '{platform}', whose programs the IDE does not build")
     })?;
+    // A runtime whose `shutdown` ends its process could not start a program again (specification
+    // 11, `status`), so its running program is not stopped.
+    let program_control = status["program_control"].as_str().unwrap_or("unreported");
+    if before.state != "stopped" && program_control != "keeps_control" {
+        return Err(format!(
+            "the runtime reports program_control '{program_control}': stopping its program would \
+             end its process, so nothing is deployed; update the runtime to this release"
+        ));
+    }
     log(&format!(
         "The runtime runs on {platform}, and its program is {}.",
         before.describe()
@@ -119,9 +128,12 @@ pub(super) fn run_deploy(
 
     if before.state != "stopped" {
         log("Stopping the runtime's program...");
-        target
-            .control("shutdown", None)
-            .map_err(|error| format!("the runtime did not stop its program: {error}"))?;
+        if let Err(error) = target.control("shutdown", None) {
+            return Err(format!(
+                "the runtime did not answer the stop: {error}; its program is {}",
+                state_now(target)
+            ));
+        }
         wait_for(target, "stopped", pause).map_err(|state| {
             format!(
                 "the runtime's program did not stop within 10 seconds: it is {}",
@@ -140,17 +152,30 @@ pub(super) fn run_deploy(
                 .unwrap_or("the runtime gave no reason")
                 .to_string(),
         ),
-        Err(error) => Some(error),
+        // Without an answer the runtime may have installed the program, so nothing is started
+        // again.
+        Err(error) => {
+            return Err(format!(
+                "the runtime did not answer the deployment: {error}; its program is {}",
+                state_now(target)
+            ))
+        }
     };
     if let Some(refusal) = refusal {
+        let mut error = format!("the runtime refused the deployment: {refusal}");
         // A refused deployment writes nothing, so the program that ran is still installed.
         if before.state == "running" {
             log("Starting the program that ran before again (warm)...");
-            if let Err(error) = target.control("restart", Some(json!({ "mode": "warm" }))) {
-                log(&format!("The runtime did not restart its program: {error}"));
+            if let Err(restart) = target.control("restart", Some(json!({ "mode": "warm" }))) {
+                log(&format!(
+                    "The runtime did not restart its program: {restart}"
+                ));
+                error.push_str(&format!(
+                    "; the runtime did not restart its program: {restart}"
+                ));
             }
         }
-        return Err(format!("the runtime refused the deployment: {refusal}"));
+        return Err(error);
     }
 
     log("Starting the new program (cold)...");
@@ -179,15 +204,32 @@ fn wait_for(
         fault: None,
     };
     for _ in 0..STATE_POLLS {
-        if let Ok(status) = target.control("status", None) {
-            last = RuntimeState::of(&status);
-            if last.state == wanted {
-                return Ok(());
+        match target.control("status", None) {
+            Ok(status) => {
+                last = RuntimeState::of(&status);
+                if last.state == wanted {
+                    return Ok(());
+                }
+            }
+            // The last state is that the runtime does not answer, not one it reported before.
+            Err(error) => {
+                last = RuntimeState {
+                    state: String::from("not answering"),
+                    fault: Some(error),
+                }
             }
         }
         pause(STATE_POLL);
     }
     Err(last)
+}
+
+/// The runtime's state as it reports it now, or that it does not answer.
+fn state_now(target: &dyn DeployTarget) -> String {
+    match target.control("status", None) {
+        Ok(status) => RuntimeState::of(&status).describe(),
+        Err(error) => format!("unknown, as the runtime does not answer ({error})"),
+    }
 }
 
 /// Starts the deploy task of the project in `project_root` to `target`, as a task of the IDE, unless

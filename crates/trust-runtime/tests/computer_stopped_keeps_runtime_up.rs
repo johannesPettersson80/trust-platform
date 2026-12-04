@@ -9,6 +9,8 @@
 
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
+#[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]
+mod simulation_time;
 
 use std::fs;
 use std::time::Duration;

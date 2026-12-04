@@ -321,7 +321,7 @@ fn each_variable_says_whether_a_binding_may_write_it() {
 /// Specification 39, §7.1: the picker never offers a variable the binding checks would refuse.
 #[test]
 fn a_write_target_is_offered_exactly_when_the_binding_checks_accept_it() {
-    use crate::hmi::binding_checks::check_page;
+    use crate::hmi::binding_checks::{check_page, Program};
     use crate::hmi::catalogue::{Catalogue, ValueKind};
     use crate::hmi::page_files::parse_page;
     for sources in [&[PROGRAM][..], &[WRITES][..]] {
@@ -344,8 +344,10 @@ fn a_write_target_is_offered_exactly_when_the_binding_checks_accept_it() {
             let problems = check_page(
                 &page,
                 Catalogue::shipped(),
-                &metadata,
-                declarations.storage(),
+                &Program {
+                    metadata: &metadata,
+                    storage: declarations.storage(),
+                },
             );
             assert_eq!(
                 node.writable,

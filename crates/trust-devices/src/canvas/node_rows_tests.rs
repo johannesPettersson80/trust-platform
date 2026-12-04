@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::tests::{answered, connection, endpoint, fleet_of, runtime};
 use super::{CanvasFleet, ExternalView, FleetHostView};
-use crate::view::types::{Look, Row, Tone};
+use crate::view::types::{ArrowAt, Look, Row, Tone};
 
 /// The canvas's clock in these tests, in milliseconds since the Unix epoch.
 const NOW_MS: u64 = 1_800_000_000_000;
@@ -43,6 +43,20 @@ fn fleet(report: Value) -> CanvasFleet {
 fn with_status(mut runtime: Value, status: &Value) -> Value {
     runtime["control_status"] = json!({ "ok": status });
     runtime
+}
+
+/// The fleet of the runtime at 10.0.0.5 that answered with `report`, and whose `status` answer
+/// says that its program runs: a runtime is running only from that evidence (specification 25
+/// §5.5).
+fn running_fleet(report: Value) -> CanvasFleet {
+    fleet_of(json!({
+        "primary": with_status(
+            answered("tcp://10.0.0.5:9901", "Line 1", report),
+            &json!({ "state": "running" }),
+        ),
+        "run_mode": "online",
+        "now_ms": NOW_MS,
+    }))
 }
 
 /// Each row's label and value.
@@ -135,6 +149,10 @@ fn a_container_shows_its_image_state_and_runtimes() {
     }]);
     let fleet = fleet(boxed);
     let container = &host(&fleet, "host:plc-01").containers[0];
+    assert_eq!(
+        pairs(&container.hover),
+        vec![("Image", "trust/runtime:0.44"), ("State", "running")]
+    );
     assert_eq!(
         pairs(&container.summary),
         vec![
@@ -284,6 +302,196 @@ fn the_add_flows_draft_is_worded_as_a_draft() {
             draft.hover_text.as_str()
         ),
         (true, "DRAFT", "Pending — Draft: configure and Apply")
+    );
+    // Its band reads `DRAFT`, its inspector's kind `Draft`, and its hover card shows its role,
+    // state and detail; its protocol is the one the user drops, which the tile's title names.
+    assert_eq!(
+        (draft.role_word.as_str(), draft.role_caption.as_str()),
+        ("DRAFT", "Draft")
+    );
+    let hover: Vec<(&str, &str)> = draft
+        .hover
+        .iter()
+        .map(|row| (row.label.as_str(), row.value.as_str()))
+        .collect();
+    assert_eq!(
+        hover,
+        [
+            ("Role", "DRAFT"),
+            ("State", "Pending"),
+            ("Detail", "Draft: configure and Apply")
+        ]
+    );
+}
+
+#[test]
+fn every_node_carries_the_panels_hover_rows_and_role_words() {
+    // Specification 25 §5.12, §5.13 and §5.15: each node's hover card says what the panel's hover
+    // card of the item says: a computer's host name, system, state and counts; a runtime's state,
+    // address, connections and detail; a connection's protocol, role and state and its detail; a
+    // system's presents, state and scope. A connection's band shows its role word (`PUB/SUB` for
+    // MQTT, `DRAFT` for a draft) and its inspector's kind the caption (`Pub/Sub`, `Peer`). A wrong
+    // implementation keeps the canvas's raw rows (`health: connected`) or its own role words.
+    let fleet = running_fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker link",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mesh:0",
+                "mesh",
+                "Mesh",
+                "pending",
+                "Two configured peers.",
+            ),
+        ],
+        &json!([{
+            "id": "link:broker", "from": "endpoint:RESOURCE:mqtt:0", "to": "external:broker",
+            "protocol": "mqtt", "role": "client", "direction": "outbound", "same_host": false,
+            "status": "connected", "secure": false,
+        }]),
+        &json!([{ "id": "external:broker", "name": "Broker", "kind": "broker", "direction": "outbound" }]),
+    ));
+    assert_eq!(
+        pairs(&host(&fleet, "host:plc-01").hover),
+        vec![
+            ("Host name", "plc-01"),
+            ("System", "Linux x86_64"),
+            ("State", "Reachable"),
+            ("Runtimes", "1"),
+            ("Connections", "2"),
+        ]
+    );
+    let line = runtime(&fleet, "line");
+    assert_eq!(
+        pairs(&line.hover),
+        vec![
+            ("State", "Running"),
+            ("Address", "10.0.0.5:9901"),
+            ("Connections", "2"),
+            ("Detail", "Running."),
+        ]
+    );
+    let broker_link = connection(line, "Broker link");
+    assert_eq!(
+        (
+            broker_link.role_word.as_str(),
+            broker_link.role_caption.as_str()
+        ),
+        ("PUB/SUB", "Pub/Sub")
+    );
+    assert_eq!(
+        pairs(&broker_link.hover),
+        vec![
+            ("Protocol", "MQTT"),
+            ("Role", "PUB/SUB"),
+            ("State", "Connected"),
+            ("Detail", "Up."),
+        ]
+    );
+    let mesh = connection(line, "Mesh");
+    assert_eq!(
+        (mesh.role_word.as_str(), mesh.role_caption.as_str()),
+        ("DRAFT", "Peer")
+    );
+    assert_eq!(
+        pairs(&external(&fleet, "external:broker").hover),
+        vec![
+            ("Presents", "MQTT broker"),
+            ("State", "Connected"),
+            ("Scope", "external system"),
+        ]
+    );
+}
+
+#[test]
+fn a_link_points_its_arrow_by_its_direction() {
+    // Specification 25 §5.7: the arrow points at the counterpart for `outbound` traffic, at the
+    // runtime's end for `inbound` traffic, and a link of another direction, such as
+    // `publish_subscribe`, has none. A wrong implementation guesses it from the runtime's role (an
+    // MQTT client's publish/subscribe link would point outward) or draws every link outward.
+    let link = |id: &str, from: &str, to: &str, protocol: &str, role: &str, direction: &str| {
+        json!({
+            "id": id, "from": from, "to": to, "protocol": protocol, "role": role,
+            "direction": direction, "same_host": false, "status": "connected", "secure": false,
+        })
+    };
+    let system = |id: &str, name: &str| json!({ "id": id, "name": name, "kind": "server", "direction": "outbound" });
+    let fleet = fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:opcua_client:0",
+                "opcua_client",
+                "PLC A link",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:opcua:0",
+                "opcua",
+                "Server",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:mqtt:0",
+                "mqtt",
+                "Broker link",
+                "connected",
+                "Up.",
+            ),
+        ],
+        &json!([
+            link(
+                "link:plc-a",
+                "endpoint:RESOURCE:opcua_client:0",
+                "external:plc-a",
+                "opcua_client",
+                "client",
+                "outbound"
+            ),
+            link(
+                "link:scada",
+                "endpoint:RESOURCE:opcua:0",
+                "external:scada",
+                "opcua",
+                "server",
+                "inbound"
+            ),
+            link(
+                "link:broker",
+                "endpoint:RESOURCE:mqtt:0",
+                "external:broker",
+                "mqtt",
+                "client",
+                "publish_subscribe"
+            ),
+        ]),
+        &json!([
+            system("external:plc-a", "PLC A"),
+            system("external:scada", "SCADA"),
+            system("external:broker", "Broker")
+        ]),
+    ));
+    let arrow = |to: &str| {
+        fleet
+            .links
+            .iter()
+            .find(|link| link.to == to)
+            .unwrap_or_else(|| panic!("a link to {to} in {:?}", fleet.links))
+            .arrow
+    };
+    assert_eq!(
+        [
+            arrow("external:plc-a"),
+            arrow("external:scada"),
+            arrow("external:broker")
+        ],
+        [ArrowAt::To, ArrowAt::From, ArrowAt::None]
     );
 }
 

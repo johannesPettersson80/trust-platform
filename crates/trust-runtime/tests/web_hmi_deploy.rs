@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use trust_runtime::config::WebAuthMode;
-use trust_runtime::control::ControlAuditEvent;
+use trust_runtime::control::{ControlAuditEvent, SourceFile};
 use trust_runtime::hmi::access::config::{hmi_access_from_runtime_toml, HmiAccessConfig, HmiUser};
 use trust_runtime::hmi::access::password::{hash_password, PasswordHash};
 use trust_runtime::hmi::bundle::HmiBundle;
@@ -199,6 +199,69 @@ fn a_valid_bundle_activates_in_one_step() {
     let data = page_data(&plant.running.base, &[]);
     assert_eq!(data["page"]["model"]["title"], json!("Second"));
     assert_eq!(data["bundle"], json!(second.short_version()));
+}
+
+/// Specification 39, §16.2 item 2: a bundle is checked against the program the runtime runs, by
+/// its image's tables, never against the project's source files, which after the installation of
+/// an image built elsewhere need not be its sources. Here the sources declare `Main.Extra` and no
+/// `Main.Level`; the program that runs declares `Main.Level` and no `Main.Extra`. Catches a check
+/// that reads the sources: it accepts `Main.Extra` and refuses `Main.Level`.
+#[test]
+fn a_bundle_is_checked_against_the_running_program_never_the_project_sources() {
+    let plant = plant("deploy-running-program", WebAuthMode::Local, None);
+    plant.running.control.sources.replace(vec![SourceFile {
+        id: 1,
+        path: std::path::PathBuf::from("source-0.st"),
+        text: "PROGRAM Main\nVAR\n    Extra : REAL;\nEND_VAR\nEND_PROGRAM\n".to_string(),
+    }]);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/hmi/deploy",
+        bundle("Extra", "Main.Extra").to_json(),
+        &[],
+    );
+    assert_eq!(status, 422, "{answer}");
+    assert_eq!(
+        answer["problems"][0]["message"],
+        json!("\"Main.Extra\" is not a variable of the program"),
+        "{answer}"
+    );
+    let level = bundle("Level", "Main.Level");
+    let (status, answer, _) = post(&plant.running.base, "/api/hmi/deploy", level.to_json(), &[]);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["active"], json!(level.short_version()), "{answer}");
+}
+
+/// Specification 39, §16.2 item 2: while the runtime holds no program, a bundle is refused with 503,
+/// since there is no running program to check it against, and the active bundle stays. Catches a
+/// bundle activated unchecked, one checked against nothing and refused for each binding (422),
+/// and a refusal that changes the active bundle.
+#[test]
+fn a_bundle_is_refused_while_the_runtime_holds_no_program() {
+    let root = project(
+        "deploy-no-program",
+        &[
+            ("runtime.toml", RUNTIME_TOML),
+            ("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n"),
+        ],
+    );
+    let first = bundle("First", "Main.Level");
+    first.write(&root).expect("the first bundle");
+    let running = start_holding_no_program(&root, PROGRAM);
+    let (status, answer, _) = post(
+        &running.base,
+        "/api/hmi/deploy",
+        bundle("Second", "Main.Level").to_json(),
+        &[],
+    );
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(
+        answer,
+        json!({ "ok": false, "error": "the running program cannot be read" })
+    );
+    let data = page_data(&running.base, &[]);
+    assert_eq!(data["page"]["model"]["title"], json!("First"), "{data}");
+    assert_eq!(data["bundle"], json!(first.short_version()), "{data}");
 }
 
 #[test]

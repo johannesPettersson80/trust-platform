@@ -122,12 +122,17 @@ device, by pairing. It starts from tutorial 13's project.
 
     The answer is a six-digit code and the second at which it expires, five minutes later, such as
     `{"code":"123456","expires_at":1795778190}`. On the other device, claim it with the code; the
-    claim needs no token. Replace `<plc-address>` and the code:
+    claim needs no token. Replace `<plc-address>`, in both places, and the code:
 
     ```bash
     curl -k -s -X POST https://<plc-address>:18084/api/pair/claim -H 'Content-Type: application/json' \
-      -d '{"code":"123456"}'
+      -H 'Origin: https://<plc-address>:18084' -d '{"code":"123456"}'
     ```
+
+    The runtime takes a request that changes it from another computer only when its `Origin` names
+    the runtime's own address, `https://` and the host and port of the request (specification 11).
+    A web page of another site, which the browser sends with that site's `Origin`, is refused with
+    HTTP status 403, so it can neither claim a code nor change the PLC.
 
     The answer, `{"token":"..."}`, holds the device's own token, 43 characters. It has the Operator
     role: a status request with it answers `"role":"operator"`, with the reason `Operator role —

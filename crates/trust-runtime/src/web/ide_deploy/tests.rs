@@ -9,11 +9,15 @@ use super::*;
 const IMAGE_B64: &str = "aW1hZ2U=";
 
 /// A runtime that answers `status` with the next of its states, holding the last one, and records
-/// each request it is given.
+/// each request it is given. A state written `!<error>` is a `status` that fails with the error.
 struct FakeRuntime {
     platform: &'static str,
+    /// The `program_control` that `status` reports; `None` for an older runtime that reports none.
+    program_control: Option<&'static str>,
     states: RefCell<Vec<(&'static str, Option<&'static str>)>>,
     deploy_answer: Value,
+    /// The requests that fail, each with its error.
+    failing: Vec<(&'static str, &'static str)>,
     requests: RefCell<Vec<String>>,
 }
 
@@ -23,10 +27,31 @@ impl FakeRuntime {
     fn new(platform: &'static str, states: &[&'static str], deploy_answer: Value) -> Self {
         Self {
             platform,
+            program_control: Some("keeps_control"),
             states: RefCell::new(states.iter().map(|state| (*state, None)).collect()),
             deploy_answer,
+            failing: Vec::new(),
             requests: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The runtime with its `status` reporting `program_control`, or none.
+    fn with_program_control(mut self, program_control: Option<&'static str>) -> Self {
+        self.program_control = program_control;
+        self
+    }
+
+    /// The runtime with its `request` (`shutdown`, `restart` or `deploy`) failing with `error`.
+    fn failing(mut self, request: &'static str, error: &'static str) -> Self {
+        self.failing.push((request, error));
+        self
+    }
+
+    fn failure(&self, request: &str) -> Option<String> {
+        self.failing
+            .iter()
+            .find(|(failing, _)| *failing == request)
+            .map(|(_, error)| (*error).to_string())
     }
 
     fn requests(&self) -> Vec<String> {
@@ -40,6 +65,9 @@ impl DeployTarget for FakeRuntime {
             Some(params) => format!("{request_type} {params}"),
             None => request_type.to_string(),
         });
+        if let Some(error) = self.failure(request_type) {
+            return Err(error);
+        }
         match request_type {
             "status" => {
                 let mut states = self.states.borrow_mut();
@@ -48,7 +76,15 @@ impl DeployTarget for FakeRuntime {
                 } else {
                     states[0]
                 };
-                Ok(json!({ "platform": self.platform, "state": state, "fault": fault }))
+                if let Some(error) = state.strip_prefix('!') {
+                    return Err(error.to_string());
+                }
+                Ok(json!({
+                    "platform": self.platform,
+                    "program_control": self.program_control,
+                    "state": state,
+                    "fault": fault,
+                }))
             }
             "shutdown" | "restart" => Ok(json!({ "status": "ok" })),
             other => Err(format!("unexpected request {other}")),
@@ -57,7 +93,10 @@ impl DeployTarget for FakeRuntime {
 
     fn deploy(&self, request: Value) -> Result<Value, String> {
         self.requests.borrow_mut().push(format!("deploy {request}"));
-        Ok(self.deploy_answer.clone())
+        match self.failure("deploy") {
+            Some(error) => Err(error),
+            None => Ok(self.deploy_answer.clone()),
+        }
     }
 }
 
@@ -366,4 +405,130 @@ fn the_task_deploys_the_image_its_build_wrote_for_the_target_not_the_one_the_rep
         "{error}"
     );
     let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
+fn a_runtime_whose_stop_ends_its_process_gets_nothing_stopped_or_built() {
+    // Step 1: a runtime that reports `program_control` other than `keeps_control`, or none, ends
+    // its process at `shutdown` (specification 11, `status`), so its running program is not
+    // stopped: the task ends before anything is built or stopped. A stopped program needs no stop,
+    // so it is deployed. Wrong behaviour: a `shutdown` that ends an older runtime's process, after
+    // which nothing can start a program on it.
+    for (reported, named) in [(Some("process"), "process"), (None, "unreported")] {
+        let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }))
+            .with_program_control(reported);
+        let run = run(&runtime, false);
+        assert_eq!(
+            run.outcome,
+            Err(format!(
+                "the runtime reports program_control '{named}': stopping its program would end \
+                 its process, so nothing is deployed; update the runtime to this release"
+            ))
+        );
+        assert!(run.built_for.is_empty());
+        assert_eq!(runtime.requests(), vec!["status"]);
+    }
+    let stopped = FakeRuntime::new(
+        "linux-x86_64",
+        &["stopped", "running"],
+        json!({ "ok": true }),
+    )
+    .with_program_control(Some("process"));
+    assert_eq!(run(&stopped, false).outcome, Ok(()));
+}
+
+#[test]
+fn a_stop_that_the_runtime_does_not_answer_ends_the_task_with_the_state_it_then_reports() {
+    // Step 3: a `shutdown` that fails ends the task with the error and the state that the runtime
+    // reports when asked once more, and nothing is deployed or restarted. Wrong behaviour: "did not
+    // stop" said of a program that the stop did reach (here it reports stopped), or a deployment
+    // sent after a failed stop.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "stopped"],
+        json!({ "ok": true }),
+    )
+    .failing("shutdown", "no response within 5000 ms");
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime did not answer the stop: no response within 5000 ms; its program is stopped"
+        ))
+    );
+    assert_eq!(runtime.requests(), vec!["status", "shutdown", "status"]);
+}
+
+#[test]
+fn a_deployment_without_an_answer_starts_nothing_again() {
+    // Step 4: a deployment whose answer does not come may have been installed, so the task starts
+    // nothing again and ends with the error and the state that the runtime then reports. Wrong
+    // behaviour: the error reported as a refusal and the program started again warm, which may be
+    // the new program that the runtime installed and started.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "stopped", "running"],
+        json!({ "ok": true }),
+    )
+    .failing("deploy", "proxy request failed: timed out");
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime did not answer the deployment: proxy request failed: timed out; its \
+             program is running"
+        ))
+    );
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            "shutdown".to_string(),
+            "status".to_string(),
+            deploy_request(),
+            "status".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_refusal_whose_warm_restart_fails_says_both() {
+    // A refused deployment starts the program that ran before again warm; when the runtime does not
+    // answer that restart, the task's error says so after the refusal. Wrong behaviour: an error
+    // that names only the refusal, as if the program that ran before were running again.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "stopped"],
+        json!({ "ok": false, "error": "invalid image" }),
+    )
+    .failing("restart", "connection refused");
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime refused the deployment: invalid image; the runtime did not restart its \
+             program: connection refused"
+        ))
+    );
+}
+
+#[test]
+fn a_runtime_that_stops_answering_while_the_task_waits_is_reported_so() {
+    // Step 5: a `status` that fails while the task waits counts as the state "not answering" with
+    // the error, so the task never reports a state that the runtime reported before. Wrong
+    // behaviour: "it is stopped" said of a runtime that no longer answers.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["stopped", "stopped", "!connection refused"],
+        json!({ "ok": true }),
+    );
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the new program did not start within 10 seconds: it is not answering (connection \
+             refused)"
+        ))
+    );
+    assert_eq!(run.pauses, 100);
 }

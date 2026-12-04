@@ -74,6 +74,7 @@ mod dropped_file_diagnostics;
 mod formatting_and_navigation;
 mod hmi_pair_diagnostics;
 mod hmi_rename_handlers;
+mod left_analysis_reports;
 mod library_surface_diagnostics;
 mod lsp_trace_cases;
 mod nested_projects;

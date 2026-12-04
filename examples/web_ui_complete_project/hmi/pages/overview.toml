@@ -78,7 +78,7 @@ at = [680, 104]
 size = [280, 104]
 label = "Run hours"
 unit = "h"
-decimals = 2
+decimals = 3
 
 [object.bind]
 value = "Main.RunHours"

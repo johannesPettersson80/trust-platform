@@ -1587,7 +1587,8 @@ backend change, delivered with its own tests in milestone 1B.
    - **confirmed**: the feedback named by the control (for example Running becomes TRUE) reached
      the expected state within the control's confirmation time;
    - **timed out**: not applied, or not confirmed, within its time limit;
-   - **unknown**: the connection was lost before the outcome was known; never assumed successful.
+   - **unknown**: the connection was lost, or the command's execution ended without an answer
+     (§21.5 item 2), before the outcome was known; never assumed successful.
 3. **Duplicates:** a repeated request with the same command id is executed at most once.
 4. **No replay:** after a reconnection, commands are never resent automatically.
 5. **Readback:** a write-value command shows the value read back from the program, not the value
@@ -2191,6 +2192,14 @@ the binding list and the page permissions. Its version is the hash of its conten
    write policy:
    - every bound path exists, with a compatible type and direction;
    - every control is within the policy.
+
+   The running program is the image the runtime runs. The check reads the image's symbol and type
+   tables (specification 44 §5.7, §5.8), through which the runtime reads and writes the program's
+   values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
+   It never compiles the project's source files: after the installation of an image built
+   elsewhere they need not be the running program's sources, and an image need not hold its
+   sources (specification 44 §5.3). While the runtime holds no program, nothing can be checked,
+   and a bundle is refused.
 3. **Atomic activation:** a bundle that passes every check is activated in one step, and the
    previous bundle is kept. The runtime's existing deployment mechanism (payload validation and
    atomic switch) is reused where it applies.
@@ -2247,7 +2256,8 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    one beside it. `POST /api/hmi/deploy` takes the bundle:
    - the version must match the content;
    - files load and assets exist;
-   - every bound path exists in the running program with a compatible type and direction;
+   - every bound path exists in the running program with a compatible type and direction (§16.2
+     item 2);
    - every control is within the runtime write policy.
 
    A bundle that passes is activated in one step, under a lock that every HMI read takes, so a
@@ -3028,7 +3038,13 @@ specification that contradicts it.
 3. **Cross-site check:** every HMI write route (login, logout, command, alarm, settings, deploy,
    rollback) requires `Content-Type: application/json` and, when the request carries `Origin`,
    the runtime's own origin; otherwise it answers 403 without effect, as the other write routes
-   do.
+   do. The value streams (`/ws/hmi`) take the same `Origin` check first, before authentication
+   and before the upgrade. A request whose `Origin` is not the runtime's own is answered 403 and
+   is not upgraded, whatever page, popup or faceplate it names. A request without `Origin`, as
+   a program and the extension host's bridge (§11) send it, is upgraded. Browsers let any page
+   open a websocket to any address, so without the check another site's page could read the
+   stream of a runtime that the browser reaches. (3 December 2026: the streams checked no
+   `Origin`; checklist G424.)
 4. **Bundle:** the active bundle is read and hashed once when activated (start, deploy,
    rollback) and again only when its files change; requests use that snapshot.
 
@@ -3058,6 +3074,9 @@ Engineer, are reviewed before acceptance.
    ten minutes, nor while its command is open (2 December 2026: forgetting the oldest answered
    record to make room, as decided here on 7 October, let a late repeat write a second time;
    4,096 records are about seven commands a second for ten minutes, more than operators send).
+   A command whose execution ends without an answer, as when it fails inside the runtime and the
+   runtime carries on, answers **unknown** (§12.5 item 2): its record is no longer open, and its
+   repeats get unknown, not pending until the runtime restarts.
 3. **Settings route:** reading also needs an Engineer. Each setting is answered as the inspector
    shows it: `member`, `title`, `unit`, `min`, `max`, `step`, `choices`, `help`, `key`, `kind`
    (`bool`, `integer`, `real`, `time`, `text`, `other`) and `value` in its unit; a refusal is

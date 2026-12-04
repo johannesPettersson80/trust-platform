@@ -290,9 +290,7 @@ pub(super) fn handle_post_io_config(
         }
     };
 
-    let mut remote = remote_agent(ctx.peer_tls)
-        .post(remote_url.as_str())
-        .header("Content-Type", "application/json");
+    let mut remote = post_to_runtime(&remote_agent(ctx.peer_tls), remote_url.as_str());
     if let Some(token) = request_token.as_deref() {
         remote = remote.header("X-Trust-Token", token);
     }

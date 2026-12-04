@@ -25,7 +25,7 @@ pub fn published_variables(
             continue;
         };
         let name = written.rsplit('.').next().unwrap_or(written);
-        let block = write_block(program, &path);
+        let block = write_block(&program.program_image(), &path);
         let mut node = VariableNode {
             name: name.to_string(),
             path: written.clone(),

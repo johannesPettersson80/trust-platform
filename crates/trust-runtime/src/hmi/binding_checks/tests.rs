@@ -58,8 +58,10 @@ fn problems(objects: &str) -> Vec<BindingProblem> {
     check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage(),
+        },
     )
 }
 
@@ -200,8 +202,10 @@ fn a_control_that_calls_a_method_may_only_read_its_value() {
         check_page(
             &page,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage(),
+            },
         )
     };
     let calls = "\n[object.command]\ninterface = \"ISetpoint\"\nmethod = \"SetSetpoint\"\ninstance = \"Main.L1\"\n\n[object.command.arguments]\nValue = { input = true }\n";
@@ -270,8 +274,10 @@ fn writes_to_global_constants_are_refused() {
         check_page(
             &page,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage(),
+            },
         )
     };
     let refused = check("Limit");
@@ -408,10 +414,13 @@ fn a_placed_faceplate_names_a_faceplate_of_the_bundle_that_its_instance_fits() {
     let declarations = CompileSession::from_source(PROGRAM)
         .declarations()
         .expect("the program compiles");
-    let storage = declarations.storage();
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
     let check = |text: String| {
         let page = parse_page("hmi/pages/checks.toml", &text).expect("the page loads");
-        check_placements(&page, &bundle, storage)
+        check_placements(&page, &bundle, &program)
     };
     assert_eq!(check(placed("pump-card", "Main.P101")), vec![]);
     let missing = check(placed("tank-card", "Main.P101"));
@@ -447,8 +456,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(!check_page(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage()
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        }
     )
     .is_empty());
     let mut remote = std::collections::BTreeMap::from([(
@@ -458,8 +469,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(check_page_with_remote(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        },
         &remote
     )
     .is_empty());
@@ -467,8 +480,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
     assert!(!check_page_with_remote(
         &page,
         Catalogue::shipped(),
-        &metadata,
-        declarations.storage(),
+        &Program {
+            metadata: &metadata,
+            storage: declarations.storage()
+        },
         &remote
     )
     .is_empty());
@@ -489,8 +504,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
         !check_page_with_remote(
             &control,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage()
+            },
             &remote
         )
         .is_empty(),
@@ -501,8 +518,10 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
         check_page_with_remote(
             &control,
             Catalogue::shipped(),
-            &metadata,
-            declarations.storage(),
+            &Program {
+                metadata: &metadata,
+                storage: declarations.storage()
+            },
             &remote
         )
         .is_empty(),
@@ -513,19 +532,81 @@ fn remote_bindings_need_fresh_published_metadata_and_keep_owner_write_restrictio
 #[test]
 fn quality_bindings_require_local_types_or_a_fresh_remote_publish_contract() {
     let declarations = CompileSession::from_source(PROGRAM).declarations().unwrap();
-    let storage = declarations.storage();
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
     let mut remote = std::collections::BTreeMap::new();
-    assert!(check_quality("Main.Run", storage, &remote).is_ok());
-    assert!(check_quality("Main.Level", storage, &remote).is_err());
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_err());
+    assert!(check_quality("Main.Run", &program, &remote).is_ok());
+    assert!(check_quality("Main.Level", &program, &remote).is_err());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_err());
     remote.insert(
         crate::hmi::remote_values::qualified_key("Owner:Main.Quality"),
         serde_json::json!({"kinds":["enumeration"]}),
     );
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_ok());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_ok());
     remote.insert(
         crate::hmi::remote_values::qualified_key("Owner:Main.Quality"),
         serde_json::json!({"kinds":["number"]}),
     );
-    assert!(check_quality("Owner:Main.Quality", storage, &remote).is_err());
+    assert!(check_quality("Owner:Main.Quality", &program, &remote).is_err());
+}
+
+/// What the checks read of each value (specification 39, §7 item 6): its kinds and its type's name,
+/// also for an array, whose elements are not kept, and a structure, whose members are not kept;
+/// an instance by its block. Catches a value that loses its kind or its type's name.
+#[test]
+fn the_declarations_name_a_value_by_its_kinds_and_type_and_an_instance_by_its_block() {
+    const SOURCE: &str = "TYPE E_Mode : (Auto := 1, Manual := 2); END_TYPE
+TYPE Point : STRUCT X : REAL; Y : REAL; END_STRUCT END_TYPE
+FUNCTION_BLOCK Pump
+VAR_INPUT
+    Speed : REAL;
+END_VAR
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    Run : BOOL;
+    Count : INT;
+    Mode : E_Mode;
+    Where : Point;
+    Trace : ARRAY[0..999] OF REAL;
+    P101 : Pump;
+END_VAR
+END_PROGRAM
+";
+    let declarations = CompileSession::from_source(SOURCE)
+        .declarations()
+        .expect("the program compiles");
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let named = |path: &str| program.named(&MemberPath::parse(path).expect("a path"));
+    let held = |path: &str| match named(path) {
+        Some(Named::Value(held)) => held,
+        other => panic!("{path} names {other:?}"),
+    };
+    let run = held("Main.Run");
+    assert!(run.is(ValueKind::Boolean) && run.is(ValueKind::Value));
+    assert!(!run.is(ValueKind::Number));
+    assert_eq!(run.type_name(), "BOOL");
+    let count = held("Main.Count");
+    assert!(count.is(ValueKind::Number) && count.is(ValueKind::Value));
+    assert!(!count.is(ValueKind::Boolean));
+    assert_eq!(count.type_name(), "INT");
+    let mode = held("Main.Mode");
+    assert!(mode.is(ValueKind::Enumeration) && mode.is(ValueKind::Value));
+    assert_eq!(mode.enumeration(), Some("E_Mode"));
+    assert_eq!(held("Main.Count").enumeration(), None);
+    let point = held("Main.Where");
+    assert!(point.is(ValueKind::Structure));
+    assert!(!point.is(ValueKind::Value));
+    assert_eq!(point.type_name(), "Point");
+    let trace = held("Main.Trace");
+    assert!(trace.is(ValueKind::Array));
+    assert!(!trace.is(ValueKind::Value));
+    assert_eq!(trace.type_name(), "ARRAY");
+    assert_eq!(named("Main.P101"), Some(Named::Instance("Pump".into())));
+    assert_eq!(named("Main.Nothing"), None);
 }

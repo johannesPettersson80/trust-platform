@@ -175,6 +175,13 @@ pub(super) fn handle_aux_route(
             ));
             return AuxRouteOutcome::Handled;
         }
+        // The probe makes this runtime send a request with the credentials it is given, so it takes
+        // the POST admission rules before it reads its body, as a route that changes the runtime
+        // does: another site's page must not drive it (§6.9.7, checklist G427).
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let payload: ProbeRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
             Ok(value) => value,
             Err(error) => {
@@ -182,10 +189,9 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
-        let target = payload.url.trim();
-        let target = if target.starts_with("http://") || target.starts_with("https://") {
-            target.trim_end_matches('/').to_string()
-        } else {
+        // A runtime's web origin and nothing more: a path, a query or a fragment would send the
+        // probe's request to another route than `/api/control` (checklist G427).
+        let Some(target) = runtime_web_origin(&payload.url) else {
             let response =
                 Response::from_string(json!({ "ok": false, "error": "invalid url" }).to_string())
                     .with_status_code(400);
@@ -229,6 +235,13 @@ pub(super) fn handle_aux_route(
                     return AuxRouteOutcome::Handled;
                 }
             };
+        if proxy_target_origin(&payload.target).is_none() {
+            let _ = request.respond(aux_json_response(
+                400,
+                json!({ "ok": false, "error": "invalid target" }),
+            ));
+            return AuxRouteOutcome::Handled;
+        }
         if payload
             .control_request
             .get("type")
@@ -307,6 +320,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -365,6 +382,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -402,6 +423,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -437,6 +462,10 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
+        if let Err(response) = api_post_policy_check(&request, ctx.web_tls_enabled, true) {
+            let _ = request.respond(response);
+            return AuxRouteOutcome::Handled;
+        }
         let mut body = String::new();
         if request.as_reader().read_to_string(&mut body).is_err() {
             let response = Response::from_string("invalid body").with_status_code(400);
@@ -541,9 +570,7 @@ fn probe_remote_runtime(
         .build();
     let agent: ureq::Agent = config.into();
     let body = json!({ "id": 1u64, "type": "status" }).to_string();
-    let mut probe_request = agent
-        .post(&control_url)
-        .header("Content-Type", "application/json");
+    let mut probe_request = post_to_runtime(&agent, &control_url);
     if !username.is_empty() {
         let auth = STANDARD.encode(format!("{username}:{password}"));
         probe_request = probe_request.header("Authorization", &format!("Basic {auth}"));
@@ -598,23 +625,18 @@ impl ProxyBasicAuth {
     }
 }
 
-fn normalize_proxy_target(raw: &str) -> Result<String, RuntimeError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(RuntimeError::InvalidConfig("target is required".into()));
-    }
-    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
+/// The web origin of the runtime that a proxied request's `target` names: `host:port`, or an
+/// `http://` or `https://` URL of a host and an optional port with at most one terminal slash
+/// (specification 11, "Unified Web IDE deploy contract"). `None` for anything more, a path, a
+/// query, a fragment or user-info included, which would choose another route of that runtime
+/// (checklist G427b).
+pub(super) fn proxy_target_origin(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.contains("://") {
+        runtime_web_origin(raw)
     } else {
-        format!("http://{trimmed}")
-    };
-    let normalized = with_scheme.trim_end_matches('/').to_string();
-    if normalized == "http:" || normalized == "https:" || normalized.ends_with("://") {
-        return Err(RuntimeError::InvalidConfig(
-            "target must include host".into(),
-        ));
+        runtime_web_origin(&format!("http://{raw}"))
     }
-    Ok(normalized)
 }
 
 /// A proxied post connects to the other runtime within this time.
@@ -629,7 +651,8 @@ pub(super) fn proxy_remote_post(
     payload: &serde_json::Value,
     recv_timeout_ms: u64,
 ) -> Result<(u16, serde_json::Value), RuntimeError> {
-    let target = normalize_proxy_target(target)?;
+    let target = proxy_target_origin(target)
+        .ok_or_else(|| RuntimeError::InvalidConfig("invalid target".into()))?;
     let url = format!("{target}{path}");
     let config = ureq::Agent::config_builder()
         .tls_config(peer_tls.clone())
@@ -638,7 +661,7 @@ pub(super) fn proxy_remote_post(
         .http_status_as_error(false)
         .build();
     let agent: ureq::Agent = config.into();
-    let mut request = agent.post(&url).header("Content-Type", "application/json");
+    let mut request = post_to_runtime(&agent, &url);
     if let Some(token) = request_token
         .map(str::trim)
         .filter(|value| !value.is_empty())

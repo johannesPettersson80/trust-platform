@@ -10,16 +10,21 @@ use super::*;
 const DEPLOY_WAIT: Duration = Duration::from_secs(600);
 
 /// The lines that the task writes for each step of a deployment to a running program, in order
-/// (specification 11, "Unified Web IDE deploy contract", steps 1 to 5).
-const STEPS: [&str; 7] = [
-    "The runtime runs on linux-",
-    "Building the project for ",
-    "Stopping the runtime's program...",
-    "Installing the new program...",
-    "Starting the new program (cold)...",
-    "The new program runs.",
-    "[done] deployed",
-];
+/// (specification 11, "Unified Web IDE deploy contract", steps 1 to 5). The runtime runs on this
+/// computer and names its platform `<os>-<arch>` (specification 11, `status`), and the IDE builds
+/// the project for that CPU.
+fn steps() -> [String; 7] {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    [
+        format!("The runtime runs on {os}-{arch}, and its program is running."),
+        format!("Building the project for {arch}..."),
+        "Stopping the runtime's program...".to_string(),
+        "Installing the new program...".to_string(),
+        "Starting the new program (cold)...".to_string(),
+        "The new program runs.".to_string(),
+        "[done] deployed".to_string(),
+    ]
+}
 
 /// The JSON answer of the IDE to `body` posted to `url`, with the IDE session `session` when it has
 /// one.
@@ -75,13 +80,13 @@ fn deploy_through_the_ide(runtime: &Runtime, body: Value) -> Value {
     }
 }
 
-/// Asserts that the task succeeded and that its output holds the lines of [`STEPS`] in order.
+/// Asserts that the task succeeded and that its output holds the lines of [`steps`] in order.
 fn assert_deployed(task: &Value) {
     let output = task["output"].as_str().expect("the task's output");
     assert_eq!(task["success"], json!(true), "{output}");
     let mut rest = output;
-    for step in STEPS {
-        let at = rest.find(step).unwrap_or_else(|| {
+    for step in steps() {
+        let at = rest.find(step.as_str()).unwrap_or_else(|| {
             panic!("the output names '{step}' after the steps before it:\n{output}")
         });
         rest = &rest[at + step.len()..];

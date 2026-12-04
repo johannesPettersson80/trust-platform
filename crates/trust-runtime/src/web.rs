@@ -92,7 +92,9 @@ mod runtime_cloud_dispatch;
 mod runtime_cloud_helpers;
 mod runtime_cloud_routes;
 mod runtime_cloud_state;
+mod runtime_web_origin;
 mod server;
+mod setup_admission;
 mod setup_support;
 mod ui_routes;
 mod web_helpers;
@@ -110,7 +112,9 @@ pub use hmi_display::{drawing_assets, placed_faceplates};
 use hmi_display::{handle_hmi_route, HmiRouteContext, HmiRouteOutcome};
 pub use hmi_operate::SESSION_COOKIE as HMI_SESSION_COOKIE;
 use hmi_operate::{handle_hmi_operate_route, HmiOperateContext, HmiOperateOutcome};
-use http_post_policy::{api_post_policy_check, json_body_error_response, read_json_body};
+use http_post_policy::{
+    api_post_policy_check, json_body_error_response, post_to_runtime, read_json_body,
+};
 use ide::{IdeError, IdeRole, IdeSyncRequest, WebIdeFrontendTelemetry, WebIdeState};
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
 use ide_tasks::*;
@@ -126,7 +130,9 @@ use runtime_cloud_routes::{
     handle_runtime_cloud_route, RuntimeCloudRouteContext, RuntimeCloudRouteOutcome,
 };
 use runtime_cloud_state::*;
+use runtime_web_origin::runtime_web_origin;
 pub use server::{start_web_server, start_web_server_with_mode, WebServer};
+pub use setup_admission::browser_setup_admission;
 use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;

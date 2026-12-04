@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 
 use super::*;
 
+mod array_bounds;
+
 const MS: u64 = 1_000_000;
 
 struct Sample {
@@ -22,6 +24,8 @@ struct Sample {
     /// With a service table of these services and the paths each may write, and an unsigned
     /// `SIGN`; none when empty.
     services: &'static [(&'static str, &'static [&'static str])],
+    /// With a fourth type, an `ARRAY` of `INT` of one dimension with these bounds.
+    array: Option<(i64, i64)>,
 }
 
 /// The sample with a service table of `services`, each with the paths it may write, for the service
@@ -47,6 +51,7 @@ impl Default for Sample {
             crates: false,
             rust_pous: false,
             services: &[],
+            array: None,
         }
     }
 }
@@ -160,36 +165,8 @@ fn sample(spec: &Sample) -> Vec<u8> {
         offset: 0,
         flags: 0,
     };
-    let detail_offset = u32::try_from(TABLE_PREFIX_BYTES + 3 * TypeRecord::BYTES).unwrap();
-    writer.table(
-        &[
-            TypeRecord {
-                kind: type_kind::INT,
-                name: int,
-                size: 2,
-                alignment: 2,
-                detail: 0,
-                count: 0,
-            },
-            TypeRecord {
-                kind: type_kind::PROGRAM,
-                name: program,
-                size: 4,
-                alignment: 2,
-                detail: detail_offset,
-                count: 1,
-            },
-            TypeRecord {
-                kind: type_kind::UDINT,
-                name: 0,
-                size: 4,
-                alignment: 4,
-                detail: 0,
-                count: 0,
-            },
-        ],
-        &member.bytes(),
-    );
+    let (types, details) = sample_types(int, program, &member.bytes(), spec.array);
+    writer.table(&types, &details);
     let symbols = sample_symbols(
         [vat, batches, state],
         [vat_display, batches_display, state_display],
@@ -275,6 +252,61 @@ fn sample(spec: &Sample) -> Vec<u8> {
         remove_section(&mut image, missing);
     }
     image
+}
+
+/// The sample's `TYPES` table, its records and their details: `INT`, the program `VatControl`
+/// with its one member, `UDINT` and, with `array`, an `ARRAY` of `INT` of one dimension with
+/// those bounds.
+fn sample_types(
+    int: u32,
+    program: u32,
+    member: &[u8],
+    array: Option<(i64, i64)>,
+) -> (Vec<TypeRecord>, Vec<u8>) {
+    let types = if array.is_some() { 4 } else { 3 };
+    let detail_offset = u32::try_from(TABLE_PREFIX_BYTES + types * TypeRecord::BYTES).unwrap();
+    let mut details = member.to_vec();
+    let mut records = vec![
+        TypeRecord {
+            kind: type_kind::INT,
+            name: int,
+            size: 2,
+            alignment: 2,
+            detail: 0,
+            count: 0,
+        },
+        TypeRecord {
+            kind: type_kind::PROGRAM,
+            name: program,
+            size: 4,
+            alignment: 2,
+            detail: detail_offset,
+            count: 1,
+        },
+        TypeRecord {
+            kind: type_kind::UDINT,
+            name: 0,
+            size: 4,
+            alignment: 4,
+            detail: 0,
+            count: 0,
+        },
+    ];
+    if let Some((lower, upper)) = array {
+        // The element type, `INT` at index 0, in 8 bytes, then the dimension (§5.8).
+        records.push(TypeRecord {
+            kind: type_kind::ARRAY,
+            name: 0,
+            size: 6,
+            alignment: 2,
+            detail: detail_offset + u32::try_from(details.len()).unwrap(),
+            count: 1,
+        });
+        details.extend_from_slice(&[0; 8]);
+        details.extend_from_slice(&lower.to_le_bytes());
+        details.extend_from_slice(&upper.to_le_bytes());
+    }
+    (records, details)
 }
 
 /// The service table of `services`, each with the paths it may write, and an unsigned `SIGN`

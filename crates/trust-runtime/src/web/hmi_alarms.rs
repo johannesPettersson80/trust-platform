@@ -10,7 +10,7 @@ use serde_json::json;
 use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::auth_helpers::{auth_error_response, check_auth};
+use super::auth_helpers::{auth_error_response, check_auth, AuthDenial};
 use super::pairing::PairingStore;
 use crate::config::WebAuthMode;
 use crate::control::ControlState;
@@ -160,7 +160,7 @@ fn list(request: Request, ctx: &HmiAlarmContext<'_>) {
     }
 }
 
-fn viewer(request: &Request, ctx: &HmiAlarmContext<'_>) -> Result<(), &'static str> {
+fn viewer(request: &Request, ctx: &HmiAlarmContext<'_>) -> Result<(), AuthDenial> {
     check_auth(
         request,
         ctx.auth_mode,
