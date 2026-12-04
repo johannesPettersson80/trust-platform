@@ -52,7 +52,7 @@ pub fn build_program_image(
     let crate_warnings = built.crate_warnings.clone();
     let key = project_key(bundle_root)?;
     sign(&mut built.image, &key)?;
-    let signer = hex::encode(key.verifying_key().as_bytes());
+    let signer = crate::native::trusted_key_text(&key);
     let (image, record) = if for_this_computer {
         (
             bundle_root.join(crate::native::PROGRAM_IMAGE_FILE),

@@ -498,3 +498,62 @@ fn the_signed_bytes_end_where_the_section_table_places_sign() {
     other[0] ^= 0x01;
     assert_eq!(signed_end(&other), None, "another magic");
 }
+
+/// Specification 44 §5.11: a tool that signs with an algorithm of another length first makes `SIGN`
+/// that long, at the end of the image, with the image's length, `SIGN`'s entry and the CRC to
+/// match: lengthening the build's 100 bytes gives, byte for byte, the image the writer writes with a
+/// `SIGN` of 7,988 zeros, and shortening it again gives the build's image back; a signed `SIGN` of
+/// the same length becomes zeros, unsigned. An image without `SIGN`, one with a byte after it, and a
+/// length the header cannot say are refused, the image left as it was. Catches a header length or
+/// table entry not set, a CRC not computed again, which every device refuses, a signature left in
+/// place, and a `SIGN` moved or grown in the middle of the image.
+#[test]
+fn a_tool_makes_sign_as_long_as_its_algorithm_as_the_writer_would() {
+    let built = reserved();
+    let hybrid = with_sign(HYBRID_SIGN_BYTES);
+    let mut image = built.clone();
+    assert_eq!(
+        reserve_sign(&mut image, HYBRID_SIGN_BYTES),
+        Ok(sign_start(&built))
+    );
+    assert!(image == hybrid, "lengthened as the writer would write it");
+    assert_eq!(reserve_sign(&mut image, SIGN_BYTES), Ok(sign_start(&built)));
+    assert!(image == built, "shortened back to the build's image");
+
+    let start = sign_start(&built);
+    image[start..].fill(0xAA);
+    reserve_sign(&mut image, SIGN_BYTES).expect("a signed SIGN of its length");
+    assert!(image == built, "a signature made zeros");
+
+    let mut without = crate::native::program::tests::image(0, 100, 50, Target::X86_64);
+    let before = without.clone();
+    assert_eq!(
+        reserve_sign(&mut without, SIGN_BYTES),
+        Err(ImageError::MissingSection(SectionId::Sign))
+    );
+    assert!(without == before, "no SIGN, unchanged");
+
+    let mut trailing = built.clone();
+    trailing.push(0);
+    let length = u32::try_from(trailing.len()).expect("a length");
+    trailing[12..16].copy_from_slice(&length.to_le_bytes());
+    let table_end = {
+        let header = *Image::parse(&built).expect("the image").header();
+        header.section_table as usize + header.section_count as usize * 16
+    };
+    let crc = crate::crc32::checksum(&trailing[12..table_end]);
+    trailing[8..12].copy_from_slice(&crc.to_le_bytes());
+    let before = trailing.clone();
+    assert_eq!(
+        reserve_sign(&mut trailing, SIGN_BYTES),
+        Err(ImageError::SignNotLast)
+    );
+    assert!(trailing == before, "a byte after SIGN, unchanged");
+
+    let mut long = built.clone();
+    assert!(matches!(
+        reserve_sign(&mut long, u32::MAX as usize),
+        Err(ImageError::Length { .. })
+    ));
+    assert!(long == built, "too long, unchanged");
+}

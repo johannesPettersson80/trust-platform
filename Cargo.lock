@@ -3147,6 +3147,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
 dependencies = [
  "typenum",
+ "zeroize",
 ]
 
 [[package]]
@@ -6579,6 +6580,7 @@ dependencies = [
  "signature",
  "typenum",
  "zerocopy 0.8.62",
+ "zeroize",
 ]
 
 [[package]]
@@ -7945,7 +7947,6 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "dialoguer",
- "ed25519-dalek",
  "encoding_rs",
  "espflash",
  "ethercrab",
@@ -8021,6 +8022,7 @@ dependencies = [
  "trust-runtime-client",
  "trust-runtime-core",
  "trust-runtime-services",
+ "trust-signer",
  "trust-sim",
  "trust-syntax",
  "trust-tcads-native",
@@ -8092,6 +8094,18 @@ dependencies = [
  "toml",
  "trust-runtime-client",
  "trust-test-support",
+]
+
+[[package]]
+name = "trust-signer"
+version = "0.44.1"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "sha2 0.11.0",
+ "slh-dsa",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

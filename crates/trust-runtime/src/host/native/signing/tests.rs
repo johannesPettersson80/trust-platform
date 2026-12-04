@@ -25,20 +25,27 @@ impl Drop for Folder {
     }
 }
 
-/// Specification 44 §5.11: a new key is an Ed25519 key in PKCS#8 PEM, readable by its owner alone
-/// on Unix, which reads back as the same key; a file that exists is never replaced. Catches a key
-/// file others can read, a format `openssl` does not write, and a second key over the first, which
-/// would orphan every image the first signed.
+/// Specification 44 §5.11: a new key is of both, an Ed25519 key and an SLH-DSA-SHA2-128s key, two
+/// PKCS#8 PEM documents, readable by its owner alone on Unix, which reads back as the same keys; a
+/// file that exists is never replaced. Catches a new key of Ed25519 alone, a key file others can
+/// read, a format `openssl` does not write, and a second key over the first, which would orphan
+/// every image the first signed.
 #[test]
-fn a_new_key_is_its_owners_alone_and_reads_back() {
+fn a_new_key_is_of_both_its_owners_alone_and_reads_back() {
     let folder = Folder::new("create");
     let path = folder.0.join("keys").join("signing-key.pem");
     let key = create_key(&path).expect("the key is made");
+    assert!(key.is_hybrid(), "a new key is of both");
     let text = std::fs::read_to_string(&path).expect("the key file");
     assert!(
         text.starts_with("-----BEGIN PRIVATE KEY-----"),
         "{}",
         text.lines().next().unwrap_or("")
+    );
+    assert_eq!(
+        text.matches("-----BEGIN PRIVATE KEY-----").count(),
+        2,
+        "two documents"
     );
     #[cfg(unix)]
     {
@@ -50,20 +57,21 @@ fn a_new_key_is_its_owners_alone_and_reads_back() {
             & 0o777;
         assert_eq!(mode, 0o600);
     }
+    let read = read_key(&path).expect("the key reads");
+    assert_eq!(read.ed25519_public_key(), key.ed25519_public_key());
+    assert_eq!(read.slh_dsa_public_key(), key.slh_dsa_public_key());
     assert_eq!(
-        read_key(&path).expect("the key reads").verifying_key(),
-        key.verifying_key()
+        trusted_key_text(&read).len(),
+        128,
+        "a device lists both keys"
     );
     assert!(
         create_key(&path).is_err(),
         "an existing key is never replaced"
     );
-    assert_eq!(
-        read_key(&path)
-            .expect("the first key stays")
-            .verifying_key(),
-        key.verifying_key()
-    );
+    let kept = read_key(&path).expect("the first key stays");
+    assert_eq!(kept.ed25519_public_key(), key.ed25519_public_key());
+    assert_eq!(kept.slh_dsa_public_key(), key.slh_dsa_public_key());
 }
 
 /// Specification 44 §5.11: a project that names its key, relative to its folder, signs with that
@@ -84,12 +92,9 @@ fn a_project_signs_with_the_key_it_names() {
         "no key is made in the project"
     );
     let key = create_key(&project.0.join("keys").join("site.pem")).expect("the site key");
-    assert_eq!(
-        project_key(&project.0)
-            .expect("the named key")
-            .verifying_key(),
-        key.verifying_key()
-    );
+    let named = project_key(&project.0).expect("the named key");
+    assert_eq!(named.ed25519_public_key(), key.ed25519_public_key());
+    assert_eq!(named.slh_dsa_public_key(), key.slh_dsa_public_key());
 }
 
 /// Specification 44 §5.11: a computer trusts the keys of `[signing] trusted_keys` in its
