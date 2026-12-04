@@ -1,7 +1,7 @@
 //! The web IDE's deploy route (specification 11, "Unified Web IDE deploy contract"): who may start
-//! a deployment, the standalone IDE server, which runs no program to deploy to, and the other
-//! runtime's address, which the deployment and the Online panel's control proxy take only as a web
-//! origin. The deployments themselves run against the real runtime, in
+//! a deployment, one deployment at a time, the standalone IDE server, which runs no program to
+//! deploy to, and the other runtime's address, which the deployment and the Online panel's control
+//! proxy take only as a web origin. The deployments themselves run against the real runtime, in
 //! `computer_stopped_keeps_runtime_up`.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -284,4 +284,71 @@ fn a_deployment_to_another_runtime_takes_only_its_web_origin() {
         (404, Vec::<String>::new()),
         "task 1's status, and the requests the other runtime received"
     );
+}
+
+#[test]
+fn a_second_deployment_is_refused_while_one_runs() {
+    // The IDE server runs one deployment at a time: a request while one runs is refused with 409,
+    // naming the running task, and starts nothing; once it has ended, a deployment starts again.
+    // Wrong behaviour: two deployments whose steps interleave, so that one user's program is
+    // stopped, replaced and restarted by the other's.
+    //
+    // The first deployment goes to a runtime that takes the connection and does not answer, so its
+    // first step waits, up to its 5-second timeout, while the second request comes. The listener
+    // lives to the end of the test, so that its port stays this test's.
+    let silent = TcpListener::bind("127.0.0.1:0").expect("bind a runtime that never answers");
+    let target = format!(
+        "127.0.0.1:{}",
+        silent.local_addr().expect("its address").port()
+    );
+    let project = make_project("deploy-one-at-a-time");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let editor = session(&base, "editor", &[]);
+    let headers = [("X-Trust-Ide-Session", editor.as_str())];
+    let url = format!("{base}/api/ide/deploy");
+    let body = json!({ "target": target });
+
+    let (status, first) = request_json("POST", &url, Some(body.clone()), &headers);
+    assert_eq!(status, 200, "{first}");
+    let first_id = first["result"]["job_id"]
+        .as_u64()
+        .expect("the task's number");
+    let (status, second) = request_json("POST", &url, Some(body.clone()), &headers);
+    assert_eq!(status, 409, "{second}");
+    assert_eq!(
+        second["error"],
+        json!(format!(
+            "deployment #{first_id} is running: deploy again when it has ended"
+        ))
+    );
+    let (status, _) = request_json(
+        "GET",
+        &format!("{base}/api/ide/task?id={}", first_id + 1),
+        None,
+        &headers,
+    );
+    assert_eq!(status, 404, "the refused request started a task");
+
+    // Closing the first deployment's connection unanswered ends it; then a new one starts.
+    let (connection, _) = silent.accept().expect("the first deployment's connection");
+    drop(connection);
+    let ended = (0..200).any(|_| {
+        let (_, task) = request_json(
+            "GET",
+            &format!("{base}/api/ide/task?id={first_id}"),
+            None,
+            &headers,
+        );
+        let done = task["result"]["status"] == json!("completed");
+        if !done {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        done
+    });
+    assert!(ended, "the first deployment did not end");
+    let (status, third) = request_json("POST", &url, Some(body), &headers);
+    assert_eq!(status, 200, "{third}");
+    assert_eq!(third["result"]["job_id"], json!(first_id + 1));
+    let _ = std::fs::remove_dir_all(project);
 }

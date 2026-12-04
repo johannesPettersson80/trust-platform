@@ -2689,9 +2689,25 @@ contract:
   failure is reported as an error; the runtime does not claim that the new
   snapshot is durable. The in-memory snapshot remains dirty so a later save may
   retry.
-- A due periodic save failure fails that scan before physical outputs are
-  committed. A requested-stop save failure is exposed as the resource's retain
-  error rather than reported as a successful stop.
+- A due periodic save does not make a scan wait for the storage (3 December
+  2026, checklist G414; specification 34 §10 selects this storage worker): the
+  write, with its two synchronizations, takes milliseconds to tens of
+  milliseconds, more than a fast task's cycle. The scan captures its retained
+  values at the pre-output-sample checkpoint, and the runtime's retain writer,
+  a thread of its own, writes them as the item above says while the next scans
+  run. One write is in flight at a time: a scan at which a save falls due while
+  one is written captures nothing, and the first due scan after the write ends
+  captures the newest values, so no save is lost and none waits in a queue. A
+  failed write is taken at the next scan's checkpoint, which fails with
+  `RuntimeError::RetainStore` before physical outputs are committed, as a chip's
+  latched checkpoint failure does (specification 34 §10); the values stay dirty,
+  so a later save retries. A warm restart loads the retain store after the
+  write in flight ends, and a failure of that write fails the first scan after
+  the restart in the same way.
+- A requested stop waits for the write in flight and then writes the newest
+  values before the resource reports Stopped. A requested-stop save failure is
+  exposed as the resource's retain error rather than reported as a successful
+  stop.
 - Cold restart does not load the retain store and therefore cannot silently
   reinterpret a failed warm-load attempt as cold-start success.
 
@@ -2789,7 +2805,8 @@ incompatible entry rejects the whole snapshot without exposing earlier staged
 values.
 
 **Power-loss guidance:** retained values are only guaranteed to persist if the most recent
-snapshot has been flushed to the retain store (i.e., at shutdown or after the save cadence).
+snapshot has been flushed to the retain store (i.e., at shutdown, or once the retain writer has
+written the save that the cadence made due).
 Here, shutdown means the explicit requested-stop path. Plain destruction of a
 `Runtime` or `TestHarness` is not a graceful-stop request and does not
 implicitly publish dirty retained state. Unflushed changes may be lost on
@@ -6885,7 +6902,13 @@ admits their POSTs from another computer (the POST admission rules below). The a
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
-with 409 before a task starts. The task:
+with 409 before a task starts. The IDE server runs one deployment at a time,
+whatever its target: while one runs, a request is refused with 409 and the
+error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
+is the running task's number, and starts no task. So the steps of two
+deployments from one IDE server never interleave, and neither sends the
+other's image: each build names its image in the project's one build report,
+`build/build.json`. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a

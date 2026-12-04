@@ -94,15 +94,22 @@ pub(super) fn handle_deploy_route(
             request_token,
         }),
     };
-    let snapshot = start_ide_deploy_job(
+    // One deployment at a time: a request while one runs starts nothing.
+    let answer = match start_ide_deploy_job(
         project_root,
         target,
         ctx.ide_task_store.clone(),
         ctx.ide_task_seq.clone(),
-    );
-    let _ = request.respond(json_response(
-        200,
-        &json!({ "ok": true, "result": snapshot }),
-    ));
+    ) {
+        Ok(snapshot) => json_response(200, &json!({ "ok": true, "result": snapshot })),
+        Err(running) => json_response(
+            409,
+            &json!({
+                "ok": false,
+                "error": format!("deployment #{running} is running: deploy again when it has ended"),
+            }),
+        ),
+    };
+    let _ = request.respond(answer);
     IdeRouteOutcome::Handled
 }
