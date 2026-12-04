@@ -9,7 +9,8 @@ use super::super::lower::{lower_expr_with_context, resolve_initializer_enum_vari
 use super::super::types::CompileError;
 use super::super::util::{collect_using_directives, namespace_qualified_name};
 use super::model::{CompileTimeConsts, LoweringContext};
-use super::types::{lower_type_ref, qualify_with_namespaces};
+use super::name_scopes::NameScopes;
+use super::types::lower_type_ref;
 use super::vars::{parse_var_decl, var_block_kind, var_block_qualifiers, VarBlockKind};
 
 #[derive(Clone)]
@@ -18,6 +19,7 @@ struct PendingConstant {
     type_ref: SyntaxNode,
     initializer: SyntaxNode,
     using: Vec<SmolStr>,
+    scopes: NameScopes,
     file_index: usize,
 }
 
@@ -36,7 +38,7 @@ pub(crate) fn predeclare_project_types(
                 .filter(|node| node.kind() == SyntaxKind::Name)
             {
                 let raw = super::super::util::node_text(&name_node);
-                let name = qualify_with_namespaces(&declaration, &raw);
+                let name = namespace_qualified_name(&declaration, &raw);
                 if registry.lookup(name.as_str()).is_some() {
                     return Err(CompileError::new(format!("duplicate type name '{name}'")));
                 }
@@ -89,6 +91,7 @@ pub(crate) fn resolve_project_global_constants(
                     type_ref: parts.type_ref,
                     initializer,
                     using: collect_using_directives(&var_block),
+                    scopes: NameScopes::around(&var_block),
                     file_index,
                 });
             }
@@ -105,6 +108,7 @@ pub(crate) fn resolve_project_global_constants(
                 registry,
                 profile,
                 using: declaration.using.clone(),
+                scopes: declaration.scopes.clone(),
                 file_id: file_ids[file_index].0,
                 semantic_db: Some(semantic_db),
                 semantic_file_id: Some(file_ids[file_index]),
@@ -188,12 +192,14 @@ pub(crate) fn resolve_project_declared_sizes(
                     type_ref: parts.type_ref.clone(),
                     initializer: initializer.clone(),
                     using: collect_using_directives(&var_block),
+                    scopes: NameScopes::around(&var_block),
                     file_index,
                 };
                 let mut ctx = LoweringContext {
                     registry,
                     profile,
                     using: pending.using.clone(),
+                    scopes: pending.scopes.clone(),
                     file_id: file_ids[file_index].0,
                     semantic_db: Some(semantic_db),
                     semantic_file_id: Some(file_ids[file_index]),
@@ -245,6 +251,7 @@ pub(crate) fn resolve_pou_local_constants(
                 type_ref: parts.type_ref,
                 initializer,
                 using: ctx.using.clone(),
+                scopes: ctx.scopes.clone(),
                 file_index: 0,
             });
         }
@@ -315,6 +322,7 @@ fn record_pou_declared_sizes(
                 type_ref: parts.type_ref,
                 initializer,
                 using: ctx.using.clone(),
+                scopes: ctx.scopes.clone(),
                 file_index: 0,
             };
             if let Ok(value) = evaluate_constant(&pending, ctx) {

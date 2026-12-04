@@ -33,8 +33,7 @@ pub(crate) fn lower_functions(
         DeclarationKind::Function,
         SyntaxKind::Function,
     )? {
-        let using = collect_using_directives(&func_node);
-        let mut ctx = inputs.context(registry, using);
+        let mut ctx = inputs.context(registry, &func_node);
         functions.push(lower_function_node(&func_node, &mut ctx)?);
     }
     Ok(functions)
@@ -55,8 +54,7 @@ pub(crate) fn lower_function_blocks(
         DeclarationKind::FunctionBlock,
         SyntaxKind::FunctionBlock,
     )? {
-        let using = collect_using_directives(&fb_node);
-        let mut ctx = inputs.context(registry, using);
+        let mut ctx = inputs.context(registry, &fb_node);
         function_blocks.push(lower_function_block_node(&fb_node, &mut ctx)?);
     }
     Ok(function_blocks)
@@ -77,8 +75,7 @@ pub(crate) fn lower_classes(
         DeclarationKind::Class,
         SyntaxKind::Class,
     )? {
-        let using = collect_using_directives(&class_node);
-        let mut ctx = inputs.context(registry, using);
+        let mut ctx = inputs.context(registry, &class_node);
         classes.push(lower_class_node(&class_node, &mut ctx)?);
     }
     Ok(classes)
@@ -99,8 +96,7 @@ pub(crate) fn lower_interfaces(
         DeclarationKind::Interface,
         SyntaxKind::Interface,
     )? {
-        let using = collect_using_directives(&interface_node);
-        let mut ctx = inputs.context(registry, using);
+        let mut ctx = inputs.context(registry, &interface_node);
         interfaces.push(lower_interface_node(&interface_node, &mut ctx)?);
     }
     Ok(interfaces)

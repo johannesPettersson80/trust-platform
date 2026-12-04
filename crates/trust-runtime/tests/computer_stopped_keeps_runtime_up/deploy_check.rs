@@ -46,10 +46,12 @@ fn assert_still_runs(runtime: &Runtime, scan: u64) {
 fn a_deployment_check_answers_while_the_program_runs_and_changes_nothing() {
     // While the program runs, the check of a program that the runtime admits answers `{"ok":
     // true}`, and the check of a payload that is no program image answers the refusal that the
-    // deployment of that payload gets once the program is stopped. The program keeps running, and
-    // its files stay as they were. Wrong behaviour: the check refused as the deployment is while
-    // the resource runs (`resource_not_running`), a check that installs the program or stops the
-    // one that runs, or a check whose answer differs from the deployment's.
+    // deployment of that payload gets once the program is stopped. The runtime serves the
+    // example's HMI, so the check of its bindings reads the image first and refuses one that
+    // cannot be read with 422 (specification 39 §16.4 item 6). The program keeps running, and its
+    // files stay as they were. Wrong behaviour: the check refused as the deployment is while the
+    // resource runs (`resource_not_running`), a check that installs the program or stops the one
+    // that runs, or a check whose answer differs from the deployment's.
     let runtime = ExampleRuntime::new(EXAMPLE).web().start();
     runtime.wait_for_snapshot(WAIT, "a running scan", |_| true);
     let program_before = fs::read(runtime.project().join("program.tpi")).expect("program.tpi");
@@ -66,7 +68,7 @@ fn a_deployment_check_answers_while_the_program_runs_and_changes_nothing() {
     assert_eq!(admitted, (200, json!({ "ok": true })));
     assert_eq!(
         (refused.0, &refused.1["ok"]),
-        (200, &json!(false)),
+        (422, &json!(false)),
         "{refused:?}"
     );
     assert_still_runs(&runtime, scan);

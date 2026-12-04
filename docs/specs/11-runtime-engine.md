@@ -6958,12 +6958,13 @@ A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
 the error of that restart when the runtime does not answer it. The check of
-step 3 brings the refusals that it foresees, such as a deployment signature
-policy and an image that the runtime does not admit, before the stop, so step 5
-refuses only what changed after the check, or for a runtime without the check.
-A deployment without sources is not checked against the runtime's HMI
-(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
-is not. The confirmation names the project and the runtime, and says that the
+step 3 brings the refusals that it foresees before the stop: a deployment
+signature policy, an image that the runtime does not admit, and a program that
+breaks a binding of the runtime's active HMI (specification 39 §16.4 item 6),
+which the runtime answers with the bindings that it breaks, as the task sends
+no HMI bundle. Step 5 then refuses only what changed after the check, or for a
+runtime without the check. The confirmation names the project and the runtime,
+and says that the
 runtime's program stops and that the new program starts cold, so that its
 RETAIN variables take their initial values. When the task ends, the sync badge
 asks again (above). (2 December
@@ -7075,8 +7076,11 @@ the running runtime's project folder, so it follows the rule of `program.install
 Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
-refuses it. A refused deployment writes nothing, and the refusal comes after the
-authorization and before the deployment's signature or any file is read. A
+refuses it. A refused deployment writes nothing. The refusal comes after the
+authorization and after the check of the active HMI's bindings against the program the
+deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
+files, so that a program that breaks bindings is answered with them whatever the state; it
+comes before the deployment's signature or any other file is read. A
 deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which

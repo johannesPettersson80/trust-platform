@@ -462,3 +462,6 @@ END_PROGRAM
 
 #[path = "pou_oop/instance_copies.rs"]
 mod instance_copies;
+
+#[path = "pou_oop/namespace_bodies.rs"]
+mod namespace_bodies;
