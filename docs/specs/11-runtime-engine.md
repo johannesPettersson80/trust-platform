@@ -6960,7 +6960,8 @@ running before the task stopped it, and ends with the refusal, followed by
 the error of that restart when the runtime does not answer it. The check of
 step 3 brings the refusals that it foresees, such as a deployment signature
 policy and an image that the runtime does not admit, before the stop, so step 5
-refuses only what changed after the check, or for a runtime without the check. A deployment without sources is not checked against the runtime's HMI
+refuses only what changed after the check, or for a runtime without the check.
+A deployment without sources is not checked against the runtime's HMI
 (specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
 is not. The confirmation names the project and the runtime, and says that the
 runtime's program stops and that the new program starts cold, so that its
