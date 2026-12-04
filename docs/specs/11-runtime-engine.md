@@ -6944,10 +6944,11 @@ A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
 the error of that restart when the runtime does not answer it. Such refusals
-include a deployment signature policy and an image that the runtime does not
-admit. A deployment without sources is not checked against the runtime's HMI
-(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
-is not. The confirmation names the project and the runtime, and says that the
+include a deployment signature policy, an image that the runtime does not
+admit, and a program that breaks a binding of the runtime's active HMI
+(specification 39 §16.4 item 6), which the runtime answers with the bindings
+that it breaks, as the task sends no HMI bundle. The confirmation names the
+project and the runtime, and says that the
 runtime's program stops and that the new program starts cold, so that its
 RETAIN variables take their initial values. When the task ends, the sync badge
 asks again (above). (2 December
