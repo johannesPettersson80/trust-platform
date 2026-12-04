@@ -40,4 +40,7 @@ trust-plc-abi = { workspace = true }
 
 [dev-dependencies]
 crc32fast.workspace = true
+# Signs the test images of algorithm 3 (specification 44 §5.11): RustCrypto's FIPS 205, an
+# implementation independent of the kernel's own verification.
+slh-dsa = { version = "0.2.0", default-features = false }
 verification-cases.workspace = true

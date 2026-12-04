@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use trust_runtime_core::native::signature::TrustedKey;
 
 use crate::flash_record;
 
@@ -188,8 +189,9 @@ pub struct TimeSection {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SigningSection {
-    /// The Ed25519 public keys whose signed programs the device admits, each 64 hexadecimal digits
-    /// (specification 44 §5.11).
+    /// The keys whose signed programs the device admits, each 64 hexadecimal digits, an Ed25519
+    /// public key, or 128, the same signer's Ed25519 and SLH-DSA public keys (specification 44
+    /// §5.11).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_keys: Vec<String>,
 }
@@ -305,9 +307,9 @@ impl DeviceSettings {
             ));
         }
         for key in &self.signing.trusted_keys {
-            if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if TrustedKey::parse(key).is_none() {
                 return Err(format!(
-                    "signing.trusted_keys: '{key}' is not 64 hexadecimal digits"
+                    "signing.trusted_keys: '{key}' is not 64 or 128 hexadecimal digits"
                 ));
             }
         }
@@ -351,20 +353,13 @@ impl DeviceSettings {
         value
     }
 
-    /// The trusted keys as bytes; the check has made sure each is 64 hexadecimal digits.
+    /// The trusted keys; the check has made sure each is 64 or 128 hexadecimal digits.
     #[must_use]
-    pub fn trusted_keys(&self) -> Vec<[u8; 32]> {
+    pub fn trusted_keys(&self) -> Vec<TrustedKey> {
         self.signing
             .trusted_keys
             .iter()
-            .filter_map(|key| {
-                let mut bytes = [0u8; 32];
-                for (index, pair) in key.as_bytes().chunks(2).enumerate() {
-                    let text = core::str::from_utf8(pair).ok()?;
-                    *bytes.get_mut(index)? = u8::from_str_radix(text, 16).ok()?;
-                }
-                Some(bytes)
-            })
+            .filter_map(|key| TrustedKey::parse(key))
             .collect()
     }
 }

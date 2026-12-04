@@ -68,6 +68,7 @@ pub use toolchain::{stack_frames, triple, Toolchain, ToolchainSource};
 pub use trust_runtime_core::native::image::Target;
 use trust_runtime_core::native::image::{Image, ImageWriter, MemoryFigure, SectionId};
 pub use trust_runtime_core::native::program::{Device, NativeProgram, NoHooks, ScanHooks};
+pub use trust_runtime_core::native::signature::TrustedKey;
 pub use trust_runtime_services::cycle_step::assertion_json;
 pub use trust_runtime_services::debug::sources::{fault_at, StatementAt};
 

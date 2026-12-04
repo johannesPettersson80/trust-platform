@@ -14,8 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::{DecodeSliceError, Engine as _};
 use trust_runtime_core::crc32;
 use trust_runtime_core::deployment::{sha256, Sha256Stream};
-use trust_runtime_core::native::image::MAGIC as IMAGE_MAGIC;
-use trust_runtime_core::native::signature::{Prehash, SIGN_BYTES};
+use trust_runtime_core::native::signature::{signed_end, Prehash};
 
 use super::ids::{IdSequence, TransferId};
 use super::reply_parts::{reserve_part, PartReserve, ReplyParts};
@@ -365,7 +364,7 @@ struct Upload {
 /// without hashing the image while its program runs (specification 44 §5.11).
 #[derive(Debug)]
 struct Signed {
-    /// The end of the signed bytes: the upload's length less `SIGN`.
+    /// The end of the signed bytes: where `SIGN` starts.
     end: usize,
     /// The signed bytes hashed so far.
     hashed: usize,
@@ -374,11 +373,10 @@ struct Signed {
 
 impl Signed {
     /// The signed bytes of an upload of `bytes` bytes whose first part is `first`: those of a
-    /// program image, which starts with the image's magic, and none of any other upload.
+    /// program image before `SIGN`, which its section table places, and none of any other upload.
     fn of(first: &[u8], bytes: usize) -> Option<Self> {
-        first.starts_with(&IMAGE_MAGIC).then_some(())?;
         Some(Self {
-            end: bytes.checked_sub(SIGN_BYTES)?,
+            end: signed_end(first).filter(|end| *end <= bytes)?,
             hashed: 0,
             hash: Prehash::new(),
         })

@@ -93,31 +93,46 @@ fn a_project_signs_with_the_key_it_names() {
 }
 
 /// Specification 44 §5.11: a computer trusts the keys of `[signing] trusted_keys` in its
-/// `device.toml`, each 64 hexadecimal digits; without the file it trusts none, and a key that is
-/// not 32 bytes in hexadecimal is an error. Catches a malformed key skipped silently, which would
-/// leave the device trusting fewer keys than its owner wrote, or none at all.
+/// `device.toml`, each 64 hexadecimal digits, an Ed25519 public key, or 128, the same signer's
+/// Ed25519 and SLH-DSA public keys; without the file it trusts none, and a key of other digits is an
+/// error. Catches a malformed key skipped silently, which would leave the device trusting fewer
+/// keys than its owner wrote, or none at all, and a pair read as one key or not read.
 #[test]
 fn a_computer_trusts_the_keys_of_its_device_file() {
     let folder = Folder::new("device");
     let path = folder.0.join("device.toml");
-    assert_eq!(
-        trusted_keys_in(&path).expect("no file"),
-        Vec::<[u8; 32]>::new()
-    );
+    assert_eq!(trusted_keys_in(&path).expect("no file"), Vec::new());
     std::fs::write(
         &path,
         format!(
             "[signing]\ntrusted_keys = [\"{}\", \"{}\"]\n",
             "11".repeat(32),
-            "AB".repeat(32)
+            "AB".repeat(32) + &"cd".repeat(32)
         ),
     )
     .expect("the device file");
     assert_eq!(
         trusted_keys_in(&path).expect("two keys"),
-        vec![[0x11; 32], [0xAB; 32]]
+        vec![
+            TrustedKey {
+                ed25519: [0x11; 32],
+                slh_dsa: None
+            },
+            TrustedKey {
+                ed25519: [0xAB; 32],
+                slh_dsa: Some([0xCD; 32])
+            }
+        ]
     );
-    std::fs::write(&path, "[signing]\ntrusted_keys = [\"1234\"]\n").expect("the device file");
-    let short = trusted_keys_in(&path).expect_err("a short key");
-    assert!(short.to_string().contains("not 32 bytes"), "{short}");
+    for wrong in ["1234".to_string(), "11".repeat(33), "zz".repeat(32)] {
+        std::fs::write(&path, format!("[signing]\ntrusted_keys = [\"{wrong}\"]\n"))
+            .expect("the device file");
+        let error = trusted_keys_in(&path).expect_err("a wrong key");
+        assert!(
+            error
+                .to_string()
+                .contains("is not 64 or 128 hexadecimal digits"),
+            "{error}"
+        );
+    }
 }

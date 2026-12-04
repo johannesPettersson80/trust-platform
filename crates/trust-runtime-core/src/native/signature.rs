@@ -1,16 +1,26 @@
 //! The signature of a program image (specification 44 §5.11): the `SIGN` section, with its
-//! algorithm, the signer's public key and the Ed25519ph signature over the SHA-512 of every byte
-//! before the section, and a device's check of it against the keys it trusts (§10.2, step 4).
+//! algorithm, the signer's public keys and its Ed25519ph signature, or its Ed25519ph and SLH-DSA
+//! signatures, over the SHA-512 of every byte before the section, and a device's check of it
+//! against the keys it trusts (§10.2, step 4).
 
 use alloc::boxed::Box;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest as _, Sha512};
 
-use super::image::{Image, SectionId};
+use super::image::{Image, SectionId, MAGIC, SECTION_ENTRY_BYTES};
 
-/// The bytes of `SIGN`: the algorithm (4), the public key (32) and the signature (64).
+pub mod slh_dsa;
+
+/// The bytes of `SIGN` of algorithm [`ED25519PH`], and of an unsigned `SIGN` reserved for it: the
+/// algorithm (4), the public key (32) and the signature (64).
 pub const SIGN_BYTES: usize = 100;
+
+/// The bytes of `SIGN` of algorithm [`ED25519PH_SLH_DSA`], and of an unsigned `SIGN` reserved for
+/// it: the algorithm (4), the Ed25519 public key (32), the SLH-DSA-SHA2-128s public key (32), the
+/// Ed25519ph signature (64) and the SLH-DSA signature (7,856), 7,988 in all.
+pub const HYBRID_SIGN_BYTES: usize =
+    4 + 32 + slh_dsa::PUBLIC_KEY_BYTES + 64 + slh_dsa::SIGNATURE_BYTES;
 
 /// The algorithm of an image that no key signed: the build reserves `SIGN` so that a tool that
 /// deploys signs it in place.
@@ -19,6 +29,59 @@ pub const UNSIGNED: u32 = 0;
 /// Ed25519ph (RFC 8032 §5.1) with the context [`CONTEXT`]. Algorithm 1, the pure Ed25519 of
 /// specification 44 0.20, is malformed.
 pub const ED25519PH: u32 = 2;
+
+/// Ed25519ph and SLH-DSA-SHA2-128s, HashSLH-DSA with SHA-512 (FIPS 205 Algorithm 25), both with the
+/// context [`CONTEXT`] over the same SHA-512: an image of this algorithm is signed only when both
+/// signatures verify, so that it stays signed while either holds, against a quantum computer too
+/// (specification 44 §5.11).
+pub const ED25519PH_SLH_DSA: u32 = 3;
+
+/// A key that a device trusts (specification 44 §5.11): a signer's Ed25519 public key alone, which
+/// trusts the images it signs with algorithm 2 or 3, or with the signer's SLH-DSA-SHA2-128s public
+/// key, which trusts only the images of algorithm 3 that both keys sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrustedKey {
+    /// The Ed25519 public key.
+    pub ed25519: [u8; 32],
+    /// The SLH-DSA-SHA2-128s public key of a signer trusted only with both keys.
+    pub slh_dsa: Option<[u8; slh_dsa::PUBLIC_KEY_BYTES]>,
+}
+
+impl TrustedKey {
+    /// The key that `text` writes in hexadecimal digits: 64, an Ed25519 public key, or 128, an
+    /// Ed25519 public key followed by the same signer's SLH-DSA-SHA2-128s public key; `None` for
+    /// any other text.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.len() != 64 && text.len() != 128 {
+            return None;
+        }
+        let mut bytes = [0u8; 64];
+        let (pairs, _) = text.as_bytes().as_chunks::<2>();
+        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+            let digit = |c: &u8| char::from(*c).to_digit(16);
+            *byte = u8::try_from(digit(high)? * 16 + digit(low)?).ok()?;
+        }
+        let mut ed25519 = [0u8; 32];
+        ed25519.copy_from_slice(&bytes[..32]);
+        let slh_dsa = (text.len() == 128).then(|| {
+            let mut key = [0u8; slh_dsa::PUBLIC_KEY_BYTES];
+            key.copy_from_slice(&bytes[32..]);
+            key
+        });
+        Some(Self { ed25519, slh_dsa })
+    }
+
+    /// Whether this key trusts an image whose `SIGN` claims `claim`: its Ed25519 key is the
+    /// image's, and so is its SLH-DSA key when it has one.
+    fn trusts(&self, claim: &Claim<'_>) -> bool {
+        self.ed25519 == claim.key
+            && match self.slh_dsa {
+                None => true,
+                Some(key) => claim.slh_dsa.as_ref().is_some_and(|part| part.key == key),
+            }
+    }
+}
 
 /// The context of an image's signature, so that it is never taken for a signature over anything
 /// else the same key signs (specification 44 §5.11).
@@ -60,6 +123,34 @@ impl PartialEq for Prehash {
 
 impl Eq for Prehash {}
 
+/// Where the bytes that `SIGN` signs end in a program image whose first bytes are `prefix`: the
+/// offset of `SIGN` that the section table names (specification 44 §5.2, §5.11); `None` when
+/// `prefix` does not start with the image's magic or does not hold the whole section table, or the
+/// table names no `SIGN`. A device that receives an image learns from it, before the image's last
+/// bytes arrive, which bytes to hash; the image's check later parses the whole image, and a hash of
+/// other bytes fails its signature.
+#[must_use]
+pub fn signed_end(prefix: &[u8]) -> Option<usize> {
+    if !prefix.starts_with(&MAGIC) {
+        return None;
+    }
+    let word = |at: usize| -> Option<u32> {
+        let bytes = prefix.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    // The header's section count and the section table's offset (§5.2), then the table's entries
+    // of 16 bytes: the section's number, its flags, its offset and its length (§5.3).
+    let count = word(112)?;
+    let table = usize::try_from(word(116)?).ok()?;
+    for index in 0..usize::try_from(count).ok()? {
+        let entry = table.checked_add(index.checked_mul(SECTION_ENTRY_BYTES)?)?;
+        if SectionId::from_raw(word(entry)?) == Some(SectionId::Sign) {
+            return usize::try_from(word(entry.checked_add(8)?)?).ok();
+        }
+    }
+    None
+}
+
 /// Why a device refuses an image's signature (§10.2, step 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureError {
@@ -81,7 +172,7 @@ pub enum SignatureError {
 ///
 /// The [`SignatureError`] of a malformed section, a signer the device does not trust, or a
 /// signature that does not verify.
-pub fn check(image: &Image<'_>, trusted: &[[u8; 32]]) -> Result<(), SignatureError> {
+pub fn check(image: &Image<'_>, trusted: &[TrustedKey]) -> Result<(), SignatureError> {
     check_with(image, trusted, None)
 }
 
@@ -94,7 +185,7 @@ pub fn check(image: &Image<'_>, trusted: &[[u8; 32]]) -> Result<(), SignatureErr
 /// As [`check`].
 pub fn check_prehashed(
     image: &Image<'_>,
-    trusted: &[[u8; 32]],
+    trusted: &[TrustedKey],
     prehash: Prehash,
 ) -> Result<(), SignatureError> {
     check_with(image, trusted, Some(prehash))
@@ -103,14 +194,14 @@ pub fn check_prehashed(
 /// [`check`], hashing the signed bytes unless `prehash` holds their hash.
 fn check_with(
     image: &Image<'_>,
-    trusted: &[[u8; 32]],
+    trusted: &[TrustedKey],
     prehash: Option<Prehash>,
 ) -> Result<(), SignatureError> {
     let claim = claim(image)?;
     if trusted.is_empty() {
         return Ok(());
     }
-    let Some(claim) = claim.filter(|claim| trusted.contains(&claim.key)) else {
+    let Some(claim) = claim.filter(|claim| trusted.iter().any(|key| key.trusts(claim))) else {
         return Err(SignatureError::Untrusted);
     };
     let prehash = match prehash {
@@ -123,6 +214,11 @@ fn check_with(
             Sha512::new_with_prefix(bytes)
         }
     };
+    // Both signatures of algorithm 3 sign this one hash.
+    let digest: Option<[u8; 64]> = claim
+        .slh_dsa
+        .as_ref()
+        .map(|_| prehash.clone().finalize().into());
     VerifyingKey::from_bytes(&claim.key)
         .and_then(|key| {
             key.verify_prehashed_strict(
@@ -131,45 +227,78 @@ fn check_with(
                 &Signature::from_bytes(&claim.signature),
             )
         })
-        .map_err(|_| SignatureError::Invalid)
+        .map_err(|_| SignatureError::Invalid)?;
+    match (&claim.slh_dsa, digest) {
+        (Some(part), Some(digest))
+            if !slh_dsa::verify_prehashed(&part.key, &digest, CONTEXT, part.signature) =>
+        {
+            Err(SignatureError::Invalid)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// What the `SIGN` of a signed image claims.
-struct Claim {
-    /// The signer's public key.
+struct Claim<'i> {
+    /// The signer's Ed25519 public key.
     key: [u8; 32],
-    /// The signature.
+    /// The Ed25519ph signature.
     signature: [u8; 64],
+    /// The SLH-DSA half of an image of algorithm 3.
+    slh_dsa: Option<SlhDsaClaim<'i>>,
     /// Where `SIGN` starts: the end of the signed bytes.
     start: usize,
 }
 
-/// What `SIGN` of `image` claims; `None` for an image without `SIGN` or with `SIGN` unsigned.
-fn claim(image: &Image<'_>) -> Result<Option<Claim>, SignatureError> {
+/// The SLH-DSA-SHA2-128s public key and signature of an image of algorithm 3.
+struct SlhDsaClaim<'i> {
+    key: [u8; slh_dsa::PUBLIC_KEY_BYTES],
+    signature: &'i [u8],
+}
+
+/// What `SIGN` of `image` claims; `None` for an image without `SIGN` or with `SIGN` unsigned, which
+/// a build reserves at either length. A `SIGN` whose length is not its algorithm's is malformed.
+fn claim<'i>(image: &Image<'i>) -> Result<Option<Claim<'i>>, SignatureError> {
     let Some(section) = image.section(SectionId::Sign) else {
         return Ok(None);
     };
     let content = image.section_bytes(SectionId::Sign);
-    if content.len() != SIGN_BYTES {
+    let Some(&[a, b, c, d]) = content.first_chunk::<4>() else {
         return Err(SignatureError::Malformed);
-    }
-    let algorithm = u32::from_le_bytes([content[0], content[1], content[2], content[3]]);
-    match algorithm {
-        UNSIGNED => Ok(None),
-        ED25519PH => {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&content[4..36]);
-            let mut signature = [0u8; 64];
-            signature.copy_from_slice(&content[36..SIGN_BYTES]);
-            let start = usize::try_from(section.offset).map_err(|_| SignatureError::Malformed)?;
-            Ok(Some(Claim {
-                key,
-                signature,
-                start,
-            }))
+    };
+    let algorithm = u32::from_le_bytes([a, b, c, d]);
+    // The keys and signatures after the algorithm: the Ed25519 key, then for algorithm 3 the
+    // SLH-DSA key, then the Ed25519ph signature, then for algorithm 3 the SLH-DSA signature.
+    let hybrid = match (algorithm, content.len()) {
+        (UNSIGNED, SIGN_BYTES | HYBRID_SIGN_BYTES) => return Ok(None),
+        (ED25519PH, SIGN_BYTES) => false,
+        (ED25519PH_SLH_DSA, HYBRID_SIGN_BYTES) => true,
+        _ => return Err(SignatureError::Malformed),
+    };
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&content[4..36]);
+    let after_keys = if hybrid {
+        36 + slh_dsa::PUBLIC_KEY_BYTES
+    } else {
+        36
+    };
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(&content[after_keys..after_keys + 64]);
+    let slh_dsa = hybrid.then(|| {
+        let mut slh_key = [0u8; slh_dsa::PUBLIC_KEY_BYTES];
+        slh_key.copy_from_slice(&content[36..after_keys]);
+        SlhDsaClaim {
+            key: slh_key,
+            signature: &content[after_keys + 64..],
         }
-        _ => Err(SignatureError::Malformed),
-    }
+    });
+    let start = usize::try_from(section.offset).map_err(|_| SignatureError::Malformed)?;
+    Ok(Some(Claim {
+        key,
+        signature,
+        slh_dsa,
+        start,
+    }))
 }
 
 #[cfg(test)]
