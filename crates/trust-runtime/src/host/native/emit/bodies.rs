@@ -427,49 +427,44 @@ fn rust_link(
         .ok_or_else(|| NativeError::Compile(format!("the Rust POU {name} has no Rust item")))
 }
 
-/// The source file of a POU: the file whose syntax tree holds its body.
+/// The source file of a POU, the file whose syntax tree holds its body, and the POU's node. A POU
+/// without `owner` is found by its qualified name, and a member (a method, an action or a property)
+/// by its own name in the POU whose qualified name `owner` is: POUs of one name in different
+/// namespaces are each their own (specification 44 §6.4).
 pub(in crate::native) fn find_pou(
     front: &Front,
     kind: trust_syntax::syntax::SyntaxKind,
     name: &str,
     owner: Option<&str>,
 ) -> Option<(usize, trust_syntax::syntax::SyntaxNode)> {
-    let last = name.rsplit('.').next().unwrap_or(name);
+    let qualified_as = |node: &trust_syntax::syntax::SyntaxNode, name: &str| {
+        crate::harness::qualified_pou_name(node)
+            .is_ok_and(|qualified| qualified.eq_ignore_ascii_case(name))
+    };
     for (index, source) in front.sources.iter().enumerate() {
         for node in source.root.descendants().filter(|node| node.kind() == kind) {
-            let Some(found) = node
-                .children()
-                .find(|child| child.kind() == trust_syntax::syntax::SyntaxKind::Name)
-            else {
-                continue;
-            };
-            if !crate::native::lower::ident_of(&found).eq_ignore_ascii_case(last) {
-                continue;
-            }
-            if let Some(owner) = owner {
-                let owner_last = owner.rsplit('.').next().unwrap_or(owner);
-                let parent = node.ancestors().skip(1).find(|ancestor| {
-                    matches!(
-                        ancestor.kind(),
-                        trust_syntax::syntax::SyntaxKind::FunctionBlock
-                            | trust_syntax::syntax::SyntaxKind::Class
-                            | trust_syntax::syntax::SyntaxKind::Program
-                    )
-                });
-                let Some(parent) = parent else {
-                    continue;
-                };
-                let Some(parent_name) = parent
-                    .children()
-                    .find(|child| child.kind() == trust_syntax::syntax::SyntaxKind::Name)
-                else {
-                    continue;
-                };
-                if !crate::native::lower::ident_of(&parent_name).eq_ignore_ascii_case(owner_last) {
-                    continue;
+            let found = match owner {
+                None => qualified_as(&node, name),
+                Some(owner) => {
+                    let own_name = node
+                        .children()
+                        .find(|child| child.kind() == K::Name)
+                        .is_some_and(|found| {
+                            crate::native::lower::ident_of(&found).eq_ignore_ascii_case(name)
+                        });
+                    own_name
+                        && node
+                            .ancestors()
+                            .skip(1)
+                            .find(|ancestor| {
+                                matches!(ancestor.kind(), K::FunctionBlock | K::Class | K::Program)
+                            })
+                            .is_some_and(|parent| qualified_as(&parent, owner))
                 }
+            };
+            if found {
+                return Some((index, node));
             }
-            return Some((index, node));
         }
     }
     None

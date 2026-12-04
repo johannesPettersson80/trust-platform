@@ -2307,6 +2307,23 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
 
+   An installation through the control protocol (`program.install`, which `trust-runtime ctl
+   install` sends; specification 34 §11.2) is checked the same way, against the program image
+   that its container holds, as its last check, so a program that is refused for another reason
+   is refused for that reason:
+   - when it breaks bindings, those that the running program takes (as above), nothing is
+     written and the request is refused with the error code `hmi_bindings_broken`; the error
+     names each broken binding by file, line and message, and the result lists them (`broken`,
+     as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is written;
+   - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
+     the program is installed and the reply lists the broken bindings (`broken`);
+   - an installation carries no bundle: an updated bundle is deployed with the program through
+     `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
+   - the runtime serves its HMI through its web server, so a runtime whose web server is off
+     serves no HMI, and an installation into it has no bindings to check.
+
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
 
@@ -2624,6 +2641,13 @@ Deliverables:
      the open screens show and reads the alarm states, on the PLC thread; the calling task's
      interval and priority set how often this happens, and a scan without a call does no HMI
      work. A command therefore reaches every task before any output it affects is published.
+     A program that the runtime loads anew, as a `restart` that finds the resource Stopped loads
+     it after a stop or a deployment (specification 34 STATE-08), serves the same screens: those
+     open across the stop get its values from its first call of the block, and the method
+     commands queued for the program that stopped are withdrawn (§21.2). (4 December 2026,
+     checklist G447: the program loaded anew served no screen, so the HMI kept the last values
+     of the program that stopped, marked stale, or showed none, until the runtime's process
+     started again.)
      (Integration with the shared execution engine, 23 October 2026: this work moved from
      directly after the calling task to the end of that scan.) Sending pages to browsers, logins
      and websockets stay on the web server's own threads. The screens' values and commands follow §11.1; the editor's one-off reads (a

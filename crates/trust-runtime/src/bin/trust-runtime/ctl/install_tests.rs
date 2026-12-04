@@ -45,6 +45,8 @@ struct Device {
     part_bytes: Option<u64>,
     /// The refusal of `program.install`: its text and its code.
     install_refusal: Option<(&'static str, &'static str)>,
+    /// The HMI bindings that the reply to `program.install` lists as accepted broken.
+    broken: Option<Value>,
     /// The states that `status` answers, in order; the last one repeats.
     states: VecDeque<&'static str>,
     /// The waits that the client set.
@@ -62,6 +64,7 @@ impl Device {
             lose_replies_from_part: None,
             part_bytes: None,
             install_refusal: None,
+            broken: None,
             states: VecDeque::from(["running"]),
             timeouts: Vec::new(),
         }
@@ -145,12 +148,16 @@ impl Device {
             .map(memory_bytes)
             .map_err(|error| (error.to_string(), None))?;
         self.installed = Some(container);
-        Ok(json!({
+        let mut reply = json!({
             "status": "installed",
             "sequence": 3,
             "program_sha256": INSTALLED_SHA256,
             "bytes": 777,
-        }))
+        });
+        if let Some(broken) = &self.broken {
+            reply["broken"] = broken.clone();
+        }
+        Ok(reply)
     }
 }
 
@@ -228,6 +235,17 @@ fn install_into(
     restart: Option<&str>,
     waits: &Waits,
 ) -> (anyhow::Result<InstallReport>, Arc<Mutex<Device>>) {
+    install_into_with(device, container, restart, false, waits)
+}
+
+/// [`install_into`], with `--accept-broken-bindings` when `accept_broken_bindings` is set.
+fn install_into_with(
+    device: Device,
+    container: &[u8],
+    restart: Option<&str>,
+    accept_broken_bindings: bool,
+    waits: &Waits,
+) -> (anyhow::Result<InstallReport>, Arc<Mutex<Device>>) {
     let device = Arc::new(Mutex::new(device));
     let link = Link {
         device: Arc::clone(&device),
@@ -235,7 +253,13 @@ fn install_into(
         outbox: VecDeque::new(),
     };
     let mut client = ControlClient::from_stream(link, None);
-    let result = install(&mut client, container, restart, waits);
+    let result = install(
+        &mut client,
+        container,
+        restart,
+        accept_broken_bindings,
+        waits,
+    );
     (result, device)
 }
 
@@ -316,6 +340,42 @@ fn ctl_install_uploads_in_parts_and_installs_the_container() {
         device.timeouts,
         [Duration::from_mins(2), Duration::from_millis(750)],
         "the reply to program.install is awaited 120 seconds, then the ordinary wait returns"
+    );
+}
+
+#[test]
+fn ctl_install_accepting_broken_bindings_sends_it_and_prints_each_binding() {
+    // Specification 11 6.8.1 and specification 39 §16.4 item 6: with `--accept-broken-bindings`
+    // the command sends `accept_broken_bindings: true` with `program.install`, and after the
+    // identity it prints one line `broken <file>:<line>: <message>` for each binding that the
+    // reply lists. Without the flag the request names the transfer alone (the test above).
+    // Wrong behaviour: the flag is not sent, so the runtime refuses the install again, or the
+    // command hides which bindings the installed program breaks.
+    let mut device = Device::new();
+    device.broken = Some(json!([
+        {"file": "hmi/pages/overview.toml", "line": 11, "message": "\"Main.Level\" is not a variable of the program"},
+        {"file": "hmi/pages/pumps.toml", "line": 4, "message": "\"Main.P1.Speed\" is not a variable of the program"},
+    ]));
+    let (result, device) = install_into_with(device, &container(), None, true, &waits());
+
+    let report = result.expect("an install that accepts broken bindings is installed");
+
+    assert_eq!(
+        report.render(),
+        format!(
+            "installed sequence=3 program_sha256={INSTALLED_SHA256} bytes=777\n\
+             broken hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program\n\
+             broken hmi/pages/pumps.toml:4: \"Main.P1.Speed\" is not a variable of the program"
+        )
+    );
+    let device = lock(&device);
+    assert_eq!(
+        device.requests.last(),
+        Some(&json!({
+            "id": 5,
+            "type": "program.install",
+            "params": {"transfer": "0000000100000001", "accept_broken_bindings": true},
+        }))
     );
 }
 

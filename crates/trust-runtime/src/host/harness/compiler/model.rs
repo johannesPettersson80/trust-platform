@@ -12,6 +12,9 @@ use trust_hir::db::{FileId, SemanticDatabase};
 use trust_hir::TypeId;
 
 use super::super::types::CompileError;
+use super::super::util::collect_using_directives;
+use super::name_scopes::NameScopes;
+use trust_syntax::syntax::SyntaxNode;
 
 #[derive(Clone, Default)]
 pub(crate) struct CompileTimeConsts {
@@ -269,6 +272,8 @@ pub(crate) struct LoweringContext<'a> {
     pub(crate) registry: &'a mut trust_hir::types::TypeRegistry,
     pub(crate) profile: DateTimeProfile,
     pub(crate) using: Vec<SmolStr>,
+    /// The scopes in which a one-part type name is looked up (specification 04 §9, rule 5).
+    pub(crate) scopes: NameScopes,
     pub(crate) file_id: u32,
     pub(crate) semantic_db: Option<&'a dyn SemanticDatabase>,
     pub(crate) semantic_file_id: Option<FileId>,
@@ -309,15 +314,17 @@ impl<'a> LoweringInputs<'a> {
         }
     }
 
+    /// The context in which the declarations under `node` are lowered.
     pub(crate) fn context<'b>(
         &'b mut self,
         registry: &'b mut trust_hir::types::TypeRegistry,
-        using: Vec<SmolStr>,
+        node: &SyntaxNode,
     ) -> LoweringContext<'b> {
         LoweringContext {
             registry,
             profile: self.profile,
-            using,
+            using: collect_using_directives(node),
+            scopes: NameScopes::around(node),
             file_id: self.file_id,
             semantic_db: self.semantic_db,
             semantic_file_id: self.semantic_file_id,
