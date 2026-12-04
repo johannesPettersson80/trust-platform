@@ -25,6 +25,7 @@ mod helpers;
 mod literal_range;
 mod literals;
 mod ops;
+mod property_access;
 mod standard;
 mod stmt;
 mod symbol_resolve;
@@ -65,6 +66,9 @@ pub struct TypeChecker<'a> {
     /// The expected return type of the current function (None for procedures/programs).
     current_function_return: Option<TypeId>,
     current_pou_symbol: Option<SymbolId>,
+    /// The property whose `SET` is checked: inside it, the property's name is the setter's input,
+    /// not a read of the property (specification 04, "truST PROPERTY access extension").
+    current_property_set: Option<SymbolId>,
     saw_return_value: bool,
     return_value_definitely_assigned: bool,
     this_type: Option<TypeId>,

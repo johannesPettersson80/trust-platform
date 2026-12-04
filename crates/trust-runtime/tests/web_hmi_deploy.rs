@@ -6,6 +6,8 @@ use std::net::TcpStream;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Value};
 use trust_runtime::config::WebAuthMode;
 use trust_runtime::control::{ControlAuditEvent, SourceFile};
@@ -19,6 +21,9 @@ use tungstenite::Message;
 #[path = "web_hmi_display/support.rs"]
 mod support;
 use support::*;
+
+#[path = "web_hmi_deploy/program_deploy.rs"]
+mod program_deploy;
 
 const PROGRAM: &str =
     "PROGRAM Main\nVAR\n    Level : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
@@ -51,16 +56,16 @@ fn plant_root(plant: &Plant) -> std::path::PathBuf {
     plant.root.clone()
 }
 
+/// The plant's I/O configuration, which a deployment may bring again.
+const IO_TOML: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
+
 /// The runtime configuration a program deployment's preflight reads.
 const RUNTIME_TOML: &str = "[bundle]\nversion = 1\n\n[resource]\nname = \"Cpu\"\ncycle_interval_ms = 100\n\n[runtime.control]\nendpoint = \"tcp://127.0.0.1:0\"\nmode = \"production\"\ndebug_enabled = false\nauth_token = \"t\"\n\n[runtime.log]\nlevel = \"info\"\n\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n\n[runtime.fault]\npolicy = \"halt\"\n\n[runtime.web]\nenabled = true\nlisten = \"127.0.0.1:0\"\nauth = \"local\"\ntls = false\n\n[runtime.tls]\nmode = \"disabled\"\n";
 
 fn plant(name: &str, auth: WebAuthMode, token: Option<&str>) -> Plant {
     let root = project(
         name,
-        &[
-            ("runtime.toml", RUNTIME_TOML),
-            ("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n"),
-        ],
+        &[("runtime.toml", RUNTIME_TOML), ("io.toml", IO_TOML)],
     );
     bundle("First", "Main.Level")
         .write(&root)
@@ -525,117 +530,5 @@ fn deploying_needs_the_deploy_permission_and_is_audited() {
     assert!(
         find("hmi.deploy", "refused").is_some(),
         "refused attempts are audited: {records:?}"
-    );
-}
-
-const RENAMED: &str =
-    "PROGRAM Main\nVAR\n    Height : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
-
-/// Stops the program as the control `shutdown` does and waits until the resource is Stopped, which
-/// a program deployment needs (specification 34 §11.2, decision Q11).
-fn stop_program(plant: &Plant) {
-    plant.running.handle.stop_program();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while plant.running.handle.state() != trust_runtime::scheduler::ResourceState::Stopped {
-        assert!(Instant::now() < deadline, "the resource stops");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn project_deploy(base: &str, extra: Value) -> (u16, Value) {
-    let mut body = json!({ "sources": [{ "path": "src/main.st", "content": RENAMED }] });
-    if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
-        body.extend(extra.clone());
-    }
-    let (status, answer, _) = post(base, "/api/deploy", body, &[]);
-    (status, answer)
-}
-
-#[test]
-fn a_program_deployment_that_would_break_bindings_lists_them_and_changes_nothing() {
-    let plant = plant("program-breaks", WebAuthMode::Local, None);
-    let (status, answer) = project_deploy(&plant.running.base, json!({}));
-    assert_eq!(status, 409, "{answer}");
-    let broken = &answer["broken"][0];
-    assert_eq!(
-        (&broken["file"], &broken["line"]),
-        (&json!("hmi/pages/overview.toml"), &json!(11)),
-        "{answer}"
-    );
-    assert!(
-        broken["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("Main.Level")),
-        "{answer}"
-    );
-    assert!(
-        answer["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("break")),
-        "{answer}"
-    );
-    let root = plant_root(&plant);
-    assert!(!root.join("src/main.st").exists(), "nothing was written");
-}
-
-#[test]
-fn the_program_deploys_together_with_an_updated_bundle() {
-    let plant = plant("program-with-hmi", WebAuthMode::Local, None);
-    stop_program(&plant);
-    let updated = bundle("Updated", "Main.Height");
-    let (status, answer) = project_deploy(&plant.running.base, json!({ "hmi": updated.to_json() }));
-    assert_eq!(status, 200, "{answer}");
-    assert_eq!(
-        answer["hmi"]["active"],
-        json!(updated.short_version()),
-        "{answer}"
-    );
-    let root = plant_root(&plant);
-    assert!(root.join("src/main.st").exists(), "the program was written");
-    assert_eq!(
-        page_data(&plant.running.base, &[])["page"]["model"]["title"],
-        json!("Updated")
-    );
-}
-
-#[test]
-fn accepting_broken_bindings_deploys_the_program_alone() {
-    let plant = plant("program-accept", WebAuthMode::Local, None);
-    stop_program(&plant);
-    let (status, answer) = project_deploy(
-        &plant.running.base,
-        json!({ "accept_broken_bindings": true }),
-    );
-    assert_eq!(status, 200, "{answer}");
-    assert!(
-        answer["broken"]
-            .as_array()
-            .is_some_and(|broken| broken.len() == 1),
-        "the bindings that stay broken are named: {answer}"
-    );
-    assert!(plant_root(&plant).join("src/main.st").exists());
-}
-
-/// Specification 39 §16.4 item 6 and specification 34 §11.2 (decision Q11): a program deployment
-/// that passes the HMI's binding check is still taken only while the resource is Stopped; while
-/// it runs, the answer is `resource_not_running` and nothing is written. Catches a deployment that
-/// installs into a running resource, and a binding check that is skipped after the state check.
-#[test]
-fn a_program_deployment_that_passes_the_bindings_waits_for_a_stopped_resource() {
-    let plant = plant("program-running", WebAuthMode::Local, None);
-    let (status, answer) = project_deploy(
-        &plant.running.base,
-        json!({ "accept_broken_bindings": true }),
-    );
-    assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["ok"], json!(false), "{answer}");
-    assert_eq!(
-        answer["error_code"],
-        json!("resource_not_running"),
-        "{answer}"
-    );
-    assert!(
-        !plant_root(&plant).join("src/main.st").exists(),
-        "nothing is written"
     );
 }

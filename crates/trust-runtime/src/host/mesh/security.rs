@@ -31,7 +31,8 @@ pub(super) fn configure(
     if config.tls {
         let materials =
             materials.ok_or("mesh TLS requires the runtime certificate and key material")?;
-        // Validate the material and initialize the same rustls provider used by web/control TLS.
+        // Validate the material; Zenoh takes it from the configuration below, and its provider is
+        // installed before the mesh opens (specification 11, 6.9.6).
         crate::security::rustls_server_config(materials).map_err(|error| error.to_string())?;
         set(
             zenoh,

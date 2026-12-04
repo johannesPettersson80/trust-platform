@@ -250,6 +250,18 @@ Accepted keys:
 - `auth = "local" | "token"`
 - `tls`
 
+`auth` decides who may use the web pages' data and the web API:
+
+- `local`: a browser or program on the runtime's own computer is Admin without a credential when
+  it opens the runtime as `localhost` or by a loopback address, for example `http://localhost:8080`
+  or `http://127.0.0.1:8080`. Under any other name or address, such as the computer's host name,
+  it is refused: a web page of another site would reach the runtime through the browser under a
+  name of its own (DNS rebinding). A client on another computer is always refused. Behind a
+  reverse proxy or port forwarder on the runtime's computer, use `token`: every client it passes
+  on would be local.
+- `token`: every client sends the `X-Trust-Token` header with `runtime.control.auth_token` or a
+  token from pairing.
+
 Validation constraints:
 
 | Condition | Requirement | Example |
@@ -288,6 +300,21 @@ HTTPS (a Runtime Cloud dispatch, its control and I/O proxies, and the web UI's p
 remote state view), it trusts the certificates of this bundle alone, not the public roots, and the
 other runtime's certificate must name the address the call goes to. Without `ca_path`, such a call
 trusts the public roots. A bundle that holds no certificate stops the runtime's start.
+
+#### Post-quantum key exchange
+
+truST's TLS connections offer the hybrid post-quantum key exchange X25519MLKEM768, ML-KEM-768 together
+with X25519, before the classical X25519, secp256r1 and secp384r1. That holds for the web server and
+the mesh, which use the certificates above, for MQTT I/O and MySQL connections, and for every HTTPS
+request that the runtime, the language server and `trust-dev` make: alert webhooks, InfluxDB 3, calls
+to other runtimes, toolchain downloads, the HMI Builder's deployment and `trust-dev rust audit`. A
+browser or server that supports the hybrid, as current Chrome, Edge and Firefox do, negotiates it, so
+traffic recorded today cannot be decrypted later with a quantum computer. One without it negotiates
+X25519 and connects as before. Nothing needs configuring, and the certificates stay as they are.
+
+The hybrid belongs to TLS 1.3. A TLS 1.2 connection, which MQTT I/O accepts from older brokers, uses
+classical ECDHE. PostgreSQL and SQL Server connections use the platform's native TLS library and the
+key exchange that it offers.
 
 ### `[runtime.deploy]`
 

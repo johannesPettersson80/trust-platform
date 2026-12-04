@@ -4,6 +4,7 @@ use super::literals::{
     int_literal_info, is_long_date_literal, is_long_dt_literal, is_long_time_literal,
     is_long_tod_literal, is_zero_numeric_literal_expr, smallest_int_type_for_literal,
 };
+use super::property_access::PropertyAccessor;
 use super::*;
 use crate::symbols::Symbol;
 
@@ -20,6 +21,7 @@ impl<'a> TypeChecker<'a> {
             current_scope,
             current_function_return: None,
             current_pou_symbol: None,
+            current_property_set: None,
             saw_return_value: false,
             return_value_definitely_assigned: false,
             this_type: None,
@@ -43,6 +45,12 @@ impl<'a> TypeChecker<'a> {
     /// Sets the current POU symbol for return-value tracking.
     pub fn set_current_pou(&mut self, symbol_id: Option<SymbolId>) {
         self.current_pou_symbol = symbol_id;
+    }
+
+    /// Sets the property whose `SET` is checked, in which the property's name is the setter's
+    /// input (specification 04).
+    pub(crate) fn set_property_set(&mut self, property: Option<SymbolId>) {
+        self.current_property_set = property;
     }
 
     /// Sets the current scope for name resolution.
@@ -284,15 +292,19 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
                         format!("{role} '{}' cannot be used as a value", symbol.name),
                     );
                 }
+                // Inside its own SET, the property's name is the setter's input, which needs no
+                // getter (specification 04).
                 if resolved.accessible
-                    && let SymbolKind::Property { has_get, .. } = symbol.kind
-                    && !has_get
+                    && matches!(symbol.kind, SymbolKind::Property { .. })
+                    && self.checker.current_property_set != Some(resolved.id)
                 {
-                    self.checker.diagnostics.error(
-                        DiagnosticCode::InvalidOperation,
+                    let type_id = symbol.type_id;
+                    self.checker.resolve().check_property_accessor(
+                        resolved.id,
+                        PropertyAccessor::Get,
                         node.text_range(),
-                        format!("property '{}' has no getter", symbol.name),
                     );
+                    return type_id;
                 }
                 symbol.type_id
             }

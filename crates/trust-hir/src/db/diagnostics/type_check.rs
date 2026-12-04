@@ -190,6 +190,12 @@ fn type_check_property_with_expression_types(
         if is_get {
             checker.set_current_pou(context.symbol_id);
         }
+        if matches!(
+            stmt_list.parent().map(|parent| parent.kind()),
+            Some(SyntaxKind::PropertySet)
+        ) {
+            checker.set_property_set(context.symbol_id);
+        }
         checker.stmt().check_statement_list_with_labels(&stmt_list);
 
         if let Some(expression_types) = expression_types.as_mut() {

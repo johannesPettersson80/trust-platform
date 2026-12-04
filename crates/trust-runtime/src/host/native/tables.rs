@@ -401,6 +401,8 @@ pub(super) struct Inputs<'g> {
     pub(super) rust_pous: &'g [(String, u64)],
     /// The services that may write variables, with their paths (specification 44 §5.14).
     pub(super) services: &'g [super::rust_pous::ServiceWrites],
+    /// The sources' texts as written, in the front's order, which `SOURCE` holds (§5.3).
+    pub(super) embedded: Option<&'g [crate::harness::SourceFile]>,
 }
 
 /// The crate table of an image whose module holds the project's crate; none without one

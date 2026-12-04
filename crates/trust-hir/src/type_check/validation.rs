@@ -1,5 +1,6 @@
 use super::calls::NameResolveOutcome;
 use super::calls::ResolvedSymbol;
+use super::property_access::PropertyAccessor;
 use super::*;
 use crate::symbols::Symbol;
 
@@ -217,18 +218,11 @@ impl<'a> TypeChecker<'a> {
                 );
                 false
             }
-            SymbolKind::Property { has_set, .. } => {
-                if has_set {
-                    true
-                } else {
-                    self.diagnostics.error(
-                        DiagnosticCode::InvalidAssignmentTarget,
-                        node.text_range(),
-                        format!("property '{}' has no setter", symbol.name),
-                    );
-                    false
-                }
-            }
+            SymbolKind::Property { .. } => self.resolve().check_property_accessor(
+                resolved.id,
+                PropertyAccessor::Set,
+                node.text_range(),
+            ),
             SymbolKind::Constant | SymbolKind::EnumValue { .. } => false,
             _ => {
                 self.diagnostics.error(

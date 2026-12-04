@@ -1,5 +1,6 @@
 use super::*;
 use crate::semantic::SemanticOutcome;
+use crate::type_check::property_access::PropertyAccessor;
 
 impl<'a, 'b> CallChecker<'a, 'b> {
     pub(in crate::type_check) fn infer_index_expr(&mut self, node: &SyntaxNode) -> TypeId {
@@ -258,17 +259,16 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                         let Some(symbol) = self.checker.symbols.get(resolved.id) else {
                             return self.checker.unknown_type_outcome(member.text_range());
                         };
-                        if resolved.accessible
-                            && let SymbolKind::Property { has_get, .. } = symbol.kind
-                            && !has_get
+                        let type_id = symbol.type_id;
+                        if resolved.accessible && matches!(symbol.kind, SymbolKind::Property { .. })
                         {
-                            self.checker.diagnostics.error(
-                                DiagnosticCode::InvalidOperation,
+                            self.checker.resolve().check_property_accessor(
+                                resolved.id,
+                                PropertyAccessor::Get,
                                 member.text_range(),
-                                format!("property '{}' has no getter", symbol.name),
                             );
                         }
-                        return SemanticOutcome::Resolved(symbol.type_id);
+                        return SemanticOutcome::Resolved(type_id);
                     }
                     return self.checker.diagnostic_type_outcome(
                         DiagnosticCode::CannotResolve,

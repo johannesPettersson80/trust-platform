@@ -22,6 +22,7 @@ use crate::hmi::page_files::HmiScalar;
 const PROGRAM: &str = r#"
 TYPE Modes : (Auto := 10, Manual := 20); END_TYPE
 TYPE Speeds : (Off, Low, High); END_TYPE
+TYPE Tag : WSTRING[3]; END_TYPE
 TYPE Point :
 STRUCT
     X : REAL;
@@ -47,6 +48,22 @@ VAR_INPUT
     High : REAL;
 END_VAR
 END_METHOD
+METHOD SetName : BOOL
+VAR_INPUT
+    Name : STRING[4];
+    Wide : Tag;
+END_VAR
+END_METHOD
+METHOD Follow : BOOL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+END_METHOD
+METHOD SetMany : BOOL
+VAR_INPUT
+    Values : ARRAY[*] OF REAL;
+END_VAR
+END_METHOD
 END_INTERFACE
 
 FUNCTION_BLOCK Pump IMPLEMENTS ISetpoint
@@ -70,6 +87,25 @@ VAR_INPUT
     High : REAL;
 END_VAR
     SetRange := Low < High;
+END_METHOD
+METHOD PUBLIC SetName : BOOL
+VAR_INPUT
+    Name : STRING[4];
+    Wide : Tag;
+END_VAR
+    SetName := LEN(Name) > 0;
+END_METHOD
+METHOD PUBLIC Follow : BOOL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+    Follow := Leader.Q;
+END_METHOD
+METHOD PUBLIC SetMany : BOOL
+VAR_INPUT
+    Values : ARRAY[*] OF REAL;
+END_VAR
+    SetMany := TRUE;
 END_METHOD
     Running := StartCmd;
 END_FUNCTION_BLOCK
@@ -167,7 +203,7 @@ const PATHS: &[&str] = &[
 
 /// The program's image after one scan, as the web server reads it: from the runtime's debug
 /// control, here with debugging disabled, the production default.
-pub(super) fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
+pub(crate) fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
     let mut harness = TestHarness::from_source(source).expect("the program builds");
     let debug = DebugControl::new().with_enabled_flag(Arc::new(AtomicBool::new(false)));
     harness.runtime_mut().set_debug_control(debug.clone());
@@ -235,6 +271,9 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
     let entered = || Argument::Input { input: true };
     let five = || Argument::Constant(HmiScalar::Number(5.0));
     let fast = || Argument::Constant(HmiScalar::Text("fast".into()));
+    let text = |value: &str| Argument::Constant(HmiScalar::Text(value.into()));
+    let name =
+        |arguments: &[(&str, Argument)]| command("Main.P101", "ISetpoint", "SetName", arguments);
     let set = |instance, arguments: &[(&str, Argument)]| {
         command(instance, "ISetpoint", "SetSetpoint", arguments)
     };
@@ -261,6 +300,12 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
         set("Main.Nothing", &[]),
         command("Main.P101", "IOther", "SetSetpoint", &[]),
         command("Main.P101", "ISetpoint", "Missing", &[]),
+        name(&[("Name", text("pump")), ("Wide", text("abc"))]),
+        name(&[("Name", text("toolong"))]),
+        name(&[("Name", text("pümp"))]),
+        name(&[("Wide", text("abcd"))]),
+        command("Main.P101", "ISetpoint", "Follow", &[]),
+        command("Main.P101", "ISetpoint", "SetMany", &[]),
     ];
     for command in &commands {
         let at = path(&command.instance);
@@ -335,4 +380,46 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
         check(11),
         Err("ISetpoint has no method Missing".to_string())
     );
+    // A fixed text within its input's declared capacity, and texts that are not (§21.2 item 5):
+    // STRING[4] holds 4 bytes of UTF-8, so "pümp", whose ü takes two, does not fit, and the alias
+    // Tag, WSTRING[3], holds 3 UTF-16 code units. The declarations, which the editor checks,
+    // refuse them as the image does (G401).
+    assert_eq!(check(12), Ok(()), "texts that fit");
+    for (index, refusal) in [
+        (
+            13,
+            "\"Name\" holds at most 4 bytes of UTF-8; the text has 7",
+        ),
+        (
+            14,
+            "\"Name\" holds at most 4 bytes of UTF-8; the text has 5",
+        ),
+        (
+            15,
+            "\"Wide\" holds at most 3 UTF-16 code units; the text has 4",
+        ),
+    ] {
+        let command = &commands[index];
+        let refused = Err(refusal.to_string());
+        assert_eq!(
+            compiled.check_command(&path(&command.instance), command),
+            refused,
+            "the declarations"
+        );
+        assert_eq!(check(index), refused, "the image");
+    }
+    // A method that takes a function block instance or an `ARRAY[*]` has no tool entry, since its
+    // call block cannot hold the caller's variable that such an input names (§21.2 item 5). The
+    // declarations refuse it as the image does (G401).
+    for index in [16, 17] {
+        let command = &commands[index];
+        let refused = Err("HMI methods accept only input parameters".to_string());
+        assert_eq!(
+            compiled.check_command(&path(&command.instance), command),
+            refused,
+            "the declarations, {}",
+            command.method
+        );
+        assert_eq!(check(index), refused, "the image, {}", command.method);
+    }
 }

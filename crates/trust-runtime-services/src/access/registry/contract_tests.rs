@@ -61,6 +61,7 @@ const VIEWER: &[&str] = &[
     "plant.topology",
     "plant.trace.read",
     "program.active",
+    "program.sources",
     "service.heartbeat",
     "status",
     "tasks.stats",

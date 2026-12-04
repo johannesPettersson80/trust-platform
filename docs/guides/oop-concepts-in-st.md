@@ -15,6 +15,7 @@ from each example.
   - [Polymorphism](#polymorphism)
   - [Composition](#composition)
   - [Inheritance](#inheritance)
+  - [Properties](#properties)
 - [Patterns](#patterns)
   - [Factory](#factory)
   - [Strategy](#strategy)
@@ -151,6 +152,63 @@ Used in OSCAT OOP for two cases:
 
 For most other cases, prefer composition. Deep inheritance hierarchies are
 hard to evolve.
+
+### Properties
+
+A property looks like a variable to whoever uses it, and runs code when it is
+read or written. Its `GET` runs on a read and assigns the value to the
+property's name; its `SET` runs on a write, and inside the `SET` the
+property's name is the value being written. A property may have only one of
+the two: a read-only property has only `GET`, a write-only property only
+`SET`.
+
+```st
+FUNCTION_BLOCK Valve
+VAR
+    stored : REAL;
+END_VAR
+PUBLIC PROPERTY Trim : REAL     // write-only: no GET
+SET
+    stored := LIMIT(0.0, Trim, 100.0);   // Trim is the value written
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+```
+
+`V.Trim := 150.0;` stores 100. Reading `V.Trim` is an error: it has no `GET`.
+
+A function block that extends another may declare one of the base's
+properties again with only the accessor it changes, and keeps the other from
+the base. `Limited` limits what is written to `Kp` and keeps `Controller`'s
+`GET`:
+
+```st
+FUNCTION_BLOCK Controller
+VAR
+    _kp : REAL := 1.0;
+END_VAR
+PUBLIC PROPERTY Kp : REAL
+GET
+    Kp := _kp;
+END_GET
+SET
+    _kp := Kp;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Limited EXTENDS Controller
+PUBLIC PROPERTY Kp : REAL       // only the SET changes
+SET
+    _kp := LIMIT(0.0, Kp, 10.0);
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+```
+
+After `L.Kp := 25.0;`, reading `L.Kp` runs `Controller`'s `GET` and gives 10.
+The declaration keeps the base's type, and the inherited accessor keeps its
+own access: a `PROTECTED` getter stays protected.
 
 ---
 

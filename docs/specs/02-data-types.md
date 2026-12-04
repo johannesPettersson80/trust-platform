@@ -459,6 +459,18 @@ function-block inheritance model restricted to field structure:
 - The base must name a `STRUCT` type. Field access on a derived variable
   resolves against the full base chain; a derived value is assignment-
   compatible with its base type (`base := derived`), but not the reverse.
+- The base's name is looked up as every type name is (specification 04 §9,
+  rules 5 and 6), from where the derived structure is declared: a one-part
+  name names its nearest declaration, so a structure in a namespace extends
+  its own or an enclosing namespace's structure of that name before a global
+  one, and a structure that a `USING` directive brings in; a qualified name
+  such as `Lib.Shape` names the declaration of that name. A one-part name that
+  two declarations brought in by one scope's `USING` directives make ambiguous
+  is an error. (4 December 2026, checklist G443: the analysis looked a base up
+  as a global name first, and the runtime under the derived structure's own
+  namespace and then as a global name, so a structure in a nested namespace
+  got a global structure of the name in place of its enclosing namespace's,
+  and a base that only a `USING` directive brought in was not found.)
 - Redeclaring an inherited field name in a derived struct is a duplicate-
   declaration diagnostic; an inheritance cycle is a cyclic-dependency
   diagnostic.
@@ -552,6 +564,10 @@ END_TYPE
 - In an `OVERLAP` structure, intersecting relative fields share the same
   backing bits. A write through one field is observed through every overlapping
   field according to its declared type and target byte order.
+- An `OVERLAP` structure is aligned to 1: it is held as the bytes of its
+  backing, so it lies at the next byte wherever it is held, as a member of
+  another structure too, and its `SIZEOF` is the end of its last field
+  (specification 29 §1).
 - A field of an `OVERLAP` structure may be a structure, another `OVERLAP`
   structure or an array (IEC 61131-3 Ed.3 §6.4.4.7.1, whose example `Com_data`
   overlaps two structures). It lies in the backing as the bytes of its own

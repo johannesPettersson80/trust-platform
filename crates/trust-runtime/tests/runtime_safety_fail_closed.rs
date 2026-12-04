@@ -809,6 +809,12 @@ fn watchdog_partial_safe_state_preserves_unconfigured_committed_outputs() {
     );
 }
 
+/// Specification 11 §6.7: a failed retain write "is taken at the next scan's checkpoint, which
+/// fails with `RuntimeError::RetainStore` before physical outputs are committed" (checklist G414).
+/// Every scan is due here; the first begins the write, which fails on the retain writer's thread,
+/// and the scans go on, committing their outputs, until one takes the failure. That scan commits
+/// nothing, so the driver has received one image per scan that returned Ok. Catches a failure that
+/// no scan reports and a scan that takes it after committing its outputs.
 #[test]
 fn retain_save_failure_prevents_output_commit_when_due() {
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -824,16 +830,25 @@ fn retain_save_failure_prevents_output_commit_when_due() {
         )
         .expect("the retain file is set");
 
-    let err = runtime
-        .execute_cycle()
-        .expect_err("due retain save failure must fail the cycle");
+    let mut ok = 0;
+    let deadline = Instant::now() + StdDuration::from_secs(10);
+    let err = loop {
+        match runtime.execute_cycle() {
+            Ok(()) => ok += 1,
+            Err(error) => break error,
+        }
+        assert!(Instant::now() < deadline, "no scan took the failed write");
+        std::thread::sleep(StdDuration::from_millis(1));
+    };
+    assert!(ok >= 1, "the scan that began the write commits its outputs");
     assert!(
         err.to_string().contains("retain"),
         "expected retain error, got {err}"
     );
-    assert!(
-        writes.lock().expect("driver writes lock").is_empty(),
-        "due retain save failure must prevent physical output writes"
+    assert_eq!(
+        writes.lock().expect("driver writes lock").len(),
+        ok,
+        "the scan that takes the failed write commits no outputs"
     );
 }
 

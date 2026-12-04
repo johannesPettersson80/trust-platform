@@ -29,8 +29,9 @@ pub(super) fn listen_reserved(occupy_web_port: bool, reserve_mesh_port: bool) ->
 /// `tcp://127.0.0.1:0`, a port the runtime chooses when it binds, and each `LISTEN_KEYS` entry that
 /// exists takes the reserved port in the same place of `ports`, or port 0 where that place is
 /// `None`. The copy's own token is set, the mode and debug flag are set when requested, discovery
-/// is disabled unless `kept` keeps it, and so is the web interface. Every other setting
-/// is kept.
+/// is disabled unless `kept` keeps it, also in a file without `[runtime.discovery]`, where it would
+/// be on and advertise the copy to every search on the machine, and so is the web interface. Every
+/// other setting is kept.
 pub(super) fn configure_runtime_toml(
     path: &Path,
     ports: &[Option<u16>],
@@ -61,12 +62,8 @@ pub(super) fn configure_runtime_toml(
     if let Some(web) = runtime.get_mut("web").and_then(toml::Value::as_table_mut) {
         web.insert("enabled".into(), toml::Value::Boolean(kept.web));
     }
-    if !kept.discovery
-        && let Some(discovery) = runtime
-            .get_mut("discovery")
-            .and_then(toml::Value::as_table_mut)
-    {
-        discovery.insert("enabled".into(), toml::Value::Boolean(false));
+    if !kept.discovery {
+        table_section(runtime, "discovery").insert("enabled".into(), toml::Value::Boolean(false));
     }
     for (&(table, key), &port) in LISTEN_KEYS.iter().zip(ports) {
         if let Some(section) = table_path_mut(&mut document, table)

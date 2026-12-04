@@ -52,7 +52,7 @@ pub fn build_program_image(
     let crate_warnings = built.crate_warnings.clone();
     let key = project_key(bundle_root)?;
     sign(&mut built.image, &key)?;
-    let signer = hex::encode(key.verifying_key().as_bytes());
+    let signer = crate::native::trusted_key_text(&key);
     let (image, record) = if for_this_computer {
         (
             bundle_root.join(crate::native::PROGRAM_IMAGE_FILE),
@@ -60,7 +60,7 @@ pub fn build_program_image(
         )
     } else {
         (
-            build_folder.join(format!("program.{}.tpi", triple(target))),
+            target_image_path(bundle_root, target),
             build_folder.join(format!("deployment-record.{}.bin", triple(target))),
         )
     };
@@ -140,6 +140,15 @@ pub fn build_program_image(
         warnings,
         crate_warnings,
     })
+}
+
+/// The image that `trust-runtime build --target` writes for `target` into the project's build
+/// folder, `build/program.<triple>.tpi` (specification 11 §6.8.1d). Only a build for that target
+/// writes it: a build for this computer writes `program.tpi`.
+pub fn target_image_path(bundle_root: &Path, target: crate::native::Target) -> PathBuf {
+    bundle_root
+        .join("build")
+        .join(format!("program.{}.tpi", crate::native::triple(target)))
 }
 
 /// The crates of the image's crate table as `build.json` lists them (specification 11 §6.8.1d):

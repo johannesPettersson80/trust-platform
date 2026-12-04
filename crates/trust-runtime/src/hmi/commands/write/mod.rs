@@ -22,7 +22,7 @@ use trust_runtime_core::native::reflect::{element_of, member_of, resolve_path, t
 use crate::error::StableErrorCode;
 use crate::hmi::binding_checks::ONLY_READ_PROPERTY;
 use crate::hmi::member_paths::{locate_member, MemberPath, PathSegment};
-use crate::hmi::write_value::value_for_target_with;
+use crate::hmi::write_value::{text_fits, value_for_target_with};
 use crate::runtime::program_access::{Located, ProgramRead, ProgramWrite};
 use crate::value::Value;
 
@@ -241,16 +241,8 @@ pub(crate) fn fits_capacity(
     let Ok(TypeShape::Text { capacity, .. }) = type_shape(image, type_index) else {
         return Ok(());
     };
-    let (length, unit) = match value {
-        Value::String(text) => (text.len(), "bytes of UTF-8"),
-        Value::WString(text) => (text.encode_utf16().count(), "UTF-16 code units"),
-        _ => return Ok(()),
-    };
-    if u64::try_from(length).unwrap_or(u64::MAX) <= u64::from(capacity) {
-        return Ok(());
-    }
-    Err(WriteRefused {
-        reason: format!("\"{shown}\" holds at most {capacity} {unit}; the text has {length}"),
+    text_fits(capacity, value, shown).map_err(|reason| WriteRefused {
+        reason,
         error_code: Some(StableErrorCode::RuntimeStringCapacityExceeded.as_str()),
         login: None,
     })

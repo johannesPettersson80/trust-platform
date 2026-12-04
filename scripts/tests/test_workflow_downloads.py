@@ -4,7 +4,9 @@ failed a Format job that had no fault of its own, and GitHub answered 403 to a c
 failed `main`'s Documentation job. Wrong behaviour caught: a `curl` in a workflow without `--retry`, and a clone of the
 OpenOT reference that is tried once. GitHub refused three anonymous clones in a row on 22 November 2026 (G281), so on
 a runner the clone carries the job's token: caught too, a checkout step without the token and a token that reaches the
-log."""
+log. GitHub refused every anonymous fetch of a Supply Chain job for about 50 seconds on 4 December 2026 (W62), so the
+step that runs the supply chain gate gives it the job's token too (xtask's `portability::supply_chain_tests` pins how
+the gate uses it)."""
 
 import base64
 import os
@@ -146,21 +148,23 @@ class WorkflowDownloadsTest(unittest.TestCase):
             self.assertEqual(clones, 1)
             self.assertEqual((folder / "git-config").read_text(encoding="utf-8"), "")
 
-    def test_every_workflow_step_that_runs_the_openot_checkout_gives_it_the_jobs_token(self) -> None:
-        # G281: each step that runs scripts/checkout_openot_ref.sh sets GITHUB_TOKEN to the job's token. Catches a
-        # step, new or old, whose clone stays anonymous.
-        steps, missing = 0, []
-        for workflow in sorted(WORKFLOWS.glob("*.yml")):
-            document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
-            for job_name, job in (document.get("jobs") or {}).items():
-                for step in job.get("steps") or []:
-                    if "checkout_openot_ref.sh" not in str(step.get("run", "")):
-                        continue
-                    steps += 1
-                    if (step.get("env") or {}).get("GITHUB_TOKEN") != "${{ github.token }}":
-                        missing.append(f"{workflow.name}: {job_name}: {step.get('name', step.get('run'))}")
-        self.assertGreater(steps, 0)
-        self.assertEqual(missing, [])
+    def test_every_workflow_step_that_fetches_from_github_gives_it_the_jobs_token(self) -> None:
+        # G281, W62: each step that runs scripts/checkout_openot_ref.sh or scripts/supply_chain_gate.sh sets
+        # GITHUB_TOKEN to the job's token. Catches a step, new or old, whose fetches stay anonymous, as the Supply
+        # Chain gate's were when GitHub refused them with 403 on 4 December 2026.
+        for script in ("checkout_openot_ref.sh", "supply_chain_gate.sh"):
+            steps, missing = 0, []
+            for workflow in sorted(WORKFLOWS.glob("*.yml")):
+                document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+                for job_name, job in (document.get("jobs") or {}).items():
+                    for step in job.get("steps") or []:
+                        if script not in str(step.get("run", "")):
+                            continue
+                        steps += 1
+                        if (step.get("env") or {}).get("GITHUB_TOKEN") != "${{ github.token }}":
+                            missing.append(f"{workflow.name}: {job_name}: {step.get('name', step.get('run'))}")
+            self.assertGreater(steps, 0, script)
+            self.assertEqual(missing, [], script)
 
 
 if __name__ == "__main__":

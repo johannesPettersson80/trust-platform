@@ -238,6 +238,24 @@ while you edit. For a project's own CI, `trust-runtime hmi check` runs the same 
 on an error, and `trust-runtime hmi test` compares every page's look with its approved screenshot
 in `hmi/screens/` (see the [CLI reference](../reference/cli/trust-runtime.md#hmi-check)).
 
+#### When a new program changes what the pages show
+
+A runtime checks the bindings of its HMI against every new program before it installs it. A
+program that no longer has a variable that a page binds, for example after a rename, is refused,
+and the running program keeps running. The refusal lists each such binding as
+`<file>:<line>: <message>`. You then have two ways on:
+
+- **Deploy the pages with the program.** The browser IDE's **Deploy** sends a project's HMI with
+  its program. The runtime checks those pages against the new program and starts both together.
+  Fix each binding that it lists in the project's pages, then deploy again.
+- **Accept the broken bindings.** `trust-runtime ctl install <container> --accept-broken-bindings`,
+  with the program's container file in place of `<container>`, installs the program all the same
+  and prints those bindings (see the
+  [CLI reference](../reference/cli/trust-runtime.md#control)). For a project without pages of its
+  own, the browser IDE offers **Deploy Anyway**. The pages show those bindings as "Not in running
+  program" until you deploy updated pages with **Deploy** here, which checks them against the
+  program that now runs.
+
 ## Create and refine with your agent
 
 Use your existing VS Code Agent conversation or Codex IDE conversation. truST supplies nine

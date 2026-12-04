@@ -255,6 +255,8 @@ impl WebIdeState {
     }
 
     pub fn create_session(&self, role: IdeRole) -> Result<IdeSession, IdeError> {
+        // The token comes first, so that a failure of the random source evicts no session.
+        let token = generate_token()?;
         let now = (self.now)();
         let mut guard = self
             .inner
@@ -278,7 +280,6 @@ impl WebIdeState {
             ));
         }
 
-        let token = generate_token();
         let expires_at = now.saturating_add(self.limits.session_ttl_secs);
         guard.sessions.insert(
             token.clone(),
