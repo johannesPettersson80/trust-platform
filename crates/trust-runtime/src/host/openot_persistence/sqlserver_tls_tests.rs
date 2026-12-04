@@ -118,3 +118,26 @@ fn the_sql_server_connection_offers_the_hybrid_first_and_a_refused_handshake_is_
     );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }
+
+/// Specification 33: a connection lost before the server has answered is retried, in the TLS
+/// handshake too. A server that agrees to TLS and closes the connection after the client's
+/// ClientHello gives `PersistenceError::Connection`. Catches a classification that takes every I/O
+/// error of the handshake for a refusal, which would fault persistence for a server that restarts.
+#[test]
+fn a_connection_lost_in_the_tls_handshake_is_retried() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start_with(agree_to_tls, drop);
+    let url = format!(
+        "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
+        recorder.address().port()
+    );
+    let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+        panic!("the server closes the connection in the handshake");
+    };
+    assert!(
+        matches!(error, PersistenceError::Connection(_)),
+        "a connection lost in the handshake is retried: {error:?}"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

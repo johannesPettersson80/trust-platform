@@ -7858,15 +7858,30 @@ speaks TLS 1.2 and 1.3, and its TLS 1.2 offers ECDHE key exchange with AES-GCM
 or ChaCha20-Poly1305 only. A client that checks the server's certificate
 accepts it only when the certificate names the host name or address that the
 client connects to among its subject alternative names, as browsers require; a
-name in the common name alone does not count. PostgreSQL and SQL Server
-connections trust the certificates that the computer's system trusts together
-with every certificate of their CA file (specification 33); the language
-server's connection to the simulator trusts the system's alone. A PostgreSQL
-connection binds SCRAM-SHA-256-PLUS authentication to the server's certificate
-(`tls-server-end-point`, RFC 5929) when the server offers it. When a PostgreSQL
-or SQL Server server refuses the TLS handshake, or its certificate is refused,
-persistence faults at once, as it does for a reached server that rejects
-authentication (specification 33), instead of retrying a lost connection. The
+name in the common name alone does not count. It also accepts only an X.509
+version 3 certificate of a server: one whose basic constraints make it a
+certificate authority (`CA:TRUE`) is refused as the server's certificate even
+when the client trusts it as an authority, as RFC 5280 separates the two, so a
+self-signed certificate made with `openssl req -x509` does not serve. The
+server's key is RSA of 2048 to 8192 bits, ECDSA on P-256, P-384 or P-521, or
+Ed25519, and its certificate is signed with SHA-256, SHA-384 or SHA-512.
+PostgreSQL and SQL Server connections trust the certificates that the
+computer's system trusts together with every certificate of their CA file
+(specification 33), and a CA file with a certificate that cannot be read is
+refused, which faults persistence; the language server's connection to the
+simulator trusts the system's alone. The system's certificates are read once
+per process, when a connection first needs them. A PostgreSQL connection
+requires TLS whatever its URL's `sslmode` says (specification 33). It binds
+SCRAM-SHA-256-PLUS authentication to the server's certificate
+(`tls-server-end-point`, RFC 5929) when the server offers it and the
+certificate is signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and
+SHA-512; for a certificate signed otherwise, such as with ECDSA and SHA-512,
+RSA-PSS or Ed25519, the TLS connector gives no binding, and the client
+authenticates with SCRAM-SHA-256. When a PostgreSQL or SQL Server server
+refuses the TLS handshake, or its certificate is refused, persistence faults at
+once, as it does for a reached server that rejects authentication
+(specification 33), instead of retrying a lost connection; a connection lost in
+the handshake is retried. The
 search's probe of MQTT brokers accepts any certificate, since a completed
 handshake proves only the port (specification 32, §10), but checks that the
 broker signs the handshake with the key of the certificate it presents.

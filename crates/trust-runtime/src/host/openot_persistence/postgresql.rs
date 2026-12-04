@@ -1,5 +1,6 @@
 use std::{error::Error as _, fs, path::Path};
 
+use postgres::config::SslMode;
 use postgres::error::SqlState;
 use postgres::Client;
 use rustls::pki_types::pem::PemObject;
@@ -78,9 +79,10 @@ impl PostgreSqlDocumentSink {
             PersistenceError::Commit(format!("PostgreSQL read CA certificate: {error}"))
         })?;
         let tls = postgresql_tls(&ca_pem)?;
-        let config: postgres::Config = connection_url.parse().map_err(|error| {
+        let mut config: postgres::Config = connection_url.parse().map_err(|error| {
             PersistenceError::Commit(format!("PostgreSQL connection URL is invalid: {error}"))
         })?;
+        require_tls(&mut config)?;
         let mut client = config.connect(tls).map_err(|error| {
             let message = format!("PostgreSQL connect with required TLS: {error}");
             if postgresql_connect_error_is_transient(&error) {
@@ -243,6 +245,22 @@ fn postgresql_tls(ca_pem: &[u8]) -> Result<MakeRustlsConnect, PersistenceError> 
             .with_root_certificates(roots)
             .with_no_client_auth();
     Ok(MakeRustlsConnect::new(config))
+}
+
+/// Makes TLS required whatever the connection URL's `sslmode` says, as persistence requires
+/// authenticated TLS (specification 33). The URL's default, and its `sslmode=prefer`, would go on
+/// without TLS when the server, or anyone between, answers the SSLRequest with `N`; a URL with
+/// `sslmode=disable` asks for no TLS at all and is refused.
+fn require_tls(config: &mut postgres::Config) -> Result<(), PersistenceError> {
+    if matches!(config.get_ssl_mode(), SslMode::Disable) {
+        return Err(PersistenceError::Commit(
+            "PostgreSQL connection URL disables TLS: persistence requires TLS, so `sslmode` may be \
+             left out or be `prefer` or `require`"
+                .to_string(),
+        ));
+    }
+    config.ssl_mode(SslMode::Require);
+    Ok(())
 }
 
 fn postgresql_connect_error_is_transient(error: &postgres::Error) -> bool {

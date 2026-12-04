@@ -321,8 +321,12 @@ encryption of TDS 8.0, which truST does not use.
 Every TLS client of truST is rustls, the same on Windows, macOS and Linux. It speaks TLS 1.2 and 1.3
 with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, and it accepts a server's certificate only
 when the certificate's subject alternative names hold the host name or address that truST connects
-to, as browsers require. A server limited to TLS 1.0 or 1.1, or whose certificate names it only in
-its common name, does not connect: give the server a current TLS configuration and certificate.
+to, as browsers require, and the certificate is an X.509 version 3 certificate of a server, not of
+a certificate authority (`CA:TRUE`). A server limited to TLS 1.0 or 1.1, or whose certificate names
+it only in its common name or is a self-signed certificate made with `openssl req -x509`, does not
+connect: give the server a current TLS configuration and certificate. The OpenOT database
+persistence guide shows how to make one
+([TLS](../../operate/openot-database-persistence.md#tls)).
 
 ### `[runtime.deploy]`
 

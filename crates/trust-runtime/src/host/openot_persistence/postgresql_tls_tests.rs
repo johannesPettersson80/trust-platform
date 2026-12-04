@@ -116,6 +116,93 @@ fn the_postgresql_connection_offers_the_hybrid_first_and_a_refused_handshake_is_
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }
 
+/// Specification 33: persistence requires authenticated TLS, so the connection requires TLS whatever
+/// its URL's `sslmode` says. A server that answers the SSLRequest with `N`, as a server without TLS
+/// does and as anyone between could, faults persistence at once, and the client sends it nothing
+/// more. Catches the URL's default, `prefer`, which goes on without TLS and sends the login in plain
+/// text: the server then reads the client's StartupMessage.
+#[test]
+fn a_server_that_refuses_tls_faults_persistence_whatever_the_urls_sslmode() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    for sslmode in ["", "?sslmode=prefer", "?sslmode=require"] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
+        let address = listener.local_addr().expect("the server's address");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().map_err(|error| error.to_string())?;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .map_err(|error| error.to_string())?;
+            let mut request = [0; 8];
+            stream
+                .read_exact(&mut request)
+                .map_err(|error| error.to_string())?;
+            stream.write_all(b"N").map_err(|error| error.to_string())?;
+            // What the client sends after the refusal: nothing, as it closes the connection.
+            let mut after = [0; 64];
+            stream.read(&mut after).map_err(|error| error.to_string())
+        });
+        let url = format!("postgresql://trust:secret@{address}/trust_logging{sslmode}");
+        let opened = PostgreSqlDocumentSink::open(&url, "trust_logging", &authority);
+        assert!(
+            matches!(opened, Err(PersistenceError::Commit(_))),
+            "`{sslmode}`: a server without TLS is final: {opened:?}"
+        );
+        assert_eq!(
+            result_of(address, server),
+            Ok(0),
+            "`{sslmode}`: the client sends nothing without TLS"
+        );
+    }
+}
+
+/// Specification 33: a connection URL with `sslmode=disable` asks for no TLS, which persistence
+/// requires, so it is refused before any connection, with the reason. Catches a URL that is
+/// connected without TLS, or with TLS forced over the user's own setting without a word: either
+/// connects to the port, where nothing listens, and reports a lost connection instead.
+#[test]
+fn a_url_that_disables_tls_is_refused_before_any_connection() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a port that nothing listens on");
+    let url = format!("postgresql://trust:secret@{closed}/trust_logging?sslmode=disable");
+    let Err(PersistenceError::Commit(message)) =
+        PostgreSqlDocumentSink::open(&url, "trust_logging", &authority)
+    else {
+        panic!("a URL that disables TLS is refused");
+    };
+    assert_eq!(
+        message,
+        "PostgreSQL connection URL disables TLS: persistence requires TLS, so `sslmode` may be left \
+         out or be `prefer` or `require`"
+    );
+}
+
+/// Specification 33: a connection lost before the server has answered is retried, in the TLS
+/// handshake too. A server that agrees to TLS and closes the connection after the client's
+/// ClientHello gives `PersistenceError::Connection`. Catches a classification that takes every
+/// error of the handshake for a refusal, which would fault persistence for a server that restarts.
+#[test]
+fn a_connection_lost_in_the_tls_handshake_is_retried() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start_with(agree_to_tls, drop);
+    let url = format!(
+        "postgresql://trust:secret@{}/trust_logging?sslmode=require",
+        recorder.address()
+    );
+    let Err(error) = PostgreSqlDocumentSink::open(&url, "trust_logging", &authority) else {
+        panic!("the server closes the connection in the handshake");
+    };
+    assert!(
+        matches!(error, PersistenceError::Connection(_)),
+        "a connection lost in the handshake is retried: {error:?}"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}
+
 /// Specification 11, 6.9.6: the connection trusts every certificate of its CA file. A file that
 /// holds another authority first and the server's certificate after it verifies the server, whose
 /// TLS handshake completes. Catches a CA file read for its first certificate alone, as the
