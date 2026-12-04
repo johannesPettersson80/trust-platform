@@ -11,17 +11,17 @@ use crate::types::{checked_string_length, ArrayDimensionExt, StructField, UnionV
 impl SymbolCollector<'_> {
     pub(super) fn collect_type_symbols(&mut self, node: &SyntaxNode) {
         let mut pending: Option<(SmolStr, TextRange)> = None;
-        let mut pending_extends: Option<SmolStr> = None;
+        let mut pending_extends: Option<(SmolStr, TextRange)> = None;
         for child in node.children() {
             match child.kind() {
                 SyntaxKind::Name => {
                     pending = name_from_node(&child);
                 }
                 SyntaxKind::ExtendsClause => {
-                    pending_extends = qualified_name_parts(&child).map(|(parts, _)| {
+                    pending_extends = qualified_name_parts(&child).map(|(parts, range)| {
                         let names: Vec<SmolStr> =
                             parts.iter().map(|(name, _)| name.clone()).collect();
-                        qualified_name_string(&names)
+                        (qualified_name_string(&names), range)
                     });
                 }
                 SyntaxKind::StructDef
@@ -49,7 +49,7 @@ impl SymbolCollector<'_> {
         type_def: &SyntaxNode,
         type_name: SmolStr,
         name_range: TextRange,
-        extends_base: Option<SmolStr>,
+        extends_base: Option<(SmolStr, TextRange)>,
     ) {
         let qualified_name = self.qualify_current_name(&type_name);
         self.register_type_symbol_with_qualified_name(
@@ -67,7 +67,7 @@ impl SymbolCollector<'_> {
         type_name: SmolStr,
         qualified_name: SmolStr,
         name_range: TextRange,
-        extends_base: Option<SmolStr>,
+        extends_base: Option<(SmolStr, TextRange)>,
     ) {
         let errors_before_formation = self.diagnostics.error_count();
         // Create TYPE symbol first with placeholder type_id, so that nested symbols
@@ -110,8 +110,9 @@ impl SymbolCollector<'_> {
         // CODESYS DUT inheritance (vendor extension): record the base on the
         // TYPE symbol so field resolution and subtype checks can walk the
         // chain, including across files via the project symbol import.
-        if let Some(base) = extends_base
+        if let Some((base, range)) = extends_base
             && type_def.kind() == SyntaxKind::StructDef
+            && let Some(base) = self.struct_base_name(base, range)
         {
             self.table.set_extends(type_symbol_id, vec![base]);
         }

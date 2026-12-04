@@ -7,7 +7,9 @@ use std::thread;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use rustls::pki_types::ServerName;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::NamedGroup;
 use smol_str::SmolStr;
 use trust_runtime::config::{ControlMode, WebAuthMode, WebConfig};
 use trust_runtime::control::{ControlState, SourceFile, SourceRegistry};
@@ -168,9 +170,13 @@ fn control_state(source: &str) -> Arc<ControlState> {
     })
 }
 
-fn https_get_raw(listen: &str, path: &str, materials: &TlsMaterials) -> anyhow::Result<String> {
-    let config = rustls_client_config(materials)
-        .map_err(|err| anyhow::anyhow!("build tls client config: {err}"))?;
+/// GETs `path` from the TLS server at `listen` with the client configuration `config`: the key
+/// exchange group that the handshake negotiated, and the raw response.
+fn https_get_with(
+    listen: &str,
+    path: &str,
+    config: Arc<rustls::ClientConfig>,
+) -> anyhow::Result<(Option<NamedGroup>, String)> {
     let server_name = ServerName::try_from("localhost".to_string())
         .map_err(|_| anyhow::anyhow!("server name"))?;
     let tcp = TcpStream::connect(listen)?;
@@ -193,7 +199,52 @@ fn https_get_raw(listen: &str, path: &str, materials: &TlsMaterials) -> anyhow::
             return Err(err.into());
         }
     }
-    Ok(response)
+    let group = stream
+        .conn
+        .negotiated_key_exchange_group()
+        .map(|group| group.name());
+    Ok((group, response))
+}
+
+/// The first answer to a GET of `path` from the TLS server at `listen` with `config`, asked again
+/// while the server is not yet answering: the key exchange group that its handshake negotiated,
+/// and the raw response.
+fn answered(
+    listen: &str,
+    path: &str,
+    config: &Arc<rustls::ClientConfig>,
+) -> (Option<NamedGroup>, String) {
+    let mut last_error = String::new();
+    for _ in 0..240 {
+        match https_get_with(listen, path, Arc::clone(config)) {
+            Ok(answer) => return answer,
+            Err(err) => {
+                last_error = err.to_string();
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    panic!("https response (last error: {last_error})");
+}
+
+/// A client that trusts the CA of `materials` and offers X25519 alone, as a peer without
+/// post-quantum key exchange does.
+fn classical_client(materials: &TlsMaterials) -> Arc<rustls::ClientConfig> {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(&materials.ca_pem) {
+        roots
+            .add(certificate.expect("a CA certificate"))
+            .expect("a trusted CA");
+    }
+    Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .expect("the classical client's TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
 }
 
 fn tls_materials() -> Arc<TlsMaterials> {
@@ -269,21 +320,8 @@ fn web_tls_handshake_and_downgrade_prevention() {
         .expect("start tls web server");
     let listen = server.listen.clone();
 
-    let mut response = None;
-    let mut last_error = String::new();
-    for _ in 0..240 {
-        match https_get_raw(&listen, "/ide", &tls) {
-            Ok(body) => {
-                response = Some(body);
-                break;
-            }
-            Err(err) => {
-                last_error = err.to_string();
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
-    }
-    let response = response.unwrap_or_else(|| panic!("https response (last error: {last_error})"));
+    let client = rustls_client_config(&tls).expect("build tls client config");
+    let (_, response) = answered(&listen, "/ide", &client);
     assert!(response.starts_with("HTTP/1.1 200"));
     assert!(response.contains("truST Web IDE"));
 
@@ -304,6 +342,35 @@ fn web_tls_handshake_and_downgrade_prevention() {
                 "plaintext downgrade unexpectedly returned HTTP response"
             );
         }
+    }
+}
+
+/// Specification 11, 6.9.6: the web server's TLS and the runtime's client configuration negotiate
+/// the hybrid post-quantum key exchange X25519MLKEM768, and a client that offers X25519 alone
+/// negotiates X25519 and gets its page all the same. Catches a server or client configuration on
+/// rustls's ring provider, which has no post-quantum group, so that X25519 is negotiated; and a
+/// server that accepts the hybrid alone, which refuses the classical client.
+#[test]
+fn the_web_server_negotiates_the_hybrid_post_quantum_key_exchange() {
+    let state = control_state("PROGRAM Main\nEND_PROGRAM\n");
+    let config = WebConfig {
+        enabled: true,
+        listen: SmolStr::new("127.0.0.1:0"),
+        auth: WebAuthMode::Local,
+        tls: true,
+        hmi: Default::default(),
+    };
+    let tls = tls_materials();
+    let server = start_web_server(&config, state, None, None, None, Some(tls.clone()))
+        .expect("start tls web server");
+    let runtime_client = rustls_client_config(&tls).expect("the runtime's client configuration");
+    for (client, expected) in [
+        (runtime_client, NamedGroup::X25519MLKEM768),
+        (classical_client(&tls), NamedGroup::X25519),
+    ] {
+        let (group, response) = answered(&server.listen, "/ide", &client);
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert_eq!(group, Some(expected));
     }
 }
 

@@ -89,12 +89,19 @@ impl TrustedKey {
 pub const CONTEXT: &[u8] = b"truST program image";
 
 /// The SHA-512 of the bytes an image's signature covers, every byte before `SIGN`, which a device
-/// builds as an upload's parts arrive so that its check pays only for the signature's arithmetic
+/// builds as an upload's parts arrive, and for an image of algorithm 3 the device's verification of
+/// its SLH-DSA signature over that hash, which it runs in steps between scans
+/// ([`Prehash::verify_step`]), so that its check pays only for the Ed25519ph signature's arithmetic
 /// (specification 44 §5.11).
 ///
-/// The hash's state lies in the heap, so that a value that holds a prehash stays small.
+/// The hash's state and the verification's lie in the heap, so that a value that holds a prehash
+/// stays small.
 #[derive(Clone, Default)]
-pub struct Prehash(Box<Sha512>);
+pub struct Prehash {
+    hash: Box<Sha512>,
+    /// The verification of the image's SLH-DSA signature, which [`Prehash::verify_step`] runs.
+    slh_dsa: SlhDsaWork,
+}
 
 impl Prehash {
     /// The hash of no bytes.
@@ -105,24 +112,139 @@ impl Prehash {
 
     /// Adds `bytes`, the next bytes of the image.
     pub fn update(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
+        self.hash.update(bytes);
+    }
+
+    /// Takes the next step of the verification of the SLH-DSA signature of `image`, the image whose
+    /// signed bytes this prehash hashed, over their hash, and returns whether there was a step
+    /// (specification 44 §5.11). The first step reads the image's `SIGN` and begins the
+    /// verification, and 267 more verify, the longest of them a layer's tree root, about 19
+    /// compressions of SHA-256. An image with no SLH-DSA signature, of another algorithm, unsigned,
+    /// malformed or no image at all, takes the first step alone, and its check judges it. The
+    /// verification does not judge the signer: the check does, and takes the verdict only for the
+    /// image's SLH-DSA key and this prehash's hash, so that a prehash given more bytes after the
+    /// verification began is checked by verifying the signature again.
+    pub fn verify_step(&mut self, image: &[u8]) -> bool {
+        match &mut self.slh_dsa {
+            SlhDsaWork::NotBegun => {
+                self.slh_dsa = SlhDsaWork::begin(&self.hash, image);
+                true
+            }
+            SlhDsaWork::Running(running) => {
+                let signature = image
+                    .get(running.at..running.at.saturating_add(slh_dsa::SIGNATURE_BYTES))
+                    .unwrap_or_default();
+                if let Some(verified) = running.verification.step(signature) {
+                    let verdict = Verdict {
+                        key: running.key,
+                        digest: running.digest,
+                        verified,
+                    };
+                    self.slh_dsa = SlhDsaWork::Done(Some(Box::new(verdict)));
+                }
+                true
+            }
+            SlhDsaWork::Done(_) => false,
+        }
+    }
+
+    /// Whether the verification that [`Prehash::verify_step`] runs is done, so that it takes no
+    /// further step.
+    #[must_use]
+    pub fn verification_done(&self) -> bool {
+        self.outcome().is_some()
+    }
+
+    /// The verification's outcome once it is done: its verdict, or `None` for an image with no
+    /// SLH-DSA signature; `None` while it has not begun or is under way.
+    fn outcome(&self) -> Option<Option<Verdict>> {
+        match &self.slh_dsa {
+            SlhDsaWork::Done(verdict) => Some(verdict.as_deref().copied()),
+            _ => None,
+        }
     }
 }
 
 impl core::fmt::Debug for Prehash {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("Prehash")
+        f.debug_struct("Prehash")
+            .field("slh_dsa", &self.outcome())
+            .finish_non_exhaustive()
     }
 }
 
-/// Two prehashes are equal when they hashed the same bytes so far.
+/// Two prehashes are equal when they hashed the same bytes so far and hold the same outcome of the
+/// SLH-DSA signature's verification.
 impl PartialEq for Prehash {
     fn eq(&self, other: &Self) -> bool {
-        (*self.0).clone().finalize() == (*other.0).clone().finalize()
+        (*self.hash).clone().finalize() == (*other.hash).clone().finalize()
+            && self.outcome() == other.outcome()
     }
 }
 
 impl Eq for Prehash {}
+
+/// The verification of an image's SLH-DSA signature that a device runs between scans. Its large
+/// states lie in the heap, so that a prehash stays small.
+#[derive(Clone, Default)]
+enum SlhDsaWork {
+    /// Not begun.
+    #[default]
+    NotBegun,
+    /// Under way.
+    Running(Box<Running>),
+    /// Done: its verdict, or `None` for an image with no SLH-DSA signature.
+    Done(Option<Box<Verdict>>),
+}
+
+/// A verification under way, of the signature by `key` over `digest` that lies at `at` in the image.
+#[derive(Clone)]
+struct Running {
+    key: [u8; slh_dsa::PUBLIC_KEY_BYTES],
+    digest: [u8; 64],
+    at: usize,
+    verification: slh_dsa::Verification,
+}
+
+impl SlhDsaWork {
+    /// The verification of the SLH-DSA signature of `image` over `hash`, the hash of its signed
+    /// bytes; done at once, with no verdict, for an image with no SLH-DSA signature.
+    fn begin(hash: &Sha512, image: &[u8]) -> Self {
+        let claim = Image::parse(image)
+            .ok()
+            .and_then(|parsed| claim(&parsed).ok().flatten());
+        let Some(Claim {
+            slh_dsa: Some(part),
+            start,
+            ..
+        }) = claim
+        else {
+            return Self::Done(None);
+        };
+        let digest: [u8; 64] = hash.clone().finalize().into();
+        match slh_dsa::Verification::prehashed(&part.key, &digest, CONTEXT, part.signature) {
+            Some(verification) => Self::Running(Box::new(Running {
+                key: part.key,
+                digest,
+                at: start + SLH_DSA_SIGNATURE_AT,
+                verification,
+            })),
+            None => Self::Done(Some(Box::new(Verdict {
+                key: part.key,
+                digest,
+                verified: false,
+            }))),
+        }
+    }
+}
+
+/// Whether the SLH-DSA signature by `key` over `digest` verified, as a device found between scans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Verdict {
+    key: [u8; slh_dsa::PUBLIC_KEY_BYTES],
+    digest: [u8; 64],
+    verified: bool,
+}
 
 /// Where the bytes that `SIGN` signs end in a program image whose first bytes are `prefix`: the
 /// offset of `SIGN` that the section table names (specification 44 §5.2, §5.11); `None` when
@@ -225,9 +347,16 @@ pub fn check(image: &Image<'_>, trusted: &[TrustedKey]) -> Result<(), SignatureE
     check_with(image, trusted, None)
 }
 
-/// [`check`] with `prehash`, the SHA-512 of every byte of `image` before `SIGN` that the caller
-/// built as the bytes arrived, so that the check does not hash them again. A prehash of other bytes
-/// fails the signature.
+/// [`check`] with `prehash`, which the device built of `image` as its bytes arrived, so that the
+/// check does not hash them again and, for an image of algorithm 3, takes the prehash's verdict on
+/// the SLH-DSA signature instead of verifying it, when the verdict is on the image's own SLH-DSA key
+/// and over the same hash (specification 44 §5.11).
+///
+/// The check takes `prehash` to be the device's own work over these very bytes, its hash over every
+/// byte before `SIGN` and its verdict over the SLH-DSA signature in `SIGN`, and cannot tell one
+/// built of other bytes: a prehash of other signed bytes fails the signatures that the signer made
+/// over the image's own, but that of a copy with the same signed bytes and another SLH-DSA signature
+/// carries the copy's verdict. A caller passes only the prehash it built of the bytes it checks.
 ///
 /// # Errors
 ///
@@ -253,14 +382,17 @@ fn check_with(
     let Some(claim) = claim.filter(|claim| trusted.iter().any(|key| key.trusts(claim))) else {
         return Err(SignatureError::Untrusted);
     };
-    let prehash = match prehash {
-        Some(Prehash(hash)) => *hash,
+    let (prehash, verdict) = match prehash {
+        Some(prehash) => {
+            let verdict = prehash.outcome().flatten();
+            (*prehash.hash, verdict)
+        }
         None => {
             let bytes = image
                 .bytes()
                 .get(..claim.start)
                 .ok_or(SignatureError::Malformed)?;
-            Sha512::new_with_prefix(bytes)
+            (Sha512::new_with_prefix(bytes), None)
         }
     };
     // Both signatures of algorithm 3 sign this one hash.
@@ -278,12 +410,19 @@ fn check_with(
         })
         .map_err(|_| SignatureError::Invalid)?;
     match (&claim.slh_dsa, digest) {
-        (Some(part), Some(digest))
-            if !slh_dsa::verify_prehashed(&part.key, &digest, CONTEXT, part.signature) =>
-        {
+        (Some(part), Some(digest)) if !slh_dsa_verifies(part, &digest, verdict) => {
             Err(SignatureError::Invalid)
         }
         _ => Ok(()),
+    }
+}
+
+/// Whether the SLH-DSA signature `part` verifies over `digest`: the verdict that the device reached
+/// between scans when it is on the same key and hash (§5.11), and otherwise the verification itself.
+fn slh_dsa_verifies(part: &SlhDsaClaim<'_>, digest: &[u8; 64], verdict: Option<Verdict>) -> bool {
+    match verdict {
+        Some(verdict) if verdict.key == part.key && verdict.digest == *digest => verdict.verified,
+        _ => slh_dsa::verify_prehashed(&part.key, digest, CONTEXT, part.signature),
     }
 }
 
@@ -298,6 +437,10 @@ struct Claim<'i> {
     /// Where `SIGN` starts: the end of the signed bytes.
     start: usize,
 }
+
+/// Where the SLH-DSA signature starts in `SIGN` of algorithm 3: after the algorithm (4), the Ed25519
+/// key (32), the SLH-DSA key and the Ed25519ph signature (64).
+const SLH_DSA_SIGNATURE_AT: usize = 36 + slh_dsa::PUBLIC_KEY_BYTES + 64;
 
 /// The SLH-DSA-SHA2-128s public key and signature of an image of algorithm 3.
 struct SlhDsaClaim<'i> {
@@ -338,7 +481,7 @@ fn claim<'i>(image: &Image<'i>) -> Result<Option<Claim<'i>>, SignatureError> {
         slh_key.copy_from_slice(&content[36..after_keys]);
         SlhDsaClaim {
             key: slh_key,
-            signature: &content[after_keys + 64..],
+            signature: &content[SLH_DSA_SIGNATURE_AT..],
         }
     });
     let start = usize::try_from(section.offset).map_err(|_| SignatureError::Malformed)?;

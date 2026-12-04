@@ -170,6 +170,10 @@ trusted_keys = ["<the 128 hexadecimal digits that trust-runtime build prints>"]
   signature, or either of its two signatures, does not verify
   (`the program's signature does not verify: it was changed after signing`). `status` reports
   `signature: trusted`. An online change is checked against the same list.
+- With keys, the chip checks an online change's signature between scans while the upload arrives
+  and after it, and answers other requests once that work is done. Only the Ed25519 half of the
+  check runs at the change itself. On an ESP32-C6 running a 10 ms task, a change signed with both
+  keys answered after about 150 ms, and the task missed 3 of its cycles at the change.
 - The chip reads the list once at boot, so a changed list applies from its next boot.
 - Firmware older than keys of 128 digits (see the changelog) skips a key of 128 digits, and a chip
   whose keys it skips all checks no signature. After installing such firmware, store keys of 64

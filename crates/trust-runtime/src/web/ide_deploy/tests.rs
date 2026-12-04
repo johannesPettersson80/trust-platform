@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 
+mod hmi;
+
 /// The image that the fake build gives, base64.
 const IMAGE_B64: &str = "aW1hZ2U=";
 
@@ -166,17 +168,39 @@ fn check_request() -> String {
     )
 }
 
-/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the targets it was
-/// asked to build for, the lines it wrote, the pauses it made and the time it took.
+/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the message that
+/// ended it, whether it offers to accept broken bindings, the targets it was asked to build for,
+/// the lines it wrote, the pauses it made and the time it took.
 struct Run {
     outcome: Result<(), String>,
+    acceptable: bool,
     built_for: Vec<String>,
     log: Vec<String>,
     pauses: u32,
     took: Duration,
 }
 
+/// How a test starts the task: whether its build fails, the project's HMI bundle, why that bundle
+/// cannot be read, and whether the deployment accepts broken bindings.
+#[derive(Default)]
+struct Start {
+    build_fails: bool,
+    hmi: Option<Value>,
+    hmi_unreadable: Option<&'static str>,
+    accept_broken_bindings: bool,
+}
+
 fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
+    run_started(
+        runtime,
+        Start {
+            build_fails,
+            ..Start::default()
+        },
+    )
+}
+
+fn run_started(runtime: &FakeRuntime, start: Start) -> Run {
     let mut built_for = Vec::new();
     let mut log = Vec::new();
     let mut clock = FakeClock {
@@ -185,9 +209,10 @@ fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
     };
     let outcome = run_deploy(
         runtime,
+        start.accept_broken_bindings,
         &mut |target: &str| {
             built_for.push(target.to_string());
-            if build_fails {
+            if start.build_fails {
                 Err(String::from("the build failed with exit code 1"))
             } else {
                 Ok(BuiltProgram {
@@ -195,11 +220,18 @@ fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
                 })
             }
         },
+        &mut || match start.hmi_unreadable {
+            Some(reason) => Err(reason.to_string()),
+            None => Ok(start.hmi.clone()),
+        },
         &mut |line: &str| log.push(line.to_string()),
         &mut clock,
     );
     Run {
-        outcome,
+        acceptable: outcome
+            .as_ref()
+            .is_err_and(|failure| failure.bindings_acceptable),
+        outcome: outcome.map_err(|failure| failure.message),
         built_for,
         log,
         pauses: clock.pauses,
@@ -308,6 +340,7 @@ fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
             "the runtime refused the deployment: deploy signature required"
         ))
     );
+    assert!(!run.acceptable, "only broken bindings may be accepted");
     assert_eq!(
         runtime.requests(),
         vec![
@@ -437,6 +470,53 @@ fn the_target_is_a_computers_arch_or_a_devices_board() {
     assert_eq!(target_of("stm32u5a9"), Some("stm32u5a9"));
     assert_eq!(target_of("host"), None);
     assert_eq!(target_of("linux-host"), None);
+}
+
+#[test]
+fn the_task_deploys_the_image_its_build_wrote_for_the_target_not_the_one_the_report_names() {
+    // Step 4: the task deploys the image that its build wrote for the runtime's target,
+    // `build/program.<triple>.tpi` (specification 11 §6.8.1d; the ESP32-C6's triple is
+    // `riscv32imac-unknown-none-elf` and the STM32U5A9's `thumbv8m.main-none-eabihf`,
+    // specification 44 §4.4). A Build for this computer that ran after the task's build leaves
+    // `build/build.json` naming `program.tpi`. Wrong behaviour: the task takes the image that the
+    // shared report names, and sends a board this computer's image (G399).
+    use base64::Engine as _;
+
+    let project = trust_test_support::unique_temp_path("ide-deploy-target-image");
+    std::fs::create_dir_all(project.join("build")).expect("create the build folder");
+    std::fs::write(
+        project.join("build/program.riscv32imac-unknown-none-elf.tpi"),
+        b"the board's image",
+    )
+    .expect("write the board's image");
+    std::fs::write(project.join("program.tpi"), b"this computer's image")
+        .expect("write this computer's image");
+    std::fs::write(
+        project.join("build/build.json"),
+        json!({
+            "command": "build",
+            "target": "x86_64-unknown-linux-gnu",
+            "image": project.join("program.tpi").display().to_string(),
+        })
+        .to_string(),
+    )
+    .expect("write the later build's report");
+
+    let built = built_image(&project, "esp32c6").expect("the board's image");
+    assert_eq!(built.image_b64, STANDARD.encode(b"the board's image"));
+    // No image was built for the STM32U5A9, whatever the report names. The path is formed as the
+    // task forms it, one part at a time, so that it names the file with this system's separator.
+    let missing = project
+        .join("build")
+        .join("program.thumbv8m.main-none-eabihf.tpi");
+    let error = built_image(&project, "stm32u5a9")
+        .err()
+        .expect("no image for the STM32U5A9");
+    assert!(
+        error.starts_with(&format!("cannot read {}: ", missing.display())),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
 }
 
 #[test]
