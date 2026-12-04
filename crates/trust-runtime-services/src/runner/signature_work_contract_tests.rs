@@ -13,7 +13,9 @@ use serde_json::{json, Value};
 use trust_runtime_core::crc32;
 use trust_runtime_core::deployment::sha256;
 use trust_runtime_core::native::signature::TrustedKey;
+use trust_runtime_core::ports::{MonotonicInstant, TimeSpan};
 
+use super::HashBudget;
 use crate::tests::runner_ports::{ms, Fixture, TestPlatform};
 use crate::transfer::TransferSession;
 
@@ -31,7 +33,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// While the requests wait for the work on an upload's signature and the time before the next
+/// While the work on an upload's signature holds the requests back and the time before the next
 /// boundary leaves no room for a step, the loop takes one step after each boundary, so that the work
 /// ends however little time the scans leave, each scan then late by one step at most (specification
 /// 44 §5.11). The board probe's scans take its whole cycle of 10 ms, so no time is left after any
@@ -124,4 +126,77 @@ fn a_program_whose_scans_leave_no_time_lets_the_owed_work_take_a_step_after_each
         (1..=11).map(|scan| scan * 10).collect::<Vec<u128>>(),
         "a scan in every pass"
     );
+}
+
+/// The instant `value` milliseconds after the clock's origin.
+fn at(value: u64) -> MonotonicInstant {
+    MonotonicInstant::from_origin(ms(value))
+}
+
+/// A step that takes `value` milliseconds.
+fn block(value: u64) -> TimeSpan {
+    TimeSpan::new(ms(value))
+}
+
+/// A pass takes a step that does not end by the next boundary only when no step fits in it: once
+/// after each boundary, or in each pass while no boundary is due, and only while the work holds the
+/// requests back, so that a scan is late by one step at most (specification 44 §5.11). The times
+/// are milliseconds since the clock's origin.
+///
+/// - Boundary at 100, the last step 10 ms: a step at 85 ends at 95 and runs. It took 20 ms, so the
+///   next starts at 105 and would end at 125; it does not run. Wrong behaviour caught: the grant
+///   still held after steps that fitted, which ran that step and made the scan 25 ms late, more than
+///   the 20 ms of the longest step.
+/// - A second pass before the same boundary, as a request on the link starts one, at 98: a step of
+///   10 ms would end at 108 and does not run, as the first pass took the boundary's grant. Wrong
+///   behaviour caught: a grant in every pass, which ran a step past the boundary in every pass that
+///   the link started between two scans.
+/// - After the next boundary, at 200, a pass at 195 where 10 ms end at 205: the step runs on the
+///   grant only while the work holds the requests back, and the next, at 205, does not.
+/// - No boundary due, as when no program runs: a pass of 5 ms, from 300 and from 312, takes one
+///   step of 6 ms each. Wrong behaviour caught: no grant without a boundary, which held the requests
+///   back for good once a step took longer than 5 ms with no program running.
+#[test]
+fn a_pass_takes_a_step_that_does_not_fit_only_when_none_fits_in_it() {
+    let mut boundary_grant = true;
+    let mut pass = HashBudget::new(at(80), Some(at(100)), &mut boundary_grant);
+    assert!(pass.admits(at(85), block(10), true), "a step that fits");
+    assert!(
+        !pass.admits(at(105), block(20), true),
+        "a step past the boundary after one that fitted"
+    );
+
+    let mut next = HashBudget::new(at(98), Some(at(100)), &mut boundary_grant);
+    assert!(
+        !next.admits(at(98), block(10), true),
+        "a second step past the boundary on one boundary's grant"
+    );
+
+    boundary_grant = true;
+    let mut late = HashBudget::new(at(195), Some(at(200)), &mut boundary_grant);
+    assert!(
+        !late.admits(at(195), block(10), false),
+        "a step past the boundary while the work holds no request back"
+    );
+    assert!(
+        late.admits(at(195), block(10), true),
+        "no step at all while none fits"
+    );
+    assert!(
+        !late.admits(at(205), block(10), true),
+        "a second step past the boundary in one pass"
+    );
+    assert!(!boundary_grant, "the pass took the boundary's grant");
+
+    for start in [300, 312] {
+        let mut idle = HashBudget::new(at(start), None, &mut boundary_grant);
+        assert!(
+            idle.admits(at(start), block(6), true),
+            "no step in a pass at {start} without a boundary, where none fits"
+        );
+        assert!(
+            !idle.admits(at(start + 6), block(6), true),
+            "a second step that does not fit in a pass at {start} without a boundary"
+        );
+    }
 }

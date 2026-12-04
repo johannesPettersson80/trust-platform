@@ -205,8 +205,10 @@ pub struct Runner<L, W, Y, P, C> {
     /// How long the last step of the work on an upload's signature took ([`Runner::step_hash`]),
     /// which the loop keeps free before the next boundary for the next step.
     hash_block: TimeSpan,
-    /// Whether the loop may take one step of the work on an upload's signature that no time before
-    /// the next boundary leaves room for: once after each boundary, while the requests wait for it.
+    /// Whether a pass may take one step of the work on an upload's signature that the time before
+    /// the next boundary leaves no room for: set at each boundary, and taken by the next pass with
+    /// that work, which spends it only when no step fits in that pass and the work holds the
+    /// requests back ([`HashBudget`]).
     hash_grant: bool,
 }
 
@@ -217,6 +219,50 @@ const FIRST_HASH_BLOCK: TimeSpan = TimeSpan::new(core::time::Duration::from_mill
 /// The longest the loop hashes in one pass when no boundary is due, a program that has ended: the
 /// link is served again in between.
 const HASH_PASS_WITHOUT_BOUNDARY: TimeSpan = TimeSpan::new(core::time::Duration::from_millis(5));
+
+/// The time that one pass of the loop gives the work on an upload's signature
+/// ([`Runner::step_hash`]).
+struct HashBudget {
+    /// The instant a step is to end by: the next boundary, or the end of a pass without one.
+    limit: MonotonicInstant,
+    /// Whether the pass may still take one step that does not end by `limit`.
+    grant: bool,
+}
+
+impl HashBudget {
+    /// The budget of a pass that starts at `start`: up to `next_boundary`, where one step that does
+    /// not fit is granted after each boundary, which `boundary_grant` holds until the next pass with
+    /// the work takes it; or, when no boundary is due, for [`HASH_PASS_WITHOUT_BOUNDARY`], with that
+    /// step granted in every pass.
+    fn new(
+        start: MonotonicInstant,
+        next_boundary: Option<MonotonicInstant>,
+        boundary_grant: &mut bool,
+    ) -> Self {
+        match next_boundary {
+            Some(boundary) => Self {
+                limit: boundary,
+                grant: core::mem::take(boundary_grant),
+            },
+            None => Self {
+                limit: start.saturating_add(HASH_PASS_WITHOUT_BOUNDARY),
+                grant: true,
+            },
+        }
+    }
+
+    /// Whether a step that starts at `before` runs, taken to last `block`, as long as the last step
+    /// took. One that ends before the limit runs and spends the grant; one that does not runs on the
+    /// grant alone, and only while the work holds the requests back (`owed`). So a pass takes a step
+    /// that does not fit only when no step fits in it, and a scan is late by one step at most.
+    fn admits(&mut self, before: MonotonicInstant, block: TimeSpan, owed: bool) -> bool {
+        if before.saturating_add(block) < self.limit {
+            self.grant = false;
+            return true;
+        }
+        owed && core::mem::take(&mut self.grant)
+    }
+}
 
 impl<L, W, Y, P, C> Runner<L, W, Y, P, C>
 where
@@ -562,28 +608,23 @@ where
     /// Does the work on an image upload's signature between scans (specification 44 §5.11): hashes
     /// its signed bytes a block at a time, then verifies its SLH-DSA signature a step at a time,
     /// while the next boundary leaves time for one more step as long as the last took, and for at
-    /// most [`HASH_PASS_WITHOUT_BOUNDARY`] when there is no boundary. While the requests wait for
-    /// the work and no step fits, it takes one step anyway after each boundary, or in each pass when
-    /// there is none, so that the work ends however little time the scans leave, each scan then late
-    /// by one step at most. A device that trusts no key does no such work.
+    /// most [`HASH_PASS_WITHOUT_BOUNDARY`] when there is no boundary. The first pass with the work
+    /// after each boundary, and each pass when there is none, takes one step anyway when no step
+    /// fits in it and the work holds the requests back ([`HashBudget`]), so that the work ends
+    /// however little time the scans leave, each scan then late by one step at most. A device that
+    /// trusts no key does no such work.
     fn step_hash(&mut self) {
         // The clock is read only while there is work (checklist P1-6).
         if !self.shell.hash_work() {
             return;
         }
-        let start = self.clock.now();
-        let limit = self
-            .next_boundary
-            .unwrap_or_else(|| start.saturating_add(HASH_PASS_WITHOUT_BOUNDARY));
-        let mut grant = self.next_boundary.is_none() || core::mem::take(&mut self.hash_grant);
+        let mut budget =
+            HashBudget::new(self.clock.now(), self.next_boundary, &mut self.hash_grant);
         loop {
             let before = self.clock.now();
-            if before.saturating_add(self.hash_block) >= limit
-                && !(self.shell.hash_owed() && core::mem::take(&mut grant))
+            if !budget.admits(before, self.hash_block, self.shell.hash_owed())
+                || !self.shell.hash_step()
             {
-                return;
-            }
-            if !self.shell.hash_step() {
                 return;
             }
             self.hash_block = self.clock.now().saturating_since(before);

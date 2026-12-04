@@ -16,6 +16,9 @@ pub const HASH_BLOCK_BYTES: usize = 128;
 pub(super) struct Signed {
     /// The end of the signed bytes: where `SIGN` starts.
     end: usize,
+    /// The upload's length, which [`Self::step`] and [`Self::work`] both read, so that they never
+    /// disagree on whether it is complete.
+    bytes: usize,
     /// The signed bytes hashed so far.
     hashed: usize,
     /// Their hash, then the verification of the SLH-DSA signature over it.
@@ -28,16 +31,16 @@ impl Signed {
     pub(super) fn of(first: &[u8], bytes: usize) -> Option<Self> {
         Some(Self {
             end: signed_end(first).filter(|end| *end <= bytes)?,
+            bytes,
             hashed: 0,
             hash: Prehash::new(),
         })
     }
 
-    /// Takes the next step of the work on `buffer`, an upload whose first `received` bytes have
-    /// arrived, complete once they are all of it: the next block, at most [`HASH_BLOCK_BYTES`], of
-    /// the signed bytes that have arrived, or once the upload is complete and they are all hashed,
-    /// the next step of the verification of its SLH-DSA signature ([`Prehash::verify_step`]); and
-    /// returns whether there was a step.
+    /// Takes the next step of the work on `buffer`, the upload, whose first `received` bytes have
+    /// arrived: the next block, at most [`HASH_BLOCK_BYTES`], of the signed bytes that have arrived,
+    /// or once the upload is complete and they are all hashed, the next step of the verification of
+    /// its SLH-DSA signature ([`Prehash::verify_step`]); and returns whether there was a step.
     pub(super) fn step(&mut self, buffer: &[u8], received: usize) -> bool {
         let stop = self.end.min(received);
         if self.hashed < stop {
@@ -46,13 +49,12 @@ impl Signed {
             self.hashed = next;
             return true;
         }
-        received >= buffer.len() && self.hashed >= self.end && self.hash.verify_step(buffer)
+        received >= self.bytes && self.hashed >= self.end && self.hash.verify_step(buffer)
     }
 
-    /// Whether [`Self::step`] has work on an upload of `bytes` bytes whose first `received` have
-    /// arrived.
-    pub(super) fn work(&self, received: usize, bytes: usize) -> bool {
-        self.hashed < self.end.min(received) || (received >= bytes && !self.done())
+    /// Whether [`Self::step`] has work on the upload once its first `received` bytes have arrived.
+    pub(super) fn work(&self, received: usize) -> bool {
+        self.hashed < self.end.min(received) || (received >= self.bytes && !self.done())
     }
 
     /// Whether the work is done: every signed byte hashed, and the SLH-DSA signature verified or
@@ -62,9 +64,11 @@ impl Signed {
     }
 
     /// The hash and the verification of the complete upload `buffer`, with the work that is left
-    /// done here, which a loop never leaves.
+    /// done here: none when the loop held the requests back until the work was done, and the rest
+    /// when a request takes the upload sooner, as a `bytecode.reload` that a debugger hold serves
+    /// while the held scan waits.
     pub(super) fn finish(mut self, buffer: &[u8]) -> Prehash {
-        while self.step(buffer, buffer.len()) {}
+        while self.step(buffer, self.bytes) {}
         self.hash
     }
 }

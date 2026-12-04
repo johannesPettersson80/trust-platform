@@ -298,9 +298,16 @@ pub fn check(image: &Image<'_>, trusted: &[TrustedKey]) -> Result<(), SignatureE
     check_with(image, trusted, None)
 }
 
-/// [`check`] with `prehash`, the SHA-512 of every byte of `image` before `SIGN` that the caller
-/// built as the bytes arrived, so that the check does not hash them again. A prehash of other bytes
-/// fails the signature.
+/// [`check`] with `prehash`, which the device built of `image` as its bytes arrived, so that the
+/// check does not hash them again and, for an image of algorithm 3, takes the prehash's verdict on
+/// the SLH-DSA signature instead of verifying it, when the verdict is on the image's own SLH-DSA key
+/// and over the same hash (specification 44 §5.11).
+///
+/// The check takes `prehash` to be the device's own work over these very bytes, its hash over every
+/// byte before `SIGN` and its verdict over the SLH-DSA signature in `SIGN`, and cannot tell one
+/// built of other bytes: a prehash of other signed bytes fails the signatures that the signer made
+/// over the image's own, but that of a copy with the same signed bytes and another SLH-DSA signature
+/// carries the copy's verdict. A caller passes only the prehash it built of the bytes it checks.
 ///
 /// # Errors
 ///

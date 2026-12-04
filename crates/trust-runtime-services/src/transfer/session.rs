@@ -458,7 +458,7 @@ impl TransferSession {
             upload
                 .signed
                 .as_ref()
-                .is_some_and(|signed| signed.work(upload.next_offset, upload.bytes))
+                .is_some_and(|signed| signed.work(upload.next_offset))
         })
     }
 
@@ -815,7 +815,7 @@ impl TransferSession {
         Ok(match complete.held {
             Held::Memory(buffer) => {
                 // The loop does the work on the signature between scans and holds the requests back
-                // until it is done; what is left is done here, which a loop never leaves.
+                // until it is done; what is left, for a request a debugger hold serves, is done here.
                 let prehash = complete.signed.map(|signed| signed.finish(&buffer));
                 Complete::Memory(buffer, prehash)
             }
