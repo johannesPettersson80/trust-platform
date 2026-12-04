@@ -5,6 +5,9 @@
 
 use trust_runtime::harness::{CompileSession, TestHarness};
 
+#[path = "e2e_multifile/dotted_namespaces.rs"]
+mod dotted_namespaces;
+
 #[test]
 fn namespace_resolution() {
     let library = r#"
