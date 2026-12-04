@@ -14,9 +14,11 @@ use super::super::lower::{
 };
 use super::super::types::CompileError;
 use super::super::util::{
-    builtin_type_name, collect_using_directives, is_expression_kind, node_text,
+    builtin_type_name, collect_using_directives, is_expression_kind, namespace_qualified_name,
+    node_text,
 };
 use super::model::LoweringContext;
+use super::name_scopes::NameScopes;
 use super::vars::parse_var_decl;
 
 #[allow(clippy::too_many_arguments)]
@@ -126,6 +128,7 @@ fn lower_type_decl_node(
         registry,
         profile,
         using,
+        scopes: NameScopes::around(node),
         file_id,
         semantic_db: Some(semantic_db),
         semantic_file_id: Some(semantic_file_id),
@@ -139,7 +142,7 @@ fn lower_type_decl_node(
         match child.kind() {
             SyntaxKind::Name => {
                 let raw = node_text(&child);
-                pending_name = Some(qualify_with_namespaces(node, &raw));
+                pending_name = Some(namespace_qualified_name(node, &raw));
             }
             SyntaxKind::StructDef => {
                 let name = pending_name
@@ -357,23 +360,6 @@ fn lower_array_type_node(
     Ok(ctx.registry.register_array(element_id, dimensions))
 }
 
-pub(crate) fn qualify_with_namespaces(node: &SyntaxNode, name: &str) -> SmolStr {
-    let mut parts = vec![name.to_string()];
-    for ancestor in node.ancestors() {
-        if ancestor.kind() != SyntaxKind::Namespace {
-            continue;
-        }
-        if let Some(ns_name) = ancestor
-            .children()
-            .find(|child| child.kind() == SyntaxKind::Name)
-        {
-            parts.push(node_text(&ns_name));
-        }
-    }
-    parts.reverse();
-    parts.join(".").into()
-}
-
 pub(crate) fn lower_type_ref(
     node: &SyntaxNode,
     ctx: &mut LoweringContext<'_>,
@@ -483,60 +469,42 @@ pub(crate) fn lower_type_ref(
     Ok(base_id)
 }
 
+/// The type that `name` names where `ctx` lowers: a one-part name the nearest declaration of the
+/// scopes around it (specification 04 §9, rule 5), a qualified name the type of that name.
 pub(crate) fn resolve_type_name(
     name: &str,
     ctx: &LoweringContext<'_>,
 ) -> Result<TypeId, CompileError> {
-    if let Some(id) = ctx.registry.lookup(name) {
-        return Ok(id);
-    }
-    if !name.contains('.')
-        && let Some(id) = resolve_using_type(ctx.registry, name, &ctx.using)?
-    {
-        return Ok(id);
-    }
-    Err(CompileError::new(format!("unknown type '{name}'")))
+    resolve_type_id(ctx.registry, name, &ctx.scopes)?
+        .ok_or_else(|| CompileError::new(format!("unknown type '{name}'")))
 }
 
-fn resolve_using_type(
+/// The type that `name` names in the scopes `scopes`, as [`resolve_type_name`] finds it.
+fn resolve_type_id(
     registry: &trust_hir::types::TypeRegistry,
-    type_name: &str,
-    using: &[SmolStr],
+    name: &str,
+    scopes: &NameScopes,
 ) -> Result<Option<TypeId>, CompileError> {
-    let mut resolved = None;
-    for namespace in using {
-        let qualified = format!("{namespace}.{type_name}");
-        let Some(id) = registry.lookup(&qualified) else {
-            continue;
-        };
-        if resolved.is_some_and(|previous| previous != id) {
-            return Err(CompileError::new(format!(
-                "ambiguous type '{type_name}' across USING directives"
-            )));
-        }
-        resolved = Some(id);
+    if name.contains('.') {
+        Ok(registry.lookup(name))
+    } else {
+        scopes.resolve_type(registry, name)
     }
-    Ok(resolved)
 }
 
+/// The name of the type that `type_name`, a base or an interface of a declaration, names in the
+/// scopes `scopes` around the declaration, as [`resolve_type_name`] finds it.
 pub(crate) fn resolve_named_type(
     registry: &trust_hir::types::TypeRegistry,
     type_name: &str,
-    using: &[SmolStr],
+    scopes: &NameScopes,
 ) -> Result<SmolStr, CompileError> {
-    if let Some(id) = registry.lookup(type_name) {
-        return registry
-            .type_name(id)
-            .ok_or_else(|| CompileError::new("unknown type"));
-    }
-    if !type_name.contains('.')
-        && let Some(id) = resolve_using_type(registry, type_name, using)?
-    {
-        return registry
-            .type_name(id)
-            .ok_or_else(|| CompileError::new("unknown type"));
-    }
-    Err(CompileError::new(format!("unknown type '{type_name}'")))
+    let Some(id) = resolve_type_id(registry, type_name, scopes)? else {
+        return Err(CompileError::new(format!("unknown type '{type_name}'")));
+    };
+    registry
+        .type_name(id)
+        .ok_or_else(|| CompileError::new("unknown type"))
 }
 
 pub(crate) fn function_block_type_name(

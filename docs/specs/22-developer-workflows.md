@@ -682,6 +682,16 @@ contract:
   command line or in the log. GitHub had refused three anonymous clones in a
   row on 22 November 2026 (`scripts/tests/test_workflow_downloads.py` pins the
   rule);
+- every job that builds in `cross` pulls the image of each target it builds
+  for first, through `scripts/ci_pull_cross_image.sh`, after it installs
+  `cross` and before its first `cross` build. The image is the one the
+  installed `cross` runs, `ghcr.io/cross-rs/<target>:<cross version>`, and the
+  pull is tried three times, after pauses of 15 and 30 seconds; the step fails
+  when the third pull fails, naming the image. `cross` pulls a missing image
+  itself, once and without a retry: on 2 December 2026, during GitHub's outage
+  of Actions, docker could not pull the x86-64 image and failed the Release
+  workflow's x86-64 Linux build twice, before anything was built
+  (`scripts/tests/test_ci_pull_cross_image.py` pins the rule);
 - every Python test module under `scripts/tests` runs in CI: a workflow, or a
   script that a workflow runs, names it, because a module that nothing names
   never runs. On 13 November 2026 five of the 34 ran nowhere, and the comms
