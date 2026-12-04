@@ -136,6 +136,9 @@ pub struct HmiExchange {
     pub remote_operations: super::remote_operations::RemoteOperations,
     /// Network-owned samples; copied only when the PLC calls Hmi.Display.
     pub remote_values: super::remote_values::RemoteValues,
+    /// The check of a new program against the HMI that the web server serves (specification 39
+    /// §16.4 item 6).
+    pub program_change: super::program_change::ProgramChangeCheck,
     state: Mutex<ExchangeState>,
     /// Wakes one-off reads once a call has answered them.
     served: Condvar,

@@ -32,7 +32,7 @@ mod pipe_tests;
 #[cfg(test)]
 mod running_configured_tests;
 #[cfg(test)]
-mod running_tests;
+pub(crate) mod running_tests;
 #[cfg(test)]
 mod tests;
 
