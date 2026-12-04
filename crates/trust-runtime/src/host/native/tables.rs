@@ -12,7 +12,7 @@ use super::model::Model;
 use super::module::Module;
 use super::stack::StackFigure;
 use super::tools::Tool;
-use super::types::{Kind, Member, Ty, TypeInfo};
+use super::types::{nearest_member, Kind, Member, Ty, TypeInfo};
 use super::NativeError;
 use trust_plc_abi as abi;
 use trust_runtime_core::native::image::{
@@ -640,10 +640,7 @@ fn alias_detail(
     };
     let mut written = 0;
     for alias in owner.property_aliases() {
-        let Some(member) = members
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(&alias.member))
-        else {
+        let Some(member) = nearest_member(members, &alias.member) else {
             continue;
         };
         let constant = if alias.writable {

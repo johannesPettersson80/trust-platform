@@ -13,6 +13,8 @@ use trust_runtime::native::{
 };
 use trust_runtime::value::{Duration, Value};
 
+#[path = "native_objects/hidden_members.rs"]
+mod hidden_members;
 #[path = "native_objects/property_accessors.rs"]
 mod property_accessors;
 

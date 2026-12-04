@@ -161,6 +161,23 @@ impl TypeInfo {
             _ => &[],
         }
     }
+
+    /// The member that `name` names in the type's methods and body and through an instance of it:
+    /// [`nearest_member`] of its members.
+    pub(super) fn member(&self, name: &str) -> Option<&Member> {
+        nearest_member(self.members(), name)
+    }
+}
+
+/// The member of `members`, a type's flattened list, that `name` names: the nearest declaration,
+/// the type's own before an inherited one and a nearer base's before a farther one (specification
+/// 44 §6.4). Two can share a name, as a derived class may declare a variable named like a base's
+/// `PRIVATE` one (IEC 61131-3 Ed.3 §6.6.5.5.5 item 1), which only the base's own methods name.
+pub(super) fn nearest_member<'m>(members: &'m [Member], name: &str) -> Option<&'m Member> {
+    members
+        .iter()
+        .filter(|member| member.name.eq_ignore_ascii_case(name))
+        .min_by_key(|member| member.via.len())
 }
 
 /// A name in capitals, which is how generated Rust names a member or a variable; a namespace's

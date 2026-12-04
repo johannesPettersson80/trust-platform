@@ -16,7 +16,7 @@ use trust_hir::TypeId;
 use super::front::Front;
 use super::lower::Need;
 use super::model::Model;
-use super::types::{rust_field, Elem, Kind, Ty};
+use super::types::{nearest_member, rust_field, Elem, Kind, Ty};
 use super::NativeError;
 use crate::program_model::{Expr, InitArg};
 use crate::value::Value;
@@ -507,10 +507,7 @@ fn declared_values(
     }
     let (mut before, mut after) = (Vec::new(), Vec::new());
     for (name, value) in fields {
-        let Some(member) = members
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(name))
-        else {
+        let Some(member) = nearest_member(&members, name) else {
             continue;
         };
         let Some(own) = member_declaration(model, &def, &member.name) else {

@@ -5,7 +5,7 @@
 use trust_hir::SymbolKind;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::super::types::{rust_field, Elem, Kind, Member, Ty};
+use super::super::types::{nearest_member, rust_field, Elem, Kind, Member, Ty};
 use super::super::NativeError;
 use super::{call, Frame, Lowerer, Place};
 
@@ -176,13 +176,7 @@ impl Lowerer<'_, '_> {
                 }
             }
             Frame::FunctionBlock(ty) | Frame::Method(ty) => {
-                if let Some(member) = self
-                    .info(ty)
-                    .members()
-                    .iter()
-                    .find(|member| member.name.eq_ignore_ascii_case(name))
-                    .cloned()
-                {
+                if let Some(member) = self.info(ty).member(name).cloned() {
                     // A `VAR_IN_OUT` is the variable its stored reference names (§6.4).
                     if member.flags & trust_runtime_core::native::image::SYMBOL_IN_OUT != 0
                         && let Kind::Ref { target, .. } = self.info(member.ty).kind
@@ -369,10 +363,7 @@ impl Lowerer<'_, '_> {
             let info = self.info(place.ty).clone();
             place = match (part, &info.kind) {
                 (AccessPart::Name(name), Kind::Struct { members } | Kind::Fb { members, .. }) => {
-                    let Some(member) = members
-                        .iter()
-                        .find(|member| member.name.eq_ignore_ascii_case(name))
-                    else {
+                    let Some(member) = nearest_member(members, name) else {
                         return Err(names_none(self));
                     };
                     Place {
@@ -448,10 +439,7 @@ impl Lowerer<'_, '_> {
             Kind::StdFb(fb) => self.model.types.std_fb_members(*fb),
             _ => return Err(self.unsupported(node, "a member of a value without members")),
         };
-        let Some(member) = members
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(&name))
-        else {
+        let Some(member) = nearest_member(&members, &name) else {
             return Err(self.unsupported(node, format!("the member {name}")));
         };
         let expr = format!("{}.{}", base.expr, member.field());
