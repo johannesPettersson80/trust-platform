@@ -7,6 +7,7 @@
 
 use super::types::collector_semantic_role_for_symbol;
 use super::*;
+use crate::db::diagnostics::ambiguous_type_message;
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole, LEGACY_UNKNOWN_TYPE_ID};
 use crate::symbols::STANDARD_FUNCTION_BLOCKS;
 
@@ -122,6 +123,38 @@ impl SymbolCollector<'_> {
             name: QualifiedName::new(vec![name.clone()]),
             range,
         })
+    }
+
+    /// The name under which a structure's base, written `written` at `range`, is recorded, so that
+    /// every later lookup of the record finds the declaration that the name names where the
+    /// structure is declared. A one-part name names its nearest declaration (specification 04 §9,
+    /// rule 5), whose full name is recorded; a qualified name names the declaration of that name and
+    /// is recorded as written, as is a name that names no type, for the inheritance checks to report.
+    /// A name that two declarations brought in by one scope's `USING` directives make ambiguous is
+    /// reported here, where that scope is known, and nothing is recorded: a later lookup of the name
+    /// could find an outer declaration instead.
+    pub(super) fn struct_base_name(
+        &mut self,
+        written: SmolStr,
+        range: TextRange,
+    ) -> Option<SmolStr> {
+        if written.contains('.') {
+            return Some(written);
+        }
+        match self.resolve_one_part_type_outcome(&written, Some(range)) {
+            SemanticOutcome::Resolved(type_id) => {
+                Some(self.table.type_name(type_id).unwrap_or(written))
+            }
+            SemanticOutcome::Ambiguous { name, .. } => {
+                self.diagnostics.error(
+                    DiagnosticCode::CannotResolve,
+                    range,
+                    ambiguous_type_message(&name),
+                );
+                None
+            }
+            _ => Some(written),
+        }
     }
 
     /// The type that the symbol `symbol_id` declares, refused when it is `INTERNAL` to another

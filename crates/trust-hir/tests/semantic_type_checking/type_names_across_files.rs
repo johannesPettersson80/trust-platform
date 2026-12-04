@@ -180,3 +180,121 @@ fn a_type_name_names_its_nearest_declaration_however_the_files_split_the_project
         "each case: its name, its file's errors with the other declarations in other files, and in one file"
     );
 }
+
+/// `Mid.Derived`, which extends `Item`, and a program that reads the member only `Mid.Item` has and
+/// copies the structure to a `Mid.Item`.
+const MID_DERIVED: &str = "NAMESPACE Mid\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT \
+                           END_TYPE\nEND_NAMESPACE\nPROGRAM P\nVAR d : Mid.Derived; base : Mid.Item; \
+                           i : INT; END_VAR\ni := d.mid_only;\nbase := d;\nEND_PROGRAM\n";
+
+/// `User.Derived`, which extends `Item` in a namespace whose one `USING` directive names `Lib` and
+/// `Other`.
+const AMBIGUOUS_DERIVED: &str = "NAMESPACE User\nUSING Lib, Other;\nTYPE Derived EXTENDS Item : \
+                                 STRUCT own : INT; END_STRUCT END_TYPE\nEND_NAMESPACE\n";
+
+/// The cases of a structure's base (specification 02 §3.5.1), each file's errors worked out from
+/// rule 5, which looks the base's name up from where the derived structure is declared:
+/// - a structure in `Mid` extends `Mid.Item`, the namespace's own, before the global one;
+/// - a structure in `NAMESPACE Mid.Inner` extends `Mid.Item`, as `Mid` encloses `Mid.Inner`;
+/// - a structure in a namespace with `USING Lib` extends `Lib.Item` before the global one;
+/// - a global structure, with `USING Lib` in the global namespace, extends the global `Item`, the
+///   namespace's own declaration;
+/// - a qualified base, `Lib.Item`, names that declaration;
+/// - a base whose namespace's one `USING` directive brings in both `Lib.Item` and `Other.Item` is
+///   ambiguous, an error;
+/// - the first again, `Mid.Item` in another file and the global `Item` in the structure's own file;
+/// - the ambiguous base again, with the global `Item` in the structure's own file.
+///
+/// Each program reads a member only the expected base has and copies the derived structure to that
+/// base (`base := derived`).
+const BASE_CASES: [Case; 8] = [
+    (
+        "a structure in a namespace extends the namespace's own declaration before the global one",
+        &[GLOBAL_ITEM, MID_ITEM],
+        &[MID_DERIVED],
+        &[],
+    ),
+    (
+        "a structure in a nested namespace extends the enclosing namespace's declaration",
+        &[MID_ITEM],
+        &["NAMESPACE Mid.Inner\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT END_TYPE\n\
+           END_NAMESPACE\nPROGRAM P\nVAR d : Mid.Inner.Derived; base : Mid.Item; i : INT; END_VAR\n\
+           i := d.mid_only;\nbase := d;\nEND_PROGRAM\n"],
+        &[],
+    ),
+    (
+        "a structure in a namespace with USING extends the declaration it brings in before the global one",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        &["NAMESPACE User\nUSING Lib;\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT \
+           END_TYPE\nEND_NAMESPACE\nPROGRAM P\nVAR d : User.Derived; base : Lib.Item; i : INT; \
+           END_VAR\ni := d.lib_only;\nbase := d;\nEND_PROGRAM\n"],
+        &[],
+    ),
+    (
+        "a global structure extends the global declaration before the global namespace's USING",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        &["USING Lib;\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT END_TYPE\nPROGRAM P\n\
+           VAR d : Derived; base : Item; b : BOOL; END_VAR\nb := d.global_only;\nbase := d;\n\
+           END_PROGRAM\n"],
+        &[],
+    ),
+    (
+        "a qualified base names the declaration of that name",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        &["TYPE Derived EXTENDS Lib.Item : STRUCT own : INT; END_STRUCT END_TYPE\nPROGRAM P\n\
+           VAR d : Derived; base : Lib.Item; i : INT; END_VAR\ni := d.lib_only;\nbase := d;\n\
+           END_PROGRAM\n"],
+        &[],
+    ),
+    (
+        "a base that two namespaces of one USING both declare",
+        &[LIB_ITEM, OTHER_ITEM],
+        &[AMBIGUOUS_DERIVED],
+        &[AMBIGUOUS],
+    ),
+    (
+        "the namespace's base in another file before the global one in the own file",
+        &[MID_ITEM],
+        &[GLOBAL_ITEM, MID_DERIVED],
+        &[],
+    ),
+    (
+        "the ambiguity of the namespace's USING before the global base in the own file",
+        &[LIB_ITEM, OTHER_ITEM],
+        &[GLOBAL_ITEM, AMBIGUOUS_DERIVED],
+        &[AMBIGUOUS],
+    ),
+];
+
+/// Specification 02 §3.5.1 with rule 5 of specification 04 §9: a structure's base is the nearest
+/// declaration of its name, with the same errors when the declarations are in other files of the
+/// project as when they are in the structure's own file. Catches the base looked up as a global
+/// name, as before G443 or once recorded as written: the global `Item`'s members and no copy to
+/// the right base for the first, third and seventh cases ("no field 'mid_only' on struct",
+/// "cannot assign 'Mid.Derived' to 'Mid.Item'"), and no base at all for the second, whose project
+/// has no global `Item` ("cannot resolve type 'Item'"); an ambiguous base reported as a name that
+/// cannot be resolved (the sixth) or taken as the global `Item` without an error (the eighth); and
+/// the inheritance checks looking up the name written in the clause rather than the base recorded
+/// for it ("cannot resolve type 'Item'" for the second).
+#[test]
+fn a_structures_base_names_its_nearest_declaration_however_the_files_split_the_project() {
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, other_files, own_file, errors) in BASE_CASES {
+        let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
+        let own_file = own_file.concat();
+        let mut split = other_files.to_vec();
+        split.push(&own_file);
+        let split_errors = error_messages_by_file(&split).pop().expect("the own file");
+        let together = format!("{}{own_file}", other_files.concat());
+        let together_errors = error_messages_by_file(&[&together])
+            .pop()
+            .expect("the one file");
+        expected.push((case, errors.clone(), errors));
+        actual.push((case, split_errors, together_errors));
+    }
+    assert_eq!(
+        actual, expected,
+        "each case: its name, its file's errors with the other declarations in other files, and in one file"
+    );
+}
