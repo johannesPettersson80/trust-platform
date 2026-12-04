@@ -56,5 +56,7 @@ expect-test.workspace = true
 insta.workspace = true
 verification-cases.workspace = true
 futures-util.workspace = true
+# The tests read the key exchange groups of a TLS ClientHello with rustls (specification 11, 6.9.6).
+rustls = "0.23.45"
 # The simulator journey's tests serve a fake simulator HMI the way the runtime serves its own.
 tiny_http = "0.12.0"

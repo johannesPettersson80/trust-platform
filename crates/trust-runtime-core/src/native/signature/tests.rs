@@ -470,6 +470,101 @@ fn both_signatures_of_a_hybrid_image_must_verify() {
     );
 }
 
+/// Specification 44 §5.11: a device verifies an image's SLH-DSA signature between scans in steps,
+/// one that reads `SIGN` and 267 that verify, worked out from FIPS 205's parameters: 14 FORS trees,
+/// the FORS key, and for each of 7 layers 35 WOTS+ chains and the tree's root; the image's check
+/// then admits it. An image of algorithm 2 takes the step that reads `SIGN` alone, and its check
+/// verifies its Ed25519ph signature. Catches a verification that is not stepped, which would hold
+/// the loop for all of its 2,200 compressions of SHA-256, and steps that never end.
+#[test]
+fn a_device_verifies_an_images_slh_dsa_signature_in_steps() {
+    let (image, pair) = hybrid();
+    let start = sign_start(&image);
+    let mut prehash = Prehash::new();
+    prehash.update(&image[..start]);
+    let mut steps = 0;
+    while prehash.verify_step(&image) {
+        steps += 1;
+        assert!(steps <= 268, "more than 268 steps");
+    }
+    assert_eq!(steps, 268, "the step that reads SIGN, then 267");
+    assert!(!prehash.verify_step(&image), "done");
+    let parsed = Image::parse(&image).expect("the image parses");
+    assert_eq!(check_prehashed(&parsed, &[pair], prehash), Ok(()));
+
+    let (classic, key) = signed(reserved(), 7);
+    let start = sign_start(&classic);
+    let mut prehash = Prehash::new();
+    prehash.update(&classic[..start]);
+    assert!(prehash.verify_step(&classic), "the step that reads SIGN");
+    assert!(!prehash.verify_step(&classic), "and no other");
+    let parsed = Image::parse(&classic).expect("the image parses");
+    assert_eq!(check_prehashed(&parsed, &[key], prehash), Ok(()));
+}
+
+/// Specification 44 §5.11: the check takes the verdict that the device reached between scans and
+/// does not verify the SLH-DSA signature again, but only a verdict on the image's own SLH-DSA key
+/// and the same hash. A verdict that the signature did not verify, reached over a copy whose
+/// signature had one bit changed, refuses the image with its valid signature; a verdict that the
+/// signature verified does not admit an image that names another SLH-DSA key, though the device
+/// trusts that key with the same Ed25519 key; and a verdict reached over part of the signed bytes is
+/// not taken once the prehash holds them all. Catches a check that verifies again, which would stall
+/// the scan at an online change's boundary for the whole verification; a verdict taken for a key
+/// that never signed the image, which would admit a forgery; and one taken for other bytes.
+#[test]
+fn the_check_takes_the_devices_verdict_on_the_same_key_and_hash_alone() {
+    let (image, pair) = hybrid();
+    let start = sign_start(&image);
+    let verified_over = |bytes: &[u8]| {
+        let mut prehash = Prehash::new();
+        prehash.update(&bytes[..start]);
+        while prehash.verify_step(bytes) {}
+        prehash
+    };
+    let parsed = Image::parse(&image).expect("the image parses");
+
+    let mut changed = image.clone();
+    changed[start + SLH_DSA_SIGNATURE_AT + 100] ^= 0x01;
+    assert_eq!(
+        check_prehashed(&parsed, &[pair], verified_over(&changed)),
+        Err(SignatureError::Invalid),
+        "the verdict on the changed copy"
+    );
+
+    let mut other_key = image.clone();
+    other_key[start + SLH_DSA_KEY_AT] ^= 0x01;
+    let TrustedKey::Signer { ed25519, .. } = pair else {
+        panic!("a signer's pair of keys");
+    };
+    let other_pair = TrustedKey::Signer {
+        ed25519,
+        slh_dsa: Some(
+            other_key[start + SLH_DSA_KEY_AT..start + ED25519_SIGNATURE_AT]
+                .try_into()
+                .expect("32 bytes"),
+        ),
+    };
+    assert_eq!(
+        check_prehashed(
+            &Image::parse(&other_key).expect("the image parses"),
+            &[other_pair],
+            verified_over(&image),
+        ),
+        Err(SignatureError::Invalid),
+        "the verdict on the signer's key, for an image that names another"
+    );
+
+    let mut prehash = Prehash::new();
+    prehash.update(&image[..start / 2]);
+    while prehash.verify_step(&image) {}
+    prehash.update(&image[start / 2..start]);
+    assert_eq!(
+        check_prehashed(&parsed, &[pair], prehash),
+        Ok(()),
+        "a verdict on part of the signed bytes"
+    );
+}
+
 /// Specification 44 §5.11: a trusted key is written as 64 hexadecimal digits, an Ed25519 public key,
 /// or 128, an Ed25519 public key and the same signer's SLH-DSA-SHA2-128s public key, in either
 /// case; any other length or a character that is not a hexadecimal digit is no key. Catches a key

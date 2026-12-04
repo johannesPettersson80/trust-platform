@@ -115,7 +115,10 @@ A computer's TLS client is rustls, the same on Windows, macOS and Linux (owner,
 no other: the system's trusted certificates play no part. It speaks TLS 1.2 and
 1.3; its TLS 1.2 offers ECDHE key exchange with AES-GCM or ChaCha20-Poly1305
 only, so a broker that offers only CBC or RSA key-exchange cipher suites does not
-connect. For mutual TLS, `tls_client_cert_path` holds the client's certificate in
+connect. Its TLS 1.3 offers the hybrid post-quantum key exchange X25519MLKEM768
+first, then X25519, secp256r1 and secp384r1 (specification 11, 6.9.6): a broker
+that supports the hybrid negotiates it, and one without it connects with a
+classical group. For mutual TLS, `tls_client_cert_path` holds the client's certificate in
 PEM, then any intermediate certificates, and `tls_client_key_path` holds its
 private key in PEM, as PKCS#8, PKCS#1 (RSA) or SEC1 (EC). The client is built,
 and its files are read, when the driver is validated and when it starts: a file

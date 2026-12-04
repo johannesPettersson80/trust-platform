@@ -1201,6 +1201,8 @@ jobs:
           cargo audit --version
           cargo machete --version
       - name: Run shared supply-chain gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/supply_chain_gate.sh
       - name: Mark gate success
         if: ${{ success() }}

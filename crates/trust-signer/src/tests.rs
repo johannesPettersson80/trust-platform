@@ -1,7 +1,7 @@
 //! The signing key of specification 44 §5.11, against RFC 8032's and NIST's vectors and the key
 //! files of OpenSSL 3.5.5.
 
-use sha2::{Digest as _, Sha512};
+use sha2::{Digest as _, Sha256, Sha512};
 
 use super::{KeyError, SigningKey};
 
@@ -14,6 +14,8 @@ const SLH_DSA_PEM: &str = include_str!("fixtures/slh-dsa-sha2-128s.pem");
 /// An SLH-DSA-SHA2-128f key, SLH-DSA's fast parameter set, `openssl genpkey -algorithm
 /// SLH-DSA-SHA2-128f`.
 const SLH_DSA_128F_PEM: &str = include_str!("fixtures/slh-dsa-sha2-128f.pem");
+/// An encrypted Ed25519 key, `openssl genpkey -algorithm ed25519 -aes-256-cbc` of OpenSSL 3.5.7.
+const ED25519_ENCRYPTED_PEM: &str = include_str!("fixtures/ed25519-encrypted.pem");
 
 /// The public keys of the fixtures, as `openssl pkey -pubout` gives them.
 const ED25519_PUBLIC: &str = "155e5fa620602eeb53afc0988353decbdd323d4abda3709fa62c2cf37a430877";
@@ -148,6 +150,15 @@ fn openssls_key_files_read_back_as_openssl_wrote_them() {
         Some(SLH_DSA_PUBLIC.to_string())
     );
 
+    let windows = both.replace('\n', "\r\n");
+    let key = SigningKey::from_pem(&windows).expect("a file with Windows line ends");
+    assert_eq!(hex_text(&key.ed25519_public_key()), ED25519_PUBLIC);
+    assert_eq!(
+        key.slh_dsa_public_key().map(|public| hex_text(&public)),
+        Some(SLH_DSA_PUBLIC.to_string()),
+        "the SLH-DSA key of a file with Windows line ends, as Command Prompt's >> appends it"
+    );
+
     let alone = SigningKey::from_pem(ED25519_PEM).expect("an Ed25519 key");
     assert!(!alone.is_hybrid());
     let read = SigningKey::from_pem(&alone.to_pem().expect("it encodes")).expect("it reads");
@@ -157,9 +168,12 @@ fn openssls_key_files_read_back_as_openssl_wrote_them() {
 
 /// Specification 44 §5.11: a file without an Ed25519 key, with a second key of one algorithm, with
 /// a document that is no private key, with a key of another algorithm, SLH-DSA's fast parameter
-/// set among them, or with a broken document, is no key file, and says why. Catches a reader that
-/// drops a file's SLH-DSA key and signs with Ed25519 alone while its owner expects both, a second
-/// key that silently wins, and SLH-DSA-SHA2-128f taken for 128s, whose signature no device verifies.
+/// set among them, with a broken document, or with a PEM boundary out of place, is no key file, and
+/// says why, naming the boundary's line: the Ed25519 fixture takes lines 1 to 3, so the next
+/// document begins at line 4. Catches a reader that drops a file's SLH-DSA key and signs with
+/// Ed25519 alone while its owner expects both, as it did with a document whose boundary was
+/// indented or damaged, passed over as explanatory text; a second key that silently wins; and
+/// SLH-DSA-SHA2-128f taken for 128s, whose signature no device verifies.
 #[test]
 fn a_file_of_other_documents_or_keys_is_no_key_file() {
     let cases = [
@@ -185,6 +199,11 @@ fn a_file_of_other_documents_or_keys_is_no_key_file() {
             KeyError::Document(String::from("PUBLIC KEY")),
         ),
         (
+            "an encrypted key",
+            format!("{ED25519_PEM}{ED25519_ENCRYPTED_PEM}"),
+            KeyError::Document(String::from("ENCRYPTED PRIVATE KEY")),
+        ),
+        (
             "an SLH-DSA-SHA2-128f key",
             format!("{ED25519_PEM}{SLH_DSA_128F_PEM}"),
             KeyError::Algorithm(String::from("2.16.840.1.101.3.4.3.21")),
@@ -192,7 +211,33 @@ fn a_file_of_other_documents_or_keys_is_no_key_file() {
         (
             "a document without its end",
             ED25519_PEM.replace("-----END PRIVATE KEY-----\n", ""),
-            KeyError::Malformed,
+            KeyError::Boundary(1),
+        ),
+        (
+            "an SLH-DSA document indented, as pasted into a message",
+            format!("{ED25519_PEM}  {}", SLH_DSA_PEM.replace('\n', "\n  ")),
+            KeyError::Boundary(4),
+        ),
+        (
+            "an SLH-DSA document whose BEGIN lost a dash",
+            format!(
+                "{ED25519_PEM}{}",
+                SLH_DSA_PEM.replacen("-----BEGIN", "----BEGIN", 1)
+            ),
+            KeyError::Boundary(4),
+        ),
+        (
+            "a second BEGIN inside a document",
+            format!(
+                "{}{SLH_DSA_PEM}",
+                ED25519_PEM.replace("-----END PRIVATE KEY-----\n", "")
+            ),
+            KeyError::Boundary(3),
+        ),
+        (
+            "an END before any BEGIN",
+            format!("-----END PRIVATE KEY-----\n{ED25519_PEM}"),
+            KeyError::Boundary(1),
         ),
         (
             "a document whose base64 is broken",
@@ -230,5 +275,34 @@ fn a_context_longer_than_255_bytes_is_refused() {
     assert_eq!(
         key.sign(Sha512::new(), &[0; 256]).err(),
         Some(KeyError::Context(256))
+    );
+}
+
+/// FIPS 205 Algorithm 23 with the context that truST signs images with, `truST program image`
+/// (specification 44 §5.11), 19 bytes where NIST's vector 164 has 255: the key of that vector's
+/// seeds signs the SHA-512 of `abc` into the signature that OpenSSL 3.5.7 makes of the same M′,
+/// built by hand (`openssl pkeyutl -sign -rawin -pkeyopt message-encoding:0 -pkeyopt
+/// deterministic:1`), whose SHA-256 is pinned here; the same route gives NIST's own signature of
+/// vector 164 byte for byte. Catches a context's length or bytes put into M′ wrongly below 255
+/// bytes, which every other implementation would refuse.
+#[test]
+fn a_key_of_both_signs_with_the_image_context_as_openssl_does() {
+    let line = include_str!("fixtures/nist_siggen_164.txt")
+        .lines()
+        .find(|line| !line.starts_with('#') && !line.is_empty())
+        .expect("the vector");
+    let private = hex(line.split(' ').next().expect("the private key"));
+    let seeds: [u8; 48] = private[..48]
+        .try_into()
+        .expect("SK.seed, SK.prf and PK.seed");
+    let key = SigningKey::hybrid(&[7; 32], &seeds);
+    let signatures = key
+        .sign(Sha512::new_with_prefix(b"abc"), b"truST program image")
+        .expect("it signs");
+    let made = signatures.slh_dsa.expect("an SLH-DSA signature");
+    assert_eq!(made.len(), 7_856);
+    assert_eq!(
+        hex_text(&Sha256::digest(&made)),
+        "c27c0fcef52c480436c25bf824fb201168943b1f206a3c1bc5cc6221581ce407"
     );
 }

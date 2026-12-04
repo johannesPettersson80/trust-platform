@@ -1048,6 +1048,39 @@ NAMESPACE Company
 END_NAMESPACE
 ```
 
+A nested namespace may also be declared by its qualified name, or by a qualified name around
+lexically nested declarations. Every declaration of one qualified name adds to the same namespace, in
+one file or in several, and its elements are named alike whichever form declared them (IEC 61131-3
+Ed.3 §6.9.2, Table 65 and its NOTE). The three declarations below add `TimeTick`, `TimeResolution`
+and `TimeLimit` to the one namespace `Company.Project.Module`, so the first is named
+`Company.Project.Module.TimeTick` from outside and `TimeTick` inside the namespace:
+
+```
+NAMESPACE Company
+  NAMESPACE Project
+    NAMESPACE Module
+      FUNCTION TimeTick : DWORD
+        // ...
+      END_FUNCTION
+    END_NAMESPACE
+  END_NAMESPACE
+END_NAMESPACE
+
+NAMESPACE Company.Project.Module
+  FUNCTION TimeResolution : DWORD
+    // ...
+  END_FUNCTION
+END_NAMESPACE
+
+NAMESPACE Company.Project
+  NAMESPACE Module
+    FUNCTION TimeLimit : DWORD
+      // ...
+    END_FUNCTION
+  END_NAMESPACE
+END_NAMESPACE
+```
+
 ### USING Directive
 
 ```

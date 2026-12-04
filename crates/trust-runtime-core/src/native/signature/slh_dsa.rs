@@ -73,6 +73,7 @@ pub fn verify_prehashed(
 /// signature: each step takes the signature that [`Verification::prehashed`] was given, so that a
 /// chip verifies without a second buffer of 7,856 bytes, and a step given bytes of another length
 /// ends the verification unverified.
+#[derive(Clone)]
 pub struct Verification {
     /// SHA-256 after `PK.seed || toByte(0, 64 − n)`, the first block of every F, H and T call
     /// (FIPS 205 §11.2.1).

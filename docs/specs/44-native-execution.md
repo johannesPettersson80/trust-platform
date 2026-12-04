@@ -673,8 +673,9 @@ device can hash
 the signed bytes as they arrive, in the parts of an upload (specification 34 PORT-05), as the
 section table (§5.2, §5.3) in the first part says where `SIGN` starts, and its check at an install
 or an online change then costs only the signatures' own arithmetic, which for algorithm 3 includes
-the SLH-DSA verification, about 2,200 compressions of SHA-256; a device that admits an image from
-its store hashes the bytes where they lie. The context keeps a signature over an image from
+the SLH-DSA verification, about 2,200 compressions of SHA-256, unless the device verified that
+signature too before the check, as a chip does for an online change (below); a device that admits
+an image from its store hashes the bytes where they lie. The context keeps a signature over an image from
 ever being taken for a signature over anything else the same key signs. Algorithm 1, the pure
 Ed25519 of 0.20 to 0.29, is malformed now: a tool signs again what it signed before. The native
 build always writes `SIGN`, unsigned (algorithm 0 and zeros) and 100 bytes long. Signing first
@@ -695,8 +696,14 @@ PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it, with which a tool
 algorithm 2, or that key and an SLH-DSA-SHA2-128s key in PKCS#8 PEM, as `openssl genpkey -algorithm
 SLH-DSA-SHA2-128s` of OpenSSL 3.5 writes it, in either order, with which a tool signs with
 algorithm 3, deterministically. Text outside the PEM documents is explanatory (RFC 7468 §2); any
-other document in the file, a key of another algorithm, or a second key of either kind makes it no
-key file. The first signing creates the user's own key with both, so that a new user's programs
+other document in the file, a key of another algorithm, a second key of either kind, or a PEM
+boundary out of place makes it no key file: a line of that text with five dashes, as an indented or
+damaged boundary, a `-----BEGIN` line inside a document, an `-----END` line outside one, or a
+document without its end, since a document passed over as text would leave a key of both signing
+with algorithm 2. A tool checks each image it signs as a device does, against the key's own public
+keys, and refuses one that does not verify, such as one signed with a key file whose SLH-DSA public
+key does not belong to its private key, rather than report as trusted a key whose images every
+device refuses. The first signing creates the user's own key with both, so that a new user's programs
 carry the post-quantum signature from the start (checklist G450c, under the owner's decision of
 4 December 2026 to sign programs post-quantum). A user's own key that an earlier release created
 holds an Ed25519 key alone and keeps signing with algorithm 2: no tool rewrites a key file, since a
@@ -736,14 +743,30 @@ nothing that the record's hash (§10.2 step 1) does not. It admits signed and un
 and reports `signature: none`, so that development needs no setup. An online change is admitted as
 an install is, against the same list. A chip reads its list once at boot, so a list that
 `device.set` changes applies from the next boot (specification 34 TARGET-02). A chip that trusts
-keys hashes an online change's upload between scans: its loop hashes the signed bytes that have
-arrived a SHA-512 block (128 bytes) at a time, only while the next scan leaves time for one more
-block as long as the last one took, and once the upload is complete it holds the requests back until
-every signed byte is hashed, so the request that takes the upload never hashes it while the program
-runs. A chip that trusts no key hashes nothing. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
+keys does the work of an online change's signature check between scans. Its loop hashes the signed
+bytes that have arrived a SHA-512 block (128 bytes) at a time, and once the upload is complete and
+they are all hashed, it verifies the SLH-DSA signature of an image of algorithm 3 over that hash in
+steps: one that reads `SIGN`, then 267, FIPS 205's 14 FORS trees, the FORS key, and for each of its
+7 layers 35 WOTS+ chains and the tree's root, the longest step a layer's root of about 19
+compressions of SHA-256. It takes a step only while the next scan leaves time for one more as long
+as the last one took. The first pass of its loop with the work after each scan, and each pass while
+no program runs, takes one step anyway when no step fits in that pass and the work holds the
+requests back (below), so that the work ends however little time the scans leave, each scan then
+late by one step at most. Once the upload is complete it holds
+the requests back until the work is done, so the request that takes the upload never does it while
+the program runs, and the check at the online change's boundary takes the verdict instead of
+verifying the signature again: a verdict on the image's own SLH-DSA key over the same hash, and no
+other. The verification does not judge the signer, which the check does: an image signed by a key
+the chip does not trust is verified too, and then refused. A chip that trusts no key does none of
+this work. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
 of 4,096 bytes, which, hashed in the request, stalled the scans by that much (S5 bench, 25 October
 2026); the pure Ed25519 of 0.20 hashed a 90 KB image in one block of 0.85 s (bench, 24 October 2026),
-which an online change took from the running scan. Its signature code is built at `opt-level = 3`
+which an online change took from the running scan. Verified in one go at the boundary, as 0.61 did,
+the SLH-DSA signature of an online change held a running program on the ESP32-C6 back by 13
+activations of its 10 ms task; in steps between scans, by 3, which the Ed25519ph check at the
+boundary takes, as a refused change that loads nothing shows. The change answered after 151 ms
+either way (a program whose scans take 0.13 ms, a change of 9,868 bytes signed with both; device
+run of 4 December 2026, checklist G450b). Its signature code is built at `opt-level = 3`
 in the firmware's profile (`sha2`, `curve25519-dalek` and `ed25519-dalek`), with the precomputed
 tables of the base point. Signing is for authenticity and integrity; it hides nothing, and the symbol table and the
 optional sources keep the program readable on the device.
@@ -2340,8 +2363,9 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.59 | 19 November 2026 | The service table `SERVICES` (§5.14, image format version 6, which 0.58 brought; specification 48 RU-63; checklist G198, R5b1b, decided under the owner's delegation of 18 November 2026: only the variables the project declares writable by a service): each service's `writes` from `trust.toml`, checked by the build and by every image check (§10.2, step 5), in the signed image so that a chip holds a service to them as a computer does. |
 | 0.60 | 24 November 2026 | §12.2 says what the copy plan does with a located variable: the images' bytes are carried by address and the variable by its name, as specification 11 §6.7.1 decides for `%M`, so a variable renamed at the same address starts at its initial value and is reported as new. The earlier "follows its address, not its name" read as if it took its address's value (checklist G297, found by the replay of a changed build, specification 48 RU-60). No behaviour changes. |
 | 0.61 | 4 December 2026 | §5.11: post-quantum signatures (checklist G450; the owner's decision of 4 December 2026: Ed25519ph and SLH-DSA together, both required, a signer's Ed25519 key alone still trusted while the signer moves). Algorithm 3 signs an image with Ed25519ph and with FIPS 205's HashSLH-DSA of SLH-DSA-SHA2-128s over SHA-512, deterministic, both with the image's context over the one SHA-512, in a `SIGN` of 7,988 bytes, and is signed only when both verify; algorithm 0 takes 100 bytes or 7,988. A trusted key is 64 hexadecimal digits, an Ed25519 key, which trusts algorithms 2 and 3, or 128, a signer's Ed25519 and SLH-DSA keys, which trust only algorithm 3 signed by both. A device that receives an image reads where `SIGN` starts from the section table in the upload's first part. |
-| 0.62 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; `trust-runtime build` reports the signer's 64 or 128 digits. |
-| 0.63 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review). |
+| 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). When that work holds the requests back and no step fits in the first pass after a scan, the loop takes one step anyway, so that the work ends however little time a program's scans leave, each scan late by one step at most. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
+| 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
+| 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

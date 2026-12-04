@@ -6891,7 +6891,8 @@ open tabs that hold unsaved changes, starts the task and shows its output as it
 shows a build's; it decides nothing of the deployment itself.
 
 `POST /api/ide/deploy` needs an Editor session and the web interface's Admin
-access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
+access, which `POST /api/deploy` needs. Its body is `{target, auth_basic,
+accept_broken_bindings}`:
 `target` is `null` for the runtime that serves the IDE and otherwise the other
 runtime's web origin: `host:port`, or `http://` or `https://` with a host and
 an optional port and at most one terminal slash, the host and port as
@@ -6905,7 +6906,11 @@ or a fragment there chose another route of that runtime). The optional
 `auth_basic` is the `{username, password}` that the panel connected with. The task sends both to the other runtime with the request's
 access token, as `/api/control/proxy` sends them. Both name the other runtime
 in `Host` and `Origin` (its address as given, with its scheme), so that it
-admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
+admits their POSTs from another computer (the POST admission rules below). The
+optional `accept_broken_bindings`, `true` or `false` (the default), has the
+deployment accept the bindings of the runtime's HMI that the new program breaks
+(steps 3 and 5, specification 39 §16.4 item 6); any other value is refused
+with 400 before a task starts. The answer is the task, as
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
@@ -6913,9 +6918,7 @@ with 409 before a task starts. The IDE server runs one deployment at a time,
 whatever its target: while one runs, a request is refused with 409 and the
 error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
 is the running task's number, and starts no task. So the steps of two
-deployments from one IDE server never interleave, and neither sends the
-other's image: each build names its image in the project's one build report,
-`build/build.json`. The task:
+deployments from one IDE server never interleave. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
@@ -6927,14 +6930,21 @@ other's image: each build names its image in the project's one build report,
 2. builds the project for that target as `trust-runtime build --target
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
-   running its program;
+   running its program. When the project has an HMI, its `hmi/screen.toml`
+   (specification 39 §11.1 item 1), the task then reads the project's HMI
+   bundle as the HMI Builder's Deploy builds it (specification 39 §16.4 item
+   1). A bundle that cannot be read ends the task with the reason, and nothing
+   is checked or stopped;
 3. asks the runtime to check the deployment of step 5 (`POST /api/deploy/check`,
    above) with the image that the build wrote. A refusal ends the task with the
    refusal before anything is stopped, and the runtime keeps running its
    program; so does a check that the runtime does not answer, with the error. A
    runtime that answers the check with 404, as a runtime of an earlier release
    does, is named so in the task's output, and the task goes on: such a runtime
-   refuses only at step 5, after the stop;
+   refuses only at step 5, after the stop. Such a runtime does not check an
+   HMI bundle that comes with a program image against the program, so the task
+   then deploys the program without the project's HMI, says so, and the
+   runtime keeps its HMI;
 4. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
@@ -6942,8 +6952,19 @@ other's image: each build names its image in the project's one build report,
    task with the error and the state that the runtime reports when asked once
    more;
 5. deploys, through the web interface's deployment (`POST /api/deploy`, above),
-   the program image that the build wrote, with `restart: "cold"`. It sends no
-   sources and no configuration, as `trust-runtime ctl install` sends none:
+   the program image that its build wrote for the target,
+   `build/program.<triple>.tpi` (section 6.8.1d), with `restart: "cold"`, with
+   the project's HMI bundle of step 2 as `hmi`, which the runtime checks
+   against the new program and activates with it (specification 39 §16.3,
+   §16.4 item 6), and, when the request asked for it and no HMI goes with the
+   program, with `accept_broken_bindings: true`: the project's HMI replaces the
+   runtime's, so a deployment that brings one has no bindings of the runtime's
+   HMI to accept. It never takes the image that the project's build report,
+   `build/build.json`, names: every build of the project rewrites the report,
+   so a build that runs after the task's own (a Build in the IDE or a build
+   from a command line, for this computer or for another target) names its own
+   image there. It sends no sources and no configuration, as
+   `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
    texts of the program's files (specification 44 §5.3). A deployment whose
    answer does not come (the connection fails, or 30 seconds pass) ends the
@@ -6966,19 +6987,36 @@ starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
 the error of that restart when the runtime does not answer it. The check of
 step 3 brings the refusals that it foresees before the stop: a deployment
-signature policy, an image that the runtime does not admit, and a program that
-breaks a binding of the runtime's active HMI (specification 39 §16.4 item 6),
-which the runtime answers with the bindings that it breaks, as the task sends
-no HMI bundle. Step 5 then refuses only what changed after the check, or for a
-runtime without the check. The confirmation names the project and the runtime,
-and says that the
-runtime's program stops and that the new program starts cold, so that its
-RETAIN variables take their initial values. When the task ends, the sync badge
-asks again (above). (2 December
+signature policy, an image that the runtime does not admit, a project's HMI
+bundle that does not fit the new program, and, for a project without an HMI, a
+program that breaks bindings of the runtime's active HMI (specification 39
+§16.4 item 6). Step 5 then refuses only what changed after the check, or for a
+runtime without the check. The task's output lists the problems of the
+bundle, and the bindings that the program breaks, those that a deployment
+accepted included, one on a line as `<file>:<line>: <message>`. A deployment
+that the runtime refused for the bindings of its HMI that the program breaks
+(`broken`), and not for problems of a project's HMI (`problems`), may accept
+them, unless it accepted them already: the task's state then says so
+(`accept_broken_bindings_offered: true`, which `GET /api/ide/task` reports,
+and `false` for every other task), and the browser offers Deploy Anyway. Its
+confirmation says that those bindings show as "not in running program"
+(specification 39 §11.1) until the runtime's HMI is updated, and it starts
+the refused request again, for the same project and runtime, with
+`accept_broken_bindings: true`. The runtime checks the bindings before the
+deployment's signature and its files (above), so a deployment that accepts
+them can still be refused for another reason. A project's HMI that does not
+fit the new program is not offered: its pages are repaired in the project,
+which is deployed again. The confirmation of Deploy names the project and the
+runtime, and says that the runtime's program stops and that the new program
+starts cold, so that its RETAIN variables take their initial values. When the
+task ends, the sync badge asks again (above). (2 December
 2026: the browser built the project when its own hash of the open tabs had
 changed, sent the project's `.st` files without a program image and stopped
 nothing, so a running runtime refused every deployment, and a stopped remote
-runtime restarted its old program.)
+runtime restarted its old program. 4 December 2026, checklist G402: the task
+sent no HMI bundle, so the project's pages were not deployed with its
+program, and a program that broke a binding of the runtime's HMI was refused
+with no way on in the browser.)
 
 ###### Standalone configuration UI workspace contract
 
@@ -7098,11 +7136,14 @@ A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
 resource, as that deployment would be answered while the resource is Stopped.
 It writes nothing, installs nothing and sends no restart. Its reply is
-`{"ok": true}`, or `{"ok": false, "error": <message>}` with the refusal that
-the deployment would get: from the project folder, its `runtime.toml` and
-`io.toml`, the deployment signature policy in force, the files that the
-deployment brings, the HMI's bindings, or the admission of the program image on
-this computer (specification 34 §5.1.1). A runtime without a project folder
+`{"ok": true}`, or the refusal that the deployment would get, with the
+deployment's status and body: `{"ok": false, "error": <message>}`, which for
+the HMI's bindings also lists them (`broken`) or the problems of an HMI bundle
+that comes with the program (`problems`, specification 39 §16.4 item 6). The
+refusals come from the project folder, its `runtime.toml` and `io.toml`, the
+deployment signature policy in force, the files that the deployment brings,
+the HMI's bindings, or the admission of the program image on this computer
+(specification 34 §5.1.1). A runtime without a project folder
 answers it with 400 and `project folder unavailable`, as it answers the
 deployment. A deployment can still be refused after a check that passed, when
 something changes in between, or when the project folder or its program store
@@ -7794,6 +7835,29 @@ material. A rustls client configuration requires at least one valid CA
 certificate and rejects malformed or empty trust roots. Provider installation
 is process-wide and repeatable; failure remains a visible control error rather
 than silently selecting an insecure configuration.
+
+Every rustls configuration that truST builds names the aws-lc-rs provider,
+never the process's default provider: the web server's, the runtime's server
+and client configurations, MQTT I/O's, and that of every HTTPS request, among
+them alert webhooks, InfluxDB 3, bundle downloads, requests to peer runtimes,
+the language server's HMI deployment and `trust-dev`'s Rust audit. The
+libraries that take the process's provider for their own configurations, Zenoh
+for the mesh and MySQL, find aws-lc-rs installed as that provider before they
+connect. Each of these connections offers the hybrid post-quantum key exchange
+X25519MLKEM768 first, ML-KEM-768 of FIPS 203 together with X25519, then X25519,
+secp256r1 and secp384r1. A peer that offers the hybrid negotiates it, and the
+hybrid stays secure while either of its two parts does, so traffic recorded now
+cannot be read later by breaking X25519 with a quantum computer; a peer without
+it negotiates a classical group and still connects. The hybrid is TLS 1.3's: a
+TLS 1.2 connection, which MQTT I/O accepts (specification 32), uses ECDHE.
+PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
+the language server's connection to the simulator use each platform's native
+TLS library instead, OpenSSL on Linux, Schannel on Windows and Secure
+Transport on macOS, and offer its key exchange.
+(4 December 2026, checklist G449: an HTTPS request took the process's provider,
+and rustls's ring provider, which offers no post-quantum group, where none was
+installed; and the mesh's library installs ring as the process's provider when
+it opens a TLS connection before anything else installed one.)
 
 ##### 6.9.7 Runtime web authentication and POST admission
 

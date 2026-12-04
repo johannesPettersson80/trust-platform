@@ -170,6 +170,10 @@ trusted_keys = ["<the 128 hexadecimal digits that trust-runtime build prints>"]
   signature, or either of its two signatures, does not verify
   (`the program's signature does not verify: it was changed after signing`). `status` reports
   `signature: trusted`. An online change is checked against the same list.
+- With keys, the chip checks an online change's signature between scans while the upload arrives
+  and after it, and answers other requests once that work is done. Only the Ed25519 half of the
+  check runs at the change itself. On an ESP32-C6 running a 10 ms task, a change signed with both
+  keys answered after about 150 ms, and the task missed 3 of its cycles at the change.
 - The chip reads the list once at boot, so a changed list applies from its next boot.
 - A chip whose list holds a key its firmware cannot read, such as a key form of a later firmware,
   admits no program and names the key
@@ -190,13 +194,17 @@ OpenSSL writes it in PKCS#8 PEM.
 
 - A key that the first build creates holds both, so it signs with both, and the build prints its
   128 digits.
+- A program signed with both runs only on trust-runtime and chip firmware of the release that signs
+  with both, or later. An earlier release refuses it on every device, even one that trusts no key,
+  as `the program's signature section is malformed`. Update the runtime and each chip's firmware
+  before you install programs that a key of both signed.
 - A key that an earlier release created holds Ed25519 alone, and the tools never change a key
   file: a key copied to several computers would get a different SLH-DSA key on each. To sign with
   both, add an SLH-DSA key to the file with OpenSSL 3.5 or later. This keeps the Ed25519 key, so a
   chip that lists its 64 digits admits the new programs as before:
 
   ```bash
-  openssl genpkey -algorithm SLH-DSA-SHA2-128s >> ~/.config/trust/signing-key.pem
+  openssl genpkey -algorithm SLH-DSA-SHA2-128s >> "${XDG_CONFIG_HOME:-$HOME/.config}/trust/signing-key.pem"
   ```
 
   On macOS the file is `~/Library/Application Support/trust/signing-key.pem`. On Windows, run
