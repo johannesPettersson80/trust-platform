@@ -616,6 +616,24 @@ fn accepting_broken_bindings_deploys_the_program_alone() {
     assert!(plant_root(&plant).join("src/main.st").exists());
 }
 
+/// Specification 11, `POST /api/deploy/check`, and specification 39 §16.4 item 6: the check of a
+/// program deployment that would break the HMI's bindings answers as the deployment does, in any
+/// state, with the bindings, and writes nothing. Catches a check that leaves out the binding check,
+/// so that the web IDE's deploy task stops the program for a deployment that the runtime then
+/// refuses (G420).
+#[test]
+fn the_check_of_a_program_deployment_that_would_break_bindings_answers_as_the_deployment() {
+    let plant = plant("program-breaks-check", WebAuthMode::Local, None);
+    let body = json!({ "sources": [{ "path": "src/main.st", "content": RENAMED }] });
+    let (checked_status, checked, _) =
+        post(&plant.running.base, "/api/deploy/check", body.clone(), &[]);
+    let written = plant_root(&plant).join("src/main.st").exists();
+    let (status, answer, _) = post(&plant.running.base, "/api/deploy", body, &[]);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!((checked_status, &checked), (status, &answer));
+    assert!(!written, "the check wrote nothing");
+}
+
 /// Specification 39 §16.4 item 6 and specification 34 §11.2 (decision Q11): a program deployment
 /// that passes the HMI's binding check is still taken only while the resource is Stopped; while
 /// it runs, the answer is `resource_not_running` and nothing is written. Catches a deployment that

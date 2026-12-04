@@ -6898,13 +6898,20 @@ with 409 before a task starts. The task:
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
    running its program;
-3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
+3. asks the runtime to check the deployment of step 5 (`POST /api/deploy/check`,
+   above) with the image that the build wrote. A refusal ends the task with the
+   refusal before anything is stopped, and the runtime keeps running its
+   program; so does a check that the runtime does not answer, with the error. A
+   runtime that answers the check with 404, as a runtime of an earlier release
+   does, is named so in the task's output, and the task goes on: such a runtime
+   refuses only at step 5, after the stop;
+4. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
    nothing is deployed. A `shutdown` that the runtime does not answer ends the
    task with the error and the state that the runtime reports when asked once
    more;
-4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
+5. deploys, through the web interface's deployment (`POST /api/deploy`, above),
    the program image that the build wrote, with `restart: "cold"`. It sends no
    sources and no configuration, as `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
@@ -6912,17 +6919,25 @@ with 409 before a task starts. The task:
    answer does not come (the connection fails, or 30 seconds pass) ends the
    task with the error and the state that the runtime then reports, and
    nothing is started again, as the runtime may have installed the program;
-5. waits up to 10 seconds for the runtime to report the program running, and
+6. waits up to 10 seconds for the runtime to report the program running, and
    otherwise ends with the state that the runtime reports and its fault. While
    the task waits, a `status` that the runtime does not answer counts as the
    state `not answering`, with the error.
 
+Each wait of steps 4 and 6 lasts 10 seconds from its first question, however
+long the runtime takes to answer: after each answer that is not the state it
+waits for, the task pauses 100 ms, or until the 10 seconds end when that comes
+sooner, and asks again, and the first answer that comes once they have ended is
+the last. (4 December 2026, checklist G420: the task counted 100 questions, so
+a runtime whose answers each took up to 5 seconds held the task for minutes.)
+
 A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
-the error of that restart when the runtime does not answer it. Such refusals
-include a deployment signature policy and an image that the runtime does not
-admit. A deployment without sources is not checked against the runtime's HMI
+the error of that restart when the runtime does not answer it. The check of
+step 3 brings the refusals that it foresees, such as a deployment signature
+policy and an image that the runtime does not admit, before the stop, so step 5
+refuses only what changed after the check, or for a runtime without the check. A deployment without sources is not checked against the runtime's HMI
 (specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
 is not. The confirmation names the project and the runtime, and says that the
 runtime's program stops and that the new program starts cold, so that its
@@ -7043,6 +7058,21 @@ is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
 refusal, and a refused rollback changes no link.
+
+A check of a deployment through the web interface (`POST /api/deploy/check`,
+Admin) takes the body of `POST /api/deploy` and answers, in any state of the
+resource, as that deployment would be answered while the resource is Stopped.
+It writes nothing, installs nothing and sends no restart. Its reply is
+`{"ok": true}`, or `{"ok": false, "error": <message>}` with the refusal that
+the deployment would get: from the project folder, its `runtime.toml` and
+`io.toml`, the deployment signature policy in force, the files that the
+deployment brings, the HMI's bindings, or the admission of the program image on
+this computer (specification 34 §5.1.1). A runtime without a project folder
+answers it with 400 and `project folder unavailable`, as it answers the
+deployment. A deployment can still be refused after a check that passed, when
+something changes in between, or when the project folder or its program store
+cannot be written. (4 December 2026, checklist G420: the web IDE's
+deploy task learnt of such refusals only after it had stopped the program.)
 
 The deployment root contains `bundles/`, `current`, and optionally `previous`.
 The pointer targets are resolved relative to the link location when an older

@@ -27,14 +27,19 @@ fn io_config() -> Value {
     })
 }
 
-/// The routes of the runtime's web API that change it, each with a body it would act on, and
-/// whether the body must be JSON (§6.9.7: `/api/pair/start` takes no body and `/api/rollback` an
-/// optional one). `/api/setup/apply` would set up the runtime's own project, which then holds a
-/// `runtime.toml`.
-fn routes(code: &str) -> [(&'static str, Value, bool); 8] {
+/// The routes of the runtime's web API that change it, and the check of a deployment, which runs
+/// the deployment's checks on its body, each with a body it would act on, and whether the body must
+/// be JSON (§6.9.7: `/api/pair/start` takes no body and `/api/rollback` an optional one).
+/// `/api/setup/apply` would set up the runtime's own project, which then holds a `runtime.toml`.
+fn routes(code: &str) -> [(&'static str, Value, bool); 9] {
     [
         (
             "/api/deploy",
+            json!({ "sources": [{ "path": "main.st", "content": "PROGRAM Main\nEND_PROGRAM\n" }] }),
+            true,
+        ),
+        (
+            "/api/deploy/check",
             json!({ "sources": [{ "path": "main.st", "content": "PROGRAM Main\nEND_PROGRAM\n" }] }),
             true,
         ),
@@ -100,7 +105,7 @@ fn another_sites_request_is_refused_by_every_route_that_changes_the_runtime() {
     let set_up = project.join("runtime.toml").exists();
     let claimed = pairing.claim(&code, None);
     let _ = std::fs::remove_dir_all(&project);
-    assert_eq!(answers.len(), 16, "eight routes, two bodies each");
+    assert_eq!(answers.len(), 18, "nine routes, two bodies each");
     for (route, body, (status, answer)) in answers {
         assert_eq!(
             (status, &answer["ok"], answer["denial_code"].as_str()),
@@ -134,8 +139,8 @@ fn a_route_whose_body_is_json_refuses_another_content_type() {
     let _ = std::fs::remove_dir_all(&project);
     assert_eq!(
         answers.len(),
-        6,
-        "deploy, claim, I/O save, both I/O tests and setup"
+        7,
+        "deploy, its check, claim, I/O save, both I/O tests and setup"
     );
     for (route, (status, answer)) in answers {
         assert_eq!(
@@ -190,8 +195,8 @@ fn the_runtimes_own_page_and_a_program_on_the_same_computer_are_admitted() {
     let _ = std::fs::remove_dir_all(&project);
     assert_eq!(
         parsed.len(),
-        12,
-        "six routes that take JSON, from the page and the program"
+        14,
+        "seven routes that take JSON, from the page and the program"
     );
     for (route, client, (status, answer)) in parsed {
         assert_eq!(status, 400, "{route} from the {client}: {answer}");
