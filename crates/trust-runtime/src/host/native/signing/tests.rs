@@ -135,11 +135,11 @@ fn a_computer_trusts_the_keys_of_its_device_file() {
     assert_eq!(
         trusted_keys_in(&path).expect("two keys"),
         vec![
-            TrustedKey {
+            TrustedKey::Signer {
                 ed25519: [0x11; 32],
                 slh_dsa: None
             },
-            TrustedKey {
+            TrustedKey::Signer {
                 ed25519: [0xAB; 32],
                 slh_dsa: Some([0xCD; 32])
             }

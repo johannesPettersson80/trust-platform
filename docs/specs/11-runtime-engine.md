@@ -4525,7 +4525,10 @@ A chip keeps its own settings, `device.toml` (specification 34 TARGET-02, which 
 their checks). `device.get` (Engineer) answers `{"settings": <object>, "sequence": <n>}`, the settings
 as `device.toml`'s sections with `network.wifi.password` replaced by `password_set` (true when a
 password is set) and `control.token` by `token_set`, or `{"settings": null, "sequence": null}` when
-none are stored. `device.set
+none are stored; a chip that cannot read its newest record, such as one a later firmware stored,
+refuses with `the stored settings of sequence <n> cannot be read: <reason>`, and one whose flash
+cannot read a sector of its settings with `the flash cannot read sector <n> of the device settings`
+(specification 34 TARGET-02). `device.set
 {settings}` (Admin) refuses, in this order: missing params; `invalid params: settings must be an
 object`; a settings object that does not read as `device.toml` (an unknown section or key, a value
 of the wrong type), as `invalid params: <reason>`; a hung resource; a resource that is not Stopped, as

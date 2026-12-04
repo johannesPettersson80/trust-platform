@@ -201,7 +201,7 @@ pub fn sign(image: &mut Vec<u8>, key: &SigningKey) -> Result<(), NativeError> {
         )));
     }
     image[start..].copy_from_slice(&content);
-    let own = TrustedKey {
+    let own = TrustedKey::Signer {
         ed25519: key.ed25519_public_key(),
         slh_dsa: slh_dsa_key,
     };

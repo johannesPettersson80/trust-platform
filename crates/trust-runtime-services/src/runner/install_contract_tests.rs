@@ -651,7 +651,7 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
     // the hash is owed, which would hash the image in the request on the C6, 50 ms a part (S5 bench,
     // 25 October 2026), and a loop that never hashes, which would hold the link back for good.
     use trust_runtime_core::native::signature::TrustedKey;
-    static KEYS: [TrustedKey; 1] = [TrustedKey {
+    static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
         ed25519: [9; 32],
         slh_dsa: None,
     }];

@@ -88,6 +88,7 @@ use core::ptr::NonNull;
 use smol_str::SmolStr;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::memory::Generation;
+use trust_runtime_core::native::signature::TrustedKey;
 use trust_runtime_core::ports::{
     ControlLink, MonotonicClock, MonotonicInstant, PortError, ProgramStore, RunnerWait, TimeSpan,
     WakeReason,
@@ -453,11 +454,15 @@ impl<L, W, Y, P, C> Runner<L, W, Y, P, C> {
         C: MonotonicClock,
     {
         // A device that trusts keys checks an online change's signature, so its session hashes an
-        // image upload for it (specification 44 §5.11); one that trusts none hashes nothing.
-        let keys = self
-            .shell
-            .device_descriptor()
-            .is_some_and(|descriptor| !descriptor.trusted_keys.is_empty());
+        // image upload for it (specification 44 §5.11); one that trusts none hashes nothing, nor
+        // does one whose list holds an entry it cannot read, which admits no image.
+        let keys = self.shell.device_descriptor().is_some_and(|descriptor| {
+            !descriptor.trusted_keys.is_empty()
+                && descriptor
+                    .trusted_keys
+                    .iter()
+                    .all(|key| matches!(key, TrustedKey::Signer { .. }))
+        });
         self.shell.install.set_transfers(session.with_prehash(keys));
         self
     }
