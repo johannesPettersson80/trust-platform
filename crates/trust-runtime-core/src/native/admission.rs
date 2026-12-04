@@ -139,9 +139,10 @@ pub fn admit<'i>(bytes: &'i [u8], device: &Device) -> Result<Image<'i>, Refusal>
     admit_with(bytes, device, None)
 }
 
-/// [`admit`] with `prehash`, the SHA-512 of the bytes before `SIGN` that the device built as an
-/// upload's parts arrived, so that step 4 does not hash them again (specification 44 §5.11). A
-/// prehash of other bytes fails the signature.
+/// [`admit`] with `prehash`, which the device built of `bytes` as an upload's parts arrived, so that
+/// step 4 does not hash them again and takes the prehash's verdict on an SLH-DSA signature
+/// (specification 44 §5.11). The prehash must be the device's own work over these very bytes, as
+/// [`check_prehashed`](crate::native::signature::check_prehashed) says.
 ///
 /// # Errors
 ///
