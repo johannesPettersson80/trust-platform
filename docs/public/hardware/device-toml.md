@@ -142,22 +142,80 @@ The ESP32-C6 accepts `enabled = true`. Its firmware does not use Bluetooth yet.
 
 | Key | Type | Default | Rules |
 | --- | --- | --- | --- |
-| `trusted_keys` | array of strings | empty | at most 8 Ed25519 public keys, each 64 hexadecimal digits |
+| `trusted_keys` | array of strings | empty | at most 8 keys, each 64 or 128 hexadecimal digits |
 
 ```toml
 [signing]
-trusted_keys = ["<the 64 hexadecimal digits that trust-runtime build prints>"]
+trusted_keys = ["<the 128 hexadecimal digits that trust-runtime build prints>"]
 ```
 
 - `trust-runtime build` signs every program image it writes and prints the public key it signed
-  with: `Signed by the key <64 hexadecimal digits>`.
+  with, as this list takes it: `Signed by the key <128 hexadecimal digits>` for a key of both
+  Ed25519 and SLH-DSA, or 64 digits for a key of Ed25519 alone (see [Your Signing Key](#your-signing-key)).
+- A key of 64 hexadecimal digits is a signer's Ed25519 public key. It trusts the programs that key
+  signs, whether signed with Ed25519 alone or with Ed25519 and SLH-DSA together.
+- A key of 128 hexadecimal digits is a signer's Ed25519 public key followed by the same signer's
+  SLH-DSA public key. It trusts only programs signed with both, and refuses one signed with Ed25519
+  alone. SLH-DSA (FIPS 205) is a post-quantum signature whose security rests on hash functions
+  alone, so a quantum computer that could forge an Ed25519 signature still cannot get a program
+  admitted by such a key.
+- A key of 64 digits names no SLH-DSA key, so a program it admits may carry an SLH-DSA signature by
+  anyone's key. A chip that lists a signer's key of 64 digits, alone or beside the signer's pair,
+  therefore has only Ed25519's protection for that signer: remove the key of 64 digits once all of
+  the signer's programs carry both signatures.
 - With an empty list, the chip checks no signature and admits signed and unsigned programs alike.
   `status` reports `signature: none`.
 - With keys, the chip refuses a program that is unsigned or signed by another key
-  (`the program is not signed by a key this device trusts`) and one changed after signing
+  (`the program is not signed by a key this device trusts`) and one changed after signing, whose
+  signature, or either of its two signatures, does not verify
   (`the program's signature does not verify: it was changed after signing`). `status` reports
   `signature: trusted`. An online change is checked against the same list.
+- With keys, the chip checks an online change's signature between scans while the upload arrives
+  and after it, and answers other requests once that work is done. Only the Ed25519 half of the
+  check runs at the change itself. On an ESP32-C6 running a 10 ms task, a change signed with both
+  keys answered after about 150 ms, and the task missed 3 of its cycles at the change.
 - The chip reads the list once at boot, so a changed list applies from its next boot.
+- A chip whose list holds a key its firmware cannot read, such as a key form of a later firmware,
+  admits no program and names the key
+  (`the device admits no program, since it cannot read its trusted keys: <why>`). `status` reports
+  `signature: trusted`. Store keys it reads with `ctl device-set`, or install the later firmware
+  again.
+- Firmware older than keys of 128 digits (see the changelog) skips a key of 128 digits, and a chip
+  whose keys it skips all checks no signature. After installing such firmware, store keys of 64
+  digits with `ctl device-set`.
+
+### Your Signing Key
+
+The tools sign with the project's key, the file that `[signing] key` in the project's
+`trust-lsp.toml` names, or else with your own key, `signing-key.pem` in truST's configuration
+folder (the folder of [On A Computer](#on-a-computer)), which the first build creates, readable by
+you alone. A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each as
+OpenSSL writes it in PKCS#8 PEM.
+
+- A key that the first build creates holds both, so it signs with both, and the build prints its
+  128 digits.
+- A program signed with both runs only on trust-runtime and chip firmware of the release that signs
+  with both, or later. An earlier release refuses it on every device, even one that trusts no key,
+  as `the program's signature section is malformed`. Update the runtime and each chip's firmware
+  before you install programs that a key of both signed.
+- A key that an earlier release created holds Ed25519 alone, and the tools never change a key
+  file: a key copied to several computers would get a different SLH-DSA key on each. To sign with
+  both, add an SLH-DSA key to the file with OpenSSL 3.5 or later. This keeps the Ed25519 key, so a
+  chip that lists its 64 digits admits the new programs as before:
+
+  ```bash
+  openssl genpkey -algorithm SLH-DSA-SHA2-128s >> "${XDG_CONFIG_HOME:-$HOME/.config}/trust/signing-key.pem"
+  ```
+
+  On macOS the file is `~/Library/Application Support/trust/signing-key.pem`. On Windows, run
+  `openssl genpkey -algorithm SLH-DSA-SHA2-128s >> "%APPDATA%\trust\signing-key.pem"` in Command
+  Prompt, not in PowerShell, whose `>>` writes another text encoding. Then copy the file again to
+  every computer that signs with it, so that all of them sign with the same pair.
+- Without OpenSSL 3.5, move the key file away instead: the next build creates a new key of both.
+  Its Ed25519 key is new too, so list its 128 digits on each chip before installing the programs
+  it signs.
+- Once all of a signer's programs carry both signatures, replace the signer's 64 digits on each
+  chip with the 128 that the build prints.
 
 ## `[hardware]`
 
@@ -211,11 +269,25 @@ with those it booted with.
   ends leaves the settings before it.
 - `firmware install` and firmware updates leave both sectors as they are, so a chip keeps its
   settings across them.
+- A chip whose firmware cannot read the newest record, such as settings that a later firmware
+  stored with a key this one does not know, does not go back to the older record, whose control
+  token or trusted keys you may have replaced since. It keeps the record's control token, so every
+  request still needs it, over USB too. Otherwise it starts as a chip without settings, so with no
+  network, and it admits no program. `device-get` says why:
+  `the stored settings of sequence <n> cannot be read: <reason>`. The reason names a setting, or
+  where a value is, and never shows a value. Store the settings again over USB with
+  `ctl device-set`, or install the firmware that stored them.
+- A chip whose flash cannot read one of the two sectors does the same, since that sector may hold
+  the newest record: `the flash cannot read sector <n> of the device settings`. `ctl device-set`
+  writes that sector.
+- Every firmware keeps the magic `TRSTDS01` and adds a new setting as a new field, so an earlier
+  firmware always finds the newest record.
 
 ## On A Computer
 
 `trust-runtime` on Linux, macOS and Windows reads one key of `device.toml`,
-`[signing] trusted_keys`, from truST's configuration folder of the user that runs it:
+`[signing] trusted_keys`, with the same keys of 64 or 128 hexadecimal digits, from truST's
+configuration folder of the user that runs it:
 
 | Computer | File |
 | --- | --- |

@@ -90,6 +90,8 @@ mod string_length_contract;
 mod string_size_qualified_references;
 #[path = "semantic_type_checking/struct_initializers.rs"]
 mod struct_initializers;
+#[path = "semantic_type_checking/type_names_across_files.rs"]
+mod type_names_across_files;
 #[path = "semantic_type_checking/types_and_references.rs"]
 mod types_and_references;
 #[path = "semantic_type_checking/unused_parameters_of_implementing_methods.rs"]

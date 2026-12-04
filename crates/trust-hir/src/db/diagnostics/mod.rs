@@ -23,8 +23,8 @@ pub(super) use configuration::check_configuration_semantics;
 pub(super) use context::{expression_context, is_pou_kind, namespace_path_for_symbol};
 pub(super) use expression::{expression_by_id, is_expression_kind, ExpressionIndex};
 pub(super) use globals::{
-    check_global_external_links_with_project, resolve_pending_types_with_table,
-    used_external_globals,
+    ambiguous_type_message, check_global_external_links_with_project,
+    resolve_pending_types_with_table, used_external_globals,
 };
 pub(super) use located_overlap::check_overlapping_located_storage;
 pub(super) use nondeterminism::{

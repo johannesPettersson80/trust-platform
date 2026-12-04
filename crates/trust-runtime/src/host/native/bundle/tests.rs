@@ -434,3 +434,30 @@ fn a_folder_with_the_sdk_gives_the_bundle_what_rust_pous_build_with() {
         .to_string();
     assert!(refused.contains(MACRO_LIBRARY), "{refused}");
 }
+
+/// Specification 11, 6.9.6: both requests of a release download offer the hybrid post-quantum key
+/// exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. The download's first
+/// request, that of the release's `SHA256SUMS`, and the request of the bundle's file, which comes
+/// once the sums are read, each go to a listener that records its ClientHello. Catches either
+/// request made with ureq's own TLS settings, which take rustls's ring provider in a process that
+/// installed none, and so offer X25519, secp256r1 and secp384r1 only.
+#[test]
+fn a_release_download_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let folder = Folder::new("post-quantum");
+    let recorder = ClientHelloRecorder::start();
+    installer(&folder.0)
+        .download(&format!("https://{}/", recorder.address()), &mut |_| {})
+        .expect_err("the listener answers nothing");
+    assert_eq!(recorder.offered(), OFFERED_GROUPS, "the release's sums");
+
+    let recorder = ClientHelloRecorder::start();
+    super::install::fetch_file(
+        &format!("https://{}/v9.9.9/bundle.tar.gz", recorder.address()),
+        &folder.0.join("bundle.tar.gz"),
+        &mut |_| {},
+    )
+    .expect_err("the listener answers nothing");
+    assert_eq!(recorder.offered(), OFFERED_GROUPS, "the bundle's file");
+}

@@ -406,6 +406,18 @@ pub struct ProgramIdentity {
     pub bytes: usize,
 }
 
+/// A binding of the HMI that a runtime serves which a new program would break (specification 39
+/// §16.4 item 6): where it is and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenBinding {
+    /// The bundle file that holds the binding, such as `hmi/pages/overview.toml`.
+    pub file: String,
+    /// The binding's line in that file.
+    pub line: usize,
+    /// Why the new program breaks it.
+    pub message: String,
+}
+
 /// The program the store selects and the program before it, as `program.active` reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgramIdentities {
@@ -621,6 +633,17 @@ pub trait RecordsPort {
         ))
     }
 
+    /// The bindings of the HMI that the platform serves which the admitted program would break
+    /// (specification 39 §16.4 item 6; specification 34 §11.2), read from the program's image
+    /// before any write. The default serves no HMI, so a program breaks no binding.
+    ///
+    /// # Errors
+    ///
+    /// Why the check could not run, as plain text.
+    fn broken_hmi_bindings(&self, _admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
+        Ok(Vec::new())
+    }
+
     /// Commits the complete container `container`, already checked, to the platform's program store
     /// (specification 34 §11.2), and returns the identity the store gives the program. The store
     /// takes the request's container, so that a chip holds one copy of it while it commits. The
@@ -695,7 +718,8 @@ pub trait DevicePort {
     ///
     /// # Errors
     ///
-    /// The text of a flash that cannot be read.
+    /// Why the device cannot read them: a flash that cannot be read, or a newest record that its
+    /// firmware cannot read (specification 34 TARGET-02).
     fn device_settings(&self) -> Result<Option<(u32, DeviceSettings)>, String> {
         Ok(None)
     }

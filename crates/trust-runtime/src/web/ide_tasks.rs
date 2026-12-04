@@ -14,6 +14,7 @@ pub(super) fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
         locations: parse_task_locations(job.output.as_str()),
         started_ms: job.started_ms,
         finished_ms: job.finished_ms,
+        accept_broken_bindings_offered: job.accept_broken_bindings_offered,
     }
 }
 
@@ -197,6 +198,7 @@ fn new_ide_task_job(kind: &str, seq: &AtomicU64) -> IdeTaskJob {
         output: String::new(),
         started_ms: now_ms(),
         finished_ms: None,
+        accept_broken_bindings_offered: false,
     }
 }
 

@@ -20,6 +20,7 @@ use super::model::{
     AccessDecl, AccessPart, AccessPath, ConfigInit, ConfigModel, ConnectionEnd, FbTaskBinding,
     GlobalInit, LoweringContext, LoweringInputs, ProgramConnection, ProgramInstanceConfig,
 };
+use super::name_scopes::NameScopes;
 use super::vars::{
     declares_hidden, declares_no_exit, declares_noinit, lower_init_args, parse_var_decl,
     var_block_kind, var_block_qualifiers, VarBlockKind,
@@ -36,8 +37,7 @@ pub(crate) fn lower_root_global_var_blocks(
     registry: &mut trust_hir::types::TypeRegistry,
     inputs: &mut LoweringInputs<'_>,
 ) -> Result<Vec<GlobalInit>, CompileError> {
-    let using = collect_using_directives(node);
-    let mut ctx = inputs.context(registry, using);
+    let mut ctx = inputs.context(registry, node);
     let globals = lower_root_global_var_blocks_in_scope(node, &mut ctx)?;
     inputs.compile_time_consts = ctx.compile_time_consts.clone();
     Ok(globals)
@@ -55,9 +55,12 @@ fn lower_root_global_var_blocks_in_scope(
                     continue;
                 }
                 let saved_using = ctx.using.clone();
+                let saved_scopes = ctx.scopes.clone();
                 ctx.using = collect_using_directives(&child);
+                ctx.scopes = NameScopes::around(&child);
                 let lowered = lower_global_var_block(&child, ctx)?;
                 ctx.using = saved_using;
+                ctx.scopes = saved_scopes;
                 globals.extend(lowered);
             }
             SyntaxKind::Namespace => {

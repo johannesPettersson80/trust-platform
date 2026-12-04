@@ -103,3 +103,31 @@ fn generation_1_spool_with_changed_index_fails_closed() {
     drop(connection);
     std::fs::remove_dir_all(root).expect("remove isolated spool directory");
 }
+
+/// Specification 11, 6.9.6: the connection to InfluxDB 3 offers the hybrid post-quantum key
+/// exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. Its first request, the
+/// health check of `open`, goes to a listener that records its ClientHello. Catches a connection
+/// made with ureq's own TLS settings, which take rustls's ring provider in a process that installed
+/// none, and so offer X25519, secp256r1 and secp384r1 only.
+#[test]
+fn the_influxdb3_connection_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-influxdb3-post-quantum-{}",
+        std::process::id()
+    ));
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start();
+    let opened = InfluxDb3DocumentSink::open(
+        &format!("https://{}", recorder.address()),
+        "token",
+        "plant",
+        &root.join("spool/spool.sqlite3"),
+        &authority,
+    );
+    assert!(opened.is_err(), "the listener answers nothing");
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+    std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}

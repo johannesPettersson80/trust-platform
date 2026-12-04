@@ -12,8 +12,8 @@ This directory is the crates.io package of tiny_http 0.12.0 (upstream commit `21
 patched in for the root and the fuzz workspaces (`[patch.crates-io]`). Its `Cargo.lock` and `.github/` were removed,
 since no lock or workflow of this crate is read here. Three files differ from the package:
 
-- `Cargo.toml`: rustls 0.23.46 without its default features, with the aws-lc-rs provider that the runtime installs,
-  and no rustls-pemfile.
+- `Cargo.toml`: rustls 0.23.46 without its default features, with the aws-lc-rs provider that every rustls
+  configuration of truST names (specification 11 §6.9.6), and no rustls-pemfile.
 - `src/ssl/rustls.rs`: `RustlsContext::from_pem` reads the PEM with rustls's `pki_types` and builds the server
   configuration with the aws-lc-rs provider and its safe default protocol versions. It returns an error for an empty
   or malformed certificate chain, a missing or malformed key and a key that does not match the certificate, where

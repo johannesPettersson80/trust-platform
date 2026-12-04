@@ -885,3 +885,16 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
     name would give that access two meanings.
 - Until 3 December 2026 a function block got none of these checks, and a class accepted a method
   or property named like a `PRIVATE` base variable.
+
+## 2026-12-04 - The declaration a type name names
+
+- Area: namespaces (`NAMESPACE`, `USING`), type names
+- IEC context: IEC 61131-3 Ed.3 §6.9.1 puts a namespace's members "in the local scope of the namespace" and makes "all standard functions and function blocks" elements of the global namespace. §6.9.3 lets code inside a namespace name its elements without qualification. §6.9.4 lets a `USING` directive follow the name of a namespace or a POU, or stand in the global namespace: in its Example 1 a block of `Infeed` with `USING Standard.Timers;` declares `Ton1 : TON`, and Table 66, feature 1, does the same in the global namespace. The NOTE of Table 65 makes the declarations of one namespace in several files one namespace. The standard does not say which declaration a name names when a scope's own declarations, its `USING` directives, the enclosing scopes and the standard blocks offer several.
+- Decision:
+  - A one-part type name names its nearest declaration: from the scope that names it outward, each scope's own declarations of the name, then those that the scope's `USING` directives bring in (specification 04 §9, rule 5).
+  - Every file of the project counts alike, so the result does not depend on how the files split the project.
+  - Two different declarations that one scope's directives bring in make the name ambiguous, an error, even when an outer scope declares the name.
+  - The standard function blocks come after every scope, so a `USING` in the global namespace brings in a block named like a standard one before the standard block.
+- Reason:
+  - Example 1's `TON` names `Standard.Timers.TON` only if the block's own directive comes before the standard `TON` of the global namespace, and Table 66, feature 1, means the same in the global namespace only if the standard blocks come after its directives, as a language's built-in names come after a module's imports in Python.
+  - C# orders the lookup the same way (ECMA-334, namespace and type names): each namespace's own types, from any file, before the types its `using` directives import, then the enclosing namespace, and two imported types of the name are an error rather than a choice. A choice could be silently wrong, while an error is fixed by qualifying the name.
