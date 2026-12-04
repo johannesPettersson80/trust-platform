@@ -3662,27 +3662,31 @@ message that says so. `ctl` also takes `--project`, `--endpoint` and `--token` a
 action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl --endpoint
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
-`ctl install <container> [--restart cold|warm]` installs a program on a chip and on a
-computer alike (specification 34, §11.2 and PORT-05). `<container>` is a file that holds a
-`TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with the file's
-length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each part of the
-`part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest), in order,
-with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked against
-the `next_offset` of its reply; and `program.install {transfer}`. A part whose reply does not
-arrive in time is sent again, at most twice: the runtime acknowledges the repeat of a part it
-has received (specification 34, PORT-05). The reply to `program.install` is awaited at most
-120 seconds on every endpoint, because the runtime writes the program before it replies (a
-chip one erase unit per loop pass, specification 34 §5.1); the other replies are awaited as
-above. The command prints the identity that the reply gives, on one line: `installed
-sequence=<n> program_sha256=<64 hex digits> bytes=<n>`. When a step after `transfer.begin`
-fails, the command sends `transfer.abort {transfer}` so that no upload stays open on the
-runtime, ignores a failure of that abort, and exits non-zero with the text of the first
-failure: the runtime's own text for a refusal, such as `resource_not_running` from
+`ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
+the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
+part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
+in order, with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked
+against the `next_offset` of its reply; and `program.install {transfer}`, with
+`accept_broken_bindings: true` when the command has `--accept-broken-bindings`. A part whose
+reply does not arrive in time is sent again, at most twice: the runtime acknowledges the repeat
+of a part it has received (specification 34, PORT-05). The reply to `program.install` is
+awaited at most 120 seconds on every endpoint, because the runtime writes the program before it
+replies (a chip one erase unit per loop pass, specification 34 §5.1); the other replies are
+awaited as above. The command prints the identity that the reply gives, on one line: `installed
+sequence=<n> program_sha256=<64 hex digits> bytes=<n>`, and then one line for each HMI binding
+that the install accepted as broken, `broken <file>:<line>: <message>`. When a step after
+`transfer.begin` fails, the command sends `transfer.abort {transfer}` so that no upload stays
+open on the runtime, ignores a failure of that abort, and exits non-zero with the text of the
+first failure: the runtime's own text for a refusal, such as `resource_not_running` from
 `program.install` while the program runs (the program is stopped first with `ctl shutdown`,
-specification 34 STATE-08). With `--restart` the command then sends `restart {mode}` and
-`status` until `state` is `running`, for at most 10 seconds, and prints `restarted
-mode=<mode> state=running`; a `faulted` state ends the wait at once and fails with the
-fault. Without `--restart` the installed program does not start.
+specification 34 STATE-08), or `hmi_bindings_broken` from a program that would break bindings
+of the runtime's HMI, whose text names them (specification 39 §16.4 item 6); with
+`--accept-broken-bindings` the program is installed all the same. With `--restart` the command
+then sends `restart {mode}` and `status` until `state` is `running`, for at most 10 seconds,
+and prints `restarted mode=<mode> state=running`; a `faulted` state ends the wait at once and
+fails with the fault. Without `--restart` the installed program does not start.
 
 `ctl firmware <image> [--wait <seconds>]` updates a chip's truST firmware (specification 34
 TARGET-04; the firmware update contract above). It sends `capabilities` and `status` first and
@@ -6919,13 +6923,20 @@ deployments from one IDE server never interleave. The task:
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
    running its program;
-3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
+3. asks the runtime to check the deployment of step 5 (`POST /api/deploy/check`,
+   above) with the image that the build wrote. A refusal ends the task with the
+   refusal before anything is stopped, and the runtime keeps running its
+   program; so does a check that the runtime does not answer, with the error. A
+   runtime that answers the check with 404, as a runtime of an earlier release
+   does, is named so in the task's output, and the task goes on: such a runtime
+   refuses only at step 5, after the stop;
+4. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
    nothing is deployed. A `shutdown` that the runtime does not answer ends the
    task with the error and the state that the runtime reports when asked once
    more;
-4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
+5. deploys, through the web interface's deployment (`POST /api/deploy`, above),
    the program image that its build wrote for the target,
    `build/program.<triple>.tpi` (section 6.8.1d), with `restart: "cold"`. It
    never takes the image that the project's build report, `build/build.json`,
@@ -6938,19 +6949,29 @@ deployments from one IDE server never interleave. The task:
    answer does not come (the connection fails, or 30 seconds pass) ends the
    task with the error and the state that the runtime then reports, and
    nothing is started again, as the runtime may have installed the program;
-5. waits up to 10 seconds for the runtime to report the program running, and
+6. waits up to 10 seconds for the runtime to report the program running, and
    otherwise ends with the state that the runtime reports and its fault. While
    the task waits, a `status` that the runtime does not answer counts as the
    state `not answering`, with the error.
 
+Each wait of steps 4 and 6 lasts 10 seconds from its first question, however
+long the runtime takes to answer: after each answer that is not the state it
+waits for, the task pauses 100 ms, or until the 10 seconds end when that comes
+sooner, and asks again, and the first answer that comes once they have ended is
+the last. (4 December 2026, checklist G420: the task counted 100 questions, so
+a runtime whose answers each took up to 5 seconds held the task for minutes.)
+
 A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
-the error of that restart when the runtime does not answer it. Such refusals
-include a deployment signature policy and an image that the runtime does not
-admit. A deployment without sources is not checked against the runtime's HMI
-(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
-is not. The confirmation names the project and the runtime, and says that the
+the error of that restart when the runtime does not answer it. The check of
+step 3 brings the refusals that it foresees before the stop: a deployment
+signature policy, an image that the runtime does not admit, and a program that
+breaks a binding of the runtime's active HMI (specification 39 §16.4 item 6),
+which the runtime answers with the bindings that it breaks, as the task sends
+no HMI bundle. Step 5 then refuses only what changed after the check, or for a
+runtime without the check. The confirmation names the project and the runtime,
+and says that the
 runtime's program stops and that the new program starts cold, so that its
 RETAIN variables take their initial values. When the task ends, the sync badge
 asks again (above). (2 December
@@ -7062,13 +7083,31 @@ the running runtime's project folder, so it follows the rule of `program.install
 Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
-refuses it. A refused deployment writes nothing, and the refusal comes after the
-authorization and before the deployment's signature or any file is read. A
+refuses it. A refused deployment writes nothing. The refusal comes after the
+authorization and after the check of the active HMI's bindings against the program the
+deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
+files, so that a program that breaks bindings is answered with them whatever the state; it
+comes before the deployment's signature or any other file is read. A
 deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
 refusal, and a refused rollback changes no link.
+
+A check of a deployment through the web interface (`POST /api/deploy/check`,
+Admin) takes the body of `POST /api/deploy` and answers, in any state of the
+resource, as that deployment would be answered while the resource is Stopped.
+It writes nothing, installs nothing and sends no restart. Its reply is
+`{"ok": true}`, or `{"ok": false, "error": <message>}` with the refusal that
+the deployment would get: from the project folder, its `runtime.toml` and
+`io.toml`, the deployment signature policy in force, the files that the
+deployment brings, the HMI's bindings, or the admission of the program image on
+this computer (specification 34 §5.1.1). A runtime without a project folder
+answers it with 400 and `project folder unavailable`, as it answers the
+deployment. A deployment can still be refused after a check that passed, when
+something changes in between, or when the project folder or its program store
+cannot be written. (4 December 2026, checklist G420: the web IDE's
+deploy task learnt of such refusals only after it had stopped the program.)
 
 The deployment root contains `bundles/`, `current`, and optionally `previous`.
 The pointer targets are resolved relative to the link location when an older

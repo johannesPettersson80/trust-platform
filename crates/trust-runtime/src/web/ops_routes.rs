@@ -193,7 +193,10 @@ pub(super) fn handle_ops_route(
         let _ = request.respond(response);
         return OpsRouteOutcome::Handled;
     }
-    if *method == Method::Post && url == "/api/deploy" {
+    // A deployment, and its check, which takes the same body and answers as the deployment would
+    // while the resource is Stopped, writing nothing (specification 11, "A deployment through the
+    // web interface").
+    if *method == Method::Post && (url == "/api/deploy" || url == "/api/deploy/check") {
         let request_token = match check_auth(&request, auth, auth_token, pairing, AccessRole::Admin)
         {
             Ok(token) => token,
@@ -232,7 +235,11 @@ pub(super) fn handle_ops_route(
             hmi_access: ctx.hmi_access,
             hmi_generation: ctx.hmi_generation,
         };
-        let (status, body) = here.deploy(payload, request_token.as_deref());
+        let (status, body) = if url == "/api/deploy/check" {
+            here.check(&payload)
+        } else {
+            here.deploy(payload, request_token.as_deref())
+        };
         let response = Response::from_string(body.to_string())
             .with_status_code(StatusCode(status))
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
