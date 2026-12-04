@@ -2604,6 +2604,13 @@ Deliverables:
      the open screens show and reads the alarm states, on the PLC thread; the calling task's
      interval and priority set how often this happens, and a scan without a call does no HMI
      work. A command therefore reaches every task before any output it affects is published.
+     A program that the runtime loads anew, as a `restart` that finds the resource Stopped loads
+     it after a stop or a deployment (specification 34 STATE-08), serves the same screens: those
+     open across the stop get its values from its first call of the block, and the method
+     commands queued for the program that stopped are withdrawn (§21.2). (4 December 2026,
+     checklist G447: the program loaded anew served no screen, so the HMI kept the last values
+     of the program that stopped, marked stale, or showed none, until the runtime's process
+     started again.)
      (Integration with the shared execution engine, 23 October 2026: this work moved from
      directly after the calling task to the end of that scan.) Sending pages to browsers, logins
      and websockets stay on the web server's own threads. The screens' values and commands follow §11.1; the editor's one-off reads (a
