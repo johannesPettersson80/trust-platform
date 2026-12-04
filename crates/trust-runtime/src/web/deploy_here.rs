@@ -45,6 +45,7 @@ impl ThisRuntime<'_> {
         let exchange = hmi_exchange(self.control_state);
         let (hmi, broken) = match check_program_change(
             &payload,
+            self.control_state.program_image().as_deref(),
             self.hmi_store,
             self.hmi_access,
             &exchange.remote_values.catalogue(),
