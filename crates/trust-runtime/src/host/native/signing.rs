@@ -1,19 +1,22 @@
 //! Signing a program image (specification 44 §5.11): the project's key, or the user's own, which
-//! the first signing creates readable by its owner alone and which no tool prints, fills the
-//! image's `SIGN` section with the Ed25519ph signature over the SHA-512 of every byte before it;
-//! and the keys this computer trusts, from the `device.toml` of truST's configuration folder.
+//! the first signing creates of an Ed25519 and an SLH-DSA key, readable by its owner alone, and
+//! which no tool prints, fills the image's `SIGN` section with the Ed25519ph signature, and for a
+//! key of both the HashSLH-DSA signature too, over the SHA-512 of every byte before it, then checks
+//! the image as a device would against the key's own public keys; and the keys this computer
+//! trusts, from the `device.toml` of truST's configuration folder.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
-use ed25519_dalek::pkcs8::{DecodePrivateKey, EncodePrivateKey};
-use ed25519_dalek::SigningKey;
-use rand::TryRng;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha512};
-use trust_runtime_core::native::image::{Image, SectionId};
-use trust_runtime_core::native::signature::{TrustedKey, CONTEXT, ED25519PH, SIGN_BYTES};
+use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::signature::{
+    check, reserve_sign, TrustedKey, CONTEXT, ED25519PH, ED25519PH_SLH_DSA, HYBRID_SIGN_BYTES,
+    SIGN_BYTES,
+};
+use trust_signer::{SigningKey, Zeroizing};
 
 use super::settings::signing_key_setting;
 use super::NativeError;
@@ -52,8 +55,8 @@ pub fn config_folder() -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// [`NativeError::Signing`] for a key file that cannot be read or holds no Ed25519 PKCS#8 key, a
-/// user without a configuration folder, or a key that cannot be created.
+/// [`NativeError::Signing`] for a key file that cannot be read or is no key file (see
+/// [`read_key`]), a user without a configuration folder, or a key that cannot be created.
 pub fn project_key(root: &Path) -> Result<SigningKey, NativeError> {
     match signing_key_setting(root)? {
         Some(path) => read_key(&path),
@@ -62,7 +65,9 @@ pub fn project_key(root: &Path) -> Result<SigningKey, NativeError> {
 }
 
 /// The user's own signing key, `signing-key.pem` in truST's configuration folder, which the first
-/// call creates.
+/// call creates of both keys. A key file that an earlier release created holds an Ed25519 key
+/// alone, and stays so: no tool rewrites a key file, since a key copied to several computers would
+/// get another SLH-DSA key on each (specification 44 §5.11).
 ///
 /// # Errors
 ///
@@ -88,25 +93,26 @@ pub fn user_key() -> Result<SigningKey, NativeError> {
     })
 }
 
-/// The Ed25519 key of the PKCS#8 PEM file at `path`.
+/// The signing key of the key file at `path` (specification 44 §5.11): an Ed25519 key in PKCS#8
+/// PEM, alone or with an SLH-DSA-SHA2-128s key in PKCS#8 PEM.
 ///
 /// # Errors
 ///
-/// [`NativeError::Signing`] for a file that cannot be read or holds no such key.
+/// [`NativeError::Signing`] for a file that cannot be read or is no key file, naming the file and
+/// what it holds.
 pub fn read_key(path: &Path) -> Result<SigningKey, NativeError> {
+    // The file's text is wiped when it is let go, as the key's own buffers are.
     let text = std::fs::read_to_string(path)
+        .map(Zeroizing::new)
         .map_err(|error| NativeError::Signing(format!("{}: {error}", path.display())))?;
-    SigningKey::from_pkcs8_pem(&text).map_err(|_| {
-        NativeError::Signing(format!(
-            "{} holds no Ed25519 key in PKCS#8 PEM",
-            path.display()
-        ))
-    })
+    SigningKey::from_pem(&text)
+        .map_err(|error| NativeError::Signing(format!("{} {error}", path.display())))
 }
 
-/// A new Ed25519 key in a new PKCS#8 PEM file at `path`, readable by its owner alone; a file that
-/// exists is never replaced. The key is written whole into a file of this process and linked to
-/// `path` only then, so that no reader finds half a key.
+/// A new signing key of both, an Ed25519 and an SLH-DSA-SHA2-128s key, in a new key file at
+/// `path`, readable by its owner alone; a file that exists is never replaced. The key is written
+/// whole into a file of this call beside `path`, on disk, and linked to `path` only then, so
+/// that no reader, and no crash, leaves half a key there.
 ///
 /// # Errors
 ///
@@ -118,17 +124,11 @@ pub fn create_key(path: &Path) -> Result<SigningKey, NativeError> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(failed)?;
     }
-    let mut seed = [0u8; 32];
-    rand::rngs::SysRng
-        .try_fill_bytes(&mut seed)
-        .map_err(|error| NativeError::Signing(format!("no random bytes for a key: {error}")))?;
-    let key = SigningKey::from_bytes(&seed);
+    let key = SigningKey::generate().map_err(|error| NativeError::Signing(error.to_string()))?;
     let pem = key
-        .to_pkcs8_pem(LineEnding::LF)
-        .map_err(|_| NativeError::Signing(String::from("the new key does not encode")))?;
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".{}.new", std::process::id()));
-    let written = PathBuf::from(name);
+        .to_pem()
+        .map_err(|error| NativeError::Signing(format!("the new key: {error}")))?;
+    let written = written_file(path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -138,39 +138,92 @@ pub fn create_key(path: &Path) -> Result<SigningKey, NativeError> {
     }
     let linked = options
         .open(&written)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, pem.as_bytes()))
+        .and_then(|mut file| {
+            std::io::Write::write_all(&mut file, pem.as_bytes())?;
+            file.sync_all()
+        })
         .and_then(|()| std::fs::hard_link(&written, path));
     let _ = std::fs::remove_file(&written);
     linked.map_err(failed)?;
     Ok(key)
 }
 
-/// Signs `image` with `key` in place: its `SIGN` section takes the algorithm, the public key and
-/// the Ed25519ph signature, with the image's context, over the SHA-512 of every byte before the
-/// section (specification 44 §5.11).
+/// The file that a call of [`create_key`] writes its new key to, beside `path`: of this process and
+/// of this call, so that two calls never write, or remove, one file, two threads of a process
+/// among them.
+fn written_file(path: &Path) -> PathBuf {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(
+        ".{}.{}.new",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    PathBuf::from(name)
+}
+
+/// Signs `image` with `key` in place (specification 44 §5.11): its `SIGN` section, made as long as
+/// the key's algorithm needs at the end of the image, takes the algorithm, the public keys and the
+/// signatures, with the image's context, over the SHA-512 of every byte before the section: the
+/// Ed25519ph signature, algorithm 2, for an Ed25519 key alone, and with the HashSLH-DSA signature,
+/// algorithm 3, for a key of both. The signed image is then checked as a device checks it, against
+/// the key's own public keys, so that no image leaves here that a device trusting the key refuses.
 ///
 /// # Errors
 ///
-/// [`NativeError::Image`] for bytes that are no image, or an image without a `SIGN` section of
-/// its length.
-pub fn sign(image: &mut [u8], key: &SigningKey) -> Result<(), NativeError> {
-    let start = {
-        let parsed = Image::parse(image).map_err(|error| NativeError::Image(error.to_string()))?;
-        let section = parsed
-            .section(SectionId::Sign)
-            .filter(|section| usize::try_from(section.length) == Ok(SIGN_BYTES))
-            .ok_or_else(|| NativeError::Image(String::from("the image has no SIGN section")))?;
-        usize::try_from(section.offset)
-            .map_err(|_| NativeError::Image(String::from("the SIGN section lies out of reach")))?
+/// [`NativeError::Image`] for bytes that are no image, or an image without a `SIGN` section at its
+/// end; [`NativeError::Signing`] for a key whose signature does not verify under its own public
+/// keys, as one whose key file's SLH-DSA public key is damaged.
+pub fn sign(image: &mut Vec<u8>, key: &SigningKey) -> Result<(), NativeError> {
+    let slh_dsa_key = key.slh_dsa_public_key();
+    let (algorithm, length) = if slh_dsa_key.is_some() {
+        (ED25519PH_SLH_DSA, HYBRID_SIGN_BYTES)
+    } else {
+        (ED25519PH, SIGN_BYTES)
     };
-    let signature = key
-        .sign_prehashed(Sha512::new_with_prefix(&image[..start]), Some(CONTEXT))
+    let start =
+        reserve_sign(image, length).map_err(|error| NativeError::Image(error.to_string()))?;
+    let signatures = key
+        .sign(Sha512::new_with_prefix(&image[..start]), CONTEXT)
         .map_err(|error| NativeError::Image(format!("the image cannot be signed: {error}")))?;
-    let content = &mut image[start..start + SIGN_BYTES];
-    content[..4].copy_from_slice(&ED25519PH.to_le_bytes());
-    content[4..36].copy_from_slice(key.verifying_key().as_bytes());
-    content[36..].copy_from_slice(&signature.to_bytes());
-    Ok(())
+    // The algorithm, the Ed25519 key, for algorithm 3 the SLH-DSA key, the Ed25519ph signature,
+    // and for algorithm 3 the SLH-DSA signature.
+    let mut content = Vec::with_capacity(length);
+    content.extend_from_slice(&algorithm.to_le_bytes());
+    content.extend_from_slice(&key.ed25519_public_key());
+    content.extend_from_slice(slh_dsa_key.as_ref().map_or(&[][..], |public| &public[..]));
+    content.extend_from_slice(&signatures.ed25519);
+    content.extend_from_slice(signatures.slh_dsa.as_deref().unwrap_or_default());
+    if content.len() != length {
+        return Err(NativeError::Image(format!(
+            "a signature of {} bytes does not fill SIGN's {length}",
+            content.len()
+        )));
+    }
+    image[start..].copy_from_slice(&content);
+    let own = TrustedKey {
+        ed25519: key.ed25519_public_key(),
+        slh_dsa: slh_dsa_key,
+    };
+    let signed = Image::parse(image).map_err(|error| NativeError::Image(error.to_string()))?;
+    check(&signed, &[own]).map_err(|_| {
+        NativeError::Signing(String::from(
+            "the image signed with this key does not verify under the key's own public keys, so no \
+             device that trusts the key would admit it: the key file is damaged",
+        ))
+    })
+}
+
+/// The public key of `key` as a device's list of trusted keys takes it (specification 44 §5.11):
+/// 64 hexadecimal digits, the Ed25519 public key, for an Ed25519 key alone, and 128, the Ed25519
+/// public key and then the SLH-DSA public key, for a key of both.
+#[must_use]
+pub fn trusted_key_text(key: &SigningKey) -> String {
+    let mut text = hex::encode(key.ed25519_public_key());
+    if let Some(public) = key.slh_dsa_public_key() {
+        text.push_str(&hex::encode(public));
+    }
+    text
 }
 
 /// The part of `device.toml` a computer reads.

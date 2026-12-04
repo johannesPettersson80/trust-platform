@@ -4,11 +4,12 @@
 //! against the keys it trusts (§10.2, step 4).
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest as _, Sha512};
 
-use super::image::{Image, SectionId, MAGIC, SECTION_ENTRY_BYTES};
+use super::image::{Image, ImageError, SectionId, MAGIC, SECTION_ENTRY_BYTES};
 
 pub mod slh_dsa;
 
@@ -271,6 +272,54 @@ pub fn signed_end(prefix: &[u8]) -> Option<usize> {
         }
     }
     None
+}
+
+/// Makes `SIGN` of the program image `image` an unsigned section of `length` bytes at the end of
+/// the image, and sets the image's length (§5.2), `SIGN`'s length in the section table and the CRC
+/// to match (specification 44 §5.11): a tool does so before it signs with an algorithm of that
+/// length, [`SIGN_BYTES`] for algorithm 2 and [`HYBRID_SIGN_BYTES`] for algorithm 3. Returns where
+/// `SIGN` starts, the end of the bytes a signature signs.
+///
+/// # Errors
+///
+/// The [`ImageError`] of bytes that are no image, of an image without `SIGN`
+/// ([`ImageError::MissingSection`]) or with bytes after it ([`ImageError::SignNotLast`]), and
+/// [`ImageError::Length`] for an image longer than its header can say; the image is left as it was.
+pub fn reserve_sign(image: &mut Vec<u8>, length: usize) -> Result<usize, ImageError> {
+    let (start, entry, table_end) = {
+        let parsed = Image::parse(image)?;
+        let section = parsed
+            .section(SectionId::Sign)
+            .ok_or(ImageError::MissingSection(SectionId::Sign))?;
+        if u64::from(section.offset) + u64::from(section.length) != image.len() as u64 {
+            return Err(ImageError::SignNotLast);
+        }
+        let header = parsed.header();
+        let table = usize::try_from(header.section_table).map_err(|_| ImageError::SectionTable)?;
+        let count = usize::try_from(header.section_count).map_err(|_| ImageError::SectionTable)?;
+        // The table's entries of 16 bytes, the section's number first, its length at 12 (§5.3).
+        let entry = (0..count)
+            .map(|index| table + index * SECTION_ENTRY_BYTES)
+            .find(|&at| image.get(at..at + 4) == Some(&(SectionId::Sign as u32).to_le_bytes()[..]))
+            .ok_or(ImageError::MissingSection(SectionId::Sign))?;
+        let start = usize::try_from(section.offset)
+            .map_err(|_| ImageError::SectionBounds(SectionId::Sign))?;
+        (start, entry, table + count * SECTION_ENTRY_BYTES)
+    };
+    let total = start.saturating_add(length);
+    let (Ok(declared), Ok(section_length)) = (u32::try_from(total), u32::try_from(length)) else {
+        return Err(ImageError::Length {
+            declared: u32::MAX,
+            actual: total,
+        });
+    };
+    image.truncate(start);
+    image.resize(total, 0);
+    image[12..16].copy_from_slice(&declared.to_le_bytes());
+    image[entry + 12..entry + 16].copy_from_slice(&section_length.to_le_bytes());
+    let crc = crate::crc32::checksum(&image[12..table_end]);
+    image[8..12].copy_from_slice(&crc.to_le_bytes());
+    Ok(start)
 }
 
 /// Why a device refuses an image's signature (§10.2, step 4).

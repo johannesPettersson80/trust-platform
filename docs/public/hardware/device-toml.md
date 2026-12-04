@@ -146,19 +146,19 @@ The ESP32-C6 accepts `enabled = true`. Its firmware does not use Bluetooth yet.
 
 ```toml
 [signing]
-trusted_keys = ["<the 64 hexadecimal digits that trust-runtime build prints>"]
+trusted_keys = ["<the 128 hexadecimal digits that trust-runtime build prints>"]
 ```
 
 - `trust-runtime build` signs every program image it writes and prints the public key it signed
-  with: `Signed by the key <64 hexadecimal digits>`.
+  with, as this list takes it: `Signed by the key <128 hexadecimal digits>` for a key of both
+  Ed25519 and SLH-DSA, or 64 digits for a key of Ed25519 alone (see [Your Signing Key](#your-signing-key)).
 - A key of 64 hexadecimal digits is a signer's Ed25519 public key. It trusts the programs that key
   signs, whether signed with Ed25519 alone or with Ed25519 and SLH-DSA together.
 - A key of 128 hexadecimal digits is a signer's Ed25519 public key followed by the same signer's
   SLH-DSA public key. It trusts only programs signed with both, and refuses one signed with Ed25519
   alone. SLH-DSA (FIPS 205) is a post-quantum signature whose security rests on hash functions
   alone, so a quantum computer that could forge an Ed25519 signature still cannot get a program
-  admitted by such a key. `trust-runtime build` signs with Ed25519 alone for now, so a chip whose
-  keys are all 128 digits refuses the programs it builds.
+  admitted by such a key.
 - A key of 64 digits names no SLH-DSA key, so a program it admits may carry an SLH-DSA signature by
   anyone's key. A chip that lists a signer's key of 64 digits, alone or beside the signer's pair,
   therefore has only Ed25519's protection for that signer: remove the key of 64 digits once all of
@@ -178,6 +178,39 @@ trusted_keys = ["<the 64 hexadecimal digits that trust-runtime build prints>"]
 - Firmware older than keys of 128 digits (see the changelog) skips a key of 128 digits, and a chip
   whose keys it skips all checks no signature. After installing such firmware, store keys of 64
   digits with `ctl device-set`.
+
+### Your Signing Key
+
+The tools sign with the project's key, the file that `[signing] key` in the project's
+`trust-lsp.toml` names, or else with your own key, `signing-key.pem` in truST's configuration
+folder (the folder of [On A Computer](#on-a-computer)), which the first build creates, readable by
+you alone. A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each as
+OpenSSL writes it in PKCS#8 PEM.
+
+- A key that the first build creates holds both, so it signs with both, and the build prints its
+  128 digits.
+- A program signed with both runs only on trust-runtime and chip firmware of the release that signs
+  with both, or later. An earlier release refuses it on every device, even one that trusts no key,
+  as `the program's signature section is malformed`. Update the runtime and each chip's firmware
+  before you install programs that a key of both signed.
+- A key that an earlier release created holds Ed25519 alone, and the tools never change a key
+  file: a key copied to several computers would get a different SLH-DSA key on each. To sign with
+  both, add an SLH-DSA key to the file with OpenSSL 3.5 or later. This keeps the Ed25519 key, so a
+  chip that lists its 64 digits admits the new programs as before:
+
+  ```bash
+  openssl genpkey -algorithm SLH-DSA-SHA2-128s >> "${XDG_CONFIG_HOME:-$HOME/.config}/trust/signing-key.pem"
+  ```
+
+  On macOS the file is `~/Library/Application Support/trust/signing-key.pem`. On Windows, run
+  `openssl genpkey -algorithm SLH-DSA-SHA2-128s >> "%APPDATA%\trust\signing-key.pem"` in Command
+  Prompt, not in PowerShell, whose `>>` writes another text encoding. Then copy the file again to
+  every computer that signs with it, so that all of them sign with the same pair.
+- Without OpenSSL 3.5, move the key file away instead: the next build creates a new key of both.
+  Its Ed25519 key is new too, so list its 128 digits on each chip before installing the programs
+  it signs.
+- Once all of a signer's programs carry both signatures, replace the signer's 64 digits on each
+  chip with the 128 that the build prints.
 
 ## `[hardware]`
 

@@ -61,8 +61,8 @@ pub use run::{load, load_kept, read_wall_clock_from, HostCode};
 pub use rust_messages::{RustDiagnostic, RustSeverity};
 pub use settings::{conversion_profile, debug_hooks, signing_key_setting};
 pub use signing::{
-    computer_trusted_keys, config_folder, create_key, project_key, read_key, sign, trusted_keys_in,
-    user_key,
+    computer_trusted_keys, config_folder, create_key, project_key, read_key, sign,
+    trusted_key_text, trusted_keys_in, user_key,
 };
 pub use toolchain::{stack_frames, triple, Toolchain, ToolchainSource};
 pub use trust_runtime_core::native::image::Target;

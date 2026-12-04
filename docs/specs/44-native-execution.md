@@ -678,8 +678,11 @@ signature too before the check, as a chip does for an online change (below); a d
 an image from its store hashes the bytes where they lie. The context keeps a signature over an image from
 ever being taken for a signature over anything else the same key signs. Algorithm 1, the pure
 Ed25519 of 0.20 to 0.29, is malformed now: a tool signs again what it signed before. The native
-build always writes `SIGN`, unsigned (algorithm 0 and zeros), so that signing fills it in place
-without moving a byte; the CRC of §5.2 covers the header and the section table, not `SIGN`.
+build always writes `SIGN`, unsigned (algorithm 0 and zeros) and 100 bytes long. Signing first
+makes `SIGN` as long as its algorithm needs, 100 bytes for algorithm 2 and 7,988 for algorithm 3,
+at the end of the image, and sets the image's length (§5.2), `SIGN`'s length in the section table
+and the CRC to match, so that no byte before `SIGN` moves; the CRC of §5.2 covers the header and
+the section table, not `SIGN`.
 The tools that deploy sign what they build
 (`trust-runtime build`, `trust-dev test --device`, and the programs a tool installs on a device to
 step or test it); the simulator (§8.9) and `trust-dev test` on this computer run their images
@@ -688,9 +691,28 @@ the project folder, which must exist), or else with the user's own key, `signing
 configuration folder (`$XDG_CONFIG_HOME/trust`, else `~/.config/trust`, on Linux;
 `~/Library/Application Support/trust` on macOS; `%APPDATA%\trust` on Windows), which the first
 signing creates, readable by its owner alone. A private key never lies in the project folder, which
-is shared, unless the project names it there (24 October 2026). A key file is an Ed25519 key in
-PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it; no tool prints it, and
-`trust-runtime build` reports the signer's public key.
+is shared, unless the project names it there (24 October 2026). A key file holds an Ed25519 key in
+PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it, with which a tool signs with
+algorithm 2, or that key and an SLH-DSA-SHA2-128s key in PKCS#8 PEM, as `openssl genpkey -algorithm
+SLH-DSA-SHA2-128s` of OpenSSL 3.5 writes it, in either order, with which a tool signs with
+algorithm 3, deterministically. Text outside the PEM documents is explanatory (RFC 7468 §2); any
+other document in the file, a key of another algorithm, a second key of either kind, or a PEM
+boundary out of place makes it no key file: a line of that text with five dashes, as an indented or
+damaged boundary, a `-----BEGIN` line inside a document, an `-----END` line outside one, or a
+document without its end, since a document passed over as text would leave a key of both signing
+with algorithm 2. A tool checks each image it signs as a device does, against the key's own public
+keys, and refuses one that does not verify, such as one signed with a key file whose SLH-DSA public
+key does not belong to its private key, rather than report as trusted a key whose images every
+device refuses. The first signing creates the user's own key with both, so that a new user's programs
+carry the post-quantum signature from the start (checklist G450c, under the owner's decision of
+4 December 2026 to sign programs post-quantum). A user's own key that an earlier release created
+holds an Ed25519 key alone and keeps signing with algorithm 2: no tool rewrites a key file, since a
+key copied to several computers would get another SLH-DSA key on each. Its owner either adds an
+SLH-DSA key to the file, keeping its Ed25519 key, so that a device that lists that key's 64 digits
+admits its images of algorithm 3 as before, or moves the file away, so that the next signing
+creates a new key of both. No tool prints a private key, and `trust-runtime build` reports the
+signer's public key as a device's list of trusted keys takes it: 64 hexadecimal digits for an
+Ed25519 key alone, 128 for both, the Ed25519 key first.
 
 A device holds a list of trusted keys, each 64 hexadecimal digits, a signer's Ed25519 public key,
 or 128, the signer's Ed25519 public key followed by its SLH-DSA public key: a chip in its
@@ -2337,6 +2359,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.60 | 24 November 2026 | §12.2 says what the copy plan does with a located variable: the images' bytes are carried by address and the variable by its name, as specification 11 §6.7.1 decides for `%M`, so a variable renamed at the same address starts at its initial value and is reported as new. The earlier "follows its address, not its name" read as if it took its address's value (checklist G297, found by the replay of a changed build, specification 48 RU-60). No behaviour changes. |
 | 0.61 | 4 December 2026 | §5.11: post-quantum signatures (checklist G450; the owner's decision of 4 December 2026: Ed25519ph and SLH-DSA together, both required, a signer's Ed25519 key alone still trusted while the signer moves). Algorithm 3 signs an image with Ed25519ph and with FIPS 205's HashSLH-DSA of SLH-DSA-SHA2-128s over SHA-512, deterministic, both with the image's context over the one SHA-512, in a `SIGN` of 7,988 bytes, and is signed only when both verify; algorithm 0 takes 100 bytes or 7,988. A trusted key is 64 hexadecimal digits, an Ed25519 key, which trusts algorithms 2 and 3, or 128, a signer's Ed25519 and SLH-DSA keys, which trust only algorithm 3 signed by both. A device that receives an image reads where `SIGN` starts from the section table in the upload's first part. |
 | 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). When that work holds the requests back and no step fits in the first pass after a scan, the loop takes one step anyway, so that the work ends however little time a program's scans leave, each scan late by one step at most. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
+| 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

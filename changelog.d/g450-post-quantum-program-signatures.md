@@ -6,5 +6,4 @@
   `[signing] trusted_keys` of `device.toml` can now be 128 hexadecimal digits, a signer's Ed25519
   and SLH-DSA public keys, which trusts only programs signed with both; a key of 64 digits trusts
   the programs its Ed25519 key signs either way. A device that receives a program reads where its
-  signature starts from the program's section table. `trust-runtime build` still signs with Ed25519
-  alone.
+  signature starts from the program's section table.
