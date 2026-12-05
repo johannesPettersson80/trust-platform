@@ -181,12 +181,7 @@ fn resolve(
     };
     let mut offset = 0u32;
     for name in rest {
-        let member = types
-            .info(ty)
-            .members()
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(name))
-            .ok_or_else(names_none)?;
+        let member = types.info(ty).member(name).ok_or_else(names_none)?;
         offset = offset.saturating_add(member.offset);
         ty = member.ty;
     }

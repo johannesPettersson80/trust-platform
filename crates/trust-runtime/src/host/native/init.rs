@@ -288,13 +288,7 @@ fn configured_place(
         match part {
             AccessPart::Name(member_name) => {
                 name = format!("{name}.{member_name}");
-                let Some(member) = model
-                    .types
-                    .info(ty)
-                    .members()
-                    .iter()
-                    .find(|member| member.name.eq_ignore_ascii_case(member_name))
-                else {
+                let Some(member) = model.types.info(ty).member(member_name) else {
                     return Err(names_none(&name));
                 };
                 offset += member.offset as usize;

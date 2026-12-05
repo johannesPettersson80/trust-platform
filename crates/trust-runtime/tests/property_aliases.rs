@@ -118,6 +118,48 @@ END_RESOURCE
 END_CONFIGURATION
 ";
 
+/// `Base` keeps a `PRIVATE` `x` that its `BaseX` returns; `Derived` declares an `x` of its own, as
+/// IEC 61131-3 Ed.3 §6.6.5.5.5 item 1 allows a derived class to, which its `OwnX` returns. A
+/// function block may not (§6.6.7.2.9 item 3), so these are classes.
+const HIDDEN: &str = r"
+CLASS Base
+VAR PRIVATE
+    x : INT := 1;
+END_VAR
+PUBLIC PROPERTY BaseX : INT
+GET
+    BaseX := x;
+END_GET
+END_PROPERTY
+END_CLASS
+
+CLASS Derived EXTENDS Base
+VAR
+    x : INT := 100;
+END_VAR
+PUBLIC PROPERTY OwnX : INT
+GET
+    OwnX := x;
+END_GET
+END_PROPERTY
+END_CLASS
+
+PROGRAM Main
+VAR
+    d : Derived;
+    scans : INT;
+END_VAR
+scans := scans + 1;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Res ON PLC
+    TASK Cycle (INTERVAL := T#100ms, PRIORITY := 1);
+    PROGRAM Loop WITH Cycle : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
 fn runtime(source: &str) -> CompiledRuntime {
     TestHarness::from_session(CompileSession::from_sources(vec![SourceFile::with_path(
         "src/Main.st",
@@ -243,4 +285,18 @@ fn a_set_that_a_derived_block_declares_again_is_never_written_around() {
         value(&mut runtime, "Loop.fbClamped._rKp"),
         Some(Value::Real(10.0))
     );
+}
+
+/// Specification 44 §5.8 and §6.4: an alias is the variable that its property's GET returns, as the
+/// GET's own class names it. `Base`'s `BaseX` names `Base`'s `x`, so an instance of `Derived` reads
+/// its starting value 1 through `BaseX`, while `Derived`'s own `OwnX` names `Derived`'s `x`, 100.
+/// Wrong behaviour caught: the inherited alias bound to the derived class's `x`, the nearest member
+/// as the instance's type sees it (100 for `BaseX`), and the class's own alias bound to the base's
+/// `x`, the first member of the flattened list (1 for `OwnX`).
+#[test]
+fn an_inherited_property_reads_the_variable_its_own_class_names() {
+    let mut runtime = runtime(HIDDEN);
+    cycle(&mut runtime);
+    assert_eq!(value(&mut runtime, "Loop.d.BaseX"), Some(Value::Int(1)));
+    assert_eq!(value(&mut runtime, "Loop.d.OwnX"), Some(Value::Int(100)));
 }
