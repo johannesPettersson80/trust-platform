@@ -31,6 +31,11 @@ async function retryLastFailedAction() {
     await startTask(action.kind);
     return;
   }
+  // A deployment is retried through its confirmation, to the runtime connected now.
+  if (action.kind === "deploy" && typeof onlineDeployFlow === "function") {
+    await onlineDeployFlow();
+    return;
+  }
   setStatus(`Unsupported retry action: ${action.kind}`);
 }
 
@@ -94,15 +99,52 @@ function stopTaskPolling() {
   }
 }
 
-async function pollActiveTask() {
-  if (!state.activeTaskId) {
+// Deploy Anyway (specification 11, "Unified Web IDE deploy contract"): the server's deploy task offers
+// to accept the bindings of the runtime's HMI that the new program breaks, and the refused request
+// starts again for the same project and runtime, accepting them.
+async function offerDeployAnyway() {
+  const last = state.lastDeploy;
+  if (!last) {
     return;
   }
-  const task = await apiJson(`/api/ide/task?id=${state.activeTaskId}`, {
-    method: "GET",
-    headers: apiHeaders(),
-    timeoutMs: 3000,
-  });
+  const proceed = await ideConfirm(
+    "Deploy Anyway",
+    `The new program breaks bindings of the HMI of the runtime ${last.runtimeName}, listed in the task output. Deploy ${last.projectName} anyway?\nThose bindings show as "not in running program" until the runtime's HMI is updated. The IDE builds the project again, stops the runtime's program and installs the new one, which starts cold: its RETAIN variables take their initial values.`
+  );
+  if (!proceed) {
+    return;
+  }
+  state.lastDeploy = { ...last, request: { ...last.request, accept_broken_bindings: true } };
+  setStatus("Deploying...");
+  try {
+    await startTask("deploy", state.lastDeploy.request);
+  } catch (err) {
+    const message = String(err?.message || err);
+    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${message}`, "error");
+    setStatus(`Deploy failed: ${message}`);
+  }
+}
+
+async function pollActiveTask() {
+  const id = state.activeTaskId;
+  // One question at a time, so that the end of a task is handled once.
+  if (!id || state.taskPollBusy) {
+    return;
+  }
+  state.taskPollBusy = true;
+  let task;
+  try {
+    task = await apiJson(`/api/ide/task?id=${id}`, {
+      method: "GET",
+      headers: apiHeaders(),
+      timeoutMs: 3000,
+    });
+  } finally {
+    state.taskPollBusy = false;
+  }
+  if (state.activeTaskId !== id) {
+    return;
+  }
   renderTaskOutput(task);
   const done = task.status === "completed";
   if (done) {
@@ -153,6 +195,8 @@ async function pollActiveTask() {
           const sizeMatch = (task.output || "").match(/(\d+(?:\.\d+)?)\s*(?:KB|kB|bytes?|B)\b/i);
           const sizeText = sizeMatch ? ` (${sizeMatch[0]})` : "";
           showIdeToast(`Build successful${sizeText}`, "success");
+        } else if (task.kind === "deploy") {
+          showIdeToast("Deployed: the new program runs.", "success");
         } else if (task.kind === "test") {
           const summaryMatch = (task.output || "").match(/(\d+)\s+passed,\s+(\d+)\s+failed,\s+(\d+)\s+errors?/i);
           if (summaryMatch) {
@@ -178,6 +222,9 @@ async function pollActiveTask() {
         }));
       }
       setRetryAction({kind: task.kind}, `Task ${task.kind} finished (failed). Retry is available.`);
+      if (task.kind === "deploy" && task.accept_broken_bindings_offered) {
+        void offerDeployAnyway();
+      }
       if (typeof showIdeToast === "function") {
         showIdeToast(`${task.kind} failed`, "error");
         if (task.kind === "validate") {
@@ -198,7 +245,7 @@ async function pollActiveTask() {
   }
 }
 
-async function startTask(kind) {
+async function startTask(kind, body = {}) {
   try {
     await flushDirtyTabs();
     // US-3.3: Build gating – abort if diagnostics contain errors
@@ -220,11 +267,13 @@ async function startTask(kind) {
       ? "/api/ide/build"
       : kind === "validate"
         ? "/api/ide/validate"
-        : "/api/ide/test";
+        : kind === "deploy"
+          ? "/api/ide/deploy"
+          : "/api/ide/test";
     const task = await apiJson(endpoint, {
       method: "POST",
       headers: apiHeaders(),
-      body: "{}",
+      body: JSON.stringify(body),
       timeoutMs: 3000,
     });
     state.activeTaskId = task.job_id;

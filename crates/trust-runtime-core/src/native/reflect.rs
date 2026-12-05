@@ -408,7 +408,8 @@ fn member_with_flags(
 }
 
 /// The element `indices` of the array at `located`, in row-major order; `None` for a value that is
-/// no array, another number of indices than its dimensions, or an index outside its bounds.
+/// no array, an open array, another number of indices than its dimensions, or an index outside its
+/// bounds.
 fn element(
     types: &Types<'_>,
     located: Located,
@@ -425,11 +426,20 @@ fn element(
     let stride = u64::from(types.get(element_type)?.size);
     let mut position: u64 = 0;
     for ((lower, upper), index) in dimensions.zip(indices) {
-        if *index < lower || *index > upper {
+        // An open array's type, with the sentinel bounds `(0, i64::MAX)`, holds no elements: they
+        // and their bounds are the caller's array's, which a reference to it carries (§5.8, §7.3).
+        if (lower, upper) == (0, i64::MAX) || *index < lower || *index > upper {
             return Ok(None);
         }
-        let length = u64::try_from(upper - lower + 1).map_err(|_| RuntimeError::Overflow)?;
-        let offset = u64::try_from(index - lower).map_err(|_| RuntimeError::Overflow)?;
+        let length = upper
+            .checked_sub(lower)
+            .and_then(|span| u64::try_from(span).ok())
+            .and_then(|span| span.checked_add(1))
+            .ok_or(RuntimeError::Overflow)?;
+        let offset = index
+            .checked_sub(lower)
+            .and_then(|offset| u64::try_from(offset).ok())
+            .ok_or(RuntimeError::Overflow)?;
         position = position
             .checked_mul(length)
             .and_then(|position| position.checked_add(offset))

@@ -128,6 +128,11 @@ fn configured_mesh_authentication_rejects_wrong_and_missing_peer_tokens() {
     );
 }
 
+/// The mesh's TLS socket presents the configured certificate, and its handshake negotiates the
+/// hybrid post-quantum key exchange X25519MLKEM768 with the runtime's client configuration
+/// (specification 11, 6.9.6). Catches a socket without TLS, and a mesh whose library built its TLS
+/// on rustls's ring provider, which it installs as the process's provider when none is installed
+/// before the mesh opens, so that X25519 is negotiated.
 #[test]
 fn mesh_tls_socket_presents_the_configured_certificate() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
@@ -173,4 +178,11 @@ fn mesh_tls_socket_presents_the_configured_certificate() {
     );
     assert!(!client.is_handshaking());
     assert!(client.peer_certificates().is_some());
+    assert_eq!(
+        client
+            .negotiated_key_exchange_group()
+            .map(|group| group.name()),
+        Some(rustls::NamedGroup::X25519MLKEM768),
+        "the mesh negotiates the hybrid post-quantum key exchange"
+    );
 }

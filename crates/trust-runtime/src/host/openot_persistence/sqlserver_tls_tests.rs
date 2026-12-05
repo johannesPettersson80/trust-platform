@@ -1,0 +1,143 @@
+//! The TLS of the SQL Server connection (specification 11, 6.9.6; specification 33), against a
+//! server that speaks only what comes before TLS: TDS's PRELOGIN, whose packets then carry the TLS
+//! handshake (MS-TDS 2.2.6.5, 3.2.5.1).
+
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+
+use super::SqlServerDocumentSink;
+use crate::openot_persistence::PersistenceError;
+use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+/// The TDS packet type of PRELOGIN, which also carries the TLS handshake (MS-TDS 2.2.3.1.1).
+const PRELOGIN: u8 = 0x12;
+
+/// The TDS packet type of a server's answer (MS-TDS 2.2.3.1.1).
+const TABULAR_RESULT: u8 = 0x04;
+
+/// A fatal `handshake_failure` alert in a TLS record: a server that shares no protocol version or
+/// cipher suite with the client ends the handshake with it (RFC 5246, 7.2.2; RFC 8446, 6.2).
+const HANDSHAKE_FAILURE: [u8; 7] = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
+
+/// A TDS packet of `kind` that holds `payload` and ends its message: the 8-byte header gives the
+/// type, the status 1 (end of message), the length with the header, the server process 0, the
+/// packet number 1 and the window 0 (MS-TDS 2.2.3.1).
+fn tds_packet(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(payload.len() + 8).expect("a TDS packet's length");
+    let mut packet = vec![kind, 0x01];
+    packet.extend_from_slice(&length.to_be_bytes());
+    packet.extend_from_slice(&[0, 0, 1, 0]);
+    packet.extend_from_slice(payload);
+    packet
+}
+
+/// The payloads of the TDS packets that carry the client's TLS handshake, each packet's 8-byte
+/// header taken off, as SQL Server reads them.
+struct TdsPayloads {
+    stream: TcpStream,
+    left: usize,
+}
+
+impl Read for TdsPayloads {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        while self.left == 0 {
+            let mut header = [0; 8];
+            self.stream.read_exact(&mut header)?;
+            self.left = usize::from(u16::from_be_bytes([header[2], header[3]]))
+                .checked_sub(8)
+                .ok_or(io::ErrorKind::InvalidData)?;
+        }
+        let wanted = buffer.len().min(self.left);
+        let read = self.stream.read(&mut buffer[..wanted])?;
+        self.left -= read;
+        Ok(read)
+    }
+}
+
+/// Takes the client's PRELOGIN and answers as a SQL Server that encrypts: the options VERSION
+/// (16.0.1000, sub-build 0) and ENCRYPTION, `ENCRYPT_ON`, each named by its token, the offset of its
+/// value and the value's length, then the terminator `0xFF` and the values (MS-TDS 2.2.6.5).
+fn agree_to_tls(mut stream: TcpStream) -> Result<TdsPayloads, String> {
+    let mut header = [0; 8];
+    stream
+        .read_exact(&mut header)
+        .map_err(|error| error.to_string())?;
+    if header[0] != PRELOGIN {
+        return Err(format!("not a PRELOGIN: packet type {:#04x}", header[0]));
+    }
+    let length = usize::from(u16::from_be_bytes([header[2], header[3]]));
+    let mut prelogin = vec![0; length.saturating_sub(8)];
+    stream
+        .read_exact(&mut prelogin)
+        .map_err(|error| error.to_string())?;
+    let answer = [
+        0x00, 0x00, 0x0b, 0x00, 0x06, // VERSION, at 11, 6 bytes
+        0x01, 0x00, 0x11, 0x00, 0x01, // ENCRYPTION, at 17, 1 byte
+        0xff, // the end of the options
+        0x10, 0x00, 0x03, 0xe8, 0x00, 0x00, // 16.0.1000, sub-build 0
+        0x01, // ENCRYPT_ON
+    ];
+    stream
+        .write_all(&tds_packet(TABULAR_RESULT, &answer))
+        .map_err(|error| error.to_string())?;
+    Ok(TdsPayloads { stream, left: 0 })
+}
+
+/// Refuses the TLS handshake with [`HANDSHAKE_FAILURE`] in a PRELOGIN packet, then waits for the
+/// client to close, so that the client reads the alert before the connection ends.
+fn refuse(mut payloads: TdsPayloads) {
+    let _ = payloads
+        .stream
+        .write_all(&tds_packet(PRELOGIN, &HANDSHAKE_FAILURE));
+    let _ = io::copy(&mut payloads.stream, &mut io::sink());
+}
+
+/// Specification 11, 6.9.6 and specification 33: the SQL Server connection offers the hybrid
+/// post-quantum key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1, in the TLS
+/// handshake that its PRELOGIN packets carry, and a server that refuses the handshake faults
+/// persistence at once. Catches a connection on the platform's own TLS library, whose groups differ
+/// from system to system (checklist G449b), and a refusal that tiberius reports as an I/O error of
+/// invalid data taken for a lost connection, which persistence would retry until its retries run
+/// out.
+#[test]
+fn the_sql_server_connection_offers_the_hybrid_first_and_a_refused_handshake_is_final() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start_with(agree_to_tls, refuse);
+    let url = format!(
+        "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
+        recorder.address().port()
+    );
+    let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+        panic!("the server refuses the TLS handshake");
+    };
+    assert!(
+        matches!(error, PersistenceError::Commit(_)),
+        "a refused TLS handshake is final: {error:?}"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}
+
+/// Specification 33: a connection lost before the server has answered is retried, in the TLS
+/// handshake too. A server that agrees to TLS and closes the connection after the client's
+/// ClientHello gives `PersistenceError::Connection`. Catches a classification that takes every I/O
+/// error of the handshake for a refusal, which would fault persistence for a server that restarts.
+#[test]
+fn a_connection_lost_in_the_tls_handshake_is_retried() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start_with(agree_to_tls, drop);
+    let url = format!(
+        "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
+        recorder.address().port()
+    );
+    let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+        panic!("the server closes the connection in the handshake");
+    };
+    assert!(
+        matches!(error, PersistenceError::Connection(_)),
+        "a connection lost in the handshake is retried: {error:?}"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

@@ -7,6 +7,7 @@ mod const_utils;
 mod internal_access;
 mod precollect;
 mod storage;
+mod type_name_scopes;
 mod types;
 mod validation;
 mod variable_initializers;

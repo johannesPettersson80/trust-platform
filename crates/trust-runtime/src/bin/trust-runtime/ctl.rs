@@ -124,9 +124,16 @@ pub fn run_control(
     let project = bundle.clone();
     let target = resolve_control_target(bundle, endpoint, token)?;
     match action {
-        ControlAction::Install { container, restart } => {
-            install::run(&target, &container, restart.as_deref())
-        }
+        ControlAction::Install {
+            container,
+            restart,
+            accept_broken_bindings,
+        } => install::run(
+            &target,
+            &container,
+            restart.as_deref(),
+            accept_broken_bindings,
+        ),
         ControlAction::FaultTrace { out } => record::run_fault(&target, out.as_deref()),
         ControlAction::Record {
             cycles,

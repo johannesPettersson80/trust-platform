@@ -4,8 +4,7 @@ fn lower_program_node(
     inputs: &mut LoweringInputs<'_>,
 ) -> Result<LoweredProgram, CompileError> {
     let name = qualified_pou_name(program_node)?;
-    let using = collect_using_directives(program_node);
-    let mut ctx = inputs.context(registry, using);
+    let mut ctx = inputs.context(registry, program_node);
     let vars = lower_program_var_blocks(program_node, &mut ctx)?;
     let mut globals = vars.globals;
     let mut access = Vec::new();
@@ -67,7 +66,7 @@ fn lower_function_block_node(
     {
         // A base in a namespace is written qualified, for example `Lib.Base`.
         let raw = node_text(&base_name);
-        let resolved = resolve_named_type(ctx.registry, &raw, &ctx.using)?;
+        let resolved = resolve_named_type(ctx.registry, &raw, &ctx.scopes)?;
         let type_id = ctx
             .registry
             .lookup(resolved.as_ref())
@@ -147,7 +146,7 @@ fn lower_class_node(
     {
         // A base in a namespace is written qualified, for example `Lib.Base`.
         let raw = node_text(&base_name);
-        base = Some(resolve_named_type(ctx.registry, &raw, &ctx.using)?);
+        base = Some(resolve_named_type(ctx.registry, &raw, &ctx.scopes)?);
     }
 
     let vars = lower_class_var_blocks(node, ctx)?;
@@ -192,7 +191,7 @@ fn lower_implemented_interfaces(
     clause
         .children()
         .filter(|child| matches!(child.kind(), SyntaxKind::Name | SyntaxKind::QualifiedName))
-        .map(|name| resolve_named_type(ctx.registry, &node_text(&name), &ctx.using))
+        .map(|name| resolve_named_type(ctx.registry, &node_text(&name), &ctx.scopes))
         .collect()
 }
 
@@ -224,7 +223,7 @@ fn lower_interface_node(
             .filter(|child| matches!(child.kind(), SyntaxKind::Name | SyntaxKind::QualifiedName))
         {
             let raw = node_text(&base_name);
-            bases.push(resolve_named_type(ctx.registry, &raw, &ctx.using)?);
+            bases.push(resolve_named_type(ctx.registry, &raw, &ctx.scopes)?);
         }
     }
 
@@ -290,6 +289,7 @@ fn lower_method_node(
         registry: ctx.registry,
         profile: ctx.profile,
         using,
+        scopes: NameScopes::around(node),
         file_id: ctx.file_id,
         semantic_db: ctx.semantic_db,
         semantic_file_id: ctx.semantic_file_id,
@@ -411,6 +411,7 @@ fn lower_property_methods(
         registry: ctx.registry,
         profile: ctx.profile,
         using,
+        scopes: NameScopes::around(node),
         file_id: ctx.file_id,
         semantic_db: ctx.semantic_db,
         semantic_file_id: ctx.semantic_file_id,

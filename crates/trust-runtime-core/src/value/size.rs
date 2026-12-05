@@ -139,8 +139,8 @@ fn size_of_type_in(
 
 /// The alignment a member of type `type_id` keeps in a structure (specification 02 §3.5.2,
 /// specification 29 §1): an elementary value's size, 1 for a `STRING`, 2 for a `WSTRING`,
-/// `pointer_bytes` for a reference or a pointer, an array's element's, and a structure's largest
-/// member alignment, at most its own pack mode's.
+/// `pointer_bytes` for a reference or a pointer, an array's element's, a structure's largest member
+/// alignment, at most its own pack mode's, and 1 for a `STRUCT OVERLAP`.
 #[cfg(feature = "hir")]
 fn alignment_in(
     type_id: TypeId,
@@ -156,6 +156,10 @@ fn alignment_in(
         Type::Alias { target, .. } => alignment(*target),
         Type::Subrange { base, .. } | Type::Enum { base, .. } => alignment(*base),
         Type::Array { element, .. } => alignment(*element),
+        // An overlap is held as the bytes of its backing, where its members' relative addresses
+        // place them, so it lies at the next byte wherever it is held (specification 29 §1;
+        // specification 34 MEM-12).
+        Type::Struct { .. } if registry.is_overlapping_struct_type(type_id) => Ok(1),
         Type::Struct { fields, .. } => {
             let mut align = 1;
             for field in fields {

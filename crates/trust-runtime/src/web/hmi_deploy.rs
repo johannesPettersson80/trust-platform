@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::auth_helpers::check_auth_with_role;
+use super::auth_helpers::{check_auth_with_role, AuthDenial};
 use super::hmi_operate::session_token;
 use super::http_post_policy::hmi_write_route;
 use super::pairing::PairingStore;
@@ -19,7 +19,8 @@ use crate::config::WebAuthMode;
 use crate::control::{ControlAuditEvent, ControlState};
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::access::sessions::SessionStore;
-use crate::hmi::bundle::checks::{check_bundle_with_remote, Program};
+use crate::hmi::binding_checks::RunningProgram;
+use crate::hmi::bundle::checks::check_bundle_with_remote;
 use crate::hmi::bundle::store::{BundleStore, Versions};
 use crate::hmi::bundle::{HmiBundle, MAX_BYTES};
 use crate::hmi::catalogue::Catalogue;
@@ -86,9 +87,13 @@ fn permission(request: &Request, ctx: &HmiDeployContext<'_>) -> Permission {
         Ok((role, _)) => role,
         Err(error) => {
             return Permission::Refused {
-                status: if error == "forbidden" { 403 } else { 401 },
+                status: if error == AuthDenial::Forbidden {
+                    403
+                } else {
+                    401
+                },
                 who: "unknown".to_string(),
-                reason: error,
+                reason: error.as_str(),
             }
         }
     };
@@ -141,7 +146,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
         }
     };
     let version = bundle.short_version();
-    let Some(declarations) = running_declarations(ctx) else {
+    let Some(image) = ctx.control_state.program_image() else {
         audit(
             ctx,
             "hmi.deploy",
@@ -159,10 +164,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
     let problems = check_bundle_with_remote(
         &bundle,
         Catalogue::shipped(),
-        &Program {
-            metadata: declarations.metadata(),
-            storage: declarations.storage(),
-        },
+        &RunningProgram::new(image.image()),
         &ctx.access.write,
         &ctx.control_state
             .resource
@@ -259,29 +261,6 @@ fn rollback(request: Request, ctx: &HmiDeployContext<'_>) {
             respond(request, 409, &json!({ "ok": false, "error": error }));
         }
     }
-}
-
-/// The running program's variables, for the checks.
-/// The declarations of the running program, built from the sources it runs, which a program
-/// change replaces (specification 39, §16.4): what a bundle's bindings are checked against.
-/// `None` when the program's sources are not at hand or do not compile.
-fn running_declarations(ctx: &HmiDeployContext<'_>) -> Option<crate::harness::Declarations> {
-    let files = ctx.control_state.source_files();
-    if files.is_empty() {
-        return None;
-    }
-    let sources = files
-        .iter()
-        .map(|file| {
-            crate::harness::SourceFile::with_path(
-                file.path.to_string_lossy().as_ref(),
-                file.text.clone(),
-            )
-        })
-        .collect();
-    crate::harness::CompileSession::from_sources(sources)
-        .declarations()
-        .ok()
 }
 
 fn short(version: &Option<String>) -> Value {

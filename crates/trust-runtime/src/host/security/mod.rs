@@ -114,10 +114,13 @@ pub fn load_tls_materials(
 pub fn rustls_server_config(
     materials: &TlsMaterials,
 ) -> Result<Arc<rustls::ServerConfig>, RuntimeError> {
-    ensure_rustls_crypto_provider()?;
     let certs = parse_pem_certs(&materials.certificate_pem, "tls certificate")?;
     let key = parse_pem_key(&materials.private_key_pem, "tls private key")?;
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(tls_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|err| {
+            RuntimeError::ControlError(format!("build tls server config: {err}").into())
+        })?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|err| {
@@ -129,7 +132,6 @@ pub fn rustls_server_config(
 pub fn rustls_client_config(
     materials: &TlsMaterials,
 ) -> Result<Arc<rustls::ClientConfig>, RuntimeError> {
-    ensure_rustls_crypto_provider()?;
     let certs = parse_pem_certs(&materials.ca_pem, "tls ca certificate")?;
     let mut roots = rustls::RootCertStore::empty();
     for cert in certs {
@@ -137,14 +139,62 @@ pub fn rustls_client_config(
             RuntimeError::ControlError(format!("invalid tls ca certificate: {err}").into())
         })?;
     }
-    let config = rustls::ClientConfig::builder()
+    let config = rustls::ClientConfig::builder_with_provider(tls_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|err| {
+            RuntimeError::ControlError(format!("build tls client config: {err}").into())
+        })?
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(Arc::new(config))
 }
 
-/// Installs aws-lc-rs as the process's rustls crypto provider, unless one is installed: the
-/// runtime's TLS servers and clients build their configurations with it.
+/// The provider of every rustls configuration that truST builds: aws-lc-rs, whose key exchange
+/// offers the hybrid post-quantum X25519MLKEM768 first, then X25519, secp256r1 and secp384r1
+/// (specification 11, 6.9.6). Each configuration names it, so that none depends on the process's
+/// default provider, which a library may have installed as another one.
+pub fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: OnceLock<Arc<rustls::crypto::CryptoProvider>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .clone()
+}
+
+/// The certificates that this computer's system trusts, read once per process with
+/// rustls-native-certs: the system's certificate store on Windows and macOS, and on Linux the files
+/// that OpenSSL reads, or those that `SSL_CERT_FILE` and `SSL_CERT_DIR` name. PostgreSQL trusts
+/// them beside its CA file, and the language server's connection to the simulator trusts them
+/// alone (specification 11, 6.9.6). A certificate that rustls cannot read is left out, and a store
+/// that cannot be read gives none.
+pub fn system_root_certificates() -> &'static rustls::RootCertStore {
+    static ROOTS: OnceLock<rustls::RootCertStore> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        roots
+    })
+}
+
+/// The TLS settings of an HTTPS request that truST makes with ureq: rustls with
+/// [`tls_crypto_provider`], and the public roots unless the caller names others.
+pub fn https_tls_config() -> ureq::tls::TlsConfigBuilder {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(tls_crypto_provider())
+}
+
+/// An agent with ureq's defaults but for its TLS, which [`https_tls_config`] gives.
+pub fn https_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(https_tls_config().build())
+        .build()
+        .into()
+}
+
+/// Installs aws-lc-rs as the process's rustls crypto provider, unless one is installed, for the
+/// libraries that build their TLS configurations with the process's provider: Zenoh, which installs
+/// ring as that provider when it opens a TLS connection before anything else installed one, and
+/// SQL Server's (specification 11, 6.9.6).
 pub(crate) fn ensure_rustls_crypto_provider() -> Result<(), RuntimeError> {
     static INSTALL_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
     let result = INSTALL_RESULT.get_or_init(|| {
@@ -191,3 +241,10 @@ fn parse_pem_key(pem: &[u8], label: &str) -> Result<PrivateKeyDer<'static>, Runt
 #[cfg(test)]
 #[path = "contract_tests.rs"]
 mod contract_tests;
+
+/// The key exchange groups that the runtime's TLS clients offer, as a test listener reads them
+/// (specification 11, 6.9.6).
+#[cfg(test)]
+pub(crate) mod client_hello_recorder {
+    include!("../../../../../tests/support/client_hello_recorder.rs");
+}

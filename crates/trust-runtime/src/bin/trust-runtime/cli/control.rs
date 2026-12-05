@@ -45,10 +45,14 @@ pub enum ControlAction {
     /// The call stack of the held program, its frames' lines and columns counted from 1.
     Stack,
     /// The scopes of a frame of the stack, by the frame's id that `stack` prints.
-    Scopes { frame_id: u32 },
+    Scopes {
+        frame_id: u32,
+    },
     /// The variables of a scope or of a structured variable, by the reference that `scopes` or
     /// `variables` prints.
-    Variables { reference: u32 },
+    Variables {
+        reference: u32,
+    },
     /// Read variables by their paths: the values one completed scan left, each printed with its
     /// path and declared type (`variables.read`, specification 11 §6.8.1). Answered with the debug
     /// surface off, by a Viewer.
@@ -92,7 +96,9 @@ pub enum ControlAction {
     },
     /// Print the compiled form of a debug expression, as `evaluate` and a breakpoint's condition
     /// send it, without sending anything.
-    CompileExpression { expr: String },
+    CompileExpression {
+        expr: String,
+    },
     /// Write a variable once, at the next scan boundary (`set`, specification 11): the program may
     /// change it again on a later scan, where a force holds it.
     Set {
@@ -113,13 +119,21 @@ pub enum ControlAction {
         /// Start the installed program afterwards, cold or warm, and wait until it runs.
         #[arg(long, value_parser = ["cold", "warm"])]
         restart: Option<String>,
+        /// Install the program even when it breaks bindings of the runtime's HMI, and print them
+        /// (specification 39, section 16.4 item 6).
+        #[arg(long)]
+        accept_broken_bindings: bool,
     },
     /// Record the resource's next cycles into a cycle trace and save it as a `.trusttrace` file
     /// (specification 11, 6.8.1 "Cycle traces"; specification 48 RU-59). Ctrl+C ends the recording
     /// early and saves what it holds.
     Record {
         /// The cycles to record, or with `--task` that task's runs.
-        #[arg(long, conflicts_with = "duration", required_unless_present = "duration")]
+        #[arg(
+            long,
+            conflicts_with = "duration",
+            required_unless_present = "duration"
+        )]
         cycles: Option<u64>,
         /// The logical time to record, a duration such as `500ms`, `2s` or `T#1m30s`.
         #[arg(long)]

@@ -211,6 +211,71 @@ END_PROGRAM
     assert_eq!(harness.get_output("HeldBytes"), Some(Value::DInt(24)));
 }
 
+/// Specification 29 §1 and specification 02 §3.6: a `STRUCT OVERLAP` is aligned to 1, so in a
+/// structure it lies at the byte after the member before it. `ByteThenOv` is a `BYTE` and then
+/// `Ov4`, a `DINT` at `%B0`: `held.b := 16#AA` lies at byte 0 and `held.o.d := 16#04030201` at
+/// bytes 1 to 4, so byte 0 reads 16#AA, byte 1 16#01 and byte 4 16#04, and byte 5, past
+/// `ByteThenOv`'s 5 bytes, stays 0. `SIZEOF(ByteThenOv)` is 5 and `SIZEOF(Frame)` 8. Catches
+/// `SIZEOF` aligning the overlap at its `DINT` (8, the `DINT` at bytes 4 to 7), which the bytes
+/// contradict, and a layout that puts the `DINT` at byte 4 (byte 1 0, byte 4 16#01).
+#[test]
+fn an_overlap_in_a_structure_lies_at_the_next_byte_as_its_sizeof_counts() {
+    let mut harness = compiled(
+        r#"
+TYPE
+Ov4 : STRUCT OVERLAP
+    d AT %B0 : DINT;
+END_STRUCT;
+ByteThenOv : STRUCT
+    b : BYTE;
+    o : Ov4;
+END_STRUCT;
+Frame : STRUCT OVERLAP
+    held AT %B0 : ByteThenOv;
+    raw AT %B0 : ARRAY[0..7] OF BYTE;
+END_STRUCT;
+END_TYPE
+"#,
+        r#"
+PROGRAM Main
+VAR
+    F : Frame;
+    Byte0 : BYTE;
+    Byte1 : BYTE;
+    Byte4 : BYTE;
+    Byte5 : BYTE;
+    HeldBytes : DINT;
+    FrameBytes : DINT;
+END_VAR
+F.held.b := 16#AA;
+F.held.o.d := DINT#16#04030201;
+Byte0 := F.raw[0];
+Byte1 := F.raw[1];
+Byte4 := F.raw[4];
+Byte5 := F.raw[5];
+HeldBytes := SIZEOF(ByteThenOv);
+FrameBytes := SIZEOF(Frame);
+END_PROGRAM
+"#,
+    );
+    let errors = activate(&mut harness);
+    assert!(errors.is_empty(), "{errors:?}");
+    for (name, expected) in [
+        ("Byte0", 0xAA),
+        ("Byte1", 0x01),
+        ("Byte4", 0x04),
+        ("Byte5", 0),
+    ] {
+        assert_eq!(
+            harness.get_output(name),
+            Some(Value::Byte(expected)),
+            "{name}"
+        );
+    }
+    assert_eq!(harness.get_output("HeldBytes"), Some(Value::DInt(5)));
+    assert_eq!(harness.get_output("FrameBytes"), Some(Value::DInt(8)));
+}
+
 /// A string is no member of an overlap: "Overlapping of strings is beyond the scope of this
 /// standard" (IEC §6.4.4.7.1). The build refuses it and says why. Catches a string laid over other
 /// members without a word.

@@ -16,11 +16,11 @@ use trust_runtime_core::native::image::{
 use trust_runtime_core::native::memory::{
     enum_value, enum_values, type_name, type_shape, TypeShape,
 };
-use trust_runtime_core::native::reflect::type_base;
+use trust_runtime_core::native::reflect::{element_of, member_of, resolve_path, type_base};
 
 use crate::error::StableErrorCode;
 use crate::hmi::member_paths::{locate_member, MemberPath, PathSegment};
-use crate::hmi::write_value::value_for_target_with;
+use crate::hmi::write_value::{text_fits, value_for_target_with};
 use crate::runtime::program_access::{Located, ProgramRead, ProgramWrite};
 use crate::value::Value;
 
@@ -177,7 +177,7 @@ fn prepare(
     let shown = path_text(path);
     let at = locate_member(path, program)
         .ok_or_else(|| format!("\"{shown}\" is not a variable of the program"))?;
-    if let Some(reason) = write_block(program, path) {
+    if let Some(reason) = write_block(&program.program_image(), path) {
         return Err(format!("\"{shown}\" {reason} and cannot be written").into());
     }
     let old = program.read_at(&at).map_err(|_| {
@@ -239,16 +239,8 @@ pub(crate) fn fits_capacity(
     let Ok(TypeShape::Text { capacity, .. }) = type_shape(image, type_index) else {
         return Ok(());
     };
-    let (length, unit) = match value {
-        Value::String(text) => (text.len(), "bytes of UTF-8"),
-        Value::WString(text) => (text.encode_utf16().count(), "UTF-16 code units"),
-        _ => return Ok(()),
-    };
-    if u64::try_from(length).unwrap_or(u64::MAX) <= u64::from(capacity) {
-        return Ok(());
-    }
-    Err(WriteRefused {
-        reason: format!("\"{shown}\" holds at most {capacity} {unit}; the text has {length}"),
+    text_fits(capacity, value, shown).map_err(|reason| WriteRefused {
+        reason,
         error_code: Some(StableErrorCode::RuntimeStringCapacityExceeded.as_str()),
         login: None,
     })
@@ -275,23 +267,23 @@ pub(crate) fn enumeration_values(
 
 /// Why `path` cannot be written from outside the program, if it cannot, as the binding checks
 /// decide it (§7.1): a constant global, a constant of a program or a function block, or an output
-/// of a function block or of a block it extends. The first such part of the path decides.
-pub(crate) fn write_block(program: &dyn ProgramRead, path: &MemberPath) -> Option<String> {
-    let image = program.program_image();
+/// of a function block or of a block it extends. The first such part of the path decides. Only
+/// the image's tables are read (specification 44 §5.7, §5.8).
+pub(crate) fn write_block(image: &Image<'_>, path: &MemberPath) -> Option<String> {
     let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
     if root.flags & SYMBOL_PROGRAM == 0 && root.flags & SYMBOL_CONSTANT != 0 {
         return Some("is a constant".to_string());
     }
-    let mut current = program.locate(&path.root).ok()?;
+    let mut current = resolve_path(image, &path.root).ok()?;
     for segment in &path.segments {
         current = match segment {
             PathSegment::Field(name) => {
-                if let Some(reason) = member_block(&image, current.type_index, name) {
+                if let Some(reason) = member_block(image, current.type_index, name) {
                     return Some(reason);
                 }
-                program.member(&current, name)?
+                member_of(image, &current, name).ok().flatten()?
             }
-            PathSegment::Index(indices) => program.element(&current, indices)?,
+            PathSegment::Index(indices) => element_of(image, &current, indices).ok().flatten()?,
         };
     }
     None

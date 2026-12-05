@@ -65,7 +65,15 @@ fn a_faceplate_fits_an_instance_whose_block_has_every_field_by_its_pair_or_its_n
     let declarations = declarations(PROGRAM);
     let (faceplate, pairs) = card();
     assert_eq!(
-        misfits(&faceplate, &pairs, "Main.P101", declarations.storage()),
+        misfits(
+            &faceplate,
+            &pairs,
+            "Main.P101",
+            &Program {
+                metadata: declarations.metadata(),
+                storage: declarations.storage()
+            }
+        ),
         Vec::<String>::new()
     );
 }
@@ -74,8 +82,11 @@ fn a_faceplate_fits_an_instance_whose_block_has_every_field_by_its_pair_or_its_n
 fn a_block_without_a_field_or_with_another_kind_does_not_fit_and_says_which() {
     let declarations = declarations(PROGRAM);
     let (faceplate, pairs) = card();
-    let storage = declarations.storage();
-    let valve = misfits(&faceplate, &pairs, "Main.V101", storage);
+    let program = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let valve = misfits(&faceplate, &pairs, "Main.V101", &program);
     assert_eq!(valve.len(), 2, "{valve:?}");
     assert!(valve[0].contains("Running"), "{valve:?}");
     assert!(valve[1].contains("Speed"), "{valve:?}");
@@ -85,16 +96,16 @@ fn a_block_without_a_field_or_with_another_kind_does_not_fit_and_says_which() {
     )
     .expect("the valve card loads");
     assert_eq!(
-        misfits(&open, &[], "Main.V101", storage),
+        misfits(&open, &[], "Main.V101", &program),
         vec!["Main.V101.Open is not a number for the field Open".to_string()],
         "a member of another kind does not fit"
     );
     assert_eq!(
-        misfits(&faceplate, &pairs, "Main.Level", storage),
+        misfits(&faceplate, &pairs, "Main.Level", &program),
         vec!["\"Main.Level\" is not an instance of the program".to_string()]
     );
     assert_eq!(
-        misfits(&faceplate, &[], "Main.P101", storage).len(),
+        misfits(&faceplate, &[], "Main.P101", &program).len(),
         1,
         "without the pair, Speed is the member of its own name, which a pump lacks"
     );
@@ -165,7 +176,15 @@ END_PROGRAM
     .expect("a pair naming variables beside the instance loads");
     let pairs = vec![pair];
     assert_eq!(
-        misfits(&faceplate, &pairs, "Main.TIC101", declarations.storage()),
+        misfits(
+            &faceplate,
+            &pairs,
+            "Main.TIC101",
+            &Program {
+                metadata: declarations.metadata(),
+                storage: declarations.storage()
+            }
+        ),
         Vec::<String>::new(),
         "the variables beside the instance hold the fields"
     );
