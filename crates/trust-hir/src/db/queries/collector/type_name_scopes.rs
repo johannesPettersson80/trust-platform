@@ -1,7 +1,8 @@
 //! The declaration that a type's one-part name names (specification 04 §9, rule 5; checklist
 //! G438): from the scope that names it outward, each scope's own declarations of the name, then
 //! the names its `USING` directives bring in. A namespace's own declarations are those under its
-//! path, the global namespace's those under no prefix, and a POU declares none. At each scope the
+//! path, the global namespace's those under no prefix, and a POU declares none, nor does an
+//! interface, whose scope has a namespace's kind but is no namespace. At each scope the
 //! declarations of this file and of the project's other files count alike, so the nearest
 //! declaration wins however the files split the project (IEC 61131-3 Ed.3 Table 65 NOTE).
 
@@ -47,6 +48,13 @@ impl SymbolCollector<'_> {
             };
             let kind = scope.kind;
             scope_id = scope.parent;
+            // An interface's scope has a namespace's kind but is no namespace: like a POU's, it
+            // declares no type, and the namespace path goes on past it unchanged.
+            let a_namespace = kind == ScopeKind::Namespace
+                && !scope
+                    .owner
+                    .and_then(|owner| self.table.get(owner))
+                    .is_some_and(|owner| matches!(owner.kind, SymbolKind::Interface));
             let local = scope.lookup_local(name);
             let usings: Vec<Vec<SmolStr>> = scope
                 .using_directives
@@ -55,11 +63,11 @@ impl SymbolCollector<'_> {
                 .collect();
             let declared = match kind {
                 ScopeKind::Global => Some(name.clone()),
-                ScopeKind::Namespace => Some(qualify_name(&namespace, name)),
+                ScopeKind::Namespace if a_namespace => Some(qualify_name(&namespace, name)),
                 _ => None,
             };
             let in_file = local.or_else(|| match kind {
-                ScopeKind::Namespace => {
+                ScopeKind::Namespace if a_namespace => {
                     let mut parts = namespace.clone();
                     parts.push(name.clone());
                     self.table.resolve_qualified(&parts)
@@ -112,7 +120,7 @@ impl SymbolCollector<'_> {
                     };
                 }
             }
-            if kind == ScopeKind::Namespace {
+            if a_namespace {
                 namespace.pop();
             }
         }
