@@ -15,6 +15,28 @@ mod system_names;
 pub(in crate::db) use dut_extends::check_dut_extends_semantics;
 pub(in crate::db) use interfaces::check_interface_conformance;
 
+/// Whose methods the inheritance checks look at. A function block's inheritance "is like the
+/// inheritance of classes" (IEC 61131-3 Ed.3 §6.6.7.2.8), so a block gets a class's checks, with two
+/// differences that specification 04 states: an `ABSTRACT` block need not declare an `ABSTRACT`
+/// method, as the standard leaves an abstract block's features to the implementer (§6.6.7.5), and
+/// under the CODESYS profile a block's method overrides its base's by its name alone, as CODESYS has
+/// no `OVERRIDE` keyword (docs/IEC_DEVIATIONS.md DEV-064).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MethodOwner {
+    Class,
+    FunctionBlock,
+}
+
+impl MethodOwner {
+    /// The owner's kind, as the messages name it.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::FunctionBlock => "function block",
+        }
+    }
+}
+
 pub(super) fn visibility_label(visibility: Visibility) -> &'static str {
     match visibility {
         Visibility::Public => "PUBLIC",
@@ -24,12 +46,25 @@ pub(super) fn visibility_label(visibility: Visibility) -> &'static str {
     }
 }
 
+/// The checks of each class's and function block's own declaration: its modifiers, its methods'
+/// overrides and the abstract methods it must implement (IEC 61131-3 Ed.3 §6.6.5.5, §6.6.5.8 and,
+/// for blocks, §6.6.7.2.8 to §6.6.7.2.11). A class's `EXTENDS` clause and inherited names are
+/// checked here too; a block's are checked with its other header checks
+/// ([`check_extends_implements_semantics`]).
 pub(in crate::db) fn check_class_semantics(
     symbols: &SymbolTable,
     root: &SyntaxNode,
     diagnostics: &mut DiagnosticBuilder,
 ) {
-    for node in root.descendants().filter(|n| n.kind() == SyntaxKind::Class) {
+    for node in root
+        .descendants()
+        .filter(|n| matches!(n.kind(), SyntaxKind::Class | SyntaxKind::FunctionBlock))
+    {
+        let owner = if node.kind() == SyntaxKind::Class {
+            MethodOwner::Class
+        } else {
+            MethodOwner::FunctionBlock
+        };
         let Some((class_name, class_range)) = name_from_node(&node) else {
             continue;
         };
@@ -51,10 +86,24 @@ pub(in crate::db) fn check_class_semantics(
         modifiers::check_class_modifiers(
             symbols,
             class_symbol,
+            owner,
             class_range,
             &declared_methods,
             diagnostics,
         );
+        let inherited_methods = collect_inherited_methods(symbols, class_id);
+        overrides::check_method_overrides(
+            symbols,
+            class_symbol,
+            owner,
+            class_range,
+            &declared_methods,
+            &inherited_methods,
+            diagnostics,
+        );
+        if owner == MethodOwner::FunctionBlock {
+            continue;
+        }
 
         let extends_clause = node
             .children()
@@ -93,18 +142,7 @@ pub(in crate::db) fn check_class_semantics(
             }
         }
 
-        let inherited_methods = collect_inherited_methods(symbols, class_id);
-
         shadowing::check_inherited_names(symbols, class_id, diagnostics);
-
-        overrides::check_method_overrides(
-            symbols,
-            class_symbol,
-            class_range,
-            &declared_methods,
-            &inherited_methods,
-            diagnostics,
-        );
     }
 }
 
@@ -130,8 +168,13 @@ pub(in crate::db) fn check_abstract_instantiations(
             let symbol_type = symbols.resolve_alias_type(symbol.type_id);
             let resolved_type = symbol_type;
 
-            let Some(Type::Class { name: class_name }) = symbols.type_by_id(resolved_type) else {
-                continue;
+            // An ABSTRACT block cannot be instantiated either: the standard leaves an abstract
+            // block's features to the implementer (IEC 61131-3 Ed.3 §6.6.7.5), and truST gives it
+            // those of an abstract class (§6.6.5.8.2), as CODESYS does (specification 04).
+            let (class_name, what) = match symbols.type_by_id(resolved_type) {
+                Some(Type::Class { name }) => (name, "class"),
+                Some(Type::FunctionBlock { name }) => (name, "function block"),
+                _ => continue,
             };
             let Some(class_id) = symbols.resolve_global_or_qualified_name(class_name.as_str())
             else {
@@ -155,7 +198,7 @@ pub(in crate::db) fn check_abstract_instantiations(
                 DiagnosticCode::InvalidOperation,
                 range,
                 format!(
-                    "cannot instantiate ABSTRACT class '{}' here",
+                    "cannot instantiate ABSTRACT {what} '{}' here",
                     class_symbol.name
                 ),
             );
@@ -271,13 +314,18 @@ pub(in crate::db) fn check_extends_implements_semantics(
                             extends_range,
                             "FUNCTION_BLOCK EXTENDS must reference a FUNCTION_BLOCK or CLASS",
                         );
-                    } else if matches!(base_symbol.kind, SymbolKind::Class)
-                        && base_symbol.modifiers.is_final
-                    {
+                    } else if base_symbol.modifiers.is_final {
+                        // IEC 61131-3 Ed.3 §6.6.7.2.11: "A function block with the specifier
+                        // FINAL cannot be a base function block", as a FINAL class cannot.
+                        let what = if matches!(base_symbol.kind, SymbolKind::Class) {
+                            "class"
+                        } else {
+                            "function block"
+                        };
                         diagnostics.error(
                             DiagnosticCode::InvalidOperation,
                             extends_range,
-                            format!("cannot extend FINAL class '{}'", base_symbol.name),
+                            format!("cannot extend FINAL {what} '{}'", base_symbol.name),
                         );
                     }
                 }

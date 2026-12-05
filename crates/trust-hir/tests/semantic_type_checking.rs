@@ -8,6 +8,8 @@ mod array_wildcard_compatibility;
 mod assignments_and_var_access;
 #[path = "semantic_type_checking/basics_and_warnings.rs"]
 mod basics_and_warnings;
+#[path = "semantic_type_checking/block_overrides.rs"]
+mod block_overrides;
 #[path = "semantic_type_checking/bounded_value_semantics.rs"]
 mod bounded_value_semantics;
 #[path = "semantic_type_checking/call_binding_contract_acceptance.rs"]

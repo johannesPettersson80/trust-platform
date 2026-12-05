@@ -32,7 +32,7 @@ FUNCTION_BLOCK DerivedFb EXTENDS BaseFb
 VAR PUBLIC
     extra : INT := INT#3;
 END_VAR
-METHOD PUBLIC GetCount : INT
+METHOD PUBLIC OVERRIDE GetCount : INT
 GetCount := count + extra;
 END_METHOD
 METHOD PUBLIC GetSuper : INT

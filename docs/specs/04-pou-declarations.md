@@ -382,6 +382,38 @@ END_FUNCTION_BLOCK
    specifier keeps its meaning, and `VAR_IN_OUT`, `VAR_TEMP`, and
    `VAR_EXTERNAL` members stay restricted because they only mean something
    inside the POU. CLASS members keep the PROTECTED default under both rules.
+10. **FINAL, ABSTRACT and overrides**: a function block's inheritance "is like
+    the inheritance of classes" (IEC 61131-3 Ed.3 §6.6.7.2.8), so a block's
+    methods follow a class's override rules (§6.6.5.5.3-§6.6.5.5.5,
+    §6.6.7.2.10-§6.6.7.2.11; section 7, "Method Modifiers"). Each breach is an
+    error (`E202`) at the method, or at the `EXTENDS` clause for a base:
+    - a method that overrides an inherited method writes `OVERRIDE` after its
+      access specifier (`METHOD PUBLIC OVERRIDE Run`), keeps the inherited
+      method's signature and repeats its access specifier; it may add `FINAL`.
+      An inherited `PRIVATE` method, or an `INTERNAL` one of a base in another
+      namespace, is not inherited, so a method of its name is a new method;
+    - `OVERRIDE` on a method that overrides none is an error (§6.6.5.5.5 item 4);
+    - a `FINAL` method is not overridden, and a `FINAL` function block is no
+      base: "A function block with the specifier FINAL cannot be a base function
+      block" (§6.6.7.2.11);
+    - `ABSTRACT`: the standard leaves an abstract block's features to the
+      implementer (§6.6.7.5), and truST gives it those of an abstract class
+      (§6.6.5.8), as CODESYS does. An `ABSTRACT` function block cannot be
+      instantiated; it may be the type of an input or in-out parameter, or the
+      target type of a reference or pointer. An `ABSTRACT` method is declared
+      only in an `ABSTRACT` block, without `OVERRIDE` or `FINAL`, and a block
+      that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
+      (`E208` at the block's name). Unlike an abstract class, an abstract block
+      need not declare an abstract method: it may implement every method and be
+      a base that is not instantiated, as `FB_Device` in `libraries/plant` is.
+
+    Under a CODESYS `vendor_profile` (specification 14) a block's method
+    overrides an inherited method of the same name without `OVERRIDE`, as
+    CODESYS has no such keyword ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-064); the other rules
+    hold, so it keeps the inherited signature and access specifier. There
+    `FB_init` and `FB_exit` override nothing, since each part of an instance
+    runs its own (specification 10 §4.8), and a derived `FB_init` may add inputs
+    to its base's. A class keeps the `OVERRIDE` rule under every profile.
 
 Table 40 permits input, output, in-out, external, ordinary, and temporary
 sections. truST also accepts `VAR_STAT` as ordinary persistent instance
@@ -844,8 +876,8 @@ END_METHOD
 
 | Modifier | Description |
 |----------|-------------|
-| `OVERRIDE` | Overrides base class method |
-| `FINAL` | Cannot be overridden in derived classes |
+| `OVERRIDE` | Overrides an inherited method of a base class or function block |
+| `FINAL` | Cannot be overridden in derived classes or function blocks |
 | `ABSTRACT` | No implementation, must be overridden |
 
 ```
@@ -1228,7 +1260,7 @@ redefine the IEC POU taxonomy.
 2. **Missing implementation**: ABSTRACT method not overridden
 3. **Interface compliance**: All methods implemented
 4. **Override without base**: OVERRIDE on non-virtual method
-5. **FINAL violation**: Extending FINAL class/overriding FINAL method
+5. **FINAL violation**: Extending a FINAL class or function block, overriding a FINAL method
 6. **Access violation**: Calling PRIVATE/PROTECTED inappropriately
 7. **Return value**: Function/method must assign return value (IEC profile; see rule 2 of
    section 6.6.1.2's rules for the CODESYS profiles)
@@ -1241,6 +1273,6 @@ redefine the IEC POU taxonomy.
 3. Type mismatch in call
 4. Invalid inheritance (circular, FINAL violation)
 5. Interface method not implemented
-6. Abstract class instantiation
+6. Abstract class or function block instantiation
 7. Invalid use of THIS/SUPER
 8. OVERRIDE without matching base method

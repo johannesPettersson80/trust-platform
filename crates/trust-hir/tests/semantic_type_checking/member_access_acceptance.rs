@@ -854,7 +854,7 @@ VAR
     m : INT;
 END_VAR
 SUPER^();
-METHOD Advance
+METHOD OVERRIDE Advance
 SUPER^.Advance();
 THIS^.n := THIS^.n + 10;
 m := THIS^.n;
