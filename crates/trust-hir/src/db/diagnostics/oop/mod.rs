@@ -5,6 +5,7 @@ use super::context::{
 };
 use crate::semantic::SemanticOutcome;
 
+mod abstract_instances;
 mod dut_extends;
 mod interfaces;
 mod modifiers;
@@ -12,6 +13,7 @@ mod overrides;
 mod shadowing;
 mod system_names;
 
+pub(in crate::db) use abstract_instances::check_abstract_instantiations;
 pub(in crate::db) use dut_extends::check_dut_extends_semantics;
 pub(in crate::db) use interfaces::check_interface_conformance;
 
@@ -143,66 +145,6 @@ pub(in crate::db) fn check_class_semantics(
         }
 
         shadowing::check_inherited_names(symbols, class_id, diagnostics);
-    }
-}
-
-pub(in crate::db) fn check_abstract_instantiations(
-    symbols: &SymbolTable,
-    root: &SyntaxNode,
-    diagnostics: &mut DiagnosticBuilder,
-) {
-    for var_decl in root
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::VarDecl)
-    {
-        for name_node in var_decl.children().filter(|n| n.kind() == SyntaxKind::Name) {
-            let Some((name, range)) = name_from_node(&name_node) else {
-                continue;
-            };
-            let Some(symbol_id) = find_symbol_by_name_range(symbols, name.as_str(), range) else {
-                continue;
-            };
-            let Some(symbol) = symbols.get(symbol_id) else {
-                continue;
-            };
-            let symbol_type = symbols.resolve_alias_type(symbol.type_id);
-            let resolved_type = symbol_type;
-
-            // An ABSTRACT block cannot be instantiated either: the standard leaves an abstract
-            // block's features to the implementer (IEC 61131-3 Ed.3 §6.6.7.5), and truST gives it
-            // those of an abstract class (§6.6.5.8.2), as CODESYS does (specification 04).
-            let (class_name, what) = match symbols.type_by_id(resolved_type) {
-                Some(Type::Class { name }) => (name, "class"),
-                Some(Type::FunctionBlock { name }) => (name, "function block"),
-                _ => continue,
-            };
-            let Some(class_id) = symbols.resolve_global_or_qualified_name(class_name.as_str())
-            else {
-                continue;
-            };
-            let Some(class_symbol) = symbols.get(class_id) else {
-                continue;
-            };
-            if !class_symbol.modifiers.is_abstract {
-                continue;
-            }
-
-            if let SymbolKind::Parameter {
-                direction: ParamDirection::In | ParamDirection::InOut,
-            } = symbol.kind
-            {
-                continue;
-            }
-
-            diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                range,
-                format!(
-                    "cannot instantiate ABSTRACT {what} '{}' here",
-                    class_symbol.name
-                ),
-            );
-        }
     }
 }
 
