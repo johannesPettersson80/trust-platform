@@ -337,7 +337,8 @@ END_FUNCTION_BLOCK
       the input and in-out formals only, and an output formal binds only by name
       with `=>` ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-044).
     - A base in a namespace is written qualified (`EXTENDS Lib.Base`) or found
-      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66).
+      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66),
+      wherever the derived block is used (rule 8 of "USING Directive").
     - Calling a derived function block runs only its own body; the base's body does not
       run.
     - **Inherited names** (IEC 61131-3 Ed.3 §6.6.7.2.9 item 3: "The names of the variables in
@@ -1163,6 +1164,21 @@ END_VAR
    the attribute before the list: the PLCopen import writes a CODESYS list's attributes there
    (specification 22). A list outside any namespace has no name to qualify with, and the attribute
    requires nothing there
+8. The names after a function block's, class's or interface's `EXTENDS` and `IMPLEMENTS` are read
+   where that type is declared: in the namespace that holds it, with the `USING` directives in force
+   there, which are its file's at the top, its namespace's and its own. The type's own directive
+   follows its name and so comes before `EXTENDS` (IEC 61131-3 Ed.3 §6.9.4: within a function
+   block or class it "shall immediately follow the type name"; Annex A, `FB_Decl`, `Class_Decl`
+   and `Interface_Decl`). The type's own members do not hide these names: a member named like the
+   base leaves `EXTENDS Base` naming the type. Each such name is looked up as a name in the type's
+   body is, without the type's members: through the type's own `USING` directives first, then in
+   the namespace that holds the type, its declarations before its directives, and so outward to the
+   global namespace. So with `USING Lib` on a class in namespace `Mid`, `IMPLEMENTS IThing` names
+   `Lib.IThing` even where `Mid` declares an `IThing` too. Another file that extends or uses the type reads its
+   bases through the type's own file's `USING` directives, not its own, as an imported type keeps
+   the context of its initializers (specification 09 §3.5.2). So a block in one file that extends
+   `Base` through `USING Lib` has `Lib.Base` as its base for every file of the project (checklist
+   G436).
 
 ### Namespace implementation notes
 

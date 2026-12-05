@@ -38,6 +38,8 @@ mod expression_operator_contract_acceptance;
 mod expression_operator_contract_rejection;
 #[path = "semantic_type_checking/generic_type_contract.rs"]
 mod generic_type_contract;
+#[path = "semantic_type_checking/header_names.rs"]
+mod header_names;
 #[path = "semantic_type_checking/hir_mutation_hardening.rs"]
 mod hir_mutation_hardening;
 #[path = "semantic_type_checking/incomplete_standard_calls.rs"]

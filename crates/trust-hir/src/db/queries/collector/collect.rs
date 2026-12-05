@@ -253,14 +253,27 @@ impl SymbolCollector<'_> {
         }
         let id = self.declare_symbol(symbol);
 
-        self.register_extends_clause(node, id);
-        self.register_implements_clause(node, id);
-
         // Push scope and track parent
         self.table.push_scope(scope_kind, Some(id));
         self.parent_stack.push(id);
 
-        for child in node.children() {
+        // The type's own `USING` directives stand before its `EXTENDS` and `IMPLEMENTS` and apply
+        // to them (IEC 61131-3 Ed.3 §6.9.4; specification 04, rule 8 of "USING Directive"), so they
+        // are collected first, while its scope holds none of its members.
+        let usings: Vec<SyntaxNode> = node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::UsingDirective)
+            .collect();
+        for using in &usings {
+            self.collect_using_directive(using);
+        }
+        self.register_extends_clause(node, id);
+        self.register_implements_clause(node, id);
+
+        for child in node
+            .children()
+            .filter(|child| child.kind() != SyntaxKind::UsingDirective)
+        {
             self.visit_node(&child);
         }
         self.attach_parameters(id);
@@ -505,6 +518,7 @@ impl SymbolCollector<'_> {
                     name: qualified_name_string(&names),
                     range,
                     scope_id: self.table.current_scope(),
+                    header_of: Some(owner),
                 });
             }
         }
@@ -531,6 +545,7 @@ impl SymbolCollector<'_> {
                     name: qualified.clone(),
                     range,
                     scope_id: self.table.current_scope(),
+                    header_of: Some(owner),
                 });
                 qualified
             } else {
