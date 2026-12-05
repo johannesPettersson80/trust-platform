@@ -1152,7 +1152,12 @@ END_VAR
    qualification resolves it. A variable or function of the name does not end the lookup. The standard
    function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
    name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
-   name
+   name. A data type's member types and a structure's base (`EXTENDS`, specification 02 §3.5.1) are
+   named where the data type is declared, through its own file's `USING` directives, so another file that uses the type reads them
+   as the type's own file does. (Until 5 December 2026, checklist G440, another file named a member's
+   type as if it were written where that file used the data type: through its own scopes and `USING`
+   directives first, then as the global declaration, then as the data type's namespace's, and never
+   through the data type's file's directives.)
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3
