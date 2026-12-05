@@ -6,9 +6,9 @@ owner = "trust-debug"
 status = "planned"
 invariant = "DEBUG_PAUSE_001"
 case_provenance_kind = "hand_authored_state_machine_v1"
-trace_definition_digest = "sha256:1a576b63c2bf59ae9b7530024773771bc263f4d15570aaead885294d905dd786"
+trace_definition_digest = "sha256:0176422b4e3a611b1111d75def8b2fd226996d92f8caa2d35cd8dcfd06bfe6fd"
 source_digest = "sha256:fd7331ef10480d6fd3c2a2c73d4a2beca790f9685dd691ebd7515170414b3f14"
-last_reviewed = "2026-07-16"
+last_reviewed = "2026-12-05"
 
 [[case]]
 id = "DEBUG_PAUSE_001_STATEMENT_DWELL_EXCLUDED"
@@ -16,7 +16,7 @@ family = "time_or_clock_fault"
 input = { scenario = "DEBUG_STATEMENT_PAUSE_LONGER_THAN_WATCHDOG" }
 expect = { outcome = "accept_value", oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction", delta = { target = "unchanged", siblings = "not_applicable", retain = "unchanged", process_image = "unchanged", diagnostics = "none", status = "unchanged" } }
 trace = [
-  { sequence = 0, stimulus = { scenario = "statement_pause_longer_than_watchdog", dwell_ms = 100, watchdog_ms = 20 }, expected = { state = "running", has_error = false }, oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction" },
+  { sequence = 0, stimulus = { scenario = "statement_pause_longer_than_watchdog", dwell_ms = 1000, watchdog_ms = 250 }, expected = { state = "running", has_error = false }, oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction" },
 ]
 
 [[case]]
@@ -25,5 +25,5 @@ family = "ordering_or_lifecycle"
 input = { scenario = "RESOURCE_PAUSE_BETWEEN_CYCLES" }
 expect = { outcome = "accept_value", oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction", delta = { target = "unchanged", siblings = "not_applicable", retain = "unchanged", process_image = "unchanged", diagnostics = "none", status = "unchanged" } }
 trace = [
-  { sequence = 0, stimulus = { scenario = "resource_pause_between_cycles", dwell_ms = 100, watchdog_ms = 20 }, expected = { state = "running", has_error = false, cycle_events_during_pause = 0 }, oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction" },
+  { sequence = 0, stimulus = { scenario = "resource_pause_between_cycles", dwell_ms = 1000, watchdog_ms = 250 }, expected = { state = "running", has_error = false, cycle_events_during_pause = 0 }, oracle_ref = "SPEC_RUNTIME_ENGINE_001#debug-and-resource-pause-interaction" },
 ]

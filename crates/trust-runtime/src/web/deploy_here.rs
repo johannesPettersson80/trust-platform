@@ -1,7 +1,9 @@
 //! A deployment to the runtime that serves the web interface (specification 11, "A deployment
-//! through the web interface"): the answers of `POST /api/deploy` and of its check, `POST
-//! /api/deploy/check`, once the client is authorized, which the web IDE's deploy task gives a
-//! deployment to this runtime as well (specification 11, "Unified Web IDE deploy contract").
+//! through the web interface"): the answers of `POST /api/deploy`, of its check, `POST
+//! /api/deploy/check`, and of `POST /api/rollback`, once the client is authorized, which the web
+//! IDE's deploy task gives a deployment to this runtime as well (specification 11, "Unified Web IDE
+//! deploy contract"). A deployment and a rollback go to the audit log, refused or done; a check
+//! does not.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,9 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Value};
 
 use super::auth_helpers::dispatch_control_request;
-use super::deploy::{apply_deploy, check_deploy, refusal_unless_stopped, DeployRequest};
+use super::deploy::{
+    apply_deploy, apply_rollback, check_deploy, refusal_unless_stopped, DeployRequest,
+};
+use super::deploy_audit::{self, short, Asked};
 use super::hmi_display::trends::share_trended_paths;
 use super::hmi_program_check::{check_program_change, ProgramCheck};
+use super::models::RollbackRequest;
 use crate::control::hmi_ports::hmi_exchange;
 use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
@@ -26,6 +32,13 @@ struct Admitted<'a> {
     broken: Vec<Value>,
 }
 
+/// A deployment that this runtime refuses in any state of the resource: its answer, and the short
+/// version of the HMI bundle that it brings, once that bundle is read.
+struct Refused {
+    answer: (u16, Value),
+    hmi: Option<String>,
+}
+
 /// What a deployment to this runtime reaches: its control state, its project folder and its HMI.
 pub(super) struct ThisRuntime<'a> {
     pub control_state: &'a ControlState,
@@ -37,59 +50,77 @@ pub(super) struct ThisRuntime<'a> {
 
 impl ThisRuntime<'_> {
     /// The answer to the deployment `payload` of a client with the Admin access and
-    /// `request_token`: its HTTP status and its body.
+    /// `request_token`: its HTTP status and its body. It goes to the audit log, with the HMI bundle
+    /// that it brings, refused or done.
     pub(super) fn deploy(
         &self,
         payload: DeployRequest,
         request_token: Option<&str>,
     ) -> (u16, Value) {
+        let asked = Asked {
+            restart: payload.restart.clone(),
+            hmi: payload.hmi.is_some(),
+        };
+        let (bundle, answer) = self.deploy_unrecorded(payload, request_token);
+        deploy_audit::deployment(
+            self.control_state,
+            self.hmi_store,
+            &asked,
+            bundle.as_deref(),
+            &answer.1,
+        );
+        answer
+    }
+
+    /// The answer to the deployment `payload`, and the short version of the HMI bundle that it
+    /// brings, once read.
+    fn deploy_unrecorded(
+        &self,
+        payload: DeployRequest,
+        request_token: Option<&str>,
+    ) -> (Option<String>, (u16, Value)) {
         let Admitted {
             bundle_root,
             hmi,
             broken,
         } = match self.admitted(&payload) {
             Ok(admitted) => admitted,
-            Err(refusal) => return refusal,
+            Err(refused) => return (refused.hmi, refused.answer),
         };
+        let version = hmi.as_ref().map(HmiBundle::short_version);
         // A deployment installs a program, so it is accepted only while the resource is Stopped,
         // as `program.install` is (specification 34 §11.2). A refusal writes nothing.
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
-            return (200, refusal);
+            return (version, (200, refusal));
         }
         let result = match apply_deploy(bundle_root, payload) {
             Ok(result) => result,
-            Err(error) => return (200, json!({ "ok": false, "error": error.to_string() })),
+            Err(error) => {
+                let refusal = json!({ "ok": false, "error": error.to_string() });
+                return (version, (200, refusal));
+            }
         };
         let hmi = hmi.map(|bundle| match self.hmi_store.activate(&bundle) {
             Ok(versions) => {
                 self.hmi_generation.fetch_add(1, Ordering::AcqRel);
                 share_trended_paths(self.hmi_store, &hmi_exchange(self.control_state));
-                let short =
-                    |version: Option<String>| version.map(|version| version[..16].to_string());
-                json!({ "active": short(versions.active), "previous": short(versions.previous) })
+                json!({ "active": short(&versions.active), "previous": short(&versions.previous) })
             }
             Err(error) => {
                 json!({ "error": format!("the HMI bundle could not be activated: {error}") })
             }
         });
-        if let Some(restart) = result.restart.as_ref() {
-            let _ = dispatch_control_request(
-                json!({ "id": 1, "type": "restart", "params": { "mode": restart } }),
-                self.control_state,
-                Some("web"),
-                request_token,
-            );
+        if let Some(restart) = result.restart.as_deref() {
+            self.restart(restart, request_token);
         }
-        (
-            200,
-            json!({
-                "ok": true,
-                "written": result.written,
-                "restart": result.restart,
-                "hmi": hmi,
-                "broken": broken,
-            }),
-        )
+        let answer = json!({
+            "ok": true,
+            "written": result.written,
+            "restart": result.restart,
+            "hmi": hmi,
+            "broken": broken,
+        });
+        (version, (200, answer))
     }
 
     /// The answer to a check of the deployment `payload` (specification 11, `POST
@@ -99,7 +130,7 @@ impl ThisRuntime<'_> {
     pub(super) fn check(&self, payload: &DeployRequest) -> (u16, Value) {
         let bundle_root = match self.admitted(payload) {
             Ok(admitted) => admitted.bundle_root,
-            Err(refusal) => return refusal,
+            Err(refused) => return refused.answer,
         };
         match check_deploy(bundle_root, payload) {
             Ok(()) => (200, json!({ "ok": true })),
@@ -107,18 +138,85 @@ impl ThisRuntime<'_> {
         }
     }
 
-    /// The deployment of `payload` as this runtime admits it, or the answer that refuses it in any
-    /// state: a runtime without a project folder, or a program that breaks the HMI's bindings
-    /// (specification 39 §16.4 item 6).
-    fn admitted(&self, payload: &DeployRequest) -> Result<Admitted<'_>, (u16, Value)> {
+    /// The answer to the rollback `payload` of a client with the Admin access and `request_token`
+    /// (specification 11 §6.8.2): its HTTP status and its body. It goes to the audit log, refused
+    /// or done.
+    pub(super) fn rollback(
+        &self,
+        payload: &RollbackRequest,
+        request_token: Option<&str>,
+    ) -> (u16, Value) {
+        let answer = self.rollback_unrecorded(payload, request_token);
+        deploy_audit::rollback(self.control_state, &answer.1);
+        answer
+    }
+
+    fn rollback_unrecorded(
+        &self,
+        payload: &RollbackRequest,
+        request_token: Option<&str>,
+    ) -> (u16, Value) {
         let Some(bundle_root) = self.bundle_root else {
-            return Err((
+            return (
                 400,
                 json!({ "ok": false, "error": "project folder unavailable" }),
-            ));
+            );
         };
+        // A rollback changes which program the runtime starts next, as a deployment does, so it is
+        // accepted only while the resource is Stopped (specification 34 §11.2, decision Q11). A
+        // refusal changes no link.
+        if let Some(refusal) = refusal_unless_stopped(self.control_state) {
+            return (200, refusal);
+        }
+        match apply_rollback(bundle_root.parent().unwrap_or(bundle_root)) {
+            Ok(result) => {
+                if let Some(restart) = payload.restart.as_deref() {
+                    self.restart(restart, request_token);
+                }
+                let answer = json!({
+                    "ok": true,
+                    "current": result.current.display().to_string(),
+                    "previous": result.previous.display().to_string(),
+                });
+                (200, answer)
+            }
+            Err(error) => (200, json!({ "ok": false, "error": error.to_string() })),
+        }
+    }
+
+    /// Asks the runtime for the restart `mode`, as the client with `request_token` would.
+    fn restart(&self, mode: &str, request_token: Option<&str>) {
+        let _ = dispatch_control_request(
+            json!({ "id": 1, "type": "restart", "params": { "mode": mode } }),
+            self.control_state,
+            Some("web"),
+            request_token,
+        );
+    }
+
+    /// The deployment of `payload` as this runtime admits it, or its refusal in any state: a
+    /// runtime without a project folder, an HMI bundle that cannot be read, or a program that
+    /// breaks the HMI's bindings (specification 39 §16.4 item 6).
+    fn admitted(&self, payload: &DeployRequest) -> Result<Admitted<'_>, Refused> {
+        let refused = |status, body, hmi| Refused {
+            answer: (status, body),
+            hmi,
+        };
+        let Some(bundle_root) = self.bundle_root else {
+            let body = json!({ "ok": false, "error": "project folder unavailable" });
+            return Err(refused(400, body, None));
+        };
+        let hmi = match payload.hmi.as_ref().map(HmiBundle::from_json).transpose() {
+            Ok(hmi) => hmi,
+            Err(error) => {
+                let body = json!({ "ok": false, "error": format!("the HMI bundle: {error}") });
+                return Err(refused(400, body, None));
+            }
+        };
+        let version = hmi.as_ref().map(HmiBundle::short_version);
         match check_program_change(
             payload,
+            hmi,
             self.control_state.program_image().as_deref(),
             self.hmi_store,
             self.hmi_access,
@@ -129,7 +227,7 @@ impl ThisRuntime<'_> {
                 hmi,
                 broken,
             }),
-            ProgramCheck::Refuse { status, body } => Err((status, body)),
+            ProgramCheck::Refuse { status, body } => Err(refused(status, body, version)),
         }
     }
 }

@@ -11,6 +11,11 @@ use crate::config::{
     OpenOtInfluxDb3PersistenceConfig, OpenOtPersistenceBackend, OpenOtPersistenceConfig,
 };
 
+/// The longest the test waits for the worker's first retry. It is a wait bound, not a timing
+/// requirement: the wait ends as soon as the retry shows, and a machine running other checks at
+/// the same time can delay the worker by seconds (checklist W67).
+const RETRY_WAIT: Duration = Duration::from_secs(30);
+
 #[test]
 fn service_retries_unreachable_influxdb_during_initial_open() {
     let stamp = SystemTime::now()
@@ -107,7 +112,7 @@ fn service_retries_unreachable_influxdb_during_initial_open() {
         .shutdown(std::net::Shutdown::Both)
         .expect("close observed initial TLS request");
     drop(connection);
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + RETRY_WAIT;
     while {
         let status = service.status();
         (status.state == OpenOtPersistenceState::Starting || status.head_abs == 0)

@@ -4198,7 +4198,9 @@ var TrustHmiDrawing = (() => {
       );
     }
     shown.forEach((row, index) => {
-      children.push(drawRow(row, tab, ROWS_TOP + index * ROW, width, stale, frame.nowMs ?? 0, columns, frame.formats));
+      const acknowledging = alarms?.pending?.[row.path]?.includes("acknowledge") === true;
+      const top = ROWS_TOP + index * ROW;
+      children.push(drawRow(row, tab, top, width, stale, acknowledging, frame.nowMs ?? 0, columns, frame.formats));
     });
     return el("g", { class: "hmi-object hmi-alarm-list", "data-stale": stale ? "true" : void 0 }, children);
   }
@@ -4398,7 +4400,7 @@ var TrustHmiDrawing = (() => {
     };
     return [...rows].sort((a, b) => sort.reversed ? -compare(a, b) : compare(a, b));
   }
-  function drawRow(row, tab, top, width, stale, nowMs, columns, formats) {
+  function drawRow(row, tab, top, width, stale, acknowledging, nowMs, columns, formats) {
     const priority = alarmPriority(row.priority);
     const acknowledge = tab === "active" && (row.actions?.includes("acknowledge") ?? false);
     const mark = priorityMark(priority, PAD + 10, top + ROW / 2, 20);
@@ -4428,26 +4430,37 @@ var TrustHmiDrawing = (() => {
     if (acknowledge) {
       const left = width - PAD - BUTTON2.width;
       const buttonTop = top + (ROW - BUTTON2.height) / 2;
+      const colour = token(acknowledging ? "pending" : "accent");
       children.push(
-        el("g", { "data-alarm-action": "acknowledge", "data-alarm": row.path, cursor: "pointer" }, [
-          el("rect", {
-            x: left,
-            y: buttonTop,
-            width: BUTTON2.width,
-            height: BUTTON2.height,
-            rx: BUTTON2.height / 2,
-            fill: token("raised"),
-            stroke: token("accent")
-          }),
-          text(say("Acknowledge"), {
-            x: left + BUTTON2.width / 2,
-            y: buttonTop + 25,
-            fill: token("accent"),
-            "font-size": 14,
-            "font-weight": 650,
-            "text-anchor": "middle"
-          })
-        ])
+        el(
+          "g",
+          {
+            "data-alarm-action": "acknowledge",
+            "data-alarm": row.path,
+            "data-outcome": acknowledging ? "pending" : void 0,
+            "data-disabled": acknowledging ? "true" : void 0,
+            cursor: acknowledging ? void 0 : "pointer"
+          },
+          [
+            el("rect", {
+              x: left,
+              y: buttonTop,
+              width: BUTTON2.width,
+              height: BUTTON2.height,
+              rx: BUTTON2.height / 2,
+              fill: token("raised"),
+              stroke: colour
+            }),
+            text(say(acknowledging ? "Sending\u2026" : "Acknowledge"), {
+              x: left + BUTTON2.width / 2,
+              y: buttonTop + 25,
+              fill: colour,
+              "font-size": 14,
+              "font-weight": 650,
+              "text-anchor": "middle"
+            })
+          ]
+        )
       );
     }
     return el("g", { "data-part": "alarm-row", "data-alarm": row.path }, children);

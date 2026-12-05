@@ -270,7 +270,11 @@ suite("HMI Builder: named Live session", () => {
       body: { error: "the language server failed" },
     });
     const silent = new LiveSession(
-      deps({ request: () => new Promise(() => undefined), reply: liveBridge.reply, stream: () => new Promise(() => undefined) }),
+      deps({
+        request: () => new Promise(() => undefined),
+        reply: liveBridge.reply,
+        stream: () => new Promise(() => undefined),
+      }),
     );
     const started = Date.now();
     assert.deepStrictEqual(await silent.request("GET", "/api/hmi/session"), {

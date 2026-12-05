@@ -2,8 +2,9 @@
 // suppressed and out-of-service alarms with their counts; a filter row with a search and quick
 // filters, saying how many rows it shows; a row per alarm in the runtime's order, or sorted by a
 // column's heading; columns for the priority, time, tag, message and state, the narrowest list
-// keeping the priority and the message; an Acknowledge button on unacknowledged rows, and pages
-// for rows that do not fit. Without an alarm source it says only where the alarms show (§11,
+// keeping the priority and the message; an Acknowledge button on unacknowledged rows, saying
+// Sending… while its acknowledgement is on its way (§13.5 item 4), and pages for rows that do not
+// fit. Without an alarm source it says only where the alarms show (§11,
 // item 6).
 
 import { alarmPriority, blinking, priorityMark, priorityName, rowStateName } from "../alarms";
@@ -145,7 +146,9 @@ export function drawAlarmList(object: HmiObjectModel, frame: DrawFrame): SvgNode
     );
   }
   shown.forEach((row, index) => {
-    children.push(drawRow(row, tab, ROWS_TOP + index * ROW, width, stale, frame.nowMs ?? 0, columns, frame.formats));
+    const acknowledging = alarms?.pending?.[row.path]?.includes("acknowledge") === true;
+    const top = ROWS_TOP + index * ROW;
+    children.push(drawRow(row, tab, top, width, stale, acknowledging, frame.nowMs ?? 0, columns, frame.formats));
   });
 
   return el("g", { class: "hmi-object hmi-alarm-list", "data-stale": stale ? "true" : undefined }, children);
@@ -404,6 +407,8 @@ function drawRow(
   top: number,
   width: number,
   stale: boolean,
+  /** The row's acknowledgement is on its way (§13.5 item 4). */
+  acknowledging: boolean,
   nowMs: number,
   columns: Placed[],
   formats?: DrawFrame["formats"],
@@ -449,26 +454,38 @@ function drawRow(
   if (acknowledge) {
     const left = width - PAD - BUTTON.width;
     const buttonTop = top + (ROW - BUTTON.height) / 2;
+    // While the acknowledgement is on its way the button says so and takes no press (§13.5 item 4).
+    const colour = token(acknowledging ? "pending" : "accent");
     children.push(
-      el("g", { "data-alarm-action": "acknowledge", "data-alarm": row.path, cursor: "pointer" }, [
-        el("rect", {
-          x: left,
-          y: buttonTop,
-          width: BUTTON.width,
-          height: BUTTON.height,
-          rx: BUTTON.height / 2,
-          fill: token("raised"),
-          stroke: token("accent"),
-        }),
-        text(say("Acknowledge"), {
-          x: left + BUTTON.width / 2,
-          y: buttonTop + 25,
-          fill: token("accent"),
-          "font-size": 14,
-          "font-weight": 650,
-          "text-anchor": "middle",
-        }),
-      ]),
+      el(
+        "g",
+        {
+          "data-alarm-action": "acknowledge",
+          "data-alarm": row.path,
+          "data-outcome": acknowledging ? "pending" : undefined,
+          "data-disabled": acknowledging ? "true" : undefined,
+          cursor: acknowledging ? undefined : "pointer",
+        },
+        [
+          el("rect", {
+            x: left,
+            y: buttonTop,
+            width: BUTTON.width,
+            height: BUTTON.height,
+            rx: BUTTON.height / 2,
+            fill: token("raised"),
+            stroke: colour,
+          }),
+          text(say(acknowledging ? "Sending…" : "Acknowledge"), {
+            x: left + BUTTON.width / 2,
+            y: buttonTop + 25,
+            fill: colour,
+            "font-size": 14,
+            "font-weight": 650,
+            "text-anchor": "middle",
+          }),
+        ],
+      ),
     );
   }
   return el("g", { "data-part": "alarm-row", "data-alarm": row.path }, children);

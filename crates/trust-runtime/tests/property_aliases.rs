@@ -1,7 +1,8 @@
 //! Specification 44 §5.8 and specification 11 (`eval`): a property whose GET only returns one of its
-//! block's variables is a name that reads and writes that variable, as CODESYS monitors such a
-//! property (the CODESYS toolkit's B3: `ctl eval TankInst.fbPI.Kp` answered "unknown identifier"
-//! while the backing field `_rKp` worked). Every expected value is worked out by hand from the program.
+//! block's variables, its own or one it inherits, is a name that reads and writes that variable, as
+//! CODESYS monitors such a property (the CODESYS toolkit's B3: `ctl eval TankInst.fbPI.Kp` answered
+//! "unknown identifier" while the backing field `_rKp` worked). Every expected value is worked out
+//! by hand from the program.
 use trust_runtime::harness::{CompileSession, SourceFile, TestHarness};
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::CompiledRuntime;
@@ -160,6 +161,78 @@ END_RESOURCE
 END_CONFIGURATION
 ";
 
+/// `FB_Valve` keeps `_rPosition`, the output `Open` and the in-out `Feed`. `FB_Actuator` extends
+/// it: its `Position` reads and writes the `_rPosition` it inherits, its `IsOpen` only reads the
+/// inherited output `Open`, its `Supply` returns the inherited `Feed`, which holds a reference, and
+/// its `Outside` returns the global `Ambient`, which is no variable of the block. `FB_Smart`
+/// extends `FB_Actuator` and inherits all four. `Main` reads `s.Position` through its GET into
+/// `pos` every scan.
+const OVER_INHERITED: &str = r"
+VAR_GLOBAL
+    Ambient : REAL := 21.0;
+END_VAR
+
+FUNCTION_BLOCK FB_Valve
+VAR_OUTPUT
+    Open : BOOL := TRUE;
+END_VAR
+VAR_IN_OUT
+    Feed : REAL;
+END_VAR
+VAR
+    _rPosition : REAL := 12.5;
+END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB_Actuator EXTENDS FB_Valve
+PUBLIC PROPERTY Position : REAL
+GET
+    Position := _rPosition;
+END_GET
+SET
+    _rPosition := Position;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY IsOpen : BOOL
+GET
+    IsOpen := Open;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Supply : REAL
+GET
+    Supply := Feed;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Outside : REAL
+GET
+    Outside := Ambient;
+END_GET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FB_Smart EXTENDS FB_Actuator
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    a : FB_Actuator;
+    s : FB_Smart;
+    pos : REAL;
+    flow : REAL := 3.0;
+END_VAR
+a(Feed := flow);
+s(Feed := flow);
+pos := s.Position;
+END_PROGRAM
+
+CONFIGURATION Plant
+RESOURCE Res ON PLC
+    TASK Cycle (INTERVAL := T#100ms, PRIORITY := 1);
+    PROGRAM Loop WITH Cycle : Main;
+END_RESOURCE
+END_CONFIGURATION
+";
+
 fn runtime(source: &str) -> CompiledRuntime {
     TestHarness::from_session(CompileSession::from_sources(vec![SourceFile::with_path(
         "src/Main.st",
@@ -299,4 +372,72 @@ fn an_inherited_property_reads_the_variable_its_own_class_names() {
     cycle(&mut runtime);
     assert_eq!(value(&mut runtime, "Loop.d.BaseX"), Some(Value::Int(1)));
     assert_eq!(value(&mut runtime, "Loop.d.OwnX"), Some(Value::Int(100)));
+}
+
+/// Specification 44 §5.8 (G417): a property whose GET only returns a variable that its block
+/// inherits reads that variable, as one over the block's own does. After one scan `a`'s `Position`
+/// reads `FB_Valve`'s `_rPosition`, 12.5, as does `s`'s, which inherits `Position` from
+/// `FB_Actuator`; `IsOpen` reads the inherited output `Open`, TRUE; `Supply` returns an in-out,
+/// which holds a reference, and `Outside` a global, no variable of the block, so neither is a
+/// name. Writing 40.0 to `s.Position` writes `s`'s `_rPosition` alone, which the program's own call
+/// of the GET then reads (`pos` 40.0 after the next scan), and `IsOpen`, without a SET, is constant
+/// to a write. Wrong behaviour caught:
+/// "unknown identifier" for a property over an inherited variable (before G417), an alias of
+/// another variable than the GET reads (`pos` and the alias differing), a write that reaches the
+/// other instance, and an in-out's reference or a global read as the block's own variable.
+#[test]
+fn a_property_over_a_variable_its_block_inherits_reads_and_writes_that_variable() {
+    let mut runtime = runtime(OVER_INHERITED);
+    cycle(&mut runtime);
+    assert_eq!(
+        value(&mut runtime, "Loop.a.Position"),
+        Some(Value::Real(12.5))
+    );
+    assert_eq!(
+        value(&mut runtime, "Loop.s.Position"),
+        Some(Value::Real(12.5))
+    );
+    assert_eq!(
+        value(&mut runtime, "Loop.a.IsOpen"),
+        Some(Value::Bool(true))
+    );
+    for nothing in [
+        "Loop.a.Supply",
+        "Loop.s.Supply",
+        "Loop.a.Outside",
+        "Loop.s.Outside",
+    ] {
+        assert_eq!(value(&mut runtime, nothing), None, "{nothing}");
+    }
+
+    runtime
+        .with_program(|program| {
+            let at = program
+                .locate("Loop.s.Position")
+                .expect("Position is a name");
+            program.write_at(&at, &Value::Real(40.0))
+        })
+        .expect("Position's SET only assigns _rPosition, so the write writes it");
+    assert_eq!(
+        value(&mut runtime, "Loop.s._rPosition"),
+        Some(Value::Real(40.0))
+    );
+    assert_eq!(
+        value(&mut runtime, "Loop.a._rPosition"),
+        Some(Value::Real(12.5))
+    );
+    cycle(&mut runtime);
+    assert_eq!(value(&mut runtime, "Loop.pos"), Some(Value::Real(40.0)));
+    assert_eq!(
+        value(&mut runtime, "Loop.s.Position"),
+        Some(Value::Real(40.0))
+    );
+
+    let read_only = runtime.with_program(|program| {
+        resolve_for_write(&program.program_image(), "Loop.a.IsOpen", &|_| None)
+    });
+    assert!(
+        matches!(read_only, Err(PathError::Constant(_))),
+        "{read_only:?}"
+    );
 }

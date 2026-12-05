@@ -25,6 +25,9 @@ use support::*;
 #[path = "web_hmi_deploy/program_deploy.rs"]
 mod program_deploy;
 
+#[path = "web_hmi_deploy/deploy_audit.rs"]
+mod deploy_audit;
+
 const PROGRAM: &str =
     "PROGRAM Main\nVAR\n    Level : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
 
@@ -49,7 +52,7 @@ fn bundle(title: &str, path: &str) -> HmiBundle {
 struct Plant {
     running: Running,
     root: std::path::PathBuf,
-    _audit: mpsc::Receiver<ControlAuditEvent>,
+    audit: mpsc::Receiver<ControlAuditEvent>,
 }
 
 fn plant_root(plant: &Plant) -> std::path::PathBuf {
@@ -92,7 +95,7 @@ fn plant(name: &str, auth: WebAuthMode, token: Option<&str>) -> Plant {
     Plant {
         running: start_with(&root, auth, token, access, PROGRAM, Some(audit_tx)),
         root,
-        _audit: audit,
+        audit,
     }
 }
 

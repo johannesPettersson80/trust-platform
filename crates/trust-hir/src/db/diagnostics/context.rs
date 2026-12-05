@@ -228,51 +228,13 @@ pub(in crate::db) fn extends_type_for_symbol(
     owner: SymbolId,
 ) -> Option<TypeId> {
     let name = symbols.extends_name(owner)?;
-    let scope_id = symbols.scope_for_owner(owner)?;
-    match resolve_type_by_name_in_scope_outcome(symbols, name, scope_id) {
-        SemanticOutcome::Resolved(type_id) => Some(type_id),
-        _ => None,
-    }
-}
-
-pub(in crate::db) fn resolve_type_by_name_in_scope_outcome(
-    symbols: &SymbolTable,
-    name: &str,
-    scope_id: ScopeId,
-) -> SemanticOutcome<TypeId> {
+    symbols.scope_for_owner(owner)?;
     if let Some(id) = TypeId::from_builtin_name(name) {
-        return SemanticOutcome::Resolved(id);
+        return Some(id);
     }
-
-    match resolve_type_symbol_by_name_in_scope_outcome(symbols, name, scope_id) {
-        SemanticOutcome::Resolved(symbol_id) => {
-            let Some(symbol) = symbols.get(symbol_id) else {
-                return SemanticOutcome::InvariantViolation {
-                    message: SmolStr::new("resolved type symbol is missing from table"),
-                    range: None,
-                };
-            };
-            SemanticOutcome::Resolved(symbol.type_id)
-        }
-        SemanticOutcome::Unknown { name, range } => SemanticOutcome::Unknown { name, range },
-        SemanticOutcome::Ambiguous { name, range } => SemanticOutcome::Ambiguous { name, range },
-        SemanticOutcome::WrongKind {
-            symbol_id,
-            expected,
-            actual,
-            range,
-        } => SemanticOutcome::WrongKind {
-            symbol_id,
-            expected,
-            actual,
-            range,
-        },
-        SemanticOutcome::SuppressedCascade { primary, range } => {
-            SemanticOutcome::SuppressedCascade { primary, range }
-        }
-        SemanticOutcome::InvariantViolation { message, range } => {
-            SemanticOutcome::InvariantViolation { message, range }
-        }
+    match resolve_header_type_symbol_outcome(symbols, owner, name) {
+        SemanticOutcome::Resolved(symbol_id) => symbols.get(symbol_id).map(|base| base.type_id),
+        _ => None,
     }
 }
 
@@ -281,14 +243,34 @@ pub(in crate::db) fn resolve_type_symbol_by_name_in_scope_outcome(
     name: &str,
     scope_id: ScopeId,
 ) -> SemanticOutcome<SymbolId> {
+    type_symbol_outcome(symbols, name, |simple| symbols.resolve(simple, scope_id))
+}
+
+/// Resolves the type `name` after the `EXTENDS` or `IMPLEMENTS` of `owner`: a simple name where
+/// `owner` is declared, not among its own members (specification 04, rule 8 of "USING Directive").
+pub(in crate::db) fn resolve_header_type_symbol_outcome(
+    symbols: &SymbolTable,
+    owner: SymbolId,
+    name: &str,
+) -> SemanticOutcome<SymbolId> {
+    type_symbol_outcome(symbols, name, |simple| {
+        symbols.resolve_header_name(owner, simple)
+    })
+}
+
+/// The type symbol `name` names: a qualified name as written, a simple one through
+/// `resolve_simple`, else among the global names.
+fn type_symbol_outcome(
+    symbols: &SymbolTable,
+    name: &str,
+    resolve_simple: impl FnOnce(&str) -> Option<SymbolId>,
+) -> SemanticOutcome<SymbolId> {
     let qualified = QualifiedName::from_dotted(name);
     let symbol_id =
         if let Some(qualified) = qualified.as_ref().filter(|name| name.parts().len() > 1) {
             symbols.resolve_qualified(qualified.parts())
         } else {
-            symbols
-                .resolve(name, scope_id)
-                .or_else(|| symbols.lookup(name))
+            resolve_simple(name).or_else(|| symbols.lookup(name))
         };
 
     let Some(symbol_id) = symbol_id else {
