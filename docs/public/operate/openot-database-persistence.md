@@ -193,20 +193,42 @@ certificate that the runtime trusts.
 
 When the database server refuses the TLS handshake or offers no TLS, or the
 runtime refuses its certificate, persistence faults at once instead of
-retrying. The status names the step that failed, such as `MySQL connect with
-required TLS`, but not the reason, so check the server's certificate against
-the list above and its TLS settings, then restart the runtime. A connection
-lost during the handshake is retried as any lost connection is.
+retrying. The status's last error names the reason after the database's name,
+such as `selected OpenOT persistence backend operation failed: PostgreSQL TLS
+certificate is a CA certificate`. Fix what it names, then restart the runtime:
+
+| The status names | Check |
+| --- | --- |
+| `TLS certificate issuer not trusted` | `ca_cert_path` holds the certificate authority that signed the server's certificate. |
+| `TLS certificate does not name the host` | The certificate's `subjectAltName` names the host name or address of the connection URL. |
+| `TLS certificate is a CA certificate` | The server's certificate is not a certificate authority's. Sign it with an authority of your own, as above. |
+| `TLS certificate is not version 3` | The certificate is an X.509 version 3 certificate. |
+| `TLS certificate signature algorithm not supported` | The certificate's key and signature are among those listed above. |
+| `TLS certificate not for server authentication` | The certificate's `extendedKeyUsage`, when it has one, includes `serverAuth`. |
+| `TLS certificate signature invalid`, `TLS certificate malformed` or `TLS certificate refused` | The certificate itself: make it again. |
+| `TLS handshake refused by the server` or `TLS server offers no supported version or cipher suite` | The server allows TLS 1.2 or 1.3. |
+| `host name not valid for TLS` | The host of the connection URL is a host name or an IP address. |
+| `server without TLS` | The MySQL server's TLS is turned on. |
+| `TLS handshake failed` | The server's TLS settings. |
+
+A status that names the step, such as `SQL Server connect with required TLS`,
+comes from SQL Server, whose client does not say why TLS failed, or from a
+PostgreSQL or TimescaleDB server without TLS. Check the server's TLS settings
+and its certificate against the list above. A connection lost during the
+handshake is retried as any lost connection is.
 
 A certificate that is not yet valid or has expired is retried too, because the
 computer's clock decides it: a PLC that sets its clock from a time server only
 after it starts refuses a certificate issued since it last ran, until its clock
-is set. If the retries run out first, persistence faults, so check the clock of
-the computer that runs the runtime, then the certificate's dates. A server's
-`internal_error` alert, a failure of the server itself, is retried as well, as
-is a message that the runtime or the server cannot decrypt or verify, which
-happens when it was corrupted in the network. SQL Server's client reports all
-of these as one error, so a SQL Server connection faults at once on them too.
+is set. The status then names `TLS certificate not yet valid` or
+`TLS certificate expired`. If the retries run out first, persistence faults, so
+check the clock of the computer that runs the runtime, then the certificate's
+dates. A server's
+`internal_error` alert, a failure of the server itself, is retried as well
+(`TLS server internal error`), as is a message that the runtime or the server
+cannot decrypt or verify, which happens when it was corrupted in the network
+(`TLS message corrupted`). SQL Server's client reports all of these as one
+error, so a SQL Server connection faults at once on them too.
 
 PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
 (`tls-server-end-point`) when the server offers it and the certificate is

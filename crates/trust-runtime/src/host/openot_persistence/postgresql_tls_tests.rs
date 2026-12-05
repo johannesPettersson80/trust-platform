@@ -8,7 +8,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use super::super::tls_test_server::{result_of, tls_server};
+use super::super::tls_test_server::{result_of, status_context, tls_server};
 use super::PostgreSqlDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -40,10 +40,11 @@ fn refuse(mut stream: TcpStream) {
 
 /// Specification 11, 6.9.6 and specification 33: the PostgreSQL connection offers the hybrid
 /// post-quantum key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1, and a
-/// server that refuses its TLS handshake faults persistence at once. Catches a connection on the
-/// platform's own TLS library, whose groups differ from system to system (checklist G449b), and a
-/// refusal that rustls reports inside an I/O error taken for a lost connection, which persistence
-/// would retry until its retries run out.
+/// server that refuses its TLS handshake faults persistence at once, with a status that names the
+/// refusal. Catches a connection on the platform's own TLS library, whose groups differ from system
+/// to system (checklist G449b), a refusal that rustls reports inside an I/O error taken for a lost
+/// connection, which persistence would retry until its retries run out, and a status that names
+/// only the step (checklist G449f).
 #[test]
 fn the_postgresql_connection_offers_the_hybrid_first_and_a_refused_handshake_is_final() {
     let authority =
@@ -60,7 +61,39 @@ fn the_postgresql_connection_offers_the_hybrid_first_and_a_refused_handshake_is_
         matches!(error, PersistenceError::Commit(_)),
         "a refused TLS handshake is final: {error:?}"
     );
+    assert_eq!(
+        status_context(&error),
+        "PostgreSQL TLS handshake refused by the server"
+    );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}
+
+/// Specification 33: a server certificate that the connection refuses faults persistence at once,
+/// with a status that names why. The CA file holds another authority's certificate, which did not
+/// sign the server's. Catches a status that names only the step, `PostgreSQL connect with required
+/// TLS` (checklist G449f), and the client's refusal of the certificate retried until persistence's
+/// retries run out.
+#[test]
+fn a_refused_server_certificate_faults_persistence_with_its_reason() {
+    let another_authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/io/mqtt/tests/another-authority.pem");
+    let (address, server) = tls_server(agree_to_tls, |_| Ok(()));
+    let url = format!("postgresql://trust:secret@{address}/trust_logging");
+    let Err(error) = PostgreSqlDocumentSink::open(&url, "trust_logging", &another_authority) else {
+        panic!("the client refuses the server's certificate");
+    };
+    assert!(
+        matches!(error, PersistenceError::Commit(_)),
+        "a refused certificate is final: {error:?}"
+    );
+    assert_eq!(
+        status_context(&error),
+        "PostgreSQL TLS certificate issuer not trusted"
+    );
+    assert!(
+        result_of(address, server).is_err(),
+        "the client ends the handshake"
+    );
 }
 
 /// Specification 33: persistence requires authenticated TLS, so the connection requires TLS whatever

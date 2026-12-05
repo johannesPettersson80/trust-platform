@@ -2824,6 +2824,15 @@ this specification.
   - at least 30 frames per second while animating;
   - page load of 2 s or less from a running runtime.
 
+### 19.7 Source format
+
+The HMI's TypeScript and CSS files keep Prettier's format: the HMI Builder's and display's sources
+(`src/hmiBuilder`), the equipment files of the network canvas and the HMI's VS Code tests, the
+files that `npm run format:hmi` writes. CI's VS Code job checks them with `npm run
+format:hmi:check`, which reads the same files, after `npm ci` installs Prettier. A pull request
+that leaves one of them unformatted fails. (Until 5 December 2026, checklist G453, nothing ran the
+check, and five files lost the format.)
+
 ## 20. Decisions
 
 Recorded with the user on 1 October 2026:
