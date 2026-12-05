@@ -114,6 +114,7 @@ pub use hmi_operate::SESSION_COOKIE as HMI_SESSION_COOKIE;
 use hmi_operate::{handle_hmi_operate_route, HmiOperateContext, HmiOperateOutcome};
 use http_post_policy::{
     api_post_policy_check, json_body_error_response, post_to_runtime, read_json_body,
+    read_optional_json_body,
 };
 use ide::{IdeError, IdeRole, IdeSyncRequest, WebIdeFrontendTelemetry, WebIdeState};
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
@@ -177,7 +178,13 @@ const IDE_MONACO_BUNDLE_CSS: &str = include_str!("web/ui/assets/ide-monaco.20260
 const IDE_LOGO_SVG: &str = include_str!("web/ui/assets/logo.svg");
 const IDE_WASM_WORKER_JS: &str = include_str!("web/ui/wasm/worker.js");
 const IDE_WASM_CLIENT_JS: &str = include_str!("web/ui/wasm/analysis-client.js");
+/// The byte limit of a JSON request body (specification 11 §6.9.7).
 const MAX_JSON_REQUEST_BYTES: usize = 1_048_576;
+/// The byte limit of `POST /api/deploy`'s body (specification 11 §6.9.7): a program image of up to
+/// 64 MiB, the largest container a computer admits (specification 34 PORT-05), as base64, an HMI
+/// bundle, whose JSON form `POST /api/hmi/deploy` reads up to 128 MiB, and the sources and
+/// configuration.
+const MAX_DEPLOY_REQUEST_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebServerMode {

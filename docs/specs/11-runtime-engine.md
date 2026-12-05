@@ -7133,7 +7133,10 @@ deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
-refusal, and a refused rollback changes no link.
+refusal, and a refused rollback changes no link. Its body, `{"restart":
+<mode>}`, is optional: an empty body is the rollback without a restart, and a
+body that is not JSON is refused with HTTP 400 before anything rolls back
+(section 6.9.7).
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
@@ -8029,18 +8032,31 @@ before parsing or dispatch:
   415 and `contract_violation`.
 - A request without `Origin` is accepted only when its socket peer is
   loopback. A non-loopback or unavailable peer without `Origin` is rejected
-  with HTTP 403 and `permission_denied`.
+  with HTTP 403 and `permission_denied`. The HMI's write routes and value
+  streams are the exception: they accept a request without `Origin` from any
+  peer, as a program sends it (specification 39 §21.5 item 3).
 - A supplied Origin requires Host. The literal opaque origin `null` is denied.
   Otherwise, after ASCII case normalization and removal of at most one terminal
   slash, Origin must equal `<scheme>://<host>`, where the scheme is `https`
   exactly when web TLS is enabled and Host is the trimmed request Host value.
   Host, scheme, port, path, user-info, and prefix/suffix mismatches are denied;
   origin comparison never uses prefix matching.
-- JSON body admission is inclusive at the configured byte limit. Reading at
-  most one byte beyond that limit distinguishes an oversized body from a
-  malformed JSON body without unbounded allocation. A body of exactly the
-  limit is parsed; a larger body returns HTTP 413. Empty or malformed JSON
-  returns HTTP 400. Limit arithmetic is overflow-safe for every `usize` value.
+- JSON body admission is inclusive at the route's byte limit. The limit is
+  1 MiB, except for `POST /api/deploy`, whose body carries a program image of
+  up to 64 MiB, the largest container a computer admits (specification 34
+  PORT-05), as base64, an HMI bundle, whose JSON form `POST /api/hmi/deploy`
+  reads up to 128 MiB, and the sources and configuration: its limit is
+  256 MiB. Reading at most one byte beyond that limit distinguishes an
+  oversized body from a malformed JSON body without unbounded allocation. A
+  body of exactly the limit is parsed; a larger body returns HTTP 413 with
+  `contract_violation`. Empty or malformed JSON returns HTTP 400 with
+  `contract_violation`, except that `POST /api/rollback` takes an empty body
+  as the request without a restart (section 6.8.2). Limit arithmetic is
+  overflow-safe for every `usize` value. (3 December 2026: the deployment, the
+  rollback, `POST /api/setup/apply`, `POST /api/io/config`, `POST
+  /api/io/modbus-test` and `POST /api/io/mqtt-test` read their bodies without
+  a limit, and the rollback took a malformed body as the request without a
+  restart; checklist G430.)
 
 Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
 rules, with JSON required, before its session or authentication check: the
