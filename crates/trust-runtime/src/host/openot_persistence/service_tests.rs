@@ -130,15 +130,17 @@ fn service_rejects_missing_database_ca_before_worker_start() {
 
 /// Specification 33: a CA file that the selected backend cannot read rejects the start before any
 /// worker runs. SQL Server's client reads the file by its name's extension, `.pem`, `.crt` or
-/// `.der`, so a readable certificate named `database-ca.cer` is refused with the names it may
-/// have. Catches the name accepted at the start, which SQL Server's client then refuses as an I/O
-/// error at each connect, retried until the retries run out.
+/// `.der` in any case, so a readable certificate named `database-ca.cer` is refused with the names
+/// it may have, and the three names pass. Catches the name accepted at the start, which SQL
+/// Server's client then refuses as an I/O error at each connect, retried until the retries run
+/// out; a name of the three refused; and the rule applied to MySQL, whose client reads a CA file of
+/// any name.
 #[cfg(feature = "openot-database-sqlserver")]
 #[test]
 fn service_rejects_a_sql_server_ca_file_named_otherwise_than_it_reads_before_worker_start() {
     use crate::config::{
-        OpenOtPersistenceBackend, OpenOtPersistenceConfig, OpenOtPersistenceTlsMode,
-        OpenOtSqlServerPersistenceConfig,
+        OpenOtMySqlPersistenceConfig, OpenOtPersistenceBackend, OpenOtPersistenceConfig,
+        OpenOtPersistenceTlsMode, OpenOtSqlServerPersistenceConfig,
     };
 
     let root = trust_test_support::unique_temp_path(&format!(
@@ -192,18 +194,31 @@ fn service_rejects_a_sql_server_ca_file_named_otherwise_than_it_reads_before_wor
             root.join("database-ca.cer").display()
         )
     );
-    // The client reads the extension in any case, so `.PEM` is a name that it reads.
-    std::fs::rename(root.join("database-ca.cer"), root.join("database-ca.PEM"))
-        .expect("rename the CA file");
+    // The check reads the name and that the file can be read; the client then reads its content.
     let mut persistence = config.persistence.clone();
-    persistence
-        .sqlserver
-        .as_mut()
-        .expect("the SQL Server settings")
-        .ca_cert_path = Some("database-ca.PEM".into());
+    for name in ["database-ca.PEM", "database-ca.crt", "database-ca.DER"] {
+        std::fs::copy(root.join("database-ca.cer"), root.join(name)).expect("copy the CA file");
+        persistence
+            .sqlserver
+            .as_mut()
+            .expect("the SQL Server settings")
+            .ca_cert_path = Some(name.into());
+        assert!(
+            validate_database_ca(&persistence, &root).is_ok(),
+            "a CA file named {name} is read"
+        );
+    }
+    persistence.backend = Some(OpenOtPersistenceBackend::MySql);
+    persistence.sqlserver = None;
+    persistence.mysql = Some(OpenOtMySqlPersistenceConfig {
+        connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_CA_NAME_URL".into(),
+        database: "trust_logging".into(),
+        tls: OpenOtPersistenceTlsMode::Require,
+        ca_cert_path: Some("database-ca.cer".into()),
+    });
     assert!(
         validate_database_ca(&persistence, &root).is_ok(),
-        "a CA file named database-ca.PEM is read"
+        "MySQL's client reads a CA file named database-ca.cer"
     );
     std::fs::remove_dir_all(root).ok();
 }

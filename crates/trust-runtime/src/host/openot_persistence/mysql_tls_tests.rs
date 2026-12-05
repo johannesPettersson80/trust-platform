@@ -5,10 +5,14 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
+
+use super::super::tls_test_server::{result_of, tls_server};
 use super::MySqlDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -92,8 +96,30 @@ fn refuse(mut stream: TcpStream) {
     let _ = io::copy(&mut stream, &mut io::sink());
 }
 
-fn authority() -> std::path::PathBuf {
+fn authority() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem")
+}
+
+/// The MQTT tests' certificate file `name`: `another-authority.pem`, a certificate of an authority
+/// that did not sign the server's, or `two-authorities.pem`, that certificate and then the server's.
+fn mqtt_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/io/mqtt/tests")
+        .join(name)
+}
+
+/// The URL of a port that nothing listens on, whose refused connection persistence retries.
+fn closed_port_url() -> String {
+    let address = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a closed port");
+    format!("mysql://trust:secret@{address}/trust_logging")
+}
+
+fn test_directory(name: &str) -> PathBuf {
+    let root = trust_test_support::unique_temp_path(&format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("the test's directory");
+    root
 }
 
 /// Specification 11, 6.9.6 and specification 33: the MySQL connection offers the hybrid
@@ -133,25 +159,35 @@ fn a_connection_lost_in_the_tls_handshake_is_retried() {
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }
 
-/// Specification 33: a CA file that holds no certificate, or a PEM section that cannot be read, faults
-/// persistence before any connection, as PostgreSQL's does. Catches an empty file, with which the
-/// mysql crate would trust only the authorities built into it, and a malformed PEM section, which
-/// the crate reports as an I/O error that it counts as a connectivity error, retried until
-/// persistence's retries run out. The URL names a closed port, so a check left to the crate would
-/// end in a refused connection, which is retried.
+/// Specification 33: a CA file that holds no certificate, a PEM section that cannot be read, or a
+/// certificate that rustls cannot take as a trust anchor faults persistence before any connection,
+/// as PostgreSQL's does. Catches an empty file, with which the mysql crate would trust only the
+/// authorities built into it; a malformed PEM section, which the crate reports as an I/O error that
+/// it counts as a connectivity error, retried until persistence's retries run out; and a section
+/// that holds no certificate, or a file without certificate sections, which the crate takes for one
+/// DER certificate, both of which the crate refuses only after a server answers. The URL names a
+/// closed port, so a check left to the crate would end in a refused connection, which is retried.
 #[test]
 fn a_ca_file_without_a_readable_certificate_faults_before_any_connection() {
-    let address = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a closed port");
-    let url = format!("mysql://trust:secret@{address}/trust_logging");
-    let root = trust_test_support::unique_temp_path(&format!(
-        "trust-mysql-ca-file-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&root).expect("the test's directory");
+    let url = closed_port_url();
+    let root = test_directory("trust-mysql-ca-file");
     let malformed = b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n";
-    for (name, content) in [("empty.pem", &b""[..]), ("malformed.pem", &malformed[..])] {
+    let not_a_certificate = b"-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+    let certificate_then_malformed = [
+        std::fs::read(authority()).expect("the fixture certificate"),
+        malformed.to_vec(),
+    ]
+    .concat();
+    for (name, content) in [
+        ("empty.pem", &b""[..]),
+        ("malformed.pem", &malformed[..]),
+        (
+            "certificate-then-malformed.pem",
+            &certificate_then_malformed[..],
+        ),
+        ("not-a-certificate.pem", &not_a_certificate[..]),
+        ("no-sections.pem", &b"not a certificate\n"[..]),
+    ] {
         let path = root.join(name);
         std::fs::write(&path, content).expect("write the CA file");
         let Err(PersistenceError::Commit(message)) =
@@ -206,5 +242,60 @@ fn a_server_without_tls_faults_persistence() {
             .windows(b"trust".len())
             .any(|window| window == b"trust"),
         "the client sends its login without TLS: {after:?}"
+    );
+}
+
+/// Specification 33 and the mysql crate: a CA file without certificate sections is one DER
+/// certificate, as the crate reads it, so a DER certificate passes the check of the file and the
+/// connection goes on to the server. The URL names a closed port, whose refused connection is
+/// retried. Catches a check that refuses a CA file that the crate takes.
+#[test]
+fn a_ca_file_of_one_der_certificate_is_taken_as_the_mysql_crate_takes_it() {
+    let url = closed_port_url();
+    let root = test_directory("trust-mysql-der-ca-file");
+    let path = root.join("authority.der");
+    let certificate = CertificateDer::from_pem_file(authority()).expect("the fixture certificate");
+    std::fs::write(&path, certificate.as_ref()).expect("write the CA file");
+    let opened = MySqlDocumentSink::open(&url, "trust_logging", &path);
+    assert!(
+        matches!(opened, Err(PersistenceError::Connection(_))),
+        "a DER CA file goes on to the connection: {opened:?}"
+    );
+    std::fs::remove_dir_all(root).expect("remove the test's directory");
+}
+
+/// Specification 11, 6.9.6: the MySQL connection trusts every certificate of its CA file. A file
+/// that holds another authority's certificate first and the server's after it verifies the server,
+/// whose TLS handshake completes. Catches a CA file read for its first certificate alone.
+#[test]
+fn the_mysql_connection_trusts_every_certificate_of_its_ca_file() {
+    let (address, server) = tls_server(agree_to_tls, |_| Ok(()));
+    let url = format!("mysql://trust:secret@{address}/trust_logging");
+    let opened =
+        MySqlDocumentSink::open(&url, "trust_logging", &mqtt_fixture("two-authorities.pem"));
+    assert!(opened.is_err(), "the server closes after the handshake");
+    assert_eq!(result_of(address, server), Ok(()));
+}
+
+/// Specification 33: a server certificate that the MySQL connection refuses faults persistence at
+/// once. The CA file holds another authority's certificate, which did not sign the server's.
+/// Catches a classification that faults on the server's refusal alone and retries the client's own
+/// refusal of the certificate until persistence's retries run out.
+#[test]
+fn a_server_certificate_that_the_mysql_connection_refuses_faults_persistence() {
+    let (address, server) = tls_server(agree_to_tls, |_| Ok(()));
+    let url = format!("mysql://trust:secret@{address}/trust_logging");
+    let opened = MySqlDocumentSink::open(
+        &url,
+        "trust_logging",
+        &mqtt_fixture("another-authority.pem"),
+    );
+    assert!(
+        matches!(opened, Err(PersistenceError::Commit(_))),
+        "a refused certificate is final: {opened:?}"
+    );
+    assert!(
+        result_of(address, server).is_err(),
+        "the client ends the handshake"
     );
 }

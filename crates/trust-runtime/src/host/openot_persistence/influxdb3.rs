@@ -2,13 +2,14 @@ use std::{fs, path::Path};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use ureq::{
-    tls::{parse_pem, PemItem, RootCerts},
+    tls::{Certificate, RootCerts},
     Agent,
 };
 
+use super::ca_file::ca_certificates;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
-use super::tls_failure::is_tls_failure;
+use super::tls_failure::is_final_tls_failure;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const MAX_DELIVERY_PARTS_PER_PASS: i64 = 2_048;
@@ -554,20 +555,13 @@ impl InfluxDb3DocumentSink {
 /// The agent of InfluxDB 3's requests: rustls trusting every certificate of the CA file `ca_pem`,
 /// and those alone (specification 11, 6.9.6).
 fn tls_agent(ca_pem: &[u8]) -> Result<Agent, PersistenceError> {
-    let unreadable = |reason: &dyn std::fmt::Display| {
-        PersistenceError::Commit(format!("InfluxDB 3 parse CA certificate: {reason}"))
-    };
-    let certificates = parse_pem(ca_pem)
-        .filter_map(|item| match item {
-            Ok(PemItem::Certificate(certificate)) => Some(Ok(certificate)),
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| unreadable(&error))?;
-    if certificates.is_empty() {
-        return Err(unreadable(&"the file holds no certificate"));
-    }
+    let certificates = ca_certificates(ca_pem)
+        .map_err(|reason| {
+            PersistenceError::Commit(format!("InfluxDB 3 parse CA certificate: {reason}"))
+        })?
+        .iter()
+        .map(|certificate| Certificate::from_der(certificate.as_ref()).to_owned())
+        .collect::<Vec<_>>();
     let tls = crate::security::https_tls_config()
         .root_certs(RootCerts::new_with_certs(&certificates))
         .build();
@@ -931,13 +925,15 @@ fn decode_u64(bytes: &[u8], context: &str) -> Result<u64, PersistenceError> {
 fn spool_error(context: &'static str) -> impl FnOnce(rusqlite::Error) -> PersistenceError {
     move |error| PersistenceError::Commit(format!("InfluxDB 3 {context}: {error}"))
 }
+
 /// A failed request. A lost connection is retried; a received answer is not, and neither is a
 /// refused TLS handshake or certificate (specification 33), which reaches ureq inside an I/O error,
-/// as the handshake runs in the connection's I/O.
+/// as the handshake runs in the connection's I/O. A certificate outside its validity and the
+/// server's `internal_error` alert are retried (`is_final_tls_failure`).
 fn http_error(context: &'static str) -> impl FnOnce(ureq::Error) -> PersistenceError {
     move |error| {
         let retryable = match &error {
-            ureq::Error::Io(io) => !is_tls_failure(io),
+            ureq::Error::Io(io) => !is_final_tls_failure(io),
             ureq::Error::Timeout(_)
             | ureq::Error::HostNotFound
             | ureq::Error::ConnectionFailed

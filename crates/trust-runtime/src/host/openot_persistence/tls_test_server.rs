@@ -1,6 +1,13 @@
 //! A database server with TLS for one connection, for the tests of the database connections' TLS
-//! (specification 11, 6.9.6). It presents the test certificate, which names 127.0.0.1 and is signed
-//! with SHA-256 and RSA.
+//! (specification 11, 6.9.6). It presents a certificate of `tests/fixtures/tls`, each signed with
+//! SHA-256 and RSA by the key `server-key.pem` and naming localhost, 127.0.0.1 and ::1:
+//! - `server-cert.pem`, valid from 2026 to 2036;
+//! - `not-yet-valid-cert.pem`, valid from the year 9000, made with OpenSSL 3.5 as `openssl req
+//!   -x509 -key server-key.pem -sha256 -not_before 90000101000000Z -not_after 99991231235959Z`
+//!   with the subject `CN=localhost` and the extensions of `server-cert.pem`.
+//!
+//! `src/io/mqtt/tests/another-authority.pem` holds a certificate of an authority that signed
+//! neither, and `two-authorities.pem` that certificate and then `server-cert.pem`.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -12,16 +19,28 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-/// Starts the server: `before` answers what the client says before its TLS handshake, as
-/// PostgreSQL's SSLRequest, the server completes the handshake, and `then` runs over TLS.
+/// Starts the server presenting `server-cert.pem`: `before` answers what the client says before
+/// its TLS handshake, as PostgreSQL's SSLRequest, the server completes the handshake, and `then`
+/// runs over TLS.
 pub(super) fn tls_server<T: Send + 'static>(
     before: impl FnOnce(TcpStream) -> Result<TcpStream, String> + Send + 'static,
     then: impl FnOnce(&mut StreamOwned<ServerConnection, TcpStream>) -> Result<T, String>
         + Send
         + 'static,
 ) -> (SocketAddr, JoinHandle<Result<T, String>>) {
+    tls_server_presenting("server-cert.pem", before, then)
+}
+
+/// Starts the server as [`tls_server`] does, presenting the fixture certificate `certificate`.
+pub(super) fn tls_server_presenting<T: Send + 'static>(
+    certificate: &str,
+    before: impl FnOnce(TcpStream) -> Result<TcpStream, String> + Send + 'static,
+    then: impl FnOnce(&mut StreamOwned<ServerConnection, TcpStream>) -> Result<T, String>
+        + Send
+        + 'static,
+) -> (SocketAddr, JoinHandle<Result<T, String>>) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
-    let chain = CertificateDer::pem_file_iter(fixtures.join("server-cert.pem"))
+    let chain = CertificateDer::pem_file_iter(fixtures.join(certificate))
         .expect("read the server's certificate")
         .collect::<Result<Vec<_>, _>>()
         .expect("parse the server's certificate");

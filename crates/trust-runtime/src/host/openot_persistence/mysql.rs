@@ -4,9 +4,10 @@ use mysql::{params, prelude::Queryable, Conn, Opts, OptsBuilder, SslOpts, TxOpts
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
 
+use super::ca_file::check_trust_anchors;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
-use super::tls_failure::is_tls_failure;
+use super::tls_failure::is_final_tls_failure;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -688,39 +689,44 @@ pub(super) fn mysql_error(context: &'static str, error: mysql::Error) -> Persist
     }
 }
 
-/// Reads the CA file before the mysql crate does when it connects, and refuses what the crate would
-/// take without a certificate or report as an I/O error, which it counts as a connectivity error
-/// that persistence would retry (specification 33): an empty file, with which the connection would
-/// trust only the authorities built into the crate, and a malformed PEM section. The crate reads a
-/// file without PEM sections as one DER certificate, and refuses one that is not as a TLS error.
+/// Reads the CA file as the mysql crate reads it when it connects, and refuses what the crate would
+/// take without a certificate or refuse only when a server answers, with an error that it counts as
+/// a connectivity error, which persistence would retry (specification 33): an empty file, with which
+/// the connection would trust only the authorities built into the crate, a malformed PEM section,
+/// and a certificate that rustls cannot take as a trust anchor. As the crate does, it takes a file
+/// without certificate sections for one DER certificate.
 fn check_ca_file(ca_cert_path: &Path) -> Result<(), PersistenceError> {
-    let ca_pem = std::fs::read(ca_cert_path)
+    let ca_file = std::fs::read(ca_cert_path)
         .map_err(|error| PersistenceError::Commit(format!("MySQL read CA certificate: {error}")))?;
     let unreadable = |reason: &dyn std::fmt::Display| {
         PersistenceError::Commit(format!("MySQL parse CA certificate: {reason}"))
     };
-    if ca_pem.is_empty() {
-        return Err(unreadable(&"the file holds no certificate"));
-    }
-    CertificateDer::pem_slice_iter(&ca_pem)
+    let mut certificates = CertificateDer::pem_slice_iter(&ca_file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unreadable(&error))?;
-    Ok(())
+    if certificates.is_empty() && !ca_file.is_empty() {
+        certificates.push(CertificateDer::from(ca_file));
+    }
+    if certificates.is_empty() {
+        return Err(unreadable(&"the file holds no certificate"));
+    }
+    check_trust_anchors(&certificates).map_err(|reason| unreadable(&reason))
 }
 
 /// A failed connect (specification 33). A server that refuses the TLS handshake, one whose
 /// certificate rustls refuses and one without TLS fault persistence at once, as a refused login
-/// does, while a connection lost in the handshake is retried. The mysql crate counts all of them as
-/// connectivity errors: it reports a TLS setting that it cannot build as its TLS error, a server
-/// without TLS as a driver error, and rustls's refusal, which comes when the handshake runs on the
-/// connection's first packet, inside the I/O error of its packet codec, through which every read and
-/// write of the connection passes.
+/// does, while a connection lost in the handshake is retried, as are a certificate outside its
+/// validity and the server's `internal_error` alert (`is_final_tls_failure`). The mysql crate
+/// counts all of them as connectivity errors: it reports a TLS setting that it cannot build as its
+/// TLS error, a server without TLS as a driver error, and rustls's refusal, which comes when the
+/// handshake runs on the connection's first packet, inside the I/O error of its packet codec,
+/// through which every read and write of the connection passes.
 fn mysql_connect_error(error: mysql::Error) -> PersistenceError {
     let final_tls = match &error {
         mysql::Error::TlsError(_)
         | mysql::Error::DriverError(mysql::DriverError::TlsNotSupported) => true,
         mysql::Error::CodecError(codec) => {
-            std::error::Error::source(codec).is_some_and(is_tls_failure)
+            std::error::Error::source(codec).is_some_and(is_final_tls_failure)
         }
         _ => false,
     };

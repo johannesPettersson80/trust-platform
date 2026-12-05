@@ -1,5 +1,12 @@
 //! Backend-neutral host contracts for OpenOT document persistence.
 
+#[cfg(any(
+    feature = "openot-database-postgresql",
+    feature = "openot-database-timescaledb",
+    feature = "openot-database-mysql",
+    feature = "openot-database-influxdb3",
+))]
+mod ca_file;
 mod consumer;
 mod contracts;
 mod factory;
@@ -84,6 +91,7 @@ mod tls_failure;
     any(
         feature = "openot-database-postgresql",
         feature = "openot-database-timescaledb",
+        feature = "openot-database-mysql",
         feature = "openot-database-influxdb3",
     )
 ))]

@@ -215,3 +215,96 @@ fn a_ca_file_without_a_certificate_is_refused() {
         );
     }
 }
+
+/// Specification 11, 6.9.6 and specification 33: a CA file with a certificate section that rustls
+/// cannot take as a trust anchor faults persistence, as PostgreSQL's does, also beside a
+/// certificate that it can take. Catches the section left out of the trust store without a word,
+/// as ureq leaves it, after which the server's certificate would be refused only when the
+/// connection reaches the server, or never if the other certificate signed it.
+#[test]
+fn a_ca_file_section_that_is_not_a_certificate_is_refused() {
+    let certificate = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem"),
+    )
+    .expect("the fixture certificate");
+    let not_a_certificate = b"-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+    for pem in [
+        not_a_certificate.to_vec(),
+        [certificate, not_a_certificate.to_vec()].concat(),
+    ] {
+        let Err(PersistenceError::Commit(message)) = super::tls_agent(&pem) else {
+            panic!("a CA file with a section that is not a certificate is refused");
+        };
+        assert!(
+            message.starts_with("InfluxDB 3 parse CA certificate: ")
+                && message != "InfluxDB 3 parse CA certificate: the file holds no certificate",
+            "{message}"
+        );
+    }
+}
+
+/// Specification 33: a server certificate that the connection refuses faults persistence at once.
+/// The CA file holds another authority's certificate, which did not sign the server's. Catches a
+/// classification that faults on the server's refusal alone and retries the client's own refusal
+/// of the certificate until persistence's retries run out.
+#[test]
+fn a_server_certificate_that_the_connection_refuses_faults_persistence() {
+    use super::super::tls_test_server::{result_of, tls_server};
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-influxdb3-refused-certificate-{}",
+        std::process::id()
+    ));
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/io/mqtt/tests/another-authority.pem");
+    let (address, server) = tls_server(Ok, |_| Ok(()));
+    let opened = InfluxDb3DocumentSink::open(
+        &format!("https://{address}"),
+        "token",
+        "plant",
+        &root.join("spool/spool.sqlite3"),
+        &authority,
+    );
+    assert!(
+        matches!(opened, Err(PersistenceError::Commit(_))),
+        "a refused certificate is final: {opened:?}"
+    );
+    assert!(
+        result_of(address, server).is_err(),
+        "the client ends the handshake"
+    );
+    std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}
+
+/// Specification 33: a server certificate that is not yet valid is retried, as the PLC may set its
+/// clock only after it starts. The server presents a certificate valid from the year 9000, which
+/// the CA file holds. Catches a classification that faults persistence on a certificate refused
+/// for the time alone, which a later attempt accepts once the clock is set.
+#[test]
+fn a_server_certificate_not_yet_valid_is_retried() {
+    use super::super::tls_test_server::{result_of, tls_server_presenting};
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-influxdb3-not-yet-valid-{}",
+        std::process::id()
+    ));
+    let certificate =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/not-yet-valid-cert.pem");
+    let (address, server) = tls_server_presenting("not-yet-valid-cert.pem", Ok, |_| Ok(()));
+    let opened = InfluxDb3DocumentSink::open(
+        &format!("https://{address}"),
+        "token",
+        "plant",
+        &root.join("spool/spool.sqlite3"),
+        &certificate,
+    );
+    assert!(
+        matches!(opened, Err(PersistenceError::Connection(_))),
+        "a certificate not yet valid is retried: {opened:?}"
+    );
+    assert!(
+        result_of(address, server).is_err(),
+        "the client ends the handshake"
+    );
+    std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}
