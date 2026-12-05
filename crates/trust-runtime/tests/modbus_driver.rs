@@ -22,7 +22,9 @@ mod wiring;
 #[path = "modbus_driver/bounds.rs"]
 mod bounds;
 
-use modbus_support::{start_delayed_modbus_server, start_modbus_server, ModbusTestState};
+use modbus_support::{
+    start_delayed_modbus_server, start_modbus_server, ModbusTestState, EVERY_REQUEST,
+};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
 use trust_runtime::io::{IoAddress, IoDriver, IoSafeState, ModbusTcpDriver};
@@ -763,7 +765,10 @@ fn modbus_safe_state_handoff_reports_unconfirmed_worker_delivery() {
 /// deadline on a loaded system reads `modbus input refresh pending` (specification 11, "Modbus
 /// default-fault and deadline integrity"), and a later read takes the server's answer: on
 /// 12 November 2026 a Windows runner gave the pending error where a test expected the server's
-/// exception. Reads for up to five seconds.
+/// exception. Reads for up to five seconds. Each read is a refresh of its own, a request on the
+/// wire, so a test that reads with it gives its server [`EVERY_REQUEST`]: a server that answered
+/// two requests had closed its connection by the write that followed such reads, on a Windows
+/// runner (checklist W63).
 fn read_settled(driver: &mut ModbusTcpDriver, inputs: &mut [u8]) -> Result<(), RuntimeError> {
     let pending = RuntimeError::IoTransport("modbus input refresh pending".into());
     let deadline = Instant::now() + StdDuration::from_secs(5);
@@ -787,7 +792,7 @@ fn modbus_exception_is_not_reported_as_generic_transport() {
         vec![0u16; 1],
         vec![0u16; 1],
     )));
-    let addr = start_modbus_server(state, 1);
+    let addr = start_modbus_server(state, EVERY_REQUEST);
     let params: toml::Value = toml::from_str(&format!(
         "address = \"{addr}\"\nunit_id = 1\ninput_start = 7\noutput_start = 0\n"
     ))

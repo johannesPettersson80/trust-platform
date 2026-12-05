@@ -16,6 +16,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -29,22 +30,44 @@ except ModuleNotFoundError:  # Direct `python scripts/...` execution.
 
 EXCEPTIONS = Path("editors/vscode/audit-exceptions.toml")
 
+#: The pauses, in seconds, before the second and the third attempt of an audit whose request to the registry failed.
+RETRY_PAUSES = (15, 30)
+
 
 def npm_program() -> str:
     return "npm.cmd" if sys.platform == "win32" else "npm"
 
 
-def run_audit(root: Path) -> dict:
-    """npm's audit report for the lockfile. npm exits non-zero when it reports advisories, so the report decides."""
-    result = subprocess.run([npm_program(), "audit", "--json"], cwd=root / "editors/vscode", capture_output=True,
-                            text=True)
-    try:
-        report = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise ReleaseEvidenceError(f"npm audit did not answer its JSON report: {exc}") from exc
-    if not isinstance(report, dict) or "error" in report or not isinstance(report.get("vulnerabilities"), dict):
-        raise ReleaseEvidenceError(f"npm audit did not answer its report: {str(report)[:300]}")
-    return report
+def request_failed(report: object) -> bool:
+    """Whether npm's answer says that its request to the registry failed, as `request to <url> failed, reason: read
+    ECONNRESET` (3 December 2026) or `... reason: getaddrinfo ENOTFOUND` (8 November 2026), rather than that the audit
+    itself went wrong."""
+    message = str(report.get("message", "")) if isinstance(report, dict) else ""
+    return message.startswith("request to ") and " failed, reason: " in message
+
+
+def run_audit(root: Path, pause=time.sleep) -> dict:
+    """npm's audit report for the lockfile. npm exits non-zero when it reports advisories, so the report decides. A
+    request to the registry that failed is asked again after 15 and then 30 seconds, three attempts in all, so that one
+    lost connection does not fail the check; any other answer is judged at once."""
+    attempt = 1
+    while True:
+        result = subprocess.run([npm_program(), "audit", "--json"], cwd=root / "editors/vscode", capture_output=True,
+                                text=True)
+        try:
+            report = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise ReleaseEvidenceError(f"npm audit did not answer its JSON report: {exc}") from exc
+        if attempt <= len(RETRY_PAUSES) and request_failed(report):
+            wait = RETRY_PAUSES[attempt - 1]
+            print(f"check_npm_audit: attempt {attempt} of {len(RETRY_PAUSES) + 1}: npm's request to the registry "
+                  f"failed, asking again in {wait} s: {str(report)[:300]}", file=sys.stderr)
+            pause(wait)
+            attempt += 1
+            continue
+        if not isinstance(report, dict) or "error" in report or not isinstance(report.get("vulnerabilities"), dict):
+            raise ReleaseEvidenceError(f"npm audit did not answer its report: {str(report)[:300]}")
+        return report
 
 
 def advisories(report: dict) -> dict[str, set[str]]:

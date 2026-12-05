@@ -3,26 +3,24 @@
 use serde::Serialize;
 use trust_hir::symbols::ParamDirection;
 
-use super::catalogue::{Catalogue, ComponentDef};
-use super::member_paths::{
-    find_ignoring_case as find, resolve_member, resolve_member_with, MemberPath,
-};
+use super::catalogue::{Catalogue, ComponentDef, ValueKind};
+use super::member_paths::{find_ignoring_case as find, MemberPath};
 use super::page_files::{HmiBinding, HmiBindingDirection, HmiObject, HmiPage, MODE_NAMES};
-use super::write_value::enumeration_values;
-use crate::debug::dap::value_type_name;
-use crate::memory::VariableStorage;
 use crate::program_model::{FunctionBlockBase, VarDef};
 use crate::runtime::RuntimeMetadata;
-use crate::value::Value;
 
 mod attachments;
 mod faceplate_fields;
 mod pairs;
 mod placed;
+mod program;
+mod running;
 
 pub use faceplate_fields::{check_faceplate, field_problems, without_fields};
 pub use pairs::{block_named, check_pair, PairProblem, PairProgram};
 pub use placed::check_placements;
+pub use program::{CheckedProgram, Held, Named, Program};
+pub use running::RunningProgram;
 mod pipes;
 
 #[cfg(test)]
@@ -31,6 +29,10 @@ mod attachment_tests;
 mod pair_tests;
 #[cfg(test)]
 mod pipe_tests;
+#[cfg(test)]
+mod running_configured_tests;
+#[cfg(test)]
+pub(crate) mod running_tests;
 #[cfg(test)]
 mod tests;
 
@@ -54,24 +56,16 @@ pub struct BindingProblem {
 pub fn check_page(
     page: &HmiPage,
     catalogue: &Catalogue,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Vec<BindingProblem> {
-    check_page_with_remote(
-        page,
-        catalogue,
-        metadata,
-        storage,
-        &std::collections::BTreeMap::new(),
-    )
+    check_page_with_remote(page, catalogue, program, &std::collections::BTreeMap::new())
 }
 
 /// Checks against explicitly supplied, fresh owner catalogue entries as well as local metadata.
 pub fn check_page_with_remote(
     page: &HmiPage,
     catalogue: &Catalogue,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
     remote: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Vec<BindingProblem> {
     let mut problems = Vec::new();
@@ -84,20 +78,13 @@ pub fn check_page_with_remote(
             ));
             continue;
         };
-        problems.extend(placed::check_placed(object, storage));
+        problems.extend(placed::check_placed(object, program));
         if let Some(command) = &object.command {
             let checked = (|| -> Result<(), String> {
                 if component.category != super::catalogue::ComponentCategory::Control {
                     return Err("only an operator control may declare a capability command".into());
                 }
-                let path = MemberPath::parse(&command.instance)?;
-                let Some(Value::Instance(id)) = resolve_member(&path, storage) else {
-                    return Err("command target is not a PLC instance".into());
-                };
-                let instance = storage
-                    .get_instance(*id)
-                    .ok_or("command instance is unavailable")?;
-                super::commands::capability_checks::check(metadata, &instance.type_name, command)
+                program.check_command(&MemberPath::parse(&command.instance)?, command)
             })();
             if let Err(message) = checked {
                 problems.push(problem(object, Some("command"), message));
@@ -105,26 +92,22 @@ pub fn check_page_with_remote(
         }
         for (property, binding) in &object.bind {
             if let Some(quality) = &binding.quality
-                && let Err(message) = check_quality(quality, storage, remote)
+                && let Err(message) = check_quality(quality, program, remote)
             {
                 problems.push(problem(object, Some(property), message));
             }
             if let Err(message) =
                 check_direction(component, property, binding, object.command.is_some())
                     .and_then(|()| {
-                        check_binding_with_remote(
-                            component, property, binding, metadata, storage, remote,
-                        )
+                        check_binding_with_remote(component, property, binding, program, remote)
                     })
-                    .and_then(|()| check_choices(object, property, binding, metadata, storage))
+                    .and_then(|()| check_choices(object, property, binding, program))
             {
                 problems.push(problem(object, Some(property), message));
             }
         }
     }
-    problems.extend(pipes::check_pipes(
-        page, catalogue, metadata, storage, remote,
-    ));
+    problems.extend(pipes::check_pipes(page, catalogue, program, remote));
     problems.extend(attachments::check_attachments(page, catalogue));
     problems
 }
@@ -170,7 +153,7 @@ fn problem(object: &HmiObject, property: Option<&str>, message: String) -> Bindi
 
 fn check_quality(
     quality: &str,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
     remote: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<(), String> {
     let path = MemberPath::parse(quality)?;
@@ -184,8 +167,11 @@ fn check_quality(
                     .any(|kind| kind == "boolean" || kind == "enumeration")
             })
     } else {
-        resolve_member(&path, storage)
-            .is_some_and(|value| matches!(value, Value::Bool(_) | Value::Enum(_)))
+        matches!(
+            program.named(&path),
+            Some(Named::Value(held))
+                if held.is(ValueKind::Boolean) || held.is(ValueKind::Enumeration)
+        )
     };
     if valid {
         Ok(())
@@ -230,8 +216,7 @@ pub(super) fn check_binding_with_remote(
     component: &ComponentDef,
     property: &str,
     binding: &HmiBinding,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
     remote: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<(), String> {
     let kind = &component.kind;
@@ -270,28 +255,33 @@ pub(super) fn check_binding_with_remote(
         }
         return Ok(());
     }
-    let mut write_block = global_write_block(metadata, &path.root);
-    let value = resolve_member_with(&path, storage, |type_name, member| {
-        if write_block.is_none() {
-            write_block = member_write_block(metadata, type_name, member);
-        }
-    })
-    .ok_or_else(|| format!("\"{}\" is not a variable of the program", binding.path))?;
-    if !rule.accepts.iter().any(|accepted| accepted.matches(value)) {
+    let named = program
+        .named(&path)
+        .ok_or_else(|| format!("\"{}\" is not a variable of the program", binding.path))?;
+    // No kind of value is an instance.
+    let taken = match &named {
+        Named::Value(held) => rule.accepts.iter().any(|accepted| held.is(*accepted)),
+        Named::Instance(_) => false,
+    };
+    if !taken {
         let needed = rule
             .accepts
             .iter()
             .map(|accepted| accepted.words())
             .collect::<Vec<_>>()
             .join(" or ");
-        let actual = value_type_name(value).unwrap_or_else(|| "a value".to_string());
+        let actual = match &named {
+            Named::Value(held) => held.type_name().to_string(),
+            // As the debugger names an instance's type.
+            Named::Instance(_) => "INSTANCE".to_string(),
+        };
         return Err(format!(
             "\"{}\" is {actual}; a {kind}'s {property} needs {needed}",
             binding.path
         ));
     }
     if binding.direction != HmiBindingDirection::Read
-        && let Some(reason) = write_block
+        && let Some(reason) = program.write_block(&path)
     {
         return Err(format!(
             "\"{}\" {reason} and cannot be written",
@@ -307,8 +297,7 @@ fn check_choices(
     object: &HmiObject,
     property: &str,
     binding: &HmiBinding,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Result<(), String> {
     let own: Vec<&str> = object
         .options
@@ -325,15 +314,13 @@ fn check_choices(
     let Ok(path) = MemberPath::parse(&binding.path) else {
         return Ok(());
     };
-    let Some(Value::Enum(value)) = resolve_member(&path, storage) else {
+    let Some(Named::Value(held)) = program.named(&path) else {
         return Ok(());
     };
-    let type_name = value.type_name();
-    let registry = metadata.registry();
-    let Some(values) = registry
-        .lookup(type_name)
-        .and_then(|id| enumeration_values(registry, id))
-    else {
+    let Some(type_name) = held.enumeration() else {
+        return Ok(());
+    };
+    let Some(values) = program.enumeration_values(type_name) else {
         return Ok(());
     };
     match offered.iter().find(|option| {

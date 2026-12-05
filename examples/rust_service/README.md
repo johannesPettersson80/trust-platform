@@ -21,7 +21,9 @@ values only while the service's heartbeat says it runs, and falls back to a safe
   simulated I/O.
 - Rust from [rustup](https://rustup.rs), with the linker it names for your computer. The service is an
   ordinary Rust program that you build with your own Rust, and its first build downloads its crates,
-  `trust-service` among them, from crates.io. truST's toolchain builds programs, not services.
+  `trust-service` among them, from crates.io. truST's toolchain builds programs, not services. The
+  first build also compiles aws-lc-rs, the cryptography of the service's HTTPS, with the C compiler
+  that comes with that linker.
 - Three terminals in the project's folder, and about 25 minutes.
 
 ## Step by step
@@ -128,7 +130,11 @@ not compile. The token's role, Engineer, lets the service write at all; a Viewer
   `service.set(plant::Heater::target, &70.0)` in `main.rs`: it does not compile, as `Heater.target` is
   not in `writes`.
 - Use a real price source: set the environment variable `PRICE_SOURCE` to its URL before `cargo run`,
-  and change `parse` in `price-service/src/price.rs` to read its answer.
+  and change `parse` in `price-service/src/price.rs` to read its answer. An `https` source gets the
+  hybrid post-quantum key exchange X25519MLKEM768 first, as truST's own connections do, so that an
+  answer recorded today cannot be read later with a quantum computer: `fetch` gives ureq the
+  aws-lc-rs provider of rustls in place of ureq's default, ring, which offers classical key exchange
+  only. A test in `price-service/src/price/tests.rs` checks what the fetch offers.
 - Run the service as a plant does, under the computer's service manager, so that it starts at every
   boot and again 2 s after it ends: `cargo build --release --manifest-path price-service/Cargo.toml`,
   then `trust-dev service install price`. It needs root, or an administrator on Windows; without them
@@ -144,7 +150,8 @@ not compile. The token's role, Engineer, lets the service write at all; a Viewer
 | `trust.toml` | the service `price`: its package, token file, heartbeat period and `writes` |
 | `runtime.toml` | the runtime's settings; it keeps its platform's default control endpoint |
 | `price-service/src/main.rs` | the service: connect, fetch, write, heartbeat |
-| `price-service/src/price.rs` | the price source's answer and the setpoint rule, with their tests |
+| `price-service/src/price.rs` | the price fetch, the source's answer and the setpoint rule |
+| `price-service/src/price/tests.rs` | their tests, the fetch's key exchange among them |
 | `price-service/src/plant.rs` | the bindings, which `trust-dev service bindings` writes |
 | `price-service/examples/stand_in_source.rs` | the stand-in for a price source |
 | `price-service/Cargo.toml` | the service's crate, with `trust-service` at this release's version |

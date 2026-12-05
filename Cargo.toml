@@ -20,6 +20,7 @@ members = [
     "crates/trust-plc-macros",
     "crates/trust-plc-mem",
     "crates/trust-runtime-services",
+    "crates/trust-signer",
     "crates/trust-service",
     "crates/trust-sim",
     "crates/trust-platform-stm32",
@@ -166,6 +167,7 @@ trust-ads-core = { path = "crates/trust-ads-core" }
 trust-ads-server = { path = "crates/trust-ads-server" }
 verification-cases = { path = "crates/verification-cases" }
 trust-runtime-core = { path = "crates/trust-runtime-core", default-features = false }
+trust-signer = { path = "crates/trust-signer" }
 trust-plc-abi = { path = "crates/trust-plc-abi", version = "=0.44.1" }
 trust-plc-decl = { path = "crates/trust-plc-decl", version = "=0.44.1" }
 trust-plc-lib = { path = "crates/trust-plc-lib", version = "=0.44.1" }
@@ -217,6 +219,17 @@ debug = 1
 incremental = true
 
 [profile.dev.package.insta]
+opt-level = 3
+
+# The signer of program images and the SHA-2 it hashes with, optimized in the dev profile too, which
+# the test profile inherits; release builds are optimized anyway (specification 44 §5.11, checklist
+# G450c). Cargo optimizes crate by crate, and the SLH-DSA library's generic code compiles in
+# trust-signer: unoptimized, with sha2, one signature took 10.6 s on the builder, against 0.3 s
+# optimized. The sha2 override holds for every crate of the workspace that hashes with it.
+[profile.dev.package.trust-signer]
+opt-level = 3
+
+[profile.dev.package.sha2]
 opt-level = 3
 
 [profile.dev.package.similar]

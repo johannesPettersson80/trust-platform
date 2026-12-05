@@ -271,12 +271,19 @@ pub(super) fn config_ui_live_connect(
         );
     }
 
+    // The kept token belongs to the target it was given for: a connection to another target
+    // without a token of its own sends none (checklist G428).
+    let kept_token = if guard.active_target.as_deref() == Some(chosen_target.as_str()) {
+        guard.active_token.take()
+    } else {
+        None
+    };
     guard.active_target = Some(chosen_target.clone());
     guard.active_token = token
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
-        .or_else(|| guard.active_token.clone());
+        .or(kept_token);
 
     match fetch_runtime_cloud_state(peer_tls, &chosen_target, guard.active_token.as_deref()) {
         Ok(value) => {
@@ -314,7 +321,7 @@ pub(super) fn config_ui_live_state(
     peer_tls: &ureq::tls::TlsConfig,
     target: Option<&str>,
 ) -> Result<serde_json::Value, RuntimeError> {
-    let target = target
+    let requested = target
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(normalize_live_target)
@@ -322,8 +329,16 @@ pub(super) fn config_ui_live_state(
     let mut guard = config_ui_live_manager()
         .lock()
         .map_err(|_| RuntimeError::ControlError("failed to lock config-ui live manager".into()))?;
-    let chosen = target.or_else(|| guard.active_target.clone());
-    let Some(chosen) = chosen else {
+    // The state reads the connected target and changes no connection, so that a GET, which any
+    // page can send, never sends the kept token to a target of its choosing (checklist G428).
+    if let Some(requested) = requested
+        && guard.active_target.as_deref() != Some(requested.as_str())
+    {
+        return Err(RuntimeError::InvalidConfig(
+            format!("{requested} is not the connected target; connect to it first").into(),
+        ));
+    }
+    let Some(chosen) = guard.active_target.clone() else {
         return Ok(json!({
             "ok": true,
             "connected": false,
@@ -336,7 +351,6 @@ pub(super) fn config_ui_live_state(
 
     match fetch_runtime_cloud_state(peer_tls, &chosen, guard.active_token.as_deref()) {
         Ok(value) => {
-            guard.active_target = Some(chosen.clone());
             guard.connected = true;
             guard.last_error = None;
             guard.last_runtime_cloud = Some(value.clone());
@@ -351,7 +365,6 @@ pub(super) fn config_ui_live_state(
             }))
         }
         Err(error) => {
-            guard.active_target = Some(chosen.clone());
             guard.connected = false;
             guard.last_error = Some(error.to_string());
             guard.last_runtime_cloud = None;

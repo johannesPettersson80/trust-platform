@@ -1,9 +1,10 @@
 //! Specification 39, §16.2.1–2: the checks of a bundle before it is deployed.
 
-use super::checks::{check_bundle, BundleProblem, Program};
+use super::checks::{check_bundle, BundleProblem};
 use super::HmiBundle;
 use crate::harness::CompileSession;
 use crate::hmi::access::config::hmi_access_from_runtime_toml;
+use crate::hmi::binding_checks::Program;
 use crate::hmi::catalogue::Catalogue;
 
 const PROGRAM: &str = "PROGRAM Main\nVAR\n    Level : REAL;\n    Setpoint : REAL;\n    Spare : REAL;\nEND_VAR\nEND_PROGRAM\n";

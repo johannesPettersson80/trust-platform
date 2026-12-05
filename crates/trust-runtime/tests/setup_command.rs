@@ -363,3 +363,6 @@ fn wizard_rejects_noninteractive_input_without_mutation() {
     );
     assert!(!project.exists());
 }
+
+#[path = "setup_command/browser_admission.rs"]
+mod browser_admission;

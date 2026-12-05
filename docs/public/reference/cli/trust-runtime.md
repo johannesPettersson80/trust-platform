@@ -337,9 +337,10 @@ Usage: trust-runtime setup [OPTIONS]
 `setup` writes this computer's system I/O configuration, `/etc/trust/io.toml`
 (`--path` names another file), with its drivers detected. `--mode` chooses how:
 `browser`, a setup page, `cli`, questions in the terminal, or `cancel`.
-`--access local` serves the setup page on this computer only, and
-`--access remote` on the network, behind a token valid for
-`--token-ttl-minutes`; `--bind` and `--port` set its address. `--project` names
+`--access local` serves the setup page on this computer only, opened as
+`localhost` or `127.0.0.1`, and `--access remote` on the network, behind a
+token valid for `--token-ttl-minutes`; `--bind` and `--port` set its address.
+The setup page refuses requests from other sites' pages. `--project` names
 the project the setup is for, `--dry-run` shows the plan without writing,
 `--driver` overrides the detected driver, `--backend` the GPIO backend (libgpiod
 or chardev by default, sysfs on legacy hosts), and `--force` overwrites an
@@ -798,7 +799,10 @@ Important control subcommands:
 - `io-force`
 - `io-unforce`
 - `restart`
-- `install <container> [--restart cold|warm]` (any `--endpoint`, also `serial:///dev/ttyACM0`)
+- `install <container> [--restart cold|warm] [--accept-broken-bindings]` (any `--endpoint`,
+  also `serial:///dev/ttyACM0`; a program that breaks bindings of the runtime's HMI, those that
+  the running program takes, is refused with `hmi_bindings_broken`, naming them, and
+  `--accept-broken-bindings` installs it all the same and prints them)
 - `firmware <image> [--wait <seconds>]` (a chip's truST firmware, while its program is stopped)
 - `record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` (the resource's next
   cycles, saved as a cycle trace)

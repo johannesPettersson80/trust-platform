@@ -28,8 +28,11 @@ structure's size the end of its last member rounded up to the largest of those
 alignments, so that each element of an array of it starts at that alignment. A
 member's alignment is its size for an elementary type, an enumeration or a
 subrange, 1 for a `STRING`, 2 for a `WSTRING`, the address width for a reference
-or a pointer, its element's for an array, and the largest of its members' for a
-structure or of its variants' for a union. No alignment exceeds 8 bytes, so this
+or a pointer, its element's for an array, the largest of its members' for a
+structure or of its variants' for a union, and 1 for a `STRUCT OVERLAP`: an
+overlap is held as the bytes of its backing, where its members' relative
+addresses place them (specification 02 §3.6, specification 34 MEM-12), so it
+lies at the next byte wherever it is held. No alignment exceeds 8 bytes, so this
 is the layout of pack mode 8 (specification 02 §3.5.2). It is the PLC practice
 at that pack mode: CODESYS lays a structure without `pack_mode` out by pack mode
 4 or 8, as the device describes ("Attribute 'pack_mode'", "Behavior without
@@ -37,7 +40,9 @@ at that pack mode: CODESYS lays a structure without `pack_mode` out by pack mode
 structure's storage being "a multiple of" its largest member's size (Beckhoff
 Information System, "Alignment"). So `SIZEOF(STRUCT b : BOOL; i : INT;
 END_STRUCT)` is 4, and `SIZEOF(STRUCT f : LREAL; d : DINT; s : SINT;
-END_STRUCT)` is 16, of which 3 bytes pad its end. A structure whose members are
+END_STRUCT)` is 16, of which 3 bytes pad its end. A `BYTE` and then a `STRUCT
+OVERLAP` whose one member is a `DINT` at `%B0` take 5 bytes, the overlap at byte
+1, where a `DINT` member would lie at byte 4 of 8. A structure whose members are
 elementary values, enumerations, subranges, or arrays and structures of those
 keeps this layout in a running program's storage too (specification 34 MEM-12),
 which stores a text's length and a reference's target besides.

@@ -256,6 +256,18 @@ pub fn deploy(
     }
 }
 
+/// Checks `payload` as [`deploy`] admits it, and changes nothing: the payload names only paths inside
+/// a bundle, and its program is admitted on this computer with the configuration the project would
+/// have, in a scratch folder (specification 11, `POST /api/deploy/check`).
+///
+/// # Errors
+///
+/// The refusal that [`deploy`] gives the payload before it writes anything.
+pub fn check(project: &Path, payload: &Payload) -> Result<(), StoreError> {
+    payload.validate()?;
+    admit_in_place(project, payload)
+}
+
 /// Installs `program` as the project's program (specification 34 §11.2, `program.install`): a
 /// deployment of the program alone, through the same store, so that the program is admitted before
 /// anything the runtime starts from changes. The reply's identity is the one `program.active` then

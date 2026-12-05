@@ -2,27 +2,19 @@
 //! checked as the field's kinds against the property it binds, since the instance is known only
 //! when the faceplate opens; every other binding is checked against the program as a page's is.
 
-use super::{check_page, BindingProblem};
+use super::{check_page, BindingProblem, CheckedProgram};
 use crate::hmi::catalogue::{Catalogue, ValueKind};
 use crate::hmi::page_files::{HmiFaceplate, HmiPage};
-use crate::memory::VariableStorage;
-use crate::runtime::RuntimeMetadata;
 
 /// The problems of a faceplate's objects, in their order on the page.
 pub fn check_faceplate(
     faceplate: &HmiFaceplate,
     catalogue: &Catalogue,
-    metadata: &RuntimeMetadata,
-    storage: &VariableStorage,
+    program: &dyn CheckedProgram,
 ) -> Vec<BindingProblem> {
     let page = &faceplate.popup.page;
     let mut problems = field_problems(faceplate, catalogue);
-    problems.extend(check_page(
-        &without_fields(page),
-        catalogue,
-        metadata,
-        storage,
-    ));
+    problems.extend(check_page(&without_fields(page), catalogue, program));
     let place = |object: &str| {
         page.objects
             .iter()
