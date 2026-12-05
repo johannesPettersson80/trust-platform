@@ -65,7 +65,7 @@ fn own_equipment_result<C: ServerContext>(context: &C, args: Vec<Value>) -> Resu
         text_document: None,
     };
     let inputs = super::project_inputs(context, &selection, HMI_OWN_EQUIPMENT_COMMAND)?;
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let libraries = sources::dependency_roots(&inputs.root, &inputs.open)?;
     let edited =
         bundle::read_edited(&inputs.root, &inputs.open).map_err(|error| error.to_string())?;

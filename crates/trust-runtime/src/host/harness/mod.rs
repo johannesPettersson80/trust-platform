@@ -25,7 +25,7 @@ mod util;
 pub use crate::boundary::{BoundaryEntry, BoundaryError};
 pub use api::{CompileSession, Declarations};
 pub use bindings::runtime_with_bindings;
-pub(crate) use build::dialect_of;
+pub use build::dialect_of;
 #[cfg(test)]
 pub(crate) use build::lower_application;
 pub(crate) use build::lower_application_and_frontend;

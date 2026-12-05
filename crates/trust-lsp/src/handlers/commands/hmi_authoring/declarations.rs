@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use trust_hir::project::{Project, SourceKey};
-use trust_hir::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable, VarQualifier, Visibility};
+use trust_hir::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable, VarQualifier};
 use trust_hir::types::{Type, TypeId};
 use trust_runtime::hmi::catalogue::ValueKind;
 use trust_runtime::hmi::variable_tree::{ArrayShape, VariableAccess, VariableKind, VariableNode};
 use trust_runtime::program_model::PropertyAlias;
+use trust_runtime::stdlib::conversions::ConversionProfile;
 
 pub(in crate::handlers::commands) struct Declarations {
     pub symbols: Arc<SymbolTable>,
@@ -26,19 +27,15 @@ pub(in crate::handlers::commands) struct Declarations {
 }
 
 impl Declarations {
-    pub fn read(sources: &[super::super::LoadedSource]) -> Arc<Self> {
-        use sha2::{Digest, Sha256};
+    /// The declarations of `sources`, analysed under the language rules of the project's
+    /// `vendor_profile`, `profile`, as its build analyses them (specification 14 §6.6.2): the
+    /// CODESYS rules make a method without an access specifier `PUBLIC`, the IEC rules
+    /// `PROTECTED`.
+    pub fn read(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Arc<Self> {
         use std::sync::{Mutex, OnceLock};
         type Cache = std::collections::VecDeque<(String, Arc<Declarations>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-        let mut digest = Sha256::new();
-        for source in sources {
-            digest.update(source.path.to_string_lossy().as_bytes());
-            digest.update([0]);
-            digest.update(source.text.as_bytes());
-            digest.update([0]);
-        }
-        let key = hex::encode(digest.finalize()).to_string();
+        let key = Self::cache_key(sources, profile);
         let mut cache = CACHE
             .get_or_init(Default::default)
             .lock()
@@ -46,14 +43,37 @@ impl Declarations {
         if let Some((_, index)) = cache.iter().find(|(stored, _)| stored == &key) {
             return index.clone();
         }
-        let index = Arc::new(Self::collect(sources));
+        let index = Arc::new(Self::collect(sources, profile));
         cache.push_front((key, index.clone()));
         cache.truncate(2);
         index
     }
-    fn collect(sources: &[super::super::LoadedSource]) -> Self {
+
+    /// What [`Self::read`] keeps a reading by: each source's path and text, and the profile, so
+    /// that a reading is not reused under the other profile.
+    pub(super) fn cache_key(
+        sources: &[super::super::LoadedSource],
+        profile: ConversionProfile,
+    ) -> String {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(format!("{profile:?}").as_bytes());
+        digest.update([0]);
+        for source in sources {
+            digest.update(source.path.to_string_lossy().as_bytes());
+            digest.update([0]);
+            digest.update(source.text.as_bytes());
+            digest.update([0]);
+        }
+        hex::encode(digest.finalize()).to_string()
+    }
+
+    fn collect(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Self {
         let _trace = trust_hir::timing::CompilerStage::new("hmi.declarations", sources.len());
         let mut project = Project::new();
+        project
+            .database_mut()
+            .set_dialect(trust_runtime::harness::dialect_of(profile));
         let anchor = project.set_source_text(
             SourceKey::from_virtual("hmi-declaration-index"),
             String::new(),
@@ -155,6 +175,7 @@ impl Declarations {
                 access: None,
                 children,
                 array: None,
+                type_id: None,
             });
         }
         let globals: Vec<_> = result
@@ -267,9 +288,10 @@ impl Declarations {
     }
 
     /// The node of `member`, a member of an instance of `instance_type` at `path`, or `None` for a
-    /// member that a binding cannot name: a temporary, one the instance keeps to itself (`PRIVATE`,
-    /// `PROTECTED`, and a property not declared `PUBLIC`), and a property that is no alias of a
-    /// variable (§7 item 2). A property's node is the variable its GET returns, of its type.
+    /// member that a binding cannot name (§7 item 2): a temporary, a `VAR_EXTERNAL`, which names a
+    /// variable that the instance does not hold, and a property that is no alias of a variable. A
+    /// member's access specifier decides nothing: the program names a `PRIVATE` or `PROTECTED`
+    /// member as a `PUBLIC` one. A property's node is the variable its GET returns, of its type.
     fn member_node(
         &self,
         member: &Symbol,
@@ -279,15 +301,9 @@ impl Declarations {
         block: Option<&str>,
         depth: usize,
     ) -> Option<VariableNode> {
-        if matches!(
-            member.visibility,
-            Visibility::Private | Visibility::Protected
-        ) {
-            return None;
-        }
         let (access, ty) = match member.kind {
             SymbolKind::Variable {
-                qualifier: VarQualifier::Temp,
+                qualifier: VarQualifier::Temp | VarQualifier::External,
             } => return None,
             SymbolKind::Variable { qualifier } => (
                 Some(match qualifier {
@@ -307,9 +323,7 @@ impl Declarations {
                 member.type_id,
             ),
             SymbolKind::Constant => (None, member.type_id),
-            SymbolKind::Property { has_get: true, .. }
-                if member.visibility == Visibility::Public =>
-            {
+            SymbolKind::Property { has_get: true, .. } => {
                 let declaring = member.parent?;
                 let alias = self.property_alias(declaring, &member.name)?;
                 let variable = self
@@ -365,6 +379,7 @@ impl Declarations {
             access: None,
             children: vec![],
             array: None,
+            type_id: Some(ty),
         };
         if depth > 12 {
             node.writable = false;
@@ -573,10 +588,13 @@ mod tests {
     use super::super::super::LoadedSource;
     use super::*;
     fn read(text: &str) -> Arc<Declarations> {
-        Declarations::read(&[LoadedSource {
-            path: "/declarations/main.st".into(),
-            text: text.into(),
-        }])
+        Declarations::read(
+            &[LoadedSource {
+                path: "/declarations/main.st".into(),
+                text: text.into(),
+            }],
+            ConversionProfile::Iec,
+        )
     }
     #[test]
     fn declaration_discovery_does_not_require_executable_program_statements() {

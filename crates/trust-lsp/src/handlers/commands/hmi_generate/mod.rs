@@ -654,7 +654,7 @@ fn create_from(
 ) -> Result<Value, String> {
     let (design, _) = read_design(&inputs.root, &inputs.open)?;
     let definitions = super::hmi_program_edits::project_pairs_edited(&inputs.root, &inputs.open);
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let project = Project {
         inputs,
         index: index.as_ref(),
@@ -928,7 +928,7 @@ pub(super) fn declaration_of(
         .split_once('.')
         .filter(|(_, name)| !name.contains('.'))
         .ok_or_else(|| format!("{instance} is not a program's instance"))?;
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let design = PlantDesign::default();
     let project = Project {
         inputs,

@@ -77,6 +77,7 @@ pub(in crate::handlers::commands) fn variables(
                 access: None,
                 children: vec![],
                 array: None,
+                type_id: None,
             });
             variables.len() - 1
         };

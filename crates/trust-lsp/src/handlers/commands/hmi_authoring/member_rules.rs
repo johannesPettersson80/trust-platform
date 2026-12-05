@@ -117,10 +117,11 @@ impl Declarations {
         }
     }
 
-    /// Whether `path` names a property that the type of the instance holding it declares or
-    /// inherits.
-    pub(in crate::handlers::commands) fn names_a_property(&self, path: &str) -> bool {
-        let Some((holder, property)) = path.rsplit_once('.') else {
+    /// Whether `path` names a member that the type of the instance holding it declares or
+    /// inherits, whether the member names a variable or not: a property, a `VAR_EXTERNAL`, a
+    /// temporary or a method is such a member, which no binding names (§7 item 2).
+    pub(in crate::handlers::commands) fn names_a_member(&self, path: &str) -> bool {
+        let Some((holder, member)) = path.rsplit_once('.') else {
             return false;
         };
         let Some(mut level) = self
@@ -132,10 +133,10 @@ impl Declarations {
         };
         let mut visited = std::collections::HashSet::new();
         while visited.insert(level) {
-            if self.members_of(level).any(|symbol| {
-                symbol.name.eq_ignore_ascii_case(property)
-                    && matches!(symbol.kind, SymbolKind::Property { .. })
-            }) {
+            if self
+                .members_of(level)
+                .any(|symbol| symbol.name.eq_ignore_ascii_case(member))
+            {
                 return true;
             }
             let Some(base) = self.base_id(level) else {

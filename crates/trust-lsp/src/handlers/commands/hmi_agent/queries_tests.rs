@@ -37,7 +37,8 @@ const ROTATED: &str = "format = 1\ntitle = \"Rotated\"\n\n[[object]]\nid = \"tur
 
 /// A function block with one member of each visibility: `Run` (VAR_INPUT) and `Speed` (VAR_OUTPUT) are public,
 /// `Hidden` is an ordinary VAR (PROTECTED by default) and `Secret` is PRIVATE. The compiled program holds all four.
-const PUMP_PROGRAM: &str = "FUNCTION_BLOCK Pump\nVAR_INPUT\n    Run : BOOL;\nEND_VAR\nVAR_OUTPUT\n    Speed : REAL;\nEND_VAR\nVAR\n    Hidden : REAL;\nEND_VAR\nVAR PRIVATE\n    Secret : REAL;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Level : REAL;\n    P101 : Pump;\nEND_VAR\nP101(Run := TRUE);\nEND_PROGRAM\n";
+/// `Plant` (VAR_EXTERNAL) names a global that the instance does not hold, and `Scratch` is a temporary.
+const PUMP_PROGRAM: &str = "VAR_GLOBAL\n    Plant : INT;\nEND_VAR\n\nFUNCTION_BLOCK Pump\nVAR_INPUT\n    Run : BOOL;\nEND_VAR\nVAR_OUTPUT\n    Speed : REAL;\nEND_VAR\nVAR\n    Hidden : REAL;\nEND_VAR\nVAR PRIVATE\n    Secret : REAL;\nEND_VAR\nVAR_EXTERNAL\n    Plant : INT;\nEND_VAR\nVAR_TEMP\n    Scratch : REAL;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Level : REAL;\n    P101 : Pump;\nEND_VAR\nP101(Run := TRUE);\nEND_PROGRAM\n";
 
 /// Two value objects: one bound to the block's public output, one to the program's own variable.
 const PUMP_PAGE: &str = "format = 1\ntitle = \"Pump\"\n\n[[object]]\nid = \"speed\"\ntype = \"value\"\nat = [40, 40]\nsize = [200, 64]\n\n[object.bind]\nvalue = \"Main.P101.Speed\"\n\n[[object]]\nid = \"level\"\ntype = \"value\"\nat = [40, 140]\nsize = [200, 64]\n\n[object.bind]\nvalue = \"Main.Level\"\n";
@@ -657,10 +658,12 @@ fn library_definitions_carry_stable_revisions() {
     );
 }
 
-/// The context offers the program's variables and the public members of its function block, and not the block's
-/// protected or private members. The binding checks refuse those members, so a page bound to an offered path has no
-/// binding finding, and an edit that binds a protected member is refused (specification 39, §7.1; specification 43,
-/// AT-01 and AT-06).
+/// The context offers the program's variables and the members of its function block that the binding checks resolve:
+/// every member that an instance holds, whatever its access specifier, and no `VAR_EXTERNAL` or `VAR_TEMP` member
+/// (specification 39, §7.1 and §7 item 2; specification 43, AT-01 and AT-06). A page bound to an offered path has no
+/// binding finding, an edit that binds the protected member is taken, and one that binds the external member is
+/// refused. Catches a context that leaves out a protected or private member, which `hmi check` and deployment take
+/// (checklist G458), and one that offers a member that names no variable.
 #[test]
 fn the_context_offers_only_the_members_the_binding_checks_resolve() {
     let project = Project::new("protected-members");
@@ -679,10 +682,12 @@ fn the_context_offers_only_the_members_the_binding_checks_resolve() {
         "Main.P101",
         "Main.P101.Run",
         "Main.P101.Speed",
+        "Main.P101.Hidden",
+        "Main.P101.Secret",
     ] {
         assert!(offered.contains(&path), "{path} is offered: {offered:?}");
     }
-    for path in ["Main.P101.Hidden", "Main.P101.Secret"] {
+    for path in ["Main.P101.Plant", "Main.P101.Scratch"] {
         assert!(
             !offered.contains(&path),
             "{path} is not offered: {offered:?}"
@@ -718,23 +723,27 @@ fn the_context_offers_only_the_members_the_binding_checks_resolve() {
             .all(|finding| finding["rule"] != json!("binding")),
         "{checked}"
     );
-    let refused = call(
-        &state,
-        EDIT,
-        project.argument(
-            json!({
-                "draftId": draft["draftId"],
-                "revision": draft["revision"],
-                "key": "bind-hidden",
-                "operations": [{
-                    "op": "bind",
-                    "id": "speed",
-                    "property": "value",
-                    "binding": { "path": "Main.P101.Hidden", "direction": "read" },
-                }],
-            }),
-            json!({}),
-        ),
-    );
+    let bind = |key: &str, path: &str| {
+        call(
+            &state,
+            EDIT,
+            project.argument(
+                json!({
+                    "draftId": draft["draftId"],
+                    "revision": draft["revision"],
+                    "key": key,
+                    "operations": [{
+                        "op": "bind",
+                        "id": "speed",
+                        "property": "value",
+                        "binding": { "path": path, "direction": "read" },
+                    }],
+                }),
+                json!({}),
+            ),
+        )
+    };
+    let refused = bind("bind-external", "Main.P101.Plant");
     assert_eq!(refused["code"], json!(VALIDATION_FAILED), "{refused}");
+    ok_data(&bind("bind-hidden", "Main.P101.Hidden"));
 }
