@@ -339,6 +339,7 @@ pub fn run_runtime(
         sources,
         io_snapshot: io_snapshot.clone(),
         io_snapshot_seen_ms: io_snapshot_seen_ms.clone(),
+        deployment_hold: Default::default(),
         pending_restart,
         auth_token: auth_token.clone(),
         control_requires_auth: matches!(control_endpoint, ControlEndpoint::Tcp(_)),

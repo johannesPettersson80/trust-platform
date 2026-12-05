@@ -133,6 +133,7 @@ fn control_state(source: &str) -> Arc<ControlState> {
         sources,
         io_snapshot: Arc::new(Mutex::new(None)),
         io_snapshot_seen_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        deployment_hold: Default::default(),
         pending_restart: Arc::new(Mutex::new(None)),
         auth_token: Arc::new(Mutex::new(Some(SmolStr::new(WEB_TOKEN)))),
         control_requires_auth: false,

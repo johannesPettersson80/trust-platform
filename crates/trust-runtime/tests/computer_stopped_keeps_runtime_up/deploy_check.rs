@@ -13,7 +13,7 @@ const SIGNED_DEPLOYS_AND_TLS: &str = "[runtime.deploy]\nrequire_signed = true\nk
 
 /// POSTs `body` to `route` of the web interface and returns the HTTP status and the JSON answer,
 /// `null` for an answer that is not JSON.
-fn post_json(runtime: &Runtime, route: &str, body: &Value) -> (u16, Value) {
+pub(super) fn post_json(runtime: &Runtime, route: &str, body: &Value) -> (u16, Value) {
     let mut response = ureq::post(&format!("{}{route}", runtime.web_base()))
         .config()
         .http_status_as_error(false)

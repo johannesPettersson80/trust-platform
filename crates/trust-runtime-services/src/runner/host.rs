@@ -39,6 +39,7 @@ use crate::live_values::io_requests::{IoQueuePort, IoSnapshotRead};
 use crate::live_values::queues::{ForcedSnapshot, ForcedVarTarget, PendingVarTarget};
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
+use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::install::Checked;
 use crate::loading::reload;
 use crate::method_call::{MethodCall, MethodCallRefusal};
@@ -740,6 +741,16 @@ impl<P: RunnerPlatform, C: MonotonicClock> RecordsPort for RunnerHost<'_, P, C> 
     /// when the last step is done (specification 34 §11.2, PORT-05).
     fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
         self.install.begin(container)
+    }
+
+    /// The deployment hold of this boot, measured on the platform's clock, which a restart of the
+    /// program does not set back (specification 34 §11.2, "The deployment hold").
+    fn with_deployment_hold<R>(
+        &self,
+        use_hold: impl FnOnce(&mut DeploymentHold, MonotonicInstant) -> R,
+    ) -> Option<R> {
+        let now = self.records.monotonic_now();
+        self.install.with_hold(|hold| use_hold(hold, now))
     }
 
     /// A firmware upload in the loop's own session, written into the firmware slot the chip does not

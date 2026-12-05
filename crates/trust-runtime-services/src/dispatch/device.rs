@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use trust_runtime_core::scheduler::ResourceState;
 
 use crate::device_settings::DeviceSettings;
+use crate::loading::deployment_hold::{self, named_hold};
 use crate::ports::ControlHost;
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
@@ -76,10 +77,21 @@ pub(super) fn set<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> 
 }
 
 /// `device.reset` (Admin): the device resets once the reply is sent, and boots with its stored
-/// settings, while the resource is Stopped (its outputs then at their stop values).
-pub(super) fn reset<H: ControlHost>(id: u64, host: &H) -> ControlResponse {
+/// settings, while the resource is Stopped (its outputs then at their stop values). The boot starts
+/// the program, as every reset does, so while another client holds the deployment hold a reset whose
+/// `hold` member does not name it is refused with `deployment_held` before the state of the
+/// resource is checked, and a `hold` that is not a string with the params (specification 34 §11.2,
+/// "The deployment hold"). The reset ends the hold.
+pub(super) fn reset<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> ControlResponse {
     if host.device_interfaces().is_none() {
         return unsupported(id);
+    }
+    let named = match named_hold(id, params) {
+        Ok(named) => named,
+        Err(refusal) => return refusal,
+    };
+    if let Err(refusal) = deployment_hold::admit(id, named, host) {
+        return refusal;
     }
     if host.is_hung() {
         return hung_refusal(id);

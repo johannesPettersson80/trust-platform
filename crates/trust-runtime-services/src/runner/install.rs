@@ -42,6 +42,7 @@ use trust_runtime_core::retain::checkpoint::{FlashError, Slot};
 
 use crate::firmware::{CommitStep, FirmwareCommit, FirmwareImage, FirmwareStore};
 use crate::installation::Admitted;
+use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::identity::{self, IdentityError};
 use crate::loading::install::{self, Checked, Install, InstallError, Progress};
 use crate::loading::select::{self, Booted, ScanError, SelectError};
@@ -99,6 +100,8 @@ struct Parts {
     identities: Option<ProgramIdentities>,
     /// The request being answered asked for the device to reset after its reply.
     reset: bool,
+    /// The deployment hold of this boot (specification 34 §11.2, "The deployment hold").
+    hold: DeploymentHold,
 }
 
 /// An upload written into flash as its parts arrive (§5.1, TARGET-04).
@@ -158,6 +161,14 @@ impl InstallState {
     fn with<R>(&self, operation: impl FnOnce(&mut Parts) -> R) -> Option<R> {
         let mut parts = self.0.try_borrow_mut().ok()?;
         Some(operation(&mut parts))
+    }
+
+    /// Runs `use_hold` on the deployment hold of this boot, or `None` when the parts are in use.
+    pub(super) fn with_hold<R>(
+        &self,
+        use_hold: impl FnOnce(&mut DeploymentHold) -> R,
+    ) -> Option<R> {
+        self.with(|parts| use_hold(&mut parts.hold))
     }
 
     /// Gives the loop the transfer session of this boot.
