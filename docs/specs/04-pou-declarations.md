@@ -337,9 +337,22 @@ END_FUNCTION_BLOCK
       the input and in-out formals only, and an output formal binds only by name
       with `=>` ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-044).
     - A base in a namespace is written qualified (`EXTENDS Lib.Base`) or found
-      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66).
+      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66),
+      wherever the derived block is used (rule 8 of "USING Directive").
     - Calling a derived function block runs only its own body; the base's body does not
       run.
+    - **Inherited names** (IEC 61131-3 Ed.3 §6.6.7.2.9 item 3: "The names of the variables in
+      the base and the derived function blocks shall be unique", and §6.6.5.5.5 item 2, which
+      §6.6.7.2.8 extends to function blocks: their inheritance "is like the inheritance of
+      classes"). A derived function block may not declare a variable, in any section, named
+      like a variable of its base chain, whatever that variable's access specifier, nor a
+      method or property named like one; the names compare without case. The base chain's
+      variables are those of each block or class above it, whether the derived block inherits
+      them or not, so a `PRIVATE` variable, and an `INTERNAL` variable of a base in another
+      namespace, reserve their names ([`IEC_DECISIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DECISIONS.md), "Unique names along a base chain"). Under a
+      CODESYS `vendor_profile` (specification 14) a base's `VAR_TEMP` leaves its name free, and
+      the derived block's own variable of that name hides it ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-063). Each such
+      declaration is an error (`E202`) at the derived block's member.
 7. **Can implement interfaces**: A function block declaration may use
    `IMPLEMENTS` with one or more interface names; the parser preserves the
    complete ordered interface list for semantic validation (IEC 61131-3 Ed.3
@@ -619,6 +632,12 @@ END_CLASS
 3. Instantiation: `VAR MyMotor: Motor; END_VAR`
 4. Cannot be associated with TASKs directly
 5. EXTENDS must reference a CLASS type; FINAL classes cannot be extended (Table 48, IEC 61131-3 Ed.3 §6.6.5.5.4)
+6. A derived class may not declare a variable named like a variable of its base chain, nor
+   a method or property named like one (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2), as rule 6
+   of section 3 states for a function block, with one exception: a derived class's variable
+   may take the name of a `PRIVATE` variable of the base chain (item 1: "This rule does not
+   apply on PRIVATE variables"). A method or property may not, as item 2 makes no exception,
+   and an `INTERNAL` variable of a base in another namespace reserves its name.
 
 Table 48 and §6.6.5.2 permit ordinary `VAR` and `VAR_EXTERNAL` class
 declarations and explicitly forbid `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,
@@ -916,11 +935,26 @@ no `GET` is rejected with "property '<name>' has no getter", and a write that
 reaches no `SET` with "property '<name>' has no setter" (3 December 2026,
 G418).
 
+For the inherited-name rules (rule 6 of sections 3 and 5) a property counts as
+its `GET` and `SET` methods, so a derived class or function block may not
+declare a property named like a variable of its base chain (IEC 61131-3 Ed.3
+§6.6.5.5.5 item 2). A property is read and written as a variable is, so a
+derived class or function block may not declare a variable named like a
+property of its base chain either, which would give `instance.name` two
+meanings; as for a variable, a derived class's variable alone may take the name
+of a `PRIVATE` property.
+
 An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
 signature is rejected. An implementing property must be `PUBLIC` or
 `INTERNAL`, must match the declared type, and must provide every accessor
-required by the interface signature.
+required by the interface signature. An accessor that the implementing property
+keeps from a base declaration, as described above, provides it as well, since a
+call through the interface reaches it. That accessor must then be `PUBLIC` or
+`INTERNAL` in the base's declaration, or the property is rejected with
+"property '<name>' implementing interface '<interface>' takes its GET from
+'<base>', where it must be PUBLIC or INTERNAL" (`SET` for a setter) (5 December
+2026, G432).
 
 ## 8. ACTION Declaration (Table 56, Table 72; Section 6.7.4)
 
@@ -1136,6 +1170,21 @@ END_VAR
    the attribute before the list: the PLCopen import writes a CODESYS list's attributes there
    (specification 22). A list outside any namespace has no name to qualify with, and the attribute
    requires nothing there
+8. The names after a function block's, class's or interface's `EXTENDS` and `IMPLEMENTS` are read
+   where that type is declared: in the namespace that holds it, with the `USING` directives in force
+   there, which are its file's at the top, its namespace's and its own. The type's own directive
+   follows its name and so comes before `EXTENDS` (IEC 61131-3 Ed.3 §6.9.4: within a function
+   block or class it "shall immediately follow the type name"; Annex A, `FB_Decl`, `Class_Decl`
+   and `Interface_Decl`). The type's own members do not hide these names: a member named like the
+   base leaves `EXTENDS Base` naming the type. Each such name is looked up as a name in the type's
+   body is, without the type's members: through the type's own `USING` directives first, then in
+   the namespace that holds the type, its declarations before its directives, and so outward to the
+   global namespace. So with `USING Lib` on a class in namespace `Mid`, `IMPLEMENTS IThing` names
+   `Lib.IThing` even where `Mid` declares an `IThing` too. Another file that extends or uses the type reads its
+   bases through the type's own file's `USING` directives, not its own, as an imported type keeps
+   the context of its initializers (specification 09 §3.5.2). So a block in one file that extends
+   `Base` through `USING Lib` has `Lib.Base` as its base for every file of the project (checklist
+   G436).
 
 ### Namespace implementation notes
 

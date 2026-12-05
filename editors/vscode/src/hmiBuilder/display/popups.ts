@@ -342,7 +342,7 @@ class PopupWindow {
       trendViews: this.trends.views,
       asset: host.asset ?? assetUrl,
       ...displaySpeech(),
-      alarms: this.alarms.frame(this.store.isStale(host.now())),
+      alarms: this.alarms.frame(this.store.isStale(host.now()), operation.alarms.pendingActions()),
     };
     this.drawn = patchSurface(
       this.surface,

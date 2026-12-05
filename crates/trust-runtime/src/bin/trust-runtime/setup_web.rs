@@ -292,33 +292,7 @@ pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
                 let _ = request.respond(response);
                 continue;
             }
-            let mut body = String::new();
-            if request.as_reader().read_to_string(&mut body).is_err() {
-                let response = Response::from_string("invalid body").with_status_code(400);
-                let _ = request.respond(response);
-                continue;
-            }
-            let payload: SetupApplyRequest = match serde_json::from_str(&body) {
-                Ok(value) => value,
-                Err(_) => {
-                    let response = Response::from_string("invalid json").with_status_code(400);
-                    let _ = request.respond(response);
-                    continue;
-                }
-            };
-            let result = apply_setup(&state, payload);
-            let response_body = match result {
-                Ok(message) => {
-                    let mut guard = state.lock().ok();
-                    if let Some(guard) = guard.as_mut() {
-                        guard.done = true;
-                    }
-                    message
-                }
-                Err(err) => format!("error: {err}"),
-            };
-            let response = Response::from_string(response_body)
-                .with_header(Header::from_bytes("Content-Type", "text/plain").unwrap());
+            let response = apply_route(&mut request, &state);
             let _ = request.respond(response);
             if state.lock().map(|guard| guard.done).unwrap_or(false) {
                 break;
@@ -330,6 +304,30 @@ pub fn run_setup_web(options: SetupWebOptions) -> anyhow::Result<()> {
     }
     outln!("Setup web server stopped.");
     Ok(())
+}
+
+/// The answer to an authorized `POST /api/setup/apply`: its body read as the runtime's routes read
+/// theirs, at most 1 MiB (specification 22, "Browser setup admission"), then the setup applied. A
+/// refused body writes nothing.
+fn apply_route(
+    request: &mut tiny_http::Request,
+    state: &Arc<Mutex<SetupState>>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let payload: SetupApplyRequest = match trust_runtime::web::browser_setup_body(request) {
+        Ok(payload) => payload,
+        Err(refusal) => return refusal,
+    };
+    let response_body = match apply_setup(state, payload) {
+        Ok(message) => {
+            if let Ok(mut guard) = state.lock() {
+                guard.done = true;
+            }
+            message
+        }
+        Err(err) => format!("error: {err}"),
+    };
+    Response::from_string(response_body)
+        .with_header(Header::from_bytes("Content-Type", "text/plain").unwrap())
 }
 
 fn apply_setup(
@@ -725,6 +723,54 @@ mod tests {
 
         assert_eq!(token, "000102030405060708090a0b0c0d0e0f");
         assert_eq!(token.len(), 32, "16 random bytes require 32 hex digits");
+    }
+
+    /// The wizard's state for the project folder `root`, opened on this computer without a token.
+    fn local_state(root: &Path) -> Arc<Mutex<SetupState>> {
+        Arc::new(Mutex::new(SetupState {
+            options: SetupWebOptions {
+                bundle_root: root.to_path_buf(),
+                bind: "127.0.0.1".to_string(),
+                port: 8080,
+                token_required: false,
+                token_ttl_minutes: 0,
+                defaults: SetupDefaults::from_bundle(root),
+            },
+            token: None,
+            expires_at: None,
+            done: false,
+        }))
+    }
+
+    /// Specification 22, "Browser setup admission": the wizard reads an apply body of at most
+    /// 1 MiB, refuses a larger one with 413, and writes nothing. The body is a request that would
+    /// set up the project, padded with spaces, which JSON allows, to one byte beyond the limit.
+    /// Catches the wizard as it was, which read a body of any size and applied it (checklist G433).
+    #[test]
+    fn an_apply_body_over_1_mib_is_refused_with_413_and_writes_nothing() {
+        let root = unique_temp_dir("setup-web-apply-limit");
+        std::fs::create_dir_all(&root).expect("create root");
+        let state = local_state(&root);
+        let apply = serde_json::json!({
+            "project_path": root.display().to_string(),
+            "resource_name": "limit_plc",
+            "use_system_io": false,
+        })
+        .to_string();
+        let padded = format!("{apply}{}", " ".repeat(1_048_576 + 1 - apply.len()));
+        let body: &'static str = Box::leak(padded.into_boxed_str());
+        let mut request: tiny_http::Request = tiny_http::TestRequest::new()
+            .with_method(Method::Post)
+            .with_body(body)
+            .into();
+        let response = apply_route(&mut request, &state);
+        assert_eq!(response.status_code().0, 413);
+        let written: Vec<_> = std::fs::read_dir(&root).expect("read root").collect();
+        assert!(written.is_empty(), "nothing is written: {written:?}");
+        assert!(
+            !state.lock().expect("state").done,
+            "the wizard keeps serving"
+        );
     }
 
     #[test]

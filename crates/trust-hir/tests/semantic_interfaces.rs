@@ -679,3 +679,136 @@ END_FUNCTION_BLOCK
         ),
     );
 }
+
+/// An interface that requires both accessors of `Kp`.
+const GAIN_INTERFACE: &str =
+    "INTERFACE IGain\n    PROPERTY Kp : REAL\n    GET END_GET\n    SET END_SET\n    \
+                              END_PROPERTY\nEND_INTERFACE\n";
+
+/// A controller whose `Kp`, declared with `access`, reads and writes `_kp`.
+fn controller(access: &str) -> String {
+    format!(
+        "FUNCTION_BLOCK Controller\nVAR\n    _kp : REAL := 1.0;\nEND_VAR\n{access} PROPERTY Kp : REAL\nGET\n    \
+         Kp := _kp;\nEND_GET\nSET\n    _kp := Kp;\nEND_SET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n"
+    )
+}
+
+/// `Limited` implements `IGain` and declares `Controller`'s `Kp` again with only a `SET`, which
+/// limits the value written to 0..10.
+const LIMITED: &str = "FUNCTION_BLOCK Limited EXTENDS Controller IMPLEMENTS IGain\nPUBLIC PROPERTY Kp : REAL\nSET\n    \
+                       _kp := LIMIT(0.0, Kp, 10.0);\nEND_SET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n";
+
+/// The place of the first `Kp` in `block`, the name of its property, within `source`.
+fn property_name_in(source: &str, block: &str) -> (usize, usize) {
+    let start = source.find(block).expect("the block") + block.find("Kp").expect("its property");
+    (start, start + "Kp".len())
+}
+
+/// Specification 04, "truST PROPERTY access extension": a block that implements an interface may
+/// declare a base's property again with one accessor, and the accessor it keeps from the base
+/// provides the interface's other one; a program writes and reads `Kp` through the interface.
+/// Catches the conformance check counting only the nearest declaration's accessors (G432):
+/// "property 'Kp' does not match interface 'IGain' signature" for `Limited`, which has no `GET` of
+/// its own, and for `Scaled`, which has no `SET`.
+#[test]
+fn an_interface_property_takes_the_accessor_that_a_block_keeps_from_its_base() {
+    let source = format!(
+        "{GAIN_INTERFACE}{}{LIMITED}
+FUNCTION_BLOCK Scaled EXTENDS Controller IMPLEMENTS IGain
+PUBLIC PROPERTY Kp : REAL
+GET
+    Kp := 100.0 * _kp;
+END_GET
+END_PROPERTY
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    L : Limited;
+    S : Scaled;
+    gain : IGain;
+    shown : REAL;
+END_VAR
+gain := L;
+gain.Kp := 25.0;
+shown := gain.Kp;
+gain := S;
+gain.Kp := 0.5;
+shown := gain.Kp;
+END_PROGRAM
+",
+        controller("PUBLIC")
+    );
+    assert_eq!(errors_with_places(&source), vec![]);
+}
+
+/// Specification 04: a call through the interface reaches the accessor that the implementing
+/// property keeps from its base, so that accessor must be `PUBLIC` or `INTERNAL` in the base's
+/// declaration. With `Controller`'s `Kp` `PROTECTED`, `Limited`'s `Kp` is refused at its name for
+/// the `GET` that it takes from `Controller`. Catches a protected getter made public through the
+/// interface.
+#[test]
+fn an_accessor_kept_for_an_interface_must_be_public_or_internal_in_the_base() {
+    let source = format!("{GAIN_INTERFACE}{}{LIMITED}", controller("PROTECTED"));
+    let (start, end) = property_name_in(&source, LIMITED);
+    assert_eq!(
+        errors_with_places(&source),
+        vec![(
+            DiagnosticCode::InterfaceConformance,
+            "property 'Kp' implementing interface 'IGain' takes its GET from 'Controller', where it \
+             must be PUBLIC or INTERNAL"
+                .to_string(),
+            start,
+            end,
+        )]
+    );
+}
+
+/// Specification 04 lets an `INTERNAL` property implement an interface's, so an `INTERNAL`
+/// declaration lends its accessor too: in one namespace, `Limited` takes `Controller`'s `INTERNAL`
+/// `GET`. Catches a check that takes only `PUBLIC`.
+#[test]
+fn an_internal_accessor_kept_from_the_base_implements_an_interface() {
+    let source = format!(
+        "NAMESPACE Plant\n{GAIN_INTERFACE}{}{LIMITED}END_NAMESPACE\n",
+        controller("INTERNAL")
+    );
+    assert_eq!(errors_with_places(&source), vec![]);
+}
+
+/// Only the accessors that the interface requires are reached through it: this `IGain` requires
+/// only `Kp`'s `SET`, which `Limited` declares itself, so `Controller`'s `PROTECTED` `GET` is no
+/// error. Catches every kept accessor checked, required or not.
+#[test]
+fn an_accessor_that_the_interface_does_not_require_keeps_its_own_access() {
+    let source = format!(
+        "INTERFACE IGain\n    PROPERTY Kp : REAL\n    SET END_SET\n    END_PROPERTY\nEND_INTERFACE\n{}{LIMITED}",
+        controller("PROTECTED")
+    );
+    assert_eq!(errors_with_places(&source), vec![]);
+}
+
+/// Only a base declaration of the same type lends its accessor (specification 04): `Stepped`
+/// declares `Kp : INT` with only a `SET` over `Controller`'s `Kp : REAL`, so it has no `GET` for
+/// `IStep`'s `Kp : INT` and does not match the interface, reported at its name. Catches a search
+/// that ignores the type, which would serve an `INT` read through the interface from a `REAL`
+/// getter.
+#[test]
+fn only_a_base_declaration_of_the_same_type_lends_an_accessor_to_an_interface() {
+    let stepped = "FUNCTION_BLOCK Stepped EXTENDS Controller IMPLEMENTS IStep\nPUBLIC PROPERTY Kp : INT\nSET\n    \
+                   _kp := INT_TO_REAL(Kp);\nEND_SET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n";
+    let source = format!(
+        "INTERFACE IStep\n    PROPERTY Kp : INT\n    GET END_GET\n    SET END_SET\n    END_PROPERTY\n\
+         END_INTERFACE\n{}{stepped}",
+        controller("PUBLIC")
+    );
+    let (start, end) = property_name_in(&source, stepped);
+    assert_eq!(
+        errors_with_places(&source),
+        vec![(
+            DiagnosticCode::InterfaceConformance,
+            "property 'Kp' does not match interface 'IStep' signature".to_string(),
+            start,
+            end,
+        )]
+    );
+}

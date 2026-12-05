@@ -210,6 +210,33 @@ After `L.Kp := 25.0;`, reading `L.Kp` runs `Controller`'s `GET` and gives 10.
 The declaration keeps the base's type, and the inherited accessor keeps its
 own access: a `PROTECTED` getter stays protected.
 
+The block may also implement an interface with the accessors it declares and
+those it keeps. `IGain` requires both accessors of `Kp`; `Limited` declares the
+`SET` and keeps `Controller`'s `GET`, and together they implement the
+interface:
+
+```st
+INTERFACE IGain
+PROPERTY Kp : REAL
+GET END_GET
+SET END_SET
+END_PROPERTY
+END_INTERFACE
+
+FUNCTION_BLOCK Limited EXTENDS Controller IMPLEMENTS IGain
+PUBLIC PROPERTY Kp : REAL       // the SET; the GET is Controller's
+SET
+    _kp := LIMIT(0.0, Kp, 10.0);
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+```
+
+With `Gain : IGain;` naming `L`, `Gain.Kp := 25.0;` runs `Limited`'s `SET` and
+stores 10, and reading `Gain.Kp` runs `Controller`'s `GET` and gives 10. Any
+user of the interface can call the kept accessor, so it must be `PUBLIC` or
+`INTERNAL` in the base: a `PROTECTED` `GET` there is an error.
+
 ---
 
 ## Patterns
