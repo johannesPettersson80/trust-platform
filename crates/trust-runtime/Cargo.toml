@@ -92,8 +92,9 @@ signal-hook = { version = "0.4.5", optional = true }
 rustls = { version = "0.23.45", optional = true }
 # rustls's certificate library. rustls passes on its errors for the certificate rules that rustls
 # has no error of its own for, and OpenOT persistence names them by type (specification 33), so it
-# must be the version that rustls takes.
-rustls-webpki = { version = "0.103.16", optional = true }
+# must be the version that rustls takes. Its key is its library's name, `webpki`, as the sources
+# name it, so that cargo-machete, which looks for each dependency's key in the sources, finds it.
+webpki = { package = "rustls-webpki", version = "0.103.16", optional = true }
 # The certificates that the system trusts, for the TLS clients that trust them: PostgreSQL beside
 # its CA file, and the language server's connection to the simulator (specification 11, 6.9.6).
 rustls-native-certs = { version = "0.8.5", optional = true }
@@ -276,8 +277,8 @@ openot-database-all = [
     "openot-database-influxdb3",
 ]
 openot-database-sqlite = ["full", "dep:rusqlite"]
-openot-database-postgresql = ["full", "dep:postgres", "dep:tokio-postgres-rustls", "dep:rustls-webpki"]
-openot-database-timescaledb = ["full", "dep:postgres", "dep:tokio-postgres-rustls", "dep:rustls-webpki"]
-openot-database-mysql = ["full", "dep:mysql", "dep:rustls-webpki"]
+openot-database-postgresql = ["full", "dep:postgres", "dep:tokio-postgres-rustls", "dep:webpki"]
+openot-database-timescaledb = ["full", "dep:postgres", "dep:tokio-postgres-rustls", "dep:webpki"]
+openot-database-mysql = ["full", "dep:mysql", "dep:webpki"]
 openot-database-sqlserver = ["full", "dep:tiberius", "dep:tokio", "dep:tokio-util"]
-openot-database-influxdb3 = ["full", "dep:rusqlite", "dep:rustls-webpki"]
+openot-database-influxdb3 = ["full", "dep:rusqlite", "dep:webpki"]
