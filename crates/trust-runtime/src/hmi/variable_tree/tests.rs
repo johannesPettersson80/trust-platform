@@ -183,7 +183,7 @@ END_PROGRAM
     for path in &paths {
         let parsed = MemberPath::parse(path).unwrap_or_else(|error| panic!("{path}: {error}"));
         assert!(
-            resolve_member(&parsed, declarations.storage()).is_some(),
+            resolve_member(&parsed, declarations.metadata(), declarations.storage()).is_some(),
             "{path} does not resolve"
         );
     }

@@ -1,6 +1,7 @@
 //! A command's write on the runtime thread (specification 39, §12.2.4, §12.8): the point must be
 //! a variable of the program that may be written (the binding checks' own rule: not a constant,
-//! not a function block output), the value is converted to its type and must fit it, a text
+//! not a function block output, not a property the HMI can only read), the value is converted to
+//! its type and must fit it, a text
 //! within its capacity, and the value read back after the write is returned with the value before
 //! it. The point is found and written through the running program's symbol and type tables
 //! (specification 44 §13.3), at a boundary of its scan.
@@ -10,8 +11,8 @@ use std::fmt;
 use serde_json::{json, Value as Json};
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{
-    type_kind, Image, MemberDetail, SectionId, TypeRecord, MEMBER_BYTES, SYMBOL_CONSTANT,
-    SYMBOL_OUTPUT, SYMBOL_PROGRAM,
+    type_kind, Image, MemberDetail, SectionId, TypeRecord, MEMBER_ALIAS, MEMBER_BYTES,
+    SYMBOL_CONSTANT, SYMBOL_OUTPUT, SYMBOL_PROGRAM,
 };
 use trust_runtime_core::native::memory::{
     enum_value, enum_values, type_name, type_shape, TypeShape,
@@ -19,6 +20,7 @@ use trust_runtime_core::native::memory::{
 use trust_runtime_core::native::reflect::{element_of, member_of, resolve_path, type_base};
 
 use crate::error::StableErrorCode;
+use crate::hmi::binding_checks::ONLY_READ_PROPERTY;
 use crate::hmi::member_paths::{locate_member, MemberPath, PathSegment};
 use crate::hmi::write_value::{text_fits, value_for_target_with};
 use crate::runtime::program_access::{Located, ProgramRead, ProgramWrite};
@@ -266,9 +268,10 @@ pub(crate) fn enumeration_values(
 }
 
 /// Why `path` cannot be written from outside the program, if it cannot, as the binding checks
-/// decide it (§7.1): a constant global, a constant of a program or a function block, or an output
-/// of a function block or of a block it extends. The first such part of the path decides. Only
-/// the image's tables are read (specification 44 §5.7, §5.8).
+/// decide it (§7.1): a constant global, a constant of a program, a function block or a class, an
+/// output of a function block or of a block it extends, or a property the HMI can only read. The
+/// first such part of the path decides. Only the image's tables are read (specification 44 §5.7,
+/// §5.8).
 pub(crate) fn write_block(image: &Image<'_>, path: &MemberPath) -> Option<String> {
     let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
     if root.flags & SYMBOL_PROGRAM == 0 && root.flags & SYMBOL_CONSTANT != 0 {
@@ -289,29 +292,74 @@ pub(crate) fn write_block(image: &Image<'_>, path: &MemberPath) -> Option<String
     None
 }
 
-/// Why the member `name` of an instance of type `type_index` cannot be written from outside it:
-/// a function block's output names the block that declares it.
+/// Why the member `name` of an instance of type `type_index` cannot be written from outside it
+/// (specification 39 §7 item 6): a property the HMI can only read, a function block's output,
+/// which names the block that declares it, or a constant of a program, a function block or a
+/// class.
 fn member_block(image: &Image<'_>, type_index: u32, name: &str) -> Option<String> {
     let kind = image.table::<TypeRecord>().ok()?.get(type_index)?.kind;
-    let flags = member_flags(image, type_index, name)?;
+    let member = member_detail(image, type_index, name)?;
+    let flags = member.flags;
+    let constant = flags & u32::from(SYMBOL_CONSTANT) != 0;
+    let alias = flags & MEMBER_ALIAS != 0;
+    // A property's alias is constant unless the SET that a write of it reaches is its own block's
+    // and only assigns its variable (specification 44 §5.8).
+    if constant && alias {
+        return Some(ONLY_READ_PROPERTY.to_string());
+    }
     match kind {
-        type_kind::FUNCTION_BLOCK if flags & u32::from(SYMBOL_OUTPUT) != 0 => Some(format!(
-            "is an output of {}",
-            declaring_type(image, type_index, name)
-        )),
-        type_kind::FUNCTION_BLOCK | type_kind::PROGRAM
-            if flags & u32::from(SYMBOL_CONSTANT) != 0 =>
-        {
+        type_kind::FUNCTION_BLOCK if flags & u32::from(SYMBOL_OUTPUT) != 0 => {
+            // An alias of an output names the block that declares the output.
+            let output = alias
+                .then(|| aliased_member(image, type_index, member))
+                .flatten()
+                .unwrap_or_else(|| SmolStr::new(name));
+            Some(format!(
+                "is an output of {}",
+                declaring_type(image, type_index, &output)
+            ))
+        }
+        type_kind::FUNCTION_BLOCK | type_kind::CLASS | type_kind::PROGRAM if constant => {
             Some("is a constant".to_string())
         }
         _ => None,
     }
 }
 
-/// The `SYMBOL_` flags of the member `name` of type `type_index`, as its type record lists them
-/// (specification 44 §5.8), compared without case; `None` for a type without such a member.
-/// The members of a derived block include those it inherits.
-fn member_flags(image: &Image<'_>, type_index: u32, name: &str) -> Option<u32> {
+/// The member `name` of type `type_index` as its type record lists it (specification 44 §5.8),
+/// compared without case; `None` for a type without such a member. The members of a derived block
+/// include those it inherits.
+fn member_detail(image: &Image<'_>, type_index: u32, name: &str) -> Option<MemberDetail> {
+    members(image, type_index)?.find(|member| {
+        image.string(member.name).is_some_and(|declared| {
+            !declared.starts_with("__") && declared.eq_ignore_ascii_case(name)
+        })
+    })
+}
+
+/// The name of the variable that the property alias `alias` of type `type_index` reads: the member
+/// that is no alias at its offset, of its type.
+fn aliased_member(image: &Image<'_>, type_index: u32, alias: MemberDetail) -> Option<SmolStr> {
+    members(image, type_index)?
+        .filter(|member| {
+            member.flags & MEMBER_ALIAS == 0
+                && member.offset == alias.offset
+                && member.type_index == alias.type_index
+        })
+        .find_map(|member| {
+            image
+                .string(member.name)
+                .filter(|declared| !declared.starts_with("__"))
+                .map(SmolStr::new)
+        })
+}
+
+/// The members of type `type_index`, aliases included, as its type record lists them; `None`
+/// for a type that is no program, function block or class.
+fn members<'i>(
+    image: &'i Image<'_>,
+    type_index: u32,
+) -> Option<impl Iterator<Item = MemberDetail> + 'i> {
     let record = image.table::<TypeRecord>().ok()?.get(type_index)?;
     if !matches!(
         record.kind,
@@ -326,17 +374,13 @@ fn member_flags(image: &Image<'_>, type_index: u32, name: &str) -> Option<u32> {
     let details = image
         .section_bytes(SectionId::Types)
         .get(start..start.checked_add(length)?)?;
-    details
-        .as_chunks::<MEMBER_BYTES>()
-        .0
-        .iter()
-        .map(|member| MemberDetail::read(member))
-        .find(|member| {
-            image.string(member.name).is_some_and(|declared| {
-                !declared.starts_with("__") && declared.eq_ignore_ascii_case(name)
-            })
-        })
-        .map(|member| member.flags)
+    Some(
+        details
+            .as_chunks::<MEMBER_BYTES>()
+            .0
+            .iter()
+            .map(|member| MemberDetail::read(member)),
+    )
 }
 
 /// The block that declares the member `name` of type `type_index`: the type itself, or the base
@@ -346,7 +390,7 @@ fn declaring_type(image: &Image<'_>, type_index: u32, name: &str) -> SmolStr {
     // Inheritance chains are short; the bound only guards against a malformed table.
     for _ in 0..32 {
         match type_base(image, owner) {
-            Ok(Some(base)) if member_flags(image, base, name).is_some() => owner = base,
+            Ok(Some(base)) if member_detail(image, base, name).is_some() => owner = base,
             _ => break,
         }
     }

@@ -617,11 +617,16 @@ interface it implements itself, through a base or through an interface that exte
 and the instances that implement an interface, without the sources; a standard function block has
 no base and no interface. A function block's or class's members are followed, before its base, by
 the aliases of its properties whose GET only returns one of its variables (`Prop := Var;`, a
-`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11): each the property's
-name with that variable's type, offset and flags and the flag `MEMBER_ALIAS` (bit 8 of the member's
-flags), and `SYMBOL_CONSTANT` too unless the property's SET only assigns that variable
-(`Var := Prop;`). The record's count includes them. A name lookup finds an alias, so that a read of
-the property reads the variable and a write writes it; the values, the retain store, online change
+`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11). Its properties
+include those it inherits. A call of a property's GET reaches the nearest block that declares a GET
+of it, and a call of its SET the nearest block that declares a SET of it, so of a property that a
+block declares again, the alias is the nearest GET's, and a GET that does more hides its base's
+alias. Each alias is the property's name with that variable's type, offset and flags and the flag
+`MEMBER_ALIAS` (bit 8 of the member's flags), and `SYMBOL_CONSTANT` too unless the SET that a write
+of the property reaches is declared by the alias's own block and only assigns that variable
+(`Var := Prop;`), so that no write goes around a SET that a derived block declares again. The
+record's count includes them. A name lookup finds an alias, so that a read of the property reads the
+variable and a write writes it; the values, the retain store, online change
 and the layout skip it. A property whose GET does more is not listed, and a name lookup does not
 find it. A `STRUCT OVERLAP` lists its members at
 the byte offsets their relative addresses name, so that members share bytes, and a `BOOL` member

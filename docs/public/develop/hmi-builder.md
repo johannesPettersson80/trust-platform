@@ -118,6 +118,15 @@ not have that variable.
 
 ![A binding's picker with the run target's current values](../assets/images/hmi-builder/binding-picker.png)
 
+A binding can also name a property of a function block or class instance whose GET only returns
+one of the variables its block declares, as `Setpoint := Position;` does, for example
+`Main.Valve1.Setpoint`. The binding reads that variable, and writes it when the property's SET only
+assigns it (`Position := Setpoint;`). Otherwise the HMI can only read the property, and a write
+binding to it is an error: when the property has no SET, when its SET does more, and when a block
+derived from the one with the GET declares the SET again, whose code a write from the HMI would go
+around. A block's inherited properties work the same way. A property whose GET computes its value
+cannot be bound: bind the variables it reads instead.
+
 ### Place a panel on a page
 
 A device's panel can also stand on a page, bound to one instance: the Components panel's
