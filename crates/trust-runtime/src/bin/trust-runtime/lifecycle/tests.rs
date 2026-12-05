@@ -250,11 +250,19 @@ fn fleet_runtime_start_aborts_when_pid_persistence_fails() {
 #[cfg(unix)]
 #[test]
 fn terminate_started_child_kills_and_reaps_a_live_process() {
+    use std::os::unix::process::ExitStatusExt;
+
     let root = temp_dir("fleet-runtime-terminate-child");
     let pid_path = root.join("child.pid");
     fs::write(&pid_path, "advisory").expect("write advisory PID file");
-    let mut child = Command::new("sh")
-        .args(["-c", "while :; do sleep 1; done"])
+    // One process without a shell, so the kill leaves no grandchild behind, and with none of the
+    // test's pipes, which a process that outlived the test would hold open (W71). It sleeps far
+    // longer than the test runs, so only the kill ends it in time.
+    let mut child = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .expect("spawn live child");
     std::thread::sleep(Duration::from_millis(50));
@@ -265,9 +273,15 @@ fn terminate_started_child_kills_and_reaps_a_live_process() {
 
     terminate_started_child(&mut child, &pid_path);
 
-    assert!(
-        child.try_wait().expect("inspect reaped child").is_some(),
-        "cleanup must leave the child terminated and reaped"
+    let status = child
+        .try_wait()
+        .expect("inspect reaped child")
+        .expect("cleanup must leave the child terminated and reaped");
+    // SIGKILL is signal 9 on every Unix: the child was killed, not waited for until it ended.
+    assert_eq!(
+        status.signal(),
+        Some(9),
+        "cleanup must kill the child: {status}"
     );
     assert!(!pid_path.exists(), "cleanup must remove advisory PID state");
     fs::remove_dir_all(root).ok();
