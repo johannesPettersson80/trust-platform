@@ -74,6 +74,28 @@ pub fn check_no_errors_multi(sources: &[&str]) {
     );
 }
 
+/// The error messages of each of `sources`, a project's files in that order. Each file must parse,
+/// as the semantic diagnostics leave parse errors out.
+pub fn error_messages_by_file(sources: &[&str]) -> Vec<Vec<String>> {
+    let mut db = Database::new();
+    for (index, source) in sources.iter().enumerate() {
+        let parse = trust_syntax::parser::parse(source);
+        assert!(parse.ok(), "file {index}: {:?}", parse.errors());
+        let index = u32::try_from(index).expect("a few files");
+        db.set_source_text(FileId(index), (*source).to_string());
+    }
+    (0..sources.len())
+        .map(|index| {
+            let index = u32::try_from(index).expect("a few files");
+            db.diagnostics(FileId(index))
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+                .map(|diagnostic| diagnostic.message.to_string())
+                .collect()
+        })
+        .collect()
+}
+
 /// Helper to assert a specific error is present.
 pub fn check_has_error(source: &str, expected: DiagnosticCode) {
     check_has_error_in(Dialect::Iec, source, expected);

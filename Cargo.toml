@@ -20,6 +20,7 @@ members = [
     "crates/trust-plc-macros",
     "crates/trust-plc-mem",
     "crates/trust-runtime-services",
+    "crates/trust-signer",
     "crates/trust-service",
     "crates/trust-sim",
     "crates/trust-platform-stm32",
@@ -143,6 +144,9 @@ crossterm = "0.29.0"
 dialoguer = "0.12.0"
 indicatif = "0.18.6"
 owo-colors = "4.4.0"
+# The MQTT client of trust-runtime's device-in-the-loop lab test, and its TLS: dev-dependencies
+# only, so that no truST binary links native-tls. rumqttc 0.25.1's rustls feature takes
+# rustls-webpki 0.102, which RustSec advisories affect and no 0.102 release fixes.
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-native-tls"] }
 native-tls = { version = "0.2.18", features = ["alpn", "vendored"] }
 time = "0.3.55"
@@ -166,6 +170,7 @@ trust-ads-core = { path = "crates/trust-ads-core" }
 trust-ads-server = { path = "crates/trust-ads-server" }
 verification-cases = { path = "crates/verification-cases" }
 trust-runtime-core = { path = "crates/trust-runtime-core", default-features = false }
+trust-signer = { path = "crates/trust-signer" }
 trust-plc-abi = { path = "crates/trust-plc-abi", version = "=0.44.1" }
 trust-plc-decl = { path = "crates/trust-plc-decl", version = "=0.44.1" }
 trust-plc-lib = { path = "crates/trust-plc-lib", version = "=0.44.1" }
@@ -217,6 +222,17 @@ debug = 1
 incremental = true
 
 [profile.dev.package.insta]
+opt-level = 3
+
+# The signer of program images and the SHA-2 it hashes with, optimized in the dev profile too, which
+# the test profile inherits; release builds are optimized anyway (specification 44 §5.11, checklist
+# G450c). Cargo optimizes crate by crate, and the SLH-DSA library's generic code compiles in
+# trust-signer: unoptimized, with sha2, one signature took 10.6 s on the builder, against 0.3 s
+# optimized. The sha2 override holds for every crate of the workspace that hashes with it.
+[profile.dev.package.trust-signer]
+opt-level = 3
+
+[profile.dev.package.sha2]
 opt-level = 3
 
 [profile.dev.package.similar]

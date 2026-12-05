@@ -1,0 +1,19 @@
+[package]
+name = "trust-signer"
+description = "The signing key of a signer of truST's program images: an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, in PKCS#8 PEM, and its Ed25519ph and HashSLH-DSA signatures (specification 44 §5.11)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["digest", "pkcs8", "pem", "zeroize"] }
+getrandom = "0.4.2"
+sha2.workspace = true
+slh-dsa = { version = "0.2.0", features = ["zeroize"] }
+thiserror.workspace = true
+zeroize = "1.9.1"
+
+[lints]
+workspace = true

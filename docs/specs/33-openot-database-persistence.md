@@ -172,6 +172,12 @@ variables. Inline connection URLs, passwords, and tokens are not accepted.
 Secret values MUST be redacted from errors, logs, status, and support output.
 Remote production connections MUST use authenticated TLS; an explicit
 development-only TLS relaxation MAY be introduced only by a later specification.
+The connection URL cannot relax it: a PostgreSQL or TimescaleDB connection
+requires TLS whatever the URL's `sslmode` says, so a server that answers the
+SSLRequest with `N` faults persistence and is sent nothing more, and a URL with
+`sslmode=disable` is refused before any connection. (Until 4 December 2026,
+checklist G449b, the URL's default `sslmode`, `prefer`, went on without TLS
+after an `N`, and sent the login in plain text.)
 
 InfluxDB `max_bytes` is required and bounds the spool's logical SQLite page
 footprint. Startup fails if the schema alone exceeds it. A transaction that

@@ -649,3 +649,65 @@ END_STRUCT END_TYPE
         DiagnosticCode::CyclicDependency,
     );
 }
+
+#[test]
+fn each_declaration_of_a_type_block_has_its_own_extends_clause_checked() {
+    // Specification 02 §3.5.1 declares a derived structure in one `TYPE` block with its base,
+    // after it. Each rule applies to the declaration that an `EXTENDS` clause belongs to.
+    // Catches: pairing a block's first type name with its first `EXTENDS` clause, which checked
+    // the base's declaration in place of the derived one and missed the first two errors, and
+    // missed all three once the base was looked up from that first declaration's record.
+    let cases = [
+        (
+            "a derived structure that redeclares an inherited field",
+            r#"
+TYPE
+    BaseEntity : STRUCT
+        sID : STRING;
+    END_STRUCT;
+    EntityBinSen EXTENDS BaseEntity : STRUCT
+        sID : STRING;
+    END_STRUCT;
+END_TYPE
+"#,
+            DiagnosticCode::DuplicateDeclaration,
+        ),
+        (
+            "an enumeration declared with EXTENDS",
+            r#"
+TYPE
+    BaseEntity : STRUCT
+        sID : STRING;
+    END_STRUCT;
+    Colour EXTENDS BaseEntity : (Red, Green);
+END_TYPE
+"#,
+            DiagnosticCode::InvalidOperation,
+        ),
+        (
+            "a base that names no type",
+            r#"
+TYPE
+    BaseEntity : STRUCT
+        sID : STRING;
+    END_STRUCT;
+    EntityBinSen EXTENDS MissingBase : STRUCT
+        bSen : BOOL;
+    END_STRUCT;
+END_TYPE
+"#,
+            DiagnosticCode::UndefinedType,
+        ),
+    ];
+    let mut missing = Vec::new();
+    for (case, source, expected) in cases {
+        let errors = check_errors(source);
+        if !errors.contains(&expected) {
+            missing.push((case, expected, errors));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "each case whose error is missing, with the errors it got: {missing:?}"
+    );
+}

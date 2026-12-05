@@ -112,7 +112,8 @@ the project's `build` folder:
 - `build.json`, the build report.
 
 It prints the image's size, its memory figure, and the public key that signed it
-(`Signed by the key <64 hexadecimal digits>`). The first build installs the compiler toolchain;
+(`Signed by the key <128 hexadecimal digits>`, or 64 for a key that an earlier release created;
+see [Your Signing Key](device-toml.md#your-signing-key)). The first build installs the compiler toolchain;
 `trust-runtime toolchain status` names the installed one.
 
 - Build with the same truST release as the firmware on the chip. A chip refuses an image of

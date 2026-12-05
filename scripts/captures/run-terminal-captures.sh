@@ -5,6 +5,7 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUTPUT_DIR="$ROOT_DIR/docs/public/assets/images/terminal"
 VHS_IMAGE="${TRUST_CAPTURE_VHS_IMAGE:-ghcr.io/charmbracelet/vhs:latest}"
 VHS_HOME_HOST=$(mktemp -d)
+RECORD_LOG=$(mktemp)
 VHS_HOME_CONTAINER=/tmp/trust-vhs-home
 
 require_cmd() {
@@ -24,6 +25,7 @@ mkdir -p \
 
 cleanup() {
   rm -rf "$VHS_HOME_HOST"
+  rm -f "$RECORD_LOG"
 }
 
 trap cleanup EXIT
@@ -62,19 +64,33 @@ if [[ -n "${TRUST_TOOLCHAIN:-}" ]]; then
   )
 fi
 
+# vhs records each tape in a headless browser, which on a busy runner can exit before vhs
+# connects to it: vhs then stops with "could not start browser" before it records anything. Such
+# a tape is recorded again, after 5 and then 10 seconds, three attempts in all; a tape that fails
+# in any other way stops the captures (specification 22, "Docs Captures").
 for tape in "$ROOT_DIR"/scripts/captures/terminal/*.tape; do
   repo_relative_tape="${tape#$ROOT_DIR/}"
-  docker run --rm \
-    -u "$(id -u):$(id -g)" \
-    -e HOME="$VHS_HOME_CONTAINER" \
-    -e XDG_CONFIG_HOME="$VHS_HOME_CONTAINER/.config" \
-    -e XDG_CACHE_HOME="$VHS_HOME_CONTAINER/.cache" \
-    -e XDG_RUNTIME_DIR="$VHS_HOME_CONTAINER/.runtime" \
-    -v "$VHS_HOME_HOST:$VHS_HOME_CONTAINER" \
-    -v "$ROOT_DIR:/workspaces/trust-platform" \
-    -v "$programs:/workspaces/trust-platform/target/debug" \
-    -w /workspaces/trust-platform \
-    ${toolchain_args[@]+"${toolchain_args[@]}"} \
-    "$VHS_IMAGE" \
-    "$repo_relative_tape"
+  for attempt in 1 2 3; do
+    if docker run --rm \
+      -u "$(id -u):$(id -g)" \
+      -e HOME="$VHS_HOME_CONTAINER" \
+      -e XDG_CONFIG_HOME="$VHS_HOME_CONTAINER/.config" \
+      -e XDG_CACHE_HOME="$VHS_HOME_CONTAINER/.cache" \
+      -e XDG_RUNTIME_DIR="$VHS_HOME_CONTAINER/.runtime" \
+      -v "$VHS_HOME_HOST:$VHS_HOME_CONTAINER" \
+      -v "$ROOT_DIR:/workspaces/trust-platform" \
+      -v "$programs:/workspaces/trust-platform/target/debug" \
+      -w /workspaces/trust-platform \
+      ${toolchain_args[@]+"${toolchain_args[@]}"} \
+      "$VHS_IMAGE" \
+      "$repo_relative_tape" 2>&1 | tee "$RECORD_LOG"; then
+      break
+    fi
+    if ((attempt == 3)) || ! grep -q "could not start browser" "$RECORD_LOG"; then
+      echo "run-terminal-captures: could not record $repo_relative_tape" >&2
+      exit 1
+    fi
+    echo "run-terminal-captures: the browser that records $repo_relative_tape did not start; recording it again" >&2
+    sleep $((attempt * 5))
+  done
 done

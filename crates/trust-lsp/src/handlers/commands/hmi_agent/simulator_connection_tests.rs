@@ -126,3 +126,27 @@ fn a_wait_that_ran_out_is_would_block_on_every_system() {
         io::ErrorKind::ConnectionReset
     );
 }
+
+/// The key exchange groups that the connection's TLS offers, as a test listener reads them
+/// (specification 11, 6.9.6).
+mod client_hello_recorder {
+    include!("../../../../../../tests/support/client_hello_recorder.rs");
+}
+
+/// Specification 11, 6.9.6: the connection to an `https` simulator offers the hybrid post-quantum
+/// key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. Catches a connection on
+/// the platform's own TLS library, whose groups differ from system to system (checklist G449b).
+#[test]
+fn an_https_simulator_connection_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let recorder = ClientHelloRecorder::start();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let connected = super::connect(
+        &url(&format!("https://{}", recorder.address())),
+        deadline,
+        &Arc::new(AtomicBool::new(false)),
+    );
+    assert!(connected.is_err(), "the recorder answers no handshake");
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

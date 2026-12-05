@@ -75,6 +75,10 @@ pub fn start_mesh_with_tls(
     })?;
     let authentication = super::security::configure(&mut zenoh_config, config, tls)
         .map_err(|message| RuntimeError::InvalidConfig(message.into()))?;
+    // Zenoh builds its TLS configurations with the process's rustls provider, and installs ring,
+    // which offers no post-quantum key exchange, as that provider when none is installed
+    // (specification 11, 6.9.6).
+    crate::security::ensure_rustls_crypto_provider()?;
     let opened = zenoh::open(std::mem::take(&mut zenoh_config)).wait();
     drop(authentication);
     let session = match opened {

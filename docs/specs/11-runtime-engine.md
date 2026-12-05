@@ -2689,9 +2689,25 @@ contract:
   failure is reported as an error; the runtime does not claim that the new
   snapshot is durable. The in-memory snapshot remains dirty so a later save may
   retry.
-- A due periodic save failure fails that scan before physical outputs are
-  committed. A requested-stop save failure is exposed as the resource's retain
-  error rather than reported as a successful stop.
+- A due periodic save does not make a scan wait for the storage (3 December
+  2026, checklist G414; specification 34 §10 selects this storage worker): the
+  write, with its two synchronizations, takes milliseconds to tens of
+  milliseconds, more than a fast task's cycle. The scan captures its retained
+  values at the pre-output-sample checkpoint, and the runtime's retain writer,
+  a thread of its own, writes them as the item above says while the next scans
+  run. One write is in flight at a time: a scan at which a save falls due while
+  one is written captures nothing, and the first due scan after the write ends
+  captures the newest values, so no save is lost and none waits in a queue. A
+  failed write is taken at the next scan's checkpoint, which fails with
+  `RuntimeError::RetainStore` before physical outputs are committed, as a chip's
+  latched checkpoint failure does (specification 34 §10); the values stay dirty,
+  so a later save retries. A warm restart loads the retain store after the
+  write in flight ends, and a failure of that write fails the first scan after
+  the restart in the same way.
+- A requested stop waits for the write in flight and then writes the newest
+  values before the resource reports Stopped. A requested-stop save failure is
+  exposed as the resource's retain error rather than reported as a successful
+  stop.
 - Cold restart does not load the retain store and therefore cannot silently
   reinterpret a failed warm-load attempt as cold-start success.
 
@@ -2789,7 +2805,8 @@ incompatible entry rejects the whole snapshot without exposing earlier staged
 values.
 
 **Power-loss guidance:** retained values are only guaranteed to persist if the most recent
-snapshot has been flushed to the retain store (i.e., at shutdown or after the save cadence).
+snapshot has been flushed to the retain store (i.e., at shutdown, or once the retain writer has
+written the save that the cadence made due).
 Here, shutdown means the explicit requested-stop path. Plain destruction of a
 `Runtime` or `TestHarness` is not a graceful-stop request and does not
 implicitly publish dirty retained state. Unflushed changes may be lost on
@@ -3645,27 +3662,31 @@ message that says so. `ctl` also takes `--project`, `--endpoint` and `--token` a
 action, so `ctl install --endpoint serial:///dev/ttyACM0 program.trsta` and `ctl --endpoint
 serial:///dev/ttyACM0 install program.trsta` are the same command.
 
-`ctl install <container> [--restart cold|warm]` installs a program on a chip and on a
-computer alike (specification 34, §11.2 and PORT-05). `<container>` is a file that holds a
-`TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with the file's
-length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each part of the
-`part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest), in order,
-with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked against
-the `next_offset` of its reply; and `program.install {transfer}`. A part whose reply does not
-arrive in time is sent again, at most twice: the runtime acknowledges the repeat of a part it
-has received (specification 34, PORT-05). The reply to `program.install` is awaited at most
-120 seconds on every endpoint, because the runtime writes the program before it replies (a
-chip one erase unit per loop pass, specification 34 §5.1); the other replies are awaited as
-above. The command prints the identity that the reply gives, on one line: `installed
-sequence=<n> program_sha256=<64 hex digits> bytes=<n>`. When a step after `transfer.begin`
-fails, the command sends `transfer.abort {transfer}` so that no upload stays open on the
-runtime, ignores a failure of that abort, and exits non-zero with the text of the first
-failure: the runtime's own text for a refusal, such as `resource_not_running` from
+`ctl install <container> [--restart cold|warm] [--accept-broken-bindings]` installs a program
+on a chip and on a computer alike (specification 34, §11.2 and PORT-05). `<container>` is a
+file that holds a `TRSTA002` container. The command sends `transfer.begin {bytes, sha256}` with
+the file's length and SHA-256; one `transfer.part {transfer, offset, data, crc32}` for each
+part of the `part_bytes` that begin's reply names (4,096 bytes, and the last part is the rest),
+in order, with the part as standard base64 and its CRC-32 as 8 hexadecimal digits, each checked
+against the `next_offset` of its reply; and `program.install {transfer}`, with
+`accept_broken_bindings: true` when the command has `--accept-broken-bindings`. A part whose
+reply does not arrive in time is sent again, at most twice: the runtime acknowledges the repeat
+of a part it has received (specification 34, PORT-05). The reply to `program.install` is
+awaited at most 120 seconds on every endpoint, because the runtime writes the program before it
+replies (a chip one erase unit per loop pass, specification 34 §5.1); the other replies are
+awaited as above. The command prints the identity that the reply gives, on one line: `installed
+sequence=<n> program_sha256=<64 hex digits> bytes=<n>`, and then one line for each HMI binding
+that the install accepted as broken, `broken <file>:<line>: <message>`. When a step after
+`transfer.begin` fails, the command sends `transfer.abort {transfer}` so that no upload stays
+open on the runtime, ignores a failure of that abort, and exits non-zero with the text of the
+first failure: the runtime's own text for a refusal, such as `resource_not_running` from
 `program.install` while the program runs (the program is stopped first with `ctl shutdown`,
-specification 34 STATE-08). With `--restart` the command then sends `restart {mode}` and
-`status` until `state` is `running`, for at most 10 seconds, and prints `restarted
-mode=<mode> state=running`; a `faulted` state ends the wait at once and fails with the
-fault. Without `--restart` the installed program does not start.
+specification 34 STATE-08), or `hmi_bindings_broken` from a program that would break bindings
+of the runtime's HMI, whose text names them (specification 39 §16.4 item 6); with
+`--accept-broken-bindings` the program is installed all the same. With `--restart` the command
+then sends `restart {mode}` and `status` until `state` is `running`, for at most 10 seconds,
+and prints `restarted mode=<mode> state=running`; a `faulted` state ends the wait at once and
+fails with the fault. Without `--restart` the installed program does not start.
 
 `ctl firmware <image> [--wait <seconds>]` updates a chip's truST firmware (specification 34
 TARGET-04; the firmware update contract above). It sends `capabilities` and `status` first and
@@ -4504,7 +4525,10 @@ A chip keeps its own settings, `device.toml` (specification 34 TARGET-02, which 
 their checks). `device.get` (Engineer) answers `{"settings": <object>, "sequence": <n>}`, the settings
 as `device.toml`'s sections with `network.wifi.password` replaced by `password_set` (true when a
 password is set) and `control.token` by `token_set`, or `{"settings": null, "sequence": null}` when
-none are stored. `device.set
+none are stored; a chip that cannot read its newest record, such as one a later firmware stored,
+refuses with `the stored settings of sequence <n> cannot be read: <reason>`, and one whose flash
+cannot read a sector of its settings with `the flash cannot read sector <n> of the device settings`
+(specification 34 TARGET-02). `device.set
 {settings}` (Admin) refuses, in this order: missing params; `invalid params: settings must be an
 object`; a settings object that does not read as `device.toml` (an unknown section or key, a value
 of the wrong type), as `invalid params: <reason>`; a hung resource; a resource that is not Stopped, as
@@ -6698,7 +6722,11 @@ Session removal is atomic across session authority, frontend telemetry,
 analysis cache, and every document's open-handle set. Expiry removes entries
 whose deadline is less than or equal to the current second and leaves later
 deadlines intact. Generated session tokens are URL-safe unpadded encodings of
-32 random bytes.
+32 bytes from the operating-system secure random source. If that source fails,
+`POST /api/ide/session` issues no session and answers with HTTP status 500; it
+never substitutes zero-filled bytes or another predictable token. (3 December
+2026, checklist G429: the token was then 32 zero bytes, the same for every
+session.)
 
 The standalone IDE resource contract is:
 
@@ -6863,18 +6891,34 @@ open tabs that hold unsaved changes, starts the task and shows its output as it
 shows a build's; it decides nothing of the deployment itself.
 
 `POST /api/ide/deploy` needs an Editor session and the web interface's Admin
-access, which `POST /api/deploy` needs. Its body is `{target, auth_basic}`:
+access, which `POST /api/deploy` needs. Its body is `{target, auth_basic,
+accept_broken_bindings}`:
 `target` is `null` for the runtime that serves the IDE and otherwise the other
-runtime's web address (`host:port`, or a URL with `http://` or `https://`),
-and the optional `auth_basic` is the `{username, password}` that the panel
-connected with. The task sends both to the other runtime with the request's
+runtime's web origin: `host:port`, or `http://` or `https://` with a host and
+an optional port and at most one terminal slash, the host and port as
+`/api/probe` takes them. Anything more, a path, a query, a fragment or
+user-info included, is refused with 400 and `invalid target` before a task
+starts, and nothing is sent. `/api/control/proxy`, which forwards the Online
+panel's `control_request` to the runtime its `target` names, takes the target
+by the same rule and refuses another with the same answer (3 December 2026,
+checklist G427b: both appended their route to the target as given, so a path
+or a fragment there chose another route of that runtime). The optional
+`auth_basic` is the `{username, password}` that the panel connected with. The task sends both to the other runtime with the request's
 access token, as `/api/control/proxy` sends them. Both name the other runtime
 in `Host` and `Origin` (its address as given, with its scheme), so that it
-admits their POSTs from another computer (the POST admission rules below). The answer is the task, as
+admits their POSTs from another computer (the POST admission rules below). The
+optional `accept_broken_bindings`, `true` or `false` (the default), has the
+deployment accept the bindings of the runtime's HMI that the new program breaks
+(steps 3 and 5, specification 39 §16.4 item 6); any other value is refused
+with 400 before a task starts. The answer is the task, as
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`
-with 409 before a task starts. The task:
+with 409 before a task starts. The IDE server runs one deployment at a time,
+whatever its target: while one runs, a request is refused with 409 and the
+error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
+is the running task's number, and starts no task. So the steps of two
+deployments from one IDE server never interleave. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
@@ -6886,41 +6930,93 @@ with 409 before a task starts. The task:
 2. builds the project for that target as `trust-runtime build --target
    <target>` builds it (specification 44 §4.1, §4.4), with the build's output
    in the task's output. A failed build ends the task, and the runtime keeps
-   running its program;
-3. stops the runtime's program with `shutdown` (specification 34 STATE-08),
+   running its program. When the project has an HMI, its `hmi/screen.toml`
+   (specification 39 §11.1 item 1), the task then reads the project's HMI
+   bundle as the HMI Builder's Deploy builds it (specification 39 §16.4 item
+   1). A bundle that cannot be read ends the task with the reason, and nothing
+   is checked or stopped;
+3. asks the runtime to check the deployment of step 5 (`POST /api/deploy/check`,
+   above) with the image that the build wrote. A refusal ends the task with the
+   refusal before anything is stopped, and the runtime keeps running its
+   program; so does a check that the runtime does not answer, with the error. A
+   runtime that answers the check with 404, as a runtime of an earlier release
+   does, is named so in the task's output, and the task goes on: such a runtime
+   refuses only at step 5, after the stop. Such a runtime does not check an
+   HMI bundle that comes with a program image against the program, so the task
+   then deploys the program without the project's HMI, says so, and the
+   runtime keeps its HMI;
+4. stops the runtime's program with `shutdown` (specification 34 STATE-08),
    unless the runtime reports it stopped, and waits up to 10 seconds for the
    Stopped state. A program that has not stopped by then ends the task, and
    nothing is deployed. A `shutdown` that the runtime does not answer ends the
    task with the error and the state that the runtime reports when asked once
    more;
-4. deploys, through the web interface's deployment (`POST /api/deploy`, above),
-   the program image that the build wrote, with `restart: "cold"`. It sends no
-   sources and no configuration, as `trust-runtime ctl install` sends none:
+5. deploys, through the web interface's deployment (`POST /api/deploy`, above),
+   the program image that its build wrote for the target,
+   `build/program.<triple>.tpi` (section 6.8.1d), with `restart: "cold"`, with
+   the project's HMI bundle of step 2 as `hmi`, which the runtime checks
+   against the new program and activates with it (specification 39 §16.3,
+   §16.4 item 6), and, when the request asked for it and no HMI goes with the
+   program, with `accept_broken_bindings: true`: the project's HMI replaces the
+   runtime's, so a deployment that brings one has no bindings of the runtime's
+   HMI to accept. It never takes the image that the project's build report,
+   `build/build.json`, names: every build of the project rewrites the report,
+   so a build that runs after the task's own (a Build in the IDE or a build
+   from a command line, for this computer or for another target) names its own
+   image there. It sends no sources and no configuration, as
+   `trust-runtime ctl install` sends none:
    the runtime keeps the files of its project folder, and the image holds the
    texts of the program's files (specification 44 §5.3). A deployment whose
    answer does not come (the connection fails, or 30 seconds pass) ends the
    task with the error and the state that the runtime then reports, and
    nothing is started again, as the runtime may have installed the program;
-5. waits up to 10 seconds for the runtime to report the program running, and
+6. waits up to 10 seconds for the runtime to report the program running, and
    otherwise ends with the state that the runtime reports and its fault. While
    the task waits, a `status` that the runtime does not answer counts as the
    state `not answering`, with the error.
 
+Each wait of steps 4 and 6 lasts 10 seconds from its first question, however
+long the runtime takes to answer: after each answer that is not the state it
+waits for, the task pauses 100 ms, or until the 10 seconds end when that comes
+sooner, and asks again, and the first answer that comes once they have ended is
+the last. (4 December 2026, checklist G420: the task counted 100 questions, so
+a runtime whose answers each took up to 5 seconds held the task for minutes.)
+
 A deployment that the runtime refuses writes nothing (above), so the task then
 starts the runtime's program again with `restart warm`, when its state was
 running before the task stopped it, and ends with the refusal, followed by
-the error of that restart when the runtime does not answer it. Such refusals
-include a deployment signature policy and an image that the runtime does not
-admit. A deployment without sources is not checked against the runtime's HMI
-(specification 39 §16.4 item 6), as an install with `trust-runtime ctl install`
-is not. The confirmation names the project and the runtime, and says that the
-runtime's program stops and that the new program starts cold, so that its
-RETAIN variables take their initial values. When the task ends, the sync badge
-asks again (above). (2 December
+the error of that restart when the runtime does not answer it. The check of
+step 3 brings the refusals that it foresees before the stop: a deployment
+signature policy, an image that the runtime does not admit, a project's HMI
+bundle that does not fit the new program, and, for a project without an HMI, a
+program that breaks bindings of the runtime's active HMI (specification 39
+§16.4 item 6). Step 5 then refuses only what changed after the check, or for a
+runtime without the check. The task's output lists the problems of the
+bundle, and the bindings that the program breaks, those that a deployment
+accepted included, one on a line as `<file>:<line>: <message>`. A deployment
+that the runtime refused for the bindings of its HMI that the program breaks
+(`broken`), and not for problems of a project's HMI (`problems`), may accept
+them, unless it accepted them already: the task's state then says so
+(`accept_broken_bindings_offered: true`, which `GET /api/ide/task` reports,
+and `false` for every other task), and the browser offers Deploy Anyway. Its
+confirmation says that those bindings show as "not in running program"
+(specification 39 §11.1) until the runtime's HMI is updated, and it starts
+the refused request again, for the same project and runtime, with
+`accept_broken_bindings: true`. The runtime checks the bindings before the
+deployment's signature and its files (above), so a deployment that accepts
+them can still be refused for another reason. A project's HMI that does not
+fit the new program is not offered: its pages are repaired in the project,
+which is deployed again. The confirmation of Deploy names the project and the
+runtime, and says that the runtime's program stops and that the new program
+starts cold, so that its RETAIN variables take their initial values. When the
+task ends, the sync badge asks again (above). (2 December
 2026: the browser built the project when its own hash of the open tabs had
 changed, sent the project's `.st` files without a program image and stopped
 nothing, so a running runtime refused every deployment, and a stopped remote
-runtime restarted its old program.)
+runtime restarted its old program. 4 December 2026, checklist G402: the task
+sent no HMI bundle, so the project's pages were not deployed with its
+program, and a program that broke a binding of the runtime's HMI was refused
+with no way on in the browser.)
 
 ###### Standalone configuration UI workspace contract
 
@@ -7025,8 +7121,11 @@ the running runtime's project folder, so it follows the rule of `program.install
 Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
-refuses it. A refused deployment writes nothing, and the refusal comes after the
-authorization and before the deployment's signature or any file is read. A
+refuses it. A refused deployment writes nothing. The refusal comes after the
+authorization and after the check of the active HMI's bindings against the program the
+deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
+files, so that a program that breaks bindings is answered with them whatever the state; it
+comes before the deployment's signature or any other file is read. A
 deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
@@ -7035,6 +7134,24 @@ refusal, and a refused rollback changes no link. Its body, `{"restart":
 <mode>}`, is optional: an empty body is the rollback without a restart, and a
 body that is not JSON is refused with HTTP 400 before anything rolls back
 (section 6.9.7).
+
+A check of a deployment through the web interface (`POST /api/deploy/check`,
+Admin) takes the body of `POST /api/deploy` and answers, in any state of the
+resource, as that deployment would be answered while the resource is Stopped.
+It writes nothing, installs nothing and sends no restart. Its reply is
+`{"ok": true}`, or the refusal that the deployment would get, with the
+deployment's status and body: `{"ok": false, "error": <message>}`, which for
+the HMI's bindings also lists them (`broken`) or the problems of an HMI bundle
+that comes with the program (`problems`, specification 39 §16.4 item 6). The
+refusals come from the project folder, its `runtime.toml` and `io.toml`, the
+deployment signature policy in force, the files that the deployment brings,
+the HMI's bindings, or the admission of the program image on this computer
+(specification 34 §5.1.1). A runtime without a project folder
+answers it with 400 and `project folder unavailable`, as it answers the
+deployment. A deployment can still be refused after a check that passed, when
+something changes in between, or when the project folder or its program store
+cannot be written. (4 December 2026, checklist G420: the web IDE's
+deploy task learnt of such refusals only after it had stopped the program.)
 
 The deployment root contains `bundles/`, `current`, and optionally `previous`.
 The pointer targets are resolved relative to the link location when an older
@@ -7722,6 +7839,67 @@ certificate and rejects malformed or empty trust roots. Provider installation
 is process-wide and repeatable; failure remains a visible control error rather
 than silently selecting an insecure configuration.
 
+Every rustls configuration that truST builds names the aws-lc-rs provider,
+never the process's default provider: the web server's, the runtime's server
+and client configurations, MQTT I/O's, PostgreSQL's, which TimescaleDB's
+shares, the search's probe of MQTT brokers, the language server's connection
+to the simulator, and that of every HTTPS request, among them alert webhooks,
+InfluxDB 3, bundle downloads, requests to peer runtimes, the language server's
+HMI deployment and `trust-dev`'s Rust audit. The libraries that take the
+process's provider for their own configurations, Zenoh for the mesh, MySQL and
+SQL Server, find aws-lc-rs installed as that provider before they connect. Each
+of these connections offers the hybrid post-quantum key exchange
+X25519MLKEM768 first, ML-KEM-768 of FIPS 203 together with X25519, then X25519,
+secp256r1 and secp384r1. A peer that offers the hybrid negotiates it, and the
+hybrid stays secure while either of its two parts does, so traffic recorded now
+cannot be read later by breaking X25519 with a quantum computer; a peer without
+it negotiates a classical group and still connects. The hybrid is TLS 1.3's: a
+TLS 1.2 connection, which MQTT I/O accepts (specification 32), uses ECDHE.
+SQL Server's encrypted TDS 7.4 connection is one: SQL Server negotiates TLS 1.3
+only over TDS 8.0's strict encryption, which truST does not use.
+
+Every TLS client of the runtime, the language server and `trust-dev` is rustls,
+the same on Windows, macOS and Linux, as MQTT I/O's is (specification 32). It
+speaks TLS 1.2 and 1.3, and its TLS 1.2 offers ECDHE key exchange with AES-GCM
+or ChaCha20-Poly1305 only. A client that checks the server's certificate
+accepts it only when the certificate names the host name or address that the
+client connects to among its subject alternative names, as browsers require; a
+name in the common name alone does not count. It also accepts only an X.509
+version 3 certificate of a server: one whose basic constraints make it a
+certificate authority (`CA:TRUE`) is refused as the server's certificate even
+when the client trusts it as an authority, as RFC 5280 separates the two, so a
+self-signed certificate made with `openssl req -x509` does not serve. The
+server's key is RSA of 2048 to 8192 bits, ECDSA on P-256, P-384 or P-521, or
+Ed25519, and its certificate is signed with SHA-256, SHA-384 or SHA-512.
+PostgreSQL and SQL Server connections trust the certificates that the
+computer's system trusts together with every certificate of their CA file
+(specification 33), and a CA file with a certificate that cannot be read is
+refused, which faults persistence; the language server's connection to the
+simulator trusts the system's alone. The system's certificates are read once
+per process, when a connection first needs them. A PostgreSQL connection
+requires TLS whatever its URL's `sslmode` says (specification 33). It binds
+SCRAM-SHA-256-PLUS authentication to the server's certificate
+(`tls-server-end-point`, RFC 5929) when the server offers it and the
+certificate is signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and
+SHA-512; for a certificate signed otherwise, such as with ECDSA and SHA-512,
+RSA-PSS or Ed25519, the TLS connector gives no binding, and the client
+authenticates with SCRAM-SHA-256. When a PostgreSQL or SQL Server server
+refuses the TLS handshake, or its certificate is refused, persistence faults at
+once, as it does for a reached server that rejects authentication
+(specification 33), instead of retrying a lost connection; a connection lost in
+the handshake is retried. The
+search's probe of MQTT brokers accepts any certificate, since a completed
+handshake proves only the port (specification 32, §10), but checks that the
+broker signs the handshake with the key of the certificate it presents.
+(4 December 2026, checklist G449: an HTTPS request took the process's provider,
+and rustls's ring provider, which offers no post-quantum group, where none was
+installed; and the mesh's library installs ring as the process's provider when
+it opens a TLS connection before anything else installed one. Checklist G449b:
+PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
+the language server's connection to the simulator used each platform's native
+TLS library, OpenSSL on Linux, Schannel on Windows and Secure Transport on
+macOS, so the groups they offered differed from platform to platform.)
+
 ##### 6.9.7 Runtime web authentication and POST admission
 
 The embedded web surface applies one shared authentication contract before a
@@ -7755,6 +7933,15 @@ Role authorization follows the hierarchy in section 6.9.5. An authenticated
 role below the route requirement returns `forbidden`; absent authority returns
 `unauthorized`. Both denials are JSON objects with `ok: false` and the stable
 error text, use `application/json`, and return HTTP 403 and 401 respectively.
+When `local` mode refuses a client that is not local, the denial also carries
+`hint`, which says what to do: "local authentication admits only a browser or
+program on the runtime's own computer that opens it as localhost or 127.0.0.1
+with the same port; to open it under another name or from another computer,
+set auth = "token" under [runtime.web] in runtime.toml". The Web IDE shows the
+hint in the message of a failed start, and the HMI page shows it under its
+refusal. (3 December 2026, checklist G425: Debian, Ubuntu and Raspberry Pi OS
+resolve the computer's own name to 127.0.1.1, so a browser on the runtime's
+computer that opened it by that name got a bare `unauthorized` after G423.)
 The accepted token value is forwarded to control dispatch. A server-owned
 internal control token is used only when the web request supplied no token; it
 must not replace an explicit token.
@@ -7853,6 +8040,14 @@ before parsing or dispatch:
   /api/io/modbus-test` and `POST /api/io/mqtt-test` read their bodies without
   a limit, and the rollback took a malformed body as the request without a
   restart; checklist G430.)
+
+Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
+rules, with JSON required, before its session or authentication check: the
+route that opens a session, the routes that change the project, and the
+analysis routes, which send a document in their body and change nothing. (3
+December 2026, checklist G419c: only `/api/ide/deploy` took them, so in `local`
+authentication another site's page could open sessions of the IDE and push the
+IDE's own open session out of its sixteen.)
 
 POST-policy denials are JSON with `Content-Type: application/json`, `ok:
 false`, a stable `denial_code`, and the documented error text. Admission proves

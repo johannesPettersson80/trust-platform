@@ -16,6 +16,8 @@ use indexmap::IndexMap;
 use smol_str::SmolStr;
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
+use trust_runtime::hmi::exchange::HmiExchange;
+use trust_runtime::hmi::member_paths::MemberPath;
 use trust_runtime::io::IoDriver;
 use trust_runtime::scheduler::{
     ProgramLoader, ResourceCommand, ResourceHandle, ResourceRunner, ResourceState, StartedProgram,
@@ -453,4 +455,140 @@ fn the_logical_time_of_a_program_started_again_begins_at_zero() {
         "the restarted program's time begins at zero, found {restarted} ns"
     );
     stop_and_join(handle);
+}
+
+/// The HMI library, whose `Hmi.Display` serves the screens (specification 39 §18 phase 5).
+const HMI: &str = include_str!("../../../libraries/hmi/src/hmi.st");
+
+/// Counts its scans in `Count` and calls `Hmi.Display` in each, so an open screen gets its count.
+const DISPLAYED: &str = r#"
+PROGRAM Main
+VAR
+    Display : Hmi.Display;
+    Count : DINT := DINT#0;
+END_VAR
+    Count := Count + DINT#1;
+    Display();
+END_PROGRAM
+"#;
+
+/// The program that a restart installs: the same, with its count starting at 1000.
+const DISPLAYED_INSTALLED: &str = r#"
+PROGRAM Main
+VAR
+    Display : Hmi.Display;
+    Count : DINT := DINT#1000;
+END_VAR
+    Count := Count + DINT#1;
+    Display();
+END_PROGRAM
+"#;
+
+/// A loader that installs [`DISPLAYED_INSTALLED`] in a runtime of its own, without the screens'
+/// exchange, as the runtime's program reload builds it, and puts it in the slot before it starts
+/// it. Its first `failures` loads then fail, as a program whose driver cannot be built fails.
+fn displayed_loader(failures: usize) -> ProgramLoader {
+    let mut loads = 0;
+    Box::new(move |slot, mode| {
+        *slot = TestHarness::from_sources(&[HMI, DISPLAYED_INSTALLED])
+            .expect("the installed program compiles")
+            .into_runtime();
+        loads += 1;
+        if loads <= failures {
+            return Err(RuntimeError::InvalidBundle(
+                "a driver cannot be built".into(),
+            ));
+        }
+        slot.restart(mode)?;
+        Ok(StartedProgram {
+            cycle_interval: Duration::from_millis(1),
+            time_scale: 1,
+            simulation: None,
+            hang_action: HangAction::default(),
+        })
+    })
+}
+
+/// The count of `Main.Count` that the screens last got.
+fn shown_count(exchange: &HmiExchange, count: &MemberPath) -> Option<i64> {
+    exchange
+        .read(std::slice::from_ref(count))
+        .and_then(|read| read.values.into_iter().next().flatten())
+        .and_then(|value| serde_json::to_value(value).ok()?["value"].as_i64())
+}
+
+/// Runs [`DISPLAYED`] with `loader`, opens a screen on `Main.Count`, stops the program, restarts
+/// it cold as often as `faulted_restarts` and once more, and asserts that the screen gets the
+/// count of the program loaded last, which starts at 1000.
+fn assert_the_loaded_program_serves_the_open_screen(
+    loader: ProgramLoader,
+    faulted_restarts: usize,
+    name: &str,
+) {
+    let signal: RestartSignal = Arc::new(Mutex::new(None));
+    let runtime = TestHarness::from_sources(&[HMI, DISPLAYED])
+        .expect("the test program compiles")
+        .into_runtime();
+    let handle = ResourceRunner::new(runtime, StdClock::new(), Duration::from_millis(1))
+        .with_restart_signal(Arc::clone(&signal))
+        .with_program_loader(loader)
+        .spawn(name)
+        .expect("spawn the resource");
+    let control = handle.control();
+    let exchange = control.hmi_exchange();
+    let count = MemberPath::parse("Main.Count").expect("a path");
+    let screen = exchange.open_screen(vec![count.clone()]);
+    wait_until("the running program's count on the screen", || {
+        shown_count(&exchange, &count).is_some_and(|shown| shown >= 1)
+    });
+    control.stop_program();
+    wait_until("the stopped state", || {
+        control.state() == ResourceState::Stopped
+    });
+    let stopped = shown_count(&exchange, &count).expect("the screen keeps the stopped count");
+    assert!(
+        stopped < 1000,
+        "the stopped program counted {stopped} scans, fewer than the loaded program starts with"
+    );
+
+    for _ in 0..faulted_restarts {
+        request_restart(&signal, RestartMode::Cold);
+        wait_until("the fault of the failed start", || {
+            control.state() == ResourceState::Faulted
+        });
+    }
+    request_restart(&signal, RestartMode::Cold);
+    wait_until("the running state", || {
+        control.state() == ResourceState::Running
+    });
+    wait_until("the loaded program's count on the screen", || {
+        shown_count(&exchange, &count).is_some_and(|shown| shown >= 1000)
+    });
+    exchange.close_screen(screen);
+    stop_and_join(handle);
+}
+
+#[test]
+fn a_program_loaded_again_serves_the_screens_that_stayed_open() {
+    // Specification 39 §18 phase 5 and specification 34 STATE-08: the screens read the exchange
+    // that the resource's handle shares, which the program's `Hmi.Display` calls serve. A restart
+    // from Stopped loads the program anew, as after every deployment, and the loaded program
+    // serves the same exchange, so a screen open across the stop gets its count, which starts at
+    // 1000. Wrong behaviour (G447): the loaded program serves no screen, so the screen keeps the
+    // stopped program's last count until the runtime's process starts again.
+    assert_the_loaded_program_serves_the_open_screen(displayed_loader(0), 0, "stopped-screens");
+}
+
+#[test]
+fn a_program_whose_start_failed_after_its_load_leaves_the_screens_to_the_next_load() {
+    // Specification 34 STATE-08: a program that cannot start leaves the resource Faulted, and the
+    // next restart loads it again. The reload puts the new program in the slot before it starts
+    // it, so a start that fails, as when a driver cannot be built, leaves that program there; the
+    // screens' exchange stays with it, and the program of the next load serves the screens. Wrong
+    // behaviour: the failed start loses the exchange, so no later load serves a screen.
+    assert_the_loaded_program_serves_the_open_screen(
+        displayed_loader(1),
+        1,
+        "stopped-screens-fault",
+    );
 }

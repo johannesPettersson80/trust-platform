@@ -235,6 +235,13 @@ pub(super) fn handle_aux_route(
                     return AuxRouteOutcome::Handled;
                 }
             };
+        if proxy_target_origin(&payload.target).is_none() {
+            let _ = request.respond(aux_json_response(
+                400,
+                json!({ "ok": false, "error": "invalid target" }),
+            ));
+            return AuxRouteOutcome::Handled;
+        }
         if payload
             .control_request
             .get("type")
@@ -593,23 +600,18 @@ impl ProxyBasicAuth {
     }
 }
 
-fn normalize_proxy_target(raw: &str) -> Result<String, RuntimeError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(RuntimeError::InvalidConfig("target is required".into()));
-    }
-    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
+/// The web origin of the runtime that a proxied request's `target` names: `host:port`, or an
+/// `http://` or `https://` URL of a host and an optional port with at most one terminal slash
+/// (specification 11, "Unified Web IDE deploy contract"). `None` for anything more, a path, a
+/// query, a fragment or user-info included, which would choose another route of that runtime
+/// (checklist G427b).
+pub(super) fn proxy_target_origin(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.contains("://") {
+        runtime_web_origin(raw)
     } else {
-        format!("http://{trimmed}")
-    };
-    let normalized = with_scheme.trim_end_matches('/').to_string();
-    if normalized == "http:" || normalized == "https:" || normalized.ends_with("://") {
-        return Err(RuntimeError::InvalidConfig(
-            "target must include host".into(),
-        ));
+        runtime_web_origin(&format!("http://{raw}"))
     }
-    Ok(normalized)
 }
 
 /// A proxied post connects to the other runtime within this time.
@@ -624,7 +626,8 @@ pub(super) fn proxy_remote_post(
     payload: &serde_json::Value,
     recv_timeout_ms: u64,
 ) -> Result<(u16, serde_json::Value), RuntimeError> {
-    let target = normalize_proxy_target(target)?;
+    let target = proxy_target_origin(target)
+        .ok_or_else(|| RuntimeError::InvalidConfig("invalid target".into()))?;
     let url = format!("{target}{path}");
     let config = ureq::Agent::config_builder()
         .tls_config(peer_tls.clone())

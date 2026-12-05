@@ -19,7 +19,7 @@ use super::classes::Owner;
 use super::entries::{entries, reference_initializers, Entry};
 use super::front::{Front, StatementIds};
 use super::layers::BodyPou;
-use super::lower::{FrameVar, Need, PRELUDE_IMPORTS, PRELUDE_ITEMS};
+use super::lower::{qualified, FrameVar, Need, PRELUDE_IMPORTS, PRELUDE_ITEMS};
 use super::model::{AreaLayout, Model};
 use super::recursion::{CallGraph, Recursion};
 use super::rust_pous::StructuredTextUse;
@@ -592,9 +592,10 @@ fn held_methods<'m>(
     held
 }
 
-/// Whether trust-hir declares the method `method` of the function block `block` `PUBLIC`, which
-/// code outside the block may call (IEC §6.6.5.4, Table 48 features 5a to 5d: a method is
-/// `PROTECTED` unless it says otherwise).
+/// Whether trust-hir declares the method `method` of the function block or class `block`, named
+/// with its namespaces as the program model names it, `PUBLIC`, which code outside the block may
+/// call (IEC §6.6.5.4, Table 48 features 5a to 5d: a method is `PROTECTED` unless it says
+/// otherwise). Blocks of one name in different namespaces are each their own (IEC §6.9).
 fn is_public_method(front: &Front, block: &str, method: &str) -> bool {
     front.sources.iter().any(|source| {
         let symbols = &source.analysis.symbols;
@@ -605,7 +606,7 @@ fn is_public_method(front: &Front, block: &str, method: &str) -> bool {
                 && symbol
                     .parent
                     .and_then(|parent| symbols.get(parent))
-                    .is_some_and(|owner| owner.name.eq_ignore_ascii_case(block))
+                    .is_some_and(|owner| qualified(symbols, owner).eq_ignore_ascii_case(block))
         })
     })
 }

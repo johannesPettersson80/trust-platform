@@ -12,6 +12,7 @@ examples/memory_marker_counter/**
 examples/tutorials/12_hmi_pid_process_dashboard/**
 manual-tests/trust-lsp-smoke/**
 scripts/build_browser_analysis_wasm_spike.sh
+scripts/ci_pull_cross_image.sh
 scripts/captures/**
 scripts/docs_captures_artifact.py
 scripts/native/build_toolchain_libraries.sh

@@ -242,6 +242,10 @@ pub(super) struct IdeTaskJob {
     pub(super) output: String,
     pub(super) started_ms: u64,
     pub(super) finished_ms: Option<u64>,
+    /// A deployment that the runtime refused for the bindings of its HMI that the new program
+    /// breaks, and for nothing else, so that it may run again accepting them (specification 11,
+    /// "Unified Web IDE deploy contract").
+    pub(super) accept_broken_bindings_offered: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,6 +266,7 @@ pub(super) struct IdeTaskSnapshot {
     pub(super) locations: Vec<IdeTaskLocation>,
     pub(super) started_ms: u64,
     pub(super) finished_ms: Option<u64>,
+    pub(super) accept_broken_bindings_offered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

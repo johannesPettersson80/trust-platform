@@ -51,12 +51,14 @@ struct Waits {
     poll: Duration,
 }
 
-/// The identity that the reply to `program.install` gives the installed program.
+/// The identity that the reply to `program.install` gives the installed program, and the HMI
+/// bindings that the install accepted as broken, each as `<file>:<line>: <message>`.
 #[derive(Debug, PartialEq, Eq)]
 struct Installed {
     sequence: u64,
     program_sha256: String,
     bytes: u64,
+    broken: Vec<String>,
 }
 
 /// The program that `--restart` started.
@@ -74,14 +76,21 @@ struct InstallReport {
 }
 
 impl InstallReport {
-    /// The lines the command prints: the identity of the installed program, and with `--restart`
-    /// the mode and the state of the program that was started.
+    /// The lines the command prints: the identity of the installed program, a line for each HMI
+    /// binding that the install accepted as broken, and with `--restart` the mode and the state of
+    /// the program that was started.
     fn render(&self) -> String {
         let installed = &self.installed;
         let mut lines = vec![format!(
             "installed sequence={} program_sha256={} bytes={}",
             installed.sequence, installed.program_sha256, installed.bytes
         )];
+        lines.extend(
+            installed
+                .broken
+                .iter()
+                .map(|binding| format!("broken {binding}")),
+        );
         if let Some(restarted) = &self.restarted {
             lines.push(format!(
                 "restarted mode={} state={}",
@@ -101,12 +110,14 @@ pub(super) struct Upload {
 }
 
 /// Installs the program container in the file `container` into the runtime at `target`, and
-/// prints the identity that the runtime gives the program. With `restart`, `cold` or `warm`, it
-/// then starts the program and waits until it runs.
+/// prints the identity that the runtime gives the program. With `accept_broken_bindings` it
+/// installs a program that breaks bindings of the runtime's HMI, and prints them. With `restart`,
+/// `cold` or `warm`, it then starts the program and waits until it runs.
 pub(super) fn run(
     target: &ResolvedControlTarget,
     container: &Path,
     restart: Option<&str>,
+    accept_broken_bindings: bool,
 ) -> anyhow::Result<()> {
     let bytes = std::fs::read(container)
         .map_err(|error| anyhow!("cannot read the container {}: {error}", container.display()))?;
@@ -117,7 +128,7 @@ pub(super) fn run(
         running: RUNNING_WAIT,
         poll: STATUS_POLL,
     };
-    let report = install(&mut client, &bytes, restart, &waits)?;
+    let report = install(&mut client, &bytes, restart, accept_broken_bindings, &waits)?;
     outln!("{}", report.render());
     Ok(())
 }
@@ -157,11 +168,12 @@ fn install(
     client: &mut ControlClient,
     container: &[u8],
     restart: Option<&str>,
+    accept_broken_bindings: bool,
     waits: &Waits,
 ) -> anyhow::Result<InstallReport> {
     let upload = begin(client, container, false)?;
     let installed = match send_parts(client, &upload, container)
-        .and_then(|()| commit(client, &upload.transfer, waits))
+        .and_then(|()| commit(client, &upload.transfer, accept_broken_bindings, waits))
     {
         Ok(installed) => installed,
         Err(error) => {
@@ -268,11 +280,21 @@ fn send_part(
 }
 
 /// Installs the finished upload (`program.install`), waiting for the reply as long as the install
-/// takes, and returns the identity that the reply gives the program.
-fn commit(client: &mut ControlClient, transfer: &str, waits: &Waits) -> anyhow::Result<Installed> {
+/// takes, and returns the identity that the reply gives the program and the HMI bindings that it
+/// accepted as broken. `accept_broken_bindings` is sent only when it is set.
+fn commit(
+    client: &mut ControlClient,
+    transfer: &str,
+    accept_broken_bindings: bool,
+    waits: &Waits,
+) -> anyhow::Result<Installed> {
     client.set_timeout(waits.install)?;
+    let mut params = json!({ "transfer": transfer });
+    if accept_broken_bindings {
+        params["accept_broken_bindings"] = json!(true);
+    }
     let reply = client
-        .request("program.install", Some(json!({ "transfer": transfer })))
+        .request("program.install", Some(params))
         .map_err(|error| step_failed("program.install", &error))?;
     client.set_timeout(waits.reply)?;
     ensure!(
@@ -293,7 +315,33 @@ fn commit(client: &mut ControlClient, transfer: &str, waits: &Waits) -> anyhow::
         sequence: number("sequence")?,
         program_sha256: program_sha256.to_string(),
         bytes: number("bytes")?,
+        broken: broken_bindings(&reply)?,
     })
+}
+
+/// The HMI bindings that the reply to `program.install` lists as broken, each as
+/// `<file>:<line>: <message>` (specification 39 §16.4 item 6); none when it lists none.
+fn broken_bindings(reply: &Value) -> anyhow::Result<Vec<String>> {
+    let Some(broken) = reply.get("broken") else {
+        return Ok(Vec::new());
+    };
+    let refused = || {
+        anyhow!("program.install: the reply's broken bindings are not each a file, a line and a message: {reply}")
+    };
+    broken
+        .as_array()
+        .ok_or_else(refused)?
+        .iter()
+        .map(|binding| {
+            let file = binding.get("file").and_then(Value::as_str);
+            let line = binding.get("line").and_then(Value::as_u64);
+            let message = binding.get("message").and_then(Value::as_str);
+            match (file, line, message) {
+                (Some(file), Some(line), Some(message)) => Ok(format!("{file}:{line}: {message}")),
+                _ => Err(refused()),
+            }
+        })
+        .collect()
 }
 
 /// Frees the upload on the runtime after a failure, so that none stays open and blocks the next
