@@ -17,8 +17,8 @@ pub(crate) const OFFERED_GROUPS: [rustls::NamedGroup; 4] = [
 ];
 
 /// A listener on 127.0.0.1 that takes one connection, reads the ClientHello that opens its TLS
-/// handshake and closes the connection without an answer, so that the client's request fails
-/// after the client has offered its key exchange groups.
+/// handshake and closes the connection without an answer, unless it was started to give one, so
+/// that the client's request fails after the client has offered its key exchange groups.
 pub(crate) struct ClientHelloRecorder {
     address: std::net::SocketAddr,
     offered: std::thread::JoinHandle<Result<Vec<rustls::NamedGroup>, String>>,
@@ -28,10 +28,21 @@ impl ClientHelloRecorder {
     /// Starts the recorder on a port that the system chooses. It waits 10 seconds for a client and
     /// as long again for the client's ClientHello.
     pub(crate) fn start() -> Self {
+        Self::start_with(Ok::<_, String>, drop)
+    }
+
+    /// Starts the recorder for a protocol that speaks before its TLS handshake, as PostgreSQL and
+    /// SQL Server do: `open` takes the client's connection, answers what the client says first,
+    /// and gives what the handshake's TLS records are read from; `answer` then takes that, once the
+    /// ClientHello is read, and may answer the ClientHello before the connection closes.
+    pub(crate) fn start_with<R: std::io::Read>(
+        open: impl FnOnce(std::net::TcpStream) -> Result<R, String> + Send + 'static,
+        answer: impl FnOnce(R) + Send + 'static,
+    ) -> Self {
         let listener =
             std::net::TcpListener::bind("127.0.0.1:0").expect("the recorder's listener");
         let address = listener.local_addr().expect("the recorder's address");
-        let offered = std::thread::spawn(move || read_client_hello(&listener));
+        let offered = std::thread::spawn(move || read_client_hello(&listener, open, answer));
         Self { address, offered }
     }
 
@@ -53,16 +64,19 @@ impl ClientHelloRecorder {
     }
 }
 
-/// The key exchange groups of the ClientHello on the first connection to `listener`.
-fn read_client_hello(
+/// The key exchange groups of the ClientHello on the first connection to `listener`, read from
+/// what `open` gives of that connection, which `answer` then takes.
+fn read_client_hello<R: std::io::Read>(
     listener: &std::net::TcpListener,
+    open: impl FnOnce(std::net::TcpStream) -> Result<R, String>,
+    answer: impl FnOnce(R),
 ) -> Result<Vec<rustls::NamedGroup>, String> {
     let patience = std::time::Duration::from_secs(10);
     let deadline = std::time::Instant::now() + patience;
     listener
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
-    let mut stream = loop {
+    let stream = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
             Err(error)
@@ -81,9 +95,10 @@ fn read_client_hello(
     stream
         .set_read_timeout(Some(patience))
         .map_err(|error| error.to_string())?;
+    let mut records = open(stream)?;
     let mut acceptor = rustls::server::Acceptor::default();
-    loop {
-        match acceptor.read_tls(&mut stream) {
+    let groups = loop {
+        match acceptor.read_tls(&mut records) {
             Ok(0) => return Err("the client closed the connection before its ClientHello".into()),
             Ok(_) => {}
             Err(error) => return Err(format!("the ClientHello did not come: {error}")),
@@ -91,10 +106,12 @@ fn read_client_hello(
         match acceptor.accept() {
             Ok(Some(accepted)) => {
                 let client_hello = accepted.client_hello();
-                return Ok(client_hello.named_groups().unwrap_or_default().to_vec());
+                break client_hello.named_groups().unwrap_or_default().to_vec();
             }
             Ok(None) => {}
             Err((error, _)) => return Err(format!("the client sent no ClientHello: {error}")),
         }
-    }
+    };
+    answer(records);
+    Ok(groups)
 }

@@ -1,7 +1,7 @@
 //! The connection of a simulator journey to the simulator's HMI web server (specification 43,
-//! AT-08): TCP for an `http` address, and TLS over TCP with the certificates the system trusts
-//! (`native-tls`) for `https`, as the extension's transport reached the simulator. It holds no rule
-//! of the journey.
+//! AT-08): TCP for an `http` address, and TLS over TCP with the certificates the system trusts for
+//! `https`, as the extension's transport reached the simulator. The TLS is rustls with the
+//! aws-lc-rs provider (specification 11, 6.9.6). It holds no rule of the journey.
 //!
 //! A journey reaches only this computer, so no host name is looked up: `localhost` is tried as
 //! 127.0.0.1, then as [::1]. Connecting, the TLS handshake and every socket read and write are
@@ -12,9 +12,11 @@ use std::fmt::Display;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use tower_lsp::lsp_types::Url;
 
 /// The longest one socket read waits before the deadline is checked again.
@@ -36,9 +38,9 @@ impl Connection for Bounded {
     }
 }
 
-impl Connection for native_tls::TlsStream<Bounded> {
+impl Connection for StreamOwned<ClientConnection, Bounded> {
     fn until(&mut self, deadline: Instant) {
-        self.get_mut().deadline = deadline;
+        self.sock.deadline = deadline;
     }
 }
 
@@ -164,26 +166,47 @@ pub(super) fn connect(
     Err(failure)
 }
 
-/// The TLS handshake over `tcp`, continued slice by slice until `deadline`.
-fn secure(url: &Url, tcp: Bounded, deadline: Instant) -> io::Result<Box<dyn Connection>> {
+/// The TLS handshake over `tcp`, continued slice by slice until `deadline`, trusting the
+/// certificates that the system trusts.
+fn secure(url: &Url, mut tcp: Bounded, deadline: Instant) -> io::Result<Box<dyn Connection>> {
     let tls = |error: &dyn Display| io::Error::other(format!("TLS: {error}"));
-    let connector = native_tls::TlsConnector::new().map_err(|error| tls(&error))?;
     let host = url.host_str().unwrap_or_default();
     let domain = host.trim_start_matches('[').trim_end_matches(']');
-    let mut handshake = connector.connect(domain, tcp);
-    loop {
-        match handshake {
-            Ok(stream) => return Ok(Box::new(stream)),
-            Err(native_tls::HandshakeError::Failure(error)) => return Err(tls(&error)),
-            Err(native_tls::HandshakeError::WouldBlock(middle)) => {
+    let name = ServerName::try_from(domain.to_owned()).map_err(|error| tls(&error))?;
+    let mut session = ClientConnection::new(client_config().map_err(|error| tls(&error))?, name)
+        .map_err(|error| tls(&error))?;
+    while session.is_handshaking() {
+        match session.complete_io(&mut tcp) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 time_left(deadline)?;
-                if middle.get_ref().cancelled.load(Ordering::SeqCst) {
+                if tcp.cancelled.load(Ordering::SeqCst) {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
-                handshake = middle.handshake();
             }
+            Err(error) => return Err(tls(&error)),
         }
     }
+    Ok(Box::new(StreamOwned::new(session, tcp)))
+}
+
+/// The TLS settings of every connection to a simulator, built once: rustls with the aws-lc-rs
+/// provider, which offers the hybrid post-quantum key exchange first, and the certificates that
+/// the system trusts.
+fn client_config() -> Result<Arc<ClientConfig>, rustls::Error> {
+    static CONFIG: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let config =
+                ClientConfig::builder_with_provider(trust_runtime::security::tls_crypto_provider())
+                    .with_safe_default_protocol_versions()?
+                    .with_root_certificates(
+                        trust_runtime::security::system_root_certificates().clone(),
+                    )
+                    .with_no_client_auth();
+            Ok(Arc::new(config))
+        })
+        .clone()
 }
 
 #[cfg(test)]
