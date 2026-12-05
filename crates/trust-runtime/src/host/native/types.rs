@@ -174,9 +174,23 @@ impl TypeInfo {
 /// 44 §6.4). Two can share a name, as a derived class may declare a variable named like a base's
 /// `PRIVATE` one (IEC 61131-3 Ed.3 §6.6.5.5.5 item 1), which only the base's own methods name.
 pub(super) fn nearest_member<'m>(members: &'m [Member], name: &str) -> Option<&'m Member> {
+    nearest_member_seen_from(members, 0, name)
+}
+
+/// The member of `members`, a type's flattened list, that `name` names in the methods of the base
+/// `depth` levels up from the type, 0 for the type itself: the nearest declaration among the
+/// members that base declares or inherits. A variable that a block nearer the type declares with
+/// the same name is out of that base's sight, so a property's GET that a base declares returns the
+/// base's variable (specification 44 §5.8).
+pub(super) fn nearest_member_seen_from<'m>(
+    members: &'m [Member],
+    depth: usize,
+    name: &str,
+) -> Option<&'m Member> {
+    let base = "__BASE.".repeat(depth);
     members
         .iter()
-        .filter(|member| member.name.eq_ignore_ascii_case(name))
+        .filter(|member| member.via.starts_with(&base) && member.name.eq_ignore_ascii_case(name))
         .min_by_key(|member| member.via.len())
 }
 

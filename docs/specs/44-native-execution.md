@@ -625,8 +625,10 @@ alias. Each alias is the property's name with that variable's type, offset and f
 `MEMBER_ALIAS` (bit 8 of the member's flags), and `SYMBOL_CONSTANT` too unless the SET that a write
 of the property reaches is declared by the alias's own block and only assigns that variable
 (`Var := Prop;`), so that no write goes around a SET that a derived block declares again. The
-record's count includes them. A name lookup finds an alias, so that a read of the property reads the
-variable and a write writes it; the values, the retain store, online change
+variable is the one that the GET's own block names (§6.4): of an inherited property, its base's,
+even where a derived class declares a variable of the same name, as it may where the base's is
+`PRIVATE`. The record's count includes them. A name lookup finds an alias, so that a read of the
+property reads the variable and a write writes it; the values, the retain store, online change
 and the layout skip it. A property whose GET does more is not listed, and a name lookup does not
 find it. A `STRUCT OVERLAP` lists its members at
 the byte offsets their relative addresses name, so that members share bytes, and a `BOOL` member
