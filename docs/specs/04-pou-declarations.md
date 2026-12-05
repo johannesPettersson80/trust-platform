@@ -920,7 +920,13 @@ An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
 signature is rejected. An implementing property must be `PUBLIC` or
 `INTERNAL`, must match the declared type, and must provide every accessor
-required by the interface signature.
+required by the interface signature. An accessor that the implementing property
+keeps from a base declaration, as described above, provides it as well, since a
+call through the interface reaches it. That accessor must then be `PUBLIC` or
+`INTERNAL` in the base's declaration, or the property is rejected with
+"property '<name>' implementing interface '<interface>' takes its GET from
+'<base>', where it must be PUBLIC or INTERNAL" (`SET` for a setter) (5 December
+2026, G432).
 
 ## 8. ACTION Declaration (Table 56, Table 72; Section 6.7.4)
 

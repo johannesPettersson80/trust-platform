@@ -7,6 +7,7 @@ use super::super::context::{
 };
 use crate::diagnostics::Diagnostic;
 use crate::semantic::SemanticOutcome;
+use crate::type_check::{property_accessor_declaration, PropertyAccessor};
 
 pub(in crate::db) fn check_interface_conformance(
     symbols: &SymbolTable,
@@ -266,12 +267,43 @@ fn check_redeclared_prototypes(
     }
 }
 
+/// A block's property that implements an interface's: the nearest declaration of its name in the
+/// block's chain, and the declarations whose `GET` and `SET` a call reaches, that declaration's own
+/// or a base's of the same name and type (specification 04, "truST PROPERTY access extension").
+struct ImplementingProperty {
+    declaration: SymbolId,
+    signature: PropertySignature,
+    get: Option<SymbolId>,
+    set: Option<SymbolId>,
+}
+
+impl ImplementingProperty {
+    fn of(symbols: &SymbolTable, declaration: SymbolId, signature: PropertySignature) -> Self {
+        Self {
+            declaration,
+            signature,
+            get: property_accessor_declaration(symbols, declaration, PropertyAccessor::Get),
+            set: property_accessor_declaration(symbols, declaration, PropertyAccessor::Set),
+        }
+    }
+
+    /// The signature with the accessors that the property has, its own and those it keeps from a
+    /// base.
+    fn with_kept_accessors(&self) -> PropertySignature {
+        PropertySignature {
+            has_get: self.get.is_some(),
+            has_set: self.set.is_some(),
+            ..self.signature.clone()
+        }
+    }
+}
+
 fn collect_implementation_members_with_table(
     symbols: &SymbolTable,
     owner_id: SymbolId,
 ) -> (
     FxHashMap<SmolStr, MethodSignature>,
-    FxHashMap<SmolStr, PropertySignature>,
+    FxHashMap<SmolStr, ImplementingProperty>,
 ) {
     let mut methods = FxHashMap::default();
     let mut properties = FxHashMap::default();
@@ -302,8 +334,9 @@ fn collect_implementation_members_with_table(
                     if properties.contains_key(&key) {
                         continue;
                     }
-                    if let Some(sig) = property_signature_from_table(symbols, sym.id) {
-                        properties.insert(key, sig);
+                    if let Some(signature) = property_signature_from_table(symbols, sym.id) {
+                        properties
+                            .insert(key, ImplementingProperty::of(symbols, sym.id, signature));
                     }
                 }
                 _ => {}
@@ -375,11 +408,11 @@ fn check_interface_properties_with_table(
     symbols: &SymbolTable,
     context: &InterfaceCheckContext<'_>,
     expected: &FxHashMap<SmolStr, PropertySignature>,
-    provided: &FxHashMap<SmolStr, PropertySignature>,
+    provided: &FxHashMap<SmolStr, ImplementingProperty>,
     diagnostics: &mut DiagnosticBuilder,
 ) {
     for (key, expected_sig) in expected {
-        let Some(actual_sig) = provided.get(key) else {
+        let Some(implementing) = provided.get(key) else {
             if !context.allow_missing {
                 diagnostics.error(
                     DiagnosticCode::InterfaceConformance,
@@ -392,8 +425,13 @@ fn check_interface_properties_with_table(
             }
             continue;
         };
+        let actual_sig = &implementing.signature;
 
-        if !property_signatures_match_with_table(symbols, expected_sig, actual_sig) {
+        if !property_signatures_match_with_table(
+            symbols,
+            expected_sig,
+            &implementing.with_kept_accessors(),
+        ) {
             diagnostics.error(
                 DiagnosticCode::InterfaceConformance,
                 actual_sig.range,
@@ -423,5 +461,46 @@ fn check_interface_properties_with_table(
             );
             diagnostics.add(diagnostic);
         }
+        check_kept_accessor_access(symbols, context, expected_sig, implementing, diagnostics);
+    }
+}
+
+/// A call through the interface reaches each accessor that the interface requires, also one that
+/// the implementing property keeps from a base, so that accessor's declaration must be `PUBLIC` or
+/// `INTERNAL` (specification 04, "truST PROPERTY access extension"). Reported at the implementing
+/// property, naming the base.
+fn check_kept_accessor_access(
+    symbols: &SymbolTable,
+    context: &InterfaceCheckContext<'_>,
+    expected: &PropertySignature,
+    implementing: &ImplementingProperty,
+    diagnostics: &mut DiagnosticBuilder,
+) {
+    for (required, accessor, declaration) in [
+        (expected.has_get, "GET", implementing.get),
+        (expected.has_set, "SET", implementing.set),
+    ] {
+        let Some(kept) = declaration
+            .filter(|declaration| required && *declaration != implementing.declaration)
+            .and_then(|declaration| symbols.get(declaration))
+        else {
+            continue;
+        };
+        if matches!(kept.visibility, Visibility::Public | Visibility::Internal) {
+            continue;
+        }
+        let base = kept
+            .parent
+            .and_then(|block| symbols.get(block))
+            .map(|block| block.name.clone())
+            .unwrap_or_default();
+        diagnostics.error(
+            DiagnosticCode::InterfaceConformance,
+            implementing.signature.range,
+            format!(
+                "property '{}' implementing interface '{}' takes its {accessor} from '{base}', where it must be PUBLIC or INTERNAL",
+                implementing.signature.name, context.interface_name
+            ),
+        );
     }
 }
