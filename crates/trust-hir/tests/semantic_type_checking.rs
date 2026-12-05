@@ -1,5 +1,7 @@
 mod common;
 
+#[path = "semantic_type_checking/abstract_copies.rs"]
+mod abstract_copies;
 #[path = "semantic_type_checking/abstract_instances.rs"]
 mod abstract_instances;
 #[path = "semantic_type_checking/abstract_methods.rs"]
