@@ -13,11 +13,12 @@ const DEPLOY_WAIT: Duration = Duration::from_secs(600);
 /// (specification 11, "Unified Web IDE deploy contract", steps 1 to 5). The runtime runs on this
 /// computer and names its platform `<os>-<arch>` (specification 11, `status`), and the IDE builds
 /// the project for that CPU.
-fn steps() -> [String; 7] {
+fn steps() -> [String; 8] {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     [
         format!("The runtime runs on {os}-{arch}, and its program is running."),
         format!("Building the project for {arch}..."),
+        "Taking the runtime's deployment hold...".to_string(),
         "Stopping the runtime's program...".to_string(),
         "Installing the new program...".to_string(),
         "Starting the new program (cold)...".to_string(),
@@ -93,6 +94,20 @@ fn assert_deployed(task: &Value) {
     }
 }
 
+/// Asserts that `runtime` gives `next` as its next deployment hold, so that every hold before it
+/// has ended, and releases it (specification 34 §11.2).
+fn assert_next_hold(runtime: &Runtime, next: &str) {
+    let hold = runtime.control_request(json!({"id": 30, "type": "deployment.hold"}));
+    assert_eq!(
+        result_of(&hold)["hold"],
+        json!(next),
+        "the task's hold ended at its start"
+    );
+    let released = runtime
+        .control_request(json!({"id": 31, "type": "deployment.release", "params": {"hold": next}}));
+    assert_eq!(result_of(&released), &json!({"released": true}));
+}
+
 /// Writes the second step into `project`'s `src/Main.st`, as an edit in the IDE saves it.
 fn edit_to_step_two(project: &std::path::Path) {
     replace_in(project, "src/Main.st", STEP_ONE, STEP_TWO);
@@ -139,10 +154,12 @@ fn latched_bindings_listed() -> String {
 #[test]
 fn the_ide_deploys_the_edited_project_to_the_running_runtime_that_serves_it() {
     // Steps 1 to 5 on the runtime that serves the IDE, whose project is the IDE's: while the
-    // program runs, the edited project is built, the program stopped, the new one installed and
-    // started cold, and the task succeeds once it runs; the IDE's badge then finds the runtime in
-    // sync. Wrong behaviour: the deployment refused because the program runs, as the browser's
-    // flow met it, or the old program started again.
+    // program runs, the edited project is built, the task takes the runtime's first deployment
+    // hold, the program is stopped, the new one installed and started cold under the hold, and
+    // the task succeeds once it runs; the start ended the hold, so the next is "2", and the IDE's
+    // badge then finds the runtime in sync. Wrong behaviour: the deployment refused because the
+    // program runs, as the browser's flow met it, or for the task's own hold; the old program
+    // started again; or the runtime left held after the deployment.
     let runtime = ExampleRuntime::new(EXAMPLE).web().start();
     let before = run_until_the_counter_is_high(&runtime);
     edit_to_step_two(runtime.project());
@@ -152,6 +169,7 @@ fn the_ide_deploys_the_edited_project_to_the_running_runtime_that_serves_it() {
     assert_deployed(&task);
     assert_eq!(runtime.status().state, "running");
     assert_climbs_by(&runtime, before, 2);
+    assert_next_hold(&runtime, "2");
     let program = program_sources(&runtime, 9);
     assert_eq!(
         ide_sync_status(&runtime, &program, json!([])),
@@ -165,10 +183,12 @@ fn the_ide_deploys_to_another_runtime_through_its_web_interface() {
     // installs the one built from the IDE's edited project and runs it, while the runtime that
     // serves the IDE keeps running its own program. The deployment sends no sources, so the other
     // runtime's `src/Main.st` stays as it was, and it sends the project's HMI, whose edited page
-    // title the other runtime then shows (specification 39 §16.3). Wrong behaviour: the other
-    // runtime keeping its old program, as the browser's flow left a stopped runtime, the IDE's own
-    // runtime stopped or given the program, the IDE's sources written into the other runtime's
-    // project, or the project's pages left behind, as before G402.
+    // title the other runtime then shows (specification 39 §16.3). The task holds the other
+    // runtime for the deployment, so that runtime gives its next hold as "2". Wrong behaviour: the
+    // other runtime keeping its old program, as the browser's flow left a stopped runtime, the
+    // IDE's own runtime stopped or given the program, the IDE's sources written into the other
+    // runtime's project, the project's pages left behind, as before G402, or the hold taken on
+    // the IDE's own runtime and not on the one deployed to.
     let ide = ExampleRuntime::new(EXAMPLE).web().start();
     let other = ExampleRuntime::new(EXAMPLE).web().start();
     let ide_before = run_until_the_counter_is_high(&ide);
@@ -188,6 +208,8 @@ fn the_ide_deploys_to_another_runtime_through_its_web_interface() {
 
     assert_deployed(&task);
     assert_climbs_by(&other, other_before, 2);
+    assert_next_hold(&other, "2");
+    assert_next_hold(&ide, "1");
     assert_eq!(page_title(&other), json!("Overview, step two"));
     assert_eq!(
         fs::read(other.project().join("src/Main.st")).expect("the other src/Main.st"),

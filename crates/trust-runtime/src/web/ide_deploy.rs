@@ -9,6 +9,7 @@ use std::time::Instant;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde::Deserialize;
+use trust_runtime_services::dispatch::UNSUPPORTED_REQUEST;
 
 use super::*;
 use crate::hmi::bundle::HmiBundle;
@@ -151,7 +152,7 @@ fn target_of(platform: &str) -> Option<&str> {
 /// # Errors
 ///
 /// The step that ended the deployment, after the task restarted the program that ran when the
-/// runtime refused the deployment.
+/// runtime refused the deployment, and gave back the runtime's deployment hold that it took.
 pub(super) fn run_deploy(
     target: &dyn DeployTarget,
     accept_broken_bindings: bool,
@@ -237,6 +238,98 @@ pub(super) fn run_deploy(
         }
     }
 
+    let hold = take_hold(target, log)?;
+    if let Some(hold) = &hold {
+        request["hold"] = json!(hold);
+    }
+    let deployed = stop_deploy_and_start(
+        target,
+        request,
+        hold.as_deref(),
+        &before,
+        accept_broken_bindings,
+        log,
+        clock,
+    );
+    // A task that ends without the new program running gives the hold back, whatever ended it; a
+    // start that named the hold, the deployment's or the warm start of the program that ran
+    // before, has ended it already when the runtime accepted it.
+    if deployed.is_err()
+        && let Some(hold) = &hold
+    {
+        release_hold(target, hold, log);
+    }
+    deployed
+}
+
+/// Takes the runtime's deployment hold for the task (step 4; specification 34 §11.2): its id, or
+/// `None` for a runtime of an earlier release, which cannot hold a deployment.
+///
+/// # Errors
+///
+/// A hold that the runtime refuses, gives without an id or does not answer, before anything is
+/// stopped.
+fn take_hold(
+    target: &dyn DeployTarget,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<String>, DeployFailure> {
+    log("Taking the runtime's deployment hold...");
+    let error = match target.control("deployment.hold", None) {
+        Ok(answer) => match answer["hold"].as_str() {
+            Some(hold) => return Ok(Some(hold.to_string())),
+            None => format!("its answer {answer} has no hold"),
+        },
+        Err(error) if error == UNSUPPORTED_REQUEST => {
+            log(
+                "The runtime cannot hold a deployment, as a runtime of an earlier release cannot, \
+                 so another client could deploy to it between the stop and the start.",
+            );
+            return Ok(None);
+        }
+        Err(error) => error,
+    };
+    Err(format!(
+        "the runtime did not give the deployment its hold: {error}; nothing was stopped or \
+         deployed"
+    )
+    .into())
+}
+
+/// Gives back the deployment hold `hold` of a task that ends without the new program running
+/// (specification 11, "Unified Web IDE deploy contract"). A release that the runtime does not
+/// answer is named in the output: the hold then lapses on its own.
+fn release_hold(target: &dyn DeployTarget, hold: &str, log: &mut dyn FnMut(&str)) {
+    match target.control("deployment.release", Some(json!({ "hold": hold }))) {
+        Ok(answer) if answer["released"] == json!(true) => {
+            log("The runtime's deployment hold is released.");
+        }
+        // A start that named the hold, the warm start of the program that ran before, has ended
+        // it already.
+        Ok(_) => {}
+        Err(error) => log(&format!(
+            "The runtime did not release its deployment hold: {error}; the hold lapses 60 \
+             seconds after the runtime last received a request that named it."
+        )),
+    }
+}
+
+/// Steps 4 to 6 once the task holds the runtime (specification 11, "Unified Web IDE deploy
+/// contract"): stops the program unless it is stopped, deploys `request`, which names the hold
+/// `hold` when the runtime gave one, and waits until the new program runs. A deployment that the
+/// runtime refuses starts the program that ran before again, warm, naming the hold.
+///
+/// # Errors
+///
+/// The step that ended the deployment.
+fn stop_deploy_and_start(
+    target: &dyn DeployTarget,
+    request: Value,
+    hold: Option<&str>,
+    before: &RuntimeState,
+    accept_broken_bindings: bool,
+    log: &mut dyn FnMut(&str),
+    clock: &mut dyn Clock,
+) -> Result<(), DeployFailure> {
     if before.state != "stopped" {
         log("Stopping the runtime's program...");
         if let Err(error) = target.control("shutdown", None) {
@@ -277,7 +370,7 @@ pub(super) fn run_deploy(
         // A refused deployment writes nothing, so the program that ran is still installed.
         if before.state == "running" {
             log("Starting the program that ran before again (warm)...");
-            if let Err(restart) = target.control("restart", Some(json!({ "mode": "warm" }))) {
+            if let Err(restart) = target.control("restart", Some(warm_restart(hold))) {
                 log(&format!(
                     "The runtime did not restart its program: {restart}"
                 ));
@@ -301,6 +394,16 @@ pub(super) fn run_deploy(
     })?;
     log("The new program runs.");
     Ok(())
+}
+
+/// The parameters of the `restart warm` of the program that ran before, which name the task's hold
+/// when it has one.
+fn warm_restart(hold: Option<&str>) -> Value {
+    let mut params = json!({ "mode": "warm" });
+    if let Some(hold) = hold {
+        params["hold"] = json!(hold);
+    }
+    params
 }
 
 /// The reason in a refusal `answer` of the runtime.

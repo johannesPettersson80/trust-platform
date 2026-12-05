@@ -61,14 +61,17 @@ fn request_with(kind: &str, extra: &Value) -> String {
 }
 
 /// The requests of a deployment to a running program that the runtime admits, with `extra` in
-/// the check and the deployment.
+/// the check and the deployment, which also names the task's hold.
 fn deployed_with(extra: &Value) -> Vec<String> {
+    let mut deployed = extra.clone();
+    deployed["hold"] = json!(HOLD);
     vec![
         "status".to_string(),
         request_with("check", extra),
+        "deployment.hold".to_string(),
         "shutdown".to_string(),
         "status".to_string(),
-        request_with("deploy", extra),
+        request_with("deploy", &deployed),
         "status".to_string(),
     ]
 }
@@ -158,6 +161,7 @@ fn a_runtime_without_the_check_gets_the_program_without_the_projects_hmi() {
         vec![
             "status".to_string(),
             request_with("check", &json!({ "hmi": project_bundle() })),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
@@ -352,10 +356,12 @@ fn a_deployment_refused_for_broken_bindings_after_its_check_lists_them_and_offer
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
-            format!("restart {}", json!({ "mode": "warm" })),
+            warm_restart_request(),
+            release_request(),
         ]
     );
     let [heading, binding] = listed(BROKEN);
