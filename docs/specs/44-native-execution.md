@@ -616,8 +616,9 @@ interface it implements itself, through a base or through an interface that exte
 61131-3 §6.6.6.4), so that a tool finds the instances of a block and of the blocks derived from it,
 and the instances that implement an interface, without the sources; a standard function block has
 no base and no interface. A function block's or class's members are followed, before its base, by
-the aliases of its properties whose GET only returns one of its variables (`Prop := Var;`, a
-`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11). Its properties
+the aliases of its properties whose GET only returns one of its variables, its own or one it
+inherits (`Prop := Var;`, a `VAR_IN_OUT` excepted), as CODESYS monitors such a property
+(specification 11). Its properties
 include those it inherits. A call of a property's GET reaches the nearest block that declares a GET
 of it, and a call of its SET the nearest block that declares a SET of it, so of a property that a
 block declares again, the alias is the nearest GET's, and a GET that does more hides its base's
@@ -627,7 +628,11 @@ of the property reaches is declared by the alias's own block and only assigns th
 (`Var := Prop;`), so that no write goes around a SET that a derived block declares again. The
 variable is the one that the GET's own block names (§6.4): of an inherited property, its base's,
 even where a derived class declares a variable of the same name, as it may where the base's is
-`PRIVATE`. The record's count includes them. A name lookup finds an alias, so that a read of the
+`PRIVATE`. A variable that the GET's block inherits is the one that trust-hir resolves the GET's
+name to (§3); a base's `PRIVATE` variable, which the GET cannot name (specification 09 §5.4), is
+none, and a name that resolves to no variable of the block or of a block it extends, a global's
+for one, makes no alias (5 December 2026, G417: CODESYS monitors a property whatever its GET
+reads, so where its variable is declared makes no difference). The record's count includes them. A name lookup finds an alias, so that a read of the
 property reads the variable and a write writes it; the values, the retain store, online change
 and the layout skip it. A property whose GET does more is not listed, and a name lookup does not
 find it. A `STRUCT OVERLAP` lists its members at
