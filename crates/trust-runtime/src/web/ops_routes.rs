@@ -265,10 +265,12 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         };
-        // A rollback changes which program the runtime starts next, as a deployment does, so it is
-        // accepted only while the resource is Stopped (specification 34 §11.2, decision Q11). A
-        // refusal changes no link.
-        if let Some(refusal) = refusal_unless_stopped(&**control_state) {
+        // A rollback changes which program the runtime starts next, as a deployment does, so
+        // another client's deployment hold refuses it, and then a resource that is not Stopped
+        // (specification 34 §11.2, decision Q11). A refusal changes no link.
+        let refusal = refusal_unless_admitted(&**control_state, payload.hold.as_deref())
+            .or_else(|| refusal_unless_stopped(&**control_state));
+        if let Some(refusal) = refusal {
             let response = Response::from_string(refusal.to_string())
                 .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
             let _ = request.respond(response);
@@ -283,7 +285,7 @@ pub(super) fn handle_ops_route(
             Ok(result) => {
                 if let Some(restart) = payload.restart.as_ref() {
                     let _ = dispatch_control_request(
-                        json!({ "id": 1, "type": "restart", "params": { "mode": restart } }),
+                        restart_request(restart, payload.hold.as_deref()),
                         control_state,
                         Some("web"),
                         request_token.as_deref(),

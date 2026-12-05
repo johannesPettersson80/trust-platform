@@ -723,3 +723,58 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
         "`status` is answered once the hash is done: {second:?}"
     );
 }
+
+#[test]
+fn a_chip_keeps_the_deployment_hold_and_installs_only_the_holders_program_while_it_lasts() {
+    // Specification 34 §11.2, "The deployment hold": a chip keeps the runtime's hold as a computer
+    // does. Its first hold is "1"; an install that does not name it is refused with
+    // `deployment_held` before anything is checked or taken, so the flash is not touched, and the
+    // holder's install of the same upload then commits. Wrong behaviour caught: a chip's loop that
+    // keeps no hold, so that another client's install writes the flash during the holder's
+    // deployment.
+    let rig = Rig::new(FlashProbe::erased(), CheckpointProbe::erased());
+    let mut runner = rig.runner();
+    let container = transfer_of(RetainMode::None);
+    let transfer = rig.upload(&mut runner, &container);
+    let hold = rig
+        .ports
+        .call(&mut runner, &json!({"id": 30, "type": "deployment.hold"}));
+    assert_eq!(hold["result"], json!({"hold": "1"}), "{hold}");
+    let uploaded = rig.flash.ops();
+
+    let refused = rig
+        .ports
+        .call(&mut runner, &install_request(INSTALL_ID, &transfer));
+    assert_eq!(
+        refused["error"],
+        json!(
+            "another client is deploying to this runtime: try again when its deployment has ended"
+        )
+    );
+    assert_eq!(refused["error_code"], json!("deployment_held"));
+    assert_eq!(
+        rig.flash.ops(),
+        uploaded,
+        "the refused install writes nothing"
+    );
+
+    rig.ports.link.send(&json!({
+        "id": INSTALL_ID,
+        "type": "program.install",
+        "params": {"transfer": transfer, "hold": "1"},
+    }));
+    let mut answer = None;
+    for _ in 0..=MAX_PASSES {
+        runner.run_pass().expect("the test wait does not fail");
+        if let Some(reply) = rig.ports.link.take_replies().pop() {
+            answer = Some(reply);
+            break;
+        }
+    }
+    let installed = answer.expect("the holder's install is answered");
+    assert_eq!(
+        installed["result"]["status"],
+        json!("installed"),
+        "{installed}"
+    );
+}

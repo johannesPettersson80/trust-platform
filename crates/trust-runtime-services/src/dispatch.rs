@@ -25,7 +25,7 @@ use crate::debug::{answer as answer_debug, is_debug_operation};
 use crate::events::{wall_time, RuntimeEvent};
 use crate::identify;
 use crate::live_values::{io_requests, var_requests};
-use crate::loading::{firmware_install, program_install};
+use crate::loading::{deployment_hold, firmware_install, program_install};
 use crate::method_call;
 use crate::ports::{AuditRecord, ControlHost};
 use crate::protocol::{
@@ -309,6 +309,8 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "shutdown" => operations::shutdown(id, request.params.as_ref()),
         "identify" => identify::identify(id, request.params.as_ref(), host),
         "program.install" => program_install::request(id, request.params.as_ref(), host),
+        "deployment.hold" => deployment_hold::hold(id, host),
+        "deployment.release" => deployment_hold::release(id, request.params.as_ref(), host),
         "firmware.install" => firmware_install::request(id, request.params.as_ref(), host),
         "device.get" => device::get(id, host),
         "device.set" => device::set(id, request.params.as_ref(), host),

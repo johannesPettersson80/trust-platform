@@ -9,9 +9,12 @@
 //! sequence of a first commit. A damaged container refuses the boot; the other slot never runs in
 //! its place. [`program_install`] is the request rule of `program.install`, which every runtime
 //! shares. [`upload`] writes an upload into the store as its parts arrive, on a chip whose resource
-//! is Stopped. [`identity`] reads the identities `program.active` reports, in bounded reads. Nothing here
-//! reads a link or a clock: the platform composes these with its control loop.
+//! is Stopped. [`identity`] reads the identities `program.active` reports, in bounded reads.
+//! [`deployment_hold`] lets one client at a time run a deployment's stop, install and start
+//! (`deployment.hold`), with the clock readings the platform gives it. Nothing here reads a link or a
+//! clock: the platform composes these with its control loop.
 
+pub mod deployment_hold;
 pub mod firmware_install;
 pub mod identity;
 pub mod install;

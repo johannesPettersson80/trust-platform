@@ -20,6 +20,7 @@ use crate::events::RuntimeEvent;
 use crate::metrics::RustPouStats;
 
 /// A clock that stands still.
+#[derive(Clone)]
 struct Still;
 
 impl MonotonicClock for Still {

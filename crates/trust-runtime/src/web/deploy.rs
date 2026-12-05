@@ -11,7 +11,8 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use trust_runtime_services::ports::ResourcePort;
+use trust_runtime_services::loading::deployment_hold;
+use trust_runtime_services::ports::{RecordsPort, ResourcePort};
 use trust_runtime_services::resource::replies::{hung_refusal, resource_not_running};
 
 use crate::config::{validate_io_toml_text, validate_runtime_toml_text};
@@ -38,6 +39,10 @@ pub struct DeployRequest {
     /// program".
     #[serde(default)]
     pub accept_broken_bindings: Option<bool>,
+    /// The deployment hold that the client holds, which admits the deployment while it lasts and
+    /// which its `restart` ends (specification 34 §11.2, "The deployment hold").
+    #[serde(default)]
+    pub hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -118,6 +123,33 @@ pub fn refusal_unless_stopped<H: ResourcePort>(host: &H) -> Option<serde_json::V
         "error": refusal.error,
         "error_code": refusal.error_code,
     }))
+}
+
+/// The reply to a deployment or a rollback whose `hold` member, `named`, does not name the deployment
+/// hold that another client holds, or `None` when the hold admits it (specification 34 §11.2, "The
+/// deployment hold"; specification 11 §6.8.2). It is the refusal of `program.install` for the same
+/// hold, with its `error` message and its stable `error_code` (`deployment_held`) as the members
+/// of the web reply.
+pub fn refusal_unless_admitted<H: RecordsPort>(
+    host: &H,
+    named: Option<&str>,
+) -> Option<serde_json::Value> {
+    let refusal = deployment_hold::admit(0, named, host).err()?;
+    Some(json!({
+        "ok": false,
+        "error": refusal.error,
+        "error_code": refusal.error_code,
+    }))
+}
+
+/// The `restart` request that a deployment or a rollback sends once it is done, with its `hold`
+/// when it has one, so that the start ends the hold (specification 34 §11.2).
+pub fn restart_request(mode: &str, hold: Option<&str>) -> serde_json::Value {
+    let mut params = json!({ "mode": mode });
+    if let Some(hold) = hold {
+        params["hold"] = json!(hold);
+    }
+    json!({ "id": 1, "type": "restart", "params": params })
 }
 
 /// Deploys a request into the project folder `bundle_root`. The request's signature policy is the

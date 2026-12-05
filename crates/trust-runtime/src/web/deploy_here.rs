@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Value};
 
 use super::auth_helpers::dispatch_control_request;
-use super::deploy::{apply_deploy, check_deploy, refusal_unless_stopped, DeployRequest};
+use super::deploy::{
+    apply_deploy, check_deploy, refusal_unless_admitted, refusal_unless_stopped, restart_request,
+    DeployRequest,
+};
 use super::hmi_display::trends::share_trended_paths;
 use super::hmi_program_check::{check_program_change, ProgramCheck};
 use crate::control::hmi_ports::hmi_exchange;
@@ -51,8 +54,13 @@ impl ThisRuntime<'_> {
             Ok(admitted) => admitted,
             Err(refusal) => return refusal,
         };
-        // A deployment installs a program, so it is accepted only while the resource is Stopped,
-        // as `program.install` is (specification 34 §11.2). A refusal writes nothing.
+        // Another client's deployment hold refuses the deployment, and then a resource that is not
+        // Stopped does, as they refuse `program.install` (specification 34 §11.2). A refusal
+        // writes nothing.
+        let hold = payload.hold.clone();
+        if let Some(refusal) = refusal_unless_admitted(self.control_state, hold.as_deref()) {
+            return (200, refusal);
+        }
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
             return (200, refusal);
         }
@@ -74,7 +82,7 @@ impl ThisRuntime<'_> {
         });
         if let Some(restart) = result.restart.as_ref() {
             let _ = dispatch_control_request(
-                json!({ "id": 1, "type": "restart", "params": { "mode": restart } }),
+                restart_request(restart, hold.as_deref()),
                 self.control_state,
                 Some("web"),
                 request_token,

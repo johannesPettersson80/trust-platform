@@ -9,6 +9,7 @@ mod comm_handlers;
 mod config_handlers;
 mod connectors_handlers;
 mod controller_handlers;
+mod deployment_hold;
 pub mod endpoint;
 mod experiment_handlers;
 pub(crate) mod fleet_handlers;
@@ -60,6 +61,7 @@ use smol_str::SmolStr;
 
 pub use self::ads_handlers::AdsDoctorJobStore;
 pub use self::controller_handlers::ControllerParameterService;
+pub use self::deployment_hold::DeploymentHoldHandle;
 pub use self::experiment_handlers::ControlExperimentService;
 pub use self::local::LocalControl;
 pub use self::plant_service::PlantControlService;
@@ -301,6 +303,9 @@ pub struct ControlState {
     /// whose scan and waits drive its output. Empty while the project has no
     /// `[runtime.identify] output`.
     pub identify: IdentifyHandle,
+    /// The runtime's deployment hold (specification 34 §11.2, "The deployment hold"), shared by
+    /// the control requests and the web interface's deployment and rollback.
+    pub deployment_hold: DeploymentHoldHandle,
     pub resource: ResourceControl<crate::scheduler::StdClock>,
     pub sources: SourceRegistry,
     pub io_snapshot: Arc<Mutex<Option<IoSnapshot>>>,

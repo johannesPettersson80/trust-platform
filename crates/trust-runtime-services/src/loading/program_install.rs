@@ -19,6 +19,7 @@ use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::retain::checkpoint::FlashError;
 use trust_runtime_core::scheduler::ResourceState;
 
+use super::deployment_hold::{self, named_hold};
 use super::install::{self, InstallError};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
@@ -36,8 +37,9 @@ pub const FIRMWARE_UPLOAD: &str =
 /// role below Admin before this runs.
 ///
 /// The first failing check is the reply, in this order: the params (`missing params`, the
-/// `transfer` member's refusal, then an `accept_broken_bindings` that is not true or false); a
-/// hung resource; a resource that is not Stopped, refused as `resource_not_running` with its state;
+/// `transfer` member's refusal, an `accept_broken_bindings` that is not true or false, then a
+/// `hold` that is not a string); another client's deployment hold (`deployment_held`); a hung
+/// resource; a resource that is not Stopped, refused as `resource_not_running` with its state;
 /// a platform without a program store, which answers `unsupported request`; the complete transfer;
 /// the checks of [`install::check`]; the HMI's bindings, which the new program must not break
 /// unless the request accepts it (`hmi_bindings_broken`); and the commit.
@@ -59,6 +61,15 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
             None => return invalid_params(id, "accept_broken_bindings must be true or false"),
         },
     };
+    let named = match named_hold(id, Some(params)) {
+        Ok(named) => named,
+        Err(refusal) => return refusal,
+    };
+    // Another client's deployment hold refuses the install before anything is checked or taken
+    // (specification 34 §11.2, "The deployment hold").
+    if let Err(refusal) = deployment_hold::admit(id, named, host) {
+        return refusal;
+    }
     if host.is_hung() {
         return hung_refusal(id);
     }

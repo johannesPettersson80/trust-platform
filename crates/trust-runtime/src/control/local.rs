@@ -60,6 +60,7 @@ impl ControlState {
             sources: parts.sources,
             io_snapshot: parts.io_snapshot,
             io_snapshot_seen_ms: parts.io_snapshot_seen_ms,
+            deployment_hold: Default::default(),
             pending_restart: parts.pending_restart,
             auth_token: Arc::new(Mutex::new(None)),
             control_requires_auth: false,

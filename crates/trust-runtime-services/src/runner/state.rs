@@ -170,6 +170,8 @@ pub(super) struct Records<C> {
     /// The newest events the event store keeps (`runtime.events.capacity`, specification 11). A
     /// program loaded in place brings the capacity of its own record ([`Records::resize`]).
     capacity: Cell<usize>,
+    /// The platform's monotonic clock, which a restart of the program does not set back.
+    clock: C,
 }
 
 impl<C: MonotonicClock> Records<C> {
@@ -178,14 +180,27 @@ impl<C: MonotonicClock> Records<C> {
     ///
     /// The event store takes its whole bound at once, so a heap that is too small for it fails
     /// here, at start, never in the middle of a scan (specification 34, ARCH-05).
-    pub(super) fn new(clock: C, start: MonotonicInstant, capacity: usize) -> Self {
+    pub(super) fn new(clock: C, start: MonotonicInstant, capacity: usize) -> Self
+    where
+        C: Clone,
+    {
         Self {
-            metrics: RefCell::new(RuntimeMetrics::with_clock(ProgramClock { clock, start })),
+            metrics: RefCell::new(RuntimeMetrics::with_clock(ProgramClock {
+                clock: clock.clone(),
+                start,
+            })),
             // One spare slot, so appending the event that displaces the oldest does not
             // reallocate mid-scan.
             events: RefCell::new(VecDeque::with_capacity(capacity + 1)),
             capacity: Cell::new(capacity),
+            clock,
         }
+    }
+
+    /// A reading of the platform's monotonic clock, which a restart of the program does not set
+    /// back, so that the deployment hold measures its lapse across one (specification 34 §11.2).
+    pub(super) fn monotonic_now(&self) -> MonotonicInstant {
+        self.clock.now()
     }
 
     /// The newest events the event store keeps.

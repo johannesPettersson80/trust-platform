@@ -14,7 +14,7 @@ use smol_str::SmolStr;
 use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::fault::FaultSite;
-use trust_runtime_core::ports::WallClock;
+use trust_runtime_core::ports::{MonotonicInstant, WallClock};
 use trust_runtime_core::retain::checkpoint::Slot;
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::scheduler::ResourceState;
@@ -32,6 +32,7 @@ use crate::identify::IdentifyState;
 use crate::installation::Admitted;
 use crate::live_values::io_requests::IoQueuePort;
 use crate::live_values::var_requests::VariableQueuePort;
+use crate::loading::deployment_hold::DeploymentHold;
 use crate::loading::install::Checked;
 use crate::method_call::{MethodCall, MethodCallRefusal};
 use crate::metrics::RuntimeMetricsSnapshot;
@@ -663,6 +664,17 @@ pub trait RecordsPort {
     fn with_identify<R>(
         &self,
         _use_identify: impl FnOnce(&mut dyn IdentifyState) -> R,
+    ) -> Option<R> {
+        None
+    }
+
+    /// Runs `use_hold` on the runtime's deployment hold with a reading of a monotonic clock that a
+    /// restart of the program does not set back (specification 34 §11.2, "The deployment hold"), or
+    /// returns `None` when the host keeps none. Every runtime keeps one; the default is for a host
+    /// that serves no deployment, and a host without a hold admits every request.
+    fn with_deployment_hold<R>(
+        &self,
+        _use_hold: impl FnOnce(&mut DeploymentHold, MonotonicInstant) -> R,
     ) -> Option<R> {
         None
     }

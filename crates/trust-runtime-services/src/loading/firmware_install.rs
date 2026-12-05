@@ -14,6 +14,7 @@ use alloc::string::ToString;
 use serde_json::Value;
 use trust_runtime_core::scheduler::ResourceState;
 
+use super::deployment_hold::{self, named_hold};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::firmware::installed_reply;
 use crate::ports::ControlHost;
@@ -28,8 +29,9 @@ pub const NOT_FIRMWARE: &str =
 /// Answers `firmware.install {transfer}`. The request pipeline refuses every role below Admin before
 /// this runs.
 ///
-/// The first failing check is the reply, in this order: the params (`missing params`, then the
-/// `transfer` member's refusal); a hung resource; a resource that is not Stopped, refused as
+/// The first failing check is the reply, in this order: the params (`missing params`, the
+/// `transfer` member's refusal, then a `hold` that is not a string); another client's deployment
+/// hold (`deployment_held`, specification 34 §11.2); a hung resource; a resource that is not Stopped, refused as
 /// `resource_not_running` with its state; a runtime without firmware slots, which answers
 /// `unsupported request`; a transfer that is not an open firmware upload (the session's own text for
 /// an unknown one); the complete transfer; the chip's check of the image; and the commit. The
@@ -43,6 +45,15 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Ok(transfer) => transfer,
         Err(refusal) => return refusal,
     };
+    let named = match named_hold(id, Some(params)) {
+        Ok(named) => named,
+        Err(refusal) => return refusal,
+    };
+    // Another client's deployment hold refuses the install before anything is checked or taken
+    // (specification 34 §11.2, "The deployment hold").
+    if let Err(refusal) = deployment_hold::admit(id, named, host) {
+        return refusal;
+    }
     if host.is_hung() {
         return hung_refusal(id);
     }

@@ -26,6 +26,8 @@ pub(super) struct SetupApplyRequest {
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct RollbackRequest {
     pub(super) restart: Option<String>,
+    /// The deployment hold that the client holds (specification 34 §11.2, "The deployment hold").
+    pub(super) hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

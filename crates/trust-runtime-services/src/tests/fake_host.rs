@@ -14,7 +14,7 @@ use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
-use trust_runtime_core::ports::{MonotonicClock, WallClock};
+use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant, WallClock};
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::scheduler::ResourceState;
 use trust_runtime_core::value::Value;
@@ -32,6 +32,7 @@ use crate::live_values::queues::{
 };
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
+use crate::loading::deployment_hold::DeploymentHold;
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
     AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
@@ -204,6 +205,11 @@ pub(crate) struct FakeHost {
     /// The image of the program the variable requests write, which they resolve their paths and
     /// types against; none unless a test gives one.
     pub(crate) program_image: Option<Vec<u8>>,
+    /// The runtime's deployment hold, which every runtime keeps.
+    pub(crate) deployment_hold: RefCell<DeploymentHold>,
+    /// The reading of the monotonic clock that the hold is measured on, in whole seconds from the
+    /// clock's origin; a test moves it on.
+    pub(crate) monotonic_s: Cell<u64>,
 }
 
 /// Pairings kept in memory: an empty file, writes that succeed, and zero bytes as random numbers,
@@ -277,6 +283,8 @@ impl FakeHost {
             variable_reads: RefCell::new(Vec::new()),
             pairings: None,
             program_image: None,
+            deployment_hold: RefCell::new(DeploymentHold::default()),
+            monotonic_s: Cell::new(0),
         }
     }
 
@@ -561,6 +569,15 @@ impl RecordsPort for FakeHost {
 
     fn has_program_store(&self) -> bool {
         self.has_program_store
+    }
+
+    fn with_deployment_hold<R>(
+        &self,
+        use_hold: impl FnOnce(&mut DeploymentHold, MonotonicInstant) -> R,
+    ) -> Option<R> {
+        let now =
+            MonotonicInstant::from_origin(core::time::Duration::from_secs(self.monotonic_s.get()));
+        Some(use_hold(&mut self.deployment_hold.borrow_mut(), now))
     }
 
     fn check_retained_values(&self, _admitted: &Admitted<'_>) -> Result<(), RuntimeError> {
