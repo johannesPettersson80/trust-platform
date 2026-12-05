@@ -38,7 +38,7 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             (Some(expected), None)
                 if expected != TypeId::VOID
                     && !self.checker.return_value_definitely_assigned
-                    && !self.checker.symbols.dialect().is_codesys() =>
+                    && self.result_must_be_assigned() =>
             {
                 self.checker.diagnostics.error(
                     DiagnosticCode::MissingReturn,
@@ -57,13 +57,13 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         }
     }
 
-    /// Emits missing return diagnostics after statement checks. Under the CODESYS profile an
-    /// unassigned result is the default value of its type, without a diagnostic (specification 04).
+    /// Emits missing return diagnostics after statement checks, where the result must be assigned
+    /// ([`Self::result_must_be_assigned`]).
     pub fn finish_return_checks(&mut self, node: &SyntaxNode) {
         if let Some(expected) = self.checker.current_function_return
             && expected != TypeId::VOID
             && !self.checker.saw_return_value
-            && !self.checker.symbols.dialect().is_codesys()
+            && self.result_must_be_assigned()
         {
             self.checker.diagnostics.error(
                 DiagnosticCode::MissingReturn,
@@ -71,6 +71,20 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
                 "missing return value",
             );
         }
+    }
+
+    /// Whether the checked function or method must assign its result (`E206`, specification 04,
+    /// rule 2 of section 2): under the IEC rules, but not in an `ABSTRACT` method, which has no
+    /// implementation to assign it in, as the classes and function blocks that derive from its
+    /// owner implement it (IEC 61131-3 Ed.3 §6.6.5.8.3). Under the CODESYS profile an unassigned
+    /// result is the default value of its type, without a diagnostic.
+    fn result_must_be_assigned(&self) -> bool {
+        !self.checker.symbols.dialect().is_codesys()
+            && !self
+                .checker
+                .current_pou_symbol
+                .and_then(|id| self.checker.symbols.get(id))
+                .is_some_and(|pou| pou.modifiers.is_abstract)
     }
 
     fn check_expr_stmt(&mut self, node: &SyntaxNode) {
