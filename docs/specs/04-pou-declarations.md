@@ -340,6 +340,18 @@ END_FUNCTION_BLOCK
       through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66).
     - Calling a derived function block runs only its own body; the base's body does not
       run.
+    - **Inherited names** (IEC 61131-3 Ed.3 §6.6.7.2.9 item 3: "The names of the variables in
+      the base and the derived function blocks shall be unique", and §6.6.5.5.5 item 2, which
+      §6.6.7.2.8 extends to function blocks: their inheritance "is like the inheritance of
+      classes"). A derived function block may not declare a variable, in any section, named
+      like a variable of its base chain, whatever that variable's access specifier, nor a
+      method or property named like one; the names compare without case. The base chain's
+      variables are those of each block or class above it, whether the derived block inherits
+      them or not, so a `PRIVATE` variable, and an `INTERNAL` variable of a base in another
+      namespace, reserve their names ([`IEC_DECISIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DECISIONS.md), "Unique names along a base chain"). Under a
+      CODESYS `vendor_profile` (specification 14) a base's `VAR_TEMP` leaves its name free, and
+      the derived block's own variable of that name hides it ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-063). Each such
+      declaration is an error (`E202`) at the derived block's member.
 7. **Can implement interfaces**: A function block declaration may use
    `IMPLEMENTS` with one or more interface names; the parser preserves the
    complete ordered interface list for semantic validation (IEC 61131-3 Ed.3
@@ -619,6 +631,12 @@ END_CLASS
 3. Instantiation: `VAR MyMotor: Motor; END_VAR`
 4. Cannot be associated with TASKs directly
 5. EXTENDS must reference a CLASS type; FINAL classes cannot be extended (Table 48, IEC 61131-3 Ed.3 §6.6.5.5.4)
+6. A derived class may not declare a variable named like a variable of its base chain, nor
+   a method or property named like one (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2), as rule 6
+   of section 3 states for a function block, with one exception: a derived class's variable
+   may take the name of a `PRIVATE` variable of the base chain (item 1: "This rule does not
+   apply on PRIVATE variables"). A method or property may not, as item 2 makes no exception,
+   and an `INTERNAL` variable of a base in another namespace reserves its name.
 
 Table 48 and §6.6.5.2 permit ordinary `VAR` and `VAR_EXTERNAL` class
 declarations and explicitly forbid `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,
@@ -915,6 +933,15 @@ inherited accessor is accessible as its own declaration is. A read that reaches
 no `GET` is rejected with "property '<name>' has no getter", and a write that
 reaches no `SET` with "property '<name>' has no setter" (3 December 2026,
 G418).
+
+For the inherited-name rules (rule 6 of sections 3 and 5) a property counts as
+its `GET` and `SET` methods, so a derived class or function block may not
+declare a property named like a variable of its base chain (IEC 61131-3 Ed.3
+§6.6.5.5.5 item 2). A property is read and written as a variable is, so a
+derived class or function block may not declare a variable named like a
+property of its base chain either, which would give `instance.name` two
+meanings; as for a variable, a derived class's variable alone may take the name
+of a `PRIVATE` property.
 
 An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
