@@ -528,6 +528,11 @@ service.set(plant::P1::target, &(level * 0.9))?; // P1.target is in writes
 Run the command again when the program changes; a variable it no longer has is then a compiler
 error instead of a refusal at run time.
 
+A service that makes HTTPS requests offers the hybrid post-quantum key exchange X25519MLKEM768
+first, as truST's own connections do, when its TLS is rustls with the aws-lc-rs provider: the
+example's price fetch gives that provider to ureq in place of ureq's default, ring, which offers
+classical key exchange only (`examples/rust_service/price-service/src/price.rs`).
+
 ## Run a service
 
 Build the service, then put it under the computer's service manager, so that it starts at every

@@ -24,7 +24,7 @@ pub struct Device {
     /// The statements one activation may execute (specification 44 §8.4).
     pub max_statements: u32,
     /// The keys the device trusts (§5.11): only an image one of them signed is admitted; with none,
-    /// every image, its signature unchecked.
+    /// every image, its signature unchecked; with an entry the device cannot read, no image.
     pub trusted_keys: &'static [TrustedKey],
 }
 
@@ -108,6 +108,10 @@ impl fmt::Display for Refusal {
             Self::Signature(SignatureError::Untrusted) => {
                 f.write_str("the program is not signed by a key this device trusts")
             }
+            Self::Signature(SignatureError::Unreadable(why)) => write!(
+                f,
+                "the device admits no program, since it cannot read its trusted keys: {why}"
+            ),
             Self::Memory { needs, has } => write!(
                 f,
                 "insufficient memory: the program needs {needs} bytes, the device has {has}"

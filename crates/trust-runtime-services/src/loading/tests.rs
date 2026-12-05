@@ -510,7 +510,7 @@ fn an_install_on_a_device_that_trusts_keys_refuses_an_unsigned_program_before_an
     // Catches an install check that ignores the device's keys, which a chip only found at the next
     // load, after the install had replaced the program it would boot.
     use trust_runtime_core::native::signature::TrustedKey;
-    static KEYS: [TrustedKey; 1] = [TrustedKey {
+    static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
         ed25519: [0x5A; 32],
         slh_dsa: None,
     }];
@@ -528,6 +528,37 @@ fn an_install_on_a_device_that_trusts_keys_refuses_an_unsigned_program_before_an
     );
     assert_eq!(flash.borrow().writes, 0);
     assert!(begin(&mut store, transfer_of(program()), &device(), |_| Ok(())).is_ok());
+}
+
+#[test]
+fn an_install_on_a_device_that_cannot_read_its_trusted_keys_refuses_before_any_write() {
+    // Specification 44 §5.11: a device whose list holds an entry it cannot read, such as a key form
+    // of a later firmware, admits no image, and its install refuses with the entry named, before
+    // the store writes a byte, beside a key it reads too. Catches an install check that admits by
+    // the keys it reads, or by none and then checks no signature, which a chip only found at the
+    // next load, after the install had replaced the program it would boot.
+    use trust_runtime_core::native::signature::TrustedKey;
+    const WHY: &str = "signing.trusted_keys: '0a' is not 64 or 128 hexadecimal digits";
+    static KEYS: [TrustedKey; 2] = [
+        TrustedKey::Signer {
+            ed25519: [0x5A; 32],
+            slh_dsa: None,
+        },
+        TrustedKey::Unreadable(WHY),
+    ];
+    let (flash, mut store) = erased_store();
+    let unreadable = DeviceDescriptor {
+        trusted_keys: &KEYS,
+        ..device()
+    };
+    let refused = begin(&mut store, transfer_of(program()), &unreadable, |_| Ok(()));
+    assert_eq!(
+        refused.err(),
+        Some(InstallError::Image(Refusal::Signature(
+            SignatureError::Unreadable(WHY)
+        )))
+    );
+    assert_eq!(flash.borrow().writes, 0);
 }
 
 #[test]

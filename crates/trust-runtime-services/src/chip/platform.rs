@@ -224,17 +224,25 @@ impl<C: ChipProfile, W> ChipPlatform<C, W> {
     /// (specification 34 TARGET-02): its control token is the one a request must carry, a network
     /// that it names with a token serves the control connection, which then requires one, and its
     /// trusted keys are the ones every admission checks a program's signature against
-    /// (specification 44 §5.11). A chip without device settings keeps none.
+    /// (specification 44 §5.11). A chip without device settings keeps none. One that cannot read
+    /// its newest record, or a sector of its settings, keeps of them only the control token, read
+    /// from the record's JSON alone, so that a record it cannot read never lowers the access its
+    /// owner set; one that cannot read a trusted key keeps its other settings. Both admit no
+    /// program.
     #[must_use]
     pub fn with_device_settings(mut self, flash: Box<dyn SettingsFlash>) -> Self {
         let store = SettingsStore::open(flash);
-        if let Some((_, settings)) = store.settings() {
-            self.token = settings.control.token.as_deref().map(SmolStr::new);
+        self.token = store.control_token().map(SmolStr::from);
+        if let Ok(Some((_, settings))) = store.settings() {
             self.token_required = self.token.is_some() && settings.network.names_one();
-            // Read once for the whole boot, as a computer reads its keys once: a change takes
-            // effect at the next boot (specification 34 TARGET-02).
-            self.trusted_keys = Box::leak(settings.trusted_keys().into_boxed_slice());
         }
+        // Read once for the whole boot, as a computer reads its keys once: a change takes effect at
+        // the next boot (specification 34 TARGET-02). Keys the chip cannot read leave one entry
+        // that says why, on which every admission refuses.
+        let keys = store.trusted_keys().unwrap_or_else(|why| {
+            alloc::vec![TrustedKey::Unreadable(Box::leak(why.into_boxed_str()))]
+        });
+        self.trusted_keys = Box::leak(keys.into_boxed_slice());
         self.device = Some(RefCell::new(store));
         self
     }
@@ -269,11 +277,13 @@ impl<C: ChipProfile, W> ChipPlatform<C, W> {
         self.network_failure = Some(facts);
     }
 
-    /// The stored device settings, which the boot reads before the network and the program start.
+    /// The stored device settings, which the boot reads before the network and the program start;
+    /// none when the chip cannot read them, and then it starts no network (specification 34
+    /// TARGET-02).
     #[must_use]
     pub fn stored_settings(&self) -> Option<DeviceSettings> {
         let store = self.device.as_ref()?.try_borrow().ok()?;
-        store.settings().map(|(_, settings)| settings)
+        store.settings().ok()?.map(|(_, settings)| settings)
     }
 
     /// Gives the platform the reading of the chip's heap, which `capabilities` reports as `heap`
@@ -680,7 +690,7 @@ impl<C: ChipProfile, W> DevicePort for ChipPlatform<C, W> {
         let store = store
             .try_borrow()
             .map_err(|_| String::from("the device settings are in use"))?;
-        Ok(store.settings())
+        store.settings()
     }
 
     fn store_device_settings(&self, settings: &DeviceSettings) -> Result<u32, String> {
@@ -764,6 +774,8 @@ mod tests {
     use trust_runtime_core::retain::checkpoint::FlashError;
 
     use super::*;
+
+    mod trusted_keys;
 
     /// A chip profile of the tests: its watchdog reset is reason 7, and its name is `test-chip`.
     struct TestChip;
@@ -892,62 +904,6 @@ mod tests {
         let boot = reset_of(ResetCauseName::Watchdog, "", 4);
         let platform = platform_with(boot.clone());
         assert_eq!(StatusPort::last_reset(&platform), Some(boot));
-    }
-
-    /// Two settings sectors in memory: the first holds `record`, the second is erased.
-    struct Sectors([Vec<u8>; 2]);
-
-    impl SettingsFlash for Sectors {
-        fn sector_bytes(&self) -> usize {
-            4_096
-        }
-
-        fn read(&mut self, sector: usize, bytes: &mut [u8]) -> Result<(), FlashError> {
-            let source = self.0.get(sector).ok_or(FlashError::Read)?;
-            bytes.copy_from_slice(source.get(..bytes.len()).ok_or(FlashError::Read)?);
-            Ok(())
-        }
-
-        fn erase(&mut self, _sector: usize) -> Result<(), FlashError> {
-            Err(FlashError::Erase)
-        }
-
-        fn program(&mut self, _sector: usize, _bytes: &[u8]) -> Result<(), FlashError> {
-            Err(FlashError::Program)
-        }
-    }
-
-    /// A chip whose device settings name a trusted key reads it at boot, admits against it and says
-    /// `signature: trusted`; a chip without device settings names no key and says `none`
-    /// (specification 44 §5.11). The key is the 64 digits `0011…eeff` twice, so its bytes are 0x00,
-    /// 0x11, … 0xFF, then the same again; the second entry, those 64 digits twice, is a pair whose
-    /// SLH-DSA key has the same bytes. Catches keys that stay in the settings and never reach
-    /// admission, so that a chip set to trust a key would still run unsigned programs.
-    #[test]
-    fn a_chip_trusts_the_keys_its_device_settings_name_and_says_so() {
-        let key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-        let settings = DeviceSettings::from_value(&serde_json::json!({
-            "signing": {"trusted_keys": [key, key.repeat(2)]},
-        }))
-        .expect("the settings read");
-        let record = crate::device_settings::encode(&settings, 1, 4_096).expect("it fits");
-        let mut padded = record;
-        padded.resize(4_096, 0xFF);
-        let platform = platform_with(reset_of(ResetCauseName::PowerOn, "", 1))
-            .with_device_settings(Box::new(Sectors([padded, alloc::vec![0xFF; 4_096]])));
-        let ed25519: [u8; 32] =
-            core::array::from_fn(|index| 0x11 * u8::try_from(index % 16).expect("a digit"));
-        let trusted = StatusPort::device_descriptor(&platform).trusted_keys;
-        let keys: Vec<_> = trusted
-            .iter()
-            .map(|key| (key.ed25519, key.slh_dsa))
-            .collect();
-        assert_eq!(keys, [(ed25519, None), (ed25519, Some(ed25519))]);
-        assert_eq!(StatusPort::signature(&platform), "trusted");
-
-        let bare = platform_with(reset_of(ResetCauseName::PowerOn, "", 1));
-        assert_eq!(StatusPort::device_descriptor(&bare).trusted_keys, []);
-        assert_eq!(StatusPort::signature(&bare), "none");
     }
 
     /// The watchdog feeds reach the chip's watchdog, one for each feed the runner makes. Catches a

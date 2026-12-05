@@ -1,7 +1,11 @@
+use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::string::ToString;
 use alloc::vec;
+use core::cell::RefCell;
 
 use serde_json::json;
+use trust_runtime_core::retain::checkpoint::FlashError;
 
 use super::*;
 
@@ -43,20 +47,20 @@ fn a_chips_settings_are_taken() {
         0xFF, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
         0xEE, 0xFF,
     ];
-    let alone = TrustedKey {
+    let alone = TrustedKey::Signer {
         ed25519: key,
         slh_dsa: None,
     };
-    assert_eq!(settings.trusted_keys(), vec![alone]);
+    assert_eq!(settings.trusted_keys(), Ok(vec![alone]));
     // The key's 64 digits twice: a signer's Ed25519 and SLH-DSA keys, here of the same bytes.
     let pair = DeviceSettings::from_value(&json!({"signing": {"trusted_keys": [KEY.repeat(2)]}}))
         .expect("the settings read");
     assert_eq!(pair.check(&C6), Ok(()));
-    let both = TrustedKey {
+    let both = TrustedKey::Signer {
+        ed25519: key,
         slh_dsa: Some(key),
-        ..alone
     };
-    assert_eq!(pair.trusted_keys(), vec![both]);
+    assert_eq!(pair.trusted_keys(), Ok(vec![both]));
     let fixed = json!({"network": {"wifi": {"ssid": "Plant", "address": "192.168.1.50/24",
         "gateway": "192.168.1.1", "dns": ["192.168.1.1", "9.9.9.9"]}}});
     let fixed = DeviceSettings::from_value(&fixed).expect("the settings read");
@@ -213,7 +217,7 @@ fn the_newer_record_of_two_sectors_holds_the_settings() {
         first[12..16],
         u32::try_from(text.len()).expect("short").to_le_bytes()
     );
-    assert_eq!(decode(&first), Some((3, settings.clone())));
+    assert_eq!(decode(&first), Some((3, Ok(settings.clone()))));
     let second = encode(&DeviceSettings::default(), 4, 4_096).expect("the record fits");
     let erased = vec![0xFF; 4_096];
     assert_eq!(
@@ -229,4 +233,241 @@ fn the_newer_record_of_two_sectors_holds_the_settings() {
     first[last] ^= 0x01;
     assert_eq!(decode(&first), None, "a damaged text is no record");
     assert_eq!(encode(&settings, 5, 40), None);
+}
+
+/// TARGET-02: the newer of two whole records holds the settings even when this firmware cannot read
+/// it, as a record that a later firmware stored with a setting this one does not know; the reading
+/// says why. A trusted key this firmware cannot read, such as a later firmware's key form, is named
+/// as `device.set` names it, and the keys are not read in part. Catches the older record winning,
+/// whose control token or trusted keys its owner may have replaced since, and a key skipped from
+/// the list, which leaves a chip trusting fewer signers than its owner set, or none, when it then
+/// checks no signature (specification 44 §5.11).
+#[test]
+fn settings_this_firmware_cannot_read_are_not_passed_over() {
+    let older = DeviceSettings::from_value(&plant()).expect("the settings read");
+    let older = encode(&older, 1, 4_096).expect("the record fits");
+    let newer = br#"{"signing":{"trusted_keys":[]},"later":{"setting":true}}"#;
+    let newer = flash_record::encode(b"TRSTDS01", 2, newer, 4_096).expect("the record fits");
+    let (index, sequence, settings) = newest([&older, &newer]).expect("a record");
+    assert_eq!((index, sequence), (1, 2));
+    let unreadable = settings.expect_err("a setting this firmware does not know");
+    assert!(
+        unreadable.why.starts_with("unknown field `later`"),
+        "{}",
+        unreadable.why
+    );
+    assert_eq!(unreadable.token, None);
+
+    // 130 digits: a key of 64 digits, the same again, and two more.
+    let later = format!("{KEY}{KEY}ab");
+    let keys = DeviceSettings::from_value(&json!({"signing": {"trusted_keys": [KEY, later]}}))
+        .expect("the settings read");
+    let named = format!("signing.trusted_keys: '{later}' is not 64 or 128 hexadecimal digits");
+    assert_eq!(keys.trusted_keys(), Err(named.clone()));
+    assert_eq!(keys.check(&C6), Err(named));
+}
+
+/// Two settings sectors in memory, of 4,096 bytes each, which the test reads too; the flash cannot
+/// read sector `unreadable` until it erases it.
+struct Flash {
+    sectors: Rc<RefCell<[Vec<u8>; 2]>>,
+    unreadable: Option<usize>,
+}
+
+impl SettingsFlash for Flash {
+    fn sector_bytes(&self) -> usize {
+        4_096
+    }
+
+    fn read(&mut self, sector: usize, bytes: &mut [u8]) -> Result<(), FlashError> {
+        if self.unreadable == Some(sector) {
+            return Err(FlashError::Read);
+        }
+        bytes.copy_from_slice(&self.sectors.borrow()[sector][..bytes.len()]);
+        Ok(())
+    }
+
+    fn erase(&mut self, sector: usize) -> Result<(), FlashError> {
+        self.sectors.borrow_mut()[sector].fill(0xFF);
+        if self.unreadable == Some(sector) {
+            self.unreadable = None;
+        }
+        Ok(())
+    }
+
+    fn program(&mut self, sector: usize, bytes: &[u8]) -> Result<(), FlashError> {
+        self.sectors.borrow_mut()[sector][..bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// A sector that holds `text` as the record of sequence `sequence`, the magic `TRSTDS01` first
+/// (TARGET-02), and is erased after it.
+fn sector(text: &[u8], sequence: u32) -> Vec<u8> {
+    let mut sector =
+        flash_record::encode(b"TRSTDS01", sequence, text, 4_096).expect("the record fits");
+    sector.resize(4_096, 0xFF);
+    sector
+}
+
+/// The store over `sectors`, whose sector `unreadable` the flash cannot read, and the sectors.
+fn opened(
+    sectors: [Vec<u8>; 2],
+    unreadable: Option<usize>,
+) -> (SettingsStore, Rc<RefCell<[Vec<u8>; 2]>>) {
+    let shared = Rc::new(RefCell::new(sectors));
+    let flash = Flash {
+        sectors: Rc::clone(&shared),
+        unreadable,
+    };
+    (SettingsStore::open(Box::new(flash)), shared)
+}
+
+/// The store that the next boot opens over the sectors that `shared` holds.
+fn reopened(shared: &Rc<RefCell<[Vec<u8>; 2]>>) -> SettingsStore {
+    opened(shared.borrow().clone(), None).0
+}
+
+/// TARGET-02: a record this firmware cannot read keeps its control token, which the store reads
+/// from the record's JSON alone, and not the older record's, so that the record never lowers the
+/// access its owner set; a record that names no token gives none. Why the firmware cannot read a
+/// record quotes no value it holds, since a value may be a password or a token: for a port given as
+/// a text, which serde's own message quotes, the reason says where the value is, at the text's
+/// closing quote, the 69th character. Catches a rollback to an earlier firmware that dropped the
+/// token, after which any client over USB acted as Admin; the older record's token taken; and a
+/// stored secret sent with the reason to `device.get` and to every refused install.
+#[test]
+fn a_record_this_firmware_cannot_read_keeps_its_token_and_quotes_no_value() {
+    let older = sector(br#"{"control":{"token":"an-older-token-16"}}"#, 1);
+    let newer = sector(
+        br#"{"control":{"token":"a-newer-token-of-16","port":"a-secret-in-a-text"},"later":{}}"#,
+        2,
+    );
+    let (store, _) = opened([older.clone(), newer], None);
+    assert_eq!(
+        store.control_token().as_deref(),
+        Some("a-newer-token-of-16")
+    );
+    let why = "the stored settings of sequence 2 cannot be read: a value of a form this firmware \
+               does not read, at line 1 column 69";
+    assert_eq!(store.settings(), Err(String::from(why)));
+    assert_eq!(store.trusted_keys(), Err(String::from(why)));
+
+    let without = sector(br#"{"signing":{"trusted_keys":[]},"later":{}}"#, 3);
+    let (store, _) = opened([older, without], None);
+    assert_eq!(store.control_token(), None);
+}
+
+/// TARGET-02: a sector that the flash cannot read may hold the newest record, so the settings and
+/// the trusted keys cannot be read, naming the sector, while the control token is that of the
+/// record the store reads. Storing settings writes that sector with the next sequence, after which
+/// they read, and they are the newest at the next boot, also beside an erased sector. Catches a
+/// sector that cannot be read taken as erased, on which the other record, or none, held the
+/// settings and a chip without keys checked no signature (specification 44 §5.11); and settings
+/// stored into the erased sector, which the record of sequence 9 outranked at the next boot.
+#[test]
+fn a_sector_the_flash_cannot_read_leaves_the_settings_unreadable_until_stored() {
+    let readable = sector(br#"{"control":{"token":"a-token-of-sixteen"}}"#, 4);
+    let unread = sector(br#"{"control":{"token":"a-token-of-sixteen"}}"#, 9);
+    let settings = DeviceSettings::from_value(&plant()).expect("the settings read");
+
+    let (mut store, shared) = opened([readable, unread.clone()], Some(1));
+    let why = String::from("the flash cannot read sector 1 of the device settings");
+    assert_eq!(store.settings(), Err(why.clone()));
+    assert_eq!(store.trusted_keys(), Err(why));
+    assert_eq!(store.control_token().as_deref(), Some("a-token-of-sixteen"));
+    assert_eq!(store.store(&settings), Ok(5));
+    assert_eq!(store.settings(), Ok(Some((5, settings.clone()))));
+    assert_eq!(
+        reopened(&shared).settings(),
+        Ok(Some((5, settings.clone())))
+    );
+
+    let (mut store, shared) = opened([vec![0xFF; 4_096], unread], Some(1));
+    assert_eq!(store.control_token(), None);
+    assert_eq!(store.store(&settings), Ok(1));
+    assert_eq!(reopened(&shared).settings(), Ok(Some((1, settings))));
+}
+
+/// TARGET-02: `device.set` over a newest record that this firmware cannot read writes the other
+/// sector with the next sequence, so the settings it stores are the newest at the next boot, and
+/// the record it cannot read stays whole until they are. Catches the store starting again at
+/// sequence 1, after which the chip read the record of sequence 2 again at the next boot, and
+/// settings written over that record, which a write that power ended would lose for the older
+/// record.
+#[test]
+fn settings_stored_over_a_record_this_firmware_cannot_read_are_the_newest() {
+    let older = sector(br#"{"control":{"token":"an-older-token-16"}}"#, 1);
+    let newer = sector(
+        br#"{"control":{"token":"a-newer-token-of-16"},"later":{}}"#,
+        2,
+    );
+    let (mut store, shared) = opened([older, newer.clone()], None);
+    let settings = DeviceSettings::from_value(&plant()).expect("the settings read");
+    assert_eq!(store.store(&settings), Ok(3));
+    assert!(
+        shared.borrow()[1] == newer,
+        "the record it cannot read stays whole"
+    );
+    assert_eq!(reopened(&shared).settings(), Ok(Some((3, settings))));
+}
+
+/// TARGET-02: a record as this release writes it, every setting set, in the order of its fields,
+/// reads in every later release, since a release that cannot read the newest record admits no
+/// program until its owner stores the settings again. The last assertion holds while a release
+/// writes the same text; one that writes another keeps this text and its reading. Catches a setting
+/// renamed, removed or given another form.
+#[test]
+fn a_record_of_this_release_reads_in_every_later_one() {
+    let text = concat!(
+        r#"{"device":{"name":"press-4"},"#,
+        r#""network":{"wifi":{"ssid":"Plant","password":"a-wifi-password","#,
+        r#""address":"192.168.1.40/24","gateway":"192.168.1.1","dns":["192.168.1.1"],"#,
+        r#""country":"SE"},"ethernet":{"address":"dhcp"}},"#,
+        r#""control":{"token":"a-token-of-sixteen","port":9902},"#,
+        r#""bluetooth":{"enabled":true},"time":{"server":"pool.ntp.org"},"#,
+        r#""signing":{"trusted_keys":["#,
+        r#""00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"]},"#,
+        r#""hardware":{"crystal_hz":40000000,"ethernet_phy":"lan8720"}}"#,
+    );
+    let expected = DeviceSettings {
+        device: DeviceSection {
+            name: Some("press-4".to_string()),
+        },
+        network: NetworkSection {
+            wifi: Some(WifiSettings {
+                ssid: "Plant".to_string(),
+                password: "a-wifi-password".to_string(),
+                address: Some("192.168.1.40/24".to_string()),
+                gateway: Some("192.168.1.1".to_string()),
+                dns: vec!["192.168.1.1".to_string()],
+                country: Some("SE".to_string()),
+            }),
+            ethernet: Some(AddressSettings {
+                address: Some("dhcp".to_string()),
+                gateway: None,
+                dns: Vec::new(),
+            }),
+        },
+        control: ControlSection {
+            token: Some("a-token-of-sixteen".to_string()),
+            port: Some(9902),
+        },
+        bluetooth: Some(BluetoothSection { enabled: true }),
+        time: TimeSection {
+            server: Some("pool.ntp.org".to_string()),
+        },
+        signing: SigningSection {
+            trusted_keys: vec![KEY.to_string()],
+        },
+        hardware: HardwareSection {
+            crystal_hz: Some(40_000_000),
+            ethernet_phy: Some("lan8720".to_string()),
+        },
+    };
+    assert_eq!(
+        decode(&sector(text.as_bytes(), 7)),
+        Some((7, Ok(expected.clone())))
+    );
+    assert_eq!(serde_json::to_string(&expected).expect("the text"), text);
 }

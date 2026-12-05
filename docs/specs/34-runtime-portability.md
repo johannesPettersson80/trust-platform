@@ -1,6 +1,6 @@
 # truST Runtime Portability Specification
 
-- **Version:** 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
+- **Version:** 0.82 — a chip that cannot read its newest settings record, a sector of its settings or a trusted key admits no program, keeps the record's control token and does not take the older record (TARGET-02; specification 44 §5.11); after 0.81 — a trusted key of `[signing] trusted_keys` is 64 hexadecimal digits or 128, a signer's Ed25519 and SLH-DSA keys (TARGET-02; specification 44 §5.11); after 0.80 — a computer writes its retain file on a writer thread, so no scan waits for the storage (§10; specification 11 §6.7); after 0.79 — `SIZEOF` counts a structure's padding to natural alignment, as the block keeps it (MEM-12; specification 29 §1); after 0.78 — the deployment record's version 4 carries the flight recorder's cycles to a chip (§5.1.1, section 10); after 0.77 — a periodic task is due at its start, registration time being its first nominal deadline (SCHED-05); after 0.76 — the deployment record's version 3 lists the Rust crates of the program image (§5.1.1, section 9); after 0.75 — a `pair.service` writes the pairing record between scans as a claim does (Appendix D.2); after 0.74 — the C6's RAM code holds the scan path and no more (Appendix D.2); after 0.73 — a compiled program image imports nothing, so the bytecode engine's built-in import contracts are gone (§5.2.1, LOAD-06); after 0.72 — identify as a shared component, in every state of the resource (SERVICE-07) (0.71: a chip takes its checkpoint buffer at boot and lends it to each program, and a dropped network driver gives its socket back once its connection has ended).
 - **Date:** 25 October 2026
 - **Repository:** `johannesPettersson80/trust-platform`
 - **Reviewed baseline:** `main` at `be8d81a4a7ab16ca7554b8be0f4723161ec1a47b`
@@ -2575,6 +2575,27 @@ On a chip. A chip keeps the file in the two sectors of its chip file's `device_a
 a sequence, the length and CRC-32 of the text, and the settings as JSON. The newer of two whole
 records holds the settings; a write goes into the sector that does not hold the newest record,
 with the next sequence, and is read back, so a write that power ends leaves the settings before it.
+A whole record that the chip's firmware cannot read, such as one that a later firmware stored with
+a setting this one does not know, still holds the settings: the chip does not take the older
+record, whose control token or trusted keys its owner may have replaced since. It starts as a chip
+without device settings, so with no network, except in two ways. It keeps the record's control
+token, which it reads from the record's JSON alone, and a request on every link, USB among them,
+must carry it (specification 11 §6.9.6), so that a record the chip cannot read never lowers the
+access its owner set. And it admits no program (specification 44 §5.11). It answers `device.get`
+with `the stored settings of sequence <n> cannot be read: <reason>`. The reason names a setting
+that the firmware does not know, misses or finds twice, says why the text is no JSON, or says
+where a value of another form is; it never quotes a value, since a value may be a password or a
+token. `device.set` over USB stores settings it reads, into the other sector with the next
+sequence, or the firmware that stored the record reads it again. A sector of the settings that the
+flash cannot read may hold the newest record, so the chip takes it as a record it cannot read
+(`the flash cannot read sector <n> of the device settings`), with the control token of the record
+it reads, and `device.set` writes that sector. A record that the chip reads with a trusted key that
+it cannot read, such as a later firmware's key form, gives it its other settings, and it admits no
+program, naming the key (specification 44 §5.11).
+
+Every firmware keeps the magic `TRSTDS01` and the record one JSON object, so that an earlier
+firmware finds the newest record: a later firmware adds a setting as a new field and keeps
+`control.token` a text.
 `device.get` (Engineer) reports the stored settings with their sequence, the Wi-Fi password
 replaced by `password_set` and the control token by `token_set`; neither leaves the chip. `device.set {settings}` (Admin)
 checks the settings and stores them while the resource is Stopped, because the erase of a sector
@@ -3760,6 +3781,7 @@ Additional modernization and Rust design sources consulted on 9 October 2026:
 | 0.79 | 2 December 2026 | MEM-12: `SIZEOF` counts a structure's padding to natural alignment, which the block keeps too; the length of a `STRING[n]` or `WSTRING[n]` stays outside it (specification 29 §1; checklist G108, under the owner's delegation of 25 October 2026 to follow CODESYS and TwinCAT). |
 | 0.80 | 3 December 2026 | §10: a computer writes its retain file on a writer thread, so no scan waits for the storage (specification 11 §6.7; checklist G414). |
 | 0.81 | 4 December 2026 | TARGET-02: an entry of `[signing] trusted_keys` is 64 hexadecimal digits, a signer's Ed25519 public key, or 128, the signer's Ed25519 public key followed by its SLH-DSA-SHA2-128s public key; still at most 8 entries (specification 44 §5.11, 0.61; checklist G450, the owner's decision of 4 December 2026). |
+| 0.82 | 4 December 2026 | TARGET-02: a whole settings record that the chip's firmware cannot read, such as one a later firmware stored with a setting this one does not know, still holds the settings; the chip does not take the older record, whose control token or trusted keys its owner may have replaced, keeps of the settings only the control token, read from the record's JSON alone, admits no program and answers `device.get` with why, quoting no value. A sector that the flash cannot read is taken as such a record, where it was taken as erased. Every firmware keeps the magic `TRSTDS01` and adds settings as new fields. A trusted key that the firmware cannot read, such as a later key form, leaves the chip admitting no program, naming the key, where it skipped the key and, with every key skipped, checked no signature (checklist G450d, found by the G450a review and by its own; specification 44 §5.11). |
 
 Version 0.8 divides aggregate Scope A into A1–A4, with one final batch per explicitly
 bounded scope, and adds the implementation checklist/current-checkpoint pointer.
