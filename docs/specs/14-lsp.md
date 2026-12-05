@@ -425,6 +425,7 @@ partial workspace edit.
 - Create missing TYPE definitions for undefined types (IEC 61131-3 Ed.3, 6.5.2; Table 11)
 - Insert missing END_* blocks (IEC 61131-3 Ed.3, 7.3; Table 72)
 - Insert missing RETURN in FUNCTION (IEC 61131-3 Ed.3, 7.3.3.3.2; Table 72)
+- Insert `OVERRIDE` before the name of a class's or function block's method that overrides a base method without it, the error that rule 10 of section 3 in `04-pou-declarations.md` gives under the IEC rules; the keyword goes after the access specifier and `FINAL` or `ABSTRACT`, and a method that has it gets no second one (IEC 61131-3 Ed.3, 6.6.5.5.3 and 6.6.7.2.8; Table 48)
 - Convert formal ↔ positional call style (IEC 61131-3 Ed.3, 6.6.1.4.2; Table 50)
 - Reorder mixed calls to positional-first argument order (IEC 61131-3 Ed.3, 6.6.1.4.2; Table 50)
 - Move namespace path (refactor action invoking rename UI) (IEC 61131-3 Ed.3, 6.6.4; Tables 64-66)

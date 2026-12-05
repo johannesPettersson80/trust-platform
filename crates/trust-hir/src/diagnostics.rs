@@ -353,6 +353,22 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
+/// The end of the error at a method that overrides a base method without `OVERRIDE` (IEC 61131-3
+/// Ed.3 §6.6.5.5.3; specification 04, rule 10 of section 3), from the quote that closes the
+/// method's name.
+const MISSING_OVERRIDE_END: &str = "' overrides a base method and must use OVERRIDE";
+
+/// The error at method `method`, which overrides a base method without `OVERRIDE`.
+pub fn missing_override_message(method: &str) -> String {
+    format!("method '{method}{MISSING_OVERRIDE_END}")
+}
+
+/// Whether `message` is the error that [`missing_override_message`] writes, which a quick fix
+/// answers by inserting `OVERRIDE` (specification 14 §6.4.2).
+pub fn is_missing_override_message(message: &str) -> bool {
+    message.starts_with("method '") && message.ends_with(MISSING_OVERRIDE_END)
+}
+
 /// Builder for collecting diagnostics.
 #[derive(Debug, Default)]
 pub struct DiagnosticBuilder {
