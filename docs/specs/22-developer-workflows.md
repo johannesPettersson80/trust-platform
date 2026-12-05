@@ -834,6 +834,13 @@ which `CI_FULL_TEST_TIMEOUT_SECONDS` may change: their runners are slower, and a
 runner took longer than an hour (28 October 2026). An attempt that exceeds its limit
 fails.
 
+A failed suite runs once more, and the job passes when that second attempt passes; the
+job then records `test-<os>-retry-rescued.txt`. A test whose failure must not be hidden
+that way leaves the suite's attempts and runs in a step of its own after the suite, once,
+where a filter that selects no test fails: the OpenOT scan-overhead comparison of
+specification 33, section 6, on Linux and macOS, since it is a Unix test (5 December 2026,
+G454; on #1025 its failure was hidden by the second attempt).
+
 A test that expects no watchdog fault from real cycles against a short watchdog runs alone
 too, as the debugger's pause tests do with their 20 ms watchdog.
 
