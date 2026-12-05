@@ -12,7 +12,7 @@ use std::time::Duration;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
 
-use super::super::tls_test_server::{result_of, tls_server};
+use super::super::tls_test_server::{result_of, status_context, tls_server};
 use super::MySqlDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -124,9 +124,10 @@ fn test_directory(name: &str) -> PathBuf {
 
 /// Specification 11, 6.9.6 and specification 33: the MySQL connection offers the hybrid
 /// post-quantum key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1, and a
-/// server that refuses its TLS handshake faults persistence at once. Catches a refusal that the
-/// mysql crate reports inside its packet codec's I/O error and counts as a connectivity error, which
-/// persistence would retry until its retries run out.
+/// server that refuses its TLS handshake faults persistence at once, with a status that names the
+/// refusal. Catches a refusal that the mysql crate reports inside its packet codec's I/O error and
+/// counts as a connectivity error, which persistence would retry until its retries run out, and a
+/// status that names only the step (checklist G449f).
 #[test]
 fn the_mysql_connection_offers_the_hybrid_first_and_a_refused_handshake_is_final() {
     let recorder = ClientHelloRecorder::start_with(agree_to_tls, refuse);
@@ -137,6 +138,10 @@ fn the_mysql_connection_offers_the_hybrid_first_and_a_refused_handshake_is_final
     assert!(
         matches!(error, PersistenceError::Commit(_)),
         "a refused TLS handshake is final: {error:?}"
+    );
+    assert_eq!(
+        status_context(&error),
+        "MySQL TLS handshake refused by the server"
     );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }
@@ -204,9 +209,10 @@ fn a_ca_file_without_a_readable_certificate_faults_before_any_connection() {
 }
 
 /// Specification 33: persistence requires TLS, so a server whose greeting does not offer it faults
-/// persistence at once, as PostgreSQL's does, and the client sends it no login: at most the
-/// COM_QUIT with which the mysql crate leaves a connection. Catches the driver error that the mysql
-/// crate counts as a connectivity error, which persistence would retry until its retries run out.
+/// persistence at once, as PostgreSQL's does, with a status that says so, and the client sends it
+/// no login: at most the COM_QUIT with which the mysql crate leaves a connection. Catches the driver
+/// error that the mysql crate counts as a connectivity error, which persistence would retry until
+/// its retries run out, and a status that names only the step (checklist G449f).
 #[test]
 fn a_server_without_tls_faults_persistence() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
@@ -231,6 +237,10 @@ fn a_server_without_tls_faults_persistence() {
     assert!(
         matches!(opened, Err(PersistenceError::Commit(_))),
         "a server without TLS is final: {opened:?}"
+    );
+    assert_eq!(
+        opened.as_ref().err().map(status_context),
+        Some("MySQL server without TLS")
     );
     let _ = TcpStream::connect(address);
     let after = server
@@ -278,9 +288,10 @@ fn the_mysql_connection_trusts_every_certificate_of_its_ca_file() {
 }
 
 /// Specification 33: a server certificate that the MySQL connection refuses faults persistence at
-/// once. The CA file holds another authority's certificate, which did not sign the server's.
-/// Catches a classification that faults on the server's refusal alone and retries the client's own
-/// refusal of the certificate until persistence's retries run out.
+/// once, with a status that names why. The CA file holds another authority's certificate, which did
+/// not sign the server's. Catches a classification that faults on the server's refusal alone and
+/// retries the client's own refusal of the certificate until persistence's retries run out, and a
+/// status that names only the step (checklist G449f).
 #[test]
 fn a_server_certificate_that_the_mysql_connection_refuses_faults_persistence() {
     let (address, server) = tls_server(agree_to_tls, |_| Ok(()));
@@ -293,6 +304,10 @@ fn a_server_certificate_that_the_mysql_connection_refuses_faults_persistence() {
     assert!(
         matches!(opened, Err(PersistenceError::Commit(_))),
         "a refused certificate is final: {opened:?}"
+    );
+    assert_eq!(
+        opened.as_ref().err().map(status_context),
+        Some("MySQL TLS certificate issuer not trusted")
     );
     assert!(
         result_of(address, server).is_err(),
