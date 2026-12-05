@@ -173,3 +173,65 @@ fn hmi_file_check_checks_a_pair_against_the_program() {
     assert_eq!(check(&nowhere), vec![("the program has no function block or program `Nope`".to_string(), 2)]);
     std::fs::remove_dir_all(root).expect("remove temp dir");
 }
+
+/// Specification 39, §7 items 2 and 6 (checklist G415): the editor's live check refuses a write
+/// binding for the reason the runtime's check gives, in its words, and a property is a variable
+/// only where the program keeps it as an alias, so the editor and `hmi check` list the same
+/// problems for a page.
+#[test]
+fn hmi_live_check_answers_member_writes_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-member-writes");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "FUNCTION_BLOCK Pump\nVAR_OUTPUT\n    Running : BOOL;\nEND_VAR\nVAR PUBLIC\n    Enabled : BOOL;\nEND_VAR\nVAR PUBLIC CONSTANT\n    Fixed : BOOL := TRUE;\nEND_VAR\nPUBLIC PROPERTY Ready : BOOL\nGET\n    Ready := Enabled;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Busy : BOOL\nGET\n    Busy := Running AND Enabled;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Armed : BOOL\nGET\n    Armed := Enabled;\nEND_GET\nSET\n    Enabled := Armed;\nEND_SET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let members = ["Running", "Enabled", "Fixed", "Ready", "Busy", "Armed"];
+    // Every write is in the write policy, so that only the bindings' own problems remain.
+    let policy: String = members
+        .iter()
+        .map(|member| format!("[[runtime.web.hmi.write]]\npath = \"Main.P.{member}\"\nrole = \"operator\"\n\n"))
+        .collect();
+    std::fs::write(root.join("runtime.toml"), policy).expect("write runtime.toml");
+    let root_uri = Url::from_directory_path(&root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri],
+        ..MockContext::default()
+    };
+    let mut page = "format = 1\ntitle = \"Pump\"\n".to_string();
+    for (row, member) in members.iter().enumerate() {
+        page.push_str(&format!(
+            "\n[[object]]\nid = \"{}\"\ntype = \"switch\"\nat = [0, {}]\nsize = [160, 48]\n\n[object.bind]\nvalue = {{ path = \"Main.P.{member}\", direction = \"read-write\" }}\n",
+            member.to_ascii_lowercase(),
+            row * 60
+        ));
+    }
+    let problems = |authoring: bool| -> Vec<(String, String)> {
+        let result = hmi_checks::check_value_with_context(&context, vec![json!({ "text": page, "file": "hmi/pages/pump.toml", "authoring": authoring })]);
+        assert_eq!(result["ok"], true, "{result}");
+        result["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .map(|problem| (problem["object"].as_str().unwrap_or_default().to_string(), problem["message"].as_str().unwrap_or_default().to_string()))
+            .collect()
+    };
+    // By hand: an output and a constant cannot be written, nor a property whose GET returns a
+    // variable without a SET that only assigns it; a property whose GET computes is no variable.
+    // The block's own variable `Enabled` is written, and so is the property `Armed`, whose SET
+    // only assigns it. Catches the editor's former "is read-only" for all six.
+    let expected: Vec<(String, String)> = [
+        ("running", "\"Main.P.Running\" is an output of Pump and cannot be written"),
+        ("fixed", "\"Main.P.Fixed\" is a constant and cannot be written"),
+        ("ready", "\"Main.P.Ready\" is a property the HMI can only read and cannot be written"),
+        ("busy", "\"Main.P.Busy\" is not a variable of the program"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(problems(true), expected, "the editor's live check");
+    assert_eq!(problems(false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}

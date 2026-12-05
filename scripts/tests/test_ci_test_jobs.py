@@ -73,6 +73,33 @@ class CiTestJobTests(unittest.TestCase):
         self.assertEqual(overrides[0].get("threads-required"), "num-test-threads")
         self.assertEqual(overrides[0].get("success-output"), "final")
 
+    def test_the_scan_overhead_comparison_runs_once_after_the_suite(self) -> None:
+        # Catches the comparison back in the suite's two attempts, where a passing second attempt hid
+        # its failure on #1025 (5 December 2026, W68), which specification 33 forbids (G454); a step
+        # that retries it; a step that passes when its filter selects no test, as the mesh TLS gate
+        # passed for months without testing anything; and a step that skips Linux or macOS.
+        suite = steps(self.job)["Run full test suite"]
+        self.assertIn("command+=(-E 'not binary(openot_scan_timing)')", suite)
+        self.assertEqual(suite.count("command+=(-E"), 1)
+        self.assertLess(
+            suite.index("command=(cargo nextest run --all-targets --no-fail-fast --profile ci)"),
+            suite.index("command+=(-E 'not binary(openot_scan_timing)')"),
+        )
+        names = list(steps(self.job))
+        comparison = steps(self.job)["OpenOT scan-overhead comparison, run once"]
+        self.assertEqual(
+            names.index("OpenOT scan-overhead comparison, run once"),
+            names.index("Run full test suite") + 1,
+        )
+        self.assertIn(
+            "command=(cargo nextest run --all-targets --no-fail-fast --profile ci "
+            "-E 'binary(openot_scan_timing)')",
+            comparison,
+        )
+        self.assertRegex(comparison, r"(?m)^        if: \$\{\{ matrix.os != 'windows-latest' \}\}$")
+        for retrying in ("for attempt", "until ", "while ", "--retries", "--no-tests", "|| true"):
+            self.assertNotIn(retrying, comparison)
+
     def test_the_build_fits_its_budget_on_every_system(self) -> None:
         # Catches the Ubuntu build back on one job: it took 1,339 s against 862 s with two jobs (probe run
         # 42251508042) and ran out of its 1,800 s in a third of main's runs of 6 November 2026; and a macOS

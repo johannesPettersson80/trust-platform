@@ -275,7 +275,9 @@ pub(in crate::db) fn unused_warning_kind(
         SymbolKind::Parameter {
             direction: ParamDirection::In,
         } => {
-            if is_interface_method_parameter(symbols, symbol) {
+            if is_interface_method_parameter(symbols, symbol)
+                || is_abstract_method_parameter(symbols, symbol)
+            {
                 return None;
             }
             Some((DiagnosticCode::UnusedParameter, "parameter"))
@@ -286,6 +288,17 @@ pub(in crate::db) fn unused_warning_kind(
         SymbolKind::Constant => Some((DiagnosticCode::UnusedVariable, "constant")),
         _ => None,
     }
+}
+
+/// An input of an `ABSTRACT` method: the method has no implementation to read it, and the methods
+/// that implement it carry its signature (IEC 61131-3 Ed.3 §6.6.5.8.3; specification 28 §1).
+fn is_abstract_method_parameter(symbols: &SymbolTable, symbol: &Symbol) -> bool {
+    symbol
+        .parent
+        .and_then(|id| symbols.get(id))
+        .is_some_and(|method| {
+            matches!(method.kind, SymbolKind::Method { .. }) && method.modifiers.is_abstract
+        })
 }
 
 fn is_interface_method_parameter(symbols: &SymbolTable, symbol: &Symbol) -> bool {

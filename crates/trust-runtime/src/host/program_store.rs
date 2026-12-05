@@ -8,9 +8,13 @@
 //!
 //! A project folder that is not a store's `current` link has no store. Its files are replaced in
 //! place, each through a temporary file and a rename, and only after its program is admitted.
+//!
+//! One deployment, install or rollback changes a project folder at a time: each holds the folder's
+//! deployment lock, a file lock that every thread and process honours, from its first read of a link
+//! to its last write.
 
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +58,13 @@ pub const BUNDLES_DIR: &str = "bundles";
 pub const PREVIOUS_LINK: &str = "previous";
 /// The file of a bundle that holds its install sequence as decimal text (specification 34 §11.2).
 pub const SEQUENCE_FILE: &str = "install-sequence";
+/// The deployment lock of a project folder, in the store's folder or in a project folder that has no
+/// store (specification 34 §11.2).
+pub const DEPLOY_LOCK_FILE: &str = ".deploy.lock";
+/// The refusal of a deployment, install or rollback while another one changes the project folder
+/// (specification 34 §11.2).
+pub const CHANGE_IN_PROGRESS: &str = "another deployment, install or rollback is changing the \
+                                      project folder: try again when it has ended";
 
 /// Counts the names this process gives to labels and to temporary files, so that none repeats.
 static NAME_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -100,6 +111,37 @@ fn refused(reason: impl Into<String>) -> StoreError {
 
 fn io_error(context: impl std::fmt::Display, error: io::Error) -> StoreError {
     StoreError::Refused(format!("{context}: {error}"))
+}
+
+/// The deployment lock of `folder`, a store's folder or a project folder that has no store, taken,
+/// so that one deployment, install or rollback changes the project folder at a time, from whichever
+/// thread or process it comes (specification 34 §11.2). It ends when the returned file is dropped.
+///
+/// # Errors
+///
+/// [`CHANGE_IN_PROGRESS`] while another deployment, install or rollback holds the lock, or the error
+/// of a lock file that cannot be opened or locked.
+fn lock_for_change(folder: &Path) -> Result<File, StoreError> {
+    let path = folder.join(DEPLOY_LOCK_FILE);
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| {
+            io_error(
+                format!("open the deployment lock '{}'", path.display()),
+                error,
+            )
+        })?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(refused(CHANGE_IN_PROGRESS)),
+        Err(TryLockError::Error(error)) => Err(io_error(
+            format!("take the deployment lock '{}'", path.display()),
+            error,
+        )),
+    }
 }
 
 /// One file that a deployment writes: its path inside the bundle, with `/` between the folders, and
@@ -237,13 +279,15 @@ pub fn scratch_path(path: &Path, role: &str) -> PathBuf {
 /// stages a new bundle under `label` (a generated label when `None`) and commits it by replacing the
 /// links. Otherwise the project's files are replaced in place. Either way the program is admitted
 /// before anything the runtime starts from is written (specification 34 §11.2 steps 6 and 7; D2),
-/// so a refused program leaves every bundle and link as it was.
+/// so a refused program leaves every bundle and link as it was, and the deployment holds the
+/// project folder's deployment lock throughout.
 ///
 /// # Errors
 ///
-/// The payload is empty or names a path outside the bundle; the program is refused by its record,
-/// or its admission; a bundle or link cannot be read or written; or the
-/// label is the bundle of a link.
+/// The payload is empty or names a path outside the bundle; another deployment, install or
+/// rollback changes the project folder ([`CHANGE_IN_PROGRESS`]); the program is refused by its
+/// record, or its admission; a bundle or link cannot be read or written; or the label is the bundle
+/// of a link.
 pub fn deploy(
     project: &Path,
     payload: &Payload,
@@ -251,8 +295,14 @@ pub fn deploy(
 ) -> Result<Deployed, StoreError> {
     payload.validate()?;
     match store_root(project) {
-        Some(root) => deploy_to_store(&root, project, payload, label),
-        None => deploy_in_place(project, payload),
+        Some(root) => {
+            let _change = lock_for_change(&root)?;
+            deploy_to_store(&root, project, payload, label)
+        }
+        None => {
+            let _change = lock_for_change(project)?;
+            deploy_in_place(project, payload)
+        }
     }
 }
 
@@ -485,9 +535,17 @@ fn written_names(payload: &Payload) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// `current` or `previous` names no bundle, or a link cannot be replaced. When the second rename
-/// fails, the first is undone.
+/// Another deployment, install or rollback changes the store ([`CHANGE_IN_PROGRESS`]), `current` or
+/// `previous` names no bundle, or a link cannot be replaced. When the second rename fails, the first
+/// is undone.
 pub fn rollback(root: &Path) -> Result<Rollback, StoreError> {
+    // A folder without a store's bundles has nothing to roll back, which the plan refuses, and gets
+    // no lock file.
+    let _change = if root.join(BUNDLES_DIR).is_dir() {
+        Some(lock_for_change(root)?)
+    } else {
+        None
+    };
     let plan = plan_rollback(root)?;
     rollback_current(&plan)?;
     if let Err(error) = rollback_previous(&plan) {

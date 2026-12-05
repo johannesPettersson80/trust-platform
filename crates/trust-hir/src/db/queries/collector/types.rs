@@ -993,7 +993,7 @@ impl SymbolCollector<'_> {
         resolved_type_id(self.resolve_type_path_outcome(parts, range))
     }
 
-    fn resolve_type_path_outcome(
+    pub(super) fn resolve_type_path_outcome(
         &mut self,
         parts: &[SmolStr],
         range: Option<TextRange>,
@@ -1102,7 +1102,7 @@ fn split_imported_type_name(qualified_name: &SmolStr) -> Option<(SmolStr, Vec<Sm
     Some((leaf, namespace))
 }
 
-fn resolved_type_id(outcome: SemanticOutcome<TypeId>) -> TypeId {
+pub(super) fn resolved_type_id(outcome: SemanticOutcome<TypeId>) -> TypeId {
     match outcome {
         SemanticOutcome::Resolved(type_id) => type_id,
         _ => LEGACY_UNKNOWN_TYPE_ID,

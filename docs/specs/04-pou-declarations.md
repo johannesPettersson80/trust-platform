@@ -104,7 +104,11 @@ END_FUNCTION
 2. **Return value**: Assigned through the IEC function-name result variable or
    through the truST value-bearing RETURN extension recorded as `DEV-022`.
    The IEC profile requires the assignment (`E206`); IEC 61131-3 Ed.3 §6.6.2.2
-   does not, so this is truST's own rule. Under the CODESYS profiles a function
+   does not, so this is truST's own rule. It does not apply to an `ABSTRACT`
+   method, which has no implementation to assign its result in: the classes
+   and function blocks that derive from its owner implement it (§6.6.5.8.3),
+   and a call on an instance reaches the implementation of the instance's own
+   class or block. Under the CODESYS profiles a function
    or method whose body leaves its result unassigned, or reaches a bare `RETURN`
    before assigning it, returns the default value of its result type, without a
    diagnostic, as CODESYS does with the methods it scaffolds.
@@ -948,7 +952,13 @@ An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
 signature is rejected. An implementing property must be `PUBLIC` or
 `INTERNAL`, must match the declared type, and must provide every accessor
-required by the interface signature.
+required by the interface signature. An accessor that the implementing property
+keeps from a base declaration, as described above, provides it as well, since a
+call through the interface reaches it. That accessor must then be `PUBLIC` or
+`INTERNAL` in the base's declaration, or the property is rejected with
+"property '<name>' implementing interface '<interface>' takes its GET from
+'<base>', where it must be PUBLIC or INTERNAL" (`SET` for a setter) (5 December
+2026, G432).
 
 ## 8. ACTION Declaration (Table 56, Table 72; Section 6.7.4)
 
