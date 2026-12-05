@@ -42,6 +42,8 @@ mod generic_type_contract;
 mod header_names;
 #[path = "semantic_type_checking/hir_mutation_hardening.rs"]
 mod hir_mutation_hardening;
+#[path = "semantic_type_checking/imported_data_types.rs"]
+mod imported_data_types;
 #[path = "semantic_type_checking/incomplete_standard_calls.rs"]
 mod incomplete_standard_calls;
 #[path = "semantic_type_checking/inherited_names.rs"]

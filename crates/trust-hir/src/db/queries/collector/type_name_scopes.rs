@@ -142,7 +142,7 @@ impl SymbolCollector<'_> {
                     } else {
                         return SemanticOutcome::Resolved(type_id);
                     }
-                } else if let Some(outcome) = self.import_project_type(&declared, range) {
+                } else if let Some(outcome) = self.import_project_type(&declared) {
                     return outcome;
                 }
             }
@@ -157,7 +157,7 @@ impl SymbolCollector<'_> {
                     },
                     Brought::Registered(type_id) => return SemanticOutcome::Resolved(type_id),
                     Brought::Project(qualified) => {
-                        if let Some(outcome) = self.import_project_type(&qualified, range) {
+                        if let Some(outcome) = self.import_project_type(&qualified) {
                             return outcome;
                         }
                     }
@@ -330,24 +330,30 @@ impl SymbolCollector<'_> {
     pub(super) fn import_project_type(
         &mut self,
         qualified: &SmolStr,
-        range: Option<TextRange>,
     ) -> Option<SemanticOutcome<TypeId>> {
         let provider = self.project_types?;
         let entry = provider.catalog_entry(qualified.as_str())?;
         let imported = match entry.kind {
             ProjectTypeKind::Data => {
-                if self.importing_project_types.contains(qualified.as_str()) {
-                    self.diagnose_project_type_import_cycle(qualified, range);
-                    return Some(SemanticOutcome::SuppressedCascade {
-                        primary: DiagnosticCode::CyclicDependency,
-                        range,
-                    });
+                if let Some(registered) = self.table.lookup_registered_type_name(qualified) {
+                    return Some(SemanticOutcome::Resolved(registered));
                 }
-                self.importing_project_types.insert(qualified.clone());
+                // The name is registered before the declaration is collected, as a file registers
+                // its own types' names first, so a member that names the type again through a
+                // pointer or a reference finds it; the declaration then fills in that type.
+                let placeholder = self.table.register_type(
+                    qualified.clone(),
+                    Type::Alias {
+                        name: qualified.clone(),
+                        target: TypeId::UNKNOWN,
+                    },
+                );
                 let imported = provider
                     .load_type_declaration(qualified.as_str(), &entry)
                     .and_then(|decl| self.import_project_data_type(qualified, &decl));
-                self.importing_project_types.remove(qualified.as_str());
+                if imported.is_none() {
+                    self.table.unpublish_type(placeholder);
+                }
                 imported.unwrap_or(LEGACY_UNKNOWN_TYPE_ID)
             }
             ProjectTypeKind::FunctionBlock
