@@ -144,17 +144,8 @@ impl SymbolCollector<'_> {
     }
 
     fn collect_using_directive(&mut self, node: &SyntaxNode) {
-        for child in node.children() {
-            if !matches!(child.kind(), SyntaxKind::QualifiedName | SyntaxKind::Name) {
-                continue;
-            }
-            let Some((parts, range)) = qualified_name_parts(&child) else {
-                continue;
-            };
-            let path: Vec<SmolStr> = parts.into_iter().map(|(name, _)| name).collect();
-            if !path.is_empty() {
-                self.table.add_using_directive(path, range);
-            }
+        for (path, range) in using_directive_paths(node) {
+            self.table.add_using_directive(path, range);
         }
     }
 
@@ -684,6 +675,16 @@ impl SymbolCollector<'_> {
         let parts = self.current_namespace_path();
         qualify_name(&parts, name)
     }
+}
+
+/// The namespace paths that the `USING` directive `node` names, each with its range.
+pub(super) fn using_directive_paths(node: &SyntaxNode) -> Vec<(Vec<SmolStr>, TextRange)> {
+    node.children()
+        .filter(|child| matches!(child.kind(), SyntaxKind::QualifiedName | SyntaxKind::Name))
+        .filter_map(|child| qualified_name_parts(&child))
+        .map(|(parts, range)| (parts.into_iter().map(|(name, _)| name).collect(), range))
+        .filter(|(path, _): &(Vec<SmolStr>, TextRange)| !path.is_empty())
+        .collect()
 }
 
 #[derive(Clone, Copy)]

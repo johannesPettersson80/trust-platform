@@ -298,3 +298,121 @@ fn a_structures_base_names_its_nearest_declaration_however_the_files_split_the_p
         "each case: its name, its file's errors with the other declarations in other files, and in one file"
     );
 }
+
+/// One case of a structure used in another file than its own: its name, the files that declare the
+/// `Item`s, the structure's file, the program's file, which uses the structure, and the errors the
+/// program's file has.
+type MemberCase = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
+/// The cases of a structure's member types and base, each worked out from rule 5, which looks a
+/// name up from where the structure is declared, in the structure's file, whichever file uses it:
+/// - a member of a structure in `Mid` has `Mid.Item`, the namespace's own, before the global one;
+/// - a member of a structure in a namespace with `USING Lib` has `Lib.Item` before the global one;
+/// - a member of a structure whose file says `USING Lib` has `Lib.Item`;
+/// - a member of a global structure has the global `Item` where the program's own `USING Lib`
+///   would bring in a `Lib.Item` that the program's file declares: the program's directives say
+///   nothing about the structure;
+/// - a structure in a namespace with `USING Lib` extends `Lib.Item` before the global one;
+/// - a member of a global structure has the function block `Counter` that the program's file
+///   declares, a global declaration of the project like any other.
+///
+/// Each program reads a member only the expected `Item` or block has.
+const MEMBER_CASES: [MemberCase; 6] = [
+    (
+        "a member of a structure in a namespace has the namespace's own declaration",
+        &[GLOBAL_ITEM, MID_ITEM],
+        "NAMESPACE Mid\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\nEND_NAMESPACE\n",
+        "PROGRAM P\nVAR b : Mid.Box; i : INT; END_VAR\ni := b.x.mid_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a structure in a namespace with USING has the declaration it brings in",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        "NAMESPACE User\nUSING Lib;\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n\
+         END_NAMESPACE\n",
+        "PROGRAM P\nVAR b : User.Box; i : INT; END_VAR\ni := b.x.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a structure under its file's USING has the declaration it brings in",
+        &[LIB_ITEM],
+        "USING Lib;\nNAMESPACE User\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n\
+         END_NAMESPACE\n",
+        "PROGRAM P\nVAR b : User.Box; i : INT; END_VAR\ni := b.x.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a global structure has the global declaration whatever the program's USING",
+        &[GLOBAL_ITEM],
+        "TYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n",
+        "NAMESPACE Lib\nTYPE Item : STRUCT lib_only : INT; END_STRUCT END_TYPE\nEND_NAMESPACE\n\
+         PROGRAM P\nUSING Lib;\nVAR b : Box; f : BOOL; END_VAR\nf := b.x.global_only;\n\
+         END_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a structure in a namespace with USING extends the declaration it brings in",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        "NAMESPACE User\nUSING Lib;\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT \
+         END_TYPE\nEND_NAMESPACE\n",
+        "PROGRAM P\nVAR d : User.Derived; base : Lib.Item; i : INT; END_VAR\ni := d.lib_only;\n\
+         base := d;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a global structure has a block that the program's file declares",
+        &[],
+        "TYPE Box : STRUCT x : Counter; END_STRUCT END_TYPE\n",
+        "FUNCTION_BLOCK Counter\nVAR_OUTPUT count : INT; END_VAR\nEND_FUNCTION_BLOCK\n\
+         PROGRAM P\nVAR b : Box; i : INT; END_VAR\ni := b.x.count;\nEND_PROGRAM\n",
+        &[],
+    ),
+];
+
+/// Rule 5 of specification 04 §9 for a structure that another file uses: its member types and its
+/// base are the nearest declarations of their names where the structure is declared, so the
+/// program's file has the same errors when the structure is in another file, alone or beside the
+/// `Item`s, as when everything is in one file. Catches the lookup that importing the structure did
+/// before G440, as if its member types were written where the program uses it: the program's own
+/// scopes and `USING` directives, then the global name, then the structure's namespace's, the
+/// structure's file's directives never read. That gave the global `Item` in the first two cases
+/// ("no field 'mid_only' on struct", "no field 'lib_only' on struct"), no `Item` in the third
+/// ("cannot resolve type 'Item'"), and `Lib.Item` through the program's `USING` in the fourth
+/// ("no field 'global_only' on struct"). The last two cases held before G440 and guard the new
+/// lookup: the structure's own file records its base's full name (G438), and the program's file
+/// is a file of the project like any other.
+#[test]
+fn a_structures_member_types_are_read_where_it_is_declared_whichever_file_uses_it() {
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, item_files, structure, program, errors) in MEMBER_CASES {
+        let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
+        let mut apart = item_files.to_vec();
+        apart.push(structure);
+        apart.push(program);
+        let apart_errors = error_messages_by_file(&apart)
+            .pop()
+            .expect("the program's file");
+        let declarations = format!("{}{structure}", item_files.concat());
+        let beside_errors = error_messages_by_file(&[&declarations, program])
+            .pop()
+            .expect("the program's file");
+        let together = format!("{declarations}{program}");
+        let together_errors = error_messages_by_file(&[&together])
+            .pop()
+            .expect("the one file");
+        expected.push((case, errors.clone(), errors.clone(), errors));
+        actual.push((case, apart_errors, beside_errors, together_errors));
+    }
+    assert_eq!(
+        actual, expected,
+        "each case: its name, the program file's errors with every declaration in a file of its own, \
+         with the declarations in one other file, and with everything in one file"
+    );
+}
