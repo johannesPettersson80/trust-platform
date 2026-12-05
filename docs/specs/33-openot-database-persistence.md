@@ -185,14 +185,16 @@ above): the server's refusal of the TLS handshake, the client's refusal of the
 server's certificate, a server without TLS, and a CA file that holds no
 certificate, a section that cannot be read, or a certificate that the TLS
 library cannot take as a trust anchor. A connection lost during the TLS
-handshake is a lost connection and is retried. Two TLS failures can clear
+handshake is a lost connection and is retried. Three TLS failures can clear
 without a change of the connection's settings and are retried as a lost
-connection is: a server certificate that is not yet valid or has expired, which
-the PLC's clock decides, as a PLC may set its clock only after it starts (from
-NTP); and the server's `internal_error` alert, a failure of the server that is
-not about the connection (RFC 8446, 6.2). SQL Server's client reports every
-TLS failure as the same I/O error, without the TLS library's error, so these
-two fault SQL Server's persistence at once. SQL Server's client reads the
+connection is (RFC 8446, 6.2): a server certificate that is not yet valid or
+has expired, which the PLC's clock decides, as a PLC may set its clock only
+after it starts (from NTP); the server's `internal_error` alert, a failure of
+the server that is not about the connection; and a message that one side cannot
+decrypt or verify (`bad_record_mac`, `decrypt_error`), as when it was corrupted
+in the network. SQL Server's client reports every TLS failure as the same I/O
+error, without the TLS library's error, so these three fault SQL Server's
+persistence at once. SQL Server's client reads the
 CA file by the extension of its name, `.pem` and `.crt` as PEM and `.der` as
 one DER certificate, so a SQL Server CA file of another name rejects `start()`
 synchronously, as a missing CA file does. (Until 5 December 2026, checklist
@@ -200,8 +202,8 @@ G449e, MySQL and InfluxDB 3 retried a refused handshake or certificate until
 their retries ran out, as MySQL did a malformed CA file and SQL Server a CA
 file of another name; MySQL took a CA file without a certificate, and MySQL
 and InfluxDB 3 one with a section that is not a certificate; and PostgreSQL
-and TimescaleDB faulted at once on a certificate outside its validity and on
-the `internal_error` alert.)
+and TimescaleDB faulted at once on a certificate outside its validity, on the
+`internal_error` alert and on a corrupted message.)
 
 InfluxDB `max_bytes` is required and bounds the spool's logical SQLite page
 footprint. Startup fails if the schema alone exceeds it. A transaction that

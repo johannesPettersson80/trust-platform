@@ -24,11 +24,18 @@ pub(super) fn is_final_tls_failure(cause: &(dyn std::error::Error + 'static)) ->
             .is_some_and(|inner| is_final(inner))
 }
 
-/// Whether a later attempt can succeed after `error` without a change of the connection's settings:
-/// a certificate that is not yet valid or has expired, which the PLC's clock decides, and a PLC
-/// that sets its clock only after it starts (from NTP) refuses until then; and the server's
-/// `internal_error` alert, a failure of the server that is not about the connection (RFC 8446,
-/// 6.2).
+/// Whether a later attempt can succeed after `error` without a change of the connection's settings
+/// (RFC 8446, 6.2):
+///
+/// - a server certificate that is not yet valid or has expired, which the PLC's clock decides: a
+///   PLC that sets its clock only after it starts (from NTP) refuses it until then;
+/// - the server's `internal_error` alert, a failure of the server that is not about the
+///   connection;
+/// - a message that one side cannot decrypt or verify, as when it was corrupted in the network:
+///   rustls's `DecryptError` and the server's `bad_record_mac` and `decrypt_error` alerts. A
+///   `bad_record_mac` "should never be observed in communication between proper implementations,
+///   except when messages were corrupted in the network"; the client presents no certificate, so a
+///   `decrypt_error` concerns the handshake's own messages.
 fn clears_by_itself(error: &rustls::Error) -> bool {
     matches!(
         error,
@@ -37,7 +44,11 @@ fn clears_by_itself(error: &rustls::Error) -> bool {
                 | CertificateError::NotValidYetContext { .. }
                 | CertificateError::Expired
                 | CertificateError::ExpiredContext { .. }
-        ) | rustls::Error::AlertReceived(AlertDescription::InternalError)
+        ) | rustls::Error::AlertReceived(
+            AlertDescription::InternalError
+                | AlertDescription::BadRecordMac
+                | AlertDescription::DecryptError
+        ) | rustls::Error::DecryptError
     )
 }
 
@@ -84,11 +95,13 @@ mod tests {
         assert!(is_final_tls_failure(&host_name));
     }
 
-    /// Specification 33: a certificate that is not yet valid or has expired, and the server's
-    /// `internal_error` alert, are retried, as the PLC may set its clock after it starts and the
-    /// server may recover. Catches a classification that faults persistence on any of them.
+    /// Specification 33: a certificate that is not yet valid or has expired, the server's
+    /// `internal_error` alert and a message that one side cannot decrypt or verify are retried, as
+    /// the PLC may set its clock after it starts, the server may recover and a message corrupted in
+    /// the network arrives whole the next time. Catches a classification that faults persistence on
+    /// any of them.
     #[test]
-    fn a_certificate_outside_its_validity_and_a_servers_internal_error_are_retried() {
+    fn a_failure_that_clears_by_itself_is_retried() {
         let retried = [
             rustls::Error::InvalidCertificate(CertificateError::NotValidYet),
             rustls::Error::InvalidCertificate(CertificateError::NotValidYetContext {
@@ -101,6 +114,9 @@ mod tests {
                 not_after: time(1_000),
             }),
             rustls::Error::AlertReceived(AlertDescription::InternalError),
+            rustls::Error::DecryptError,
+            rustls::Error::AlertReceived(AlertDescription::BadRecordMac),
+            rustls::Error::AlertReceived(AlertDescription::DecryptError),
         ];
         for failure in retried {
             assert!(!is_final_tls_failure(&failure), "{failure:?}");

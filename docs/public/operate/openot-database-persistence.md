@@ -203,9 +203,10 @@ computer's clock decides it: a PLC that sets its clock from a time server only
 after it starts refuses a certificate issued since it last ran, until its clock
 is set. If the retries run out first, persistence faults, so check the clock of
 the computer that runs the runtime, then the certificate's dates. A server's
-`internal_error` alert, a failure of the server itself, is retried as well.
-SQL Server's client reports all of these as one error, so a SQL Server
-connection faults at once on them too.
+`internal_error` alert, a failure of the server itself, is retried as well, as
+is a message that the runtime or the server cannot decrypt or verify, which
+happens when it was corrupted in the network. SQL Server's client reports all
+of these as one error, so a SQL Server connection faults at once on them too.
 
 PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
 (`tls-server-end-point`) when the server offers it and the certificate is

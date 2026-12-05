@@ -7889,8 +7889,9 @@ refuses the TLS handshake, or its certificate is refused, persistence faults at
 once, as it does for a reached server that rejects authentication
 (specification 33), instead of retrying a lost connection; a connection lost in
 the handshake is retried, as are a certificate that is not yet valid or has
-expired, which the PLC's clock decides, and the server's `internal_error`
-alert, except on SQL Server, whose client does not tell them apart. The
+expired, which the PLC's clock decides, the server's `internal_error` alert,
+and a message that one side cannot decrypt or verify, as when it was corrupted
+in the network, except on SQL Server, whose client does not tell them apart. The
 search's probe of MQTT brokers accepts any certificate, since a completed
 handshake proves only the port (specification 32, §10), but checks that the
 broker signs the handshake with the key of the certificate it presents.
@@ -7907,7 +7908,8 @@ handshake or certificate, and MySQL a malformed CA file; MySQL took a CA file
 without a certificate and then trusted its library's authorities alone, MySQL
 and InfluxDB 3 took one with a section that is not a certificate, and InfluxDB 3
 trusted the first certificate of its CA file alone; PostgreSQL faulted at once
-on a certificate outside its validity and on the `internal_error` alert.)
+on a certificate outside its validity, on the `internal_error` alert and on a
+corrupted message.)
 
 ##### 6.9.7 Runtime web authentication and POST admission
 
