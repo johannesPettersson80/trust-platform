@@ -216,6 +216,38 @@ and InfluxDB 3 one with a section that is not a certificate; and PostgreSQL
 and TimescaleDB faulted at once on a certificate outside its validity, on the
 `internal_error` alert and on a corrupted message.)
 
+The status's last error names a TLS failure of a PostgreSQL, TimescaleDB, MySQL
+or InfluxDB 3 connection after the backend's name, as `PostgreSQL TLS
+certificate expired`. The failure is found by the type of the TLS library's
+error, never by its text:
+
+| Failure | Name |
+| --- | --- |
+| No certificate that the connection trusts issued the server's certificate | `TLS certificate issuer not trusted` |
+| The server's certificate does not name the connection's host among its subject alternative names | `TLS certificate does not name the host` |
+| The server's certificate has expired | `TLS certificate expired` |
+| The server's certificate is not valid yet | `TLS certificate not yet valid` |
+| The server's certificate is a certificate authority's (`CA:TRUE`) | `TLS certificate is a CA certificate` |
+| The server's certificate is not an X.509 version 3 certificate | `TLS certificate is not version 3` |
+| The signature of the server's certificate does not verify | `TLS certificate signature invalid` |
+| The server's certificate is signed with an algorithm that the connection does not support | `TLS certificate signature algorithm not supported` |
+| The extended key usage of the server's certificate leaves out server authentication | `TLS certificate not for server authentication` |
+| The server's certificate cannot be decoded | `TLS certificate malformed` |
+| Another refusal of the server's certificate | `TLS certificate refused` |
+| The server's `internal_error` alert | `TLS server internal error` |
+| A message that one side cannot decrypt or verify | `TLS message corrupted` |
+| Another alert of the server | `TLS handshake refused by the server` |
+| No TLS version or cipher suite that both sides support | `TLS server offers no supported version or cipher suite` |
+| A host name that TLS cannot check | `host name not valid for TLS` |
+| Another failure of the TLS library | `TLS handshake failed` |
+| A MySQL server whose greeting does not offer TLS | `server without TLS` |
+
+A connection that fails otherwise is named by its step, as `MySQL connect with
+required TLS`. A PostgreSQL or TimescaleDB server without TLS is named so, as its
+client reports it by text alone, and so is every TLS failure of SQL Server,
+whose client reports none by type. (Until 5 December 2026, checklist G449f, the
+status named the step alone.)
+
 InfluxDB `max_bytes` is required and bounds the spool's logical SQLite page
 footprint. Startup fails if the schema alone exceeds it. A transaction that
 would exceed it rolls back both documents and checkpoint and reports durable

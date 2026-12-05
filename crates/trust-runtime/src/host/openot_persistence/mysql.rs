@@ -7,7 +7,7 @@ use rustls::pki_types::CertificateDer;
 use super::ca_file::check_trust_anchors;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
-use super::tls_failure::is_final_tls_failure;
+use super::tls_failure::{is_final_tls_failure, tls_failure_reason};
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -720,7 +720,9 @@ fn check_ca_file(ca_cert_path: &Path) -> Result<(), PersistenceError> {
 /// counts all of them as connectivity errors: it reports a TLS setting that it cannot build as its
 /// TLS error, a server without TLS as a driver error, and rustls's refusal, which comes when the
 /// handshake runs on the connection's first packet, inside the I/O error of its packet codec,
-/// through which every read and write of the connection passes.
+/// through which every read and write of the connection passes. The error is named by the TLS
+/// failure where TLS failed, else by the step. The mysql crate's error gives its cause through the
+/// deprecated `cause` alone, so its variants that hold one are looked into here.
 fn mysql_connect_error(error: mysql::Error) -> PersistenceError {
     let final_tls = match &error {
         mysql::Error::TlsError(_)
@@ -730,7 +732,17 @@ fn mysql_connect_error(error: mysql::Error) -> PersistenceError {
         }
         _ => false,
     };
-    let message = format!("MySQL connect with required TLS: {error}");
+    let reason = match &error {
+        mysql::Error::DriverError(mysql::DriverError::TlsNotSupported) => {
+            Some("server without TLS")
+        }
+        mysql::Error::CodecError(codec) => tls_failure_reason(codec),
+        mysql::Error::TlsError(tls) => tls_failure_reason(tls),
+        mysql::Error::IoError(io) => tls_failure_reason(io),
+        _ => None,
+    };
+    let context = reason.unwrap_or("connect with required TLS");
+    let message = format!("MySQL {context}: {error}");
     if !final_tls && error.is_connectivity_error() {
         PersistenceError::Connection(message)
     } else {

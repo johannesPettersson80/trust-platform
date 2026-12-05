@@ -8,7 +8,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use super::ca_file::ca_certificates;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
-use super::tls_failure::is_final_tls_failure;
+use super::tls_failure::{is_final_tls_failure, tls_failure_reason};
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -83,14 +83,9 @@ impl PostgreSqlDocumentSink {
             PersistenceError::Commit(format!("PostgreSQL connection URL is invalid: {error}"))
         })?;
         require_tls(&mut config)?;
-        let mut client = config.connect(tls).map_err(|error| {
-            let message = format!("PostgreSQL connect with required TLS: {error}");
-            if postgresql_connect_error_is_transient(&error) {
-                PersistenceError::Connection(message)
-            } else {
-                PersistenceError::Commit(message)
-            }
-        })?;
+        let mut client = config
+            .connect(tls)
+            .map_err(pg_error("connect with required TLS"))?;
         initialize_schema(&mut client, schema, timescale)?;
         let projector = LoggingProjector::new(definitions)?;
         Ok(Self {
@@ -573,8 +568,11 @@ fn validate_identifier(value: &str) -> Result<(), PersistenceError> {
     }
 }
 
+/// A failed operation, named by its `context` or, when TLS failed, by the TLS failure
+/// (specification 33).
 pub(super) fn pg_error(context: &'static str) -> impl FnOnce(postgres::Error) -> PersistenceError {
     move |error| {
+        let context = tls_failure_reason(&error).unwrap_or(context);
         let message = format!("PostgreSQL {context}: {error}");
         if postgresql_connect_error_is_transient(&error) {
             PersistenceError::Connection(message)
