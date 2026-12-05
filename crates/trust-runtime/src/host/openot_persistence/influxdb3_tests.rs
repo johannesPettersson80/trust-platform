@@ -106,9 +106,11 @@ fn generation_1_spool_with_changed_index_fails_closed() {
 
 /// Specification 11, 6.9.6: the connection to InfluxDB 3 offers the hybrid post-quantum key
 /// exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. Its first request, the
-/// health check of `open`, goes to a listener that records its ClientHello. Catches a connection
-/// made with ureq's own TLS settings, which take rustls's ring provider in a process that installed
-/// none, and so offer X25519, secp256r1 and secp384r1 only.
+/// health check of `open`, goes to a listener that records its ClientHello and closes the
+/// connection, which specification 33 retries as any lost connection. Catches a connection made
+/// with ureq's own TLS settings, which take rustls's ring provider in a process that installed
+/// none, and so offer X25519, secp256r1 and secp384r1 only, and a classification that takes every
+/// I/O error of the handshake for a refusal.
 #[test]
 fn the_influxdb3_connection_offers_the_hybrid_post_quantum_key_exchange_first() {
     use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -127,7 +129,89 @@ fn the_influxdb3_connection_offers_the_hybrid_post_quantum_key_exchange_first() 
         &root.join("spool/spool.sqlite3"),
         &authority,
     );
-    assert!(opened.is_err(), "the listener answers nothing");
+    assert!(
+        matches!(opened, Err(PersistenceError::Connection(_))),
+        "a connection lost in the handshake is retried: {opened:?}"
+    );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
     std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}
+
+/// Specification 11, 6.9.6: the connection trusts every certificate of its CA file. A file that
+/// holds another authority first and the server's certificate after it verifies the server, whose
+/// TLS handshake completes. Catches a CA file read for its first certificate alone.
+#[test]
+fn the_connection_trusts_every_certificate_of_its_ca_file() {
+    use super::super::tls_test_server::{result_of, tls_server};
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-influxdb3-two-authorities-{}",
+        std::process::id()
+    ));
+    let authorities =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/io/mqtt/tests/two-authorities.pem");
+    let (address, server) = tls_server(Ok, |_| Ok(()));
+    let opened = InfluxDb3DocumentSink::open(
+        &format!("https://{address}"),
+        "token",
+        "plant",
+        &root.join("spool/spool.sqlite3"),
+        &authorities,
+    );
+    assert!(opened.is_err(), "the server closes after the handshake");
+    assert_eq!(result_of(address, server), Ok(()));
+    std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}
+
+/// Specification 33: a server that refuses the TLS handshake faults persistence at once, as one
+/// that rejects the token does, instead of being retried as a lost connection. Catches the refusal,
+/// which reaches ureq inside an I/O error, taken for a lost connection, which persistence would
+/// retry until its retries run out.
+#[test]
+fn a_refused_tls_handshake_faults_persistence() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+    use std::io::Write;
+
+    /// A fatal `handshake_failure` alert in a TLS record (RFC 5246, 7.2.2; RFC 8446, 6.2).
+    const HANDSHAKE_FAILURE: [u8; 7] = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-influxdb3-refused-tls-{}",
+        std::process::id()
+    ));
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let recorder = ClientHelloRecorder::start_with(Ok::<_, String>, |mut stream| {
+        let _ = stream.write_all(&HANDSHAKE_FAILURE);
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
+    });
+    let opened = InfluxDb3DocumentSink::open(
+        &format!("https://{}", recorder.address()),
+        "token",
+        "plant",
+        &root.join("spool/spool.sqlite3"),
+        &authority,
+    );
+    assert!(
+        matches!(opened, Err(PersistenceError::Commit(_))),
+        "a refused TLS handshake is final: {opened:?}"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+    std::fs::remove_dir_all(root).expect("remove isolated spool directory");
+}
+
+/// Specification 11, 6.9.6 and specification 33: a CA file that holds no certificate faults
+/// persistence, as PostgreSQL's does. Catches an empty trust store, with which no server would be
+/// verified and every connection would fail as a refused certificate.
+#[test]
+fn a_ca_file_without_a_certificate_is_refused() {
+    for pem in [&b""[..], &b"not a certificate\n"[..]] {
+        let Err(PersistenceError::Commit(message)) = super::tls_agent(pem) else {
+            panic!("a CA file without a certificate is refused");
+        };
+        assert_eq!(
+            message,
+            "InfluxDB 3 parse CA certificate: the file holds no certificate"
+        );
+    }
 }

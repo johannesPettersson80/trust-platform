@@ -179,6 +179,19 @@ SSLRequest with `N` faults persistence and is sent nothing more, and a URL with
 checklist G449b, the URL's default `sslmode`, `prefer`, went on without TLS
 after an `N`, and sent the login in plain text.)
 
+A TLS failure that no retry fixes MUST fault persistence at once for every
+backend, as a reached endpoint's rejection of authentication does (the table
+above): the server's refusal of the TLS handshake, the client's refusal of the
+server's certificate, a server without TLS, and a CA file that holds no
+certificate or a section that cannot be read. A connection lost during the TLS
+handshake is a lost connection and is retried. SQL Server's client reads the
+CA file by the extension of its name, `.pem` and `.crt` as PEM and `.der` as
+one DER certificate, so a SQL Server CA file of another name rejects `start()`
+synchronously, as a missing CA file does. (Until 5 December 2026, checklist
+G449e, MySQL and InfluxDB 3 retried a refused handshake or certificate until
+their retries ran out, as MySQL did a malformed CA file and SQL Server a CA
+file of another name, and MySQL took a CA file without a certificate.)
+
 InfluxDB `max_bytes` is required and bounds the spool's logical SQLite page
 footprint. Startup fails if the schema alone exceeds it. A transaction that
 would exceed it rolls back both documents and checkpoint and reports durable

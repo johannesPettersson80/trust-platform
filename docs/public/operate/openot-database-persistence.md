@@ -136,13 +136,18 @@ out of the URL or set it to `require`; a URL with `sslmode=disable` is refused
 before any connection.
 
 `ca_cert_path` names a file of the certificates that signed the database
-server's certificate. It may hold several, and each must be readable, or the
-runtime refuses the file and persistence faults. SQL Server reads the file by the
+server's certificate. It may hold several. A file that holds no certificate, or
+one that cannot be read, faults persistence. SQL Server reads the file by the
 extension of its name: `.pem` or `.crt` for PEM, `.der` for one DER
-certificate. PostgreSQL, TimescaleDB and SQL Server trust each certificate of
-that file together with the certificates that the computer trusts. The runtime
-reads the computer's certificates once, when it first needs them, so restart
-the runtime after installing one there.
+certificate. With another name the runtime does not start, and its error names
+the file.
+
+PostgreSQL, TimescaleDB and SQL Server trust each certificate of that file
+together with the certificates that the computer trusts. The runtime reads the
+computer's certificates once, when it first needs them, so restart the runtime
+after installing one there. MySQL trusts each certificate of the file together
+with the certificate authorities built into its client library, which are
+Mozilla's list. InfluxDB 3 trusts the file's certificates alone.
 
 The server's certificate must:
 
@@ -185,12 +190,12 @@ The last command checks the result and prints `server.crt: OK`.
 runtime's `ca_cert_path`. Keep `ca.key` away from both, since it can sign a
 certificate that the runtime trusts.
 
-When a PostgreSQL, TimescaleDB or SQL Server server refuses the TLS handshake,
-or the runtime refuses its certificate, persistence faults at once instead of
-retrying. The status names the step that failed, such as `PostgreSQL connect
-with required TLS`, but not the reason, so check the server's certificate
-against the list above and its TLS settings, then restart the runtime. A
-connection lost during the handshake is retried as any lost connection is.
+When the database server refuses the TLS handshake or offers no TLS, or the
+runtime refuses its certificate, persistence faults at once instead of
+retrying. The status names the step that failed, such as `MySQL connect with
+required TLS`, but not the reason, so check the server's certificate against
+the list above and its TLS settings, then restart the runtime. A connection
+lost during the handshake is retried as any lost connection is.
 
 PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
 (`tls-server-end-point`) when the server offers it and the certificate is

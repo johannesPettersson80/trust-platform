@@ -1,0 +1,65 @@
+//! A database server with TLS for one connection, for the tests of the database connections' TLS
+//! (specification 11, 6.9.6). It presents the test certificate, which names 127.0.0.1 and is signed
+//! with SHA-256 and RSA.
+
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+
+/// Starts the server: `before` answers what the client says before its TLS handshake, as
+/// PostgreSQL's SSLRequest, the server completes the handshake, and `then` runs over TLS.
+pub(super) fn tls_server<T: Send + 'static>(
+    before: impl FnOnce(TcpStream) -> Result<TcpStream, String> + Send + 'static,
+    then: impl FnOnce(&mut StreamOwned<ServerConnection, TcpStream>) -> Result<T, String>
+        + Send
+        + 'static,
+) -> (SocketAddr, JoinHandle<Result<T, String>>) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+    let chain = CertificateDer::pem_file_iter(fixtures.join("server-cert.pem"))
+        .expect("read the server's certificate")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("parse the server's certificate");
+    let key = PrivateKeyDer::from_pem_file(fixtures.join("server-key.pem"))
+        .expect("read the server's key");
+    let config = Arc::new(
+        ServerConfig::builder_with_provider(crate::security::tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("the server's TLS"),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
+    let address = listener.local_addr().expect("the server's address");
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().map_err(|error| error.to_string())?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|error| error.to_string())?;
+        let mut stream = before(stream)?;
+        let mut session = ServerConnection::new(config).map_err(|error| error.to_string())?;
+        while session.is_handshaking() {
+            session
+                .complete_io(&mut stream)
+                .map_err(|error| format!("the TLS handshake: {error}"))?;
+        }
+        then(&mut StreamOwned::new(session, stream))
+    });
+    (address, server)
+}
+
+/// The result of `server`, also when the client never reached it: a connection of the test's own
+/// then ends its wait for a client.
+pub(super) fn result_of<T>(
+    address: SocketAddr,
+    server: JoinHandle<Result<T, String>>,
+) -> Result<T, String> {
+    let _ = TcpStream::connect(address);
+    server.join().expect("the server's thread")
+}

@@ -9,6 +9,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
+use super::tls_failure::is_tls_failure;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -289,20 +290,6 @@ fn error_source_is_transient(mut source: Option<&(dyn std::error::Error + 'stati
         source = cause.source();
     }
     has_io_error
-}
-
-/// A failure of TLS, which no retry fixes: rustls's refusal of the server, its certificate or its
-/// TLS version, or a host name that TLS cannot check. The TLS connector carries rustls's error inside
-/// an I/O error, whose `source` skips it, so the I/O error's own content is looked at too.
-fn is_tls_failure(cause: &(dyn std::error::Error + 'static)) -> bool {
-    fn tls(error: &(dyn std::error::Error + 'static)) -> bool {
-        error.is::<rustls::Error>() || error.is::<rustls::pki_types::InvalidDnsNameError>()
-    }
-    tls(cause)
-        || cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            .is_some_and(|inner| tls(inner))
 }
 
 fn initialize_schema(

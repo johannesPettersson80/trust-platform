@@ -3,16 +3,12 @@
 //! the SSLRequest, answered with `S`, and for SCRAM the first message of its authentication.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{ServerConfig, ServerConnection, StreamOwned};
-
+use super::super::tls_test_server::{result_of, tls_server};
 use super::PostgreSqlDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -40,55 +36,6 @@ fn agree_to_tls(mut stream: TcpStream) -> Result<TcpStream, String> {
 fn refuse(mut stream: TcpStream) {
     let _ = stream.write_all(&HANDSHAKE_FAILURE);
     let _ = io::copy(&mut stream, &mut io::sink());
-}
-
-/// A PostgreSQL server with TLS for one connection: it agrees to TLS, completes the handshake with
-/// the test certificate, which names 127.0.0.1 and is signed with SHA-256 and RSA, and then runs
-/// `then` over TLS.
-fn tls_server<T: Send + 'static>(
-    then: impl FnOnce(&mut StreamOwned<ServerConnection, TcpStream>) -> Result<T, String>
-        + Send
-        + 'static,
-) -> (SocketAddr, JoinHandle<Result<T, String>>) {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
-    let chain = CertificateDer::pem_file_iter(fixtures.join("server-cert.pem"))
-        .expect("read the server's certificate")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("parse the server's certificate");
-    let key = PrivateKeyDer::from_pem_file(fixtures.join("server-key.pem"))
-        .expect("read the server's key");
-    let config = Arc::new(
-        ServerConfig::builder_with_provider(crate::security::tls_crypto_provider())
-            .with_safe_default_protocol_versions()
-            .expect("TLS versions")
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .expect("the server's TLS"),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
-    let address = listener.local_addr().expect("the server's address");
-    let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().map_err(|error| error.to_string())?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .map_err(|error| error.to_string())?;
-        let mut stream = agree_to_tls(stream)?;
-        let mut session = ServerConnection::new(config).map_err(|error| error.to_string())?;
-        while session.is_handshaking() {
-            session
-                .complete_io(&mut stream)
-                .map_err(|error| format!("the TLS handshake: {error}"))?;
-        }
-        then(&mut StreamOwned::new(session, stream))
-    });
-    (address, server)
-}
-
-/// The result of `server`, also when the client never reached it: a connection of the test's own
-/// then ends its wait for a client.
-fn result_of<T>(address: SocketAddr, server: JoinHandle<Result<T, String>>) -> Result<T, String> {
-    let _ = TcpStream::connect(address);
-    server.join().expect("the server's thread")
 }
 
 /// Specification 11, 6.9.6 and specification 33: the PostgreSQL connection offers the hybrid
@@ -209,7 +156,7 @@ fn a_connection_lost_in_the_tls_handshake_is_retried() {
 /// platform's TLS library read it.
 #[test]
 fn the_connection_trusts_every_certificate_of_its_ca_file() {
-    let (address, server) = tls_server(|_| Ok(()));
+    let (address, server) = tls_server(agree_to_tls, |_| Ok(()));
     let url = format!("postgresql://trust:secret@{address}/trust_logging?sslmode=require");
     let authorities =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/io/mqtt/tests/two-authorities.pem");
@@ -225,7 +172,7 @@ fn the_connection_trusts_every_certificate_of_its_ca_file() {
 /// server whose certificate an attacker could present would not be told apart.
 #[test]
 fn scram_authentication_is_bound_to_the_servers_certificate() {
-    let (address, server) = tls_server(|tls| {
+    let (address, server) = tls_server(agree_to_tls, |tls| {
         // StartupMessage: its length, which counts itself, then the rest.
         let mut length = [0; 4];
         tls.read_exact(&mut length)

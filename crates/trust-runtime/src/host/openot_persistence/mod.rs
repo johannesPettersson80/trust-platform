@@ -72,6 +72,22 @@ mod sqlserver;
 mod sqlserver_read_model;
 #[cfg(feature = "openot-database-timescaledb")]
 mod timescaledb;
+#[cfg(any(
+    feature = "openot-database-postgresql",
+    feature = "openot-database-timescaledb",
+    feature = "openot-database-mysql",
+    feature = "openot-database-influxdb3",
+))]
+mod tls_failure;
+#[cfg(all(
+    test,
+    any(
+        feature = "openot-database-postgresql",
+        feature = "openot-database-timescaledb",
+        feature = "openot-database-influxdb3",
+    )
+))]
+mod tls_test_server;
 mod worker;
 
 #[cfg(all(test, feature = "openot-database-influxdb3"))]
