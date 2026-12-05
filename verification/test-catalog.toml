@@ -4353,7 +4353,7 @@ requires_hardware = false
 requires_network = false
 duration_class = "fast"
 case_file = "verification/cases/editor_safety/DEBUG_PAUSE_001.toml"
-case_file_digest = "sha256:4dac762598287cd3ff224a0688b8e36ffa5c20130795655c70d9d794bda45b15"
+case_file_digest = "sha256:136811606423074929e59f1838cd5e90716aa3edbf1be5ca237bdb1e3a9553c0"
 mapping_behavior_refs = ["DEBUG_PAUSE_001#behavior:0", "DEBUG_PAUSE_001#behavior:1"]
 last_reviewed = "2026-07-16"
 

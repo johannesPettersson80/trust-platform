@@ -1,7 +1,8 @@
 //! The declaration that a type's one-part name names (specification 04 §9, rule 5; checklist
 //! G438): from the scope that names it outward, each scope's own declarations of the name, then
 //! the names its `USING` directives bring in. A namespace's own declarations are those under its
-//! path, the global namespace's those under no prefix, and a POU declares none. At each scope the
+//! path, the global namespace's those under no prefix, and a POU declares none, nor does an
+//! interface, whose scope has a namespace's kind but is no namespace. At each scope the
 //! declarations of this file and of the project's other files count alike, so the nearest
 //! declaration wins however the files split the project (IEC 61131-3 Ed.3 Table 65 NOTE). A data
 //! type declared in another file names its members' types and its base from where it is declared,
@@ -73,6 +74,9 @@ fn using_paths(node: &SyntaxNode) -> Vec<Vec<SmolStr>> {
 /// One scope that a one-part type name is looked up in.
 struct SearchScope {
     kind: ScopeKind,
+    /// The scope is a namespace's. An interface's scope has a namespace's kind but is no
+    /// namespace: like a POU's, it declares no type.
+    a_namespace: bool,
     /// The declaration of the name that a scope of this file's table holds itself.
     own: Option<SymbolId>,
     /// The namespace's full path for a namespace, the enclosing one's for a POU, none for the
@@ -113,11 +117,13 @@ impl SymbolCollector<'_> {
             let kind = scope.kind;
             let declared = match kind {
                 ScopeKind::Global => Some(name.clone()),
-                ScopeKind::Namespace => Some(qualify_name(&scope.namespace, name)),
+                ScopeKind::Namespace if scope.a_namespace => {
+                    Some(qualify_name(&scope.namespace, name))
+                }
                 _ => None,
             };
             let in_file = scope.own.or_else(|| match kind {
-                ScopeKind::Namespace => {
+                ScopeKind::Namespace if scope.a_namespace => {
                     let mut parts = scope.namespace.clone();
                     parts.push(name.clone());
                     self.table.resolve_qualified(&parts)
@@ -197,6 +203,7 @@ impl SymbolCollector<'_> {
                         } else {
                             ScopeKind::Namespace
                         },
+                        a_namespace: !global,
                         own: None,
                         namespace: scope.namespace.clone(),
                         usings: scope.usings.clone(),
@@ -211,8 +218,16 @@ impl SymbolCollector<'_> {
             let Some(scope) = self.table.get_scope(id) else {
                 break;
             };
+            // An interface's scope has a namespace's kind but is no namespace: like a POU's, it
+            // declares no type, and the namespace path goes on past it unchanged.
+            let a_namespace = scope.kind == ScopeKind::Namespace
+                && !scope
+                    .owner
+                    .and_then(|owner| self.table.get(owner))
+                    .is_some_and(|owner| matches!(owner.kind, SymbolKind::Interface));
             scopes.push(SearchScope {
                 kind: scope.kind,
+                a_namespace,
                 own: scope.lookup_local(name),
                 namespace: namespace.clone(),
                 usings: scope
@@ -221,7 +236,7 @@ impl SymbolCollector<'_> {
                     .map(|using| using.path.clone())
                     .collect(),
             });
-            if scope.kind == ScopeKind::Namespace {
+            if a_namespace {
                 namespace.pop();
             }
             scope_id = scope.parent;

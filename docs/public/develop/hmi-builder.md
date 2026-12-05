@@ -119,7 +119,8 @@ not have that variable.
 ![A binding's picker with the run target's current values](../assets/images/hmi-builder/binding-picker.png)
 
 A binding can also name a property of a function block or class instance whose GET only returns
-one of the variables its block declares, as `Setpoint := Position;` does, for example
+one of its block's variables, one the block declares or one it inherits from a block it extends,
+as `Setpoint := Position;` does, for example
 `Main.Valve1.Setpoint`. The binding reads that variable, and writes it when the property's SET only
 assigns it (`Position := Setpoint;`). Otherwise the HMI can only read the property, and a write
 binding to it is an error: when the property has no SET, when its SET does more, and when a block
@@ -255,6 +256,9 @@ and the running program keeps running. The refusal lists each such binding as
   own, the browser IDE offers **Deploy Anyway**. The pages show those bindings as "Not in running
   program" until you deploy updated pages with **Deploy** here, which checks them against the
   program that now runs.
+
+Either way, the runtime's audit log keeps the deployment, with the bindings that it accepted as
+broken (see [Deploy and rollback](../operate/deploy-rollback.md#audit-records)).
 
 ## Create and refine with your agent
 

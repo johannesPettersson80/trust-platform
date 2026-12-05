@@ -489,6 +489,9 @@ jobs:
             else
               command=(cargo nextest run --all-targets --no-fail-fast --profile ci)
             fi
+            # The OpenOT scan-overhead comparison runs once, in the next step: specification 33 forbids
+            # hiding its failure behind a passing retry (G454).
+            command+=(-E 'not binary(openot_scan_timing)')
             if "${PYTHON_BIN}" scripts/run_with_progress.py \
               --phase ci-full-test \
               --target "${{ matrix.os }} attempt ${attempt}/2" \
@@ -508,6 +511,27 @@ jobs:
           done
           echo "Full test suite failed after 2 attempts." | tee -a "${LOG_PATH}"
           exit 1
+      - name: OpenOT scan-overhead comparison, run once
+        # Specification 33, section 6: a failed comparison must not be hidden by a passing automatic
+        # retry, so it leaves the suite's two attempts and runs here once (G454). Its test is a Unix
+        # test, which the Windows job has none of. A filter that selects no test fails the step.
+        if: ${{ matrix.os != 'windows-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_PATH="gate-artifacts/test-${{ matrix.os }}.log"
+          echo "=== OpenOT scan-overhead comparison, run once (${{ matrix.os }}) ===" | tee -a "${LOG_PATH}"
+          command=(cargo nextest run --all-targets --no-fail-fast --profile ci -E 'binary(openot_scan_timing)')
+          if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
+            command+=(--build-jobs 2)
+          fi
+          python3 scripts/run_with_progress.py \
+            --phase ci-scan-overhead-comparison \
+            --target "${{ matrix.os }}" \
+            --timeout-seconds 900 \
+            --progress-interval-seconds "${GATE_PROGRESS_INTERVAL_SECONDS:-30}" \
+            --log "${LOG_PATH}" \
+            -- "${command[@]}"
       - name: Doc tests with checked compile-fail codes
         if: ${{ matrix.os == 'ubuntu-latest' }}
         shell: bash
