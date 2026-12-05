@@ -1015,6 +1015,12 @@ Planned with the user on 3 October 2026.
    problems under Problems, each with its fix where the editor has one (refined on 7 October
    2026). Continuous checks use declarations and component definitions, without constructing or
    executing a runtime. Explicit Build and deployment retain full program checks.
+   The continuous checks and the variable picker read the edited declarations with the runtime's
+   own rules: a property is a variable where the program keeps it as an alias (item 2), and a
+   write is refused where the runtime's check refuses it, for its reason and in its words, so the
+   editor and `trust-runtime hmi check` list the same problems for a page. Until 5 December 2026
+   (checklist G415) the editor kept rules of its own: it refused a write to every property and to
+   a function block's public variable, and took a read binding to a property whose GET computes.
 7. **Edited and deployed programs:**
    - the editor checks bindings against the edited program;
    - Deploy checks them against the running program (§16.2);

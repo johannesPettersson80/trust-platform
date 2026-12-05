@@ -126,7 +126,9 @@ assigns it (`Position := Setpoint;`). Otherwise the HMI can only read the proper
 binding to it is an error: when the property has no SET, when its SET does more, and when a block
 derived from the one with the GET declares the SET again, whose code a write from the HMI would go
 around. A block's inherited properties work the same way. A property whose GET computes its value
-cannot be bound: bind the variables it reads instead.
+cannot be bound: bind the variables it reads instead. **Tags** and the picker list a property that
+can be bound under its instance, with the type of the variable it returns, and the Problems view
+checks it as you edit, by the same rules as `trust-runtime hmi check` and deployment.
 
 ### Place a panel on a page
 

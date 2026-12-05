@@ -76,7 +76,7 @@ fn members(index: &Declarations, block: &str) -> Vec<(String, Vec<ValueKind>)> {
         .unwrap_or_default()
         .into_iter()
         .map(|(name, type_id)| {
-            let kinds = index.node(&name, &name, type_id, false, 0).kinds;
+            let kinds = index.node(&name, &name, type_id, None, 0).kinds;
             (name, kinds)
         })
         .filter(|(_, kinds)| !kinds.is_empty())
