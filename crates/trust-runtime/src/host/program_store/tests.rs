@@ -550,3 +550,117 @@ fn an_install_that_cannot_restore_its_retained_values_is_refused_before_any_writ
     check_retained(&project, &wider).expect("100 restores into 0..200");
     let _ = fs::remove_dir_all(project);
 }
+
+/// Holds the deployment lock of `folder` as another deployment, install or rollback holds it, here
+/// as another process would: through a file opened anew.
+fn hold_change_lock(folder: &Path) -> fs::File {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join(DEPLOY_LOCK_FILE))
+        .expect("open the deployment lock");
+    file.lock().expect("take the deployment lock");
+    file
+}
+
+/// Spec 34 §11.2: one deployment, install or rollback changes a project folder at a time. A
+/// deployment into a store whose lock another change holds is refused with the specified text and
+/// changes nothing: `current` names the first bundle, no `previous` link appears and no bundle is
+/// staged. Once the lock is free, the same deployment commits with install sequence 2. Catches two
+/// deployments that run at once (checklist G400): each removes every bundle but the two it keeps,
+/// so one could remove the bundle that the other has just made `current`.
+#[test]
+fn a_deployment_while_another_changes_the_store_is_refused_and_changes_nothing() {
+    let root = scratch("store-busy");
+    let first = compile(EMPTY_PROGRAM);
+    let second = compile(COUNTING_PROGRAM);
+    let first_bundle = first_deployment(&root, "first", &first);
+    let project = root.join(CURRENT_LINK);
+    let held = hold_change_lock(&root);
+    let refusal = deploy(&project, &payload_of(&second), Some("second"))
+        .expect_err("the deployment is refused while another change holds the store");
+    assert_eq!(refusal.to_string(), CHANGE_IN_PROGRESS);
+    assert_eq!(resolved(&project), resolved(&first_bundle));
+    assert!(
+        fs::symlink_metadata(root.join(PREVIOUS_LINK)).is_err(),
+        "no previous link appears"
+    );
+    assert!(
+        !root.join(BUNDLES_DIR).join("second").exists(),
+        "no bundle is staged"
+    );
+    drop(held);
+    deploy(&project, &payload_of(&second), Some("second"))
+        .expect("the deployment commits once the lock is free");
+    assert_eq!(
+        identities(&project),
+        Some(ProgramIdentities {
+            active: Some(identity(&second, 2)),
+            previous: Some(identity(&first, 1)),
+        })
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Spec 34 §11.2: a rollback is one of the changes of a project folder that run one at a time. A
+/// rollback of a store whose lock another change holds is refused with the specified text and
+/// moves no link; once the lock is free it rolls back. Catches a rollback that swaps the links while
+/// a deployment stages and commits in the same store.
+#[test]
+fn a_rollback_while_another_change_holds_the_store_is_refused_and_moves_no_link() {
+    let root = scratch("rollback-busy");
+    let first = compile(EMPTY_PROGRAM);
+    let second = compile(COUNTING_PROGRAM);
+    first_deployment(&root, "first", &first);
+    let project = root.join(CURRENT_LINK);
+    deploy(&project, &payload_of(&second), Some("second")).expect("the second program deploys");
+    let deployed = Some(ProgramIdentities {
+        active: Some(identity(&second, 2)),
+        previous: Some(identity(&first, 1)),
+    });
+    let held = hold_change_lock(&root);
+    let refusal =
+        rollback(&root).expect_err("the rollback is refused while another change holds the store");
+    assert_eq!(refusal.to_string(), CHANGE_IN_PROGRESS);
+    assert_eq!(identities(&project), deployed);
+    drop(held);
+    rollback(&root).expect("the rollback runs once the lock is free");
+    assert_eq!(
+        identities(&project),
+        Some(ProgramIdentities {
+            active: Some(identity(&first, 1)),
+            previous: Some(identity(&second, 2)),
+        })
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Spec 34 §11.2: a project folder without a store holds its deployment lock itself. An install
+/// while another change holds that lock is refused with the specified text and writes nothing: the
+/// folder's program is still the first. Once the lock is free, the install writes the second.
+/// Catches two deployments in place whose files mix.
+#[test]
+fn an_install_into_a_plain_project_while_another_changes_it_is_refused_and_writes_nothing() {
+    let project = scratch("plain-busy");
+    let first = compile(EMPTY_PROGRAM);
+    let second = compile(COUNTING_PROGRAM);
+    fs::write(project.join("runtime.toml"), RUNTIME_TOML).expect("a plain runtime.toml");
+    fs::write(project.join(IMAGE_FILE), &first).expect("a plain program.tpi");
+    write_record(&project, &first);
+    let held = hold_change_lock(&project);
+    let refusal = install(&project, &second)
+        .expect_err("the install is refused while another change holds the folder");
+    assert_eq!(refusal.to_string(), CHANGE_IN_PROGRESS);
+    assert_eq!(
+        fs::read(project.join(IMAGE_FILE)).expect("read program.tpi"),
+        first
+    );
+    drop(held);
+    install(&project, &second).expect("the install writes once the lock is free");
+    assert_eq!(
+        fs::read(project.join(IMAGE_FILE)).expect("read program.tpi"),
+        second
+    );
+    let _ = fs::remove_dir_all(project);
+}

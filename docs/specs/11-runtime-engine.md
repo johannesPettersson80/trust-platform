@@ -7136,7 +7136,11 @@ program the runtime starts next, so it follows the same rule with the same
 refusal, and a refused rollback changes no link. Its body, `{"restart":
 <mode>}`, is optional: an empty body is the rollback without a restart, and a
 body that is not JSON is refused with HTTP 400 before anything rolls back
-(section 6.9.7).
+(section 6.9.7). A deployment or a rollback that finds another deployment,
+install or rollback changing the project folder is refused with `{"ok": false,
+"error": "another deployment, install or rollback is changing the project
+folder: try again when it has ended"}` and changes nothing (specification 34
+§11.2, the computer's program store).
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
@@ -7152,7 +7156,8 @@ the HMI's bindings, or the admission of the program image on this computer
 (specification 34 §5.1.1). A runtime without a project folder
 answers it with 400 and `project folder unavailable`, as it answers the
 deployment. A deployment can still be refused after a check that passed, when
-something changes in between, or when the project folder or its program store
+something changes in between, while another deployment, install or rollback
+changes the project folder, or when the project folder or its program store
 cannot be written. (4 December 2026, checklist G420: the web IDE's
 deploy task learnt of such refusals only after it had stopped the program.)
 
