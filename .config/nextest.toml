@@ -49,3 +49,13 @@ threads-required = "num-test-threads"
 [[profile.ci.overrides]]
 filter = 'binary(simulation_workflow) & test(=accelerated_clock_keeps_watchdog_semantics)'
 threads-required = "num-test-threads"
+
+# The OpenOT scan-overhead comparison times real scans with and without the persistence worker
+# against a fixed limit (specification 33, section 6). It ran alone as a program of its own until the
+# suite moved to cargo-nextest (W26). Beside other tests a loaded runner held the test thread during
+# one runtime's scans and failed the comparison (5 December 2026, #1025, W68). Specification 33 asks
+# for the figures of every window: the log keeps those of every run.
+[[profile.ci.overrides]]
+filter = 'binary(openot_scan_timing)'
+threads-required = "num-test-threads"
+success-output = "final"
