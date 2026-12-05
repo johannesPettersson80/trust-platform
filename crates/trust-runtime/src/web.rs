@@ -134,7 +134,7 @@ use runtime_cloud_routes::{
 use runtime_cloud_state::*;
 use runtime_web_origin::runtime_web_origin;
 pub use server::{start_web_server, start_web_server_with_mode, WebServer};
-pub use setup_admission::browser_setup_admission;
+pub use setup_admission::{browser_setup_admission, browser_setup_body};
 use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;
