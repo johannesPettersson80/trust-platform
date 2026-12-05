@@ -6,7 +6,9 @@ use trust_hir::symbols::ParamDirection;
 use super::catalogue::{Catalogue, ComponentDef, ValueKind};
 use super::member_paths::{find_ignoring_case as find, MemberPath};
 use super::page_files::{HmiBinding, HmiBindingDirection, HmiObject, HmiPage, MODE_NAMES};
-use crate::program_model::{FunctionBlockBase, VarDef};
+use crate::program_model::{
+    property_setter_method_name, FunctionBlockBase, MethodDef, Param, PropertyAlias, VarDef,
+};
 use crate::runtime::RuntimeMetadata;
 
 mod attachments;
@@ -32,7 +34,9 @@ mod pipe_tests;
 #[cfg(test)]
 mod running_configured_tests;
 #[cfg(test)]
-mod running_tests;
+mod running_property_tests;
+#[cfg(test)]
+pub(crate) mod running_tests;
 #[cfg(test)]
 mod tests;
 
@@ -352,9 +356,17 @@ pub(super) fn global_write_block(metadata: &RuntimeMetadata, name: &str) -> Opti
         .then(|| "is a constant".to_string())
 }
 
-/// Why a member of an instance cannot be written from outside it, if it cannot: it is a
-/// constant, or an output of a function block (or of a block it extends). The variable picker
-/// uses the same rule (§7.1).
+/// The answer to a write of a property that the HMI can only read (§7 item 6): one without a SET,
+/// or whose SET, the one a write of it reaches, does more than assign the variable its GET
+/// returns or is declared by a block nearer the instance than its GET.
+pub(crate) const ONLY_READ_PROPERTY: &str = "is a property the HMI can only read";
+
+/// Why a member of an instance cannot be written from outside it, if it cannot (§7 item 6): it is
+/// an output of a function block (or of a block it extends), a constant of a program, a function
+/// block or a class (or of a type it extends), or a property the HMI can only read. `type_name` is
+/// the instance's own type, or the part of it that holds the member's variable. Its chain is
+/// searched nearest first, as a call reaches a member, so that a property's GET and its SET are
+/// those a call of the property reaches. The variable picker uses the same rule (§7.1).
 pub(super) fn member_write_block(
     metadata: &RuntimeMetadata,
     type_name: &str,
@@ -367,26 +379,87 @@ pub(super) fn member_write_block(
     if let Some(program) = find(metadata.program_templates(), type_name) {
         return is_constant(&program.vars).then(|| "is a constant".to_string());
     }
-    let mut block = find(metadata.function_blocks(), type_name)?;
+    let setter = property_setter_method_name(&member.into());
+    // Whether a block nearer the instance than the one searched declares the property's SET.
+    let mut set_nearer = false;
+    let mut owner = type_name;
     // Inheritance chains are short; the bound only guards against a malformed cycle.
     for _ in 0..32 {
-        if let Some(param) = block
+        let level = Declares::of(metadata, owner)?;
+        if let Some(param) = level
             .params
             .iter()
             .find(|param| param.name.eq_ignore_ascii_case(member))
         {
             return (param.direction == ParamDirection::Out)
-                .then(|| format!("is an output of {}", block.name));
+                .then(|| format!("is an output of {}", level.name));
         }
-        if is_constant(&block.vars) {
-            return Some("is a constant".to_string());
+        if level
+            .vars
+            .iter()
+            .any(|var| var.name.eq_ignore_ascii_case(member))
+        {
+            return is_constant(level.vars).then(|| "is a constant".to_string());
         }
-        match &block.base {
-            Some(FunctionBlockBase::FunctionBlock(base)) => {
-                block = find(metadata.function_blocks(), base)?;
-            }
-            _ => return None,
+        if level.declares(member) {
+            // A property is written as the variable it is an alias of (specification 44 §5.8).
+            let alias = level
+                .aliases
+                .iter()
+                .find(|alias| alias.name.eq_ignore_ascii_case(member))?;
+            return if alias.writable && !set_nearer {
+                member_write_block(metadata, owner, &alias.member)
+            } else {
+                Some(ONLY_READ_PROPERTY.to_string())
+            };
         }
+        set_nearer |= level.declares(&setter);
+        owner = level.base?;
     }
     None
+}
+
+/// What a function block or class declares, as the write rule reads it.
+struct Declares<'m> {
+    name: &'m str,
+    params: &'m [Param],
+    vars: &'m [VarDef],
+    methods: &'m [MethodDef],
+    aliases: &'m [PropertyAlias],
+    base: Option<&'m str>,
+}
+
+impl<'m> Declares<'m> {
+    fn of(metadata: &'m RuntimeMetadata, type_name: &str) -> Option<Self> {
+        if let Some(block) = find(metadata.function_blocks(), type_name) {
+            return Some(Self {
+                name: &block.name,
+                params: &block.params,
+                vars: &block.vars,
+                methods: &block.methods,
+                aliases: &block.property_aliases,
+                base: block.base.as_ref().map(|base| match base {
+                    FunctionBlockBase::FunctionBlock(base) | FunctionBlockBase::Class(base) => {
+                        base.as_str()
+                    }
+                }),
+            });
+        }
+        let class = find(metadata.classes(), type_name)?;
+        Some(Self {
+            name: &class.name,
+            params: &[],
+            vars: &class.vars,
+            methods: &class.methods,
+            aliases: &class.property_aliases,
+            base: class.base.as_deref(),
+        })
+    }
+
+    /// Whether it declares a method `name`, a property's GET named as the property among them.
+    fn declares(&self, name: &str) -> bool {
+        self.methods
+            .iter()
+            .any(|method| method.name.eq_ignore_ascii_case(name))
+    }
 }

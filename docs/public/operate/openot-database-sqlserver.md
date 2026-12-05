@@ -3,7 +3,9 @@
 Select `sqlserver`, use a dedicated schema/account, and supply the TDS
 connection string through the named environment variable. Encryption with CA
 verification is mandatory; `TrustServerCertificate=true` is not accepted as
-production proof.
+production proof. The server's certificate must name the connection's host
+name or address among its subject alternative names, and the server must offer
+TLS 1.2 with ECDHE and AES-GCM ([TLS](openot-database-persistence.md#tls)).
 
 Use the repository's `examples/openot_database/sqlserver/` example
 for native queries, restart, backup, restore, and cleanup. The adapter stores

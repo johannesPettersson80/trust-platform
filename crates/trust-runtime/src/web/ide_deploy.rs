@@ -1,24 +1,26 @@
 //! The web IDE's deploy task (specification 11, "Unified Web IDE deploy contract"): the IDE server
-//! builds the active project for the connected runtime's CPU, stops the runtime's program, deploys
-//! the new one through the runtime's web deployment and starts it cold. The browser only confirms,
-//! starts the task and shows its output.
+//! builds the active project for the connected runtime's CPU, has the runtime check the deployment,
+//! stops the runtime's program, deploys the new one through the runtime's web deployment and starts
+//! it cold. The browser only confirms, starts the task and shows its output.
 
 use std::process::Command;
+use std::time::Instant;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde::Deserialize;
 
 use super::*;
+use crate::hmi::bundle::HmiBundle;
 
 mod targets;
 
 pub(super) use targets::{RemoteRuntime, ThisRuntimeTarget};
 
-/// How many times the task asks for the runtime's state while it waits for the program to stop or
-/// to run, and the pause after each answer: 100 times 100 ms, at least the 10 seconds of the
-/// specification.
-const STATE_POLLS: u32 = 100;
+/// How long the task waits for the program to stop or to run, from its first question for the
+/// runtime's state however long each answer takes, and the pause after each answer that is not the
+/// state it waits for (specification 11, "Unified Web IDE deploy contract").
+const STATE_WAIT: Duration = Duration::from_secs(10);
 const STATE_POLL: Duration = Duration::from_millis(100);
 
 /// The body of `POST /api/ide/deploy`. It has no `Debug`, which would print the password.
@@ -29,6 +31,10 @@ pub(super) struct IdeDeployRequest {
     /// The user name and password that the Online panel connected with.
     #[serde(default)]
     pub auth_basic: Option<ProxyBasicAuth>,
+    /// Whether the deployment accepts the bindings of the runtime's HMI that the new program
+    /// breaks (specification 39 §16.4 item 6).
+    #[serde(default)]
+    pub accept_broken_bindings: bool,
 }
 
 /// The runtime that a deployment goes to, as the task reaches it.
@@ -37,15 +43,62 @@ pub(super) trait DeployTarget {
     /// runtime's error.
     fn control(&self, request_type: &str, params: Option<Value>) -> Result<Value, String>;
 
+    /// The answer of the runtime's check of the deployment `request` (specification 11, `POST
+    /// /api/deploy/check`), `None` for a runtime without the check, or why the runtime could not be
+    /// asked.
+    fn check(&self, request: Value) -> Result<Option<Value>, String>;
+
     /// The answer of the runtime's web deployment to `request` (specification 11, "A deployment
     /// through the web interface"), or why the runtime could not be asked.
     fn deploy(&self, request: Value) -> Result<Value, String>;
+}
+
+/// The time that the task's waits measure, and their pauses.
+pub(super) trait Clock {
+    /// The time since an instant that stays the same while the task runs.
+    fn now(&self) -> Duration;
+
+    /// Waits for `duration`.
+    fn pause(&mut self, duration: Duration);
+}
+
+/// The computer's clock, from the instant it holds.
+struct SystemClock(Instant);
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        thread::sleep(duration);
+    }
 }
 
 /// The program that the build gave the deployment.
 pub(super) struct BuiltProgram {
     /// The program image, base64.
     pub image_b64: String,
+}
+
+/// Why the deploy task ended without the new program running.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DeployFailure {
+    /// The step that ended the task, as its output says it.
+    pub message: String,
+    /// Whether the runtime refused the deployment for the bindings of its HMI that the new
+    /// program breaks, and for nothing else, so that the task may run again accepting them
+    /// (specification 39 §16.4 item 6).
+    pub bindings_acceptable: bool,
+}
+
+impl From<String> for DeployFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            bindings_acceptable: false,
+        }
+    }
 }
 
 /// The state that a runtime's `status` reports, and its fault.
@@ -88,9 +141,12 @@ fn target_of(platform: &str) -> Option<&str> {
     known(arch).then_some(arch)
 }
 
-/// Carries out a deployment to `target` (specification 11, "Unified Web IDE deploy contract"):
-/// `build` builds the project for the build target it is given, `log` takes each line of the task's
-/// output and `pause` waits between two questions for the runtime's state.
+/// Carries out a deployment to `target` (specification 11, "Unified Web IDE deploy contract"), which
+/// accepts the bindings of the runtime's HMI that the new program breaks when
+/// `accept_broken_bindings` is set: `build` builds the project for the build target it is given,
+/// `read_hmi` reads the project's HMI bundle, when the project has an HMI, `log` takes each line of
+/// the task's output and `clock` measures the waits for the runtime's state and pauses between
+/// their questions.
 ///
 /// # Errors
 ///
@@ -98,10 +154,12 @@ fn target_of(platform: &str) -> Option<&str> {
 /// runtime refused the deployment.
 pub(super) fn run_deploy(
     target: &dyn DeployTarget,
+    accept_broken_bindings: bool,
     build: &mut dyn FnMut(&str) -> Result<BuiltProgram, String>,
+    read_hmi: &mut dyn FnMut() -> Result<Option<Value>, String>,
     log: &mut dyn FnMut(&str),
-    pause: &mut dyn FnMut(Duration),
-) -> Result<(), String> {
+    clock: &mut dyn Clock,
+) -> Result<(), DeployFailure> {
     let status = target
         .control("status", None)
         .map_err(|error| format!("the runtime did not report its status: {error}"))?;
@@ -117,7 +175,8 @@ pub(super) fn run_deploy(
         return Err(format!(
             "the runtime reports program_control '{program_control}': stopping its program would \
              end its process, so nothing is deployed; update the runtime to this release"
-        ));
+        )
+        .into());
     }
     log(&format!(
         "The runtime runs on {platform}, and its program is {}.",
@@ -125,6 +184,58 @@ pub(super) fn run_deploy(
     ));
     log(&format!("Building the project for {target_name}..."));
     let built = build(target_name)?;
+    let mut request = json!({ "program_tpi_b64": built.image_b64, "restart": "cold" });
+    // The project's HMI replaces the runtime's, so a deployment that brings one has no bindings of
+    // the runtime's HMI to accept.
+    if let Some(hmi) = read_hmi()? {
+        log("The project's HMI goes with the program.");
+        request["hmi"] = hmi;
+    } else if accept_broken_bindings {
+        log(
+            "The deployment accepts the bindings of the runtime's HMI that the new program breaks.",
+        );
+        request["accept_broken_bindings"] = json!(true);
+    }
+
+    // The runtime checks the deployment while its program still runs, so that what it would
+    // refuse ends the task before anything is stopped.
+    log("Checking the deployment with the runtime...");
+    match target.check(request.clone()) {
+        Ok(Some(answer)) if answer["ok"] == json!(true) => {}
+        Ok(Some(answer)) => {
+            let (reason, acceptable) = read_refusal(&answer, log);
+            return Err(DeployFailure {
+                message: format!(
+                    "the runtime refused the deployment when it checked it: {reason}; nothing was \
+                     stopped or deployed"
+                ),
+                bindings_acceptable: acceptable && !accept_broken_bindings,
+            });
+        }
+        Ok(None) => {
+            log(
+                "The runtime cannot check a deployment, as a runtime of an earlier release cannot, \
+                 so it can refuse the deployment only after its program has stopped.",
+            );
+            // Such a runtime does not check an HMI that comes with a program image against the
+            // program, so the project's HMI stays behind.
+            if let Some(members) = request.as_object_mut()
+                && members.remove("hmi").is_some()
+            {
+                log(
+                    "Such a runtime does not check the project's HMI against the new program, so \
+                     the program goes without it, and the runtime keeps its HMI.",
+                );
+            }
+        }
+        Err(error) => {
+            return Err(format!(
+                "the runtime did not answer the check of the deployment: {error}; nothing was \
+                 stopped or deployed"
+            )
+            .into())
+        }
+    }
 
     if before.state != "stopped" {
         log("Stopping the runtime's program...");
@@ -132,9 +243,10 @@ pub(super) fn run_deploy(
             return Err(format!(
                 "the runtime did not answer the stop: {error}; its program is {}",
                 state_now(target)
-            ));
+            )
+            .into());
         }
-        wait_for(target, "stopped", pause).map_err(|state| {
+        wait_for(target, "stopped", clock).map_err(|state| {
             format!(
                 "the runtime's program did not stop within 10 seconds: it is {}",
                 state.describe()
@@ -143,25 +255,24 @@ pub(super) fn run_deploy(
     }
 
     log("Installing the new program...");
-    let request = json!({ "program_tpi_b64": built.image_b64, "restart": "cold" });
     let refusal = match target.deploy(request) {
-        Ok(answer) if answer["ok"] == json!(true) => None,
-        Ok(answer) => Some(
-            answer["error"]
-                .as_str()
-                .unwrap_or("the runtime gave no reason")
-                .to_string(),
-        ),
+        Ok(answer) if answer["ok"] == json!(true) => {
+            // The bindings that the deployment accepted.
+            list_hmi_findings(&answer, log);
+            None
+        }
+        Ok(answer) => Some(read_refusal(&answer, log)),
         // Without an answer the runtime may have installed the program, so nothing is started
         // again.
         Err(error) => {
             return Err(format!(
                 "the runtime did not answer the deployment: {error}; its program is {}",
                 state_now(target)
-            ))
+            )
+            .into())
         }
     };
-    if let Some(refusal) = refusal {
+    if let Some((refusal, acceptable)) = refusal {
         let mut error = format!("the runtime refused the deployment: {refusal}");
         // A refused deployment writes nothing, so the program that ran is still installed.
         if before.state == "running" {
@@ -175,11 +286,14 @@ pub(super) fn run_deploy(
                 ));
             }
         }
-        return Err(error);
+        return Err(DeployFailure {
+            message: error,
+            bindings_acceptable: acceptable && !accept_broken_bindings,
+        });
     }
 
     log("Starting the new program (cold)...");
-    wait_for(target, "running", pause).map_err(|state| {
+    wait_for(target, "running", clock).map_err(|state| {
         format!(
             "the new program did not start within 10 seconds: it is {}",
             state.describe()
@@ -189,7 +303,61 @@ pub(super) fn run_deploy(
     Ok(())
 }
 
-/// Asks for the runtime's state until it is `wanted`, at most [`STATE_POLLS`] times.
+/// The reason in a refusal `answer` of the runtime.
+fn refusal_of(answer: &Value) -> String {
+    answer["error"]
+        .as_str()
+        .unwrap_or("the runtime gave no reason")
+        .to_string()
+}
+
+/// The reason in the refusal `answer`, with its findings listed in the task's output, and whether
+/// a deployment may accept it ([`list_hmi_findings`]).
+fn read_refusal(answer: &Value, log: &mut dyn FnMut(&str)) -> (String, bool) {
+    let acceptable = list_hmi_findings(answer, log);
+    (refusal_of(answer), acceptable)
+}
+
+/// Lists in the task's output the problems of the project's HMI bundle with the new program
+/// (`problems`) and the bindings of the runtime's HMI that the new program breaks (`broken`) that
+/// the runtime's `answer` names, one on a line as `<file>:<line>: <message>` (specification 11,
+/// "Unified Web IDE deploy contract"), and gives whether it names broken bindings and no problem:
+/// the only refusal that a deployment may accept (specification 39 §16.4 item 6).
+fn list_hmi_findings(answer: &Value, log: &mut dyn FnMut(&str)) -> bool {
+    let listed = |member: &str| answer[member].as_array().filter(|items| !items.is_empty());
+    let lists = [
+        (
+            "problems",
+            "Problems of the project's HMI with the new program:",
+        ),
+        (
+            "broken",
+            "Bindings of the runtime's HMI that the new program breaks:",
+        ),
+    ];
+    for (member, heading) in lists {
+        let Some(items) = listed(member) else {
+            continue;
+        };
+        log(heading);
+        for item in items {
+            log(&format!(
+                "  {}:{}: {}",
+                item["file"].as_str().unwrap_or("?"),
+                item["line"]
+                    .as_u64()
+                    .map_or(String::from("?"), |line| line.to_string()),
+                item["message"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    listed("broken").is_some() && listed("problems").is_none()
+}
+
+/// Asks for the runtime's state until it is `wanted`, for [`STATE_WAIT`] from the first question
+/// however long each answer takes: after each other answer it pauses [`STATE_POLL`], or until the
+/// wait ends when that comes sooner, and asks again, and the first answer that comes once the wait
+/// has ended is the last.
 ///
 /// # Errors
 ///
@@ -197,31 +365,27 @@ pub(super) fn run_deploy(
 fn wait_for(
     target: &dyn DeployTarget,
     wanted: &str,
-    pause: &mut dyn FnMut(Duration),
+    clock: &mut dyn Clock,
 ) -> Result<(), RuntimeState> {
-    let mut last = RuntimeState {
-        state: String::from("unknown"),
-        fault: None,
-    };
-    for _ in 0..STATE_POLLS {
-        match target.control("status", None) {
-            Ok(status) => {
-                last = RuntimeState::of(&status);
-                if last.state == wanted {
-                    return Ok(());
-                }
-            }
+    let end = clock.now() + STATE_WAIT;
+    loop {
+        let last = match target.control("status", None) {
+            Ok(status) => RuntimeState::of(&status),
             // The last state is that the runtime does not answer, not one it reported before.
-            Err(error) => {
-                last = RuntimeState {
-                    state: String::from("not answering"),
-                    fault: Some(error),
-                }
-            }
+            Err(error) => RuntimeState {
+                state: String::from("not answering"),
+                fault: Some(error),
+            },
+        };
+        if last.state == wanted {
+            return Ok(());
         }
-        pause(STATE_POLL);
+        let now = clock.now();
+        if now >= end {
+            return Err(last);
+        }
+        clock.pause(STATE_POLL.min(end - now));
     }
-    Err(last)
 }
 
 /// The runtime's state as it reports it now, or that it does not answer.
@@ -232,37 +396,78 @@ fn state_now(target: &dyn DeployTarget) -> String {
     }
 }
 
-/// Starts the deploy task of the project in `project_root` to `target`, as a task of the IDE.
+/// Starts the deploy task of the project in `project_root` to `target`, which accepts the bindings
+/// of the runtime's HMI that the new program breaks when `accept_broken_bindings` is set, as a task
+/// of the IDE, unless a deployment runs: then the number of the task that runs (specification 11,
+/// "Unified Web IDE deploy contract").
 pub(super) fn start_ide_deploy_job(
     project_root: PathBuf,
     target: Box<dyn DeployTarget + Send>,
+    accept_broken_bindings: bool,
     store: Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
     seq: Arc<AtomicU64>,
-) -> IdeTaskSnapshot {
-    let job = begin_ide_task_job("deploy", &store, &seq);
+) -> Result<IdeTaskSnapshot, u64> {
+    let job = begin_sole_ide_task_job("deploy", &store, &seq)?;
     let job_id = job.job_id;
     thread::spawn(move || {
         let mut log =
             |line: &str| ide_task_append_output(&store, job_id, format!("{line}\n").as_str());
         let mut build = |target: &str| build_for(&project_root, target, &store, job_id);
-        let mut pause = thread::sleep;
-        match run_deploy(&*target, &mut build, &mut log, &mut pause) {
-            Ok(()) => ide_task_finish(&store, job_id, true, "\n[done] deployed\n"),
-            Err(error) => {
-                ide_task_finish(
-                    &store,
-                    job_id,
-                    false,
-                    format!("\n[failed] {error}\n").as_str(),
-                );
-            }
-        }
+        let mut clock = SystemClock(Instant::now());
+        let mut read_hmi = || project_hmi(&project_root);
+        let outcome = run_deploy(
+            &*target,
+            accept_broken_bindings,
+            &mut build,
+            &mut read_hmi,
+            &mut log,
+            &mut clock,
+        );
+        finish_deploy_task(&store, job_id, outcome);
     });
-    ide_task_to_snapshot(&job)
+    Ok(ide_task_to_snapshot(&job))
+}
+
+/// Ends the deploy task `job_id` with the deployment's `outcome`. A deployment that may run again
+/// accepting the bindings of the runtime's HMI that the new program breaks is marked so before the
+/// task reports that it has ended, so that the report of its end carries the offer (specification
+/// 11, "Unified Web IDE deploy contract").
+fn finish_deploy_task(
+    store: &Arc<Mutex<HashMap<u64, IdeTaskJob>>>,
+    job_id: u64,
+    outcome: Result<(), DeployFailure>,
+) {
+    let Err(failure) = outcome else {
+        ide_task_finish(store, job_id, true, "\n[done] deployed\n");
+        return;
+    };
+    if failure.bindings_acceptable
+        && let Ok(mut guard) = store.lock()
+        && let Some(job) = guard.get_mut(&job_id)
+    {
+        job.accept_broken_bindings_offered = true;
+    }
+    let tail = format!("\n[failed] {}\n", failure.message);
+    ide_task_finish(store, job_id, false, &tail);
+}
+
+/// The HMI bundle of the project in `project_root` as the HMI Builder's Deploy builds it, when the
+/// project has an HMI, its `hmi/screen.toml` (specification 39 §11.1 item 1, §16.4 item 1).
+///
+/// # Errors
+///
+/// Why the project's bundle cannot be read.
+fn project_hmi(project_root: &Path) -> Result<Option<Value>, String> {
+    if !project_root.join("hmi").join("screen.toml").is_file() {
+        return Ok(None);
+    }
+    HmiBundle::read(project_root)
+        .map(|bundle| Some(bundle.to_json()))
+        .map_err(|error| format!("the project's HMI cannot be read: {error}"))
 }
 
 /// Builds the project in `project_root` for `target` as `trust-runtime build --target` builds it, its
-/// output in the task `job_id`, and gives the image that the build reported.
+/// output in the task `job_id`, and gives the image that the build wrote for `target`.
 fn build_for(
     project_root: &Path,
     target: &str,
@@ -287,15 +492,22 @@ fn build_for(
             status.code().unwrap_or(-1)
         ));
     }
-    let report_path = project_root.join("build").join("build.json");
-    let report: Value = std::fs::read_to_string(&report_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        .map_err(|error| format!("cannot read {}: {error}", report_path.display()))?;
-    let image_path = report["image"]
-        .as_str()
-        .map(|image| project_root.join(image))
-        .ok_or_else(|| format!("{} names no image", report_path.display()))?;
+    built_image(project_root, target)
+}
+
+/// The image that the task's build wrote for `target`, `build/program.<triple>.tpi`
+/// (specification 11, "Unified Web IDE deploy contract", step 5). Never the image that the
+/// project's build report names: every build of the project rewrites `build/build.json`, so a
+/// build that ran after the task's own, for this computer or for another target, names its own
+/// image there.
+///
+/// # Errors
+///
+/// The build knows no target `target`, or the image cannot be read.
+fn built_image(project_root: &Path, target: &str) -> Result<BuiltProgram, String> {
+    let target = crate::native::target_named(target)
+        .ok_or_else(|| format!("the build knows no target '{target}'"))?;
+    let image_path = crate::bundle_builder::target_image_path(project_root, target);
     let image = std::fs::read(&image_path)
         .map_err(|error| format!("cannot read {}: {error}", image_path.display()))?;
     Ok(BuiltProgram {

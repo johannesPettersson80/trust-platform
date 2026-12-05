@@ -1,7 +1,9 @@
 use super::const_utils::*;
 use super::*;
 use crate::attributes::declares_attribute;
-use crate::db::diagnostics::{is_expression_kind, resolve_pending_types_with_table};
+use crate::db::diagnostics::{
+    ambiguous_type_message, is_expression_kind, resolve_pending_types_with_table,
+};
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole, LEGACY_UNKNOWN_TYPE_ID};
 use crate::symbols::UsingResolution;
 use crate::types::{checked_string_length, ArrayDimensionExt, StructField, UnionVariant};
@@ -9,17 +11,17 @@ use crate::types::{checked_string_length, ArrayDimensionExt, StructField, UnionV
 impl SymbolCollector<'_> {
     pub(super) fn collect_type_symbols(&mut self, node: &SyntaxNode) {
         let mut pending: Option<(SmolStr, TextRange)> = None;
-        let mut pending_extends: Option<SmolStr> = None;
+        let mut pending_extends: Option<(SmolStr, TextRange)> = None;
         for child in node.children() {
             match child.kind() {
                 SyntaxKind::Name => {
                     pending = name_from_node(&child);
                 }
                 SyntaxKind::ExtendsClause => {
-                    pending_extends = qualified_name_parts(&child).map(|(parts, _)| {
+                    pending_extends = qualified_name_parts(&child).map(|(parts, range)| {
                         let names: Vec<SmolStr> =
                             parts.iter().map(|(name, _)| name.clone()).collect();
-                        qualified_name_string(&names)
+                        (qualified_name_string(&names), range)
                     });
                 }
                 SyntaxKind::StructDef
@@ -47,7 +49,7 @@ impl SymbolCollector<'_> {
         type_def: &SyntaxNode,
         type_name: SmolStr,
         name_range: TextRange,
-        extends_base: Option<SmolStr>,
+        extends_base: Option<(SmolStr, TextRange)>,
     ) {
         let qualified_name = self.qualify_current_name(&type_name);
         self.register_type_symbol_with_qualified_name(
@@ -65,7 +67,7 @@ impl SymbolCollector<'_> {
         type_name: SmolStr,
         qualified_name: SmolStr,
         name_range: TextRange,
-        extends_base: Option<SmolStr>,
+        extends_base: Option<(SmolStr, TextRange)>,
     ) {
         let errors_before_formation = self.diagnostics.error_count();
         // Create TYPE symbol first with placeholder type_id, so that nested symbols
@@ -108,8 +110,9 @@ impl SymbolCollector<'_> {
         // CODESYS DUT inheritance (vendor extension): record the base on the
         // TYPE symbol so field resolution and subtype checks can walk the
         // chain, including across files via the project symbol import.
-        if let Some(base) = extends_base
+        if let Some((base, range)) = extends_base
             && type_def.kind() == SyntaxKind::StructDef
+            && let Some(base) = self.struct_base_name(base, range)
         {
             self.table.set_extends(type_symbol_id, vec![base]);
         }
@@ -230,7 +233,7 @@ impl SymbolCollector<'_> {
         incomplete
     }
 
-    fn register_imported_carrier_type(
+    pub(super) fn register_imported_carrier_type(
         &mut self,
         qualified_name: &SmolStr,
         kind: ProjectTypeKind,
@@ -258,44 +261,10 @@ impl SymbolCollector<'_> {
         parts: &[SmolStr],
         range: Option<TextRange>,
     ) -> SemanticOutcome<TypeId> {
-        let Some(provider) = self.project_types else {
-            return SemanticOutcome::Unknown {
-                name: qualified_name_from_parts(parts),
-                range,
-            };
-        };
-
         for candidate in self.project_type_candidates(parts) {
-            let Some(entry) = provider.catalog_entry(candidate.as_str()) else {
-                continue;
-            };
-            let imported = match entry.kind {
-                ProjectTypeKind::Data => {
-                    if self.importing_project_types.contains(candidate.as_str()) {
-                        self.diagnose_project_type_import_cycle(&candidate, range);
-                        return SemanticOutcome::SuppressedCascade {
-                            primary: DiagnosticCode::CyclicDependency,
-                            range,
-                        };
-                    } else {
-                        self.importing_project_types.insert(candidate.clone());
-                        let imported = provider
-                            .load_type_declaration(candidate.as_str(), &entry)
-                            .and_then(|decl| self.import_project_data_type(&candidate, &decl));
-                        self.importing_project_types.remove(candidate.as_str());
-                        imported.unwrap_or(LEGACY_UNKNOWN_TYPE_ID)
-                    }
-                }
-                ProjectTypeKind::FunctionBlock
-                | ProjectTypeKind::Class
-                | ProjectTypeKind::Interface => {
-                    self.register_imported_carrier_type(&candidate, entry.kind)
-                }
-            };
-            if imported == TypeId::UNKNOWN {
-                continue;
+            if let Some(outcome) = self.import_project_type(&candidate, range) {
+                return outcome;
             }
-            return SemanticOutcome::Resolved(imported);
         }
 
         SemanticOutcome::Unknown {
@@ -304,7 +273,7 @@ impl SymbolCollector<'_> {
         }
     }
 
-    fn diagnose_project_type_import_cycle(
+    pub(super) fn diagnose_project_type_import_cycle(
         &mut self,
         candidate: &SmolStr,
         range: Option<TextRange>,
@@ -328,7 +297,7 @@ impl SymbolCollector<'_> {
         }
     }
 
-    fn import_project_data_type(
+    pub(super) fn import_project_data_type(
         &mut self,
         qualified_name: &SmolStr,
         decl: &SyntaxNode,
@@ -769,8 +738,17 @@ impl SymbolCollector<'_> {
         if let Some((parts, range)) = type_path_from_type_ref(node) {
             let names: Vec<SmolStr> = parts.iter().map(|(name, _)| name.clone()).collect();
             let qualified_name = qualified_name_string(&names);
-            let type_id = self.resolve_type_path_at(&names, Some(range));
-            if type_id == TypeId::UNKNOWN
+            let outcome = self.resolve_type_path_outcome(&names, Some(range));
+            let type_id = resolved_type_id(outcome.clone());
+            if let SemanticOutcome::Ambiguous { name, .. } = &outcome {
+                // Reported where the scope that brings in two declarations is known (specification
+                // 04 §9, rule 5): a later lookup from the table could find an outer one instead.
+                self.diagnostics.error(
+                    DiagnosticCode::CannotResolve,
+                    range,
+                    ambiguous_type_message(name),
+                );
+            } else if type_id == TypeId::UNKNOWN
                 && !self
                     .diagnosed_project_type_import_failures
                     .contains(&qualified_name)
@@ -1037,6 +1015,9 @@ impl SymbolCollector<'_> {
     ) -> SemanticOutcome<TypeId> {
         if parts.is_empty() {
             return SemanticOutcome::Unknown { name: None, range };
+        }
+        if parts.len() == 1 && self.namespace_override.is_none() {
+            return self.resolve_one_part_type_outcome(&parts[0], range);
         }
         if parts.len() == 1 {
             let scoped_outcome = self.resolve_type_in_scope_outcome(
@@ -1319,7 +1300,7 @@ fn qualified_name_from_parts(parts: &[SmolStr]) -> Option<QualifiedName> {
     QualifiedName::new(parts.to_vec())
 }
 
-fn collector_semantic_role_for_symbol(symbol: &Symbol) -> SemanticRole {
+pub(super) fn collector_semantic_role_for_symbol(symbol: &Symbol) -> SemanticRole {
     match symbol.kind {
         SymbolKind::Namespace => SemanticRole::Namespace,
         SymbolKind::Function { .. } | SymbolKind::Method { .. } => SemanticRole::Callable,

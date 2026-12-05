@@ -103,7 +103,7 @@ pub struct CompiledRuntime {
     statement_budget: u32,
     /// The keys an image of this runtime must be signed by, for this program and every program an
     /// online change installs (specification 44 §5.11); none trusts every signer.
-    trusted_keys: &'static [[u8; 32]],
+    trusted_keys: &'static [crate::native::TrustedKey],
     /// Whether simulation is on for the program (specification 46 §6.1), which, with only simulated
     /// drivers, makes it a simulated target (specification 35 A2.4).
     simulation_enabled: bool,
@@ -134,7 +134,7 @@ pub struct CompiledRuntime {
 /// and whose images are signed by one of `trusted_keys`, or by any key with none.
 fn computer(
     budget: u32,
-    trusted_keys: &'static [[u8; 32]],
+    trusted_keys: &'static [crate::native::TrustedKey],
 ) -> Result<crate::native::Device, RuntimeError> {
     let mut device = crate::native::this_computer().ok_or_else(|| {
         RuntimeError::InvalidBundle("this computer's CPU runs no program image".into())
@@ -214,7 +214,7 @@ impl CompiledRuntime {
         bytes: Vec<u8>,
         resource_name: impl Into<SmolStr>,
         budget: u32,
-        trusted_keys: &'static [[u8; 32]],
+        trusted_keys: &'static [crate::native::TrustedKey],
     ) -> Result<Self, RuntimeError> {
         let device = computer(budget, trusted_keys)?;
         let mut program = crate::native::load_kept(bytes, &device)

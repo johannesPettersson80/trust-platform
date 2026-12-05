@@ -451,23 +451,25 @@ where
         self.install.reply_pending()
     }
 
-    /// Whether the loop's transfer session holds a complete image upload whose hash is still owed
-    /// (specification 44 §5.11): the loop holds the requests back until it has hashed it.
+    /// Whether the loop's transfer session holds a complete image upload whose signature's work is
+    /// still owed, its hash or its SLH-DSA verification (specification 44 §5.11): the loop holds the
+    /// requests back until it is done.
     pub(super) fn hash_owed(&self) -> bool {
         self.install
             .with_transfers(|session| session.hash_owed())
             .unwrap_or(false)
     }
 
-    /// Whether the loop's image upload has received bytes to hash (specification 44 §5.11).
+    /// Whether the loop's image upload has work for its signature: bytes to hash, or its SLH-DSA
+    /// signature to verify (specification 44 §5.11).
     pub(super) fn hash_work(&self) -> bool {
         self.install
             .with_transfers(|session| session.hash_work())
             .unwrap_or(false)
     }
 
-    /// Hashes the next block of the loop's image upload between scans, and returns whether there
-    /// was one (specification 44 §5.11).
+    /// Takes the next step of the work on the loop's image upload between scans, and returns
+    /// whether there was one (specification 44 §5.11).
     pub(super) fn hash_step(&self) -> bool {
         self.install
             .with_transfers(TransferSession::hash_step)

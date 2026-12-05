@@ -2,7 +2,9 @@
 
 Provision a least-privilege role and database, require TLS, install the reviewed
 CA in the bundle, and place the libpq connection string only in the environment
-variable named by TOML. truST owns the selected logging schema.
+variable named by TOML. truST owns the selected logging schema. The server's
+certificate must name the connection's host name or address among its subject
+alternative names ([TLS](openot-database-persistence.md#tls)).
 
 Use the repository's `examples/openot_database/postgresql/` example
 for queries, checkpoint inspection, outage/restart, backup, restore, and clean

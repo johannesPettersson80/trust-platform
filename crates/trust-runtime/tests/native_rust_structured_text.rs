@@ -672,7 +672,7 @@ END_CONFIGURATION
     );
 }
 
-/// A crate whose block holds an odometer of the namespace Motion.
+/// A crate whose block holds an odometer of the namespace Motion and calls its method.
 const NAMESPACED_BLOCK: &str = "#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -683,6 +683,7 @@ use trust_plc::prelude::*;
 pub struct Trip {
     #[input] pub stride: f64,
     #[output] pub distance: f64,
+    #[output] pub doubled: f64,
     odometer: st::Motion::ODOMETER,
 }
 
@@ -691,6 +692,7 @@ impl Body for Trip {
         self.odometer.input.DELTA = self.stride;
         self.odometer.call(cx)?;
         self.distance = self.odometer.output.TOTAL;
+        self.doubled = self.odometer.DOUBLED(cx)?;
         Ok(())
     }
 }
@@ -700,9 +702,11 @@ impl Body for Trip {
 fn a_rust_block_holds_a_block_of_a_namespace() {
     // RU-39, IEC §6.9: a field `st::Motion::ODOMETER` holds the block ODOMETER of the namespace
     // Motion, declared `odometer : Motion.ODOMETER;`, whose binding lies in the module
-    // `st::Motion`: TRIP gives it DELTA = 1.5 and takes TOTAL = 0.0 + 1.5 = 1.5, at the task's first
-    // call at 0 ms. Catches a namespaced block's field refused or declared by its last name, and a
-    // binding outside its module.
+    // `st::Motion` and has the block's `PUBLIC` method DOUBLED: TRIP gives it DELTA = 1.5 and takes
+    // TOTAL = 0.0 + 1.5 = 1.5 and DOUBLED = 1.5 x 2 = 3.0, at the task's first call at 0 ms.
+    // Catches a namespaced block's field refused or declared by its last name, a binding outside its
+    // module, and a namespaced block's methods left out of its binding, as the block's name was
+    // compared without its namespace (G441).
     let root = custom_project(
         "rust-pous-structured-text-namespaced-block",
         &[
@@ -721,6 +725,9 @@ VAR_OUTPUT
     TOTAL : LREAL;
 END_VAR
 TOTAL := TOTAL + DELTA;
+METHOD PUBLIC DOUBLED : LREAL
+DOUBLED := TOTAL * 2.0;
+END_METHOD
 END_FUNCTION_BLOCK
 END_NAMESPACE
 
@@ -749,6 +756,7 @@ END_CONFIGURATION
         .scan(Duration::ZERO, &mut NoHooks)
         .expect("the scan runs");
     assert_eq!(program.value("MAIN.TRIP.DISTANCE"), Some(Value::LReal(1.5)));
+    assert_eq!(program.value("MAIN.TRIP.DOUBLED"), Some(Value::LReal(3.0)));
     assert_eq!(
         program.value("MAIN.TRIP.ODOMETER.TOTAL"),
         Some(Value::LReal(1.5))
