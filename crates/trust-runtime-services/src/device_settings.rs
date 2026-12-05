@@ -22,7 +22,10 @@ use trust_runtime_core::native::signature::TrustedKey;
 
 use crate::flash_record;
 
-/// The magic word of a settings record.
+/// The magic word of a settings record. It never changes: a later firmware adds settings as new
+/// fields of the same JSON object, and keeps `control.token` a text, so that an earlier firmware
+/// finds the newest record and refuses what it cannot read (specification 34 TARGET-02), where a
+/// record of another magic would be passed over for an older one.
 pub const MAGIC: [u8; 8] = *b"TRSTDS01";
 /// The bytes before a record's text: the magic, the sequence, the length and the CRC-32 of the text.
 pub const RECORD_HEADER_BYTES: usize = flash_record::HEADER_BYTES;
@@ -306,13 +309,7 @@ impl DeviceSettings {
                 "signing.trusted_keys: at most {MAX_TRUSTED_KEYS} keys"
             ));
         }
-        for key in &self.signing.trusted_keys {
-            if TrustedKey::parse(key).is_none() {
-                return Err(format!(
-                    "signing.trusted_keys: '{key}' is not 64 or 128 hexadecimal digits"
-                ));
-            }
-        }
+        self.trusted_keys()?;
         if let Some(crystal) = self.hardware.crystal_hz {
             let (low, high) = interfaces.crystal_hz;
             if crystal < low || crystal > high {
@@ -353,13 +350,22 @@ impl DeviceSettings {
         value
     }
 
-    /// The trusted keys; the check has made sure each is 64 or 128 hexadecimal digits.
-    #[must_use]
-    pub fn trusted_keys(&self) -> Vec<TrustedKey> {
+    /// The trusted keys (specification 44 §5.11).
+    ///
+    /// # Errors
+    ///
+    /// The first entry that is not 64 or 128 hexadecimal digits, as the check names it. A chip
+    /// stores only the keys it reads, so a chip meets one only in settings that a later firmware
+    /// stored, a key form of that firmware.
+    pub fn trusted_keys(&self) -> Result<Vec<TrustedKey>, String> {
         self.signing
             .trusted_keys
             .iter()
-            .filter_map(|key| TrustedKey::parse(key))
+            .map(|key| {
+                TrustedKey::parse(key).ok_or_else(|| {
+                    format!("signing.trusted_keys: '{key}' is not 64 or 128 hexadecimal digits")
+                })
+            })
             .collect()
     }
 }
@@ -469,18 +475,63 @@ pub fn encode(settings: &DeviceSettings, sequence: u32, capacity: usize) -> Opti
     flash_record::encode(&MAGIC, sequence, &text, capacity)
 }
 
-/// The settings and sequence of the record at the start of `sector`, `None` for an erased sector, a
-/// record that a write did not finish (its CRC-32 is wrong) and one whose text is not settings.
-#[must_use]
-pub fn decode(sector: &[u8]) -> Option<(u32, DeviceSettings)> {
-    let (sequence, text) = flash_record::decode(&MAGIC, sector)?;
-    Some((sequence, serde_json::from_slice(text).ok()?))
+/// A whole record whose settings this firmware cannot read, such as one that a later firmware
+/// stored with a setting this one does not know (specification 34 TARGET-02).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    /// Why, naming no value that the record holds.
+    pub why: String,
+    /// The record's control token, read from its JSON alone, so that a record the firmware cannot
+    /// read never lowers the access its owner set; `None` when the record names none.
+    pub token: Option<String>,
 }
 
-/// The newer of the two sectors' records, by its index (0 or 1) and with its sequence; `None` when
-/// neither holds one.
+/// The sequence of the whole record at the start of `sector`, with its settings, or why this
+/// firmware cannot read them; `None` for an erased sector and a record that a write did not finish
+/// (its CRC-32 is wrong).
 #[must_use]
-pub fn newest(sectors: [&[u8]; 2]) -> Option<(usize, u32, DeviceSettings)> {
+pub fn decode(sector: &[u8]) -> Option<(u32, Result<DeviceSettings, Unreadable>)> {
+    let (sequence, text) = flash_record::decode(&MAGIC, sector)?;
+    let settings = serde_json::from_slice(text).map_err(|error| Unreadable {
+        why: unreadable(&error),
+        token: stored_token(text),
+    });
+    Some((sequence, settings))
+}
+
+/// Why a record's text does not read as settings, quoting no value it holds, since a value may be a
+/// password or a token, which never leave the chip (TARGET-02). serde's own text names a setting
+/// this firmware does not know, one it misses or one given twice, or says why the text is no JSON;
+/// for a value of another form it would quote the value, so the reason says where the value is.
+fn unreadable(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    let names_only = ["unknown field", "missing field", "duplicate field"];
+    if error.classify() != serde_json::error::Category::Data
+        || names_only.iter().any(|start| text.starts_with(start))
+    {
+        text
+    } else {
+        format!(
+            "a value of a form this firmware does not read, at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    }
+}
+
+/// The text at `control.token` of a record whose settings this firmware cannot read; none when the
+/// record names none. Every firmware keeps `control.token` a text ([`MAGIC`]).
+fn stored_token(text: &[u8]) -> Option<String> {
+    let record: Value = serde_json::from_slice(text).ok()?;
+    record.pointer("/control/token")?.as_str().map(String::from)
+}
+
+/// The newer of the two sectors' whole records, by its index (0 or 1) and with its sequence;
+/// `None` when neither holds one. A newer record that this firmware cannot read is still the newer
+/// (specification 34 TARGET-02): the older one may hold a control token or trusted keys that its
+/// owner has since replaced.
+#[must_use]
+pub fn newest(sectors: [&[u8]; 2]) -> Option<(usize, u32, Result<DeviceSettings, Unreadable>)> {
     let read = |index: usize| {
         decode(sectors[index]).map(|(sequence, settings)| (index, sequence, settings))
     };
@@ -506,47 +557,94 @@ pub use crate::flash_record::SectorFlash as SettingsFlash;
 /// A device's settings store: its two sectors and the newest record they hold.
 pub struct SettingsStore {
     flash: alloc::boxed::Box<dyn SettingsFlash>,
-    newest: Option<(usize, u32, DeviceSettings)>,
+    newest: Option<(usize, u32, Result<DeviceSettings, Unreadable>)>,
+    /// A sector that the flash could not read, which may hold the newest record.
+    unread: Option<usize>,
 }
 
 impl SettingsStore {
-    /// The store over `flash`, with the newest record read from both sectors; a sector that cannot
-    /// be read holds none.
+    /// The store over `flash`, with the newest record read from both sectors. A sector that the
+    /// flash cannot read may hold the newest record, so the store remembers it, and the settings
+    /// cannot then be read (specification 34 TARGET-02).
     #[must_use]
     pub fn open(mut flash: alloc::boxed::Box<dyn SettingsFlash>) -> Self {
         let size = flash.sector_bytes();
-        let mut first = alloc::vec![0u8; size];
-        let mut second = alloc::vec![0u8; size];
-        if flash.read(0, &mut first).is_err() {
-            first.fill(0xFF);
+        let mut sectors = [alloc::vec![0u8; size], alloc::vec![0u8; size]];
+        let mut unread = None;
+        for (index, sector) in sectors.iter_mut().enumerate() {
+            if flash.read(index, sector).is_err() {
+                sector.fill(0xFF);
+                unread.get_or_insert(index);
+            }
         }
-        if flash.read(1, &mut second).is_err() {
-            second.fill(0xFF);
+        let newest = newest([&sectors[0], &sectors[1]]);
+        Self {
+            flash,
+            newest,
+            unread,
         }
-        let newest = newest([&first, &second]);
-        Self { flash, newest }
     }
 
-    /// The newest settings with their sequence.
+    /// The newest settings with their sequence; `None` when neither sector holds a record.
+    ///
+    /// # Errors
+    ///
+    /// Why the chip cannot read them (specification 34 TARGET-02): a sector that the flash cannot
+    /// read, or a newest record that this firmware cannot read, named by its sequence.
+    pub fn settings(&self) -> Result<Option<(u32, DeviceSettings)>, String> {
+        if let Some(sector) = self.unread {
+            return Err(format!(
+                "the flash cannot read sector {sector} of the device settings"
+            ));
+        }
+        match &self.newest {
+            None => Ok(None),
+            Some((_, sequence, Ok(settings))) => Ok(Some((*sequence, settings.clone()))),
+            Some((_, sequence, Err(unreadable))) => Err(format!(
+                "the stored settings of sequence {sequence} cannot be read: {}",
+                unreadable.why
+            )),
+        }
+    }
+
+    /// The control token that a request must carry (specification 11 §6.9.6): that of the newest
+    /// record the store reads, from its JSON alone when this firmware cannot read its settings, so
+    /// that such a record never lowers the access its owner set (specification 34 TARGET-02);
+    /// `None` when that record names none, or without a record.
     #[must_use]
-    pub fn settings(&self) -> Option<(u32, DeviceSettings)> {
-        self.newest
-            .as_ref()
-            .map(|(_, sequence, settings)| (*sequence, settings.clone()))
+    pub fn control_token(&self) -> Option<String> {
+        match self.newest.as_ref()? {
+            (_, _, Ok(settings)) => settings.control.token.clone(),
+            (_, _, Err(unreadable)) => unreadable.token.clone(),
+        }
     }
 
-    /// Writes `settings` into the sector that does not hold the newest record, with the next
-    /// sequence, and reads it back; the record before it stays whole until this one is, so a write
-    /// that power ends leaves the settings before it. Returns the sequence.
+    /// The keys whose signatures the chip trusts, those of the newest settings (specification 44
+    /// §5.11); none without settings.
+    ///
+    /// # Errors
+    ///
+    /// Why the chip cannot read them: a sector of the settings, the newest record, or an entry of
+    /// its list.
+    pub fn trusted_keys(&self) -> Result<Vec<TrustedKey>, String> {
+        self.settings()?
+            .map_or(Ok(Vec::new()), |(_, settings)| settings.trusted_keys())
+    }
+
+    /// Writes `settings` with the next sequence into the sector that the flash could not read, or
+    /// else the one that does not hold the newest record, and reads it back; the record before it
+    /// stays whole until this one is, so a write that power ends leaves the settings before it.
+    /// Returns the sequence.
     ///
     /// # Errors
     ///
     /// Settings longer than a sector, and a flash failure or a read-back that differs.
     pub fn store(&mut self, settings: &DeviceSettings) -> Result<u32, String> {
         let size = self.flash.sector_bytes();
-        let (sector, sequence) = self.newest.as_ref().map_or((0, 1), |(index, sequence, _)| {
+        let (other, sequence) = self.newest.as_ref().map_or((0, 1), |(index, sequence, _)| {
             (1 - index, sequence.wrapping_add(1))
         });
+        let sector = self.unread.unwrap_or(other);
         let mut record = encode(settings, sequence, size).ok_or_else(|| too_long(size))?;
         record.resize(record.len().next_multiple_of(4).min(size), 0xFF);
         self.flash
@@ -562,7 +660,8 @@ impl SettingsStore {
         if read != record {
             return Err("the programmed bytes do not read back as written".into());
         }
-        self.newest = Some((sector, sequence, settings.clone()));
+        self.newest = Some((sector, sequence, Ok(settings.clone())));
+        self.unread = None;
         Ok(sequence)
     }
 }

@@ -718,7 +718,8 @@ pub trait DevicePort {
     ///
     /// # Errors
     ///
-    /// The text of a flash that cannot be read.
+    /// Why the device cannot read them: a flash that cannot be read, or a newest record that its
+    /// firmware cannot read (specification 34 TARGET-02).
     fn device_settings(&self) -> Result<Option<(u32, DeviceSettings)>, String> {
         Ok(None)
     }

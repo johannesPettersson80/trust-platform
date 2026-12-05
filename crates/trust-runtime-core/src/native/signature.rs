@@ -37,15 +37,22 @@ pub const ED25519PH: u32 = 2;
 /// (specification 44 §5.11).
 pub const ED25519PH_SLH_DSA: u32 = 3;
 
-/// A key that a device trusts (specification 44 §5.11): a signer's Ed25519 public key alone, which
-/// trusts the images it signs with algorithm 2 or 3, or with the signer's SLH-DSA-SHA2-128s public
-/// key, which trusts only the images of algorithm 3 that both keys sign.
+/// An entry of the list of keys that a device trusts (specification 44 §5.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrustedKey {
-    /// The Ed25519 public key.
-    pub ed25519: [u8; 32],
-    /// The SLH-DSA-SHA2-128s public key of a signer trusted only with both keys.
-    pub slh_dsa: Option<[u8; slh_dsa::PUBLIC_KEY_BYTES]>,
+pub enum TrustedKey {
+    /// A signer's Ed25519 public key alone, which trusts the images it signs with algorithm 2 or 3,
+    /// or with the signer's SLH-DSA-SHA2-128s public key, which trusts only the images of algorithm
+    /// 3 that both keys sign.
+    Signer {
+        /// The Ed25519 public key.
+        ed25519: [u8; 32],
+        /// The SLH-DSA-SHA2-128s public key of a signer trusted only with both keys.
+        slh_dsa: Option<[u8; slh_dsa::PUBLIC_KEY_BYTES]>,
+    },
+    /// An entry the device cannot read, with why, such as a key form of a later firmware: a device
+    /// whose list holds one admits no image, since a list read in part could trust fewer signers
+    /// than its owner set, or none, and then check no signature.
+    Unreadable(&'static str),
 }
 
 impl TrustedKey {
@@ -70,17 +77,23 @@ impl TrustedKey {
             key.copy_from_slice(&bytes[32..]);
             key
         });
-        Some(Self { ed25519, slh_dsa })
+        Some(Self::Signer { ed25519, slh_dsa })
     }
 
     /// Whether this key trusts an image whose `SIGN` claims `claim`: its Ed25519 key is the
-    /// image's, and so is its SLH-DSA key when it has one.
+    /// image's, and so is its SLH-DSA key when it has one. An entry the device cannot read trusts
+    /// none.
     fn trusts(&self, claim: &Claim<'_>) -> bool {
-        self.ed25519 == claim.key
-            && match self.slh_dsa {
-                None => true,
-                Some(key) => claim.slh_dsa.as_ref().is_some_and(|part| part.key == key),
+        match self {
+            Self::Signer { ed25519, slh_dsa } => {
+                *ed25519 == claim.key
+                    && match slh_dsa {
+                        None => true,
+                        Some(key) => claim.slh_dsa.as_ref().is_some_and(|part| part.key == *key),
+                    }
             }
+            Self::Unreadable(_) => false,
+        }
     }
 }
 
@@ -331,18 +344,21 @@ pub enum SignatureError {
     Invalid,
     /// The device trusts keys, and the image is unsigned or signed by a key it does not trust.
     Untrusted,
+    /// The device's list holds an entry it cannot read, named here, and it admits no image.
+    Unreadable(&'static str),
 }
 
 /// Checks the signature of `image` against the keys `trusted` the device trusts (specification 44
 /// §5.11): a malformed `SIGN` is refused on every device; a device that trusts no key checks nothing
 /// more, because with no key to trust a signature proves nothing that the record's hash (§10.2,
 /// step 1) does not; a device that trusts keys admits only an image signed by one of them whose
-/// signature verifies over every byte before `SIGN`, and judges the key before it verifies.
+/// signature verifies over every byte before `SIGN`, and judges the key before it verifies; a
+/// device whose list holds an entry it cannot read admits no image.
 ///
 /// # Errors
 ///
-/// The [`SignatureError`] of a malformed section, a signer the device does not trust, or a
-/// signature that does not verify.
+/// The [`SignatureError`] of a list the device cannot read, a malformed section, a signer the
+/// device does not trust, or a signature that does not verify.
 pub fn check(image: &Image<'_>, trusted: &[TrustedKey]) -> Result<(), SignatureError> {
     check_with(image, trusted, None)
 }
@@ -375,6 +391,12 @@ fn check_with(
     trusted: &[TrustedKey],
     prehash: Option<Prehash>,
 ) -> Result<(), SignatureError> {
+    if let Some(why) = trusted.iter().find_map(|key| match key {
+        TrustedKey::Unreadable(why) => Some(*why),
+        TrustedKey::Signer { .. } => None,
+    }) {
+        return Err(SignatureError::Unreadable(why));
+    }
     let claim = claim(image)?;
     if trusted.is_empty() {
         return Ok(());

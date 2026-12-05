@@ -206,7 +206,7 @@ fn a_runtime_without_device_settings_refuses_them() {
 #[test]
 fn status_reports_the_platforms_signature_check() {
     use trust_runtime_core::native::signature::TrustedKey;
-    static KEYS: [TrustedKey; 1] = [TrustedKey {
+    static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
         ed25519: [7; 32],
         slh_dsa: None,
     }];

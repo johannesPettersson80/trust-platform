@@ -20,7 +20,7 @@ use crate::tests::runner_ports::{ms, Fixture, TestPlatform};
 use crate::transfer::TransferSession;
 
 /// The key the device trusts, so that its loop does the work on an image upload's signature.
-static KEYS: [TrustedKey; 1] = [TrustedKey {
+static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
     ed25519: [9; 32],
     slh_dsa: None,
 }];
@@ -48,11 +48,50 @@ fn hex(bytes: &[u8]) -> String {
 /// when none fits, which would hold the next scan back for all of the work.
 #[test]
 fn a_program_whose_scans_leave_no_time_lets_the_owed_work_take_a_step_after_each_boundary() {
+    let (answered, scans) = replies_while_uploading(&KEYS);
+    let mut expected = vec![Vec::new(), vec![json!(2)]];
+    expected.extend((0..8).map(|_| Vec::new()));
+    expected.push(vec![json!(3)]);
+    assert_eq!(answered, expected, "the replies of each pass");
+    assert_eq!(
+        scans,
+        (1..=11).map(|scan| scan * 10).collect::<Vec<u128>>(),
+        "a scan in every pass"
+    );
+}
+
+/// A chip whose list of trusted keys holds an entry it cannot read admits no image, so it does none
+/// of the work on an upload's signature, as a chip that trusts no key does none (specification 44
+/// §5.11). Without the work, nothing holds the requests back but the boundary: the first pass holds
+/// the part and `status` back for the due boundary and scans, and each later pass, its boundary
+/// due again, lets one request through, so `status` is answered in the third pass, where the work
+/// held it back until the eleventh. Wrong behaviour caught: a chip that hashed and verified the
+/// signature of an image that its check then refuses for the unreadable entry, holding every
+/// request, `stop` among them, back for the whole verification.
+#[test]
+fn a_chip_that_cannot_read_a_trusted_key_does_none_of_the_work() {
+    static UNREADABLE: [TrustedKey; 1] = [TrustedKey::Unreadable("a key form of a later firmware")];
+    let expected = vec![Vec::new(), vec![json!(2)], vec![json!(3)]];
+    for (what, keys) in [
+        ("no trusted key", &[][..]),
+        ("an unreadable entry", &UNREADABLE[..]),
+    ] {
+        let (answered, scans) = replies_while_uploading(keys);
+        assert_eq!(answered, expected, "the replies of each pass, {what}");
+        assert_eq!(scans, vec![10, 20, 30], "a scan in every pass, {what}");
+    }
+}
+
+/// The ids that each pass answers, and the times of the scans, while a device that trusts `keys`
+/// takes the upload of a 1,000-byte image in one part and is asked for its `status`, both sent at
+/// 10 ms, when a boundary is due, on a program whose scans take the board probe's whole cycle of
+/// 10 ms; until `status` is answered, or 20 passes.
+fn replies_while_uploading(keys: &'static [TrustedKey]) -> (Vec<Vec<Value>>, Vec<u128>) {
     let fixture = Fixture::with_frames_of(8_192);
     let defaults = TestPlatform::default();
     let platform = TestPlatform {
         device_descriptor: trust_runtime_core::deployment::DeviceDescriptor {
-            trusted_keys: &KEYS,
+            trusted_keys: keys,
             ..defaults.device_descriptor.clone()
         },
         ..defaults
@@ -117,15 +156,7 @@ fn a_program_whose_scans_leave_no_time_lets_the_owed_work_take_a_step_after_each
             break;
         }
     }
-    let mut expected = vec![Vec::new(), vec![json!(2)]];
-    expected.extend((0..8).map(|_| Vec::new()));
-    expected.push(vec![json!(3)]);
-    assert_eq!(answered, expected, "the replies of each pass");
-    assert_eq!(
-        fixture.take_scan_times(),
-        (1..=11).map(|scan| scan * 10).collect::<Vec<u128>>(),
-        "a scan in every pass"
-    );
+    (answered, fixture.take_scan_times())
 }
 
 /// The instant `value` milliseconds after the clock's origin.
