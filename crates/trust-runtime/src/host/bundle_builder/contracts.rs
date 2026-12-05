@@ -19,7 +19,8 @@ pub struct BundleBuildReport {
     pub image_bytes: usize,
     /// The memory figure the image carries.
     pub figure: trust_runtime_core::native::image::MemoryFigure,
-    /// The public key that signed the image, hexadecimal (specification 44 §5.11).
+    /// The public key that signed the image as a device's list of trusted keys takes it: 64
+    /// hexadecimal digits for an Ed25519 key alone, 128 for a key of both (specification 44 §5.11).
     pub signer: String,
     /// Hash-bound OpenOT definition generated when the source set declares OpenOT data.
     pub openot_definition_path: Option<PathBuf>,

@@ -552,3 +552,20 @@ fn mqtts_tls_handshake_result() {
         .any(|warning| warning.contains("TLS handshake failed")));
     server.join().expect("join plaintext server");
 }
+
+/// Specification 11, 6.9.6: the probe of an MQTTS port offers the hybrid post-quantum key exchange
+/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. Catches a probe on the platform's
+/// own TLS library, whose groups differ from system to system (checklist G449b).
+#[test]
+fn the_mqtts_probe_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let recorder = ClientHelloRecorder::start();
+    let stream = connect(recorder.address(), Duration::from_secs(10)).expect("reach the recorder");
+    let outcome = probe_mqtts_tls(recorder.address(), stream);
+    assert_eq!(
+        outcome.source, "tcp_connect",
+        "the recorder answers no handshake"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}

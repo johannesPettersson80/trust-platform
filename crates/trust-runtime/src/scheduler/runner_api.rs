@@ -279,7 +279,17 @@ impl<C: Clock + Clone> ResourceRunner<C> {
         let Some(loader) = self.program_loader.as_mut() else {
             return Ok(false);
         };
-        let started = loader(&mut self.runtime, mode)?;
+        // The screens read the exchange that the resource's handle shares, which the program's
+        // `Hmi.Display` calls serve (specification 39 §18 phase 5). The loader puts a new runtime
+        // in the slot, so the exchange goes to it, as it went to the program before it: also when
+        // the new program fails to start after the slot changed, so that the next load finds it.
+        // Sharing it withdraws the method commands queued for the program that stopped (§21.2).
+        let exchange = self.runtime.hmi_exchange();
+        let loaded = loader(&mut self.runtime, mode);
+        if let Some(exchange) = exchange {
+            self.runtime.set_hmi_exchange(exchange);
+        }
+        let started = loaded?;
         self.cycle_interval = started.cycle_interval;
         self.runtime.set_cycle_interval(self.cycle_interval);
         self.timing = self.timing_of_loaded(started.simulation.is_some(), started.time_scale);

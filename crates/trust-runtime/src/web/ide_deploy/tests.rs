@@ -5,34 +5,57 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 
+mod hmi;
+
 /// The image that the fake build gives, base64.
 const IMAGE_B64: &str = "aW1hZ2U=";
 
 /// A runtime that answers `status` with the next of its states, holding the last one, and records
 /// each request it is given. A state written `!<error>` is a `status` that fails with the error.
+/// Each `status` takes `status_takes` of the task's clock, `time`; every other request takes none.
 struct FakeRuntime {
     platform: &'static str,
     /// The `program_control` that `status` reports; `None` for an older runtime that reports none.
     program_control: Option<&'static str>,
     states: RefCell<Vec<(&'static str, Option<&'static str>)>>,
+    /// The answer to the check of a deployment; `None` for a runtime without the check.
+    check_answer: Option<Value>,
     deploy_answer: Value,
     /// The requests that fail, each with its error.
     failing: Vec<(&'static str, &'static str)>,
     requests: RefCell<Vec<String>>,
+    status_takes: Duration,
+    time: Cell<Duration>,
 }
 
 impl FakeRuntime {
-    /// A runtime on `platform` whose `status` reports `states` in turn, each without a fault, and
-    /// whose deployment answers `deploy_answer`.
+    /// A runtime on `platform` whose `status` reports `states` in turn, each without a fault and
+    /// at once, which admits the deployment when it checks it, and whose deployment answers
+    /// `deploy_answer`.
     fn new(platform: &'static str, states: &[&'static str], deploy_answer: Value) -> Self {
         Self {
             platform,
             program_control: Some("keeps_control"),
             states: RefCell::new(states.iter().map(|state| (*state, None)).collect()),
+            check_answer: Some(json!({ "ok": true })),
             deploy_answer,
             failing: Vec::new(),
             requests: RefCell::new(Vec::new()),
+            status_takes: Duration::ZERO,
+            time: Cell::new(Duration::ZERO),
         }
+    }
+
+    /// The runtime with the check of a deployment answering `answer`, or without the check.
+    fn with_check(mut self, answer: Option<Value>) -> Self {
+        self.check_answer = answer;
+        self
+    }
+
+    /// The runtime with each `status` taking `duration` to answer.
+    fn answering_status_in(mut self, duration: Duration) -> Self {
+        self.status_takes = duration;
+        self
     }
 
     /// The runtime with its `status` reporting `program_control`, or none.
@@ -41,7 +64,8 @@ impl FakeRuntime {
         self
     }
 
-    /// The runtime with its `request` (`shutdown`, `restart` or `deploy`) failing with `error`.
+    /// The runtime with its `request` (`shutdown`, `restart`, `check` or `deploy`) failing with
+    /// `error`.
     fn failing(mut self, request: &'static str, error: &'static str) -> Self {
         self.failing.push((request, error));
         self
@@ -70,6 +94,7 @@ impl DeployTarget for FakeRuntime {
         }
         match request_type {
             "status" => {
+                self.time.set(self.time.get() + self.status_takes);
                 let mut states = self.states.borrow_mut();
                 let (state, fault) = if states.len() > 1 {
                     states.remove(0)
@@ -91,12 +116,39 @@ impl DeployTarget for FakeRuntime {
         }
     }
 
+    fn check(&self, request: Value) -> Result<Option<Value>, String> {
+        self.requests.borrow_mut().push(format!("check {request}"));
+        match self.failure("check") {
+            Some(error) => Err(error),
+            None => Ok(self.check_answer.clone()),
+        }
+    }
+
     fn deploy(&self, request: Value) -> Result<Value, String> {
         self.requests.borrow_mut().push(format!("deploy {request}"));
         match self.failure("deploy") {
             Some(error) => Err(error),
             None => Ok(self.deploy_answer.clone()),
         }
+    }
+}
+
+/// The task's clock in a test: the runtime's `time`, which each pause moves on, and the number of
+/// pauses, each of which must be the 100 ms of the specification.
+struct FakeClock<'a> {
+    time: &'a Cell<Duration>,
+    pauses: u32,
+}
+
+impl Clock for FakeClock<'_> {
+    fn now(&self) -> Duration {
+        self.time.get()
+    }
+
+    fn pause(&mut self, duration: Duration) {
+        assert_eq!(duration, Duration::from_millis(100));
+        self.pauses += 1;
+        self.time.set(self.time.get() + duration);
     }
 }
 
@@ -108,24 +160,59 @@ fn deploy_request() -> String {
     )
 }
 
-/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the targets it was
-/// asked to build for, the lines it wrote and the pauses it made.
+/// The check of the deployment that the task asks for: the body of [`deploy_request`].
+fn check_request() -> String {
+    format!(
+        "check {}",
+        json!({ "program_tpi_b64": IMAGE_B64, "restart": "cold" })
+    )
+}
+
+/// The outcome of a deployment to `runtime` whose build gives [`IMAGE_B64`], the message that
+/// ended it, whether it offers to accept broken bindings, the targets it was asked to build for,
+/// the lines it wrote, the pauses it made and the time it took.
 struct Run {
     outcome: Result<(), String>,
+    acceptable: bool,
     built_for: Vec<String>,
     log: Vec<String>,
     pauses: u32,
+    took: Duration,
+}
+
+/// How a test starts the task: whether its build fails, the project's HMI bundle, why that bundle
+/// cannot be read, and whether the deployment accepts broken bindings.
+#[derive(Default)]
+struct Start {
+    build_fails: bool,
+    hmi: Option<Value>,
+    hmi_unreadable: Option<&'static str>,
+    accept_broken_bindings: bool,
 }
 
 fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
+    run_started(
+        runtime,
+        Start {
+            build_fails,
+            ..Start::default()
+        },
+    )
+}
+
+fn run_started(runtime: &FakeRuntime, start: Start) -> Run {
     let mut built_for = Vec::new();
     let mut log = Vec::new();
-    let pauses = Cell::new(0);
+    let mut clock = FakeClock {
+        time: &runtime.time,
+        pauses: 0,
+    };
     let outcome = run_deploy(
         runtime,
+        start.accept_broken_bindings,
         &mut |target: &str| {
             built_for.push(target.to_string());
-            if build_fails {
+            if start.build_fails {
                 Err(String::from("the build failed with exit code 1"))
             } else {
                 Ok(BuiltProgram {
@@ -133,27 +220,33 @@ fn run(runtime: &FakeRuntime, build_fails: bool) -> Run {
                 })
             }
         },
-        &mut |line: &str| log.push(line.to_string()),
-        &mut |pause: Duration| {
-            assert_eq!(pause, Duration::from_millis(100));
-            pauses.set(pauses.get() + 1);
+        &mut || match start.hmi_unreadable {
+            Some(reason) => Err(reason.to_string()),
+            None => Ok(start.hmi.clone()),
         },
+        &mut |line: &str| log.push(line.to_string()),
+        &mut clock,
     );
     Run {
-        outcome,
+        acceptable: outcome
+            .as_ref()
+            .is_err_and(|failure| failure.bindings_acceptable),
+        outcome: outcome.map_err(|failure| failure.message),
         built_for,
         log,
-        pauses: pauses.get(),
+        pauses: clock.pauses,
+        took: runtime.time.get(),
     }
 }
 
 #[test]
 fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() {
-    // Steps 1 to 5: the status names the build target, the build comes first, the program is stopped and
-    // reported stopped before the image is deployed with a cold restart, and the task waits until
-    // the new program runs. Wrong behaviour: the deployment sent to a running program (which the
-    // runtime refuses), sent before the stop is reported, carrying sources or another restart, or
-    // the task ending before the program runs.
+    // Steps 1 to 6: the status names the build target, the build comes first, the runtime checks
+    // the deployment before its program is stopped, the program is stopped and reported stopped
+    // before the image is deployed with a cold restart, and the task waits until the new program
+    // runs. Wrong behaviour: the deployment sent to a running program (which the runtime refuses),
+    // sent before the stop is reported, carrying sources or another restart, the check left out or
+    // asked after the stop, or the task ending before the program runs.
     let runtime = FakeRuntime::new(
         "linux-x86_64",
         &["running", "running", "stopped", "stopped", "running"],
@@ -166,6 +259,7 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
         runtime.requests(),
         vec![
             "status".to_string(),
+            check_request(),
             "shutdown".to_string(),
             "status".to_string(),
             "status".to_string(),
@@ -183,6 +277,7 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
         vec![
             "The runtime runs on linux-x86_64, and its program is running.",
             "Building the project for x86_64...",
+            "Checking the deployment with the runtime...",
             "Stopping the runtime's program...",
             "Installing the new program...",
             "Starting the new program (cold)...",
@@ -193,7 +288,7 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
 
 #[test]
 fn a_stopped_program_is_deployed_without_a_stop() {
-    // Step 3: a runtime that reports its program stopped is not stopped again. Wrong behaviour: a
+    // Step 4: a runtime that reports its program stopped is not stopped again. Wrong behaviour: a
     // `shutdown` sent to it.
     let runtime = FakeRuntime::new(
         "linux-aarch64",
@@ -205,7 +300,12 @@ fn a_stopped_program_is_deployed_without_a_stop() {
     assert_eq!(run.built_for, vec!["aarch64"]);
     assert_eq!(
         runtime.requests(),
-        vec!["status".to_string(), deploy_request(), "status".to_string()]
+        vec![
+            "status".to_string(),
+            check_request(),
+            deploy_request(),
+            "status".to_string()
+        ]
     );
 }
 
@@ -224,9 +324,10 @@ fn a_failed_build_leaves_the_program_running() {
 
 #[test]
 fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
-    // A refused deployment writes nothing, so the task starts the program that ran before again
-    // with `restart warm`, and ends with the refusal. Wrong behaviour: the plant left stopped, the
-    // old program started cold (its RETAIN variables lost), or the refusal reported as a success.
+    // A deployment that the runtime refuses after its check passed, as when something changed in
+    // between, writes nothing, so the task starts the program that ran before again with `restart
+    // warm`, and ends with the refusal. Wrong behaviour: the plant left stopped, the old program
+    // started cold (its RETAIN variables lost), or the refusal reported as a success.
     let runtime = FakeRuntime::new(
         "linux-x86_64",
         &["running", "stopped"],
@@ -239,10 +340,12 @@ fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
             "the runtime refused the deployment: deploy signature required"
         ))
     );
+    assert!(!run.acceptable, "only broken bindings may be accepted");
     assert_eq!(
         runtime.requests(),
         vec![
             "status".to_string(),
+            check_request(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
@@ -269,15 +372,16 @@ fn a_refused_deployment_to_a_stopped_program_starts_nothing() {
     );
     assert_eq!(
         runtime.requests(),
-        vec!["status".to_string(), deploy_request()]
+        vec!["status".to_string(), check_request(), deploy_request()]
     );
 }
 
 #[test]
 fn a_program_that_does_not_stop_within_ten_seconds_gets_no_deployment() {
-    // Step 3: the task asks 100 times, 100 ms apart, then ends with the state, and nothing is
-    // deployed. Wrong behaviour: a deployment sent to a program that still runs, or a wait without
-    // end.
+    // Step 4: with answers that take no time, the task asks at 0 s, 0.1 s and so on, 100 ms apart,
+    // until the answer at 10 s, the first once the 10 seconds have ended: 101 questions and 100
+    // pauses. It then ends with the state, and nothing is deployed. Wrong behaviour: a deployment
+    // sent to a program that still runs, or a wait without end.
     let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }));
     let run = run(&runtime, false);
     assert_eq!(
@@ -287,14 +391,19 @@ fn a_program_that_does_not_stop_within_ten_seconds_gets_no_deployment() {
         ))
     );
     assert_eq!(run.pauses, 100);
+    assert_eq!(run.took, Duration::from_secs(10));
     let requests = runtime.requests();
-    assert_eq!(requests.len(), 102, "status, shutdown and 100 polls");
+    assert_eq!(
+        requests.len(),
+        104,
+        "status, check, shutdown and 101 questions"
+    );
     assert!(!requests.iter().any(|request| request.starts_with("deploy")));
 }
 
 #[test]
 fn a_new_program_that_does_not_run_ends_the_task_with_its_state_and_fault() {
-    // Step 5: a program that faults when it starts ends the task with the state and the fault that
+    // Step 6: a program that faults when it starts ends the task with the state and the fault that
     // the runtime reports. Wrong behaviour: the task reporting a deployment whose program never
     // ran as a success.
     let runtime = FakeRuntime::new("linux-x86_64", &["stopped"], json!({ "ok": true }));
@@ -364,6 +473,53 @@ fn the_target_is_a_computers_arch_or_a_devices_board() {
 }
 
 #[test]
+fn the_task_deploys_the_image_its_build_wrote_for_the_target_not_the_one_the_report_names() {
+    // Step 4: the task deploys the image that its build wrote for the runtime's target,
+    // `build/program.<triple>.tpi` (specification 11 §6.8.1d; the ESP32-C6's triple is
+    // `riscv32imac-unknown-none-elf` and the STM32U5A9's `thumbv8m.main-none-eabihf`,
+    // specification 44 §4.4). A Build for this computer that ran after the task's build leaves
+    // `build/build.json` naming `program.tpi`. Wrong behaviour: the task takes the image that the
+    // shared report names, and sends a board this computer's image (G399).
+    use base64::Engine as _;
+
+    let project = trust_test_support::unique_temp_path("ide-deploy-target-image");
+    std::fs::create_dir_all(project.join("build")).expect("create the build folder");
+    std::fs::write(
+        project.join("build/program.riscv32imac-unknown-none-elf.tpi"),
+        b"the board's image",
+    )
+    .expect("write the board's image");
+    std::fs::write(project.join("program.tpi"), b"this computer's image")
+        .expect("write this computer's image");
+    std::fs::write(
+        project.join("build/build.json"),
+        json!({
+            "command": "build",
+            "target": "x86_64-unknown-linux-gnu",
+            "image": project.join("program.tpi").display().to_string(),
+        })
+        .to_string(),
+    )
+    .expect("write the later build's report");
+
+    let built = built_image(&project, "esp32c6").expect("the board's image");
+    assert_eq!(built.image_b64, STANDARD.encode(b"the board's image"));
+    // No image was built for the STM32U5A9, whatever the report names. The path is formed as the
+    // task forms it, one part at a time, so that it names the file with this system's separator.
+    let missing = project
+        .join("build")
+        .join("program.thumbv8m.main-none-eabihf.tpi");
+    let error = built_image(&project, "stm32u5a9")
+        .err()
+        .expect("no image for the STM32U5A9");
+    assert!(
+        error.starts_with(&format!("cannot read {}: ", missing.display())),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+#[test]
 fn a_runtime_whose_stop_ends_its_process_gets_nothing_stopped_or_built() {
     // Step 1: a runtime that reports `program_control` other than `keeps_control`, or none, ends
     // its process at `shutdown` (specification 11, `status`), so its running program is not
@@ -395,7 +551,7 @@ fn a_runtime_whose_stop_ends_its_process_gets_nothing_stopped_or_built() {
 
 #[test]
 fn a_stop_that_the_runtime_does_not_answer_ends_the_task_with_the_state_it_then_reports() {
-    // Step 3: a `shutdown` that fails ends the task with the error and the state that the runtime
+    // Step 4: a `shutdown` that fails ends the task with the error and the state that the runtime
     // reports when asked once more, and nothing is deployed or restarted. Wrong behaviour: "did not
     // stop" said of a program that the stop did reach (here it reports stopped), or a deployment
     // sent after a failed stop.
@@ -412,12 +568,20 @@ fn a_stop_that_the_runtime_does_not_answer_ends_the_task_with_the_state_it_then_
             "the runtime did not answer the stop: no response within 5000 ms; its program is stopped"
         ))
     );
-    assert_eq!(runtime.requests(), vec!["status", "shutdown", "status"]);
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            check_request(),
+            "shutdown".to_string(),
+            "status".to_string()
+        ]
+    );
 }
 
 #[test]
 fn a_deployment_without_an_answer_starts_nothing_again() {
-    // Step 4: a deployment whose answer does not come may have been installed, so the task starts
+    // Step 5: a deployment whose answer does not come may have been installed, so the task starts
     // nothing again and ends with the error and the state that the runtime then reports. Wrong
     // behaviour: the error reported as a refusal and the program started again warm, which may be
     // the new program that the runtime installed and started.
@@ -439,6 +603,7 @@ fn a_deployment_without_an_answer_starts_nothing_again() {
         runtime.requests(),
         vec![
             "status".to_string(),
+            check_request(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
@@ -470,7 +635,7 @@ fn a_refusal_whose_warm_restart_fails_says_both() {
 
 #[test]
 fn a_runtime_that_stops_answering_while_the_task_waits_is_reported_so() {
-    // Step 5: a `status` that fails while the task waits counts as the state "not answering" with
+    // Step 6: a `status` that fails while the task waits counts as the state "not answering" with
     // the error, so the task never reports a state that the runtime reported before. Wrong
     // behaviour: "it is stopped" said of a runtime that no longer answers.
     let runtime = FakeRuntime::new(
@@ -487,4 +652,137 @@ fn a_runtime_that_stops_answering_while_the_task_waits_is_reported_so() {
         ))
     );
     assert_eq!(run.pauses, 100);
+}
+
+#[test]
+fn a_deployment_that_the_runtime_refuses_when_it_checks_it_stops_nothing() {
+    // Step 3: the runtime checks the deployment while its program runs, and a refusal ends the task
+    // before anything is stopped, with the refusal, so the program keeps running. Here a runtime
+    // without a project folder and one whose policy requires a signed deployment. Wrong behaviour:
+    // the refusal coming only after the stop, so the plant restarts warm and its non-RETAIN values
+    // reset (G420).
+    for refusal in [
+        "project folder unavailable",
+        "signed deploy required by runtime.deploy.require_signed",
+    ] {
+        let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }))
+            .with_check(Some(json!({ "ok": false, "error": refusal })));
+        let run = run(&runtime, false);
+        assert_eq!(
+            run.outcome,
+            Err(format!(
+                "the runtime refused the deployment when it checked it: {refusal}; nothing was \
+                 stopped or deployed"
+            ))
+        );
+        assert_eq!(
+            runtime.requests(),
+            vec!["status".to_string(), check_request()],
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn a_check_that_the_runtime_does_not_answer_stops_nothing() {
+    // Step 3: a check whose answer does not come ends the task with the error before anything is
+    // stopped. Wrong behaviour: the program stopped without knowing whether the runtime would take
+    // the deployment.
+    let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }))
+        .failing("check", "proxy request failed: timed out");
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime did not answer the check of the deployment: proxy request failed: timed \
+             out; nothing was stopped or deployed"
+        ))
+    );
+    assert_eq!(
+        runtime.requests(),
+        vec!["status".to_string(), check_request()]
+    );
+}
+
+#[test]
+fn a_runtime_without_the_check_is_named_so_and_deployed_to() {
+    // Step 3: a runtime of an earlier release has no check; the task says so in its output and goes
+    // on, so such a runtime refuses only at step 5. Wrong behaviour: a deployment to an older
+    // runtime refused because it cannot check, or the output silent about the later refusal.
+    let runtime = FakeRuntime::new(
+        "linux-x86_64",
+        &["running", "stopped", "running"],
+        json!({ "ok": true }),
+    )
+    .with_check(None);
+    let run = run(&runtime, false);
+    assert_eq!(run.outcome, Ok(()));
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            check_request(),
+            "shutdown".to_string(),
+            "status".to_string(),
+            deploy_request(),
+            "status".to_string(),
+        ]
+    );
+    assert_eq!(
+        run.log[3],
+        "The runtime cannot check a deployment, as a runtime of an earlier release cannot, so it \
+         can refuse the deployment only after its program has stopped."
+    );
+}
+
+#[test]
+fn a_wait_lasts_ten_seconds_however_long_the_runtime_takes_to_answer() {
+    // Step 4 and the waits' rule: each `status` takes 5 seconds, the most that another runtime has
+    // to answer. Worked by hand: the first status answers at 5 s; the wait begins then and ends at
+    // 15 s; its first answer comes at 10 s, the pause takes it to 10.1 s, and the second answer, at
+    // 15.1 s, is the first once the wait has ended, so the task ends at 15.1 s after two questions
+    // and one pause. Wrong behaviour: a wait that counts its questions, here 100 of 5.1 s each, so
+    // the task holds the runtime stopped, or still running, for minutes (G420).
+    let runtime = FakeRuntime::new("linux-x86_64", &["running"], json!({ "ok": true }))
+        .answering_status_in(Duration::from_secs(5));
+    let run = run(&runtime, false);
+    assert_eq!(
+        run.outcome,
+        Err(String::from(
+            "the runtime's program did not stop within 10 seconds: it is running"
+        ))
+    );
+    assert_eq!(
+        runtime.requests(),
+        vec![
+            "status".to_string(),
+            check_request(),
+            "shutdown".to_string(),
+            "status".to_string(),
+            "status".to_string(),
+        ]
+    );
+    assert_eq!((run.pauses, run.took), (1, Duration::from_millis(15_100)));
+}
+
+#[test]
+fn another_runtime_that_answers_the_check_with_404_has_no_check() {
+    // Step 3: a runtime of an earlier release answers the check's route with 404, its answer to a
+    // route it does not have, which no answer of the check has; every other answer is the check's,
+    // a refusal included. Wrong behaviour: an older runtime's 404 taken for a refusal, so that the
+    // IDE could no longer deploy to it, or a refusal such as a runtime without a project folder
+    // (400) taken for a missing check, so that it comes only after the stop.
+    use super::targets::check_answer;
+    let missing = json!({ "ok": false, "error": "invalid remote response" });
+    let folder = json!({ "ok": false, "error": "project folder unavailable" });
+    assert_eq!(check_answer(404, missing), None);
+    assert_eq!(check_answer(400, folder.clone()), Some(folder));
+    assert_eq!(
+        check_answer(200, json!({ "ok": true })),
+        Some(json!({ "ok": true }))
+    );
+    assert_eq!(
+        check_answer(403, json!({ "error": "forbidden" })),
+        Some(json!({ "ok": false, "error": "forbidden" }))
+    );
 }

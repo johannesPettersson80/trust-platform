@@ -128,18 +128,37 @@ pub fn apply_deploy(
     bundle_root: &Path,
     request: DeployRequest,
 ) -> Result<DeployResult, RuntimeError> {
-    if !bundle_root.is_dir() {
-        return Err(RuntimeError::ControlError(
-            format!("project folder not found: {}", bundle_root.display()).into(),
-        ));
-    }
-    preflight_deploy(bundle_root, &request)?;
-    let payload = deploy_payload(&request)?;
+    let payload = checked_payload(bundle_root, &request)?;
     let deployed = program_store::deploy(bundle_root, &payload, None)?;
     Ok(DeployResult {
         written: deployed.written,
         restart: request.restart,
     })
+}
+
+/// Checks a deployment into the project folder `bundle_root` as [`apply_deploy`] checks it, the
+/// program's admission included, and writes nothing the runtime reads (specification 11, `POST
+/// /api/deploy/check`).
+///
+/// # Errors
+///
+/// The refusal that [`apply_deploy`] gives `request` before it writes anything.
+pub fn check_deploy(bundle_root: &Path, request: &DeployRequest) -> Result<(), RuntimeError> {
+    let payload = checked_payload(bundle_root, request)?;
+    program_store::check(bundle_root, &payload)?;
+    Ok(())
+}
+
+/// The files of `request` once its project folder, its configuration and its signature policy
+/// admit it.
+fn checked_payload(bundle_root: &Path, request: &DeployRequest) -> Result<Payload, RuntimeError> {
+    if !bundle_root.is_dir() {
+        return Err(RuntimeError::ControlError(
+            format!("project folder not found: {}", bundle_root.display()).into(),
+        ));
+    }
+    preflight_deploy(bundle_root, request)?;
+    deploy_payload(request)
 }
 
 /// The files a deploy request brings, in the order the store writes them: `runtime.toml`,

@@ -64,6 +64,9 @@ where
         // A boundary that is due again as soon as it is taken, as after a scan that overran its
         // interval, lets the link answer one request before the next boundary (see `serve_link`).
         self.request_grant = self.boundary_due();
+        // Each boundary lets the loop take one step of the work on an upload's signature that the
+        // time before the next one leaves no room for (see `step_hash`).
+        self.hash_grant = true;
     }
 
     /// Faults the resource when the shell reports that a cell it shares was in use, which the call

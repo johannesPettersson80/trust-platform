@@ -168,6 +168,8 @@ jobs:
         run: python3 -m unittest scripts.tests.test_ci_changes scripts.tests.test_workflow_change_detection -v
       - name: Guard the package installs
         run: python3 -m unittest scripts.tests.test_ci_apt_install -v
+      - name: Guard cross's image pull
+        run: python3 -m unittest scripts.tests.test_ci_pull_cross_image -v
       - name: Lint the workflows
         # actionlint at a pinned version and checksum, with the runner's shellcheck
         # (specification 22, "Pull-request checks and change detection"). The download is
@@ -1199,6 +1201,8 @@ jobs:
           cargo audit --version
           cargo machete --version
       - name: Run shared supply-chain gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/supply_chain_gate.sh
       - name: Mark gate success
         if: ${{ success() }}

@@ -646,11 +646,15 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
     // between scans and holds the requests back until they are all hashed, so the request that takes
     // the upload, an online change's, never hashes them while the program runs. The 1,000-byte image
     // arrives in one part; `status` comes in the same pass, after it. The part is answered, and
-    // `status` waits: in that pass the loop hashes the 900 signed bytes (the image less its 100-byte
-    // `SIGN`), and in the next it answers `status`. Wrong behaviour caught: a request served while
+    // `status` waits: in that pass the loop hashes the 900 signed bytes (those before `SIGN`, at 900
+    // in the section table), and in the next it answers `status`. Wrong behaviour caught: a request served while
     // the hash is owed, which would hash the image in the request on the C6, 50 ms a part (S5 bench,
     // 25 October 2026), and a loop that never hashes, which would hold the link back for good.
-    static KEYS: [[u8; 32]; 1] = [[9; 32]];
+    use trust_runtime_core::native::signature::TrustedKey;
+    static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
+        ed25519: [9; 32],
+        slh_dsa: None,
+    }];
     let rig = Rig::new(FlashProbe::erased(), CheckpointProbe::erased());
     let defaults = TestPlatform::default();
     let platform = TestPlatform {
@@ -663,6 +667,18 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
     let mut runner = rig.runner_with(platform);
     let mut image = b"TRSTI001".to_vec();
     image.resize(1_000, 0x5A);
+    // The header's section count (1) at 112, the section table's offset (128) at 116, and the
+    // table's one entry: `SIGN` (16), its flags, its offset (900) and its length (100).
+    for (at, word) in [
+        (112, 1u32),
+        (116, 128),
+        (128, 16),
+        (132, 0),
+        (136, 900),
+        (140, 100),
+    ] {
+        image[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
     let begin = rig.ports.call(
         &mut runner,
         &json!({

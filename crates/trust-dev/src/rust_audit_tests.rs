@@ -11,6 +11,12 @@ use semver::Version;
 
 use super::{check, download, kept_database, unpack, Advisory};
 
+/// The key exchange groups that the database's download offers, as a listener reads them
+/// (specification 11, 6.9.6).
+mod client_hello_recorder {
+    include!("../../../tests/support/client_hello_recorder.rs");
+}
+
 /// A temporary folder of its own for each test.
 fn folder(name: &str) -> PathBuf {
     let path = trust_test_support::unique_temp_path(&format!("trust-dev-audit-{name}"));
@@ -271,4 +277,23 @@ fn a_download_replaces_the_kept_copy_and_a_failed_one_falls_back_to_it() {
         format!("{error:#}").contains("no copy is kept"),
         "{error:#}"
     );
+}
+
+/// Specification 11, 6.9.6: the download of the advisory database offers the hybrid post-quantum
+/// key exchange X25519MLKEM768 first, then X25519, secp256r1 and secp384r1; the download goes to a
+/// listener that records its ClientHello. Catches a download made with ureq's own TLS settings,
+/// which take rustls's ring provider in a process that installed none, and so offer X25519,
+/// secp256r1 and secp384r1 only.
+#[test]
+fn the_database_download_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    let data = folder("post-quantum");
+    let recorder = ClientHelloRecorder::start();
+    let url = format!("https://{}/advisory-db.tar.gz", recorder.address());
+    assert!(
+        download(&url, &data).is_err(),
+        "the listener answers nothing"
+    );
+    assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }

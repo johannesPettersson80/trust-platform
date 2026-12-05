@@ -966,6 +966,19 @@ Planned with the user on 3 October 2026.
    - bindings use runtime instance paths, for example `FeedArea.P101.Running`;
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
+   - a path may name a property of a function block or class instance whose GET only returns one of
+     the variables its block declares (`Setpoint := Position;`): the program keeps it as an alias of
+     that variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads
+     the variable. A block's properties include those it inherits through any number of blocks. A
+     call of a property's GET reaches the nearest block that declares a GET of it, and a call of its
+     SET the nearest block that declares a SET of it, so of a property that a block declares again,
+     the GET and the SET that a call reaches count. The binding
+     writes the variable when that SET is declared by the same block as that GET and only assigns the
+     variable (`Position := Setpoint;`), so that a SET a derived block declares again is never
+     written around. A property whose GET does more names nothing, because reading it would run the
+     program's code outside its scan, and so does a property over a variable that its block
+     inherits; decided on 3 December 2026 (checklist G404), when the runtime took such a binding
+     and the binding checks refused it;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -985,8 +998,10 @@ Planned with the user on 3 October 2026.
    - a path that does not resolve in the program;
    - a variable whose kind of value the property does not accept;
    - a direction the property does not allow;
-   - a binding that writes to a target that cannot be written: a constant or a function block
-     output.
+   - a binding that writes to a target that cannot be written: a constant, of a program, a
+     function block or a class; a function block output; or a property without the SET of item 2,
+     one with no SET, or whose SET that a write reaches does more than assign its variable or is
+     another block's than its GET, which the error calls `is a property the HMI can only read`.
 
    Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026: the editor checks every page
    and popup file of a project when it opens or changes and when a source file of the project is
@@ -2232,6 +2247,11 @@ When a program deployment would break bindings of the active HMI bundle, the dep
 
 Bindings that remain broken are shown as "not in running program".
 
+The web IDE's Deploy sends a project that has an HMI with its bundle, which the runtime checks
+against the new program and activates with it. For a project without an HMI, it lists the
+bindings of the runtime's HMI that the program breaks and offers to deploy the program with them
+accepted (Deploy Anyway, specification 11, "Unified Web IDE deploy contract"; checklist G402).
+
 ### 16.4 Bundle and requests
 
 Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026.
@@ -2273,19 +2293,51 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    version changes. A page therefore learns of a bundle activated between loading the page and
    opening its stream (8 November 2026: a deployment in that moment was never told). A page drawn
    from another version tells the user to reload, and its commands are refused as out of date.
-6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with new
-   sources) checks the active bundle's bindings against the new program before it writes
-   anything:
-   - when bindings would break, nothing changes and the answer lists them (`broken`, each with
+6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with a new
+   program image, `program_tpi_b64`) checks the active bundle's bindings against the new image
+   before it writes anything. The image is the program that will run, and it is read as §16.2
+   item 2 reads the running program; source files that come with it are not compiled. A
+   deployment breaks a binding that the running program takes and the new one does not: the
+   active bundle is checked against both, and only the problems it has against the new program
+   and not against the running one count. A problem the bundle has already is not caused by the
+   deployment and refuses nothing: a binding of a variable the running program lacks, a remote
+   value whose owning runtime has not declared it within the freshness bound (Cross-runtime
+   operation contract refinement, §20), or a fault in a page file. While the runtime holds no
+   program, no binding works, so a deployment breaks none:
+   - when it breaks bindings, nothing changes and the answer lists them (`broken`, each with
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
    - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
      broken bindings;
-   - the check runs before the resource's state is looked at, so a deployment that would break
+   - an image that cannot be read is refused with 422, and nothing is written;
+   - an active bundle that cannot be read cannot be checked, so the deployment is refused with
+     500 (`the HMI binding check could not run`, with the reason) and nothing is written;
+   - a deployment without an image installs no program, so the active bundle's bindings stay as
+     they are and are not checked. An updated bundle that it carries is checked against the
+     running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
+     no program it is refused;
+   - the check runs before the resource's state is looked at, so a deployment that breaks
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
+
+   An installation through the control protocol (`program.install`, which `trust-runtime ctl
+   install` sends; specification 34 §11.2) is checked the same way, against the program image
+   that its container holds, as its last check, so a program that is refused for another reason
+   is refused for that reason:
+   - when it breaks bindings, those that the running program takes (as above), nothing is
+     written and the request is refused with the error code `hmi_bindings_broken`; the error
+     names each broken binding by file, line and message, and the result lists them (`broken`,
+     as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is written;
+   - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
+     the program is installed and the reply lists the broken bindings (`broken`);
+   - an installation carries no bundle: an updated bundle is deployed with the program through
+     `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
+   - the runtime serves its HMI through its web server, so a runtime whose web server is off
+     serves no HMI, and an installation into it has no bindings to check.
 
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
@@ -2604,6 +2656,13 @@ Deliverables:
      the open screens show and reads the alarm states, on the PLC thread; the calling task's
      interval and priority set how often this happens, and a scan without a call does no HMI
      work. A command therefore reaches every task before any output it affects is published.
+     A program that the runtime loads anew, as a `restart` that finds the resource Stopped loads
+     it after a stop or a deployment (specification 34 STATE-08), serves the same screens: those
+     open across the stop get its values from its first call of the block, and the method
+     commands queued for the program that stopped are withdrawn (§21.2). (4 December 2026,
+     checklist G447: the program loaded anew served no screen, so the HMI kept the last values
+     of the program that stopped, marked stale, or showed none, until the runtime's process
+     started again.)
      (Integration with the shared execution engine, 23 October 2026: this work moved from
      directly after the calling task to the end of that scan.) Sending pages to browsers, logins
      and websockets stay on the web server's own threads. The screens' values and commands follow §11.1; the editor's one-off reads (a

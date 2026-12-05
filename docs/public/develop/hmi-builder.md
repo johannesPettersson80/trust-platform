@@ -118,6 +118,15 @@ not have that variable.
 
 ![A binding's picker with the run target's current values](../assets/images/hmi-builder/binding-picker.png)
 
+A binding can also name a property of a function block or class instance whose GET only returns
+one of the variables its block declares, as `Setpoint := Position;` does, for example
+`Main.Valve1.Setpoint`. The binding reads that variable, and writes it when the property's SET only
+assigns it (`Position := Setpoint;`). Otherwise the HMI can only read the property, and a write
+binding to it is an error: when the property has no SET, when its SET does more, and when a block
+derived from the one with the GET declares the SET again, whose code a write from the HMI would go
+around. A block's inherited properties work the same way. A property whose GET computes its value
+cannot be bound: bind the variables it reads instead.
+
 ### Place a panel on a page
 
 A device's panel can also stand on a page, bound to one instance: the Components panel's
@@ -228,6 +237,24 @@ previous version for a rollback. Binding problems show in the Problems view and 
 while you edit. For a project's own CI, `trust-runtime hmi check` runs the same checks and fails
 on an error, and `trust-runtime hmi test` compares every page's look with its approved screenshot
 in `hmi/screens/` (see the [CLI reference](../reference/cli/trust-runtime.md#hmi-check)).
+
+#### When a new program changes what the pages show
+
+A runtime checks the bindings of its HMI against every new program before it installs it. A
+program that no longer has a variable that a page binds, for example after a rename, is refused,
+and the running program keeps running. The refusal lists each such binding as
+`<file>:<line>: <message>`. You then have two ways on:
+
+- **Deploy the pages with the program.** The browser IDE's **Deploy** sends a project's HMI with
+  its program. The runtime checks those pages against the new program and starts both together.
+  Fix each binding that it lists in the project's pages, then deploy again.
+- **Accept the broken bindings.** `trust-runtime ctl install <container> --accept-broken-bindings`,
+  with the program's container file in place of `<container>`, installs the program all the same
+  and prints those bindings (see the
+  [CLI reference](../reference/cli/trust-runtime.md#control)). For a project without pages of its
+  own, the browser IDE offers **Deploy Anyway**. The pages show those bindings as "Not in running
+  program" until you deploy updated pages with **Deploy** here, which checks them against the
+  program that now runs.
 
 ## Create and refine with your agent
 

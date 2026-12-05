@@ -24,6 +24,11 @@ impl ModbusTestState {
     }
 }
 
+/// The request count for [`start_modbus_server`] of a server that answers every request of its one
+/// connection, until the connection closes: what a test that reads with `read_settled` needs, since
+/// each of its reads is a refresh of its own and so a request (checklist W63).
+pub const EVERY_REQUEST: usize = usize::MAX;
+
 pub fn start_modbus_server(state: Arc<Mutex<ModbusTestState>>, requests: usize) -> SocketAddr {
     start_modbus_server_on("127.0.0.1:0", state, requests)
 }
