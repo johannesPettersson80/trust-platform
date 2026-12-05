@@ -5236,6 +5236,7 @@ checksum = "9a65843dfefbafd3c879c683306959a6de478443ffe9c9adf02f5976432402d7"
 name = "price-service"
 version = "0.1.0"
 dependencies = [
+ "rustls",
  "serde_json",
  "trust-service",
  "ureq",
