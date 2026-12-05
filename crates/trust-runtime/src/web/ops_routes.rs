@@ -257,58 +257,16 @@ pub(super) fn handle_ops_route(
                     return OpsRouteOutcome::Handled;
                 }
             };
-        // A rollback changes which program the runtime starts next, as a deployment does, so
-        // another client's deployment hold refuses it once its body is read; a rollback that names
-        // no hold holds the runtime itself until it has been answered, and its restart names the
-        // hold it holds (specification 34 §11.2, "The deployment hold"). A refusal changes no link.
-        let held = match admit_change(&**control_state, payload.hold.as_deref()) {
-            Ok(held) => held,
-            Err(refusal) => {
-                let response = Response::from_string(refusal.to_string())
-                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(response);
-                return OpsRouteOutcome::Handled;
-            }
+        let here = super::deploy_here::ThisRuntime {
+            control_state,
+            bundle_root: bundle_root.as_deref(),
+            hmi_store: ctx.hmi_store,
+            hmi_access: ctx.hmi_access,
+            hmi_generation: ctx.hmi_generation,
         };
-        let Some(bundle_root) = bundle_root.as_ref() else {
-            let response = Response::from_string(
-                json!({ "ok": false, "error": "project folder unavailable" }).to_string(),
-            )
-            .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        };
-        // A resource that is not Stopped refuses the rollback (decision Q11).
-        if let Some(refusal) = refusal_unless_stopped(&**control_state) {
-            let response = Response::from_string(refusal.to_string())
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
-        let root = bundle_root
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| bundle_root.clone());
-        let result = apply_rollback(&root);
-        let body = match result {
-            Ok(result) => {
-                if let Some(restart) = payload.restart.as_ref() {
-                    let _ = dispatch_control_request(
-                        restart_request(restart, held.taken().or(payload.hold.as_deref())),
-                        control_state,
-                        Some("web"),
-                        request_token.as_deref(),
-                    );
-                }
-                json!({
-                    "ok": true,
-                    "current": result.current.display().to_string(),
-                    "previous": result.previous.display().to_string(),
-                })
-            }
-            Err(err) => json!({ "ok": false, "error": err.to_string() }),
-        };
+        let (status, body) = here.rollback(&payload, request_token.as_deref());
         let response = Response::from_string(body.to_string())
+            .with_status_code(StatusCode(status))
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
         let _ = request.respond(response);
         return OpsRouteOutcome::Handled;

@@ -58,6 +58,9 @@ pub(super) struct SymbolCollector<'a> {
     importing_project_types: FxHashSet<SmolStr>,
     diagnosed_project_type_import_failures: FxHashSet<SmolStr>,
     namespace_override: Option<Vec<SmolStr>>,
+    /// While a data type of another file is collected, the scopes around its declaration there,
+    /// in which its members' types and its base are named (checklist G440).
+    declaring_scopes: Option<Vec<type_name_scopes::DeclaringScope>>,
     /// Initialisers left to the check after the merge; `None` checks them at once, as a collector
     /// over the merged project symbols does.
     deferred_initializers: Option<Vec<DeferredInitializer>>,
@@ -90,6 +93,7 @@ impl<'a> SymbolCollector<'a> {
             importing_project_types: FxHashSet::default(),
             diagnosed_project_type_import_failures: FxHashSet::default(),
             namespace_override: None,
+            declaring_scopes: None,
             deferred_initializers: project_types.map(|_| Vec::new()),
         }
     }

@@ -86,28 +86,57 @@ pub fn describe(output: &Output) -> String {
 /// The `ctl` commands that only read. Asking one again changes nothing in the runtime.
 const READ_ONLY: [&str; 5] = ["read", "io-read", "status", "health", "stats"];
 
-/// How many times [`asking_again`] asks a command that only reads again after its reply ran out.
-pub const READ_RETRIES: usize = 2;
+/// The `ctl` commands that change the runtime, but leave it as one run does when they run twice. A
+/// second `service-token` for a service replaces the token that the first created
+/// (specification 11, 6.9.6), and `ctl` writes only the token of a reply, so the token of a reply
+/// that ran out was never written and no longer validates (checklist W69).
+const REPLACING: [&str; 1] = ["service-token"];
 
-/// Runs a `ctl` command with `run`, and runs a command that only reads again, at most
-/// [`READ_RETRIES`] times, while its reply ran out. The client waits 750 ms for each reply
-/// (specification 11, 6.8.1), and the scan thread answers a read between two scans, so a loaded
-/// test computer can make a reply late: it is late, not lost (checklist G374, G412). A command that
-/// changes the runtime runs once, as it may have taken effect before its reply ran out, and a
-/// command that failed for another reason is not asked again.
+/// The options of `ctl` that may come before its command, each with its value.
+const OPTIONS: [&str; 4] = ["--project", "--bundle", "--endpoint", "--token"];
+
+/// How many times [`asking_again`] asks a command again after its reply ran out.
+pub const RETRIES: usize = 2;
+
+/// Runs a `ctl` command with `run`, and runs a command that only reads, or one that replaces what
+/// it creates, again, at most [`RETRIES`] times, while its reply ran out. The client waits 750 ms
+/// for each reply (specification 11, 6.8.1), and the scan thread answers a read between two scans,
+/// so a loaded test computer can make a reply late: it is late, not lost (checklist G374, G412,
+/// W69). Any other command that changes the runtime runs once, as it may have taken effect before
+/// its reply ran out, and a command that failed for another reason is not asked again.
 pub fn asking_again(args: &[&str], mut run: impl FnMut() -> Output) -> Output {
     let mut output = run();
-    let read_only = args
-        .first()
-        .is_some_and(|command| READ_ONLY.contains(command));
-    for _ in 0..READ_RETRIES {
-        if !read_only || !reply_ran_out(&output) {
+    let Some(command) = ctl_command(args)
+        .filter(|command| READ_ONLY.contains(command) || REPLACING.contains(command))
+    else {
+        return output;
+    };
+    for _ in 0..RETRIES {
+        if !reply_ran_out(&output) {
             break;
         }
-        eprintln!("`ctl {}`: the reply ran out; asking again", args.join(" "));
+        // The command alone, as an option's value may be a token.
+        eprintln!("`ctl {command}`: the reply ran out; asking again");
         output = run();
     }
     output
+}
+
+/// The command among `ctl`'s arguments `args`: the first that is neither one of its [`OPTIONS`],
+/// as `--token <token>` or `--token=<token>`, nor the value of one.
+fn ctl_command<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        if OPTIONS.contains(&arg) {
+            args.next();
+        } else if !OPTIONS.iter().any(|option| {
+            arg.strip_prefix(option)
+                .is_some_and(|rest| rest.starts_with('='))
+        }) {
+            return Some(arg);
+        }
+    }
+    None
 }
 
 /// Whether `ctl` failed because the runtime's reply ran out: the client's

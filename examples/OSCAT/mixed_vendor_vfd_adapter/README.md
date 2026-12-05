@@ -73,7 +73,7 @@ maker's bits.
 
     ```st
     FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter
-    METHOD PUBLIC RunningMask : WORD
+    METHOD PUBLIC OVERRIDE RunningMask : WORD
     RunningMask := WORD#16#0800;
     END_METHOD
     ```

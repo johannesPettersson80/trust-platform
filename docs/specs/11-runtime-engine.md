@@ -4690,9 +4690,12 @@ Runtime HMI pages, values, commands, and alarms are specified in
 Every accepted or denied control operation attempts to emit its audit record.
 If the audit sink is unavailable, the request retains its normal semantic
 result and audit identity, and the runtime emits an `AuditDropped` event; it
-must not pretend durable audit succeeded. A request for a compiled-out or
-disabled feature returns the stable code `feature_disabled` and emits a
-`FeatureDisabled` event.
+must not pretend durable audit succeeded. The record of an installation
+(`program.install`) that accepted bindings of the HMI as broken lists them
+(`accepted_broken_bindings`, each with file, line and message), as its reply
+does (specification 39 §16.4 item 6); a refused one names them in its error. A
+request for a compiled-out or disabled feature returns the stable code
+`feature_disabled` and emits a `FeatureDisabled` event.
 
 Debug variables and evaluation expose the declared public type name and value,
 not internal instance IDs. A stale frame, unknown variable reference, unknown
@@ -4838,7 +4841,8 @@ field; `debug.evaluate` and the other expression surfaces use the compiled form
 of section 6.13.2. An absent snapshot returns
 `no snapshot available`; an unknown name returns `unknown identifier`.
 A property of a function block or class whose GET only returns one of its
-variables is a name too, as CODESYS monitors it, an inherited one included:
+variables, its own or one it inherits, is a name too, as CODESYS monitors it,
+an inherited property included:
 reading it reads that variable, and `set`, `var.force` and the debugger's writes
 write it when the SET that a write of the property reaches is its GET's block's
 and only assigns that variable; otherwise the property reads as constant. Of a
@@ -7193,6 +7197,24 @@ changes the project folder, or when the project folder or its program store
 cannot be written. (4 December 2026, checklist G420: the web IDE's
 deploy task learnt of such refusals only after it had stopped the program.)
 
+A deployment and a rollback through the web interface go to the audit log, as a
+control operation does ("Runtime control audit and debug projection"), refused
+or done, once the client is authorized and its body is read. Each record (type
+`deploy` or `rollback`, client `web`) names who (`administrator`, the access they
+need), the outcome and, for a refusal, the reason that the reply gives. The
+outcome of a deployment is `installed` or `refused`, and its record also names
+the files it wrote (`written`), the restart it asked for (`restart`), the version
+of an HMI bundle it brings (`hmi`, its first 16 hexadecimal digits) and the
+bindings of the HMI that it accepts as broken (`accepted_broken_bindings`,
+specification 39 §16.4 item 6), both empty in the record of a refusal. The
+outcome of a rollback is `rolled_back` or `refused`, and its record also
+names the deployments that are current and previous after it (`current`,
+`previous`). A bundle
+that a deployment brings also gets the HMI's own record (`hmi.deploy`,
+specification 39 §16.4 item 4). A check of a deployment writes no record.
+(Until 5 December 2026, checklist G409, neither wrote a record, while
+`program.install` did.)
+
 The deployment root contains `bundles/`, `current`, and optionally `previous`.
 The pointer targets are resolved relative to the link location when an older
 relative link is read; newly written links target the canonical absolute bundle
@@ -7903,8 +7925,10 @@ the same on Windows, macOS and Linux, as MQTT I/O's is (specification 32). It
 speaks TLS 1.2 and 1.3, and its TLS 1.2 offers ECDHE key exchange with AES-GCM
 or ChaCha20-Poly1305 only. A client that checks the server's certificate
 accepts it only when the certificate names the host name or address that the
-client connects to among its subject alternative names, as browsers require; a
-name in the common name alone does not count. It also accepts only an X.509
+client connects to, or for SQL Server the host that the URL's
+`HostNameInCertificate` names in its place (specification 33), among its
+subject alternative names, as browsers require; a name in the common name alone
+does not count. It also accepts only an X.509
 version 3 certificate of a server: one whose basic constraints make it a
 certificate authority (`CA:TRUE`) is refused as the server's certificate even
 when the client trusts it as an authority, as RFC 5280 separates the two, so a

@@ -58,8 +58,11 @@ type Case = (
 ///   `Item`, the namespace's own declaration;
 /// - in the global namespace, `USING Lib` makes `TON` name `Lib.TON`, before the standard block;
 /// - a program in `NAMESPACE Mid.Inner` names `Mid.Item`, as `Mid` encloses `Mid.Inner` (IEC
-///   61131-3 Ed.3 Table 65, feature 2).
-const CASES: [Case; 11] = [
+///   61131-3 Ed.3 Table 65, feature 2);
+/// - a method of an interface in a namespace with `USING Lib` names `Lib.Item` before the global
+///   one, as a program there does: an interface is no namespace, so its namespace's `USING` is the
+///   next scope's.
+const CASES: [Case; 12] = [
     (
         "the namespace's own declaration before the global one",
         &[GLOBAL_ITEM, MID_ITEM],
@@ -133,6 +136,14 @@ const CASES: [Case; 11] = [
            END_PROGRAM\nEND_NAMESPACE\n"],
         &[],
     ),
+    (
+        "the namespace's USING before the global declaration, for an interface's method",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        &["NAMESPACE User\nUSING Lib;\nINTERFACE Source\nMETHOD Take : INT\n\
+           VAR_INPUT x : Item; END_VAR\nEND_METHOD\nEND_INTERFACE\nEND_NAMESPACE\nPROGRAM P\n\
+           VAR s : User.Source; v : Lib.Item; i : INT; END_VAR\ni := s.Take(x := v);\nEND_PROGRAM\n"],
+        &[],
+    ),
 ];
 
 /// A program in `Mid` that reads `Mid.Item`'s member.
@@ -156,8 +167,9 @@ const AMBIGUOUS_PROGRAM: &str =
 /// the own file taken before a nearer one of another file: the global `Item` for the sixth to
 /// eighth; an ambiguity reported as a name that cannot be resolved; a `USING` taken before the
 /// global namespace's own declaration (the ninth); the standard block taken before the global
-/// namespace's `USING` (the tenth); and `Mid.Inner` taken as one scope, without `Mid` around it
-/// (the eleventh).
+/// namespace's `USING` (the tenth); `Mid.Inner` taken as one scope, without `Mid` around it
+/// (the eleventh); and an interface's scope taken as a namespace, which left `User` before its
+/// `USING` was read, so that the method's parameter named the global `Item` (the twelfth).
 #[test]
 fn a_type_name_names_its_nearest_declaration_however_the_files_split_the_project() {
     let mut expected = Vec::new();
@@ -281,6 +293,255 @@ fn a_structures_base_names_its_nearest_declaration_however_the_files_split_the_p
     let mut expected = Vec::new();
     let mut actual = Vec::new();
     for (case, other_files, own_file, errors) in BASE_CASES {
+        let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
+        let own_file = own_file.concat();
+        let mut split = other_files.to_vec();
+        split.push(&own_file);
+        let split_errors = error_messages_by_file(&split).pop().expect("the own file");
+        let together = format!("{}{own_file}", other_files.concat());
+        let together_errors = error_messages_by_file(&[&together])
+            .pop()
+            .expect("the one file");
+        expected.push((case, errors.clone(), errors));
+        actual.push((case, split_errors, together_errors));
+    }
+    assert_eq!(
+        actual, expected,
+        "each case: its name, its file's errors with the other declarations in other files, and in one file"
+    );
+}
+
+/// One case of a structure used in another file than its own: its name, the files that declare the
+/// `Item`s, the structure's file, the program's file, which uses the structure, and the errors the
+/// program's file has.
+type MemberCase = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
+/// The cases of a structure's member types and base, each worked out from rule 5, which looks a
+/// name up from where the structure is declared, in the structure's file, whichever file uses it:
+/// - a member of a structure in `Mid` has `Mid.Item`, the namespace's own, before the global one;
+/// - a member of a structure in a namespace with `USING Lib` has `Lib.Item` before the global one;
+/// - a member of a structure whose file says `USING Lib` has `Lib.Item`;
+/// - a member of a global structure has the global `Item` where the program's own `USING Lib`
+///   would bring in a `Lib.Item` that the program's file declares: the program's directives say
+///   nothing about the structure;
+/// - a structure in a namespace with `USING Lib` extends `Lib.Item` before the global one;
+/// - a member of a global structure has the function block `Counter` that the program's file
+///   declares, a global declaration of the project like any other.
+///
+/// Each program reads a member only the expected `Item` or block has.
+const MEMBER_CASES: [MemberCase; 6] = [
+    (
+        "a member of a structure in a namespace has the namespace's own declaration",
+        &[GLOBAL_ITEM, MID_ITEM],
+        "NAMESPACE Mid\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\nEND_NAMESPACE\n",
+        "PROGRAM P\nVAR b : Mid.Box; i : INT; END_VAR\ni := b.x.mid_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a structure in a namespace with USING has the declaration it brings in",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        "NAMESPACE User\nUSING Lib;\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n\
+         END_NAMESPACE\n",
+        "PROGRAM P\nVAR b : User.Box; i : INT; END_VAR\ni := b.x.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a structure under its file's USING has the declaration it brings in",
+        &[LIB_ITEM],
+        "USING Lib;\nNAMESPACE User\nTYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n\
+         END_NAMESPACE\n",
+        "PROGRAM P\nVAR b : User.Box; i : INT; END_VAR\ni := b.x.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a global structure has the global declaration whatever the program's USING",
+        &[GLOBAL_ITEM],
+        "TYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\n",
+        "NAMESPACE Lib\nTYPE Item : STRUCT lib_only : INT; END_STRUCT END_TYPE\nEND_NAMESPACE\n\
+         PROGRAM P\nUSING Lib;\nVAR b : Box; f : BOOL; END_VAR\nf := b.x.global_only;\n\
+         END_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a structure in a namespace with USING extends the declaration it brings in",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        "NAMESPACE User\nUSING Lib;\nTYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT \
+         END_TYPE\nEND_NAMESPACE\n",
+        "PROGRAM P\nVAR d : User.Derived; base : Lib.Item; i : INT; END_VAR\ni := d.lib_only;\n\
+         base := d;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a member of a global structure has a block that the program's file declares",
+        &[],
+        "TYPE Box : STRUCT x : Counter; END_STRUCT END_TYPE\n",
+        "FUNCTION_BLOCK Counter\nVAR_OUTPUT count : INT; END_VAR\nEND_FUNCTION_BLOCK\n\
+         PROGRAM P\nVAR b : Box; i : INT; END_VAR\ni := b.x.count;\nEND_PROGRAM\n",
+        &[],
+    ),
+];
+
+/// Rule 5 of specification 04 §9 for a structure that another file uses: its member types and its
+/// base are the nearest declarations of their names where the structure is declared, so the
+/// program's file has the same errors when the structure is in another file, alone or beside the
+/// `Item`s, as when everything is in one file. Catches the lookup that importing the structure did
+/// before G440, as if its member types were written where the program uses it: the program's own
+/// scopes and `USING` directives, then the global name, then the structure's namespace's, the
+/// structure's file's directives never read. That gave the global `Item` in the first two cases
+/// ("no field 'mid_only' on struct", "no field 'lib_only' on struct"), no `Item` in the third
+/// ("cannot resolve type 'Item'"), and `Lib.Item` through the program's `USING` in the fourth
+/// ("no field 'global_only' on struct"). The last two cases held before G440 and guard the new
+/// lookup: the structure's own file records its base's full name (G438), and the program's file
+/// is a file of the project like any other.
+#[test]
+fn a_structures_member_types_are_read_where_it_is_declared_whichever_file_uses_it() {
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, item_files, structure, program, errors) in MEMBER_CASES {
+        let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
+        let mut apart = item_files.to_vec();
+        apart.push(structure);
+        apart.push(program);
+        let apart_errors = error_messages_by_file(&apart)
+            .pop()
+            .expect("the program's file");
+        let declarations = format!("{}{structure}", item_files.concat());
+        let beside_errors = error_messages_by_file(&[&declarations, program])
+            .pop()
+            .expect("the program's file");
+        let together = format!("{declarations}{program}");
+        let together_errors = error_messages_by_file(&[&together])
+            .pop()
+            .expect("the one file");
+        expected.push((case, errors.clone(), errors.clone(), errors));
+        actual.push((case, apart_errors, beside_errors, together_errors));
+    }
+    assert_eq!(
+        actual, expected,
+        "each case: its name, the program file's errors with every declaration in a file of its own, \
+         with the declarations in one other file, and with everything in one file"
+    );
+}
+
+/// `Lib.Base` and `Lib.Shape`, a block with an output only it has, and an interface.
+const LIB_BASES: &str = "NAMESPACE Lib\nFUNCTION_BLOCK Base\nVAR_OUTPUT lib_only : INT; END_VAR\n\
+                         END_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\nEND_NAMESPACE\n";
+
+/// `Other.Base` and `Other.Shape`, a block with an output only it has, and an interface.
+const OTHER_BASES: &str = "NAMESPACE Other\nFUNCTION_BLOCK Base\nVAR_OUTPUT other_only : INT; \
+                           END_VAR\nEND_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\n\
+                           END_NAMESPACE\n";
+
+/// The global `Base` and `Shape`, a block with an output only it has, and an interface.
+const GLOBAL_BASES: &str = "FUNCTION_BLOCK Base\nVAR_OUTPUT global_only : BOOL; END_VAR\n\
+                            END_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\n";
+
+/// A block in a namespace whose one `USING` directive names `Lib` and `Other`, extending `Base`.
+const AMBIGUOUS_BLOCK_BASE: &str = "NAMESPACE User\nUSING Lib, Other;\nFUNCTION_BLOCK Derived \
+                                    EXTENDS Base\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n";
+
+/// A block in that namespace implementing `Shape`.
+const AMBIGUOUS_IMPLEMENTED: &str = "NAMESPACE User\nUSING Lib, Other;\nFUNCTION_BLOCK Derived \
+                                     IMPLEMENTS Shape\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n";
+
+/// An interface in that namespace extending `Shape`.
+const AMBIGUOUS_INTERFACE_BASE: &str = "NAMESPACE User\nUSING Lib, Other;\nINTERFACE Derived \
+                                        EXTENDS Shape\nEND_INTERFACE\nEND_NAMESPACE\n";
+
+/// The error for `Base` when two declarations of it come in through one scope's directives.
+const AMBIGUOUS_BASE: &str = "ambiguous type reference to 'Base'; qualify the name";
+
+/// The error for `Shape` when two declarations of it come in through one scope's directives.
+const AMBIGUOUS_SHAPE: &str = "ambiguous type reference to 'Shape'; qualify the name";
+
+/// The cases of a block's base and interfaces and of an interface's base (specification 04,
+/// "Inheritance" and "Interface Inheritance"), each file's errors worked out from rule 5, which
+/// looks a name of an `EXTENDS` or `IMPLEMENTS` clause up from where the block or interface is
+/// declared:
+/// - a block in a namespace with `USING Lib` extends `Lib.Base` before the global one, and its
+///   instance has the output only `Lib.Base` has;
+/// - a qualified base, `Lib.Base`, names that declaration;
+/// - a block's base, a block's interface and an interface's base that two namespaces of one
+///   `USING` both declare are ambiguous, an error;
+/// - each of these again with the global `Base` and `Shape` in the own file: the ambiguity of the
+///   nearer scope is the error, not the outer declaration.
+const CLAUSE_CASES: [Case; 8] = [
+    (
+        "a block in a namespace with USING extends the block it brings in before the global one",
+        &[GLOBAL_BASES, LIB_BASES],
+        &[
+            "NAMESPACE User\nUSING Lib;\nFUNCTION_BLOCK Derived EXTENDS Base\nEND_FUNCTION_BLOCK\n\
+           END_NAMESPACE\nPROGRAM P\nVAR d : User.Derived; i : INT; END_VAR\ni := d.lib_only;\n\
+           END_PROGRAM\n",
+        ],
+        &[],
+    ),
+    (
+        "a qualified block base names the declaration of that name",
+        &[GLOBAL_BASES, LIB_BASES],
+        &[
+            "FUNCTION_BLOCK Derived EXTENDS Lib.Base\nEND_FUNCTION_BLOCK\nPROGRAM P\n\
+           VAR d : Derived; i : INT; END_VAR\ni := d.lib_only;\nEND_PROGRAM\n",
+        ],
+        &[],
+    ),
+    (
+        "a block's base that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_BLOCK_BASE],
+        &[AMBIGUOUS_BASE],
+    ),
+    (
+        "the ambiguity of a block's base before the global block in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_BLOCK_BASE],
+        &[AMBIGUOUS_BASE],
+    ),
+    (
+        "a block's interface that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_IMPLEMENTED],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "the ambiguity of a block's interface before the global interface in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_IMPLEMENTED],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "an interface's base that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_INTERFACE_BASE],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "the ambiguity of an interface's base before the global interface in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_INTERFACE_BASE],
+        &[AMBIGUOUS_SHAPE],
+    ),
+];
+
+/// Rule 5 of specification 04 §9 for the names of `EXTENDS` and `IMPLEMENTS` clauses: each names
+/// the nearest declaration, and a name that two declarations of one scope's `USING` directives share
+/// is an error, even when an outer scope declares it, with the same errors when the declarations are
+/// in other files of the project as when they are in the own file. Catches an ambiguous clause name
+/// left to the check that runs once every file is collected (G439), which reported it as a name
+/// that cannot be resolved ("cannot resolve type 'Base'"), or took the global declaration without an
+/// error when the own file declares one.
+#[test]
+fn the_bases_and_interfaces_of_a_block_name_their_nearest_declaration_however_the_files_split_the_project(
+) {
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, other_files, own_file, errors) in CLAUSE_CASES {
         let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
         let own_file = own_file.concat();
         let mut split = other_files.to_vec();

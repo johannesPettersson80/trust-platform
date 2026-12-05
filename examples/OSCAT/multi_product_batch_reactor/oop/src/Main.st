@@ -237,23 +237,23 @@ END_FUNCTION_BLOCK
 (* Recipe 1, acid: 55 °C held 20 s, agitator 60 %, and the charge must bring the pH below 6.8 first. *)
 FUNCTION_BLOCK AcidSequencer EXTENDS RecipeSequencer
 
-METHOD PUBLIC RecipeNumber : INT
+METHOD PUBLIC OVERRIDE RecipeNumber : INT
 RecipeNumber := INT#1;
 END_METHOD
 
-METHOD PUBLIC TargetTemp : REAL
+METHOD PUBLIC OVERRIDE TargetTemp : REAL
 TargetTemp := REAL#55.0;
 END_METHOD
 
-METHOD PUBLIC HoldTime : TIME
+METHOD PUBLIC OVERRIDE HoldTime : TIME
 HoldTime := T#20s;
 END_METHOD
 
-METHOD PUBLIC AgitatorPercent : REAL
+METHOD PUBLIC OVERRIDE AgitatorPercent : REAL
 AgitatorPercent := REAL#60.0;
 END_METHOD
 
-METHOD PUBLIC ReadyToHeat : BOOL
+METHOD PUBLIC OVERRIDE ReadyToHeat : BOOL
 VAR_INPUT
     PH : REAL;
 END_VAR
@@ -264,23 +264,23 @@ END_FUNCTION_BLOCK
 (* Recipe 2, polymer: 72 °C held 30 s, agitator 80 %, and the sample must show a pH of at least 6.5. *)
 FUNCTION_BLOCK PolymerSequencer EXTENDS RecipeSequencer
 
-METHOD PUBLIC RecipeNumber : INT
+METHOD PUBLIC OVERRIDE RecipeNumber : INT
 RecipeNumber := INT#2;
 END_METHOD
 
-METHOD PUBLIC TargetTemp : REAL
+METHOD PUBLIC OVERRIDE TargetTemp : REAL
 TargetTemp := REAL#72.0;
 END_METHOD
 
-METHOD PUBLIC HoldTime : TIME
+METHOD PUBLIC OVERRIDE HoldTime : TIME
 HoldTime := T#30s;
 END_METHOD
 
-METHOD PUBLIC AgitatorPercent : REAL
+METHOD PUBLIC OVERRIDE AgitatorPercent : REAL
 AgitatorPercent := REAL#80.0;
 END_METHOD
 
-METHOD PUBLIC SampleAccepted : BOOL
+METHOD PUBLIC OVERRIDE SampleAccepted : BOOL
 VAR_INPUT
     PH : REAL;
 END_VAR
@@ -291,19 +291,19 @@ END_FUNCTION_BLOCK
 (* Recipe 3, base wash: 35 °C held 10 s, agitator 40 %. *)
 FUNCTION_BLOCK BaseWashSequencer EXTENDS RecipeSequencer
 
-METHOD PUBLIC RecipeNumber : INT
+METHOD PUBLIC OVERRIDE RecipeNumber : INT
 RecipeNumber := INT#3;
 END_METHOD
 
-METHOD PUBLIC TargetTemp : REAL
+METHOD PUBLIC OVERRIDE TargetTemp : REAL
 TargetTemp := REAL#35.0;
 END_METHOD
 
-METHOD PUBLIC HoldTime : TIME
+METHOD PUBLIC OVERRIDE HoldTime : TIME
 HoldTime := T#10s;
 END_METHOD
 
-METHOD PUBLIC AgitatorPercent : REAL
+METHOD PUBLIC OVERRIDE AgitatorPercent : REAL
 AgitatorPercent := REAL#40.0;
 END_METHOD
 END_FUNCTION_BLOCK

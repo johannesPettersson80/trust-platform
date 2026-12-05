@@ -188,7 +188,14 @@ client reads an ADO.NET connection string: a key in any case and with spaces
 around it, a value with or without quotes, and the last value of a key that it
 gives more than once. (Until 5 December 2026, checklist G452, a URL with `TrustServerCertificate=true` stopped the persistence worker
 without a fault, and the CA file that `TrustServerCertificateCA` named was
-trusted beside `ca_cert_path`.)
+trusted beside `ca_cert_path`.) A SQL Server URL's `HostNameInCertificate`,
+which the client also reads as `HostName In Certificate`, names the host that
+the server's certificate must name in place of the connection's host
+(specification 11, 6.9.6), as Microsoft's SqlClient reads the key: for a server
+reached by an address or an alias that its certificate does not name. The
+certificate's chain is still checked against `ca_cert_path`. SqlClient's other
+spelling, `Host Name In Certificate`, is not read, so the certificate must then
+name the connection's host.
 
 A TLS failure that no retry fixes MUST fault persistence at once for every
 backend, as a reached endpoint's rejection of authentication does (the table
@@ -203,9 +210,11 @@ has expired, which the PLC's clock decides, as a PLC may set its clock only
 after it starts (from NTP); the server's `internal_error` alert, a failure of
 the server that is not about the connection; and a message that one side cannot
 decrypt or verify (`bad_record_mac`, `decrypt_error`), as when it was corrupted
-in the network. SQL Server's client reports every TLS failure as the same I/O
-error, without the TLS library's error, so these three fault SQL Server's
-persistence at once. SQL Server's client reads the
+in the network. SQL Server's client passes on the TLS library's error only as
+text: a refused certificate as a TLS error, and any other error of the TLS
+library as an I/O error of invalid data. Persistence never decides a retry by an
+error's text, which a release of either library may change, so these three
+fault SQL Server's persistence at once. SQL Server's client reads the
 CA file by the extension of its name, `.pem` and `.crt` as PEM and `.der` as
 one DER certificate, so a SQL Server CA file of another name rejects `start()`
 synchronously, as a missing CA file does. (Until 5 December 2026, checklist

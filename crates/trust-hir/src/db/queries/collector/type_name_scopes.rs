@@ -1,15 +1,89 @@
 //! The declaration that a type's one-part name names (specification 04 §9, rule 5; checklist
 //! G438): from the scope that names it outward, each scope's own declarations of the name, then
 //! the names its `USING` directives bring in. A namespace's own declarations are those under its
-//! path, the global namespace's those under no prefix, and a POU declares none. At each scope the
+//! path, the global namespace's those under no prefix, and a POU declares none, nor does an
+//! interface, whose scope has a namespace's kind but is no namespace. At each scope the
 //! declarations of this file and of the project's other files count alike, so the nearest
-//! declaration wins however the files split the project (IEC 61131-3 Ed.3 Table 65 NOTE).
+//! declaration wins however the files split the project (IEC 61131-3 Ed.3 Table 65 NOTE). A data
+//! type declared in another file names its members' types and its base from where it is declared,
+//! through its own file's `USING` directives (checklist G440).
 
+use super::collect::using_directive_paths;
 use super::types::collector_semantic_role_for_symbol;
 use super::*;
 use crate::db::diagnostics::ambiguous_type_message;
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole, LEGACY_UNKNOWN_TYPE_ID};
 use crate::symbols::STANDARD_FUNCTION_BLOCKS;
+
+/// A scope around a data type's declaration in its own file, as that file's collector has it: a
+/// namespace, or the global namespace, with the paths that its `USING` directives name.
+#[derive(Clone)]
+pub(super) struct DeclaringScope {
+    /// The namespace's full path; empty for the global namespace.
+    namespace: Vec<SmolStr>,
+    usings: Vec<Vec<SmolStr>>,
+}
+
+/// The scopes around `declaration`, a data type's declaration in its own file's syntax tree, from
+/// the nearest outward: each namespace that encloses it, one scope for each part of a qualified
+/// namespace name as the collector pushes them, with its block's `USING` directives on the
+/// innermost part, then the global namespace with the file's own directives.
+pub(super) fn declaring_scopes(declaration: &SyntaxNode) -> Vec<DeclaringScope> {
+    let mut outward = vec![DeclaringScope {
+        namespace: Vec::new(),
+        usings: Vec::new(),
+    }];
+    let mut namespace = Vec::new();
+    let mut ancestors: Vec<SyntaxNode> = declaration.ancestors().collect();
+    ancestors.reverse();
+    for ancestor in ancestors {
+        if ancestor.parent().is_none() {
+            outward[0].usings = using_paths(&ancestor);
+        } else if ancestor.kind() == SyntaxKind::Namespace {
+            let Some((parts, _)) = qualified_name_parts(&ancestor) else {
+                continue;
+            };
+            let count = parts.len();
+            for (index, (part, _)) in parts.into_iter().enumerate() {
+                namespace.push(part);
+                let usings = if index + 1 == count {
+                    using_paths(&ancestor)
+                } else {
+                    Vec::new()
+                };
+                outward.push(DeclaringScope {
+                    namespace: namespace.clone(),
+                    usings,
+                });
+            }
+        }
+    }
+    outward.reverse();
+    outward
+}
+
+/// The paths that the `USING` directives directly in `node` name.
+fn using_paths(node: &SyntaxNode) -> Vec<Vec<SmolStr>> {
+    node.children()
+        .filter(|child| child.kind() == SyntaxKind::UsingDirective)
+        .flat_map(|using| using_directive_paths(&using))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// One scope that a one-part type name is looked up in.
+struct SearchScope {
+    kind: ScopeKind,
+    /// The scope is a namespace's. An interface's scope has a namespace's kind but is no
+    /// namespace: like a POU's, it declares no type.
+    a_namespace: bool,
+    /// The declaration of the name that a scope of this file's table holds itself.
+    own: Option<SymbolId>,
+    /// The namespace's full path for a namespace, the enclosing one's for a POU, none for the
+    /// global namespace.
+    namespace: Vec<SmolStr>,
+    usings: Vec<Vec<SmolStr>>,
+}
 
 /// What one `USING` directive brings in under a name.
 enum Brought {
@@ -37,30 +111,20 @@ impl SymbolCollector<'_> {
         if let Some(id) = TypeId::from_builtin_name(name) {
             return SemanticOutcome::Resolved(id);
         }
-        let mut namespace = self.current_namespace_path();
         let mut not_a_type = None;
         let mut standard = None;
-        let mut scope_id = Some(self.table.current_scope());
-        while let Some(id) = scope_id {
-            let Some(scope) = self.table.get_scope(id) else {
-                break;
-            };
+        for scope in self.search_scopes(name) {
             let kind = scope.kind;
-            scope_id = scope.parent;
-            let local = scope.lookup_local(name);
-            let usings: Vec<Vec<SmolStr>> = scope
-                .using_directives
-                .iter()
-                .map(|using| using.path.clone())
-                .collect();
             let declared = match kind {
                 ScopeKind::Global => Some(name.clone()),
-                ScopeKind::Namespace => Some(qualify_name(&namespace, name)),
+                ScopeKind::Namespace if scope.a_namespace => {
+                    Some(qualify_name(&scope.namespace, name))
+                }
                 _ => None,
             };
-            let in_file = local.or_else(|| match kind {
-                ScopeKind::Namespace => {
-                    let mut parts = namespace.clone();
+            let in_file = scope.own.or_else(|| match kind {
+                ScopeKind::Namespace if scope.a_namespace => {
+                    let mut parts = scope.namespace.clone();
                     parts.push(name.clone());
                     self.table.resolve_qualified(&parts)
                 }
@@ -88,7 +152,7 @@ impl SymbolCollector<'_> {
                     return outcome;
                 }
             }
-            match self.brought_in_by(&usings, name) {
+            match self.brought_in_by(&scope.usings, name) {
                 Ok(None) => {}
                 Ok(Some(brought)) => match brought {
                     Brought::Symbol(symbol_id) => match self.type_of_symbol(symbol_id, range) {
@@ -112,9 +176,6 @@ impl SymbolCollector<'_> {
                     };
                 }
             }
-            if kind == ScopeKind::Namespace {
-                namespace.pop();
-            }
         }
         if let Some(type_id) = standard {
             return SemanticOutcome::Resolved(type_id);
@@ -123,6 +184,64 @@ impl SymbolCollector<'_> {
             name: QualifiedName::new(vec![name.clone()]),
             range,
         })
+    }
+
+    /// The scopes that the one-part type name `name` is looked up in, from the nearest outward:
+    /// while a data type of another file is collected, those around its declaration there; else
+    /// this file's, from where the collector stands. A scope of another file holds no symbol of
+    /// this file's table: the walk finds its declarations under their names, among the registered
+    /// types, which hold this file's own, and in the project's catalogue.
+    fn search_scopes(&self, name: &SmolStr) -> Vec<SearchScope> {
+        if let Some(declaring) = &self.declaring_scopes {
+            return declaring
+                .iter()
+                .map(|scope| {
+                    let global = scope.namespace.is_empty();
+                    SearchScope {
+                        kind: if global {
+                            ScopeKind::Global
+                        } else {
+                            ScopeKind::Namespace
+                        },
+                        a_namespace: !global,
+                        own: None,
+                        namespace: scope.namespace.clone(),
+                        usings: scope.usings.clone(),
+                    }
+                })
+                .collect();
+        }
+        let mut namespace = self.current_namespace_path();
+        let mut scopes = Vec::new();
+        let mut scope_id = Some(self.table.current_scope());
+        while let Some(id) = scope_id {
+            let Some(scope) = self.table.get_scope(id) else {
+                break;
+            };
+            // An interface's scope has a namespace's kind but is no namespace: like a POU's, it
+            // declares no type, and the namespace path goes on past it unchanged.
+            let a_namespace = scope.kind == ScopeKind::Namespace
+                && !scope
+                    .owner
+                    .and_then(|owner| self.table.get(owner))
+                    .is_some_and(|owner| matches!(owner.kind, SymbolKind::Interface));
+            scopes.push(SearchScope {
+                kind: scope.kind,
+                a_namespace,
+                own: scope.lookup_local(name),
+                namespace: namespace.clone(),
+                usings: scope
+                    .using_directives
+                    .iter()
+                    .map(|using| using.path.clone())
+                    .collect(),
+            });
+            if a_namespace {
+                namespace.pop();
+            }
+            scope_id = scope.parent;
+        }
+        scopes
     }
 
     /// The name under which a structure's base, written `written` at `range`, is recorded, so that

@@ -166,6 +166,10 @@ pub(super) struct PendingType {
     pub(super) name: SmolStr,
     pub(super) range: TextRange,
     pub(super) scope_id: ScopeId,
+    /// The function block, class or interface whose `EXTENDS` or `IMPLEMENTS` names the type: such
+    /// a name is read where its type is declared, not in `scope_id` (specification 04, rule 8 of
+    /// "USING Directive").
+    pub(super) header_of: Option<SymbolId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

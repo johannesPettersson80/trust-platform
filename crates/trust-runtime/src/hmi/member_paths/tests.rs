@@ -361,6 +361,40 @@ fn a_property_names_the_block_that_declares_it() {
     );
 }
 
+/// Specification 39, §7 items 2 and 8, with specification 44 §5.8 (G417): a property whose GET
+/// returns a variable that its block inherits reads that variable, 7 here, the starting value of
+/// `Base`'s `Raw`, through `Derived`'s `Mine` and through `Leaf`, which inherits `Mine`; the path
+/// names `Derived`, which declares the property, so that a rename of the property follows it.
+/// Catches the property naming nothing, as before G417, and the path naming `Base`, which
+/// declares the variable but not the property.
+#[test]
+fn a_property_over_an_inherited_variable_reads_it_and_names_its_own_block() {
+    let source = "FUNCTION_BLOCK Base\nVAR\n    Raw : INT := 7;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Derived EXTENDS Base\nPUBLIC PROPERTY Mine : INT\nGET\n    Mine := Raw;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Leaf EXTENDS Derived\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Block : Derived;\n    Deeper : Leaf;\nEND_VAR\n    Block();\n    Deeper();\nEND_PROGRAM\n";
+    let declarations = declarations(source);
+    let path = |text: &str| MemberPath::parse(text).expect("a path");
+    for text in ["Main.Block.Mine", "Main.Deeper.Mine"] {
+        assert_eq!(
+            resolve_member(&path(text), declarations.metadata(), declarations.storage()),
+            Some(&Value::Int(7)),
+            "{text} reads Base's Raw"
+        );
+    }
+    assert_eq!(
+        path_steps(&path("Main.Block.Mine"), &declarations),
+        Some(vec![
+            PathStep::Root {
+                instance_type: Some("Main".into())
+            },
+            PathStep::Member {
+                declaring_type: "Main".into()
+            },
+            PathStep::Member {
+                declaring_type: "Derived".into()
+            },
+        ])
+    );
+}
+
 /// Specification 39, §7.8: a program instance named in a configuration (`PROGRAM Tank WITH Fast
 /// : TankLevelControl`) is of its program's type, so a rename of the program's variable follows
 /// the paths that start with the instance's name.

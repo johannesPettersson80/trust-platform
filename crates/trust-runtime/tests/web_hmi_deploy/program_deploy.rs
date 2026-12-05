@@ -18,12 +18,12 @@ END_VAR
 END_PROGRAM
 "#;
 
-const RENAMED: &str =
+pub(super) const RENAMED: &str =
     "PROGRAM Main\nVAR\n    Height : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
 
 /// Stops the program as the control `shutdown` does and waits until the resource is Stopped, which
 /// a program deployment needs (specification 34 §11.2, decision Q11).
-fn stop_program(running: &Running) {
+pub(super) fn stop_program(running: &Running) {
     running.handle.stop_program();
     let deadline = Instant::now() + Duration::from_secs(5);
     while running.handle.state() != trust_runtime::scheduler::ResourceState::Stopped {
@@ -34,7 +34,7 @@ fn stop_program(running: &Running) {
 
 /// The image `source` builds to, base64, as a deployment brings it (specification 44 §8.8): the
 /// image the debug control holds of a harness that runs the program.
-fn image_of(source: &str) -> String {
+pub(super) fn image_of(source: &str) -> String {
     let mut harness =
         trust_runtime::harness::TestHarness::from_source(source).expect("the program builds");
     let debug = trust_runtime::debug::DebugControl::new();
@@ -45,7 +45,7 @@ fn image_of(source: &str) -> String {
 }
 
 /// A deployment of the program `RENAMED`, its image with its source, as a client deploys one.
-fn project_deploy(base: &str, extra: Value) -> (u16, Value) {
+pub(super) fn project_deploy(base: &str, extra: Value) -> (u16, Value) {
     let mut body = json!({
         "program_tpi_b64": image_of(RENAMED),
         "sources": [{ "path": "src/main.st", "content": RENAMED }],

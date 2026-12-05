@@ -3,9 +3,14 @@
 //! handshake (MS-TDS 2.2.6.5, 3.2.5.1).
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use rustls::{ServerConnection, StreamOwned};
+
+use super::super::tls_test_server::{result_of, server_config};
 use super::SqlServerDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -16,9 +21,17 @@ const PRELOGIN: u8 = 0x12;
 /// The TDS packet type of a server's answer (MS-TDS 2.2.3.1.1).
 const TABULAR_RESULT: u8 = 0x04;
 
+/// The TDS packet type of the client's login, its first packet over TLS (MS-TDS 2.2.3.1.1).
+const LOGIN7: u8 = 0x10;
+
+/// A fatal alert in a TLS record, of the description `description` (RFC 8446, 5.1 and 6).
+const fn fatal_alert(description: u8) -> [u8; 7] {
+    [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, description]
+}
+
 /// A fatal `handshake_failure` alert in a TLS record: a server that shares no protocol version or
 /// cipher suite with the client ends the handshake with it (RFC 5246, 7.2.2; RFC 8446, 6.2).
-const HANDSHAKE_FAILURE: [u8; 7] = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
+const HANDSHAKE_FAILURE: [u8; 7] = fatal_alert(40);
 
 /// A TDS packet of `kind` that holds `payload` and ends its message: the 8-byte header gives the
 /// type, the status 1 (end of message), the length with the header, the server process 0, the
@@ -84,13 +97,131 @@ fn agree_to_tls(mut stream: TcpStream) -> Result<TdsPayloads, String> {
     Ok(TdsPayloads { stream, left: 0 })
 }
 
-/// Refuses the TLS handshake with [`HANDSHAKE_FAILURE`] in a PRELOGIN packet, then waits for the
-/// client to close, so that the client reads the alert before the connection ends.
-fn refuse(mut payloads: TdsPayloads) {
-    let _ = payloads
-        .stream
-        .write_all(&tds_packet(PRELOGIN, &HANDSHAKE_FAILURE));
-    let _ = io::copy(&mut payloads.stream, &mut io::sink());
+/// Ends the TLS handshake with the alert `alert` in a PRELOGIN packet, then waits for the client
+/// to close, so that the client reads the alert before the connection ends.
+fn refuse_with(alert: [u8; 7]) -> impl FnOnce(TdsPayloads) + Send + 'static {
+    move |mut payloads| {
+        let _ = payloads.stream.write_all(&tds_packet(PRELOGIN, &alert));
+        let _ = io::copy(&mut payloads.stream, &mut io::sink());
+    }
+}
+
+/// Starts a SQL Server that agrees to TLS ([`agree_to_tls`]) and completes the TLS handshake that
+/// PRELOGIN packets carry, presenting the fixture certificate `certificate` (`tls_test_server`).
+/// Its result is the type of the first TDS packet that the client then sends over TLS, its login
+/// when it accepted the certificate; the server closes the connection after that byte.
+fn complete_tls(certificate: &str) -> (SocketAddr, JoinHandle<Result<u8, String>>) {
+    let config = server_config(certificate);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
+    let address = listener.local_addr().expect("the server's address");
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().map_err(|error| error.to_string())?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|error| error.to_string())?;
+        let mut payloads = agree_to_tls(stream)?;
+        let mut session = ServerConnection::new(config).map_err(|error| error.to_string())?;
+        // The handshake's messages travel in PRELOGIN packets both ways (MS-TDS 3.2.5.1).
+        while session.is_handshaking() {
+            if session.wants_write() {
+                let mut flight = Vec::new();
+                session
+                    .write_tls(&mut flight)
+                    .map_err(|error| error.to_string())?;
+                payloads
+                    .stream
+                    .write_all(&tds_packet(PRELOGIN, &flight))
+                    .map_err(|error| error.to_string())?;
+            } else if session
+                .read_tls(&mut payloads)
+                .map_err(|error| format!("the TLS handshake: {error}"))?
+                == 0
+            {
+                return Err("the client closed the connection in the TLS handshake".to_string());
+            } else {
+                session
+                    .process_new_packets()
+                    .map_err(|error| format!("the TLS handshake: {error}"))?;
+            }
+        }
+        // After the handshake, the TLS records travel on the connection itself.
+        let mut first = [0];
+        StreamOwned::new(session, payloads.stream)
+            .read_exact(&mut first)
+            .map_err(|error| format!("the client's first packet over TLS: {error}"))?;
+        Ok(first[0])
+    });
+    (address, server)
+}
+
+/// Specification 33: a SQL Server URL's `HostNameInCertificate` names the host that the server's
+/// certificate must name in place of the connection's host, as Microsoft's SqlClient checks it, and
+/// the certificate's chain is still checked against `ca_cert_path`; SqlClient's spelling `Host Name
+/// In Certificate` is not read. Each server presents a fixture certificate that `ca_cert_path`
+/// holds, so that only the names decide: the client logs in over TLS when the certificate names the
+/// host checked, and persistence faults otherwise. Catches a check of the connection's host when
+/// the key names another, a check that accepts either host, a client that checks no name, and a
+/// refusal of the key, which reaches a server by an address or an alias that its certificate does
+/// not name.
+#[test]
+fn host_name_in_certificate_names_the_host_that_the_certificate_must_name() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+    for (certificate, keys, accepted) in [
+        // `server-cert.pem` names localhost, 127.0.0.1 and ::1.
+        ("server-cert.pem", "", true),
+        (
+            "server-cert.pem",
+            ";HostNameInCertificate=db.plant.example",
+            false,
+        ),
+        // `other-host-cert.pem` names db.plant.example alone.
+        ("other-host-cert.pem", "", false),
+        (
+            "other-host-cert.pem",
+            ";HostNameInCertificate=db.plant.example",
+            true,
+        ),
+        (
+            "other-host-cert.pem",
+            "; hostname in certificate = 'db.plant.example'",
+            true,
+        ),
+        (
+            "other-host-cert.pem",
+            ";HostNameInCertificate=historian.plant.example",
+            false,
+        ),
+        (
+            "other-host-cert.pem",
+            ";Host Name In Certificate=db.plant.example",
+            false,
+        ),
+    ] {
+        let (address, server) = complete_tls(certificate);
+        let url = format!(
+            "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master{keys}",
+            address.port()
+        );
+        let opened =
+            SqlServerDocumentSink::open(&url, "trust_logging", &fixtures.join(certificate));
+        let first = result_of(address, server);
+        if accepted {
+            assert_eq!(
+                first,
+                Ok(LOGIN7),
+                "{certificate}{keys}: the client logs in over TLS"
+            );
+        } else {
+            assert!(
+                matches!(opened, Err(PersistenceError::Commit(_))),
+                "{certificate}{keys}: a refused certificate faults persistence: {opened:?}"
+            );
+            assert!(
+                first.is_err(),
+                "{certificate}{keys}: nothing over TLS: {first:?}"
+            );
+        }
+    }
 }
 
 /// Specification 11, 6.9.6 and specification 33: the SQL Server connection offers the hybrid
@@ -104,7 +235,7 @@ fn refuse(mut payloads: TdsPayloads) {
 fn the_sql_server_connection_offers_the_hybrid_first_and_a_refused_handshake_is_final() {
     let authority =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
-    let recorder = ClientHelloRecorder::start_with(agree_to_tls, refuse);
+    let recorder = ClientHelloRecorder::start_with(agree_to_tls, refuse_with(HANDSHAKE_FAILURE));
     let url = format!(
         "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
         recorder.address().port()
@@ -117,6 +248,54 @@ fn the_sql_server_connection_offers_the_hybrid_first_and_a_refused_handshake_is_
         "a refused TLS handshake is final: {error:?}"
     );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
+}
+
+/// Specification 33: SQL Server's client passes on the TLS library's error only as text, so the
+/// three TLS failures that the other backends retry fault SQL Server's persistence at once: a server
+/// certificate outside its validity, here one valid from the year 9000 that `ca_cert_path` holds;
+/// the server's `internal_error` alert; and the alerts of a message that one side cannot decrypt or
+/// verify, `bad_record_mac` and `decrypt_error` (RFC 8446, 6.2). Catches a classification that
+/// reads tiberius's text to retry them, and a client that takes a certificate that is not valid
+/// yet, which would log in over TLS.
+#[test]
+fn the_tls_failures_that_other_backends_retry_fault_sql_servers_persistence_at_once() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+    let (address, server) = complete_tls("not-yet-valid-cert.pem");
+    let url = format!(
+        "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
+        address.port()
+    );
+    let opened = SqlServerDocumentSink::open(
+        &url,
+        "trust_logging",
+        &fixtures.join("not-yet-valid-cert.pem"),
+    );
+    let first = result_of(address, server);
+    assert!(
+        matches!(opened, Err(PersistenceError::Commit(_))),
+        "a certificate that is not valid yet faults persistence at once: {opened:?}"
+    );
+    assert!(first.is_err(), "nothing over TLS: {first:?}");
+    for (alert, name) in [
+        (fatal_alert(80), "internal_error"),
+        (fatal_alert(20), "bad_record_mac"),
+        (fatal_alert(51), "decrypt_error"),
+    ] {
+        let recorder = ClientHelloRecorder::start_with(agree_to_tls, refuse_with(alert));
+        let url = format!(
+            "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master",
+            recorder.address().port()
+        );
+        let Err(error) =
+            SqlServerDocumentSink::open(&url, "trust_logging", &fixtures.join("server-cert.pem"))
+        else {
+            panic!("{name}: the server ends the handshake");
+        };
+        assert!(
+            matches!(error, PersistenceError::Commit(_)),
+            "{name}: the alert faults persistence at once: {error:?}"
+        );
+    }
 }
 
 /// Specification 33: a connection lost before the server has answered is retried, in the TLS

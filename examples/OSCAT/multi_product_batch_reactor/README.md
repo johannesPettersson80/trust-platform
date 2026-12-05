@@ -87,7 +87,7 @@ batch.
    it and override only what differs. The acid recipe's own check:
 
     ```st
-    METHOD PUBLIC ReadyToHeat : BOOL
+    METHOD PUBLIC OVERRIDE ReadyToHeat : BOOL
     VAR_INPUT
         PH : REAL;
     END_VAR

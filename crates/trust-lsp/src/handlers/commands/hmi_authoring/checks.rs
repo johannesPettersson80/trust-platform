@@ -123,6 +123,14 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                 return Ok(());
             }
             let Some(value) = resolve(&binding.path) else {
+                // A property that is no alias of a variable names nothing, as the runtime
+                // answers (§7 item 2).
+                if index.names_a_property(&binding.path) {
+                    return Err(format!(
+                        "\"{}\" is not a variable of the program",
+                        binding.path
+                    ));
+                }
                 // An undeclared draft is expected before Create PLC code. Report it without
                 // trying to compile or synthesizing a fake running instance.
                 return Err(format!(
@@ -137,7 +145,12 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                 ));
             }
             if binding.direction != HmiBindingDirection::Read && !value.writable {
-                return Err(format!("{} is read-only", binding.path));
+                // In the runtime's words and with its reason (§7 item 6).
+                return Err(format!(
+                    "\"{}\" {} and cannot be written",
+                    binding.path,
+                    value.write_block.as_deref().unwrap_or("is read-only")
+                ));
             }
             if let Some(quality) = &binding.quality
                 && !resolve(quality).is_some_and(|node| {

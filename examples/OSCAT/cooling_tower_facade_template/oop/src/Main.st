@@ -47,26 +47,26 @@ END_FUNCTION_BLOCK
 
 (* Pattern role: SummerTowerTemplate customizes inherited behavior in the Facade and Template Method example. *)
 FUNCTION_BLOCK SummerTowerTemplate EXTENDS BaseTowerSeasonTemplate
-METHOD PUBLIC SeasonId : INT
+METHOD PUBLIC OVERRIDE SeasonId : INT
 SeasonId := INT#1;
 END_METHOD
-METHOD PUBLIC FanThreshold : REAL
+METHOD PUBLIC OVERRIDE FanThreshold : REAL
 FanThreshold := REAL#26.0;
 END_METHOD
-METHOD PUBLIC FreezeThreshold : REAL
+METHOD PUBLIC OVERRIDE FreezeThreshold : REAL
 FreezeThreshold := REAL#-10.0;
 END_METHOD
 END_FUNCTION_BLOCK
 
 (* Pattern role: WinterTowerTemplate customizes inherited behavior in the Facade and Template Method example. *)
 FUNCTION_BLOCK WinterTowerTemplate EXTENDS BaseTowerSeasonTemplate
-METHOD PUBLIC SeasonId : INT
+METHOD PUBLIC OVERRIDE SeasonId : INT
 SeasonId := INT#2;
 END_METHOD
-METHOD PUBLIC FanThreshold : REAL
+METHOD PUBLIC OVERRIDE FanThreshold : REAL
 FanThreshold := REAL#32.0;
 END_METHOD
-METHOD PUBLIC FreezeThreshold : REAL
+METHOD PUBLIC OVERRIDE FreezeThreshold : REAL
 FreezeThreshold := REAL#4.0;
 END_METHOD
 END_FUNCTION_BLOCK

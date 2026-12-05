@@ -464,7 +464,7 @@ Ambiguous identifiers caused by multiple USING directives must be qualified with
 | FINAL class | Cannot extend a FINAL class |
 | Abstract instantiation | Cannot instantiate ABSTRACT class |
 | Abstract class | ABSTRACT class must declare at least one ABSTRACT method (IEC 61131-3 Ed.3 §6.6.5.8.2) |
-| Inherited name conflict | Derived class declares a variable that conflicts with inherited variables (except PRIVATE) or a method with the name of an inherited variable (IEC 61131-3 Ed.3 §6.6.5.5.5) |
+| Inherited name conflict | A derived class or function block declares a variable named like a variable or property of its base chain, or a method or property named like a variable of it; only a derived class's variable may take a `PRIVATE` member's name (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2, §6.6.7.2.8, §6.6.7.2.9 item 3; specification 04, rule 6 of sections 3 and 5) |
 
 ```
 CLASS A EXTENDS B
@@ -526,6 +526,15 @@ declarations. The same checks are applied to function blocks that use `IMPLEMENT
 | Property signatures (extension) | Interface PROPERTY signatures require matching type/accessors as a documented truST extension |
 
 Abstract classes may declare required interface methods as ABSTRACT (IEC 61131-3 Ed.3 §6.6.5.8.3).
+
+An error about an implementing method or property is reported at the member's
+name. A member that the class or function block takes from a base declared in
+another file has no place in the file being checked, so its error is reported at
+the interface's name in the `IMPLEMENTS` clause instead, and the message names
+that base after the member: "method '<name>' of '<base>' implementing interface
+'<interface>' must be PUBLIC or INTERNAL", "method '<name>' of '<base>' does not
+match interface '<interface>' signature", and the same for a property (5 December
+2026, G457; IEC 61131-3 Ed.3 §6.6.6.4.2 names the errors, not their place).
 
 IEC 61131-3 Ed.3 §6.6.6.5.1 defines an interface-typed variable as a reference
 to an implementing class instance. Its initial value is `NULL` when no explicit
