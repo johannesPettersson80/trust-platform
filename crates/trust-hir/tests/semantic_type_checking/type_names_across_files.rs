@@ -58,8 +58,11 @@ type Case = (
 ///   `Item`, the namespace's own declaration;
 /// - in the global namespace, `USING Lib` makes `TON` name `Lib.TON`, before the standard block;
 /// - a program in `NAMESPACE Mid.Inner` names `Mid.Item`, as `Mid` encloses `Mid.Inner` (IEC
-///   61131-3 Ed.3 Table 65, feature 2).
-const CASES: [Case; 11] = [
+///   61131-3 Ed.3 Table 65, feature 2);
+/// - a method of an interface in a namespace with `USING Lib` names `Lib.Item` before the global
+///   one, as a program there does: an interface is no namespace, so its namespace's `USING` is the
+///   next scope's.
+const CASES: [Case; 12] = [
     (
         "the namespace's own declaration before the global one",
         &[GLOBAL_ITEM, MID_ITEM],
@@ -133,6 +136,14 @@ const CASES: [Case; 11] = [
            END_PROGRAM\nEND_NAMESPACE\n"],
         &[],
     ),
+    (
+        "the namespace's USING before the global declaration, for an interface's method",
+        &[GLOBAL_ITEM, LIB_ITEM],
+        &["NAMESPACE User\nUSING Lib;\nINTERFACE Source\nMETHOD Take : INT\n\
+           VAR_INPUT x : Item; END_VAR\nEND_METHOD\nEND_INTERFACE\nEND_NAMESPACE\nPROGRAM P\n\
+           VAR s : User.Source; v : Lib.Item; i : INT; END_VAR\ni := s.Take(x := v);\nEND_PROGRAM\n"],
+        &[],
+    ),
 ];
 
 /// A program in `Mid` that reads `Mid.Item`'s member.
@@ -156,8 +167,9 @@ const AMBIGUOUS_PROGRAM: &str =
 /// the own file taken before a nearer one of another file: the global `Item` for the sixth to
 /// eighth; an ambiguity reported as a name that cannot be resolved; a `USING` taken before the
 /// global namespace's own declaration (the ninth); the standard block taken before the global
-/// namespace's `USING` (the tenth); and `Mid.Inner` taken as one scope, without `Mid` around it
-/// (the eleventh).
+/// namespace's `USING` (the tenth); `Mid.Inner` taken as one scope, without `Mid` around it
+/// (the eleventh); and an interface's scope taken as a namespace, which left `User` before its
+/// `USING` was read, so that the method's parameter named the global `Item` (the twelfth).
 #[test]
 fn a_type_name_names_its_nearest_declaration_however_the_files_split_the_project() {
     let mut expected = Vec::new();
