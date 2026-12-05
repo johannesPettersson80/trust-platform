@@ -1282,3 +1282,25 @@ re-check them against this rule when touched.
 - Mitigation: the exception is one name and one kind of declaration; every other use of `STEP`,
   and every other keyword, stays refused, and trust-hir's tests pin both
   (`test_reserved_words_a_name_holds_in_every_profile`).
+
+## 2026-12-03 - CODESYS language profile: a derived function block may reuse a base's VAR_TEMP name
+
+- ID: DEV-063
+- Area: the names of a derived function block's variables (`FUNCTION_BLOCK ... EXTENDS ...`) under
+  a CODESYS `vendor_profile` (`codesys`, `beckhoff` or `twincat`; specification 14).
+- Normative IEC requirement: IEC 61131-3 Ed.3 section 6.6.7.2.9 item 3: "The names of the variables
+  in the base and the derived function blocks shall be unique."
+- truST behavior and conflict: under the IEC rules a derived block's variable named like one of its
+  base's `VAR_TEMP` variables is an error (E202; specification 04, rule 6 of section 3). Under the
+  CODESYS profile truST accepts it, as the CODESYS help does: the derived block "may define a
+  variable with the same name" as a base's `VAR_TEMP` variable, and then "can no longer access the
+  variable of the basic function block" ("Extension of a Function Block",
+  `_cds_extending_function_block.html`, read on 3 December 2026). In the derived block the name is
+  its own variable. This conflicts with the requirement above.
+- Impact: a CODESYS project whose base and derived blocks each declare a temporary variable of one
+  name, a loop counter for instance, compiles; under the IEC rules it gets the error.
+- Mitigation: the exception is a base's `VAR_TEMP` alone, whose variables exist only during one
+  call of the body that declares them (section 6.5.2.1: they are "allocated and initialized with a
+  type specific default value at each call, and do not persist between calls"), so no instance
+  holds both; every other name stays unique under both rules, and trust-hir's tests pin both
+  profiles.

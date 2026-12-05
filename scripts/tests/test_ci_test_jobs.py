@@ -4,6 +4,7 @@ tests, these read the workflow's text."""
 
 from __future__ import annotations
 
+import tomllib
 import unittest
 
 from scripts.tests.test_release_workflow import CI, ROOT, jobs, step_texts, steps
@@ -51,9 +52,26 @@ class CiTestJobTests(unittest.TestCase):
             "binary(failure_injection_hung_driver_watchdog)",
             # Accelerated scans against a 200 ms real-time watchdog (G74).
             "binary(simulation_workflow) & test(=accelerated_clock_keeps_watchdog_semantics)",
+            # The OpenOT scan-overhead comparison (W68).
+            "binary(openot_scan_timing)",
         ):
             self.assertIn(measuring, config)
-        self.assertEqual(config.count('threads-required = "num-test-threads"'), 6)
+        self.assertEqual(config.count('threads-required = "num-test-threads"'), 7)
+
+    def test_the_scan_overhead_comparison_runs_alone_and_its_figures_stay_in_the_log(self) -> None:
+        # Catches the OpenOT scan-overhead comparison beside other tests again: a loaded runner failed
+        # it on #1025 (5 December 2026, W68), and on the builder it went wrong only beside load. Also
+        # catches a profile that drops a passing run's figures, which specification 33 asks to report
+        # for every window.
+        profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+        overrides = [
+            override
+            for override in profile["profile"]["ci"]["overrides"]
+            if override["filter"] == "binary(openot_scan_timing)"
+        ]
+        self.assertEqual(len(overrides), 1, "the comparison has one override")
+        self.assertEqual(overrides[0].get("threads-required"), "num-test-threads")
+        self.assertEqual(overrides[0].get("success-output"), "final")
 
     def test_the_build_fits_its_budget_on_every_system(self) -> None:
         # Catches the Ubuntu build back on one job: it took 1,339 s against 862 s with two jobs (probe run

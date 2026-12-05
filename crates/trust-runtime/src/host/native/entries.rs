@@ -151,12 +151,7 @@ fn initializer_place(
             }
             LValue::Field { target, field } => {
                 let (base, ty) = walk(model, scope, target)?;
-                let member = model
-                    .types
-                    .info(ty)
-                    .members()
-                    .iter()
-                    .find(|member| member.name.eq_ignore_ascii_case(field))?;
+                let member = model.types.info(ty).member(field)?;
                 Some((format!("{base}.{}", member.field()), member.ty))
             }
             LValue::Index { .. } | LValue::Deref(_) => None,
@@ -453,12 +448,7 @@ pub(super) fn block_instance(
     let mut place = format!("{owner}.{}.{}", rust_field(&instance.name), member.field());
     let mut ty = member.ty;
     for name in rest {
-        let member = model
-            .types
-            .info(ty)
-            .members()
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(name))?;
+        let member = model.types.info(ty).member(name)?;
         place = format!("{place}.{}", member.field());
         ty = member.ty;
     }

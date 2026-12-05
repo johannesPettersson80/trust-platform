@@ -315,9 +315,10 @@
     silence() {
       this.sound.silence(this.summary);
     }
-    /** What the drawing gets for alarm lists and event logs. */
-    frame(stale) {
-      return { summary: this.summary, records: this.records, stale, views: this.views };
+    /** What the drawing gets for alarm lists and event logs, with the operator actions on their way
+     * (§13.5 item 4). */
+    frame(stale, pending) {
+      return { summary: this.summary, records: this.records, stale, views: this.views, pending };
     }
     receive(message) {
       if (message.alarms) {
@@ -1910,13 +1911,36 @@
   }
   var TABS = ["active", "shelved", "suppressed", "out_of_service"];
   var AlarmActions = class {
-    constructor(host2, session, overlay, mark = () => "") {
+    constructor(host2, session, overlay, redraw, mark = () => "") {
       this.host = host2;
       this.session = session;
       this.overlay = overlay;
+      this.redraw = redraw;
       this.mark = mark;
       /** What each of the newest actions was, by command id, for its later outcome. */
       this.sent = new SentCommands();
+      /** The actions on their way, by command id: from the press until the runtime's answer, and an
+       * applied action until the next alarm list or its final outcome (§13.5 item 4). */
+      this.pending = /* @__PURE__ */ new Map();
+    }
+    /** The actions on their way, by alarm path, for the drawing. */
+    pendingActions() {
+      const pending = {};
+      for (const { alarm, action } of this.pending.values()) (pending[alarm] ?? (pending[alarm] = [])).push(action);
+      return pending;
+    }
+    /** The runtime's alarm list arrived: it shows what each applied action did, so those actions
+     * are no longer pending. */
+    listed() {
+      for (const [id, pending] of this.pending) if (pending.applied) this.pending.delete(id);
+    }
+    /** Moves the action `id` on by its outcome: pending stays, applied waits for the next alarm
+     * list, and any other outcome, or none, is final. */
+    settle(id, outcome) {
+      const pending = this.pending.get(id);
+      if (!pending || outcome === "pending") return;
+      if (outcome === "applied") pending.applied = true;
+      else this.pending.delete(id);
     }
     /**
      * A click in a drawn surface: a tab, a page, an action button or a row of the alarm list with
@@ -2038,13 +2062,16 @@
     receive(command) {
       const what = this.sent.from(command.id);
       if (what === void 0) return false;
+      this.settle(command.id, command.outcome);
       if (command.outcome === "timed-out" || command.outcome === "unknown" || command.outcome === "refused") {
         this.overlay.notice(`${what}: ${outcomeSaid(command.outcome, command.reason)}`);
       }
       return true;
     }
-    /** Sends an action for an alarm; without a session it asks to log in instead (§12.4). */
+    /** Sends an action for an alarm; without a session it asks to log in instead (§12.4). The same
+     * action for the same alarm while one is on its way sends nothing (§13.5 item 4). */
     async act(alarm, action, value, message) {
+      if ([...this.pending.values()].some((pending) => pending.alarm === alarm && pending.action === action)) return;
       if (this.session.readOnly) {
         this.session.showLogin(say("Log in to operate."));
         return;
@@ -2053,16 +2080,22 @@
       const named = ACTIONS[action];
       const what = `${named ? say(named) : action} ${translate(message || alarm)}`;
       this.sent.add(id, what);
+      this.pending.set(id, { alarm, action, applied: false });
+      this.redraw();
       const body = { id, alarm, action };
       if (value !== void 0) body.value = value;
       let answer;
       try {
         answer = await this.host.postJson("/api/hmi/alarm", body);
       } catch {
+        this.settle(id, "unknown");
+        this.redraw();
         this.overlay.notice(`${what}: ${say("The connection was lost before the outcome was known.")}`);
         return;
       }
       const reply = answer.body;
+      this.settle(id, answer.status === 200 ? reply?.outcome : void 0);
+      this.redraw();
       if (answer.status !== 200 || !reply?.outcome) {
         this.overlay.notice(
           `${what}: ${reply?.error ?? say("The runtime answered {status}.", { status: answer.status })}`
@@ -2538,7 +2571,7 @@
       );
       this.settings = new EquipmentSettings(host2, this.overlay, this.session);
       this.commands = new CommandSurface(host2, page, bundle, this.session, this.overlay, redraw, liveAt);
-      this.alarms = new AlarmActions(host2, this.session, this.overlay, alarmMark);
+      this.alarms = new AlarmActions(host2, this.session, this.overlay, redraw, alarmMark);
     }
     /** Reads the session the page opened with. */
     async start() {
@@ -2997,7 +3030,7 @@
         trendViews: this.trends.views,
         asset: host2.asset ?? assetUrl,
         ...displaySpeech(),
-        alarms: this.alarms.frame(this.store.isStale(host2.now()))
+        alarms: this.alarms.frame(this.store.isStale(host2.now()), operation.alarms.pendingActions())
       };
       this.drawn = patchSurface(
         this.surface,
@@ -3274,7 +3307,7 @@
         placed: placedFaceplates.frame(),
         asset: host2.asset ?? assetUrl,
         ...displaySpeech(),
-        alarms: alarms.frame(store.isStale(host2.now()))
+        alarms: alarms.frame(store.isStale(host2.now()), operation.alarms.pendingActions())
       };
       drawn = patchSurface(surface, drawing.drawPage(adapted.page, drawFrame), drawing.renderToString, drawn, valuePaint);
       valuePaint.flush();
@@ -3421,6 +3454,7 @@
         }
         if ("alarms" in message || "events" in message) {
           alarms.receive(message);
+          if ("alarms" in message) operation.alarms.listed();
           redraw();
           return;
         }

@@ -117,10 +117,7 @@ suite("HMI Builder editor: languages on the host", function () {
     await fileHolds(file, SWEDISH);
     await until("the texts with it", () => lastTexts(webview)?.project.sv?.Pumps === "Pumpar");
     webview.send({ type: "translate", language: "sv", text: "Overview", translation: "Översikt" });
-    await fileHolds(
-      file,
-      'format = 1\nlanguage = "sv"\n\n[texts]\n"Overview" = "Översikt"\n"Pumps" = "Pumpar"\n',
-    );
+    await fileHolds(file, 'format = 1\nlanguage = "sv"\n\n[texts]\n"Overview" = "Översikt"\n"Pumps" = "Pumpar"\n');
     webview.send({ type: "translate", language: "sv", text: "Pumps", translation: "" });
     await fileHolds(file, 'format = 1\nlanguage = "sv"\n\n[texts]\n"Overview" = "Översikt"\n');
     // The disk holds the text a moment before the editor marks the document saved (G112).

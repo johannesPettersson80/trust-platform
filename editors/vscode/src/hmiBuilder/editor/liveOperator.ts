@@ -18,9 +18,7 @@ export interface LiveGateFacts {
 
 /** The gate's verdict: read the page, operate the deployed bundle, or stay read-only and say why. */
 export type LiveGateVerdict =
-  | { kind: "read_page" }
-  | { kind: "operate"; bundle: string }
-  | { kind: "read_only"; reason: string };
+  { kind: "read_page" } | { kind: "operate"; bundle: string } | { kind: "read_only"; reason: string };
 
 /** What happened while the operating view runs (`trust-lsp.hmiLiveOperation`, §11 item 6). */
 export type LiveOperationEvent =

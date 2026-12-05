@@ -141,3 +141,70 @@ fn a_connection_lost_in_the_tls_handshake_is_retried() {
     );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
 }
+
+/// A URL of a SQL Server on a port where nothing listens, with `keys` added: a connection that gets
+/// as far as the network is refused there, which persistence retries.
+fn closed_port_url(keys: &str) -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port();
+    format!("server=tcp:127.0.0.1,{port};user=sa;password=secret;database=master{keys}")
+}
+
+/// Specification 33: a connection URL that sets the client's own trust is refused before any
+/// connection, which faults persistence: `TrustServerCertificate=true`, or `yes` in any case and
+/// with spaces, would trust any certificate, and `TrustServerCertificateCA` a CA file beside
+/// `ca_cert_path`. `TrustServerCertificate=false` is accepted, and the connection goes on to the
+/// network. The URL is read as the client reads it: a value in quotes, and the last value of a
+/// key given twice. Catches the panic of tiberius's `Config::trust_cert_ca` on a URL that trusts
+/// any certificate, which stopped the persistence worker without a fault (checklist G452), a URL's
+/// CA file trusted beside `ca_cert_path`, a refusal of `TrustServerCertificate=false`, and a check
+/// that reads the URL otherwise than the client, by hand: a quoted `true` passed it to the panic,
+/// and an earlier `true` that a later `false` replaced refused the URL.
+#[test]
+fn a_url_that_sets_the_clients_trust_is_refused_before_any_connection() {
+    let authority =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem");
+    let trusts_any = "SQL Server connection URL trusts any certificate";
+    let names_a_ca = "SQL Server connection URL names a CA file";
+    for (keys, refusal) in [
+        (";TrustServerCertificate=true", trusts_any),
+        ("; trustservercertificate = YES ", trusts_any),
+        (";TrustServerCertificate='true'", trusts_any),
+        (
+            ";TrustServerCertificate=false;TrustServerCertificate=true",
+            trusts_any,
+        ),
+        (";TrustServerCertificateCA=other-ca.pem", names_a_ca),
+        (
+            ";TrustServerCertificate=false;TrustServerCertificateCA=other-ca.pem",
+            names_a_ca,
+        ),
+    ] {
+        let url = closed_port_url(keys);
+        let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+            panic!("{keys}: no server listens");
+        };
+        let PersistenceError::Commit(message) = &error else {
+            panic!("{keys} faults persistence: {error:?}");
+        };
+        assert!(
+            message.starts_with(&format!("{refusal}: ")),
+            "{keys}: {message}"
+        );
+    }
+    for keys in [
+        ";TrustServerCertificate=false",
+        ";TrustServerCertificate=true;TrustServerCertificate=false",
+    ] {
+        let url = closed_port_url(keys);
+        let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+            panic!("{keys}: no server listens");
+        };
+        assert!(
+            matches!(error, PersistenceError::Connection(_)),
+            "{keys} goes on to the network: {error:?}"
+        );
+    }
+}

@@ -164,9 +164,10 @@ fn the_connection_trusts_every_certificate_of_its_ca_file() {
 }
 
 /// Specification 33: a server that refuses the TLS handshake faults persistence at once, as one
-/// that rejects the token does, instead of being retried as a lost connection. Catches the refusal,
-/// which reaches ureq inside an I/O error, taken for a lost connection, which persistence would
-/// retry until its retries run out.
+/// that rejects the token does, instead of being retried as a lost connection, with a status that
+/// names the refusal. Catches the refusal, which reaches ureq inside an I/O error, taken for a lost
+/// connection, which persistence would retry until its retries run out, and a status that names
+/// only the request (checklist G449f).
 #[test]
 fn a_refused_tls_handshake_faults_persistence() {
     use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -195,6 +196,13 @@ fn a_refused_tls_handshake_faults_persistence() {
     assert!(
         matches!(opened, Err(PersistenceError::Commit(_))),
         "a refused TLS handshake is final: {opened:?}"
+    );
+    assert_eq!(
+        opened
+            .as_ref()
+            .err()
+            .map(super::super::tls_test_server::status_context),
+        Some("InfluxDB 3 TLS handshake refused by the server")
     );
     assert_eq!(recorder.offered(), OFFERED_GROUPS);
     std::fs::remove_dir_all(root).expect("remove isolated spool directory");
@@ -243,13 +251,14 @@ fn a_ca_file_section_that_is_not_a_certificate_is_refused() {
     }
 }
 
-/// Specification 33: a server certificate that the connection refuses faults persistence at once.
-/// The CA file holds another authority's certificate, which did not sign the server's. Catches a
-/// classification that faults on the server's refusal alone and retries the client's own refusal
-/// of the certificate until persistence's retries run out.
+/// Specification 33: a server certificate that the connection refuses faults persistence at once,
+/// with a status that names why. The CA file holds another authority's certificate, which did not
+/// sign the server's. Catches a classification that faults on the server's refusal alone and
+/// retries the client's own refusal of the certificate until persistence's retries run out, and a
+/// status that names only the request (checklist G449f).
 #[test]
 fn a_server_certificate_that_the_connection_refuses_faults_persistence() {
-    use super::super::tls_test_server::{result_of, tls_server};
+    use super::super::tls_test_server::{result_of, status_context, tls_server};
 
     let root = trust_test_support::unique_temp_path(&format!(
         "trust-influxdb3-refused-certificate-{}",
@@ -269,6 +278,10 @@ fn a_server_certificate_that_the_connection_refuses_faults_persistence() {
         matches!(opened, Err(PersistenceError::Commit(_))),
         "a refused certificate is final: {opened:?}"
     );
+    assert_eq!(
+        opened.as_ref().err().map(status_context),
+        Some("InfluxDB 3 TLS certificate issuer not trusted")
+    );
     assert!(
         result_of(address, server).is_err(),
         "the client ends the handshake"
@@ -277,12 +290,13 @@ fn a_server_certificate_that_the_connection_refuses_faults_persistence() {
 }
 
 /// Specification 33: a server certificate that is not yet valid is retried, as the PLC may set its
-/// clock only after it starts. The server presents a certificate valid from the year 9000, which
-/// the CA file holds. Catches a classification that faults persistence on a certificate refused
-/// for the time alone, which a later attempt accepts once the clock is set.
+/// clock only after it starts, with a status that says why. The server presents a certificate valid
+/// from the year 9000, which the CA file holds. Catches a classification that faults persistence on
+/// a certificate refused for the time alone, which a later attempt accepts once the clock is set,
+/// and a status that names only the request (checklist G449f).
 #[test]
 fn a_server_certificate_not_yet_valid_is_retried() {
-    use super::super::tls_test_server::{result_of, tls_server_presenting};
+    use super::super::tls_test_server::{result_of, status_context, tls_server_presenting};
 
     let root = trust_test_support::unique_temp_path(&format!(
         "trust-influxdb3-not-yet-valid-{}",
@@ -301,6 +315,10 @@ fn a_server_certificate_not_yet_valid_is_retried() {
     assert!(
         matches!(opened, Err(PersistenceError::Connection(_))),
         "a certificate not yet valid is retried: {opened:?}"
+    );
+    assert_eq!(
+        opened.as_ref().err().map(status_context),
+        Some("InfluxDB 3 TLS certificate not yet valid")
     );
     assert!(
         result_of(address, server).is_err(),

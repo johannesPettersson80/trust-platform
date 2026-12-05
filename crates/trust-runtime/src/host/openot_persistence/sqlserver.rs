@@ -63,6 +63,7 @@ impl SqlServerDocumentSink {
         validate_identifier(schema)?;
         let mut config = Config::from_ado_string(url)
             .map_err(|error| sql_error("parse connection string", error))?;
+        refuse_url_trust(url)?;
         config.encryption(EncryptionLevel::Required);
         config.trust_cert_ca(ca.display().to_string());
         // The TLS library takes the process's rustls provider (specification 11, 6.9.6).
@@ -845,6 +846,34 @@ fn sqlserver_connect_error(error: tiberius::error::Error) -> PersistenceError {
         return PersistenceError::Commit(format!("SQL Server connect with required TLS: {error}"));
     }
     sqlserver_error("connect with required TLS", error)
+}
+
+/// The refusal of a connection URL with `TrustServerCertificate=true`.
+const URL_TRUSTS_ANY_CERTIFICATE: &str = "SQL Server connection URL trusts any certificate: \
+     persistence verifies the server's certificate with the CA file that `ca_cert_path` names, so \
+     `TrustServerCertificate` may be left out or be `false`";
+
+/// The refusal of a connection URL with `TrustServerCertificateCA`.
+const URL_NAMES_A_CA_FILE: &str = "SQL Server connection URL names a CA file: persistence \
+     trusts the one that `ca_cert_path` names, so leave `TrustServerCertificateCA` out of the URL";
+
+/// Refuses a connection URL that sets the client's own trust (specification 33):
+/// `TrustServerCertificate=true` would trust any certificate, and `TrustServerCertificateCA` a CA
+/// file beside `ca_cert_path`. tiberius gives no access to either setting, and adding the CA file
+/// to a configuration that trusts any certificate panics. tiberius refuses a URL that holds both
+/// keys, so `url`, which parses, is read again with each key added: a refusal shows that `url`
+/// holds the other one.
+fn refuse_url_trust(url: &str) -> Result<(), PersistenceError> {
+    let holds_the_other = |added: &str| Config::from_ado_string(&format!("{url};{added}")).is_err();
+    if holds_the_other("TrustServerCertificateCA=ca.pem") {
+        return Err(PersistenceError::Commit(
+            URL_TRUSTS_ANY_CERTIFICATE.to_string(),
+        ));
+    }
+    if holds_the_other("TrustServerCertificate=true") {
+        return Err(PersistenceError::Commit(URL_NAMES_A_CA_FILE.to_string()));
+    }
+    Ok(())
 }
 
 fn sqlserver_error(context: &str, error: tiberius::error::Error) -> PersistenceError {
