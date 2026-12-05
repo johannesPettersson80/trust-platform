@@ -93,21 +93,13 @@ fn lower_function_block_node(
     {
         methods.push(lower_method_node(&method_node, ctx)?);
     }
-    let mut property_aliases = Vec::new();
-    // A property can alias any variable of the block but a VAR_IN_OUT, which holds a reference.
-    let variables: Vec<&str> = params
-        .iter()
-        .filter(|param| param.direction != ParamDirection::InOut)
-        .map(|param| param.name.as_str())
-        .chain(vars.iter().map(|var| var.name.as_str()))
-        .collect();
     for property_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Property)
     {
         methods.extend(lower_property_methods(&property_node, ctx)?);
-        property_aliases.extend(property_alias(&property_node, &name, &variables, ctx));
     }
+    let property_aliases = property_aliases_of(node, &name, ctx);
     for action_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Action)
@@ -157,15 +149,13 @@ fn lower_class_node(
     {
         methods.push(lower_method_node(&method_node, ctx)?);
     }
-    let variables: Vec<&str> = vars.iter().map(|var| var.name.as_str()).collect();
-    let mut property_aliases = Vec::new();
     for property_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Property)
     {
         methods.extend(lower_property_methods(&property_node, ctx)?);
-        property_aliases.extend(property_alias(&property_node, &name, &variables, ctx));
     }
+    let property_aliases = property_aliases_of(node, &name, ctx);
 
     Ok(ClassDef {
         name,
@@ -343,111 +333,18 @@ fn lower_action_node(
     })
 }
 
-/// The alias of a property whose GET only returns one of its block's variables (`Prop := Var;`),
-/// writable when its SET only assigns that variable (`Var := Prop;`) (specification 44 §5.8);
-/// `None` for a property whose GET does anything else, which a name read does not find. The
-/// variable is one of `variables`, the block's own, or one that a block it extends declares
-/// ([`inherited_variable`]).
-fn property_alias(
-    property: &SyntaxNode,
-    block: &str,
-    variables: &[&str],
+/// The aliases of the properties that the function block or class `block`, named `name`, declares
+/// itself (specification 44 §5.8); none where the lowering has no semantic analysis, as for a
+/// debugger's expression, which declares no block.
+fn property_aliases_of(
+    block: &SyntaxNode,
+    name: &str,
     ctx: &LoweringContext<'_>,
-) -> Option<PropertyAlias> {
-    let name: SmolStr = node_text(
-        &property
-            .children()
-            .find(|child| child.kind() == SyntaxKind::Name)?,
-    )
-    .into();
-    // The one assignment of an accessor, as its target's name and its value's node.
-    let only_assignment = |accessor: SyntaxKind| -> Option<(String, SyntaxNode)> {
-        let node = property.children().find(|child| child.kind() == accessor)?;
-        let mut statements = node
-            .descendants()
-            .filter(|statement| statement.kind().is_statement_node());
-        let assignment = statements.next()?;
-        if statements.next().is_some() || assignment.kind() != SyntaxKind::AssignStmt {
-            return None;
-        }
-        let sides: Vec<SyntaxNode> = assignment
-            .children()
-            .filter(|side| side.kind() == SyntaxKind::NameRef)
-            .collect();
-        match sides.as_slice() {
-            [target, value] if assignment.children().count() == 2 => {
-                Some((node_text(target), value.clone()))
-            }
-            _ => None,
-        }
-    };
-    let (target, value) = only_assignment(SyntaxKind::PropertyGet)?;
-    if !target.eq_ignore_ascii_case(&name) {
-        return None;
+) -> Vec<PropertyAlias> {
+    match (ctx.semantic_db, ctx.semantic_file_id) {
+        (Some(db), Some(file)) => block_property_aliases(block, name, db, file),
+        _ => Vec::new(),
     }
-    let returned = node_text(&value);
-    let member = match variables
-        .iter()
-        .find(|variable| variable.eq_ignore_ascii_case(&returned))
-    {
-        Some(own) => SmolStr::new(own),
-        None => inherited_variable(&value, block, ctx)?,
-    };
-    let writable = only_assignment(SyntaxKind::PropertySet).is_some_and(|(target, value)| {
-        target.eq_ignore_ascii_case(&member) && node_text(&value).eq_ignore_ascii_case(&name)
-    });
-    Some(PropertyAlias {
-        name,
-        member,
-        writable,
-    })
-}
-
-/// The variable that the name `value` in a GET of the function block or class `block` reads when
-/// `block` does not declare it: a variable of an instance of a block that `block` extends, through
-/// any number of blocks, a `VAR_IN_OUT` excepted, as trust-hir resolved the name (specification
-/// 44 §5.8, §6.4). A base's `PRIVATE` variable, which the GET cannot name (specification 09 §5.4),
-/// and a global are no variable of the block, so the property is no alias.
-fn inherited_variable(
-    value: &SyntaxNode,
-    block: &str,
-    ctx: &LoweringContext<'_>,
-) -> Option<SmolStr> {
-    use trust_hir::symbols::{SymbolKind, VarQualifier};
-    let analysis = ctx.semantic_db?.analyze(ctx.semantic_file_id?);
-    let symbols = analysis.symbols.as_ref();
-    let range = value.text_range();
-    let resolved = analysis
-        .resolved_symbols
-        .get(&(u32::from(range.start()), u32::from(range.end())))?;
-    let variable = symbols.get(*resolved)?;
-    // The variables that `variables` holds of a block's own: those of `VAR_INPUT`, `VAR_OUTPUT`,
-    // `VAR` and `VAR_STAT`, constants among them.
-    let in_the_instance =
-        |qualifier: VarQualifier| matches!(qualifier, VarQualifier::Local | VarQualifier::Static);
-    let of_an_instance = match &variable.kind {
-        SymbolKind::Parameter { direction } => *direction != ParamDirection::InOut,
-        SymbolKind::Variable { qualifier } => in_the_instance(*qualifier),
-        SymbolKind::Constant => variable.declared_qualifier.is_some_and(in_the_instance),
-        _ => false,
-    };
-    if !of_an_instance {
-        return None;
-    }
-    let owner = variable.parent?;
-    // The blocks that `block` extends; trust-hir refuses a cycle, and `seen` stops one anyway.
-    let mut seen = Vec::new();
-    let mut pending = symbols.base_symbols(symbols.resolve_global_or_qualified_name(block)?);
-    while let Some(base) = pending.pop() {
-        if base == owner {
-            return Some(variable.name.clone());
-        }
-        if !seen.contains(&base) {
-            seen.push(base);
-            pending.extend(symbols.base_symbols(base));
-        }
-    }
-    None
 }
 
 fn lower_property_methods(
