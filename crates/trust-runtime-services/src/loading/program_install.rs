@@ -194,6 +194,18 @@ fn installed_result(identity: ProgramIdentity, broken: &[BrokenBinding]) -> Valu
     result
 }
 
+/// The details of the audit record of an install that `response` answered: the bindings of the HMI
+/// that it accepted as broken, as its reply lists them, when there are any (specification 11,
+/// "Runtime control audit and debug projection"; specification 39 §16.4 item 6). A refused install
+/// names them in its error.
+#[must_use]
+pub fn audit_details(response: &ControlResponse) -> Option<Value> {
+    let broken = response.result.as_ref()?.get("broken")?;
+    response
+        .ok
+        .then(|| json!({ "accepted_broken_bindings": broken }))
+}
+
 /// `broken` as the replies list it: each binding's file, line and message, as `POST /api/deploy`
 /// lists them (specification 39 §16.4 item 6).
 fn listed(broken: &[BrokenBinding]) -> Value {

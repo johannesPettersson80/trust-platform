@@ -34,24 +34,17 @@ pub(super) enum ProgramCheck {
     Refuse { status: u16, body: Value },
 }
 
-/// The check of a program deployment against the active bundle and an updated one; `running` is
-/// the image of the program the runtime runs, `None` while it holds none.
+/// The check of a program deployment against the active bundle and `hmi`, the updated bundle that
+/// it brings, as read from it; `running` is the image of the program the runtime runs, `None`
+/// while it holds none.
 pub(super) fn check_program_change(
     request: &DeployRequest,
+    hmi: Option<HmiBundle>,
     running: Option<&AdmittedImage>,
     store: &BundleStore,
     access: &HmiAccessConfig,
     remote: &std::collections::BTreeMap<String, Value>,
 ) -> ProgramCheck {
-    let hmi = match request.hmi.as_ref().map(HmiBundle::from_json).transpose() {
-        Ok(hmi) => hmi,
-        Err(error) => {
-            return refuse(
-                400,
-                json!({ "ok": false, "error": format!("the HMI bundle: {error}") }),
-            )
-        }
-    };
     let Some(encoded) = request.program_tpi_b64.as_deref() else {
         // No program is installed: the bindings of the active bundle stay as they are.
         let Some(updated) = hmi else {

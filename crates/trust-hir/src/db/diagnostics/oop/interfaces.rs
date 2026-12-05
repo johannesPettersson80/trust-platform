@@ -3,10 +3,11 @@ use super::super::super::*;
 use super::super::context::{
     find_symbol_by_name_range, method_signature_from_table, method_signatures_match_with_table,
     property_signature_from_table, property_signatures_match_with_table,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    resolve_header_type_symbol_outcome,
 };
 use crate::diagnostics::Diagnostic;
 use crate::semantic::SemanticOutcome;
+use crate::type_check::{property_accessor_declaration, PropertyAccessor};
 
 pub(in crate::db) fn check_interface_conformance(
     symbols: &SymbolTable,
@@ -38,25 +39,22 @@ pub(in crate::db) fn check_interface_conformance(
 
         for (iface_parts, iface_range) in implements_clause_names(&clause) {
             let iface_name = qualified_name_string(&iface_parts);
-            let Some(owner_scope) = symbols.scope_for_owner(owner_id) else {
+            if symbols.scope_for_owner(owner_id).is_none() {
                 diagnostics.error(
                     DiagnosticCode::CannotResolve,
                     iface_range,
                     format!("cannot resolve owner scope for '{}'", owner_name),
                 );
                 continue;
-            };
-            let interface_id = match resolve_type_symbol_by_name_in_scope_outcome(
-                symbols,
-                iface_name.as_str(),
-                owner_scope,
-            ) {
-                SemanticOutcome::Resolved(interface_id) => interface_id,
-                // Missing, ambiguous, and wrong-kind type references are reported by
-                // pending type resolution. The conformance pass only validates resolved
-                // type symbols that are not interfaces.
-                _ => continue,
-            };
+            }
+            let interface_id =
+                match resolve_header_type_symbol_outcome(symbols, owner_id, iface_name.as_str()) {
+                    SemanticOutcome::Resolved(interface_id) => interface_id,
+                    // Missing, ambiguous, and wrong-kind type references are reported by
+                    // pending type resolution. The conformance pass only validates resolved
+                    // type symbols that are not interfaces.
+                    _ => continue,
+                };
 
             let Some(interface_symbol) = symbols.get(interface_id) else {
                 continue;
@@ -164,15 +162,15 @@ pub(super) fn check_base_prototypes(
     let Some(interface) = symbols.get(interface_id) else {
         return;
     };
-    let Some(scope_id) = symbols.scope_for_owner(interface_id) else {
+    if symbols.scope_for_owner(interface_id).is_none() {
         return;
-    };
+    }
     let mut methods: FxHashMap<SmolStr, (SmolStr, MethodSignature)> = FxHashMap::default();
     let mut properties: FxHashMap<SmolStr, (SmolStr, PropertySignature)> = FxHashMap::default();
     for (parts, base_range) in implements_clause_names(clause) {
         let base_name = qualified_name_string(&parts);
         let SemanticOutcome::Resolved(base_id) =
-            resolve_type_symbol_by_name_in_scope_outcome(symbols, base_name.as_str(), scope_id)
+            resolve_header_type_symbol_outcome(symbols, interface_id, base_name.as_str())
         else {
             continue;
         };
@@ -266,12 +264,43 @@ fn check_redeclared_prototypes(
     }
 }
 
+/// A block's property that implements an interface's: the nearest declaration of its name in the
+/// block's chain, and the declarations whose `GET` and `SET` a call reaches, that declaration's own
+/// or a base's of the same name and type (specification 04, "truST PROPERTY access extension").
+struct ImplementingProperty {
+    declaration: SymbolId,
+    signature: PropertySignature,
+    get: Option<SymbolId>,
+    set: Option<SymbolId>,
+}
+
+impl ImplementingProperty {
+    fn of(symbols: &SymbolTable, declaration: SymbolId, signature: PropertySignature) -> Self {
+        Self {
+            declaration,
+            signature,
+            get: property_accessor_declaration(symbols, declaration, PropertyAccessor::Get),
+            set: property_accessor_declaration(symbols, declaration, PropertyAccessor::Set),
+        }
+    }
+
+    /// The signature with the accessors that the property has, its own and those it keeps from a
+    /// base.
+    fn with_kept_accessors(&self) -> PropertySignature {
+        PropertySignature {
+            has_get: self.get.is_some(),
+            has_set: self.set.is_some(),
+            ..self.signature.clone()
+        }
+    }
+}
+
 fn collect_implementation_members_with_table(
     symbols: &SymbolTable,
     owner_id: SymbolId,
 ) -> (
     FxHashMap<SmolStr, MethodSignature>,
-    FxHashMap<SmolStr, PropertySignature>,
+    FxHashMap<SmolStr, ImplementingProperty>,
 ) {
     let mut methods = FxHashMap::default();
     let mut properties = FxHashMap::default();
@@ -302,8 +331,9 @@ fn collect_implementation_members_with_table(
                     if properties.contains_key(&key) {
                         continue;
                     }
-                    if let Some(sig) = property_signature_from_table(symbols, sym.id) {
-                        properties.insert(key, sig);
+                    if let Some(signature) = property_signature_from_table(symbols, sym.id) {
+                        properties
+                            .insert(key, ImplementingProperty::of(symbols, sym.id, signature));
                     }
                 }
                 _ => {}
@@ -375,11 +405,11 @@ fn check_interface_properties_with_table(
     symbols: &SymbolTable,
     context: &InterfaceCheckContext<'_>,
     expected: &FxHashMap<SmolStr, PropertySignature>,
-    provided: &FxHashMap<SmolStr, PropertySignature>,
+    provided: &FxHashMap<SmolStr, ImplementingProperty>,
     diagnostics: &mut DiagnosticBuilder,
 ) {
     for (key, expected_sig) in expected {
-        let Some(actual_sig) = provided.get(key) else {
+        let Some(implementing) = provided.get(key) else {
             if !context.allow_missing {
                 diagnostics.error(
                     DiagnosticCode::InterfaceConformance,
@@ -392,8 +422,13 @@ fn check_interface_properties_with_table(
             }
             continue;
         };
+        let actual_sig = &implementing.signature;
 
-        if !property_signatures_match_with_table(symbols, expected_sig, actual_sig) {
+        if !property_signatures_match_with_table(
+            symbols,
+            expected_sig,
+            &implementing.with_kept_accessors(),
+        ) {
             diagnostics.error(
                 DiagnosticCode::InterfaceConformance,
                 actual_sig.range,
@@ -423,5 +458,46 @@ fn check_interface_properties_with_table(
             );
             diagnostics.add(diagnostic);
         }
+        check_kept_accessor_access(symbols, context, expected_sig, implementing, diagnostics);
+    }
+}
+
+/// A call through the interface reaches each accessor that the interface requires, also one that
+/// the implementing property keeps from a base, so that accessor's declaration must be `PUBLIC` or
+/// `INTERNAL` (specification 04, "truST PROPERTY access extension"). Reported at the implementing
+/// property, naming the base.
+fn check_kept_accessor_access(
+    symbols: &SymbolTable,
+    context: &InterfaceCheckContext<'_>,
+    expected: &PropertySignature,
+    implementing: &ImplementingProperty,
+    diagnostics: &mut DiagnosticBuilder,
+) {
+    for (required, accessor, declaration) in [
+        (expected.has_get, "GET", implementing.get),
+        (expected.has_set, "SET", implementing.set),
+    ] {
+        let Some(kept) = declaration
+            .filter(|declaration| required && *declaration != implementing.declaration)
+            .and_then(|declaration| symbols.get(declaration))
+        else {
+            continue;
+        };
+        if matches!(kept.visibility, Visibility::Public | Visibility::Internal) {
+            continue;
+        }
+        let base = kept
+            .parent
+            .and_then(|block| symbols.get(block))
+            .map(|block| block.name.clone())
+            .unwrap_or_default();
+        diagnostics.error(
+            DiagnosticCode::InterfaceConformance,
+            implementing.signature.range,
+            format!(
+                "property '{}' implementing interface '{}' takes its {accessor} from '{base}', where it must be PUBLIC or INTERNAL",
+                implementing.signature.name, context.interface_name
+            ),
+        );
     }
 }

@@ -757,6 +757,7 @@ impl SymbolCollector<'_> {
                     name: qualified_name,
                     range,
                     scope_id: self.table.current_scope(),
+                    header_of: None,
                 });
             }
             if let Some(subrange) = subrange_node {

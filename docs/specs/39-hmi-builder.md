@@ -2298,7 +2298,10 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    with file and line.
 4. **Deploy permission:** the runtime's administrator access (as for the project deploy), or an
    HMI session with the Engineer role. Each deploy and rollback, refused or done, goes to the
-   audit log with who, the versions and the outcome.
+   audit log with who, the versions and the outcome (`hmi.deploy`, `hmi.rollback`). A bundle that
+   a program deployment brings (item 6) is deployed with the administrator access, and it is
+   recorded the same way, as the administrator's deploy. (Until 5 December 2026, checklist G409,
+   such a bundle was activated without a record.)
 5. **Old browsers:** the value stream sends `{ "bundle": "<version>" }` with the active version
    when it opens, after the expected update period and the session, and again whenever the active
    version changes. A page therefore learns of a bundle activated between loading the page and
@@ -2319,8 +2322,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
-   - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
-     broken bindings;
+   - with `accept_broken_bindings`, the program is deployed alone, and the answer still lists the
+     broken bindings, as the deployment's audit record does (`accepted_broken_bindings`,
+     specification 11, "A deployment through the web interface");
    - an image that cannot be read is refused with 422, and nothing is written;
    - an active bundle that cannot be read cannot be checked, so the deployment is refused with
      500 (`the HMI binding check could not run`, with the reason) and nothing is written;
@@ -2344,7 +2348,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - an active bundle that cannot be read cannot be checked, so the request is refused with
      `the HMI binding check could not run` and the reason, and nothing is written;
    - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
-     the program is installed and the reply lists the broken bindings (`broken`);
+     the program is installed and the reply lists the broken bindings (`broken`), and so does the
+     request's audit record (`accepted_broken_bindings`, specification 11, "Runtime control audit
+     and debug projection");
    - an installation carries no bundle: an updated bundle is deployed with the program through
      `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
    - the runtime serves its HMI through its web server, so a runtime whose web server is off

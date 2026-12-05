@@ -2,7 +2,7 @@
 //! is its own server in the `trust-runtime` binary and takes the runtime's request rules from here.
 
 use super::auth_helpers::is_local_client;
-use super::http_post_policy::api_post_policy_check;
+use super::http_post_policy::{api_post_policy_check, json_body_error_response, read_json_body};
 use super::*;
 
 /// Admits a request to the browser setup wizard, or returns the response that refuses it. The
@@ -34,6 +34,16 @@ pub fn browser_setup_admission(
         return api_post_policy_check(request, false, true);
     }
     Ok(())
+}
+
+/// Reads the JSON body of a request to the browser setup wizard as the runtime's routes read
+/// theirs (specification 11, §6.9.7): at most 1 MiB, and no further than one byte beyond it. A
+/// larger body is refused with 413, and an empty or malformed one with 400, each with
+/// `contract_violation`.
+pub fn browser_setup_body<T: DeserializeOwned>(
+    request: &mut tiny_http::Request,
+) -> Result<T, Response<std::io::Cursor<Vec<u8>>>> {
+    read_json_body(request, MAX_JSON_REQUEST_BYTES).map_err(json_body_error_response)
 }
 
 #[cfg(test)]

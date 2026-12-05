@@ -1,8 +1,7 @@
 use super::super::queries::*;
 use super::super::*;
 use super::context::{
-    find_symbol_by_name_range, namespace_path_for_symbol,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    find_symbol_by_name_range, namespace_path_for_symbol, resolve_header_type_symbol_outcome,
 };
 use crate::semantic::SemanticOutcome;
 
@@ -46,13 +45,6 @@ pub(in crate::db) fn check_class_semantics(
             .iter()
             .filter(|sym| sym.parent == Some(class_id))
             .filter(|sym| matches!(sym.kind, SymbolKind::Method { .. }))
-            .map(|sym| sym.id)
-            .collect();
-
-        let declared_vars: Vec<SymbolId> = symbols
-            .iter()
-            .filter(|sym| sym.parent == Some(class_id))
-            .filter(|sym| matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant))
             .map(|sym| sym.id)
             .collect();
 
@@ -101,16 +93,9 @@ pub(in crate::db) fn check_class_semantics(
             }
         }
 
-        let inherited_vars = collect_inherited_variables(symbols, class_id);
         let inherited_methods = collect_inherited_methods(symbols, class_id);
 
-        shadowing::check_member_shadowing(
-            symbols,
-            &declared_vars,
-            &declared_methods,
-            &inherited_vars,
-            diagnostics,
-        );
+        shadowing::check_inherited_names(symbols, class_id, diagnostics);
 
         overrides::check_method_overrides(
             symbols,
@@ -221,19 +206,15 @@ pub(in crate::db) fn check_extends_implements_semantics(
                 else {
                     continue;
                 };
-                let Some(scope_id) = symbols.scope_for_owner(interface_id) else {
+                if symbols.scope_for_owner(interface_id).is_none() {
                     continue;
-                };
+                }
                 // Each base, at its place in the list (specification 04, "Interface
                 // Inheritance"; IEC 61131-3 Ed.3 §6.6.6.6.2).
                 for (parts, base_range) in implements_clause_names(&clause) {
                     let base_name = qualified_name_string(&parts);
                     let SemanticOutcome::Resolved(base_id) =
-                        resolve_type_symbol_by_name_in_scope_outcome(
-                            symbols,
-                            base_name.as_str(),
-                            scope_id,
-                        )
+                        resolve_header_type_symbol_outcome(symbols, interface_id, &base_name)
                     else {
                         continue;
                     };
@@ -307,6 +288,7 @@ pub(in crate::db) fn check_extends_implements_semantics(
                         "function block inheritance cycle detected",
                     );
                 }
+                shadowing::check_inherited_names(symbols, fb_id, diagnostics);
             }
             _ => {}
         }
@@ -331,13 +313,13 @@ pub(in crate::db) fn resolve_extends_symbol_outcome(
     let Some(name) = symbols.extends_name(owner) else {
         return SemanticOutcome::Unknown { name: None, range };
     };
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return SemanticOutcome::InvariantViolation {
             message: SmolStr::new("cannot resolve owner scope for EXTENDS declaration"),
             range,
         };
-    };
-    match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+    }
+    match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
         SemanticOutcome::Resolved(symbol_id) => SemanticOutcome::Resolved(symbol_id),
         SemanticOutcome::Unknown { name, .. } => SemanticOutcome::Unknown { name, range },
         SemanticOutcome::Ambiguous { name, .. } => SemanticOutcome::Ambiguous { name, range },
@@ -371,14 +353,14 @@ pub(in crate::db) fn resolve_extends_interfaces(
     symbols: &SymbolTable,
     owner: SymbolId,
 ) -> Vec<SymbolId> {
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return Vec::new();
-    };
+    }
     symbols
         .extends_names(owner)
         .into_iter()
         .filter_map(|name| {
-            match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+            match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
                 SemanticOutcome::Resolved(base_id) => Some(base_id),
                 _ => None,
             }
@@ -440,35 +422,6 @@ fn extends_chain_cycle(
         current = Some(base_id);
     }
     false
-}
-
-pub(in crate::db) fn collect_inherited_variables(
-    symbols: &SymbolTable,
-    class_id: SymbolId,
-) -> FxHashMap<SmolStr, SymbolId> {
-    let mut vars = FxHashMap::default();
-    let mut visited = FxHashSet::default();
-    let mut current = resolve_extends_symbol(symbols, class_id);
-    while let Some(base_id) = current {
-        if !visited.insert(base_id) {
-            break;
-        }
-        for sym in symbols.iter() {
-            if sym.parent != Some(base_id) {
-                continue;
-            }
-            if !matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant) {
-                continue;
-            }
-            if !member_is_inherited(symbols, sym, class_id) {
-                continue;
-            }
-            let key = normalize_member_name(sym.name.as_str());
-            vars.entry(key).or_insert(sym.id);
-        }
-        current = resolve_extends_symbol(symbols, base_id);
-    }
-    vars
 }
 
 pub(in crate::db) fn collect_inherited_methods(
