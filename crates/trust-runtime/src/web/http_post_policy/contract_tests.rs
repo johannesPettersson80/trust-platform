@@ -86,6 +86,40 @@ fn maximum_usize_limit_does_not_overflow() {
     assert_eq!(value, Value::Null);
 }
 
+/// Specification 11 §6.8.2: an empty body of `POST /api/rollback` is the request without a
+/// restart. Catches a reader that refuses it as malformed JSON, as [`read_json_body`] does.
+#[test]
+fn an_empty_optional_body_is_the_default_request() {
+    let mut request = request("127.0.0.1:4100", &[], "");
+    let rollback: RollbackRequest = read_optional_json_body(&mut request, 32).expect("empty body");
+    assert_eq!(rollback.restart, None);
+}
+
+/// §6.8.2 and §6.9.7: a body that is not empty is JSON, so a malformed rollback is refused rather
+/// than taken as the request without a restart, as it was (checklist G430).
+#[test]
+fn a_malformed_optional_body_is_invalid_json() {
+    let mut request = request("127.0.0.1:4100", &[], "{");
+    assert_eq!(
+        read_optional_json_body::<Value>(&mut request, 32),
+        Err(JsonBodyError::InvalidJson)
+    );
+}
+
+/// §6.9.7: an optional body keeps the byte limit, inclusive. `{"restart":"warm"}` is 18 bytes, so
+/// it is parsed at a limit of 18 and too large at 17.
+#[test]
+fn an_optional_body_keeps_the_byte_limit() {
+    let mut exact = request("127.0.0.1:4100", &[], r#"{"restart":"warm"}"#);
+    let rollback: RollbackRequest = read_optional_json_body(&mut exact, 18).expect("exact limit");
+    assert_eq!(rollback.restart.as_deref(), Some("warm"));
+    let mut over = request("127.0.0.1:4100", &[], r#"{"restart":"warm"}"#);
+    assert_eq!(
+        read_optional_json_body::<Value>(&mut over, 17),
+        Err(JsonBodyError::TooLarge)
+    );
+}
+
 #[test]
 fn required_json_content_type_accepts_exact_media_type() {
     assert!(accepted_policy(

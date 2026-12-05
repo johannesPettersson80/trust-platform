@@ -151,7 +151,9 @@ pub struct PropertyAlias {
     pub name: SmolStr,
     /// The variable its GET returns.
     pub member: SmolStr,
-    /// Whether its SET only assigns that variable.
+    /// Whether its SET only assigns that variable. A write of the property writes it only when
+    /// no block derived from this one declares the SET again, as a call of the SET would reach
+    /// that block's (specification 44 §5.8).
     pub writable: bool,
 }
 

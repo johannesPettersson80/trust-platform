@@ -105,3 +105,39 @@ fn on_a_kept_connection_only_the_reload_waits_a_reloads_time() {
     drop(client);
     server.join().expect("the runtime");
 }
+
+#[test]
+fn a_reply_that_runs_out_names_the_endpoint_and_the_wait() {
+    // Specification 11, 6.8.1: a read whose bound runs out fails as `no response from <endpoint>
+    // within <n> ms`, with the endpoint as it was given, on every system. A runtime reads the
+    // request and never answers. Wrong behaviour: the error without the endpoint, as `trust-runtime
+    // ctl` printed it (`no response within 750 ms`, checklist G413), or in the operating system's
+    // words.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let address = listener.local_addr().expect("local address");
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept the request");
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().expect("clone the connection"))
+            .read_line(&mut line)
+            .expect("read the request");
+        // Never answers; holds the connection until the client gave up.
+        let _ = finished.recv_timeout(Duration::from_secs(10));
+        drop(stream);
+    });
+    let error = request(&ControlEndpoint::Tcp(address), &json!({"type": "status"}))
+        .expect_err("a runtime that never answers gives no result");
+    let _ = done.send(());
+    server.join().expect("the runtime");
+    assert_eq!(
+        error.to_string(),
+        format!("no response from tcp://{address} within 750 ms")
+    );
+    assert_eq!(
+        error
+            .downcast_ref::<trust_runtime_client::ControlError>()
+            .and_then(trust_runtime_client::ControlError::io_kind),
+        Some(std::io::ErrorKind::TimedOut)
+    );
+}

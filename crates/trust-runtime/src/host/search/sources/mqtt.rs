@@ -7,8 +7,13 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
 
 use crate::connectors::DiscoveryConfidence;
@@ -172,13 +177,10 @@ pub(super) fn probe_mqtt(target: SocketAddr, timeout: Duration) -> Option<Discov
 }
 
 /// An MQTTS port: a TLS handshake proves reachability, never an MQTT broker, because no MQTT
-/// exchange follows (specification 32, §10).
-fn probe_mqtts_tls(target: SocketAddr, stream: TcpStream) -> DiscoveryProbeOutcome {
-    let connector = native_tls::TlsConnector::builder()
-        .danger_accept_invalid_certs(true)
-        .danger_accept_invalid_hostnames(true)
-        .build();
-    let Ok(connector) = connector else {
+/// exchange follows (specification 32, §10). The handshake is rustls's, with the aws-lc-rs provider
+/// (specification 11, 6.9.6), and accepts any certificate, since it identifies nothing.
+fn probe_mqtts_tls(target: SocketAddr, mut stream: TcpStream) -> DiscoveryProbeOutcome {
+    let Ok(mut session) = mqtts_probe_session(target) else {
         return DiscoveryProbeOutcome::port_reachable(
             "tcp_connect",
             "MQTTS TCP port is reachable; the TLS client could not be built.",
@@ -187,7 +189,11 @@ fn probe_mqtts_tls(target: SocketAddr, stream: TcpStream) -> DiscoveryProbeOutco
             "Only TCP reachability was observed for MQTTS; the TLS handshake could not start.",
         );
     };
-    match connector.connect(target.ip().to_string().as_str(), stream) {
+    let mut handshake = Ok((0, 0));
+    while handshake.is_ok() && session.is_handshaking() {
+        handshake = session.complete_io(&mut stream);
+    }
+    match handshake {
         Ok(_) => DiscoveryProbeOutcome::port_reachable(
             "tls_handshake",
             "MQTTS TLS handshake completed; no MQTT exchange followed.",
@@ -200,6 +206,67 @@ fn probe_mqtts_tls(target: SocketAddr, stream: TcpStream) -> DiscoveryProbeOutco
             "MQTTS TCP port is reachable; the TLS handshake failed.",
         )
         .with_warning("Only TCP reachability was observed for MQTTS; the TLS handshake failed."),
+    }
+}
+
+/// The TLS client of the probe of `target`, named by its address.
+fn mqtts_probe_session(target: SocketAddr) -> Result<rustls::ClientConnection, rustls::Error> {
+    let provider = crate::security::tls_crypto_provider();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
+        .with_no_client_auth();
+    rustls::ClientConnection::new(Arc::new(config), ServerName::from(target.ip()))
+}
+
+/// Accepts any certificate, for a probe that identifies nothing by it, but checks that the server
+/// signed the handshake with the key of the certificate it presents.
+#[derive(Debug)]
+struct AnyCertificate(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            certificate,
+            signature,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            certificate,
+            signature,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 

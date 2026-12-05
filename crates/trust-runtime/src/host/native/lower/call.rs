@@ -10,7 +10,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 use super::object::Receiver;
 use super::text::Text;
 use super::{Frame, Lowerer, Need, Place};
-use crate::native::types::{mangle, rust_field, Kind, Ty};
+use crate::native::types::{mangle, nearest_member, rust_field, Kind, Ty};
 use crate::native::NativeError;
 use crate::program_model::{FunctionDef, Param};
 
@@ -715,14 +715,11 @@ impl<'a> Lowerer<'_, 'a> {
         };
         use trust_runtime_core::native::image::{SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT};
         let member_place = |name: &str| {
-            members
-                .iter()
-                .find(|member| member.name.eq_ignore_ascii_case(name))
-                .map(|member| Place {
-                    expr: format!("{}.{}", instance.expr, member.field()),
-                    ty: member.ty,
-                    is_ref: false,
-                })
+            nearest_member(&members, name).map(|member| Place {
+                expr: format!("{}.{}", instance.expr, member.field()),
+                ty: member.ty,
+                is_ref: false,
+            })
         };
         let (en_member, eno_member) = (member_place("EN"), member_place("ENO"));
         // `EN`, when the call names it, is evaluated before every other actual, and a call it
@@ -769,9 +766,7 @@ impl<'a> Lowerer<'_, 'a> {
                         Kind::StdFb(fb) => fb.member_named(name),
                         _ => name.as_str(),
                     };
-                    members
-                        .iter()
-                        .find(|member| member.name.eq_ignore_ascii_case(name))
+                    nearest_member(&members, name)
                 }
                 None => positional.get(position).copied(),
             };

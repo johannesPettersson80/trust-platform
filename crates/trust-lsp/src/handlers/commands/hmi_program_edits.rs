@@ -188,8 +188,10 @@ impl Planner<'_> {
 
     /// One value binding: a variable of the binding's type when the program lacks it.
     fn value(&mut self, object: &str, path: &str, kind: Option<ValueKind>) {
-        let storage = self.project.runtime.storage();
-        if MemberPath::parse(path).is_ok_and(|parsed| resolve_member(&parsed, storage).is_some()) {
+        let runtime = &self.project.runtime;
+        if MemberPath::parse(path).is_ok_and(|parsed| {
+            resolve_member(&parsed, runtime.metadata(), runtime.storage()).is_some()
+        }) {
             return;
         }
         let Some((declared, program, name)) = self.place(object, path) else {

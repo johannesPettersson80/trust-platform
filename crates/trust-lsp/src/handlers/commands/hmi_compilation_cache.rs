@@ -272,6 +272,7 @@ mod tests {
         assert_eq!(
             resolve_member(
                 &MemberPath::parse("Main.Number").unwrap(),
+                changed.metadata(),
                 changed.storage()
             ),
             Some(&Value::Int(2))
@@ -349,6 +350,7 @@ mod tests {
                     assert_eq!(
                         resolve_member(
                             &MemberPath::parse("Main.Number").unwrap(),
+                            runtime.metadata(),
                             runtime.storage()
                         ),
                         Some(&Value::Int(3))
@@ -387,7 +389,11 @@ mod tests {
         let second = compile().unwrap();
         assert_eq!(builds.get(), 2);
         assert_eq!(
-            resolve_member(&MemberPath::parse("Main.Number").unwrap(), second.storage()),
+            resolve_member(
+                &MemberPath::parse("Main.Number").unwrap(),
+                second.metadata(),
+                second.storage()
+            ),
             Some(&Value::Int(0))
         );
     }

@@ -160,6 +160,21 @@ pub fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
         .clone()
 }
 
+/// The certificates that this computer's system trusts, read once per process with
+/// rustls-native-certs: the system's certificate store on Windows and macOS, and on Linux the files
+/// that OpenSSL reads, or those that `SSL_CERT_FILE` and `SSL_CERT_DIR` name. PostgreSQL trusts
+/// them beside its CA file, and the language server's connection to the simulator trusts them
+/// alone (specification 11, 6.9.6). A certificate that rustls cannot read is left out, and a store
+/// that cannot be read gives none.
+pub fn system_root_certificates() -> &'static rustls::RootCertStore {
+    static ROOTS: OnceLock<rustls::RootCertStore> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        roots
+    })
+}
+
 /// The TLS settings of an HTTPS request that truST makes with ureq: rustls with
 /// [`tls_crypto_provider`], and the public roots unless the caller names others.
 pub fn https_tls_config() -> ureq::tls::TlsConfigBuilder {
@@ -176,10 +191,10 @@ pub fn https_agent() -> ureq::Agent {
         .into()
 }
 
-/// Installs aws-lc-rs as the process's rustls crypto provider, unless one is installed, for Zenoh,
-/// which builds its TLS configurations with the process's provider and installs ring as that
-/// provider when it opens a TLS connection before anything else installed one (specification 11,
-/// 6.9.6).
+/// Installs aws-lc-rs as the process's rustls crypto provider, unless one is installed, for the
+/// libraries that build their TLS configurations with the process's provider: Zenoh, which installs
+/// ring as that provider when it opens a TLS connection before anything else installed one, and
+/// SQL Server's (specification 11, 6.9.6).
 pub(crate) fn ensure_rustls_crypto_provider() -> Result<(), RuntimeError> {
     static INSTALL_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
     let result = INSTALL_RESULT.get_or_init(|| {

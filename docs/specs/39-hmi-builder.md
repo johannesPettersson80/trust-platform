@@ -665,7 +665,9 @@ missing.
    - a row per alarm in the order of §13.6, item 3: the priority mark, blinking while the alarm is
      unacknowledged and its data fresh; the message; and the time it became active, its path and
      its state (Unacknowledged, Acknowledged, or Cleared, unacknowledged);
-   - an unacknowledged row has an Acknowledge button. Selecting a row opens the alarm: its path,
+   - an unacknowledged row has an Acknowledge button, which says Sending… in the pending colour
+     and takes no press while its acknowledgement is on its way (§13.5, item 4). Selecting a row
+     opens the alarm: its path,
      priority, state, time, first out and how often it was raised, and the actions its state
      allows (specification 40, §4): acknowledge; shelve for 15 minutes or 1, 4, 8 or 24 hours;
      unshelve; reset, for a latching alarm; a comment; and, for an Engineer, out of service and
@@ -966,6 +968,19 @@ Planned with the user on 3 October 2026.
    - bindings use runtime instance paths, for example `FeedArea.P101.Running`;
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
+   - a path may name a property of a function block or class instance whose GET only returns one of
+     the variables its block declares (`Setpoint := Position;`): the program keeps it as an alias of
+     that variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads
+     the variable. A block's properties include those it inherits through any number of blocks. A
+     call of a property's GET reaches the nearest block that declares a GET of it, and a call of its
+     SET the nearest block that declares a SET of it, so of a property that a block declares again,
+     the GET and the SET that a call reaches count. The binding
+     writes the variable when that SET is declared by the same block as that GET and only assigns the
+     variable (`Position := Setpoint;`), so that a SET a derived block declares again is never
+     written around. A property whose GET does more names nothing, because reading it would run the
+     program's code outside its scan, and so does a property over a variable that its block
+     inherits; decided on 3 December 2026 (checklist G404), when the runtime took such a binding
+     and the binding checks refused it;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -985,8 +1000,10 @@ Planned with the user on 3 October 2026.
    - a path that does not resolve in the program;
    - a variable whose kind of value the property does not accept;
    - a direction the property does not allow;
-   - a binding that writes to a target that cannot be written: a constant or a function block
-     output.
+   - a binding that writes to a target that cannot be written: a constant, of a program, a
+     function block or a class; a function block output; or a property without the SET of item 2,
+     one with no SET, or whose SET that a write reaches does more than assign its variable or is
+     another block's than its GET, which the error calls `is a property the HMI can only read`.
 
    Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026: the editor checks every page
    and popup file of a project when it opens or changes and when a source file of the project is
@@ -1805,6 +1822,15 @@ operator to act; anything that needs no action is an event.
    outcome is shown like any command outcome.
 3. The requests for the alarm list, the records and the operator actions are specified in
    specification 40, §5.1.
+4. **One press, one action** (3 December 2026, checklist G422): an action is on its way from the
+   operator's press until the runtime answers it. An applied action stays on its way until the
+   next alarm list, or its final outcome (confirmed or timed out), arrives on the value stream, so
+   that the list shows what the action did. A refusal, a timeout or an unknown outcome ends it at
+   once: the alarm keeps the action, and the notice says why. While an action is on its way, a
+   press of the same action for the same alarm sends nothing, on the alarm list's row or in the
+   alarm's dialog. A second press would be a new command, which the runtime refuses once the
+   first has applied (an acknowledged alarm cannot be acknowledged) and records as the
+   operator's action.
 
 ### 13.6 Display
 
