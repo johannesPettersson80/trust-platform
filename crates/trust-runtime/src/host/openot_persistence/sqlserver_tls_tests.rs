@@ -3,9 +3,14 @@
 //! handshake (MS-TDS 2.2.6.5, 3.2.5.1).
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use rustls::{ServerConnection, StreamOwned};
+
+use super::super::tls_test_server::{result_of, server_config};
 use super::SqlServerDocumentSink;
 use crate::openot_persistence::PersistenceError;
 use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
@@ -15,6 +20,9 @@ const PRELOGIN: u8 = 0x12;
 
 /// The TDS packet type of a server's answer (MS-TDS 2.2.3.1.1).
 const TABULAR_RESULT: u8 = 0x04;
+
+/// The TDS packet type of the client's login, its first packet over TLS (MS-TDS 2.2.3.1.1).
+const LOGIN7: u8 = 0x10;
 
 /// A fatal `handshake_failure` alert in a TLS record: a server that shares no protocol version or
 /// cipher suite with the client ends the handshake with it (RFC 5246, 7.2.2; RFC 8446, 6.2).
@@ -91,6 +99,124 @@ fn refuse(mut payloads: TdsPayloads) {
         .stream
         .write_all(&tds_packet(PRELOGIN, &HANDSHAKE_FAILURE));
     let _ = io::copy(&mut payloads.stream, &mut io::sink());
+}
+
+/// Starts a SQL Server that agrees to TLS ([`agree_to_tls`]) and completes the TLS handshake that
+/// PRELOGIN packets carry, presenting the fixture certificate `certificate` (`tls_test_server`).
+/// Its result is the type of the first TDS packet that the client then sends over TLS, its login
+/// when it accepted the certificate; the server closes the connection after that byte.
+fn complete_tls(certificate: &str) -> (SocketAddr, JoinHandle<Result<u8, String>>) {
+    let config = server_config(certificate);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
+    let address = listener.local_addr().expect("the server's address");
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().map_err(|error| error.to_string())?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(|error| error.to_string())?;
+        let mut payloads = agree_to_tls(stream)?;
+        let mut session = ServerConnection::new(config).map_err(|error| error.to_string())?;
+        // The handshake's messages travel in PRELOGIN packets both ways (MS-TDS 3.2.5.1).
+        while session.is_handshaking() {
+            if session.wants_write() {
+                let mut flight = Vec::new();
+                session
+                    .write_tls(&mut flight)
+                    .map_err(|error| error.to_string())?;
+                payloads
+                    .stream
+                    .write_all(&tds_packet(PRELOGIN, &flight))
+                    .map_err(|error| error.to_string())?;
+            } else if session
+                .read_tls(&mut payloads)
+                .map_err(|error| format!("the TLS handshake: {error}"))?
+                == 0
+            {
+                return Err("the client closed the connection in the TLS handshake".to_string());
+            } else {
+                session
+                    .process_new_packets()
+                    .map_err(|error| format!("the TLS handshake: {error}"))?;
+            }
+        }
+        // After the handshake, the TLS records travel on the connection itself.
+        let mut first = [0];
+        StreamOwned::new(session, payloads.stream)
+            .read_exact(&mut first)
+            .map_err(|error| format!("the client's first packet over TLS: {error}"))?;
+        Ok(first[0])
+    });
+    (address, server)
+}
+
+/// Specification 33: a SQL Server URL's `HostNameInCertificate` names the host that the server's
+/// certificate must name in place of the connection's host, as Microsoft's SqlClient checks it, and
+/// the certificate's chain is still checked against `ca_cert_path`; SqlClient's spelling `Host Name
+/// In Certificate` is not read. Each server presents a fixture certificate that `ca_cert_path`
+/// holds, so that only the names decide: the client logs in over TLS when the certificate names the
+/// host checked, and persistence faults otherwise. Catches a check of the connection's host when
+/// the key names another, a check that accepts either host, a client that checks no name, and a
+/// refusal of the key, which reaches a server by an address or an alias that its certificate does
+/// not name.
+#[test]
+fn host_name_in_certificate_names_the_host_that_the_certificate_must_name() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+    for (certificate, keys, accepted) in [
+        // `server-cert.pem` names localhost, 127.0.0.1 and ::1.
+        ("server-cert.pem", "", true),
+        (
+            "server-cert.pem",
+            ";HostNameInCertificate=db.plant.example",
+            false,
+        ),
+        // `other-host-cert.pem` names db.plant.example alone.
+        ("other-host-cert.pem", "", false),
+        (
+            "other-host-cert.pem",
+            ";HostNameInCertificate=db.plant.example",
+            true,
+        ),
+        (
+            "other-host-cert.pem",
+            "; hostname in certificate = 'db.plant.example'",
+            true,
+        ),
+        (
+            "other-host-cert.pem",
+            ";HostNameInCertificate=historian.plant.example",
+            false,
+        ),
+        (
+            "other-host-cert.pem",
+            ";Host Name In Certificate=db.plant.example",
+            false,
+        ),
+    ] {
+        let (address, server) = complete_tls(certificate);
+        let url = format!(
+            "server=tcp:127.0.0.1,{};user=sa;password=secret;database=master{keys}",
+            address.port()
+        );
+        let opened =
+            SqlServerDocumentSink::open(&url, "trust_logging", &fixtures.join(certificate));
+        let first = result_of(address, server);
+        if accepted {
+            assert_eq!(
+                first,
+                Ok(LOGIN7),
+                "{certificate}{keys}: the client logs in over TLS"
+            );
+        } else {
+            assert!(
+                matches!(opened, Err(PersistenceError::Commit(_))),
+                "{certificate}{keys}: a refused certificate faults persistence: {opened:?}"
+            );
+            assert!(
+                first.is_err(),
+                "{certificate}{keys}: nothing over TLS: {first:?}"
+            );
+        }
+    }
 }
 
 /// Specification 11, 6.9.6 and specification 33: the SQL Server connection offers the hybrid

@@ -6,6 +6,11 @@
 //!   -x509 -key server-key.pem -sha256 -not_before 90000101000000Z -not_after 99991231235959Z`
 //!   with the subject `CN=localhost` and the extensions of `server-cert.pem`.
 //!
+//! `other-host-cert.pem` names `db.plant.example` alone, as subject and subject alternative name,
+//! and is valid from 5 December 2026 to 3 December 2036; it was made with OpenSSL 3.5 as `openssl
+//! req -x509 -key server-key.pem -sha256 -not_before 20261205000000Z -not_after 20361203000000Z`
+//! with the other extensions of `server-cert.pem` (`authorityKeyIdentifier = keyid:always`).
+//!
 //! `src/io/mqtt/tests/another-authority.pem` holds a certificate of an authority that signed
 //! neither, and `two-authorities.pem` that certificate and then `server-cert.pem`.
 
@@ -31,6 +36,26 @@ pub(super) fn tls_server<T: Send + 'static>(
     tls_server_presenting("server-cert.pem", before, then)
 }
 
+/// The TLS of a server that presents the fixture certificate `certificate` with the key
+/// `server-key.pem`.
+pub(super) fn server_config(certificate: &str) -> Arc<ServerConfig> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
+    let chain = CertificateDer::pem_file_iter(fixtures.join(certificate))
+        .expect("read the server's certificate")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("parse the server's certificate");
+    let key = PrivateKeyDer::from_pem_file(fixtures.join("server-key.pem"))
+        .expect("read the server's key");
+    Arc::new(
+        ServerConfig::builder_with_provider(crate::security::tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .expect("the server's TLS"),
+    )
+}
+
 /// Starts the server as [`tls_server`] does, presenting the fixture certificate `certificate`.
 pub(super) fn tls_server_presenting<T: Send + 'static>(
     certificate: &str,
@@ -39,21 +64,7 @@ pub(super) fn tls_server_presenting<T: Send + 'static>(
         + Send
         + 'static,
 ) -> (SocketAddr, JoinHandle<Result<T, String>>) {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls");
-    let chain = CertificateDer::pem_file_iter(fixtures.join(certificate))
-        .expect("read the server's certificate")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("parse the server's certificate");
-    let key = PrivateKeyDer::from_pem_file(fixtures.join("server-key.pem"))
-        .expect("read the server's key");
-    let config = Arc::new(
-        ServerConfig::builder_with_provider(crate::security::tls_crypto_provider())
-            .with_safe_default_protocol_versions()
-            .expect("TLS versions")
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .expect("the server's TLS"),
-    );
+    let config = server_config(certificate);
     let listener = TcpListener::bind("127.0.0.1:0").expect("the server's listener");
     let address = listener.local_addr().expect("the server's address");
     let server = thread::spawn(move || {

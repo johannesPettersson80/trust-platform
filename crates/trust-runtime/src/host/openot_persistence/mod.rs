@@ -92,6 +92,7 @@ mod tls_failure;
         feature = "openot-database-postgresql",
         feature = "openot-database-timescaledb",
         feature = "openot-database-mysql",
+        feature = "openot-database-sqlserver",
         feature = "openot-database-influxdb3",
     )
 ))]
