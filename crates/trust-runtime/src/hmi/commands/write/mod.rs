@@ -329,7 +329,11 @@ fn member_block(image: &Image<'_>, type_index: u32, name: &str) -> Option<String
 /// The member `name` of type `type_index` as its type record lists it (specification 44 §5.8),
 /// compared without case; `None` for a type without such a member. The members of a derived block
 /// include those it inherits.
-fn member_detail(image: &Image<'_>, type_index: u32, name: &str) -> Option<MemberDetail> {
+pub(super) fn member_detail(
+    image: &Image<'_>,
+    type_index: u32,
+    name: &str,
+) -> Option<MemberDetail> {
     members(image, type_index)?.find(|member| {
         image.string(member.name).is_some_and(|declared| {
             !declared.starts_with("__") && declared.eq_ignore_ascii_case(name)

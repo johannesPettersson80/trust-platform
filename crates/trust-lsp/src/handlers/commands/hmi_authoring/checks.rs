@@ -124,8 +124,9 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                 return Ok(());
             }
             let Some(value) = resolve(&binding.path) else {
-                // A member that names no variable, such as a property that is no alias of one or
-                // a `VAR_EXTERNAL`, names nothing, as the runtime answers (§7 item 2).
+                // A member that names no variable, such as a property that is no alias of one, a
+                // `VAR_EXTERNAL` or a `VAR_IN_OUT`, names nothing, as the runtime answers (§7 item
+                // 2).
                 if index.names_a_member(&binding.path) {
                     return Err(format!(
                         "\"{}\" is not a variable of the program",

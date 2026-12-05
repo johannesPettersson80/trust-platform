@@ -288,8 +288,9 @@ impl Declarations {
     }
 
     /// The node of `member`, a member of an instance of `instance_type` at `path`, or `None` for a
-    /// member that a binding cannot name (§7 item 2): a temporary, a `VAR_EXTERNAL`, which names a
-    /// variable that the instance does not hold, and a property that is no alias of a variable. A
+    /// member that a binding cannot name (§7 item 2): a temporary, a `VAR_EXTERNAL` or a
+    /// `VAR_IN_OUT`, which names a variable that the instance does not hold, and a property that is
+    /// no alias of a variable. A
     /// member's access specifier decides nothing: the program names a `PRIVATE` or `PROTECTED`
     /// member as a `PUBLIC` one. A property's node is the variable its GET returns, of its type.
     fn member_node(
@@ -303,13 +304,12 @@ impl Declarations {
     ) -> Option<VariableNode> {
         let (access, ty) = match member.kind {
             SymbolKind::Variable {
-                qualifier: VarQualifier::Temp | VarQualifier::External,
+                qualifier: VarQualifier::Temp | VarQualifier::External | VarQualifier::InOut,
             } => return None,
             SymbolKind::Variable { qualifier } => (
                 Some(match qualifier {
                     VarQualifier::Input => VariableAccess::Input,
                     VarQualifier::Output => VariableAccess::Output,
-                    VarQualifier::InOut => VariableAccess::InOut,
                     _ => VariableAccess::Internal,
                 }),
                 member.type_id,
@@ -318,7 +318,7 @@ impl Declarations {
                 Some(match direction {
                     trust_hir::symbols::ParamDirection::In => VariableAccess::Input,
                     trust_hir::symbols::ParamDirection::Out => VariableAccess::Output,
-                    trust_hir::symbols::ParamDirection::InOut => VariableAccess::InOut,
+                    trust_hir::symbols::ParamDirection::InOut => return None,
                 }),
                 member.type_id,
             ),

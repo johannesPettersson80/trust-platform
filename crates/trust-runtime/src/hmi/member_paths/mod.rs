@@ -8,6 +8,7 @@
 
 use indexmap::IndexMap;
 use smol_str::SmolStr;
+use trust_hir::symbols::ParamDirection;
 use trust_runtime_core::native::image::NONE;
 
 use crate::harness::Declarations;
@@ -272,7 +273,7 @@ pub fn path_steps(path: &MemberPath, declarations: &Declarations) -> Option<Vec<
 /// (specification 44 §5.8). An inherited member lives in the instance's base part (IEC 61131-3
 /// Edition 3, 6.6.5.3), so the chain of parents is searched, nearest first: a property that a
 /// block declares again is its own, as the image lists it. A property whose GET does more is no
-/// alias and names nothing.
+/// alias and names nothing, and so does an in-out ([`declared_in_out`]).
 fn instance_member<'a>(
     metadata: &RuntimeMetadata,
     storage: &'a VariableStorage,
@@ -283,6 +284,9 @@ fn instance_member<'a>(
     let mut instance = storage.get_instance(level)?;
     for _ in 0..32 {
         if let Some(found) = find_ignoring_case(&instance.variables, name) {
+            if declared_in_out(metadata, &instance.type_name, name) {
+                return None;
+            }
             return Some((&instance.type_name, found));
         }
         if let Some(property) = declared_property(metadata, &instance.type_name, name) {
@@ -312,6 +316,29 @@ fn nearest_variable<'a>(
         instance = storage.get_instance(instance.parent?)?;
     }
     None
+}
+
+/// Whether the function block or program `type_name` declares `member` as `VAR_IN_OUT`: it refers
+/// to the variable that a call of its instance passes, and it "can only be used in the function
+/// block body and within the call statement" (IEC 61131-3 Ed.3 §6.6.7.2.6, §6.6.7.7), so an HMI
+/// path names no such member (specification 39 §7 item 2). A configured program instance is found
+/// by its own name, as its storage names it.
+pub(crate) fn declared_in_out(metadata: &RuntimeMetadata, type_name: &str, member: &str) -> bool {
+    let named = |name: &str| name.eq_ignore_ascii_case(member);
+    if let Some(block) = find_ignoring_case(metadata.function_blocks(), type_name) {
+        return block
+            .params
+            .iter()
+            .any(|param| param.direction == ParamDirection::InOut && named(&param.name));
+    }
+    find_ignoring_case(metadata.programs(), type_name)
+        .or_else(|| find_ignoring_case(metadata.program_templates(), type_name))
+        .is_some_and(|program| {
+            program
+                .vars
+                .iter()
+                .any(|var| var.in_out && named(&var.name))
+        })
 }
 
 /// Whether the function block or class `type_name` itself declares a property or method `name`

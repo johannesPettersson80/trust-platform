@@ -100,7 +100,6 @@ fn function_block_members_carry_their_declaration() {
     let access = |name: &str| child(p101, name).access;
     assert_eq!(access("StartCmd"), Some(VariableAccess::Input));
     assert_eq!(access("Running"), Some(VariableAccess::Output));
-    assert_eq!(access("Demand"), Some(VariableAccess::InOut));
     assert_eq!(access("Starts"), Some(VariableAccess::Internal));
     assert_eq!(child(p101, "Running").type_name, "BOOL");
     assert_eq!(child(p101, "Running").path, "Main.P101.Running");
@@ -110,10 +109,34 @@ fn function_block_members_carry_their_declaration() {
 fn internal_runtime_storage_is_not_listed() {
     let (_declarations, tree) = tree_of(&[PROGRAM]);
     let p101 = child(&tree[0], "P101");
-    assert_eq!(
-        names(p101),
-        ["StartCmd", "Reset", "Running", "Demand", "Starts"]
-    );
+    assert_eq!(names(p101), ["StartCmd", "Reset", "Running", "Starts"]);
+}
+
+/// Specification 39 §7 item 2 (checklist G469): a path names no in-out, which refers to the
+/// variable that the instance's call passes (`Main.Need` here), so the tree lists none and a path
+/// to one names nothing, in an instance of its block and in an element of an array of them. The
+/// variable passed is listed. Catches the tree that listed `Main.P101.Demand` as a `REAL` that a
+/// page could bind, which deployment then refused as a reference.
+#[test]
+fn an_in_out_is_not_listed_and_names_nothing() {
+    let (declarations, tree) = tree_of(&[PROGRAM]);
+    for instance in ["P101", "Pumps"] {
+        let node = child(&tree[0], instance);
+        let node = node.array.as_ref().map_or(node, |array| &*array.element);
+        assert!(
+            !names(node).contains(&"Demand"),
+            "{instance}: {:?}",
+            names(node)
+        );
+    }
+    assert_eq!(child(&tree[0], "Need").type_name, "REAL");
+    for text in ["Main.P101.Demand", "Main.Pumps[2].Demand"] {
+        let path = MemberPath::parse(text).expect("a path");
+        assert!(
+            resolve_member(&path, declarations.metadata(), declarations.storage()).is_none(),
+            "{text}"
+        );
+    }
 }
 
 #[test]

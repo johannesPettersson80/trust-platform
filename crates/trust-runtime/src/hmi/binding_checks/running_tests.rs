@@ -423,3 +423,93 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
         assert_eq!(check(index), refused, "the image, {}", command.method);
     }
 }
+
+/// A block with in-outs, one it extends, and instances of both, one in an array, called with the
+/// variables the in-outs refer to.
+const IN_OUTS: &str = r#"
+TYPE Point :
+STRUCT
+    X : REAL;
+    Y : REAL;
+END_STRUCT
+END_TYPE
+
+FUNCTION_BLOCK Valve
+VAR_IN_OUT
+    Demand : REAL;
+    Feed : Point;
+END_VAR
+VAR
+    Open : BOOL;
+END_VAR
+    Open := Demand > Feed.X;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BigValve EXTENDS Valve
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    V1 : Valve;
+    V2 : BigValve;
+    Valves : ARRAY[1..2] OF Valve;
+    Level : REAL;
+    Where : Point;
+END_VAR
+    V1(Demand := Level, Feed := Where);
+    V2(Demand := Level, Feed := Where);
+END_PROGRAM
+"#;
+
+/// Specification 39 §7 item 2 (checklist G469): a path names no in-out of an instance, which
+/// refers to the variable that the instance's call passes, nor a part of one: in an instance of
+/// the block, of a block that extends it and in an array's element. The program's declarations,
+/// which `trust-runtime hmi check` reads, and its image, which deployment reads, both name nothing
+/// there, so the binding check refuses a binding to one in the same words ("is not a variable of
+/// the program"). The block's own variable and the variables the call passes are named. Catches
+/// the declarations naming `Main.V1.Demand` as the `REAL` it is declared as while the image named
+/// it a reference (`REF`), so that `hmi check` took a page that deployment refused.
+#[test]
+fn a_path_names_no_in_out_in_the_declarations_or_the_image() {
+    let declarations = CompileSession::from_source(IN_OUTS)
+        .declarations()
+        .expect("the program compiles");
+    let compiled = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let (_harness, image) = running(IN_OUTS);
+    let running = RunningProgram::new(image.image());
+    let programs: [(&str, &dyn CheckedProgram); 2] =
+        [("the declarations", &compiled), ("the image", &running)];
+    for (name, program) in programs {
+        for nothing in [
+            "Main.V1.Demand",
+            "Main.V1.Feed",
+            "Main.V1.Feed.X",
+            "Main.V2.Demand",
+            "Main.Valves[2].Feed",
+        ] {
+            assert_eq!(program.named(&path(nothing)), None, "{name}: {nothing}");
+        }
+        assert_eq!(
+            program.named(&path("Main.V2")),
+            Some(Named::Instance("BigValve".into())),
+            "{name}"
+        );
+        for (value, type_name) in [
+            ("Main.V1.Open", "BOOL"),
+            ("Main.V2.Open", "BOOL"),
+            ("Main.Valves[1].Open", "BOOL"),
+            ("Main.Level", "REAL"),
+            ("Main.Where.X", "REAL"),
+        ] {
+            match program.named(&path(value)) {
+                Some(Named::Value(held)) => {
+                    assert_eq!(held.type_name(), type_name, "{name}: {value}")
+                }
+                other => panic!("{name}: {value} names {other:?}"),
+            }
+        }
+    }
+}

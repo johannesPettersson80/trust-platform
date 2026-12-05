@@ -10,7 +10,7 @@ use trust_hir::symbols::ParamDirection;
 
 use super::binding_checks::{global_write_block, member_write_block};
 use super::catalogue::ValueKind;
-use super::member_paths::find_ignoring_case as find;
+use super::member_paths::{declared_in_out, find_ignoring_case as find};
 use crate::debug::dap::value_type_name;
 use crate::memory::{InstanceId, VariableStorage};
 use crate::program_model::FunctionBlockBase;
@@ -85,8 +85,6 @@ pub enum VariableAccess {
     Input,
     /// `VAR_OUTPUT`.
     Output,
-    /// `VAR_IN_OUT`.
-    InOut,
     /// `VAR`, internal to the block.
     Internal,
 }
@@ -250,6 +248,7 @@ impl TreeBuilder<'_> {
             for (member, member_value) in &current.variables {
                 if is_listed(member, member_value)
                     && !self.member_hidden(declaring, member)
+                    && !declared_in_out(self.metadata, declaring, member)
                     && !node
                         .children
                         .iter()
@@ -316,11 +315,12 @@ impl TreeBuilder<'_> {
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(member))
             {
-                return Some(match param.direction {
-                    ParamDirection::In => VariableAccess::Input,
-                    ParamDirection::Out => VariableAccess::Output,
-                    ParamDirection::InOut => VariableAccess::InOut,
-                });
+                return match param.direction {
+                    ParamDirection::In => Some(VariableAccess::Input),
+                    ParamDirection::Out => Some(VariableAccess::Output),
+                    // Not listed: a path names no in-out (`declared_in_out`).
+                    ParamDirection::InOut => None,
+                };
             }
             if current
                 .vars

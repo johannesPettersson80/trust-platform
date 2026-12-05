@@ -61,7 +61,8 @@ export interface VariableNode {
   writable: boolean;
   /** Why a binding cannot write it, in the binding checks' words, for example `is a constant`. */
   writeBlock?: string;
-  access?: "input" | "output" | "in-out" | "internal";
+  /** How a function block member is declared; a path names no in-out (§7 item 2). */
+  access?: "input" | "output" | "internal";
   children?: VariableNode[];
   /** An array's bounds and one element standing for all. */
   array?: { dimensions: Array<[number, number]>; element: VariableNode };
