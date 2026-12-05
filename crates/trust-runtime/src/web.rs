@@ -67,6 +67,7 @@ mod auth_helpers;
 mod aux_routes;
 mod config_ui_routes;
 mod deploy;
+mod deploy_audit;
 mod deploy_here;
 mod hmi_alarms;
 mod hmi_command;
@@ -106,7 +107,7 @@ use aux_routes::{
     AuxRouteOutcome, ProxyBasicAuth,
 };
 use config_ui_routes::{handle_config_ui_route, ConfigUiRouteContext, ConfigUiRouteOutcome};
-use deploy::{apply_rollback, refusal_unless_stopped, DeployRequest};
+use deploy::DeployRequest;
 use hmi_deploy::{handle_hmi_deploy_route, HmiDeployContext, HmiDeployOutcome};
 pub use hmi_display::{drawing_assets, placed_faceplates};
 use hmi_display::{handle_hmi_route, HmiRouteContext, HmiRouteOutcome};

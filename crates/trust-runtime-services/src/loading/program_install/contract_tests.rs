@@ -389,3 +389,50 @@ fn an_accept_broken_bindings_that_is_not_true_or_false_is_refused_and_leaves_the
     let installed = install_of(&host, 2, &id);
     assert!(installed.ok, "the upload is still open: {installed:?}");
 }
+
+/// `program.install {transfer, accept_broken_bindings}` of `container` through the request
+/// pipeline, which writes the request's audit record.
+fn dispatched_install(host: &FakeHost, id: u64, container: &[u8], accept: bool) -> ControlResponse {
+    let transfer = upload(host, container);
+    dispatch_value(
+        json!({ "id": id, "type": "program.install", "params": { "transfer": transfer, "accept_broken_bindings": accept } }),
+        host,
+        None,
+    )
+}
+
+#[test]
+fn the_record_of_an_install_lists_the_broken_bindings_that_it_accepted() {
+    // Specification 11, "Runtime control audit and debug projection", and 39 §16.4 item 6: the audit
+    // record of an install that accepted bindings of the HMI as broken lists them, each with file,
+    // line and message, as its reply does. A refused install names them in its error, and an install
+    // that breaks none lists none. Wrong behaviour: the bindings that an install accepted leave no
+    // durable record (checklist G409), or a record lists bindings that its install did not accept.
+    let mut host = store_host();
+    host.hmi_bindings = Ok(vec![broken_level()]);
+    let container = transfer_of(program());
+    assert!(!dispatched_install(&host, 1, &container, false).ok);
+    assert!(dispatched_install(&host, 2, &container, true).ok);
+    host.hmi_bindings = Ok(vec![]);
+    assert!(dispatched_install(&host, 3, &container, false).ok);
+    let records: Vec<_> = host
+        .audits()
+        .into_iter()
+        .filter(|record| record.request_type == "program.install")
+        .map(|record| (record.request_id, record.ok, record.error, record.details))
+        .collect();
+    let refusal = "the program would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; deploy it with an updated HMI bundle, or accept the broken bindings";
+    assert_eq!(
+        records,
+        vec![
+            (1, false, Some(refusal.to_string()), None),
+            (
+                2,
+                true,
+                None,
+                Some(json!({ "accepted_broken_bindings": broken_level_listed() }))
+            ),
+            (3, true, None, None),
+        ]
+    );
+}

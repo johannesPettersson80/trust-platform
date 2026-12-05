@@ -12,11 +12,12 @@ use smol_str::SmolStr;
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
 use super::auth_helpers::{check_auth_with_role, AuthDenial};
+use super::deploy_audit::{self, short};
 use super::hmi_operate::session_token;
 use super::http_post_policy::hmi_write_route;
 use super::pairing::PairingStore;
 use crate::config::WebAuthMode;
-use crate::control::{ControlAuditEvent, ControlState};
+use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::access::sessions::SessionStore;
 use crate::hmi::binding_checks::RunningProgram;
@@ -25,8 +26,6 @@ use crate::hmi::bundle::store::{BundleStore, Versions};
 use crate::hmi::bundle::{HmiBundle, MAX_BYTES};
 use crate::hmi::catalogue::Catalogue;
 use crate::security::AccessRole;
-
-static AUDIT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 pub(super) struct HmiDeployContext<'a> {
     pub(super) auth_mode: WebAuthMode,
@@ -118,7 +117,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
             who,
             reason,
         } => {
-            audit(ctx, "hmi.deploy", &who, None, "refused", Some(reason));
+            audit(ctx, "hmi.deploy", &who, None, "refused", reason);
             return respond(request, status, &json!({ "ok": false, "error": reason }));
         }
     };
@@ -141,7 +140,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
     {
         Ok(bundle) => bundle,
         Err(error) => {
-            audit(ctx, "hmi.deploy", &who, None, "refused", Some(&error));
+            audit(ctx, "hmi.deploy", &who, None, "refused", &error);
             return respond(request, 400, &json!({ "ok": false, "error": error }));
         }
     };
@@ -153,7 +152,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
             &who,
             Some(&version),
             "refused",
-            Some("the running program cannot be read"),
+            "the running program cannot be read",
         );
         return respond(
             request,
@@ -180,7 +179,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
             &who,
             Some(&version),
             "refused",
-            Some(&format!("{} problems", listed.len())),
+            &format!("{} problems", listed.len()),
         );
         let versions = ctx.store.versions();
         return respond(
@@ -211,14 +210,7 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
         }
         Err(error) => {
             let reason = format!("the bundle could not be activated: {error}");
-            audit(
-                ctx,
-                "hmi.deploy",
-                &who,
-                Some(&version),
-                "failed",
-                Some(&reason),
-            );
+            audit(ctx, "hmi.deploy", &who, Some(&version), "failed", &reason);
             respond(request, 500, &json!({ "ok": false, "error": reason }));
         }
     }
@@ -232,7 +224,7 @@ fn rollback(request: Request, ctx: &HmiDeployContext<'_>) {
             who,
             reason,
         } => {
-            audit(ctx, "hmi.rollback", &who, None, "refused", Some(reason));
+            audit(ctx, "hmi.rollback", &who, None, "refused", reason);
             return respond(request, status, &json!({ "ok": false, "error": reason }));
         }
     };
@@ -257,28 +249,19 @@ fn rollback(request: Request, ctx: &HmiDeployContext<'_>) {
             );
         }
         Err(error) => {
-            audit(ctx, "hmi.rollback", &who, None, "refused", Some(&error));
+            audit(ctx, "hmi.rollback", &who, None, "refused", &error);
             respond(request, 409, &json!({ "ok": false, "error": error }));
         }
     }
 }
 
-fn short(version: &Option<String>) -> Value {
-    version.as_ref().map_or(Value::Null, |version| {
-        json!(version[..16.min(version.len())])
-    })
-}
-
 fn audit_versions(ctx: &HmiDeployContext<'_>, kind: &str, who: &str, versions: &Versions) {
-    let details = json!({ "previous": short(&versions.previous) });
-    send_audit(
-        ctx,
+    deploy_audit::hmi_activated(
+        ctx.control_state,
         kind,
         who,
         short(&versions.active),
-        "activated",
-        None,
-        details,
+        short(&versions.previous),
     );
 }
 
@@ -288,61 +271,17 @@ fn audit(
     who: &str,
     version: Option<&str>,
     outcome: &str,
-    reason: Option<&str>,
+    reason: &str,
 ) {
-    let versions = ctx.store.versions();
-    let details = json!({ "active": short(&versions.active) });
-    send_audit(
-        ctx,
+    deploy_audit::hmi_not_activated(
+        ctx.control_state,
+        ctx.store,
         kind,
         who,
-        version.map_or(Value::Null, |version| json!(version)),
+        version,
         outcome,
         reason,
-        details,
     );
-}
-
-/// An audit record (§16.2.7): who, the versions and the outcome.
-fn send_audit(
-    ctx: &HmiDeployContext<'_>,
-    kind: &str,
-    who: &str,
-    version: Value,
-    outcome: &str,
-    reason: Option<&str>,
-    extra: Value,
-) {
-    let Some(sender) = &ctx.control_state.audit_tx else {
-        return;
-    };
-    let timestamp_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let sequence = AUDIT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let mut details = json!({
-        "time_ms": u64::try_from(timestamp_ms).unwrap_or(u64::MAX),
-        "who": who,
-        "version": version,
-        "outcome": outcome,
-        "reason": reason,
-    });
-    if let (Some(details), Some(extra)) = (details.as_object_mut(), extra.as_object()) {
-        details.extend(extra.clone());
-    }
-    let _ = sender.send(ControlAuditEvent {
-        event_id: SmolStr::new(format!("{kind}-{timestamp_ms}-{sequence}")),
-        timestamp_ms,
-        request_id: sequence,
-        request_type: SmolStr::new(kind),
-        correlation_id: None,
-        ok: outcome == "activated",
-        error: reason.map(SmolStr::new),
-        auth_present: true,
-        client: None,
-        details: Some(details),
-    });
 }
 
 fn respond(request: Request, status: u16, body: &Value) {

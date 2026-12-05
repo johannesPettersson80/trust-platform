@@ -348,9 +348,24 @@ fn audited<H: ControlHost>(
         error: response.error.as_ref().map(SmolStr::new),
         auth_present: request.auth.is_some(),
         client,
-        details: host.audit_details(request),
+        details: host
+            .audit_details(request)
+            .or_else(|| reply_details(request, &response)),
     });
     response.with_audit_id(audit_id)
+}
+
+/// The details that the audit record of `request` takes from its reply `response`, where the host
+/// gives none: the bindings of the HMI that an installation accepted as broken (specification 11,
+/// "Runtime control audit and debug projection").
+fn reply_details(
+    request: &ControlRequest,
+    response: &ControlResponse,
+) -> Option<serde_json::Value> {
+    match request.r#type.as_str() {
+        "program.install" => program_install::audit_details(response),
+        _ => None,
+    }
 }
 
 mod device;
