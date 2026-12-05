@@ -1,6 +1,8 @@
+use super::types::resolved_type_id;
 use super::*;
 use crate::attributes::declares_attribute;
-use crate::semantic::LEGACY_UNKNOWN_TYPE_ID;
+use crate::db::diagnostics::ambiguous_type_message;
+use crate::semantic::{SemanticOutcome, LEGACY_UNKNOWN_TYPE_ID};
 
 impl SymbolCollector<'_> {
     pub(super) fn push_namespace_path(
@@ -499,15 +501,35 @@ impl SymbolCollector<'_> {
         );
 
         for (names, range) in bases {
-            let type_id = self.resolve_type_path_at(&names, Some(range));
-            if type_id == TypeId::UNKNOWN {
-                self.pending_types.push(PendingType {
-                    name: qualified_name_string(&names),
-                    range,
-                    scope_id: self.table.current_scope(),
-                });
-            }
+            self.resolve_clause_name(&names, range);
         }
+    }
+
+    /// The type that `names`, written at `range` in an `EXTENDS` or `IMPLEMENTS` clause, names
+    /// where the clause stands, or `TypeId::UNKNOWN`. A name that two declarations brought in by
+    /// one scope's `USING` directives make ambiguous is reported here, where that scope is known, as
+    /// a declared type's is (specification 04 §9, rule 5): a later lookup could find an outer
+    /// declaration of the name instead. Any other name that names no type is left to the pending
+    /// check.
+    fn resolve_clause_name(&mut self, names: &[SmolStr], range: TextRange) -> TypeId {
+        let outcome = self.resolve_type_path_outcome(names, Some(range));
+        if let SemanticOutcome::Ambiguous { name, .. } = &outcome {
+            self.diagnostics.error(
+                DiagnosticCode::CannotResolve,
+                range,
+                ambiguous_type_message(name),
+            );
+            return TypeId::UNKNOWN;
+        }
+        let type_id = resolved_type_id(outcome);
+        if type_id == TypeId::UNKNOWN {
+            self.pending_types.push(PendingType {
+                name: qualified_name_string(names),
+                range,
+                scope_id: self.table.current_scope(),
+            });
+        }
+        type_id
     }
 
     fn register_implements_clause(&mut self, node: &SyntaxNode, owner: SymbolId) {
@@ -524,15 +546,9 @@ impl SymbolCollector<'_> {
 
         let mut interfaces = Vec::new();
         for (parts, range) in implements_clause_names(&clause) {
-            let type_id = self.resolve_type_path_at(&parts, Some(range));
+            let type_id = self.resolve_clause_name(&parts, range);
             let name = if type_id == TypeId::UNKNOWN {
-                let qualified = qualified_name_string(&parts);
-                self.pending_types.push(PendingType {
-                    name: qualified.clone(),
-                    range,
-                    scope_id: self.table.current_scope(),
-                });
-                qualified
+                qualified_name_string(&parts)
             } else {
                 self.table
                     .type_name(type_id)

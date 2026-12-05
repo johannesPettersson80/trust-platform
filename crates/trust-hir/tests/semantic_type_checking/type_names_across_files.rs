@@ -298,3 +298,134 @@ fn a_structures_base_names_its_nearest_declaration_however_the_files_split_the_p
         "each case: its name, its file's errors with the other declarations in other files, and in one file"
     );
 }
+
+/// `Lib.Base` and `Lib.Shape`, a block with an output only it has, and an interface.
+const LIB_BASES: &str = "NAMESPACE Lib\nFUNCTION_BLOCK Base\nVAR_OUTPUT lib_only : INT; END_VAR\n\
+                         END_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\nEND_NAMESPACE\n";
+
+/// `Other.Base` and `Other.Shape`, a block with an output only it has, and an interface.
+const OTHER_BASES: &str = "NAMESPACE Other\nFUNCTION_BLOCK Base\nVAR_OUTPUT other_only : INT; \
+                           END_VAR\nEND_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\n\
+                           END_NAMESPACE\n";
+
+/// The global `Base` and `Shape`, a block with an output only it has, and an interface.
+const GLOBAL_BASES: &str = "FUNCTION_BLOCK Base\nVAR_OUTPUT global_only : BOOL; END_VAR\n\
+                            END_FUNCTION_BLOCK\nINTERFACE Shape\nEND_INTERFACE\n";
+
+/// A block in a namespace whose one `USING` directive names `Lib` and `Other`, extending `Base`.
+const AMBIGUOUS_BLOCK_BASE: &str = "NAMESPACE User\nUSING Lib, Other;\nFUNCTION_BLOCK Derived \
+                                    EXTENDS Base\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n";
+
+/// A block in that namespace implementing `Shape`.
+const AMBIGUOUS_IMPLEMENTED: &str = "NAMESPACE User\nUSING Lib, Other;\nFUNCTION_BLOCK Derived \
+                                     IMPLEMENTS Shape\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n";
+
+/// An interface in that namespace extending `Shape`.
+const AMBIGUOUS_INTERFACE_BASE: &str = "NAMESPACE User\nUSING Lib, Other;\nINTERFACE Derived \
+                                        EXTENDS Shape\nEND_INTERFACE\nEND_NAMESPACE\n";
+
+/// The error for `Base` when two declarations of it come in through one scope's directives.
+const AMBIGUOUS_BASE: &str = "ambiguous type reference to 'Base'; qualify the name";
+
+/// The error for `Shape` when two declarations of it come in through one scope's directives.
+const AMBIGUOUS_SHAPE: &str = "ambiguous type reference to 'Shape'; qualify the name";
+
+/// The cases of a block's base and interfaces and of an interface's base (specification 04,
+/// "Inheritance" and "Interface Inheritance"), each file's errors worked out from rule 5, which
+/// looks a name of an `EXTENDS` or `IMPLEMENTS` clause up from where the block or interface is
+/// declared:
+/// - a block in a namespace with `USING Lib` extends `Lib.Base` before the global one, and its
+///   instance has the output only `Lib.Base` has;
+/// - a qualified base, `Lib.Base`, names that declaration;
+/// - a block's base, a block's interface and an interface's base that two namespaces of one
+///   `USING` both declare are ambiguous, an error;
+/// - each of these again with the global `Base` and `Shape` in the own file: the ambiguity of the
+///   nearer scope is the error, not the outer declaration.
+const CLAUSE_CASES: [Case; 8] = [
+    (
+        "a block in a namespace with USING extends the block it brings in before the global one",
+        &[GLOBAL_BASES, LIB_BASES],
+        &[
+            "NAMESPACE User\nUSING Lib;\nFUNCTION_BLOCK Derived EXTENDS Base\nEND_FUNCTION_BLOCK\n\
+           END_NAMESPACE\nPROGRAM P\nVAR d : User.Derived; i : INT; END_VAR\ni := d.lib_only;\n\
+           END_PROGRAM\n",
+        ],
+        &[],
+    ),
+    (
+        "a qualified block base names the declaration of that name",
+        &[GLOBAL_BASES, LIB_BASES],
+        &[
+            "FUNCTION_BLOCK Derived EXTENDS Lib.Base\nEND_FUNCTION_BLOCK\nPROGRAM P\n\
+           VAR d : Derived; i : INT; END_VAR\ni := d.lib_only;\nEND_PROGRAM\n",
+        ],
+        &[],
+    ),
+    (
+        "a block's base that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_BLOCK_BASE],
+        &[AMBIGUOUS_BASE],
+    ),
+    (
+        "the ambiguity of a block's base before the global block in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_BLOCK_BASE],
+        &[AMBIGUOUS_BASE],
+    ),
+    (
+        "a block's interface that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_IMPLEMENTED],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "the ambiguity of a block's interface before the global interface in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_IMPLEMENTED],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "an interface's base that two namespaces of one USING both declare",
+        &[LIB_BASES, OTHER_BASES],
+        &[AMBIGUOUS_INTERFACE_BASE],
+        &[AMBIGUOUS_SHAPE],
+    ),
+    (
+        "the ambiguity of an interface's base before the global interface in the own file",
+        &[LIB_BASES, OTHER_BASES],
+        &[GLOBAL_BASES, AMBIGUOUS_INTERFACE_BASE],
+        &[AMBIGUOUS_SHAPE],
+    ),
+];
+
+/// Rule 5 of specification 04 §9 for the names of `EXTENDS` and `IMPLEMENTS` clauses: each names
+/// the nearest declaration, and a name that two declarations of one scope's `USING` directives share
+/// is an error, even when an outer scope declares it, with the same errors when the declarations are
+/// in other files of the project as when they are in the own file. Catches an ambiguous clause name
+/// left to the check that runs once every file is collected (G439), which reported it as a name
+/// that cannot be resolved ("cannot resolve type 'Base'"), or took the global declaration without an
+/// error when the own file declares one.
+#[test]
+fn the_bases_and_interfaces_of_a_block_name_their_nearest_declaration_however_the_files_split_the_project(
+) {
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for (case, other_files, own_file, errors) in CLAUSE_CASES {
+        let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
+        let own_file = own_file.concat();
+        let mut split = other_files.to_vec();
+        split.push(&own_file);
+        let split_errors = error_messages_by_file(&split).pop().expect("the own file");
+        let together = format!("{}{own_file}", other_files.concat());
+        let together_errors = error_messages_by_file(&[&together])
+            .pop()
+            .expect("the one file");
+        expected.push((case, errors.clone(), errors));
+        actual.push((case, split_errors, together_errors));
+    }
+    assert_eq!(
+        actual, expected,
+        "each case: its name, its file's errors with the other declarations in other files, and in one file"
+    );
+}
