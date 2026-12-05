@@ -4841,7 +4841,8 @@ field; `debug.evaluate` and the other expression surfaces use the compiled form
 of section 6.13.2. An absent snapshot returns
 `no snapshot available`; an unknown name returns `unknown identifier`.
 A property of a function block or class whose GET only returns one of its
-variables is a name too, as CODESYS monitors it, an inherited one included:
+variables, its own or one it inherits, is a name too, as CODESYS monitors it,
+an inherited property included:
 reading it reads that variable, and `set`, `var.force` and the debugger's writes
 write it when the SET that a write of the property reaches is its GET's block's
 and only assigns that variable; otherwise the property reads as constant. Of a
@@ -7892,8 +7893,10 @@ the same on Windows, macOS and Linux, as MQTT I/O's is (specification 32). It
 speaks TLS 1.2 and 1.3, and its TLS 1.2 offers ECDHE key exchange with AES-GCM
 or ChaCha20-Poly1305 only. A client that checks the server's certificate
 accepts it only when the certificate names the host name or address that the
-client connects to among its subject alternative names, as browsers require; a
-name in the common name alone does not count. It also accepts only an X.509
+client connects to, or for SQL Server the host that the URL's
+`HostNameInCertificate` names in its place (specification 33), among its
+subject alternative names, as browsers require; a name in the common name alone
+does not count. It also accepts only an X.509
 version 3 certificate of a server: one whose basic constraints make it a
 certificate authority (`CA:TRUE`) is refused as the server's certificate even
 when the client trusts it as an authority, as RFC 5280 separates the two, so a

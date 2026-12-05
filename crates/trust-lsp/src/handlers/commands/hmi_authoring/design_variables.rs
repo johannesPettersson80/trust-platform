@@ -87,7 +87,7 @@ pub(in crate::handlers::commands) fn variables(
         {
             variables[target]
                 .children
-                .push(index.node(name, &path, ty, false, 0));
+                .push(index.node(name, &path, ty, None, 0));
         }
     }
     Ok(variables)

@@ -35,8 +35,11 @@ following references count:
   the external names. The declaration alone is no use.
 
 Imported declarations, declarations without a source range, members of a
-FUNCTION_BLOCK, CLASS, or INTERFACE, interface-method parameters, and non-input
-parameters do not receive this warning from the owning file. Interface-method
+FUNCTION_BLOCK, CLASS, or INTERFACE, interface-method parameters, the
+parameters of an `ABSTRACT` method, and non-input parameters do not receive this
+warning from the owning file. An `ABSTRACT` method has no implementation to read
+its inputs: the classes and function blocks that derive from its owner implement
+it with the same signature (IEC 61131-3 Ed.3 §6.6.5.8.3). Interface-method
 parameters are those of a method declared inside an INTERFACE POU and those of
 a method of a FUNCTION_BLOCK or CLASS that implements a method prototype of an
 interface the POU implements. A POU implements the interfaces that its
@@ -45,8 +48,8 @@ Ed.3 §6.6.6.4), and an interface's prototypes are its own and those it
 inherits through EXTENDS from its bases, at any depth (§6.6.6.6.1, rules 1
 and 4). These are the methods that a call through the interface reaches
 (specification 14 §6.3.2). The implementing POU must carry the full interface
-signature even where its body ignores a pin. A method outside every implemented
-interface keeps the warning for its unused input parameters. A used
+signature even where its body ignores a pin. Any other method keeps the
+warning for its unused input parameters. A used
 declaration must not retain an unused warning.
 
 Use is project-wide and identity based. A program selected by a configuration,

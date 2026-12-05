@@ -460,6 +460,9 @@ END_PROGRAM
     harness.assert_eq("runs", 1i16);
 }
 
+#[path = "pou_oop/abstract_methods.rs"]
+mod abstract_methods;
+
 #[path = "pou_oop/instance_copies.rs"]
 mod instance_copies;
 

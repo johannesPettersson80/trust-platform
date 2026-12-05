@@ -969,18 +969,20 @@ Planned with the user on 3 October 2026.
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
    - a path may name a property of a function block or class instance whose GET only returns one of
-     the variables its block declares (`Setpoint := Position;`): the program keeps it as an alias of
-     that variable, as CODESYS monitors such a property (specification 44 §5.8), so the binding reads
-     the variable. A block's properties include those it inherits through any number of blocks. A
+     its block's variables, one the block declares or one it inherits (`Setpoint := Position;`):
+     the program keeps it as an alias of that variable, as CODESYS monitors such a property
+     (specification 44 §5.8), so the binding reads the variable. A block's properties include those
+     it inherits through any number of blocks. A
      call of a property's GET reaches the nearest block that declares a GET of it, and a call of its
      SET the nearest block that declares a SET of it, so of a property that a block declares again,
      the GET and the SET that a call reaches count. The binding
      writes the variable when that SET is declared by the same block as that GET and only assigns the
      variable (`Position := Setpoint;`), so that a SET a derived block declares again is never
      written around. A property whose GET does more names nothing, because reading it would run the
-     program's code outside its scan, and so does a property over a variable that its block
-     inherits; decided on 3 December 2026 (checklist G404), when the runtime took such a binding
-     and the binding checks refused it;
+     program's code outside its scan; decided on 3 December 2026 (checklist G404), when the runtime
+     took such a binding and the binding checks refused it. A property over a variable that its
+     block inherits names that variable as one over the block's own does, since 5 December 2026
+     (checklist G417): CODESYS monitors a property whatever its GET reads;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -1013,6 +1015,12 @@ Planned with the user on 3 October 2026.
    problems under Problems, each with its fix where the editor has one (refined on 7 October
    2026). Continuous checks use declarations and component definitions, without constructing or
    executing a runtime. Explicit Build and deployment retain full program checks.
+   The continuous checks and the variable picker read the edited declarations with the runtime's
+   own rules: a property is a variable where the program keeps it as an alias (item 2), and a
+   write is refused where the runtime's check refuses it, for its reason and in its words, so the
+   editor and `trust-runtime hmi check` list the same problems for a page. Until 5 December 2026
+   (checklist G415) the editor kept rules of its own: it refused a write to every property and to
+   a function block's public variable, and took a read binding to a property whose GET computes.
 7. **Edited and deployed programs:**
    - the editor checks bindings against the edited program;
    - Deploy checks them against the running program (§16.2);

@@ -108,7 +108,7 @@ fn members(index: &Declarations, block: SymbolId) -> Vec<Member> {
             {
                 continue;
             }
-            let node = index.node(&symbol.name, &symbol.name, symbol.type_id, false, 0);
+            let node = index.node(&symbol.name, &symbol.name, symbol.type_id, None, 0);
             found.push(Member {
                 name: symbol.name.to_string(),
                 section,

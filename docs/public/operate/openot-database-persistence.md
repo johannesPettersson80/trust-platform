@@ -154,7 +154,8 @@ The server's certificate must:
 
 - name the host name or address of the connection URL among its subject
   alternative names. A certificate that names it only in its common name is
-  refused.
+  refused. A SQL Server connection string's `HostNameInCertificate` names the
+  host to check in its place ([SQL Server](openot-database-sqlserver.md)).
 - be an X.509 version 3 certificate of a server, not of a certificate
   authority. A certificate whose basic constraints say `CA:TRUE` is refused as
   the server's certificate, even when `ca_cert_path` holds it. A self-signed
@@ -227,8 +228,9 @@ dates. A server's
 `internal_error` alert, a failure of the server itself, is retried as well
 (`TLS server internal error`), as is a message that the runtime or the server
 cannot decrypt or verify, which happens when it was corrupted in the network
-(`TLS message corrupted`). SQL Server's client reports all of these as one
-error, so a SQL Server connection faults at once on them too.
+(`TLS message corrupted`). SQL Server's client passes these failures on only
+as a message's text, which the runtime does not rely on, so a SQL Server
+connection faults at once on them too.
 
 PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
 (`tls-server-end-point`) when the server offers it and the certificate is

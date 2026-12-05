@@ -104,7 +104,11 @@ END_FUNCTION
 2. **Return value**: Assigned through the IEC function-name result variable or
    through the truST value-bearing RETURN extension recorded as `DEV-022`.
    The IEC profile requires the assignment (`E206`); IEC 61131-3 Ed.3 §6.6.2.2
-   does not, so this is truST's own rule. Under the CODESYS profiles a function
+   does not, so this is truST's own rule. It does not apply to an `ABSTRACT`
+   method, which has no implementation to assign its result in: the classes
+   and function blocks that derive from its owner implement it (§6.6.5.8.3),
+   and a call on an instance reaches the implementation of the instance's own
+   class or block. Under the CODESYS profiles a function
    or method whose body leaves its result unassigned, or reaches a bare `RETURN`
    before assigning it, returns the default value of its result type, without a
    diagnostic, as CODESYS does with the methods it scaffolds.
@@ -1202,7 +1206,12 @@ END_VAR
    qualification resolves it. A variable or function of the name does not end the lookup. The standard
    function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
    name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
-   name
+   name. A data type's member types and a structure's base (`EXTENDS`, specification 02 §3.5.1) are
+   named where the data type is declared, through its own file's `USING` directives, so another file that uses the type reads them
+   as the type's own file does. (Until 5 December 2026, checklist G440, another file named a member's
+   type as if it were written where that file used the data type: through its own scopes and `USING`
+   directives first, then as the global declaration, then as the data type's namespace's, and never
+   through the data type's file's directives.)
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3

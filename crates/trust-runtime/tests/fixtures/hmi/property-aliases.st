@@ -1,0 +1,142 @@
+VAR_GLOBAL
+    Ambient : REAL;
+END_VAR
+
+FUNCTION_BLOCK Valve
+VAR_OUTPUT
+    Open : BOOL;
+END_VAR
+VAR
+    Position : REAL;
+    Limit : REAL := 100.0;
+    Gain : REAL := 0.5;
+END_VAR
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := Position;
+END_GET
+SET
+    Position := Setpoint;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY Max : REAL
+GET
+    Max := Limit;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY IsOpen : BOOL
+GET
+    IsOpen := Open;
+END_GET
+SET
+    Open := IsOpen;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY Twice : REAL
+GET
+    Twice := Position * 2.0;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Trim : REAL
+GET
+    Trim := Gain;
+END_GET
+SET
+    Gain := Trim;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BigValve EXTENDS Valve
+VAR
+    Extra : INT;
+END_VAR
+PUBLIC PROPERTY Max : REAL
+GET
+    Max := Limit * 2.0;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Level : REAL
+GET
+    Level := Position;
+END_GET
+SET
+    Position := Level;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY Opened : BOOL
+GET
+    Opened := Open;
+END_GET
+SET
+    Open := Opened;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY Outside : REAL
+GET
+    Outside := Ambient;
+END_GET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK HugeValve EXTENDS BigValve
+VAR_OUTPUT
+    Shut : BOOL;
+END_VAR
+PUBLIC PROPERTY IsOpen : BOOL
+GET
+    IsOpen := Shut;
+END_GET
+SET
+    Shut := IsOpen;
+END_SET
+END_PROPERTY
+PUBLIC PROPERTY Trim : REAL
+SET
+    Gain := 1.0;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+CLASS Recipe
+VAR
+    _speed : REAL;
+END_VAR
+VAR CONSTANT
+    Batches : INT := 3;
+END_VAR
+PUBLIC PROPERTY Speed : REAL
+GET
+    Speed := _speed;
+END_GET
+END_PROPERTY
+END_CLASS
+
+CLASS Batch EXTENDS Recipe
+VAR
+    Lot : INT;
+END_VAR
+PUBLIC PROPERTY Pace : REAL
+GET
+    Pace := _speed;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Count : INT
+GET
+    Count := Batches;
+END_GET
+END_PROPERTY
+END_CLASS
+
+PROGRAM Main
+VAR
+    V1 : Valve;
+    V2 : BigValve;
+    V3 : HugeValve;
+    R : Recipe;
+    B : Batch;
+END_VAR
+    V1();
+    V2();
+    V3();
+END_PROGRAM
