@@ -1304,3 +1304,28 @@ re-check them against this rule when touched.
   type specific default value at each call, and do not persist between calls"), so no instance
   holds both; every other name stays unique under both rules, and trust-hir's tests pin both
   profiles.
+
+## 2026-12-05 - CODESYS language profile: a derived function block's method overrides by its name
+
+- ID: DEV-064
+- Area: a derived function block's methods (`FUNCTION_BLOCK ... EXTENDS ...`) under a CODESYS
+  `vendor_profile` (`codesys`, `beckhoff` or `twincat`; specification 14).
+- Normative IEC requirement: IEC 61131-3 Ed.3 section 6.6.5.5.3, which section 6.6.7.2.8 extends to
+  function blocks ("The inheritance of function block is like the inheritance of classes"): "The
+  method that overrides an inherited method shall have the following features: The keyword
+  OVERRIDE follows the keyword METHOD."
+- truST behavior and conflict: under the IEC rules a derived block's method named like an inherited
+  method without `OVERRIDE` is an error (E202; specification 04, rule 10 of section 3). Under the
+  CODESYS profile truST takes it as the override, as the CODESYS help describes one without a
+  keyword: "The derived function block can overwrite the methods that you have defined in the base
+  function block. This means that the inherited function block can define a method with the same
+  name, the same inputs and the same output as is defined by the basic function block" ("Extension
+  of a Function Block", `_cds_extending_function_block.html`, read on 5 December 2026). This
+  conflicts with the requirement above.
+- Impact: a CODESYS project whose derived blocks override their bases' methods compiles; under the
+  IEC rules each such method gets the error until it says `OVERRIDE`.
+- Mitigation: only the keyword is waived. The override keeps every other rule under both profiles:
+  the inherited signature, which the help requires too, the same access specifier, and no override
+  of a `FINAL` method. `FB_init` and `FB_exit` override nothing under the profile, since each part
+  of an instance runs its own (specification 10 section 4.8). A class keeps the `OVERRIDE` rule
+  under every profile, and trust-hir's tests pin both profiles.

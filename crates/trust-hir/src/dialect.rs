@@ -15,8 +15,9 @@ pub enum Dialect {
     Iec,
     /// The IEC rules with the CODESYS departures: public function block variables, assignment to
     /// a function block's inputs in its body, access to a program's variables by its name,
-    /// references dereferenced without `^`, and a derived function block's variable named like a
-    /// base's `VAR_TEMP` variable.
+    /// references dereferenced without `^`, a derived function block's variable named like a
+    /// base's `VAR_TEMP` variable, and a derived function block's method that overrides its
+    /// base's by its name, without `OVERRIDE`.
     Codesys,
 }
 

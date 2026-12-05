@@ -54,22 +54,22 @@ END_FUNCTION_BLOCK
 
 (* Pattern role: SandFilterBackwash customizes inherited behavior in the Template Method example. *)
 FUNCTION_BLOCK SandFilterBackwash EXTENDS BaseBackwashTemplate
-METHOD PUBLIC RequiredBackwashSeconds : INT
+METHOD PUBLIC OVERRIDE RequiredBackwashSeconds : INT
 RequiredBackwashSeconds := INT#300;
 END_METHOD
 
-METHOD PUBLIC RinseTurbidityLimit : REAL
+METHOD PUBLIC OVERRIDE RinseTurbidityLimit : REAL
 RinseTurbidityLimit := REAL#2.0;
 END_METHOD
 END_FUNCTION_BLOCK
 
 (* Pattern role: CarbonFilterBackwash customizes inherited behavior in the Template Method example. *)
 FUNCTION_BLOCK CarbonFilterBackwash EXTENDS BaseBackwashTemplate
-METHOD PUBLIC RequiredBackwashSeconds : INT
+METHOD PUBLIC OVERRIDE RequiredBackwashSeconds : INT
 RequiredBackwashSeconds := INT#420;
 END_METHOD
 
-METHOD PUBLIC RinseTurbidityLimit : REAL
+METHOD PUBLIC OVERRIDE RinseTurbidityLimit : REAL
 RinseTurbidityLimit := REAL#1.0;
 END_METHOD
 END_FUNCTION_BLOCK

@@ -185,11 +185,19 @@ fn a_download_leaves_the_running_program_first() {
 
 // Specification 10 §4.8: under the IEC profile FB_exit is an ordinary method that nothing calls
 // implicitly, since a valid IEC program may declare a method of that name. The same program built
-// under the IEC profile keeps `trace` at 0 over a warm and a cold restart. Catches the implicit
-// call made under every profile.
+// under the IEC profile keeps `trace` at 0 over a warm and a cold restart; there the derived block's
+// FB_exit overrides its base's, so it says OVERRIDE (specification 04, IEC 61131-3 Ed.3 §6.6.5.5.3
+// and §6.6.7.2.8), which CODESYS has no keyword for. Catches the implicit call made under every
+// profile.
 #[test]
 fn fb_exit_is_an_ordinary_method_under_the_iec_profile() {
-    let session = CompileSession::from_source(FB_EXIT_ORDER);
+    let derived_exit = "END_VAR\nMETHOD FB_exit : BOOL\nVAR_INPUT\n    bInCopyCode : BOOL;\nEND_VAR\nFB_exit := Note(3,";
+    assert_eq!(FB_EXIT_ORDER.matches(derived_exit).count(), 1);
+    let iec_program = FB_EXIT_ORDER.replace(
+        derived_exit,
+        &derived_exit.replace("METHOD FB_exit", "METHOD OVERRIDE FB_exit"),
+    );
+    let session = CompileSession::from_source(iec_program);
     let mut harness = TestHarness::from_session(session).expect("the IEC profile builds it");
     exits_seen(&mut harness);
     for mode in [RestartMode::Warm, RestartMode::Cold] {
