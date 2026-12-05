@@ -279,14 +279,35 @@ fn instance_member<'a>(
     id: crate::memory::InstanceId,
     name: &str,
 ) -> Option<(&'a SmolStr, &'a Value)> {
-    let mut instance = storage.get_instance(id)?;
+    let mut level = id;
+    let mut instance = storage.get_instance(level)?;
     for _ in 0..32 {
         if let Some(found) = find_ignoring_case(&instance.variables, name) {
             return Some((&instance.type_name, found));
         }
         if let Some(property) = declared_property(metadata, &instance.type_name, name) {
-            let found = find_ignoring_case(&instance.variables, &property?.member)?;
+            let found = nearest_variable(storage, level, &property?.member)?;
             return Some((&instance.type_name, found));
+        }
+        level = instance.parent?;
+        instance = storage.get_instance(level)?;
+    }
+    None
+}
+
+/// The variable `name` of the instance part `id` or, when that part's block does not declare it,
+/// of the nearest base part that does: the variable that a GET of the part's block names, its own
+/// or one it inherits (specification 44 §5.8, §6.4).
+fn nearest_variable<'a>(
+    storage: &'a VariableStorage,
+    id: crate::memory::InstanceId,
+    name: &str,
+) -> Option<&'a Value> {
+    let mut instance = storage.get_instance(id)?;
+    // Inheritance chains are short; the bound only guards against a malformed cycle.
+    for _ in 0..32 {
+        if let Some(found) = find_ignoring_case(&instance.variables, name) {
+            return Some(found);
         }
         instance = storage.get_instance(instance.parent?)?;
     }

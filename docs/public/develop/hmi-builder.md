@@ -119,7 +119,8 @@ not have that variable.
 ![A binding's picker with the run target's current values](../assets/images/hmi-builder/binding-picker.png)
 
 A binding can also name a property of a function block or class instance whose GET only returns
-one of the variables its block declares, as `Setpoint := Position;` does, for example
+one of its block's variables, one the block declares or one it inherits from a block it extends,
+as `Setpoint := Position;` does, for example
 `Main.Valve1.Setpoint`. The binding reads that variable, and writes it when the property's SET only
 assigns it (`Position := Setpoint;`). Otherwise the HMI can only read the property, and a write
 binding to it is an error: when the property has no SET, when its SET does more, and when a block
