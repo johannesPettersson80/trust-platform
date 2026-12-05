@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::auth_helpers::dispatch_control_request;
 use super::deploy::{
-    apply_deploy, check_deploy, refusal_unless_admitted, refusal_unless_stopped, restart_request,
+    admit_change, apply_deploy, check_deploy, refusal_unless_stopped, restart_request,
     DeployRequest,
 };
 use super::hmi_display::trends::share_trended_paths;
@@ -46,6 +46,16 @@ impl ThisRuntime<'_> {
         payload: DeployRequest,
         request_token: Option<&str>,
     ) -> (u16, Value) {
+        // Another client's deployment hold refuses the deployment once its body is read, before its
+        // HMI and the state of the resource are checked, as it refuses `program.install`; a
+        // deployment that names no hold holds the runtime itself until it has been answered, and
+        // its restart names the hold it holds (specification 34 §11.2, "The deployment hold"). A
+        // refusal writes nothing.
+        let held = match admit_change(self.control_state, payload.hold.as_deref()) {
+            Ok(held) => held,
+            Err(refusal) => return (200, refusal),
+        };
+        let start_hold = held.taken().or(payload.hold.as_deref()).map(str::to_string);
         let Admitted {
             bundle_root,
             hmi,
@@ -54,13 +64,6 @@ impl ThisRuntime<'_> {
             Ok(admitted) => admitted,
             Err(refusal) => return refusal,
         };
-        // Another client's deployment hold refuses the deployment, and then a resource that is not
-        // Stopped does, as they refuse `program.install` (specification 34 §11.2). A refusal
-        // writes nothing.
-        let hold = payload.hold.clone();
-        if let Some(refusal) = refusal_unless_admitted(self.control_state, hold.as_deref()) {
-            return (200, refusal);
-        }
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
             return (200, refusal);
         }
@@ -82,7 +85,7 @@ impl ThisRuntime<'_> {
         });
         if let Some(restart) = result.restart.as_ref() {
             let _ = dispatch_control_request(
-                restart_request(restart, hold.as_deref()),
+                restart_request(restart, start_hold.as_deref()),
                 self.control_state,
                 Some("web"),
                 request_token,

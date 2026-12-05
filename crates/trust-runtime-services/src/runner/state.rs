@@ -342,4 +342,24 @@ mod tests {
         assert_eq!(records.event_capacity(), 300);
         assert_eq!(records.events.borrow().capacity(), 301);
     }
+
+    #[test]
+    fn the_deployment_hold_reads_the_platforms_clock_which_a_start_of_the_program_does_not_set_back(
+    ) {
+        // Specification 34 §11.2: a hold lapses 60 seconds after the runtime gave it or last
+        // received a request that named it, on the runtime's time, which a start of the program
+        // does not set back, as an online change's start in place does not. Worked by hand: the
+        // platform's clock reads 50 s when the program starts again, and 20 s later the hold's
+        // reading is 70 s, where the program's uptime is 20 s. The wrong behaviour caught: a hold
+        // measured on the program's uptime, which lasts up to a minute longer after each start.
+        let clock = crate::tests::runner_ports::TestClock::default();
+        let records = Records::new(clock.clone(), clock.now(), 200);
+        clock.advance(core::time::Duration::from_secs(50));
+        records.restart(clock.clone(), clock.now());
+        clock.advance(core::time::Duration::from_secs(20));
+        assert_eq!(
+            records.monotonic_now(),
+            MonotonicInstant::from_origin(core::time::Duration::from_secs(70))
+        );
+    }
 }

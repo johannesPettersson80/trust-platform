@@ -31,7 +31,8 @@ pub const NOT_FIRMWARE: &str =
 ///
 /// The first failing check is the reply, in this order: the params (`missing params`, the
 /// `transfer` member's refusal, then a `hold` that is not a string); another client's deployment
-/// hold (`deployment_held`, specification 34 §11.2); a hung resource; a resource that is not Stopped, refused as
+/// hold (`deployment_held`, specification 34 §11.2), an install that names no hold then holding the
+/// runtime itself until it has been answered; a hung resource; a resource that is not Stopped, refused as
 /// `resource_not_running` with its state; a runtime without firmware slots, which answers
 /// `unsupported request`; a transfer that is not an open firmware upload (the session's own text for
 /// an unknown one); the complete transfer; the chip's check of the image; and the commit. The
@@ -49,11 +50,13 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Ok(named) => named,
         Err(refusal) => return refusal,
     };
-    // Another client's deployment hold refuses the install before anything is checked or taken
+    // Another client's deployment hold refuses the install before anything is checked or taken,
+    // and an install that names no hold holds the runtime itself until it has been answered
     // (specification 34 §11.2, "The deployment hold").
-    if let Err(refusal) = deployment_hold::admit(id, named, host) {
-        return refusal;
-    }
+    let _held = match deployment_hold::admit_change(id, named, host) {
+        Ok(held) => held,
+        Err(refusal) => return refusal,
+    };
     if host.is_hung() {
         return hung_refusal(id);
     }

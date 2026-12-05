@@ -257,6 +257,19 @@ pub(super) fn handle_ops_route(
                     return OpsRouteOutcome::Handled;
                 }
             };
+        // A rollback changes which program the runtime starts next, as a deployment does, so
+        // another client's deployment hold refuses it once its body is read; a rollback that names
+        // no hold holds the runtime itself until it has been answered, and its restart names the
+        // hold it holds (specification 34 §11.2, "The deployment hold"). A refusal changes no link.
+        let held = match admit_change(&**control_state, payload.hold.as_deref()) {
+            Ok(held) => held,
+            Err(refusal) => {
+                let response = Response::from_string(refusal.to_string())
+                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+                let _ = request.respond(response);
+                return OpsRouteOutcome::Handled;
+            }
+        };
         let Some(bundle_root) = bundle_root.as_ref() else {
             let response = Response::from_string(
                 json!({ "ok": false, "error": "project folder unavailable" }).to_string(),
@@ -265,12 +278,8 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         };
-        // A rollback changes which program the runtime starts next, as a deployment does, so
-        // another client's deployment hold refuses it, and then a resource that is not Stopped
-        // (specification 34 §11.2, decision Q11). A refusal changes no link.
-        let refusal = refusal_unless_admitted(&**control_state, payload.hold.as_deref())
-            .or_else(|| refusal_unless_stopped(&**control_state));
-        if let Some(refusal) = refusal {
+        // A resource that is not Stopped refuses the rollback (decision Q11).
+        if let Some(refusal) = refusal_unless_stopped(&**control_state) {
             let response = Response::from_string(refusal.to_string())
                 .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
             let _ = request.respond(response);
@@ -285,7 +294,7 @@ pub(super) fn handle_ops_route(
             Ok(result) => {
                 if let Some(restart) = payload.restart.as_ref() {
                     let _ = dispatch_control_request(
-                        restart_request(restart, payload.hold.as_deref()),
+                        restart_request(restart, held.taken().or(payload.hold.as_deref())),
                         control_state,
                         Some("web"),
                         request_token.as_deref(),

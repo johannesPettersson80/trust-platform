@@ -7145,11 +7145,14 @@ deployment hold (specification 34 §11.2, "The deployment hold"), a deployment o
 a rollback whose `hold` member does not name it is refused with `{"ok": false,
 "error": "another client is deploying to this runtime: try again when its
 deployment has ended", "error_code": "deployment_held"}` and changes nothing.
-That refusal comes after the check of the active HMI's bindings and before the
-state of the resource is checked. A body whose `hold` member is not a string
-is malformed and refused with HTTP 400 before anything is read or written
-(section 6.9.7). A deployment or a rollback that names the hold sends it with
-its `restart`, so that the start ends the hold.
+That refusal comes once the body is read, before the project folder, the
+active HMI's bindings and the state of the resource are checked. A body whose
+`hold` member is not a string, `null` among them, is malformed and refused with
+HTTP 400 before anything is read or written (section 6.9.7). A deployment or a
+rollback that names no hold while no hold lasts holds the runtime itself until
+it has been answered, as specification 34 §11.2 gives it. A deployment or a
+rollback sends the hold that it holds with its `restart`, so that the start
+ends the hold.
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the

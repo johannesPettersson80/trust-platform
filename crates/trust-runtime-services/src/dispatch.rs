@@ -314,7 +314,7 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "firmware.install" => firmware_install::request(id, request.params.as_ref(), host),
         "device.get" => device::get(id, host),
         "device.set" => device::set(id, request.params.as_ref(), host),
-        "device.reset" => device::reset(id, host),
+        "device.reset" => device::reset(id, request.params.as_ref(), host),
         "transfer.begin" | "transfer.part" | "transfer.status" | "transfer.get"
         | "transfer.abort" => transfers::answer_transfer(request, host),
         "program.active" => transfers::program_active(id, host),

@@ -38,7 +38,8 @@ pub const FIRMWARE_UPLOAD: &str =
 ///
 /// The first failing check is the reply, in this order: the params (`missing params`, the
 /// `transfer` member's refusal, an `accept_broken_bindings` that is not true or false, then a
-/// `hold` that is not a string); another client's deployment hold (`deployment_held`); a hung
+/// `hold` that is not a string); another client's deployment hold (`deployment_held`), an install
+/// that names no hold then holding the runtime itself until it has been answered; a hung
 /// resource; a resource that is not Stopped, refused as `resource_not_running` with its state;
 /// a platform without a program store, which answers `unsupported request`; the complete transfer;
 /// the checks of [`install::check`]; the HMI's bindings, which the new program must not break
@@ -65,11 +66,13 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Ok(named) => named,
         Err(refusal) => return refusal,
     };
-    // Another client's deployment hold refuses the install before anything is checked or taken
+    // Another client's deployment hold refuses the install before anything is checked or taken,
+    // and an install that names no hold holds the runtime itself until it has been answered
     // (specification 34 §11.2, "The deployment hold").
-    if let Err(refusal) = deployment_hold::admit(id, named, host) {
-        return refusal;
-    }
+    let _held = match deployment_hold::admit_change(id, named, host) {
+        Ok(held) => held,
+        Err(refusal) => return refusal,
+    };
     if host.is_hung() {
         return hung_refusal(id);
     }

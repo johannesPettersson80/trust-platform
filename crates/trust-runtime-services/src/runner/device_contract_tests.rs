@@ -174,6 +174,37 @@ fn device_reset_resets_after_its_reply() {
     assert_eq!(rig.resets.get(), 1);
 }
 
+/// While another client holds the deployment hold (specification 34 §11.2), a `device.reset` that
+/// does not name it, or names another hold, is refused with `deployment_held` and the chip does not
+/// reset; the holder's reset resets it. Catches a reset whose boot starts the program in the middle
+/// of another client's deployment.
+#[test]
+fn a_reset_that_does_not_name_another_clients_deployment_hold_is_refused() {
+    let rig = Rig::new();
+    let mut runner = rig.stopped(true);
+    let hold = rig.call(&mut runner, &json!({"id": 1, "type": "deployment.hold"}));
+    assert_eq!(hold["result"], json!({"hold": "1"}), "{hold}");
+    for (id, params) in [(2, Value::Null), (3, json!({"hold": "2"}))] {
+        let refused = rig.call(
+            &mut runner,
+            &json!({"id": id, "type": "device.reset", "params": params}),
+        );
+        assert_eq!(refused["error_code"], json!("deployment_held"), "{refused}");
+    }
+    rig.ports.clock.advance(ms(100));
+    runner.run_pass().expect("the test wait does not fail");
+    assert_eq!(rig.resets.get(), 0, "a refused reset does not reset");
+
+    let reply = rig.call(
+        &mut runner,
+        &json!({"id": 4, "type": "device.reset", "params": {"hold": "1"}}),
+    );
+    assert_eq!(reply["result"], json!({"status": "resetting"}), "{reply}");
+    rig.ports.clock.advance(ms(100));
+    runner.run_pass().expect("the test wait does not fail");
+    assert_eq!(rig.resets.get(), 1, "the holder's reset resets the chip");
+}
+
 /// A runtime that keeps no device settings, as a computer, answers the three requests with
 /// `unsupported request` and never resets. Catches a computer that claims to store settings its
 /// operating system holds.

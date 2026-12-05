@@ -2,12 +2,14 @@
 //! deployment's requests, its stop, its install and its start, on a runtime.
 //!
 //! A client takes the hold with `deployment.hold` and names it in the `hold` member of its
-//! `program.install`, `firmware.install` and `restart`, and of the web interface's deployment and
-//! rollback. While the hold lasts, every other such request is refused with `deployment_held` once
-//! its parameters are read, before the state of the resource is checked, so that it takes and
-//! writes nothing; `shutdown` is never refused for a hold. The hold ends at a start that names it,
-//! at `deployment.release`, [`LAPSE`] after the runtime gave it or last received a request that
-//! named it, and with the runtime.
+//! `program.install`, `firmware.install`, `restart` and `device.reset`, and of the web interface's
+//! deployment and rollback. While the hold lasts, every other such request is refused with
+//! `deployment_held` once its parameters are read, before the state of the resource is checked, so
+//! that it takes and writes nothing; `shutdown` is never refused for a hold. An install, a
+//! deployment or a rollback that names no hold while none is in force takes the hold for itself
+//! until it has been answered ([`admit_change`]), so that no client is given the hold in the middle
+//! of it. The hold ends at a start that names it, at `deployment.release`, [`LAPSE`] after the
+//! runtime gave it or last received a request that named it, and with the runtime.
 //!
 //! The rule is this module. A platform keeps one [`DeploymentHold`] for the life of its runtime and
 //! gives it, with a reading of a monotonic clock that a restart of the program does not set back,
@@ -36,7 +38,8 @@ pub const HOLD_NOT_TEXT: &str = "hold must be a string";
 /// How long a hold lasts after the runtime gave it or last received a request that named it.
 pub const LAPSE: TimeSpan = TimeSpan::new(Duration::from_secs(60));
 
-/// The deployment hold of a runtime: the hold in force, if any, and how many holds it has given.
+/// The deployment hold of a runtime: the hold in force, if any, and how many holds it has given,
+/// which numbers them from 1.
 #[derive(Debug, Default)]
 pub struct DeploymentHold {
     held: Option<Held>,
@@ -104,6 +107,25 @@ impl DeploymentHold {
         Ok(Admission::Holder)
     }
 
+    /// Admits a request that installs or rolls back a program, as [`admit`](Self::admit) does, and
+    /// when no hold is in force gives one to the request itself, so that no other client is given
+    /// the hold while the request runs: the id of the hold the request took, `None` when it names
+    /// the hold in force.
+    ///
+    /// # Errors
+    ///
+    /// [`HeldByAnother`] when a hold is in force and the request does not name it.
+    pub fn admit_change(
+        &mut self,
+        named: Option<&str>,
+        now: MonotonicInstant,
+    ) -> Result<Option<String>, HeldByAnother> {
+        match self.admit(named, now)? {
+            Admission::Holder => Ok(None),
+            Admission::Free => self.take(now).map(Some),
+        }
+    }
+
     /// Ends the hold `named` when it is the hold in force at `now`, and returns whether it was.
     pub fn end(&mut self, named: &str, now: MonotonicInstant) -> bool {
         let names_it = self
@@ -157,6 +179,53 @@ pub fn admit<H: RecordsPort>(
     match host.with_deployment_hold(|hold, now| hold.admit(named, now)) {
         None => Ok(Admission::Free),
         Some(Ok(admission)) => Ok(admission),
+        Some(Err(HeldByAnother)) => Err(held_refusal(id)),
+    }
+}
+
+/// The hold of a request that installs or rolls back a program while it runs ([`admit_change`]):
+/// the hold the request names, or one it took for itself, which ends when this is dropped, once the
+/// request has been answered.
+#[must_use = "the hold that the request took for itself ends when this is dropped"]
+pub struct ChangeHold<'h, H: RecordsPort> {
+    host: &'h H,
+    taken: Option<String>,
+}
+
+impl<H: RecordsPort> ChangeHold<'_, H> {
+    /// The hold that the request took for itself, which its start names; `None` when the request
+    /// names the hold in force, or the host keeps none.
+    #[must_use]
+    pub fn taken(&self) -> Option<&str> {
+        self.taken.as_deref()
+    }
+}
+
+impl<H: RecordsPort> Drop for ChangeHold<'_, H> {
+    fn drop(&mut self) {
+        if let Some(taken) = self.taken.take() {
+            self.host
+                .with_deployment_hold(|hold, now| hold.end(&taken, now));
+        }
+    }
+}
+
+/// Admits a request that installs or rolls back a program and whose `hold` member is `named`, as
+/// [`admit`] does, and while no hold is in force gives the request a hold of its own, which the
+/// request keeps until it has been answered, so that no other client is given the hold in the
+/// middle of it (specification 34 §11.2, "The deployment hold").
+///
+/// # Errors
+///
+/// The `deployment_held` refusal when another client holds the runtime.
+pub fn admit_change<'h, H: RecordsPort>(
+    id: u64,
+    named: Option<&str>,
+    host: &'h H,
+) -> Result<ChangeHold<'h, H>, ControlResponse> {
+    match host.with_deployment_hold(|hold, now| hold.admit_change(named, now)) {
+        None => Ok(ChangeHold { host, taken: None }),
+        Some(Ok(taken)) => Ok(ChangeHold { host, taken }),
         Some(Err(HeldByAnother)) => Err(held_refusal(id)),
     }
 }

@@ -26,7 +26,9 @@ pub(super) struct SetupApplyRequest {
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct RollbackRequest {
     pub(super) restart: Option<String>,
-    /// The deployment hold that the client holds (specification 34 §11.2, "The deployment hold").
+    /// The deployment hold that the client holds (specification 34 §11.2, "The deployment hold"). A
+    /// `hold` that is not a string, `null` among them, makes the body malformed.
+    #[serde(default, deserialize_with = "super::deploy::hold_text")]
     pub(super) hold: Option<String>,
 }
 

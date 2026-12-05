@@ -821,10 +821,12 @@ chip answers `--exit` as a plain `shutdown`, because its firmware never ends. Th
 ends on SIGINT or SIGTERM, and `trust-runtime fleet runtime stop` sends the exit.
 
 One client at a time deploys to a runtime. A client that deploys can hold the runtime with the
-control request `deployment.hold`. While it holds it, `install`, `firmware` and `restart` from every
-other client are refused with `deployment_held`: "another client is deploying to this runtime: try
-again when its deployment has ended". `shutdown` is never refused. The hold ends when that client
-starts its program or releases the hold, or 60 seconds after its last request.
+control request `deployment.hold`. While it holds it, `install`, `firmware`, `restart` and
+`device-reset` from every other client are refused with `deployment_held`: "another client is
+deploying to this runtime: try again when its deployment has ended". `shutdown` is never refused.
+The hold ends when that client starts its program or releases the hold, or 60 seconds after its
+last request. An `install` or a `firmware` that runs while nobody holds the runtime holds it until
+it has been answered, so a client that asks for the hold meanwhile is refused in the same way.
 
 `firmware` updates a chip's truST firmware: the image goes into the firmware slot that does not
 run, the chip restarts into it and runs it on trial until its boot is done, and the command waits

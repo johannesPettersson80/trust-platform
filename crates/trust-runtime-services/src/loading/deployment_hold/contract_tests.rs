@@ -340,3 +340,68 @@ fn only_an_admin_takes_or_releases_the_hold() {
     );
     assert_eq!(assert_ok(&admin, "an Admin's hold"), json!({ "hold": "1" }));
 }
+
+#[test]
+fn an_install_that_names_no_hold_holds_the_runtime_until_it_has_been_answered() {
+    // Specification 34 §11.2: an install that names no hold while no hold lasts holds the runtime
+    // itself until it has been answered, so a `deployment.hold` that another client sends while the
+    // install commits is refused with `deployment_held`. The install took the runtime's first hold,
+    // "1", and its answer ended it, so the next hold is "2". Wrong behaviour: a client is given the
+    // hold while another client's install runs, and that install then writes its program between
+    // the holder's install and its start.
+    let mut host = stopped_host();
+    host.ask_hold_at_commit = true;
+    let transfer = upload(&host);
+    let installed = ask(
+        &host,
+        "program.install",
+        Some(json!({ "transfer": transfer })),
+    );
+    assert!(installed.ok, "the install is answered: {installed:?}");
+    {
+        let asked = host.holds_asked_at_commit.borrow();
+        assert_eq!(asked.len(), 1, "the commit asked for the hold once");
+        assert_held(&asked[0], "a hold asked for while the install commits");
+    }
+    let hold = assert_ok(
+        &ask(&host, "deployment.hold", None),
+        "a hold once the install has been answered",
+    );
+    assert_eq!(hold, json!({ "hold": "2" }));
+}
+
+#[test]
+fn another_clients_hold_refuses_an_install_before_the_state_of_the_resource_is_checked() {
+    // Specification 34 §11.2: another client's hold refuses a request once its parameters are read,
+    // before the state of the resource is checked. While the program runs, a `program.install` and
+    // a `firmware.install` that do not name hold "1" get `deployment_held`, not the refusal of a
+    // running resource, and a `restart` that does not name it gets `deployment_held` where a running
+    // resource would queue it. Wrong behaviour: the client is told to stop the program, stops it,
+    // and only then hears that another client is deploying.
+    let host = stopped_host();
+    let hold = assert_ok(&ask(&host, "deployment.hold", None), "the first hold");
+    assert_eq!(hold, json!({ "hold": "1" }));
+    let transfer = upload(&host);
+    host.state.set(ResourceState::Running);
+    assert_held(
+        &ask(
+            &host,
+            "program.install",
+            Some(json!({ "transfer": transfer })),
+        ),
+        "an install while the program runs",
+    );
+    assert_held(
+        &ask(
+            &host,
+            "firmware.install",
+            Some(json!({ "transfer": transfer })),
+        ),
+        "a firmware install while the program runs",
+    );
+    assert_held(
+        &ask(&host, "restart", Some(json!({ "mode": "warm" }))),
+        "a start while the program runs",
+    );
+    assert_eq!(*host.pending_restart.borrow(), None, "no restart is queued");
+}

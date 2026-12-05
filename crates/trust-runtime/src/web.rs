@@ -107,7 +107,7 @@ use aux_routes::{
 };
 use config_ui_routes::{handle_config_ui_route, ConfigUiRouteContext, ConfigUiRouteOutcome};
 use deploy::{
-    apply_rollback, refusal_unless_admitted, refusal_unless_stopped, restart_request, DeployRequest,
+    admit_change, apply_rollback, refusal_unless_stopped, restart_request, DeployRequest,
 };
 use hmi_deploy::{handle_hmi_deploy_route, HmiDeployContext, HmiDeployOutcome};
 pub use hmi_display::{drawing_assets, placed_faceplates};
