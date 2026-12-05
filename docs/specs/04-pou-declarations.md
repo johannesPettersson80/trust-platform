@@ -679,19 +679,20 @@ END_CLASS
    type of an input or in-out parameter" (IEC 61131-3 Ed.3 §6.6.5.8.2); an `ABSTRACT` function
    block has the same features (section 3, rule 10). A declaration instantiates the abstract
    type, an error (`E202`) at its name, when its type is:
-   - the abstract type itself, except for an input or in-out parameter;
-   - an array of it, at any depth and in every section, inputs and in-outs included, also
-     behind a reference or pointer to the array: the array's elements are instances, and
-     CODESYS refuses a `REFERENCE TO ARRAY` of an abstract function block too (C0434).
+    - the abstract type itself, except for an input or in-out parameter;
+    - an array of it, at any depth and in every section, inputs and in-outs included, also
+      behind a reference or pointer to the array: the array's elements are instances, and
+      CODESYS refuses a `REFERENCE TO ARRAY` of an abstract function block too (C0434).
 
-   The same holds for a structure's or union's member, an error at the member in the type's
-   declaration whether a variable has the type or not, and for a function's or method's result
-   and a property's value, an error at the type in the header, an interface's methods and
-   properties included, as every implementation has the result. A `TYPE` that names such an
-   array instantiates nothing until a declaration has it, and a `VAR_EXTERNAL` instantiates
-   nothing: it names a global, which is checked at its own declaration. A reference or pointer to
-   the abstract type itself (`REF_TO Shape`) holds an instance of a derived class or block, and is
-   allowed.
+    The same holds for a structure's or union's member, an error at the member in the type's
+    declaration whether a variable has the type or not, and for a function's or method's result
+    and a property's value, an error at the type in the header, an interface's methods and
+    properties included, as every implementation has the result. A `TYPE` that names such an
+    array instantiates nothing until a declaration has it, and a `VAR_EXTERNAL` instantiates
+    nothing: it names a global, which is checked at its own declaration. A reference or pointer to
+    the abstract type itself (`REF_TO Shape`) holds an instance of a derived class or block, and is
+    allowed.
+
 8. **Copies into an abstract type**: an in-out of an `ABSTRACT` class or function block, and a
    reference or pointer to one dereferenced, name an instance of a type derived from it (rule 7),
    and two such instances may be of different types, so a value is not copied into one by the
