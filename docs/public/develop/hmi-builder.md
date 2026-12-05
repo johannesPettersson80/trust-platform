@@ -256,6 +256,9 @@ and the running program keeps running. The refusal lists each such binding as
   program" until you deploy updated pages with **Deploy** here, which checks them against the
   program that now runs.
 
+Either way, the runtime's audit log keeps the deployment, with the bindings that it accepted as
+broken (see [Deploy and rollback](../operate/deploy-rollback.md#audit-records)).
+
 ## Create and refine with your agent
 
 Use your existing VS Code Agent conversation or Codex IDE conversation. truST supplies nine
