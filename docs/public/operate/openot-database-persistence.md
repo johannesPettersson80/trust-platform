@@ -154,7 +154,8 @@ The server's certificate must:
 
 - name the host name or address of the connection URL among its subject
   alternative names. A certificate that names it only in its common name is
-  refused.
+  refused. A SQL Server connection string's `HostNameInCertificate` names the
+  host to check in its place ([SQL Server](openot-database-sqlserver.md)).
 - be an X.509 version 3 certificate of a server, not of a certificate
   authority. A certificate whose basic constraints say `CA:TRUE` is refused as
   the server's certificate, even when `ca_cert_path` holds it. A self-signed
