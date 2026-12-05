@@ -527,6 +527,15 @@ declarations. The same checks are applied to function blocks that use `IMPLEMENT
 
 Abstract classes may declare required interface methods as ABSTRACT (IEC 61131-3 Ed.3 §6.6.5.8.3).
 
+An error about an implementing method or property is reported at the member's
+name. A member that the class or function block takes from a base declared in
+another file has no place in the file being checked, so its error is reported at
+the interface's name in the `IMPLEMENTS` clause instead, and the message names
+that base after the member: "method '<name>' of '<base>' implementing interface
+'<interface>' must be PUBLIC or INTERNAL", "method '<name>' of '<base>' does not
+match interface '<interface>' signature", and the same for a property (5 December
+2026, G457; IEC 61131-3 Ed.3 §6.6.6.4.2 names the errors, not their place).
+
 IEC 61131-3 Ed.3 §6.6.6.5.1 defines an interface-typed variable as a reference
 to an implementing class instance. Its initial value is `NULL` when no explicit
 initializer is present. The variable must be assigned a valid implementing
