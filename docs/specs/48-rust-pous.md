@@ -33,7 +33,10 @@
   25 November 2026: a method call made between two cycles keeps the wall clock's readings it made,
   and a replay gives them back to it (RU-59, RU-60, Appendix C.6), decided under the same delegation.
   0.17, 25 November 2026: a chip's flight recorder, its two recordings each sized to half the
-  memory a recording would have (RU-59, "Memory"), decided under the same delegation.
+  memory a recording would have (RU-59, "Memory"), decided under the same delegation. 0.18,
+  4 December 2026: the service of `examples/rust_service` offers the hybrid post-quantum key
+  exchange first over `https` (RU-88), after the owner's decision of that day to move truST's
+  connections to it (specification 11, 6.9.6).
 - **Owns:** Rust as a language of truST projects: Rust functions, function blocks and programs that
   run in the scan; projects written in Rust whose Structured Text configuration is generated
   (Rust-first projects); Rust services that run beside a runtime; the SDK crates; how the build
@@ -1867,7 +1870,11 @@ and `examples/rust_service` (a service with its heartbeat gate). Their pictures 
 against its plant and a cycle trace recorded from a run of it, replayed as a regression test (the
 owner, 22 November 2026: "machine tests for room_heating plus a trace recorded from it and
 replayed"). A user runs them as the example's README says, and CI runs them too, so that they
-cannot go stale.
+cannot go stale. The service of `examples/rust_service` fetches its price with ureq on rustls with
+the aws-lc-rs provider, so that a source reached over `https` gets the hybrid post-quantum key
+exchange X25519MLKEM768 first, as truST's own connections do (specification 11, 6.9.6), and the
+service's crate leaves out ureq's default provider, ring, which offers classical key exchange only.
+Its README says why, and a test of the service checks what its fetch offers.
 
 ### 20.3 Milestones
 
