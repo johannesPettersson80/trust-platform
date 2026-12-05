@@ -144,6 +144,9 @@ crossterm = "0.29.0"
 dialoguer = "0.12.0"
 indicatif = "0.18.6"
 owo-colors = "4.4.0"
+# The MQTT client of trust-runtime's device-in-the-loop lab test, and its TLS: dev-dependencies
+# only, so that no truST binary links native-tls. rumqttc 0.25.1's rustls feature takes
+# rustls-webpki 0.102, which RustSec advisories affect and no 0.102 release fixes.
 rumqttc = { version = "0.25.1", default-features = false, features = ["use-native-tls"] }
 native-tls = { version = "0.2.18", features = ["alpn", "vendored"] }
 time = "0.3.55"

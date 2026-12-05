@@ -45,9 +45,10 @@ getrandom = "0.4"
 # HMI Deploy sends the bundle to the runtime's web server (specification 39 §16.2 item 8); the same
 # HTTP client as trust-runtime's.
 ureq = "3.4.2"
-# An HMI agent simulator journey reaches an `https` simulator with the certificates the system trusts,
-# and frames its readback stream with trust-runtime's WebSocket library (specification 43, AT-08).
-native-tls.workspace = true
+# An HMI agent simulator journey reaches an `https` simulator with rustls and the certificates the
+# system trusts (specification 11, 6.9.6), and frames its readback stream with trust-runtime's
+# WebSocket library (specification 43, AT-08).
+rustls = "0.23.45"
 tungstenite = "0.30.0"
 
 [dev-dependencies]
@@ -56,7 +57,5 @@ expect-test.workspace = true
 insta.workspace = true
 verification-cases.workspace = true
 futures-util.workspace = true
-# The tests read the key exchange groups of a TLS ClientHello with rustls (specification 11, 6.9.6).
-rustls = "0.23.45"
 # The simulator journey's tests serve a fake simulator HMI the way the runtime serves its own.
 tiny_http = "0.12.0"

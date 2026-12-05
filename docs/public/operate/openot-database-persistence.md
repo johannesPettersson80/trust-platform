@@ -125,6 +125,98 @@ instead of `schema`; `sqlserver` uses `schema`. InfluxDB 3 uses `host_env`,
 `examples/openot_multi_program/runtime.*.toml` files for complete parse-tested
 configurations.
 
+### TLS
+
+Every database connection uses TLS 1.2 or 1.3 with rustls, and offers the
+post-quantum key exchange X25519MLKEM768 first
+([runtime.toml](../reference/config/runtime-toml.md#post-quantum-key-exchange)).
+A PostgreSQL or TimescaleDB connection requires TLS whatever the `sslmode` of
+its connection URL says, so a server without TLS is refused. Leave `sslmode`
+out of the URL or set it to `require`; a URL with `sslmode=disable` is refused
+before any connection.
+
+`ca_cert_path` names a file of the certificates that signed the database
+server's certificate. It may hold several. A file that holds no certificate,
+one that cannot be read, or a section that is not a certificate faults
+persistence. SQL Server reads the file by the
+extension of its name: `.pem` or `.crt` for PEM, `.der` for one DER
+certificate. With another name the runtime does not start, and its error names
+the file.
+
+PostgreSQL, TimescaleDB and SQL Server trust each certificate of that file
+together with the certificates that the computer trusts. The runtime reads the
+computer's certificates once, when it first needs them, so restart the runtime
+after installing one there. MySQL trusts each certificate of the file together
+with the certificate authorities built into its client library, which are
+Mozilla's list. InfluxDB 3 trusts the file's certificates alone.
+
+The server's certificate must:
+
+- name the host name or address of the connection URL among its subject
+  alternative names. A certificate that names it only in its common name is
+  refused.
+- be an X.509 version 3 certificate of a server, not of a certificate
+  authority. A certificate whose basic constraints say `CA:TRUE` is refused as
+  the server's certificate, even when `ca_cert_path` holds it. A self-signed
+  certificate made with `openssl req -x509` is such a certificate, so sign the
+  server's certificate with a certificate authority of your own instead.
+- have an RSA key of 2048 to 8192 bits, an ECDSA key on P-256, P-384 or P-521,
+  or an Ed25519 key, and be signed with SHA-256, SHA-384 or SHA-512.
+
+These commands, run in a Bash shell with OpenSSL, make a certificate authority
+and a certificate for a server reached as `db.plant.example`. Name every host
+name (`DNS:`) and address (`IP:`) that the connection URLs use in
+`subjectAltName`:
+
+```bash
+openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+  -keyout ca.key -out ca.pem -subj "/CN=Plant database CA" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:3072 -sha256 -nodes \
+  -keyout server.key -out server.csr -subj "/CN=db.plant.example"
+cat > server.ext <<'EOF'
+subjectAltName=DNS:db.plant.example
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+EOF
+openssl x509 -req -sha256 -days 825 -in server.csr -CA ca.pem -CAkey ca.key \
+  -CAcreateserial -extfile server.ext -out server.crt
+openssl verify -x509_strict -purpose sslserver -verify_hostname db.plant.example \
+  -CAfile ca.pem server.crt
+```
+
+The last command checks the result and prints `server.crt: OK`.
+
+`server.crt` and `server.key` go to the database server, and `ca.pem` is the
+runtime's `ca_cert_path`. Keep `ca.key` away from both, since it can sign a
+certificate that the runtime trusts.
+
+When the database server refuses the TLS handshake or offers no TLS, or the
+runtime refuses its certificate, persistence faults at once instead of
+retrying. The status names the step that failed, such as `MySQL connect with
+required TLS`, but not the reason, so check the server's certificate against
+the list above and its TLS settings, then restart the runtime. A connection
+lost during the handshake is retried as any lost connection is.
+
+A certificate that is not yet valid or has expired is retried too, because the
+computer's clock decides it: a PLC that sets its clock from a time server only
+after it starts refuses a certificate issued since it last ran, until its clock
+is set. If the retries run out first, persistence faults, so check the clock of
+the computer that runs the runtime, then the certificate's dates. A server's
+`internal_error` alert, a failure of the server itself, is retried as well, as
+is a message that the runtime or the server cannot decrypt or verify, which
+happens when it was corrupted in the network. SQL Server's client reports all
+of these as one error, so a SQL Server connection faults at once on them too.
+
+PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
+(`tls-server-end-point`) when the server offers it and the certificate is
+signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and SHA-512, as
+the commands above sign it. A certificate signed otherwise, such as with ECDSA
+and SHA-512, RSA-PSS or Ed25519, gets SCRAM-SHA-256 without that binding.
+
+SQL Server connections use encrypted TDS 7.4, over which SQL Server speaks TLS
+1.2 only, so they negotiate classical ECDHE.
+
 ## Inspect and operate
 
 For SQL products, normal operator queries use descriptive public objects. For

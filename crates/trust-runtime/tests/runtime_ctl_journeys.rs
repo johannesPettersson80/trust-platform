@@ -14,6 +14,10 @@ use runtime_process::{hold_for, stderr_text, ExampleRuntime, Runtime, CLIMB, WAI
 #[path = "runtime_ctl_journeys/web_ui_complete_project.rs"]
 mod web_ui_complete_project;
 
+/// The journeys' `ctl` asks a read again when its reply ran out, and nothing else.
+#[path = "runtime_ctl_journeys/ctl_retry.rs"]
+mod ctl_retry;
+
 /// The stable refusal in control/program_handlers.rs (STEP_REQUIRES_HOLD_MESSAGE).
 const STEP_REQUIRES_HOLD: &str =
     "stepping requires the scan to be held by the debugger (a breakpoint or a debug-mode pause)";

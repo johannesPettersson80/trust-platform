@@ -11,10 +11,36 @@ pub(super) enum JsonBodyError {
     InvalidJson,
 }
 
+/// Reads a JSON body of at most `max_bytes` (specification 11 §6.9.7): a larger body is
+/// [`JsonBodyError::TooLarge`], read no further than one byte beyond the limit, and an empty or
+/// malformed body is [`JsonBodyError::InvalidJson`].
 pub(super) fn read_json_body<T: DeserializeOwned>(
     request: &mut tiny_http::Request,
     max_bytes: usize,
 ) -> Result<T, JsonBodyError> {
+    let body = read_bounded_body(request, max_bytes)?;
+    serde_json::from_slice(&body).map_err(|_| JsonBodyError::InvalidJson)
+}
+
+/// Reads the JSON body of a route whose request may carry none, as [`read_json_body`] does, except
+/// that an empty body is `T::default()` (`POST /api/rollback`, specification 11 §6.8.2).
+pub(super) fn read_optional_json_body<T: DeserializeOwned + Default>(
+    request: &mut tiny_http::Request,
+    max_bytes: usize,
+) -> Result<T, JsonBodyError> {
+    let body = read_bounded_body(request, max_bytes)?;
+    if body.is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&body).map_err(|_| JsonBodyError::InvalidJson)
+}
+
+/// The body of `request`, read to at most one byte beyond `max_bytes`, so that an oversized body
+/// is told apart without reading it all.
+fn read_bounded_body(
+    request: &mut tiny_http::Request,
+    max_bytes: usize,
+) -> Result<Vec<u8>, JsonBodyError> {
     let read_limit = u64::try_from(max_bytes.saturating_add(1)).unwrap_or(u64::MAX);
     let mut limited = request.as_reader().take(read_limit);
     let mut body = Vec::new();
@@ -24,7 +50,7 @@ pub(super) fn read_json_body<T: DeserializeOwned>(
     if body.len() > max_bytes {
         return Err(JsonBodyError::TooLarge);
     }
-    serde_json::from_slice(&body).map_err(|_| JsonBodyError::InvalidJson)
+    Ok(body)
 }
 
 pub(super) fn json_body_error_response(error: JsonBodyError) -> Response<std::io::Cursor<Vec<u8>>> {

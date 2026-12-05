@@ -65,30 +65,33 @@ pub fn reply_wait(kind: &str) -> Duration {
 /// The shared client over a new connection to a runtime's socket on this computer: a TCP
 /// connection attempt of at most [`CONNECT_WAIT`], then reads and writes of at most [`REPLY_WAIT`]
 /// each and response lines of at most [`MAX_RESPONSE_BYTES`]. The client connects itself, so that a
-/// failed connection keeps the operating system's error ([`ConnectFailed`]).
+/// failed connection keeps the operating system's error ([`ConnectFailed`]), and its errors name
+/// the endpoint as `tcp://<address>` or `unix://<path>` (specification 11, 6.8.1).
 ///
 /// # Errors
 /// The connection failed, or the socket refused its timeout.
 pub fn connect(endpoint: &ControlEndpoint, auth: Option<&str>) -> anyhow::Result<ControlClient> {
+    let name = match endpoint {
+        ControlEndpoint::Tcp(addr) => format!("tcp://{addr}"),
+        #[cfg(unix)]
+        ControlEndpoint::Unix(path) => format!("unix://{}", path.display()),
+    };
+    let failed = |error| ConnectFailed {
+        endpoint: name.clone(),
+        error,
+    };
     let client = match endpoint {
         ControlEndpoint::Tcp(addr) => ControlClient::from_stream(
-            std::net::TcpStream::connect_timeout(addr, CONNECT_WAIT).map_err(|error| {
-                ConnectFailed {
-                    endpoint: format!("tcp://{addr}"),
-                    error,
-                }
-            })?,
+            std::net::TcpStream::connect_timeout(addr, CONNECT_WAIT).map_err(failed)?,
             auth,
         ),
         #[cfg(unix)]
         ControlEndpoint::Unix(path) => ControlClient::from_stream(
-            std::os::unix::net::UnixStream::connect(path).map_err(|error| ConnectFailed {
-                endpoint: format!("unix://{}", path.display()),
-                error,
-            })?,
+            std::os::unix::net::UnixStream::connect(path).map_err(failed)?,
             auth,
         ),
-    };
+    }
+    .with_endpoint_name(name);
     client
         .set_timeout(REPLY_WAIT)
         .context("set the control endpoint's read and write timeout")?;

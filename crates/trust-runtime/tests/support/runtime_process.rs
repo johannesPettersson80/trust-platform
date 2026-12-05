@@ -83,6 +83,42 @@ pub fn describe(output: &Output) -> String {
     )
 }
 
+/// The `ctl` commands that only read. Asking one again changes nothing in the runtime.
+const READ_ONLY: [&str; 5] = ["read", "io-read", "status", "health", "stats"];
+
+/// How many times [`asking_again`] asks a command that only reads again after its reply ran out.
+pub const READ_RETRIES: usize = 2;
+
+/// Runs a `ctl` command with `run`, and runs a command that only reads again, at most
+/// [`READ_RETRIES`] times, while its reply ran out. The client waits 750 ms for each reply
+/// (specification 11, 6.8.1), and the scan thread answers a read between two scans, so a loaded
+/// test computer can make a reply late: it is late, not lost (checklist G374, G412). A command that
+/// changes the runtime runs once, as it may have taken effect before its reply ran out, and a
+/// command that failed for another reason is not asked again.
+pub fn asking_again(args: &[&str], mut run: impl FnMut() -> Output) -> Output {
+    let mut output = run();
+    let read_only = args
+        .first()
+        .is_some_and(|command| READ_ONLY.contains(command));
+    for _ in 0..READ_RETRIES {
+        if !read_only || !reply_ran_out(&output) {
+            break;
+        }
+        eprintln!("`ctl {}`: the reply ran out; asking again", args.join(" "));
+        output = run();
+    }
+    output
+}
+
+/// Whether `ctl` failed because the runtime's reply ran out: the client's
+/// `no response [from <endpoint>] within <n> ms` (specification 11, 6.8.1).
+fn reply_ran_out(output: &Output) -> bool {
+    !output.status.success()
+        && String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line.starts_with("Error: no response") && line.ends_with(" ms"))
+}
+
 pub fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -468,16 +504,19 @@ impl Runtime {
             .is_some_and(|response| bound_web_address(&response["result"]).is_some())
     }
 
-    /// Runs `trust-runtime ctl --project <project> <args>`.
+    /// Runs `trust-runtime ctl --project <project> <args>`, and asks a command that only reads
+    /// again when its reply ran out ([`asking_again`]).
     pub fn ctl(&self, args: &[&str]) -> Output {
-        trust_runtime_command()
-            .arg("ctl")
-            .arg("--project")
-            .arg(&self.project)
-            .args(args)
-            .env_remove("TRUST_CTL_TOKEN")
-            .output()
-            .expect("run trust-runtime ctl")
+        asking_again(args, || {
+            trust_runtime_command()
+                .arg("ctl")
+                .arg("--project")
+                .arg(&self.project)
+                .args(args)
+                .env_remove("TRUST_CTL_TOKEN")
+                .output()
+                .expect("run trust-runtime ctl")
+        })
     }
 
     /// Like `ctl`, but asserts exit 0 and returns stdout.

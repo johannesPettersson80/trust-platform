@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration as StdDuration;
@@ -72,13 +72,19 @@ pub fn start_delayed_modbus_server(
     addr
 }
 
-/// A server that answers the first `answered` requests of one connection, then reads the next one
-/// and holds its answer, not yet applied to `state`, until the test sends on the returned channel;
-/// it then answers it and the requests after it until the connection closes. Dropping the sender
-/// instead closes the connection with the request unanswered.
+/// A server that answers the requests of one connection and holds one when the test asks: while
+/// `withhold` is set, it reads the next request, clears `withhold`, and holds the request's answer,
+/// not yet applied to `state`, until the test sends on the returned channel; it then answers it and
+/// the requests after it until the connection closes. Dropping the sender instead closes the
+/// connection with the request unanswered. A test that sets `withhold` before the server starts
+/// holds the first request. A test that sets it later learns from the cleared switch that a
+/// request is held and that every request before it was answered: the driver sends a request only
+/// after the answer to the one before it (checklist W66). A count of requests to answer first
+/// cannot serve such a test, since each read is a refresh of its own, a request on the wire, and a
+/// test that reads until a refresh settles makes as many as a loaded runner needs.
 pub fn start_withholding_modbus_server(
     state: Arc<Mutex<ModbusTestState>>,
-    answered: usize,
+    withhold: Arc<AtomicBool>,
 ) -> (SocketAddr, mpsc::Sender<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind withholding modbus test server");
     let addr = listener.local_addr().expect("server addr");
@@ -87,16 +93,17 @@ pub fn start_withholding_modbus_server(
         let (mut stream, _) = listener.accept().expect("accept withholding modbus");
         let _ = stream.set_read_timeout(Some(StdDuration::from_secs(5)));
         let _ = stream.set_write_timeout(Some(StdDuration::from_secs(2)));
-        for _ in 0..answered {
-            if handle_modbus_request(&mut stream, &state).is_err() {
+        loop {
+            let answered = handle_modbus_request_before_response(&mut stream, &state, || {
+                if withhold.swap(false, Ordering::SeqCst) {
+                    released.recv().map_err(|_| ())
+                } else {
+                    Ok(())
+                }
+            });
+            if answered.is_err() {
                 return;
             }
-        }
-        let held = handle_modbus_request_before_response(&mut stream, &state, || {
-            released.recv().map_err(|_| ())
-        });
-        if held.is_ok() {
-            while handle_modbus_request(&mut stream, &state).is_ok() {}
         }
     });
     (addr, release)

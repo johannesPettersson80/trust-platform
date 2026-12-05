@@ -395,6 +395,79 @@ suite("HMI display: alarm list", () => {
     );
   });
 
+  test("an action on its way says Sending… and a press of it, on the row or in the alarm's dialog, sends nothing until it is answered", async () => {
+    // §13.5 item 4: the runtime refuses a second acknowledgement of an acknowledged alarm and logs
+    // it, so a double press sent two (checklist G421, G422).
+    const { host, root, window } = await listOpened();
+    await alarms(host, summary([OVERFLOW]));
+    type Reply = { status: number; body: unknown };
+    let answer: (reply: Reply) => void = () => undefined;
+    host.reply("/api/hmi/alarm", new Promise<Reply>((resolve) => (answer = resolve)));
+    click(window, within(root, '[data-alarm-action="acknowledge"]'));
+    await settle(host);
+    const pending = within(root, '[data-alarm-action="acknowledge"]');
+    const look = (button: Element) => [
+      button.getAttribute("data-outcome"),
+      button.getAttribute("data-disabled"),
+      button.textContent,
+    ];
+    assert.deepStrictEqual(look(pending), ["pending", "true", "Sending…"]);
+    click(window, pending);
+    await settle(host);
+    assert.strictEqual(root.querySelector('[data-part="alarm"]'), null, "a press of the pending button opens nothing");
+    click(window, within(root, '[data-part="alarm-row"][data-alarm="Tank.Overflow"]'));
+    await settle(host);
+    click(window, buttonNamed(dialog(root), "Acknowledge") as Element);
+    await settle(host);
+    assert.strictEqual(alarmPosts(host).length, 1, "one acknowledgement sent");
+    // A refusal ends it at once: the alarm keeps its button, and a press sends the action again.
+    answer({ status: 200, body: { id: "x", outcome: "refused", reason: "not now" } });
+    await settle(host);
+    const again = within(root, '[data-alarm-action="acknowledge"]');
+    assert.deepStrictEqual(look(again), [null, null, "Acknowledge"]);
+    host.reply("/api/hmi/alarm", { status: 200, body: { id: "y", outcome: "applied" } });
+    click(window, again);
+    await settle(host);
+    assert.strictEqual(alarmPosts(host).length, 2);
+  });
+
+  test("an applied action stays pending until the next alarm list, or until its final outcome", async () => {
+    // §13.5 item 4: between the runtime's answer and the list that shows the alarm acknowledged, a
+    // press sent a second acknowledgement (main's CI run 47063160242, checklist G421).
+    const { host, root, window } = await listOpened();
+    await alarms(host, summary([OVERFLOW]));
+    const acknowledge = (): Element => within(root, '[data-alarm-action="acknowledge"]');
+    host.reply("/api/hmi/alarm", { status: 200, body: { id: "x", outcome: "applied" } });
+    click(window, acknowledge());
+    await settle(host);
+    click(window, acknowledge());
+    await settle(host);
+    assert.deepStrictEqual([alarmPosts(host).length, acknowledge().getAttribute("data-outcome")], [1, "pending"]);
+    // The runtime's next list ends it; this one still offers the action, so a press sends it.
+    await alarms(host, summary([OVERFLOW]));
+    assert.strictEqual(acknowledge().getAttribute("data-outcome"), null);
+    host.reply("/api/hmi/alarm", { status: 200, body: { id: "y", outcome: "applied" } });
+    click(window, acknowledge());
+    await settle(host);
+    assert.strictEqual(acknowledge().getAttribute("data-outcome"), "pending");
+    // Its final outcome on the stream ends it too, for a list that came before the answer.
+    host.sockets[0].send({ command: { id: alarmPosts(host)[1].id, outcome: "confirmed" } });
+    await settle(host);
+    assert.deepStrictEqual([alarmPosts(host).length, acknowledge().getAttribute("data-outcome")], [2, null]);
+  });
+
+  test("a connection lost before the answer ends the pending action", async () => {
+    // §12.5 item 2: the outcome is unknown, so the operator decides; a button left pending would
+    // take no press until the alarm changed.
+    const { host, root, window } = await listOpened();
+    await alarms(host, summary([OVERFLOW]));
+    host.reply("/api/hmi/alarm", "fail");
+    click(window, within(root, '[data-alarm-action="acknowledge"]'));
+    await settle(host);
+    assert.strictEqual(within(root, '[data-alarm-action="acknowledge"]').getAttribute("data-outcome"), null);
+    assert.match(within(root, '[data-part="notice"]').textContent ?? "", /connection was lost/);
+  });
+
   test("selecting a row opens the alarm with the actions its state allows", async () => {
     const { host, root, window } = await listOpened();
     await alarms(host, summary([OVERFLOW, LATCHED]));

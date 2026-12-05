@@ -4838,9 +4838,12 @@ field; `debug.evaluate` and the other expression surfaces use the compiled form
 of section 6.13.2. An absent snapshot returns
 `no snapshot available`; an unknown name returns `unknown identifier`.
 A property of a function block or class whose GET only returns one of its
-variables is a name too, as CODESYS monitors it: reading it reads that variable,
-and `set`, `var.force` and the debugger's writes write it when the property's SET
-only assigns that variable; otherwise the property reads as constant. A property
+variables is a name too, as CODESYS monitors it, an inherited one included:
+reading it reads that variable, and `set`, `var.force` and the debugger's writes
+write it when the SET that a write of the property reaches is its GET's block's
+and only assigns that variable; otherwise the property reads as constant. Of a
+property that a block declares again, the GET and the SET that a call reaches
+count (specification 44 §5.8). A property
 whose GET does more runs code, which no name read runs, so it is an unknown
 identifier (specification 44 §5.8).
 A successful read answers the value's type and the value as JSON,
@@ -7130,7 +7133,10 @@ deployment that asks for a `restart` has that restart sent once the deployment
 is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
-refusal, and a refused rollback changes no link.
+refusal, and a refused rollback changes no link. Its body, `{"restart":
+<mode>}`, is optional: an empty body is the rollback without a restart, and a
+body that is not JSON is refused with HTTP 400 before anything rolls back
+(section 6.9.7).
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
@@ -7838,26 +7844,78 @@ than silently selecting an insecure configuration.
 
 Every rustls configuration that truST builds names the aws-lc-rs provider,
 never the process's default provider: the web server's, the runtime's server
-and client configurations, MQTT I/O's, and that of every HTTPS request, among
-them alert webhooks, InfluxDB 3, bundle downloads, requests to peer runtimes,
-the language server's HMI deployment and `trust-dev`'s Rust audit. The
-libraries that take the process's provider for their own configurations, Zenoh
-for the mesh and MySQL, find aws-lc-rs installed as that provider before they
-connect. Each of these connections offers the hybrid post-quantum key exchange
+and client configurations, MQTT I/O's, PostgreSQL's, which TimescaleDB's
+shares, the search's probe of MQTT brokers, the language server's connection
+to the simulator, and that of every HTTPS request, among them alert webhooks,
+InfluxDB 3, bundle downloads, requests to peer runtimes, the language server's
+HMI deployment and `trust-dev`'s Rust audit. The libraries that take the
+process's provider for their own configurations, Zenoh for the mesh, MySQL and
+SQL Server, find aws-lc-rs installed as that provider before they connect. Each
+of these connections offers the hybrid post-quantum key exchange
 X25519MLKEM768 first, ML-KEM-768 of FIPS 203 together with X25519, then X25519,
 secp256r1 and secp384r1. A peer that offers the hybrid negotiates it, and the
 hybrid stays secure while either of its two parts does, so traffic recorded now
 cannot be read later by breaking X25519 with a quantum computer; a peer without
 it negotiates a classical group and still connects. The hybrid is TLS 1.3's: a
 TLS 1.2 connection, which MQTT I/O accepts (specification 32), uses ECDHE.
-PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
-the language server's connection to the simulator use each platform's native
-TLS library instead, OpenSSL on Linux, Schannel on Windows and Secure
-Transport on macOS, and offer its key exchange.
+SQL Server's encrypted TDS 7.4 connection is one: SQL Server negotiates TLS 1.3
+only over TDS 8.0's strict encryption, which truST does not use.
+
+Every TLS client of the runtime, the language server and `trust-dev` is rustls,
+the same on Windows, macOS and Linux, as MQTT I/O's is (specification 32). It
+speaks TLS 1.2 and 1.3, and its TLS 1.2 offers ECDHE key exchange with AES-GCM
+or ChaCha20-Poly1305 only. A client that checks the server's certificate
+accepts it only when the certificate names the host name or address that the
+client connects to among its subject alternative names, as browsers require; a
+name in the common name alone does not count. It also accepts only an X.509
+version 3 certificate of a server: one whose basic constraints make it a
+certificate authority (`CA:TRUE`) is refused as the server's certificate even
+when the client trusts it as an authority, as RFC 5280 separates the two, so a
+self-signed certificate made with `openssl req -x509` does not serve. The
+server's key is RSA of 2048 to 8192 bits, ECDSA on P-256, P-384 or P-521, or
+Ed25519, and its certificate is signed with SHA-256, SHA-384 or SHA-512.
+PostgreSQL and SQL Server connections trust the certificates that the
+computer's system trusts together with every certificate of their CA file
+(specification 33), MySQL connections the certificate authorities built into
+their client library, Mozilla's list, together with every certificate of
+theirs, and InfluxDB 3 connections every certificate of theirs alone. A CA file
+that holds no certificate, a section that cannot be read, or a certificate that
+cannot serve as a trust anchor is refused, which faults persistence. The
+language server's connection to the simulator trusts the
+system's alone. The system's certificates are read once
+per process, when a connection first needs them. A PostgreSQL connection
+requires TLS whatever its URL's `sslmode` says (specification 33). It binds
+SCRAM-SHA-256-PLUS authentication to the server's certificate
+(`tls-server-end-point`, RFC 5929) when the server offers it and the
+certificate is signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and
+SHA-512; for a certificate signed otherwise, such as with ECDSA and SHA-512,
+RSA-PSS or Ed25519, the TLS connector gives no binding, and the client
+authenticates with SCRAM-SHA-256. When a database server
+refuses the TLS handshake, or its certificate is refused, persistence faults at
+once, as it does for a reached server that rejects authentication
+(specification 33), instead of retrying a lost connection; a connection lost in
+the handshake is retried, as are a certificate that is not yet valid or has
+expired, which the PLC's clock decides, the server's `internal_error` alert,
+and a message that one side cannot decrypt or verify, as when it was corrupted
+in the network, except on SQL Server, whose client does not tell them apart. The
+search's probe of MQTT brokers accepts any certificate, since a completed
+handshake proves only the port (specification 32, §10), but checks that the
+broker signs the handshake with the key of the certificate it presents.
 (4 December 2026, checklist G449: an HTTPS request took the process's provider,
 and rustls's ring provider, which offers no post-quantum group, where none was
 installed; and the mesh's library installs ring as the process's provider when
-it opens a TLS connection before anything else installed one.)
+it opens a TLS connection before anything else installed one. Checklist G449b:
+PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
+the language server's connection to the simulator used each platform's native
+TLS library, OpenSSL on Linux, Schannel on Windows and Secure Transport on
+macOS, so the groups they offered differed from platform to platform.
+5 December 2026, checklist G449e: MySQL and InfluxDB 3 retried a refused
+handshake or certificate, and MySQL a malformed CA file; MySQL took a CA file
+without a certificate and then trusted its library's authorities alone, MySQL
+and InfluxDB 3 took one with a section that is not a certificate, and InfluxDB 3
+trusted the first certificate of its CA file alone; PostgreSQL faulted at once
+on a certificate outside its validity, on the `internal_error` alert and on a
+corrupted message.)
 
 ##### 6.9.7 Runtime web authentication and POST admission
 
@@ -7974,18 +8032,31 @@ before parsing or dispatch:
   415 and `contract_violation`.
 - A request without `Origin` is accepted only when its socket peer is
   loopback. A non-loopback or unavailable peer without `Origin` is rejected
-  with HTTP 403 and `permission_denied`.
+  with HTTP 403 and `permission_denied`. The HMI's write routes and value
+  streams are the exception: they accept a request without `Origin` from any
+  peer, as a program sends it (specification 39 §21.5 item 3).
 - A supplied Origin requires Host. The literal opaque origin `null` is denied.
   Otherwise, after ASCII case normalization and removal of at most one terminal
   slash, Origin must equal `<scheme>://<host>`, where the scheme is `https`
   exactly when web TLS is enabled and Host is the trimmed request Host value.
   Host, scheme, port, path, user-info, and prefix/suffix mismatches are denied;
   origin comparison never uses prefix matching.
-- JSON body admission is inclusive at the configured byte limit. Reading at
-  most one byte beyond that limit distinguishes an oversized body from a
-  malformed JSON body without unbounded allocation. A body of exactly the
-  limit is parsed; a larger body returns HTTP 413. Empty or malformed JSON
-  returns HTTP 400. Limit arithmetic is overflow-safe for every `usize` value.
+- JSON body admission is inclusive at the route's byte limit. The limit is
+  1 MiB, except for `POST /api/deploy`, whose body carries a program image of
+  up to 64 MiB, the largest container a computer admits (specification 34
+  PORT-05), as base64, an HMI bundle, whose JSON form `POST /api/hmi/deploy`
+  reads up to 128 MiB, and the sources and configuration: its limit is
+  256 MiB. Reading at most one byte beyond that limit distinguishes an
+  oversized body from a malformed JSON body without unbounded allocation. A
+  body of exactly the limit is parsed; a larger body returns HTTP 413 with
+  `contract_violation`. Empty or malformed JSON returns HTTP 400 with
+  `contract_violation`, except that `POST /api/rollback` takes an empty body
+  as the request without a restart (section 6.8.2). Limit arithmetic is
+  overflow-safe for every `usize` value. (3 December 2026: the deployment, the
+  rollback, `POST /api/setup/apply`, `POST /api/io/config`, `POST
+  /api/io/modbus-test` and `POST /api/io/mqtt-test` read their bodies without
+  a limit, and the rollback took a malformed body as the request without a
+  restart; checklist G430.)
 
 Every `POST` route of the Web IDE (`/api/ide/...`) carries JSON and takes these
 rules, with JSON required, before its session or authentication check: the
