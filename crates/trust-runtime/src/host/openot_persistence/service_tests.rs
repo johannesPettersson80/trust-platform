@@ -59,6 +59,15 @@ use crate::config::{OpenOtPersistenceTlsMode, OpenOtPostgreSqlPersistenceConfig}
     feature = "openot-real-database-tests"
 ))]
 const SERVICE_WAIT: Duration = Duration::from_secs(30);
+
+/// The shutdown budget of a test about what shutdown drains, not about how long a drain may take:
+/// as long as the test waits for the worker. A drain of two records outlasted a 2-second budget on
+/// a machine that ran other checks at the same time, and shutdown rightly reported the timeout as
+/// `faulted` (checklist W67). The budget itself is tested by
+/// `shutdown_does_not_wait_past_the_configured_deadline_for_a_stuck_backend_call`.
+#[cfg(feature = "openot-database-sqlite")]
+const DRAIN_BUDGET_MS: u64 = SERVICE_WAIT.as_secs() * 1_000;
+
 #[test]
 fn operator_status_redacts_backend_secrets_and_sensitive_paths() {
     let secret = "password=plant-secret token=operator-token /private/customer/history.db";
@@ -668,7 +677,7 @@ fn shutdown_drains_records_published_after_the_last_worker_poll() {
             enabled: true,
             backend: Some(OpenOtPersistenceBackend::Sqlite),
             flush_interval_ms: 60_000,
-            shutdown_timeout_ms: 2_000,
+            shutdown_timeout_ms: DRAIN_BUDGET_MS,
             sqlite: Some(OpenOtSqlitePersistenceConfig {
                 path: "history/logging.sqlite3".into(),
             }),
@@ -739,7 +748,7 @@ fn shutdown_uses_a_fresh_head_when_an_older_poll_still_has_buffered_records() {
             batch_size: 1,
             queue_capacity: 4,
             flush_interval_ms: 60_000,
-            shutdown_timeout_ms: 2_000,
+            shutdown_timeout_ms: DRAIN_BUDGET_MS,
             sqlite: Some(OpenOtSqlitePersistenceConfig {
                 path: "history/logging.sqlite3".into(),
             }),
