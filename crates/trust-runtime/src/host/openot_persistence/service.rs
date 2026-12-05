@@ -452,124 +452,119 @@ impl OpenOtPersistenceService {
         let retry_max = Duration::from_millis(config.persistence.retry_max_ms);
         let retry_multiplier = u32::from(config.persistence.retry_multiplier);
         let retry_max_attempts = config.persistence.retry_max_attempts;
-        let thread = std::thread::Builder::new()
-            .name("trust-openot-persistence".to_string())
-            .spawn(move || {
-                let mut worker = None;
-                let mut retries = WorkerRetrySchedule {
-                    initial: retry_initial,
-                    current: retry_initial,
-                    maximum: retry_max,
-                    multiplier: retry_multiplier,
-                    consecutive: 0,
-                    max_attempts: retry_max_attempts,
-                };
-                let mut reconnect_totals = ReconnectTotals::default();
-                let mut drain_target = None;
-                loop {
-                    let requested = worker_stop.load(Ordering::Acquire);
-                    let deadline = worker_shutdown_deadline
-                        .lock()
-                        .ok()
-                        .and_then(|deadline| *deadline);
-                    if requested && deadline.is_some_and(|limit| std::time::Instant::now() >= limit)
-                    {
-                        worker_drain_expired.store(true, Ordering::Release);
+        let thread = spawn_supervised_worker(Arc::clone(&status), move || {
+            let mut worker = None;
+            let mut retries = WorkerRetrySchedule {
+                initial: retry_initial,
+                current: retry_initial,
+                maximum: retry_max,
+                multiplier: retry_multiplier,
+                consecutive: 0,
+                max_attempts: retry_max_attempts,
+            };
+            let mut reconnect_totals = ReconnectTotals::default();
+            let mut drain_target = None;
+            loop {
+                let requested = worker_stop.load(Ordering::Acquire);
+                let deadline = worker_shutdown_deadline
+                    .lock()
+                    .ok()
+                    .and_then(|deadline| *deadline);
+                if requested && deadline.is_some_and(|limit| std::time::Instant::now() >= limit) {
+                    worker_drain_expired.store(true, Ordering::Release);
+                    break;
+                }
+                if let Err(error) = capture_shutdown_drain_target(
+                    requested,
+                    &mut drain_target,
+                    &source_observer,
+                    &worker_status,
+                ) {
+                    if !retries.record_failure(&worker_status, &error, true) {
                         break;
                     }
-                    if let Err(error) = capture_shutdown_drain_target(
-                        requested,
-                        &mut drain_target,
-                        &source_observer,
-                        &worker_status,
-                    ) {
+                    retries.park();
+                    continue;
+                }
+                if worker.is_none() {
+                    if let Err(error) = observe_source_status(&source_observer, &worker_status) {
                         if !retries.record_failure(&worker_status, &error, true) {
                             break;
                         }
                         retries.park();
                         continue;
                     }
-                    if worker.is_none() {
-                        if let Err(error) = observe_source_status(&source_observer, &worker_status)
-                        {
-                            if !retries.record_failure(&worker_status, &error, true) {
-                                break;
+                    match open_runtime_worker(
+                        &persistence_config,
+                        &reconnect_bundle_root,
+                        &reconnect_source_path,
+                        &reconnect_definition,
+                        &environment,
+                    ) {
+                        Ok((reconnected, schema_version)) => {
+                            worker = Some(reconnected);
+                            if let Ok(mut status) = worker_status.lock() {
+                                status.schema_version = Some(schema_version);
                             }
-                            retries.park();
                             continue;
                         }
-                        match open_runtime_worker(
-                            &persistence_config,
-                            &reconnect_bundle_root,
-                            &reconnect_source_path,
-                            &reconnect_definition,
-                            &environment,
-                        ) {
-                            Ok((reconnected, schema_version)) => {
-                                worker = Some(reconnected);
-                                if let Ok(mut status) = worker_status.lock() {
-                                    status.schema_version = Some(schema_version);
-                                }
-                                continue;
-                            }
-                            Err(error) => {
-                                let transient = matches!(error, PersistenceError::Connection(_));
-                                if !retries.record_failure(&worker_status, &error, transient) {
-                                    break;
-                                }
-                                retries.park();
-                                continue;
-                            }
-                        }
-                    }
-                    match worker
-                        .as_mut()
-                        .expect("worker reconnected above")
-                        .run_once(unix_time_ns())
-                    {
-                        Ok(outcome) => {
-                            retries.reset();
-                            let snapshot =
-                                worker.as_ref().expect("successful worker pass").status();
-                            if let Ok(mut status) = worker_status.lock() {
-                                apply_worker_snapshot(
-                                    &mut status,
-                                    snapshot,
-                                    &reconnect_totals,
-                                    outcome.is_some(),
-                                );
-                            }
-                            if requested {
-                                let target = drain_target
-                                    .expect("shutdown request captures a fresh source head");
-                                if snapshot.cursor_abs >= target
-                                    && snapshot.remote_pending == 0
-                                    && snapshot.pending_part_count == 0
-                                {
-                                    break;
-                                }
-                                continue;
-                            }
-                        }
                         Err(error) => {
-                            let transient = worker_error_is_transient(&error);
+                            let transient = matches!(error, PersistenceError::Connection(_));
                             if !retries.record_failure(&worker_status, &error, transient) {
                                 break;
                             }
-                            if let Some(failed_worker) = worker.as_ref() {
-                                reconnect_totals.accumulate(failed_worker.status());
-                            }
-                            worker = None;
                             retries.park();
                             continue;
                         }
                     }
-                    std::thread::park_timeout(interval);
                 }
-            })
-            .map_err(|error| {
-                PersistenceError::Commit(format!("spawn OpenOT persistence worker: {error}"))
-            })?;
+                match worker
+                    .as_mut()
+                    .expect("worker reconnected above")
+                    .run_once(unix_time_ns())
+                {
+                    Ok(outcome) => {
+                        retries.reset();
+                        let snapshot = worker.as_ref().expect("successful worker pass").status();
+                        if let Ok(mut status) = worker_status.lock() {
+                            apply_worker_snapshot(
+                                &mut status,
+                                snapshot,
+                                &reconnect_totals,
+                                outcome.is_some(),
+                            );
+                        }
+                        if requested {
+                            let target = drain_target
+                                .expect("shutdown request captures a fresh source head");
+                            if snapshot.cursor_abs >= target
+                                && snapshot.remote_pending == 0
+                                && snapshot.pending_part_count == 0
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                    Err(error) => {
+                        let transient = worker_error_is_transient(&error);
+                        if !retries.record_failure(&worker_status, &error, transient) {
+                            break;
+                        }
+                        if let Some(failed_worker) = worker.as_ref() {
+                            reconnect_totals.accumulate(failed_worker.status());
+                        }
+                        worker = None;
+                        retries.park();
+                        continue;
+                    }
+                }
+                std::thread::park_timeout(interval);
+            }
+        })
+        .map_err(|error| {
+            PersistenceError::Commit(format!("spawn OpenOT persistence worker: {error}"))
+        })?;
         Ok(Some(Self {
             stop,
             drain_expired,
@@ -664,6 +659,33 @@ impl OpenOtPersistenceService {
             }
         }
     }
+}
+
+/// The error of persistence whose worker stopped on a panic.
+#[cfg(unix)]
+const WORKER_PANICKED: &str =
+    "OpenOT persistence worker stopped on an internal error; the runtime's standard error names it";
+
+/// Spawns the persistence worker thread, which runs `body` and faults persistence in `status` when
+/// `body` panics (specification 33): a defect in the worker or in a database client then stops
+/// persistence visibly, where the status stayed as it was and persistence stood still. The
+/// process's panic hook still reports the panic.
+#[cfg(unix)]
+fn spawn_supervised_worker(
+    status: Arc<Mutex<OpenOtPersistenceStatus>>,
+    body: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("trust-openot-persistence".to_string())
+        .spawn(move || {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_err() {
+                let mut status = status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                status.state = OpenOtPersistenceState::Faulted;
+                status.last_error = Some(WORKER_PANICKED.to_string());
+            }
+        })
 }
 
 #[cfg(unix)]
@@ -783,3 +805,7 @@ mod tests;
 #[cfg(all(test, unix, feature = "openot-database-influxdb3"))]
 #[path = "service_initial_open_tests.rs"]
 mod initial_open_tests;
+
+#[cfg(all(test, unix))]
+#[path = "service_supervision_tests.rs"]
+mod supervision_tests;
