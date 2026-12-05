@@ -1,6 +1,8 @@
+use super::types::resolved_type_id;
 use super::*;
 use crate::attributes::declares_attribute;
-use crate::semantic::LEGACY_UNKNOWN_TYPE_ID;
+use crate::db::diagnostics::ambiguous_type_message;
+use crate::semantic::{SemanticOutcome, LEGACY_UNKNOWN_TYPE_ID};
 
 impl SymbolCollector<'_> {
     pub(super) fn push_namespace_path(
@@ -253,14 +255,27 @@ impl SymbolCollector<'_> {
         }
         let id = self.declare_symbol(symbol);
 
-        self.register_extends_clause(node, id);
-        self.register_implements_clause(node, id);
-
         // Push scope and track parent
         self.table.push_scope(scope_kind, Some(id));
         self.parent_stack.push(id);
 
-        for child in node.children() {
+        // The type's own `USING` directives stand before its `EXTENDS` and `IMPLEMENTS` and apply
+        // to them (IEC 61131-3 Ed.3 §6.9.4; specification 04, rule 8 of "USING Directive"), so they
+        // are collected first, while its scope holds none of its members.
+        let usings: Vec<SyntaxNode> = node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::UsingDirective)
+            .collect();
+        for using in &usings {
+            self.collect_using_directive(using);
+        }
+        self.register_extends_clause(node, id);
+        self.register_implements_clause(node, id);
+
+        for child in node
+            .children()
+            .filter(|child| child.kind() != SyntaxKind::UsingDirective)
+        {
             self.visit_node(&child);
         }
         self.attach_parameters(id);
@@ -499,15 +514,42 @@ impl SymbolCollector<'_> {
         );
 
         for (names, range) in bases {
-            let type_id = self.resolve_type_path_at(&names, Some(range));
-            if type_id == TypeId::UNKNOWN {
-                self.pending_types.push(PendingType {
-                    name: qualified_name_string(&names),
-                    range,
-                    scope_id: self.table.current_scope(),
-                });
-            }
+            self.resolve_clause_name(&names, range, owner);
         }
+    }
+
+    /// The type that `names`, written at `range` in an `EXTENDS` or `IMPLEMENTS` clause, names
+    /// where the clause stands, or `TypeId::UNKNOWN`. A name that two declarations brought in by
+    /// one scope's `USING` directives make ambiguous is reported here, where that scope is known, as
+    /// a declared type's is (specification 04 §9, rule 5): a later lookup could find an outer
+    /// declaration of the name instead. Any other name that names no type is left to the pending
+    /// check, which reads it where `owner`, whose header holds the clause, is declared (rule 8 of
+    /// "USING Directive").
+    fn resolve_clause_name(
+        &mut self,
+        names: &[SmolStr],
+        range: TextRange,
+        owner: SymbolId,
+    ) -> TypeId {
+        let outcome = self.resolve_type_path_outcome(names, Some(range));
+        if let SemanticOutcome::Ambiguous { name, .. } = &outcome {
+            self.diagnostics.error(
+                DiagnosticCode::CannotResolve,
+                range,
+                ambiguous_type_message(name),
+            );
+            return TypeId::UNKNOWN;
+        }
+        let type_id = resolved_type_id(outcome);
+        if type_id == TypeId::UNKNOWN {
+            self.pending_types.push(PendingType {
+                name: qualified_name_string(names),
+                range,
+                scope_id: self.table.current_scope(),
+                header_of: Some(owner),
+            });
+        }
+        type_id
     }
 
     fn register_implements_clause(&mut self, node: &SyntaxNode, owner: SymbolId) {
@@ -524,15 +566,9 @@ impl SymbolCollector<'_> {
 
         let mut interfaces = Vec::new();
         for (parts, range) in implements_clause_names(&clause) {
-            let type_id = self.resolve_type_path_at(&parts, Some(range));
+            let type_id = self.resolve_clause_name(&parts, range, owner);
             let name = if type_id == TypeId::UNKNOWN {
-                let qualified = qualified_name_string(&parts);
-                self.pending_types.push(PendingType {
-                    name: qualified.clone(),
-                    range,
-                    scope_id: self.table.current_scope(),
-                });
-                qualified
+                qualified_name_string(&parts)
             } else {
                 self.table
                     .type_name(type_id)

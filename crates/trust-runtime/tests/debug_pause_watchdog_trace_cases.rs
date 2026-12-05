@@ -26,7 +26,7 @@ use verification_cases::{
 const TEST_ID: &str = "TEST_DEBUG_PAUSE_TRACE_001";
 const CASE_FILE: &str = "verification/cases/editor_safety/DEBUG_PAUSE_001.toml";
 const CASE_FILE_DIGEST: &str =
-    "sha256:4dac762598287cd3ff224a0688b8e36ffa5c20130795655c70d9d794bda45b15";
+    "sha256:136811606423074929e59f1838cd5e90716aa3edbf1be5ca237bdb1e3a9553c0";
 
 const COUNTER_SOURCE: &str = r#"
 PROGRAM Main

@@ -1,7 +1,7 @@
 // Operator actions on alarms from the runtime display (specification 39, §5.7 item 4;
 // specification 40, §4 and §5.1): what the alarm list's tabs, pages, buttons and rows do, the alarm
 // dialog with the actions an alarm's state allows, and each action's outcome. An action is never
-// sent again by itself.
+// sent again by itself, and a press of an action already on its way sends nothing (§13.5 item 4).
 
 import { alarmPriority, priorityName, rowStateName } from "../drawing/alarms";
 import { timeOfDay } from "../drawing/format";
@@ -51,17 +51,52 @@ function outcomeSaid(outcome: string, reason?: string): string {
 
 const TABS: AlarmTab[] = ["active", "shelved", "suppressed", "out_of_service"];
 
+/** An action on its way (§13.5 item 4). */
+interface Pending {
+  alarm: string;
+  action: string;
+  /** The runtime answered that it applied the action: the next alarm list shows what it did. */
+  applied: boolean;
+}
+
 export class AlarmActions {
   /** What each of the newest actions was, by command id, for its later outcome. */
   private readonly sent = new SentCommands<string>();
+  /** The actions on their way, by command id: from the press until the runtime's answer, and an
+   * applied action until the next alarm list or its final outcome (§13.5 item 4). */
+  private readonly pending = new Map<string, Pending>();
 
   constructor(
     private readonly host: DisplayHost,
     private readonly session: SessionControl,
     private readonly overlay: Overlay,
+    /** Draws the page and its popups again, for an action that starts or stops being pending. */
+    private readonly redraw: () => void,
     /** SVG markup of a priority's mark, as the top bar draws it. */
     private readonly mark: (priority: string) => string = () => "",
   ) {}
+
+  /** The actions on their way, by alarm path, for the drawing. */
+  pendingActions(): Record<string, string[]> {
+    const pending: Record<string, string[]> = {};
+    for (const { alarm, action } of this.pending.values()) (pending[alarm] ??= []).push(action);
+    return pending;
+  }
+
+  /** The runtime's alarm list arrived: it shows what each applied action did, so those actions
+   * are no longer pending. */
+  listed(): void {
+    for (const [id, pending] of this.pending) if (pending.applied) this.pending.delete(id);
+  }
+
+  /** Moves the action `id` on by its outcome: pending stays, applied waits for the next alarm
+   * list, and any other outcome, or none, is final. */
+  private settle(id: string, outcome: string | undefined): void {
+    const pending = this.pending.get(id);
+    if (!pending || outcome === "pending") return;
+    if (outcome === "applied") pending.applied = true;
+    else this.pending.delete(id);
+  }
 
   /**
    * A click in a drawn surface: a tab, a page, an action button or a row of the alarm list with
@@ -192,14 +227,17 @@ export class AlarmActions {
   receive(command: CommandEvent): boolean {
     const what = this.sent.from(command.id);
     if (what === undefined) return false;
+    this.settle(command.id, command.outcome);
     if (command.outcome === "timed-out" || command.outcome === "unknown" || command.outcome === "refused") {
       this.overlay.notice(`${what}: ${outcomeSaid(command.outcome, command.reason)}`);
     }
     return true;
   }
 
-  /** Sends an action for an alarm; without a session it asks to log in instead (§12.4). */
+  /** Sends an action for an alarm; without a session it asks to log in instead (§12.4). The same
+   * action for the same alarm while one is on its way sends nothing (§13.5 item 4). */
   async act(alarm: string, action: string, value?: unknown, message?: string): Promise<void> {
+    if ([...this.pending.values()].some((pending) => pending.alarm === alarm && pending.action === action)) return;
     if (this.session.readOnly) {
       this.session.showLogin(say("Log in to operate."));
       return;
@@ -208,6 +246,8 @@ export class AlarmActions {
     const named = ACTIONS[action];
     const what = `${named ? say(named) : action} ${translate(message || alarm)}`;
     this.sent.add(id, what);
+    this.pending.set(id, { alarm, action, applied: false });
+    this.redraw();
     const body: Record<string, unknown> = { id, alarm, action };
     if (value !== undefined) body.value = value;
     let answer: { status: number; body: unknown };
@@ -215,10 +255,14 @@ export class AlarmActions {
       answer = await this.host.postJson("/api/hmi/alarm", body);
     } catch {
       // The outcome is unknown and never assumed; the action is not sent again (§12.5).
+      this.settle(id, "unknown");
+      this.redraw();
       this.overlay.notice(`${what}: ${say("The connection was lost before the outcome was known.")}`);
       return;
     }
     const reply = answer.body as { outcome?: string; reason?: string; error?: string } | null;
+    this.settle(id, answer.status === 200 ? reply?.outcome : undefined);
+    this.redraw();
     if (answer.status !== 200 || !reply?.outcome) {
       this.overlay.notice(
         `${what}: ${reply?.error ?? say("The runtime answered {status}.", { status: answer.status })}`,

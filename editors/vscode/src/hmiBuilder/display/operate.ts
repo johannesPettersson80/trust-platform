@@ -61,7 +61,7 @@ export class Operation {
     );
     this.settings = new EquipmentSettings(host, this.overlay, this.session);
     this.commands = new CommandSurface(host, page, bundle, this.session, this.overlay, redraw, liveAt);
-    this.alarms = new AlarmActions(host, this.session, this.overlay, alarmMark);
+    this.alarms = new AlarmActions(host, this.session, this.overlay, redraw, alarmMark);
   }
 
   /** Reads the session the page opened with. */

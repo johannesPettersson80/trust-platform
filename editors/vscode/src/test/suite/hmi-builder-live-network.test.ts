@@ -43,7 +43,10 @@ suite("HMI Builder: Live HTTP transport", () => {
       );
       assert.strictEqual(answer.status, 200, "the selected runtime receives the request");
       assert.deepStrictEqual(answer.body, { token: "test-access", cookie: "trust_hmi_session=old", method: "POST" });
-      assert.deepStrictEqual(answer.cookies, ["SERVERID=1; Path=/", "trust_hmi_session=named; HttpOnly; SameSite=Strict"]);
+      assert.deepStrictEqual(answer.cookies, [
+        "SERVERID=1; Path=/",
+        "trust_hmi_session=named; HttpOnly; SameSite=Strict",
+      ]);
       await assert.rejects(() => requestLive(target, "GET", "/redirect", undefined), /redirect/i);
       assert.strictEqual(redirected, false);
     } finally {

@@ -309,6 +309,65 @@ fn cross_file_project_errors_are_listed_per_file_in_a_stable_order() {
     assert_eq!(message, expected.join("\n"), "in declaration order");
 }
 
+/// A block in one file that reaches its base through that file's `USING`, extended in a third file
+/// by a block whose output is named like its own base (specification 04, rule 8 of "USING
+/// Directive"; checklist G436). Worked by hand: each call adds `increment`, 3, to the inherited
+/// `count`, so after two cycles `count` is 6 and `Stepper`, the derived block's output named like
+/// its base, is 60. Catches the base read through the importing file's directives or among the
+/// derived block's own members: the analysis lost `count` and `increment`, and the build refused the
+/// project with "undefined identifier".
+#[test]
+fn a_base_named_through_its_own_files_using_builds_and_runs_in_another_file() {
+    let library = r#"
+        NAMESPACE Lib
+        FUNCTION_BLOCK Counter
+        VAR_OUTPUT
+            count : INT;
+        END_VAR
+        END_FUNCTION_BLOCK
+        END_NAMESPACE
+    "#;
+    let middle = r#"
+        USING Lib;
+        NAMESPACE Mid
+        FUNCTION_BLOCK Stepper EXTENDS Counter
+        VAR_INPUT
+            increment : INT;
+        END_VAR
+        END_FUNCTION_BLOCK
+        END_NAMESPACE
+    "#;
+    let program = r#"
+        USING Mid;
+        FUNCTION_BLOCK Tally EXTENDS Stepper
+        VAR_OUTPUT
+            Stepper : INT;
+        END_VAR
+        count := count + increment;
+        Stepper := count * INT#10;
+        END_FUNCTION_BLOCK
+
+        PROGRAM Main
+        VAR
+            t : Tally;
+            total : INT;
+            tens : INT;
+        END_VAR
+        t(increment := INT#3);
+        total := t.count;
+        tens := t.Stepper;
+        END_PROGRAM
+    "#;
+    let mut harness =
+        TestHarness::from_sources(&[library, middle, program]).expect("the project builds");
+    for _ in 0..2 {
+        let cycle = harness.cycle();
+        assert!(cycle.errors.is_empty(), "cycle errors: {:?}", cycle.errors);
+    }
+    harness.assert_eq("total", 6i16);
+    harness.assert_eq("tens", 60i16);
+}
+
 /// Three structures named `Item`, each starting with its own `value`; two function blocks named
 /// `Base`, of which only `Mid`'s has a method `Which`, answering 2; and `Lib.TON`, named like the
 /// standard timer, whose `Which` answers 3.

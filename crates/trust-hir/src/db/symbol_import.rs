@@ -300,11 +300,15 @@ impl<'a> SymbolImporter<'a> {
                     }
                 }
             }
-            self.target.set_extends(
-                *new_id,
-                source.extends_names(*old_id).into_iter().cloned().collect(),
-            );
-            if let Some(interfaces) = source.implements_names(*old_id) {
+            let bases: Vec<SmolStr> = source.extends_names(*old_id).into_iter().cloned().collect();
+            let interfaces = source.implements_names(*old_id);
+            if !bases.is_empty() || interfaces.is_some() {
+                // Its header reads its names through its own file's `USING` directives.
+                self.target
+                    .set_imported_header_usings(*new_id, source.header_using_levels(*old_id));
+            }
+            self.target.set_extends(*new_id, bases);
+            if let Some(interfaces) = interfaces {
                 self.target
                     .set_implements(*new_id, interfaces.into_iter().cloned().collect());
             }

@@ -1,7 +1,7 @@
 // Screen tests of the HMI (specification 39, §18 phase 3; §19.2 Browser): the operator journey runs
 // against the tank-level example in simulation, tutorial 24's alarm journey against a tank-level
 // runtime of its own, room heating's Try it steps 1 and 4 against that example, the role locks
-// against the equipment example; the
+// against the equipment example, and its alarm actions on an equipment runtime of their own; the
 // reference page compares the drawing with its approved screenshots. CHROMIUM may name a browser of
 // its own.
 import { defineConfig } from "@playwright/test";
@@ -15,6 +15,8 @@ const TUTORIAL_PORT = Number(process.env.HMI_SCREEN_TUTORIAL_PORT || 18485);
 const TUTORIAL_CONTROL_PORT = Number(process.env.HMI_SCREEN_TUTORIAL_CONTROL_PORT || 19485);
 const ROOM_HEATING_PORT = Number(process.env.HMI_SCREEN_ROOM_HEATING_PORT || 18486);
 const ROOM_HEATING_CONTROL_PORT = Number(process.env.HMI_SCREEN_ROOM_HEATING_CONTROL_PORT || 19486);
+const ALARM_ACTIONS_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_PORT || 18487);
+const ALARM_ACTIONS_CONTROL_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_CONTROL_PORT || 19487);
 
 export default defineConfig({
   testDir: "tests",
@@ -69,6 +71,14 @@ export default defineConfig({
       // does not share.
       command: `node serve-example.mjs hmi_tank_level ${TUTORIAL_PORT} ${TUTORIAL_CONTROL_PORT}`,
       url: `http://127.0.0.1:${TUTORIAL_PORT}/hmi/overview`,
+      timeout: 240_000,
+      reuseExistingServer: false,
+    },
+    {
+      // The alarm actions acknowledge the equipment example's alarms on a runtime the alarm list's
+      // test, which needs them unacknowledged, does not share.
+      command: `node serve-example.mjs hmi_equipment ${ALARM_ACTIONS_PORT} ${ALARM_ACTIONS_CONTROL_PORT}`,
+      url: `http://127.0.0.1:${ALARM_ACTIONS_PORT}/hmi/overview`,
       timeout: 240_000,
       reuseExistingServer: false,
     },

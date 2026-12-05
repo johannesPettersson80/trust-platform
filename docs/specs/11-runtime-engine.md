@@ -4690,9 +4690,12 @@ Runtime HMI pages, values, commands, and alarms are specified in
 Every accepted or denied control operation attempts to emit its audit record.
 If the audit sink is unavailable, the request retains its normal semantic
 result and audit identity, and the runtime emits an `AuditDropped` event; it
-must not pretend durable audit succeeded. A request for a compiled-out or
-disabled feature returns the stable code `feature_disabled` and emits a
-`FeatureDisabled` event.
+must not pretend durable audit succeeded. The record of an installation
+(`program.install`) that accepted bindings of the HMI as broken lists them
+(`accepted_broken_bindings`, each with file, line and message), as its reply
+does (specification 39 §16.4 item 6); a refused one names them in its error. A
+request for a compiled-out or disabled feature returns the stable code
+`feature_disabled` and emits a `FeatureDisabled` event.
 
 Debug variables and evaluation expose the declared public type name and value,
 not internal instance IDs. A stale frame, unknown variable reference, unknown
@@ -7136,7 +7139,11 @@ program the runtime starts next, so it follows the same rule with the same
 refusal, and a refused rollback changes no link. Its body, `{"restart":
 <mode>}`, is optional: an empty body is the rollback without a restart, and a
 body that is not JSON is refused with HTTP 400 before anything rolls back
-(section 6.9.7).
+(section 6.9.7). A deployment or a rollback that finds another deployment,
+install or rollback changing the project folder is refused with `{"ok": false,
+"error": "another deployment, install or rollback is changing the project
+folder: try again when it has ended"}` and changes nothing (specification 34
+§11.2, the computer's program store).
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
@@ -7152,9 +7159,28 @@ the HMI's bindings, or the admission of the program image on this computer
 (specification 34 §5.1.1). A runtime without a project folder
 answers it with 400 and `project folder unavailable`, as it answers the
 deployment. A deployment can still be refused after a check that passed, when
-something changes in between, or when the project folder or its program store
+something changes in between, while another deployment, install or rollback
+changes the project folder, or when the project folder or its program store
 cannot be written. (4 December 2026, checklist G420: the web IDE's
 deploy task learnt of such refusals only after it had stopped the program.)
+
+A deployment and a rollback through the web interface go to the audit log, as a
+control operation does ("Runtime control audit and debug projection"), refused
+or done, once the client is authorized and its body is read. Each record (type
+`deploy` or `rollback`, client `web`) names who (`administrator`, the access they
+need), the outcome and, for a refusal, the reason that the reply gives. The
+outcome of a deployment is `installed` or `refused`, and its record also names
+the files it wrote (`written`), the restart it asked for (`restart`), the version
+of an HMI bundle it brings (`hmi`, its first 16 hexadecimal digits) and the
+bindings of the HMI that it accepts as broken (`accepted_broken_bindings`,
+specification 39 §16.4 item 6), both empty in the record of a refusal. The
+outcome of a rollback is `rolled_back` or `refused`, and its record also
+names the deployments that are current and previous after it (`current`,
+`previous`). A bundle
+that a deployment brings also gets the HMI's own record (`hmi.deploy`,
+specification 39 §16.4 item 4). A check of a deployment writes no record.
+(Until 5 December 2026, checklist G409, neither wrote a record, while
+`program.install` did.)
 
 The deployment root contains `bundles/`, `current`, and optionally `previous`.
 The pointer targets are resolved relative to the link location when an older

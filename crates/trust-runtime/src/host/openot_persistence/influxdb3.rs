@@ -9,7 +9,7 @@ use ureq::{
 use super::ca_file::ca_certificates;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
-use super::tls_failure::is_final_tls_failure;
+use super::tls_failure::{is_final_tls_failure, tls_failure_reason};
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const MAX_DELIVERY_PARTS_PER_PASS: i64 = 2_048;
@@ -929,16 +929,20 @@ fn spool_error(context: &'static str) -> impl FnOnce(rusqlite::Error) -> Persist
 /// A failed request. A lost connection is retried; a received answer is not, and neither is a
 /// refused TLS handshake or certificate (specification 33), which reaches ureq inside an I/O error,
 /// as the handshake runs in the connection's I/O. A certificate outside its validity and the
-/// server's `internal_error` alert are retried (`is_final_tls_failure`).
+/// server's `internal_error` alert are retried (`is_final_tls_failure`). The error is named by the
+/// TLS failure where TLS failed, else by its `context`.
 fn http_error(context: &'static str) -> impl FnOnce(ureq::Error) -> PersistenceError {
     move |error| {
-        let retryable = match &error {
-            ureq::Error::Io(io) => !is_final_tls_failure(io),
+        let (retryable, context) = match &error {
+            ureq::Error::Io(io) => (
+                !is_final_tls_failure(io),
+                tls_failure_reason(io).unwrap_or(context),
+            ),
             ureq::Error::Timeout(_)
             | ureq::Error::HostNotFound
             | ureq::Error::ConnectionFailed
-            | ureq::Error::ConnectProxyFailed(_) => true,
-            _ => false,
+            | ureq::Error::ConnectProxyFailed(_) => (true, context),
+            _ => (false, context),
         };
         let message = format!("InfluxDB 3 {context}: {error}");
         if retryable {

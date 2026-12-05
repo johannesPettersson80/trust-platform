@@ -73,6 +73,19 @@ pub(super) fn tls_server_presenting<T: Send + 'static>(
     (address, server)
 }
 
+/// What the status names `error` by (specification 33): its message up to the first colon, which
+/// is all that the status keeps of it.
+pub(super) fn status_context(error: &crate::openot_persistence::PersistenceError) -> &str {
+    use crate::openot_persistence::PersistenceError;
+
+    let (PersistenceError::Commit(message) | PersistenceError::Connection(message)) = error else {
+        panic!("not the error of a connection: {error:?}");
+    };
+    message
+        .split_once(':')
+        .map_or(message.as_str(), |(context, _)| context)
+}
+
 /// The result of `server`, also when the client never reached it: a connection of the test's own
 /// then ends its wait for a client.
 pub(super) fn result_of<T>(

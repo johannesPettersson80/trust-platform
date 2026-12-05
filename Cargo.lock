@@ -8063,6 +8063,7 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-native-certs",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "serialport",

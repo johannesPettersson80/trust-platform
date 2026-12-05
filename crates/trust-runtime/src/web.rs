@@ -67,6 +67,7 @@ mod auth_helpers;
 mod aux_routes;
 mod config_ui_routes;
 mod deploy;
+mod deploy_audit;
 mod deploy_here;
 mod hmi_alarms;
 mod hmi_command;
@@ -106,7 +107,7 @@ use aux_routes::{
     AuxRouteOutcome, ProxyBasicAuth,
 };
 use config_ui_routes::{handle_config_ui_route, ConfigUiRouteContext, ConfigUiRouteOutcome};
-use deploy::{apply_rollback, refusal_unless_stopped, DeployRequest};
+use deploy::DeployRequest;
 use hmi_deploy::{handle_hmi_deploy_route, HmiDeployContext, HmiDeployOutcome};
 pub use hmi_display::{drawing_assets, placed_faceplates};
 use hmi_display::{handle_hmi_route, HmiRouteContext, HmiRouteOutcome};
@@ -133,7 +134,7 @@ use runtime_cloud_routes::{
 use runtime_cloud_state::*;
 use runtime_web_origin::runtime_web_origin;
 pub use server::{start_web_server, start_web_server_with_mode, WebServer};
-pub use setup_admission::browser_setup_admission;
+pub use setup_admission::{browser_setup_admission, browser_setup_body};
 use setup_support::*;
 use ui_routes::{handle_ui_route, UiRouteOutcome};
 use web_helpers::*;

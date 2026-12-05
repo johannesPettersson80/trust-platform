@@ -665,7 +665,9 @@ missing.
    - a row per alarm in the order of §13.6, item 3: the priority mark, blinking while the alarm is
      unacknowledged and its data fresh; the message; and the time it became active, its path and
      its state (Unacknowledged, Acknowledged, or Cleared, unacknowledged);
-   - an unacknowledged row has an Acknowledge button. Selecting a row opens the alarm: its path,
+   - an unacknowledged row has an Acknowledge button, which says Sending… in the pending colour
+     and takes no press while its acknowledgement is on its way (§13.5, item 4). Selecting a row
+     opens the alarm: its path,
      priority, state, time, first out and how often it was raised, and the actions its state
      allows (specification 40, §4): acknowledge; shelve for 15 minutes or 1, 4, 8 or 24 hours;
      unshelve; reset, for a latching alarm; a comment; and, for an Engineer, out of service and
@@ -1820,6 +1822,15 @@ operator to act; anything that needs no action is an event.
    outcome is shown like any command outcome.
 3. The requests for the alarm list, the records and the operator actions are specified in
    specification 40, §5.1.
+4. **One press, one action** (3 December 2026, checklist G422): an action is on its way from the
+   operator's press until the runtime answers it. An applied action stays on its way until the
+   next alarm list, or its final outcome (confirmed or timed out), arrives on the value stream, so
+   that the list shows what the action did. A refusal, a timeout or an unknown outcome ends it at
+   once: the alarm keeps the action, and the notice says why. While an action is on its way, a
+   press of the same action for the same alarm sends nothing, on the alarm list's row or in the
+   alarm's dialog. A second press would be a new command, which the runtime refuses once the
+   first has applied (an acknowledged alarm cannot be acknowledged) and records as the
+   operator's action.
 
 ### 13.6 Display
 
@@ -2287,7 +2298,10 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    with file and line.
 4. **Deploy permission:** the runtime's administrator access (as for the project deploy), or an
    HMI session with the Engineer role. Each deploy and rollback, refused or done, goes to the
-   audit log with who, the versions and the outcome.
+   audit log with who, the versions and the outcome (`hmi.deploy`, `hmi.rollback`). A bundle that
+   a program deployment brings (item 6) is deployed with the administrator access, and it is
+   recorded the same way, as the administrator's deploy. (Until 5 December 2026, checklist G409,
+   such a bundle was activated without a record.)
 5. **Old browsers:** the value stream sends `{ "bundle": "<version>" }` with the active version
    when it opens, after the expected update period and the session, and again whenever the active
    version changes. A page therefore learns of a bundle activated between loading the page and
@@ -2308,8 +2322,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
-   - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
-     broken bindings;
+   - with `accept_broken_bindings`, the program is deployed alone, and the answer still lists the
+     broken bindings, as the deployment's audit record does (`accepted_broken_bindings`,
+     specification 11, "A deployment through the web interface");
    - an image that cannot be read is refused with 422, and nothing is written;
    - an active bundle that cannot be read cannot be checked, so the deployment is refused with
      500 (`the HMI binding check could not run`, with the reason) and nothing is written;
@@ -2333,7 +2348,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - an active bundle that cannot be read cannot be checked, so the request is refused with
      `the HMI binding check could not run` and the reason, and nothing is written;
    - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
-     the program is installed and the reply lists the broken bindings (`broken`);
+     the program is installed and the reply lists the broken bindings (`broken`), and so does the
+     request's audit record (`accepted_broken_bindings`, specification 11, "Runtime control audit
+     and debug projection");
    - an installation carries no bundle: an updated bundle is deployed with the program through
      `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
    - the runtime serves its HMI through its web server, so a runtime whose web server is off
@@ -2812,6 +2829,15 @@ this specification.
     must cover completion of the entire value update, not only the first changed card;
   - at least 30 frames per second while animating;
   - page load of 2 s or less from a running runtime.
+
+### 19.7 Source format
+
+The HMI's TypeScript and CSS files keep Prettier's format: the HMI Builder's and display's sources
+(`src/hmiBuilder`), the equipment files of the network canvas and the HMI's VS Code tests, the
+files that `npm run format:hmi` writes. CI's VS Code job checks them with `npm run
+format:hmi:check`, which reads the same files, after `npm ci` installs Prettier. A pull request
+that leaves one of them unformatted fails. (Until 5 December 2026, checklist G453, nothing ran the
+check, and five files lost the format.)
 
 ## 20. Decisions
 

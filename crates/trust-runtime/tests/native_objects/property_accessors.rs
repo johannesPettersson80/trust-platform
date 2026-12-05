@@ -92,3 +92,85 @@ fn a_property_use_reaches_the_nearest_accessor_and_a_set_uses_the_value_written(
         assert_eq!(program.value(variable), Some(expected), "{variable}");
     }
 }
+
+/// `IGain` requires both accessors of `Kp`. `Limited` and `Scaled` implement it and declare
+/// `Controller`'s `Kp` again with one accessor each, keeping the other from the base: `Limited`'s
+/// `SET` limits the value written to 0..10, and `Scaled`'s `GET` is a hundred times the gain.
+const THROUGH_INTERFACE: &str = "
+INTERFACE IGain
+PROPERTY Kp : REAL
+GET
+END_GET
+SET
+END_SET
+END_PROPERTY
+END_INTERFACE
+
+FUNCTION_BLOCK Controller
+VAR
+    _kp : REAL := 1.0;
+END_VAR
+PUBLIC PROPERTY Kp : REAL
+GET
+    Kp := _kp;
+END_GET
+SET
+    _kp := Kp;
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Limited EXTENDS Controller IMPLEMENTS IGain
+PUBLIC PROPERTY Kp : REAL
+SET
+    _kp := LIMIT(0.0, Kp, 10.0);
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Scaled EXTENDS Controller IMPLEMENTS IGain
+PUBLIC PROPERTY Kp : REAL
+GET
+    Kp := 100.0 * _kp;
+END_GET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    L : Limited;
+    S : Scaled;
+    Gain : IGain;
+    LimitedRead : REAL;
+    ScaledRead : REAL;
+END_VAR
+Gain := L;
+Gain.Kp := 25.0;
+LimitedRead := Gain.Kp;
+Gain := S;
+Gain.Kp := 0.5;
+ScaledRead := Gain.Kp;
+END_PROGRAM
+";
+
+/// Worked by hand: through `Gain`, which names `L`, writing 25 runs `Limited`'s `SET`, which
+/// stores `LIMIT(0, 25, 10)`, 10, and reading runs `Controller`'s `GET`, 10. Once `Gain` names
+/// `S`, writing 0.5 runs `Controller`'s `SET`, which stores 0.5, and reading runs `Scaled`'s `GET`,
+/// 50. Wrong behaviour caught: the program refused, as before G432, since neither block's own
+/// declaration has both accessors that `IGain` requires; the base's `SET` run for `L` (`_kp` and
+/// the read 25); the write to `S` lost (`_kp` 1 and the read 100).
+#[test]
+fn a_call_through_an_interface_reaches_the_accessor_that_a_block_keeps_from_its_base() {
+    let mut program = program(THROUGH_INTERFACE);
+    program
+        .scan(Duration::from_millis(10), &mut NoHooks)
+        .expect("the scan runs");
+    for (variable, expected) in [
+        ("MAIN.L._KP", Value::Real(10.0)),
+        ("MAIN.LIMITEDREAD", Value::Real(10.0)),
+        ("MAIN.S._KP", Value::Real(0.5)),
+        ("MAIN.SCALEDREAD", Value::Real(50.0)),
+    ] {
+        assert_eq!(program.value(variable), Some(expected), "{variable}");
+    }
+}
