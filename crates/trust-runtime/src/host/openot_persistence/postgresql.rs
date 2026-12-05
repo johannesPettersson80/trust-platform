@@ -3,12 +3,12 @@ use std::{error::Error as _, fs, path::Path};
 use postgres::config::SslMode;
 use postgres::error::SqlState;
 use postgres::Client;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::CertificateDer;
 use tokio_postgres_rustls::MakeRustlsConnect;
 
+use super::ca_file::ca_certificates;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
+use super::tls_failure::is_final_tls_failure;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -226,12 +226,7 @@ fn postgresql_tls(ca_pem: &[u8]) -> Result<MakeRustlsConnect, PersistenceError> 
     let unreadable = |reason: &dyn std::fmt::Display| {
         PersistenceError::Commit(format!("PostgreSQL parse CA certificate: {reason}"))
     };
-    let certificates = CertificateDer::pem_slice_iter(ca_pem)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| unreadable(&error))?;
-    if certificates.is_empty() {
-        return Err(unreadable(&"the file holds no certificate"));
-    }
+    let certificates = ca_certificates(ca_pem).map_err(|reason| unreadable(&reason))?;
     let mut roots = crate::security::system_root_certificates().clone();
     for certificate in certificates {
         roots.add(certificate).map_err(|error| unreadable(&error))?;
@@ -282,27 +277,13 @@ fn postgresql_connect_error_is_transient(error: &postgres::Error) -> bool {
 fn error_source_is_transient(mut source: Option<&(dyn std::error::Error + 'static)>) -> bool {
     let mut has_io_error = false;
     while let Some(cause) = source {
-        if is_tls_failure(cause) {
+        if is_final_tls_failure(cause) {
             return false;
         }
         has_io_error |= cause.downcast_ref::<std::io::Error>().is_some();
         source = cause.source();
     }
     has_io_error
-}
-
-/// A failure of TLS, which no retry fixes: rustls's refusal of the server, its certificate or its
-/// TLS version, or a host name that TLS cannot check. The TLS connector carries rustls's error inside
-/// an I/O error, whose `source` skips it, so the I/O error's own content is looked at too.
-fn is_tls_failure(cause: &(dyn std::error::Error + 'static)) -> bool {
-    fn tls(error: &(dyn std::error::Error + 'static)) -> bool {
-        error.is::<rustls::Error>() || error.is::<rustls::pki_types::InvalidDnsNameError>()
-    }
-    tls(cause)
-        || cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            .is_some_and(|inner| tls(inner))
 }
 
 fn initialize_schema(

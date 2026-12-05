@@ -128,6 +128,101 @@ fn service_rejects_missing_database_ca_before_worker_start() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// Specification 33: a CA file that the selected backend cannot read rejects the start before any
+/// worker runs. SQL Server's client reads the file by its name's extension, `.pem`, `.crt` or
+/// `.der` in any case, so a readable certificate named `database-ca.cer` is refused with the names
+/// it may have, and the three names pass. Catches the name accepted at the start, which SQL
+/// Server's client then refuses as an I/O error at each connect, retried until the retries run
+/// out; a name of the three refused; and the rule applied to MySQL, whose client reads a CA file of
+/// any name.
+#[cfg(feature = "openot-database-sqlserver")]
+#[test]
+fn service_rejects_a_sql_server_ca_file_named_otherwise_than_it_reads_before_worker_start() {
+    use crate::config::{
+        OpenOtMySqlPersistenceConfig, OpenOtPersistenceBackend, OpenOtPersistenceConfig,
+        OpenOtPersistenceTlsMode, OpenOtSqlServerPersistenceConfig,
+    };
+
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-openot-sqlserver-ca-name-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(
+        root.join("openot-definition.json"),
+        serde_json::to_vec_pretty(&open_ot_definition::sample_definition())
+            .expect("serialize definition"),
+    )
+    .expect("write definition");
+    open_ot_shm::SharedRecordPublisher::create(root.join("openot.shm"), 4096).expect("publisher");
+    let certificate = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/server-cert.pem"),
+    )
+    .expect("the test certificate");
+    std::fs::write(root.join("database-ca.cer"), certificate).expect("write the CA file");
+    let config = OpenOtTelemetryConfig {
+        enabled: true,
+        path: "openot.shm".into(),
+        persistence: OpenOtPersistenceConfig {
+            enabled: true,
+            backend: Some(OpenOtPersistenceBackend::SqlServer),
+            sqlserver: Some(OpenOtSqlServerPersistenceConfig {
+                connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_CA_NAME_URL".into(),
+                schema: "trust_logging".into(),
+                tls: OpenOtPersistenceTlsMode::Require,
+                ca_cert_path: Some("database-ca.cer".into()),
+            }),
+            ..OpenOtPersistenceConfig::default()
+        },
+        ..OpenOtTelemetryConfig::default()
+    };
+
+    let error = match OpenOtPersistenceService::start_with_environment(&config, &root, |_| {
+        Ok("server=tcp:unused.invalid,1433;user=sa;password=unused".to_owned())
+    }) {
+        Err(error) => error,
+        Ok(_) => panic!("a CA file that SQL Server cannot read must reject startup synchronously"),
+    };
+    let PersistenceError::InvalidConfig(message) = error else {
+        panic!("not a configuration error: {error}");
+    };
+    assert_eq!(
+        message,
+        format!(
+            "runtime.openot.persistence.sqlserver.ca_cert_path '{}' must end in .pem, .crt or \
+             .der, the names that SQL Server's client reads",
+            root.join("database-ca.cer").display()
+        )
+    );
+    // The check reads the name and that the file can be read; the client then reads its content.
+    let mut persistence = config.persistence.clone();
+    for name in ["database-ca.PEM", "database-ca.crt", "database-ca.DER"] {
+        std::fs::copy(root.join("database-ca.cer"), root.join(name)).expect("copy the CA file");
+        persistence
+            .sqlserver
+            .as_mut()
+            .expect("the SQL Server settings")
+            .ca_cert_path = Some(name.into());
+        assert!(
+            validate_database_ca(&persistence, &root).is_ok(),
+            "a CA file named {name} is read"
+        );
+    }
+    persistence.backend = Some(OpenOtPersistenceBackend::MySql);
+    persistence.sqlserver = None;
+    persistence.mysql = Some(OpenOtMySqlPersistenceConfig {
+        connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_CA_NAME_URL".into(),
+        database: "trust_logging".into(),
+        tls: OpenOtPersistenceTlsMode::Require,
+        ca_cert_path: Some("database-ca.cer".into()),
+    });
+    assert!(
+        validate_database_ca(&persistence, &root).is_ok(),
+        "MySQL's client reads a CA file named database-ca.cer"
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[cfg(feature = "openot-database-postgresql")]
 #[test]
 fn service_rejects_missing_database_environment_before_worker_start() {

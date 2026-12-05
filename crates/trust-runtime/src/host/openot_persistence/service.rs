@@ -172,6 +172,26 @@ fn validate_database_ca(
             path.display()
         ))
     })?;
+    // SQL Server's client reads the file by the extension of its name, PEM for `.pem` and `.crt` and
+    // DER for `.der`, and refuses any other name only when it connects, which no retry fixes.
+    let sqlserver_reads = |path: &Path| {
+        path.extension().is_some_and(|extension| {
+            ["pem", "crt", "der"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+    };
+    let sqlserver = matches!(
+        persistence.backend,
+        Some(crate::config::OpenOtPersistenceBackend::SqlServer)
+    );
+    if sqlserver && !sqlserver_reads(&path) {
+        return Err(PersistenceError::InvalidConfig(format!(
+            "runtime.openot.persistence.sqlserver.ca_cert_path '{}' must end in .pem, .crt or \
+             .der, the names that SQL Server's client reads",
+            path.display()
+        )));
+    }
     Ok(())
 }
 

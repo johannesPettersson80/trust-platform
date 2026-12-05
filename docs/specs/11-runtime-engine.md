@@ -7873,9 +7873,13 @@ server's key is RSA of 2048 to 8192 bits, ECDSA on P-256, P-384 or P-521, or
 Ed25519, and its certificate is signed with SHA-256, SHA-384 or SHA-512.
 PostgreSQL and SQL Server connections trust the certificates that the
 computer's system trusts together with every certificate of their CA file
-(specification 33), and a CA file with a certificate that cannot be read is
-refused, which faults persistence; the language server's connection to the
-simulator trusts the system's alone. The system's certificates are read once
+(specification 33), MySQL connections the certificate authorities built into
+their client library, Mozilla's list, together with every certificate of
+theirs, and InfluxDB 3 connections every certificate of theirs alone. A CA file
+that holds no certificate, a section that cannot be read, or a certificate that
+cannot serve as a trust anchor is refused, which faults persistence. The
+language server's connection to the simulator trusts the
+system's alone. The system's certificates are read once
 per process, when a connection first needs them. A PostgreSQL connection
 requires TLS whatever its URL's `sslmode` says (specification 33). It binds
 SCRAM-SHA-256-PLUS authentication to the server's certificate
@@ -7883,11 +7887,14 @@ SCRAM-SHA-256-PLUS authentication to the server's certificate
 certificate is signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and
 SHA-512; for a certificate signed otherwise, such as with ECDSA and SHA-512,
 RSA-PSS or Ed25519, the TLS connector gives no binding, and the client
-authenticates with SCRAM-SHA-256. When a PostgreSQL or SQL Server server
+authenticates with SCRAM-SHA-256. When a database server
 refuses the TLS handshake, or its certificate is refused, persistence faults at
 once, as it does for a reached server that rejects authentication
 (specification 33), instead of retrying a lost connection; a connection lost in
-the handshake is retried. The
+the handshake is retried, as are a certificate that is not yet valid or has
+expired, which the PLC's clock decides, the server's `internal_error` alert,
+and a message that one side cannot decrypt or verify, as when it was corrupted
+in the network, except on SQL Server, whose client does not tell them apart. The
 search's probe of MQTT brokers accepts any certificate, since a completed
 handshake proves only the port (specification 32, §10), but checks that the
 broker signs the handshake with the key of the certificate it presents.
@@ -7898,7 +7905,14 @@ it opens a TLS connection before anything else installed one. Checklist G449b:
 PostgreSQL and SQL Server connections, the search's probe of MQTT brokers and
 the language server's connection to the simulator used each platform's native
 TLS library, OpenSSL on Linux, Schannel on Windows and Secure Transport on
-macOS, so the groups they offered differed from platform to platform.)
+macOS, so the groups they offered differed from platform to platform.
+5 December 2026, checklist G449e: MySQL and InfluxDB 3 retried a refused
+handshake or certificate, and MySQL a malformed CA file; MySQL took a CA file
+without a certificate and then trusted its library's authorities alone, MySQL
+and InfluxDB 3 took one with a section that is not a certificate, and InfluxDB 3
+trusted the first certificate of its CA file alone; PostgreSQL faulted at once
+on a certificate outside its validity, on the `internal_error` alert and on a
+corrupted message.)
 
 ##### 6.9.7 Runtime web authentication and POST admission
 
