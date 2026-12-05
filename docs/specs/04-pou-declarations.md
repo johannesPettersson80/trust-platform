@@ -104,7 +104,11 @@ END_FUNCTION
 2. **Return value**: Assigned through the IEC function-name result variable or
    through the truST value-bearing RETURN extension recorded as `DEV-022`.
    The IEC profile requires the assignment (`E206`); IEC 61131-3 Ed.3 §6.6.2.2
-   does not, so this is truST's own rule. Under the CODESYS profiles a function
+   does not, so this is truST's own rule. It does not apply to an `ABSTRACT`
+   method, which has no implementation to assign its result in: the classes
+   and function blocks that derive from its owner implement it (§6.6.5.8.3),
+   and a call on an instance reaches the implementation of the instance's own
+   class or block. Under the CODESYS profiles a function
    or method whose body leaves its result unassigned, or reaches a bare `RETURN`
    before assigning it, returns the default value of its result type, without a
    diagnostic, as CODESYS does with the methods it scaffolds.
