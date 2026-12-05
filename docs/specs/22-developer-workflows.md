@@ -1135,7 +1135,13 @@ the tapes, each program that they run starts
 once in the `vhs` image with `--version`, and before `code-server` starts, the
 language server starts once in its image with `command --help`. The captures
 fail when one does not start, so that a capture never shows a loader's error or
-an extension without its language server. `code-server` starts without its
+an extension without its language server. `vhs` records each tape in a headless
+browser, which on a busy runner can exit before `vhs` connects to it: `vhs` then
+stops with `could not start browser` before it records anything. On 3 December
+2026 Docs Captures on `main` failed so at one tape (run 47020438566), and the
+scheduled run of the same commit passed. Such a tape is recorded again, after 5
+and then 10 seconds, three attempts in all; a tape that fails in any other way
+stops the captures at once. `code-server` starts without its
 update check (`--disable-update-check`): its notice of a newer release would
 cover the corner of a picture. It runs as the user who runs the captures, as the
 terminal captures' container does, with its home in the container's `/tmp`, so
