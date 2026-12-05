@@ -156,9 +156,12 @@ fn closed_port_url(keys: &str) -> String {
 /// connection, which faults persistence: `TrustServerCertificate=true`, or `yes` in any case and
 /// with spaces, would trust any certificate, and `TrustServerCertificateCA` a CA file beside
 /// `ca_cert_path`. `TrustServerCertificate=false` is accepted, and the connection goes on to the
-/// network. Catches the panic of tiberius's `Config::trust_cert_ca` on a URL that trusts any
-/// certificate, which stopped the persistence worker without a fault (checklist G452), a URL's CA
-/// file trusted beside `ca_cert_path`, and a refusal of `TrustServerCertificate=false`.
+/// network. The URL is read as the client reads it: a value in quotes, and the last value of a
+/// key given twice. Catches the panic of tiberius's `Config::trust_cert_ca` on a URL that trusts
+/// any certificate, which stopped the persistence worker without a fault (checklist G452), a URL's
+/// CA file trusted beside `ca_cert_path`, a refusal of `TrustServerCertificate=false`, and a check
+/// that reads the URL otherwise than the client, by hand: a quoted `true` passed it to the panic,
+/// and an earlier `true` that a later `false` replaced refused the URL.
 #[test]
 fn a_url_that_sets_the_clients_trust_is_refused_before_any_connection() {
     let authority =
@@ -168,7 +171,16 @@ fn a_url_that_sets_the_clients_trust_is_refused_before_any_connection() {
     for (keys, refusal) in [
         (";TrustServerCertificate=true", trusts_any),
         ("; trustservercertificate = YES ", trusts_any),
+        (";TrustServerCertificate='true'", trusts_any),
+        (
+            ";TrustServerCertificate=false;TrustServerCertificate=true",
+            trusts_any,
+        ),
         (";TrustServerCertificateCA=other-ca.pem", names_a_ca),
+        (
+            ";TrustServerCertificate=false;TrustServerCertificateCA=other-ca.pem",
+            names_a_ca,
+        ),
     ] {
         let url = closed_port_url(keys);
         let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
@@ -182,12 +194,17 @@ fn a_url_that_sets_the_clients_trust_is_refused_before_any_connection() {
             "{keys}: {message}"
         );
     }
-    let url = closed_port_url(";TrustServerCertificate=false");
-    let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
-        panic!("no server listens");
-    };
-    assert!(
-        matches!(error, PersistenceError::Connection(_)),
-        "TrustServerCertificate=false goes on to the network: {error:?}"
-    );
+    for keys in [
+        ";TrustServerCertificate=false",
+        ";TrustServerCertificate=true;TrustServerCertificate=false",
+    ] {
+        let url = closed_port_url(keys);
+        let Err(error) = SqlServerDocumentSink::open(&url, "trust_logging", &authority) else {
+            panic!("{keys}: no server listens");
+        };
+        assert!(
+            matches!(error, PersistenceError::Connection(_)),
+            "{keys} goes on to the network: {error:?}"
+        );
+    }
 }

@@ -183,8 +183,10 @@ requires encryption whatever the URL's `Encrypt` says, and a SQL Server URL
 that sets the client's own trust is refused before any connection:
 `TrustServerCertificate=true` would trust any certificate, and
 `TrustServerCertificateCA` a CA file beside `ca_cert_path`.
-`TrustServerCertificate=false` is accepted. (Until 5 December 2026, checklist
-G452, a URL with `TrustServerCertificate=true` stopped the persistence worker
+`TrustServerCertificate=false` is accepted. The URL is read as the SQL Server
+client reads an ADO.NET connection string: a key in any case and with spaces
+around it, a value with or without quotes, and the last value of a key that it
+gives more than once. (Until 5 December 2026, checklist G452, a URL with `TrustServerCertificate=true` stopped the persistence worker
 without a fault, and the CA file that `TrustServerCertificateCA` named was
 trusted beside `ca_cert_path`.)
 
