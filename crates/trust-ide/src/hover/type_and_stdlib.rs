@@ -133,7 +133,7 @@ pub fn format_type(ty: &Type) -> String {
         Type::Union { name, .. } => format!("UNION {}", name),
         Type::Enum { name, .. } => name.to_string(),
         Type::Pointer { .. } => "POINTER TO ...".to_string(),
-        Type::Reference { .. } => "REF_TO ...".to_string(),
+        Type::Reference { spelling, .. } => format!("{} ...", spelling.keywords()),
         Type::Subrange { base, lower, upper } => {
             let base_name = TypeId::builtin_name(*base).unwrap_or("?");
             format!("{}({}..{})", base_name, lower, upper)

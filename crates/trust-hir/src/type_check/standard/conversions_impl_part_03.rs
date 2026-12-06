@@ -171,7 +171,7 @@ impl<'a, 'b> StandardChecker<'a, 'b> {
         let base = self.base_type_id(args[0].1);
         for (arg, ty) in args.iter().skip(1) {
             let other = self.base_type_id(*ty);
-            if base != other {
+            if !self.checker.symbols.same_type(base, other) {
                 self.checker.diagnostics.error(
                     DiagnosticCode::InvalidArgumentType,
                     arg.range,

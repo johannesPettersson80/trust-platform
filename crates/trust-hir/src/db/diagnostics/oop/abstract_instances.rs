@@ -160,7 +160,7 @@ fn held_abstract_type(symbols: &SymbolTable, type_id: TypeId) -> Option<HeldAbst
                 current = *element;
                 direct = false;
             }
-            Type::Reference { target } | Type::Pointer { target }
+            Type::Reference { target, .. } | Type::Pointer { target }
                 if matches!(
                     symbols.type_by_id(symbols.resolve_alias_type(*target)),
                     Some(Type::Array { .. })

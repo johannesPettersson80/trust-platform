@@ -66,11 +66,12 @@ impl TypeChecker<'_> {
     fn copied_into(&self, target: TypeId, source: TypeId) -> TypeId {
         let target = self.resolve_alias_type(target);
         match self.symbols.type_by_id(target) {
-            Some(Type::Reference { target: referenced })
-                if !matches!(
-                    self.symbols.type_by_id(self.resolve_alias_type(source)),
-                    Some(Type::Reference { .. } | Type::Null)
-                ) =>
+            Some(Type::Reference {
+                target: referenced, ..
+            }) if !matches!(
+                self.symbols.type_by_id(self.resolve_alias_type(source)),
+                Some(Type::Reference { .. } | Type::Null)
+            ) =>
             {
                 *referenced
             }

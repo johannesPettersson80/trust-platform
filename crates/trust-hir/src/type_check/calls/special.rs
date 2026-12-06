@@ -87,7 +87,11 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                 .suppressed_type_outcome(DiagnosticCode::CannotResolve, expr.text_range());
         }
 
-        SemanticOutcome::Resolved(self.checker.symbols.register_reference_type(target_type))
+        SemanticOutcome::Resolved(
+            self.checker
+                .symbols
+                .register_reference_type(target_type, ReferenceSpelling::RefTo),
+        )
     }
 
     pub(in crate::type_check) fn infer_new_call(&mut self, node: &SyntaxNode) -> TypeId {
@@ -153,7 +157,11 @@ impl<'a, 'b> CallChecker<'a, 'b> {
             }
         };
 
-        SemanticOutcome::Resolved(self.checker.symbols.register_reference_type(target_type))
+        SemanticOutcome::Resolved(
+            self.checker
+                .symbols
+                .register_reference_type(target_type, ReferenceSpelling::RefTo),
+        )
     }
 
     pub(in crate::type_check) fn infer_ref_delete_call(&mut self, node: &SyntaxNode) -> TypeId {

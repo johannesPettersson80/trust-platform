@@ -1,6 +1,6 @@
 use super::super::calls::NameResolveOutcome;
 use super::super::*;
-use crate::types::checked_string_length;
+use crate::types::{checked_string_length, ReferenceSpelling};
 
 impl<'a> TypeChecker<'a> {
     pub(in crate::type_check) fn infer_paren_expr(&mut self, node: &SyntaxNode) -> TypeId {
@@ -280,7 +280,8 @@ impl<'a> TypeChecker<'a> {
                 .children()
                 .find(|child| child.kind() == SyntaxKind::TypeRef)?;
             let target = self.resolve_sizeof_type_ref(&inner)?;
-            return Some(self.symbols.register_reference_type(target));
+            let spelling = ReferenceSpelling::of(&reference_node);
+            return Some(self.symbols.register_reference_type(target, spelling));
         }
 
         if let Some(string_node) = node

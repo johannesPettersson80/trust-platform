@@ -318,7 +318,7 @@ END_PROGRAM
         .registry()
         .get(fields[1].type_id)
         .expect("Next reference type");
-    assert!(matches!(reference, Type::Reference { target } if *target == node));
+    assert!(matches!(reference, Type::Reference { target, .. } if *target == node));
 }
 
 #[test]
@@ -528,7 +528,8 @@ END_PROGRAM
     assert!(matches!(
         runtime.registry().get(target),
         Some(Type::Reference {
-            target: TypeId::INT
+            target: TypeId::INT,
+            ..
         })
     ));
 }

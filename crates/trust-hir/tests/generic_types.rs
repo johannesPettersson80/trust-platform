@@ -1,6 +1,6 @@
 use smol_str::SmolStr;
 use trust_hir::types::TypeRegistry;
-use trust_hir::{Type, TypeId};
+use trust_hir::{ReferenceSpelling, Type, TypeId};
 
 fn assert_members(registry: &TypeRegistry, generic: TypeId, members: &[TypeId]) {
     for member in members {
@@ -117,7 +117,7 @@ fn any_contains_every_concrete_derived_shape() {
     let union = registry.register_union("Choice", Vec::new());
     let enumeration = registry.register_enum("State", TypeId::INT, vec![(SmolStr::new("Idle"), 0)]);
     let pointer = registry.register_pointer(TypeId::INT);
-    let reference = registry.register_reference(TypeId::INT);
+    let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
     let function_block = registry.register(
         "Controller",
         Type::FunctionBlock {
@@ -226,7 +226,7 @@ fn any_derived_contains_non_alias_derived_shapes_but_not_subranges() {
     let union = registry.register_union("Choice", Vec::new());
     let enumeration = registry.register_enum("State", TypeId::INT, vec![(SmolStr::new("Idle"), 0)]);
     let pointer = registry.register_pointer(TypeId::INT);
-    let reference = registry.register_reference(TypeId::INT);
+    let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
     let subrange = register_subrange(&mut registry, "Count", TypeId::INT);
     assert_members(
         &registry,

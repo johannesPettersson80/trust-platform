@@ -19,7 +19,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         // Under the CODESYS profile, indexing a reference to an array or string indexes the
         // referenced value (DEV-031).
         let resolved_base = match self.checker.symbols.type_by_id(resolved_base) {
-            Some(Type::Reference { target }) if self.checker.symbols.dialect().is_codesys() => {
+            Some(Type::Reference { target, .. }) if self.checker.symbols.dialect().is_codesys() => {
                 self.checker.resolve_alias_type(*target)
             }
             _ => resolved_base,
@@ -226,7 +226,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
         // Under the CODESYS profile, member access on a reference resolves against the referenced
         // type (DEV-031).
         let (base_type, resolved_base) = match self.checker.symbols.type_by_id(resolved_base) {
-            Some(Type::Reference { target }) if self.checker.symbols.dialect().is_codesys() => {
+            Some(Type::Reference { target, .. }) if self.checker.symbols.dialect().is_codesys() => {
                 let deref_type = *target;
                 (deref_type, self.checker.resolve_alias_type(deref_type))
             }
@@ -381,7 +381,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                 .checker
                 .suppressed_type_outcome(DiagnosticCode::CannotResolve, node.text_range());
         }
-        if let Some(Type::Pointer { target } | Type::Reference { target }) =
+        if let Some(Type::Pointer { target } | Type::Reference { target, .. }) =
             self.checker.symbols.type_by_id(operand)
         {
             return SemanticOutcome::Resolved(*target);

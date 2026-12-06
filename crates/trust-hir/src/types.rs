@@ -16,8 +16,8 @@ mod contract_tests;
 
 pub(crate) use compat::is_accuracy_preserving_implicit_conversion;
 pub use defs::{
-    ArrayDimensionExt, InitializerCatalog, InitializerId, InitializerRecord, StructField, Type,
-    TypeId, UnionVariant,
+    ArrayDimensionExt, InitializerCatalog, InitializerId, InitializerRecord, ReferenceSpelling,
+    StructField, Type, TypeId, UnionVariant,
 };
 pub use pack::{pack_alignment, packed_layout, parse_pack_mode, PackedLayout, NATURAL_PACK_MODE};
 pub use registry::TypeRegistry;

@@ -191,3 +191,32 @@ END_FUNCTION_BLOCK
         hover_result.contents
     );
 }
+
+/// Specification 02 §4.1: a reference type keeps its spelling, so a hover shows a type declared
+/// `REFERENCE TO INT` as `REFERENCE TO INT` and one declared `REF_TO INT` as `REF_TO INT`. Catches
+/// the CODESYS spelling shown as `REF_TO` and the IEC spelling shown as `REFERENCE TO`.
+#[test]
+fn test_hover_names_a_reference_type_as_it_is_spelled() {
+    let source = r#"
+TYPE ByName : REFERENCE TO INT;
+END_TYPE
+
+TYPE ByRef : REF_TO INT;
+END_TYPE
+"#;
+    let (db, file) = setup(source);
+    let hover_at = |name: &str| {
+        let offset = TextSize::from(source.find(name).unwrap() as u32);
+        hover(&db, file, offset).expect("hover").contents
+    };
+    let by_name = hover_at("ByName");
+    assert!(
+        by_name.contains("TYPE ByName : REFERENCE TO INT"),
+        "Hover should keep the CODESYS spelling. Hover:\n{by_name}"
+    );
+    let by_ref = hover_at("ByRef");
+    assert!(
+        by_ref.contains("TYPE ByRef : REF_TO INT") && !by_ref.contains("REFERENCE TO"),
+        "Hover should keep the IEC spelling. Hover:\n{by_ref}"
+    );
+}

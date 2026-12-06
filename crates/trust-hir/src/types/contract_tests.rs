@@ -2,8 +2,8 @@ use text_size::{TextRange, TextSize};
 
 use super::{
     is_accuracy_preserving_implicit_conversion, ArrayDimensionExt, InitializerCatalog,
-    InitializerId, InitializerRecord, StructField, Type, TypeId, TypeRegistry, UnionVariant,
-    POINTER_REFERENCE_HANDLE_SIZE_BYTES,
+    InitializerId, InitializerRecord, ReferenceSpelling, StructField, Type, TypeId, TypeRegistry,
+    UnionVariant, POINTER_REFERENCE_HANDLE_SIZE_BYTES,
 };
 
 fn range(start: u32, end: u32) -> TextRange {
@@ -243,6 +243,7 @@ fn temporal_and_derived_classification_boundaries_are_explicit() {
         },
         Type::Reference {
             target: TypeId::INT,
+            spelling: ReferenceSpelling::RefTo,
         },
         Type::FunctionBlock { name: "FB".into() },
         Type::Class { name: "C".into() },
@@ -494,7 +495,7 @@ fn anonymous_constructed_type_names_are_deterministic_and_payloads_are_preserved
     let string = registry.register_string_with_length(17);
     let wstring = registry.register_wstring_with_length(9);
     let pointer = registry.register_pointer(TypeId::DINT);
-    let reference = registry.register_reference(TypeId::BOOL);
+    let reference = registry.register_reference(TypeId::BOOL, ReferenceSpelling::RefTo);
 
     assert_eq!(
         registry.type_name(array).as_deref(),
@@ -534,7 +535,8 @@ fn anonymous_constructed_type_names_are_deterministic_and_payloads_are_preserved
     assert_eq!(
         registry.get(reference),
         Some(&Type::Reference {
-            target: TypeId::BOOL
+            target: TypeId::BOOL,
+            spelling: ReferenceSpelling::RefTo,
         })
     );
 }
@@ -545,7 +547,7 @@ fn unknown_constructed_targets_use_question_mark_names_without_becoming_builtin(
     let unknown = TypeId(9_999);
     let array = registry.register_array(unknown, vec![(1, 1)]);
     let pointer = registry.register_pointer(unknown);
-    let reference = registry.register_reference(unknown);
+    let reference = registry.register_reference(unknown, ReferenceSpelling::RefTo);
 
     assert_eq!(
         registry.type_name(array).as_deref(),
@@ -734,7 +736,7 @@ fn array_compatibility_checks_rank_bounds_wildcards_and_element_types() {
 fn null_is_assignable_only_to_pointer_and_reference_families() {
     let mut registry = TypeRegistry::new();
     let pointer = registry.register_pointer(TypeId::INT);
-    let reference = registry.register_reference(TypeId::INT);
+    let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
     let same_pointer = registry.register_pointer(TypeId::INT);
     let other_pointer = registry.register_pointer(TypeId::DINT);
 
@@ -805,4 +807,20 @@ fn pointer_reference_size_contract_tracks_the_compilation_target_pointer_width()
         std::mem::size_of::<usize>() as u64
     );
     assert!(matches!(POINTER_REFERENCE_HANDLE_SIZE_BYTES, 4 | 8));
+}
+
+/// Specification 02 §4.1: a reference of one spelling is assignable to a reference of the other
+/// with the same target type, and not to a reference to another type. Catches the two spellings
+/// taken for two types (refused) and any two references taken for one type (accepted).
+#[test]
+fn reference_spellings_of_one_target_assign_to_each_other() {
+    let mut registry = TypeRegistry::new();
+    let ref_to = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
+    let reference_to = registry.register_reference(TypeId::INT, ReferenceSpelling::ReferenceTo);
+    let other = registry.register_reference(TypeId::DINT, ReferenceSpelling::ReferenceTo);
+    assert_ne!(ref_to, reference_to);
+    assert!(registry.is_assignable(ref_to, reference_to));
+    assert!(registry.is_assignable(reference_to, ref_to));
+    assert!(!registry.is_assignable(other, ref_to));
+    assert!(!registry.is_assignable(ref_to, other));
 }

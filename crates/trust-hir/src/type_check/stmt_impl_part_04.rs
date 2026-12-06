@@ -191,7 +191,7 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
     fn reference_bind_target(&self, type_id: TypeId) -> Option<TypeId> {
         let resolved = self.checker.resolve_alias_type(type_id);
         match self.checker.symbols.type_by_id(resolved)? {
-            Type::Reference { target } => Some(*target),
+            Type::Reference { target, .. } => Some(*target),
             _ => None,
         }
     }
@@ -389,7 +389,7 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
     fn reference_attempt_operand(&self, type_id: TypeId) -> Option<ReferenceAttemptOperand> {
         let resolved = self.checker.resolve_alias_type(type_id);
         match self.checker.symbols.type_by_id(resolved)? {
-            Type::Reference { target } => Some(ReferenceAttemptOperand::Reference(*target)),
+            Type::Reference { target, .. } => Some(ReferenceAttemptOperand::Reference(*target)),
             Type::Pointer { target } => Some(ReferenceAttemptOperand::Pointer(*target)),
             Type::Class { .. } | Type::FunctionBlock { .. } | Type::Interface { .. } => {
                 Some(ReferenceAttemptOperand::Object(resolved))

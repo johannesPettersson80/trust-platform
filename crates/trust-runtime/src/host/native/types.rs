@@ -614,7 +614,7 @@ impl<'a> Types<'a> {
                 Ok(ty)
             }
             Type::FunctionBlock { name } | Type::Class { name } => self.function_block(name),
-            Type::Reference { target } => {
+            Type::Reference { target, .. } => {
                 let target = self.of(*target)?;
                 Ok(self.reference(target))
             }
