@@ -12,16 +12,18 @@
 use serde_json::Value as Json;
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{
-    type_kind, EntryKind, EntryRecord, Image, SymbolRecord, NONE, SYMBOL_INPUT, SYMBOL_IN_OUT,
+    type_kind, EntryKind, EntryRecord, Image, SymbolRecord, SYMBOL_INPUT, SYMBOL_IN_OUT,
 };
-use trust_runtime_core::native::memory::{layout, type_name, type_shape, Layout, TypeShape};
+use trust_runtime_core::native::memory::{
+    layout, type_name, type_shape, unaliased_type, Layout, TypeShape,
+};
 use trust_runtime_core::native::reflect::{element_of, member_of, resolve_path, type_implements};
 use trust_runtime_core::native::tool::tool_symbol;
 
 use super::capability::{Argument, MethodCommand};
 use super::capability_checks::scalar;
 use super::write::{enumeration_values, fits_capacity, member_detail, path_text, WriteRefused};
-use crate::hmi::member_paths::{MemberPath, PathSegment};
+use crate::hmi::member_paths::{starts_at_a_root, MemberPath, PathSegment};
 use crate::hmi::write_value::value_for_target_with;
 use crate::runtime::program_access::Located;
 use crate::value::{Duration, EnumValue, Value};
@@ -208,13 +210,17 @@ pub(crate) fn member_enumeration(
 /// or a program instance (§7.2), then members, fields and elements as
 /// [`locate_member`](crate::hmi::member_paths::locate_member) walks them; `None` for a path that
 /// names nothing, a remote path among them, and for one that names an instance's in-out or goes
-/// through one (§7 item 2).
+/// through one (§7 item 2). Its type is the one it has through its aliases (§16.2 item 2;
+/// specification 44 §5.8), which every check reads.
 pub(crate) fn locate(image: &Image<'_>, path: &MemberPath) -> Option<Located> {
-    let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
-    if root.parent != NONE || root.area == 0 || through_in_out(image, path) {
+    if !starts_at_a_root(image, path) || through_in_out(image, path) {
         return None;
     }
-    resolve_path(image, &path_text(path)).ok()
+    let at = resolve_path(image, &path_text(path)).ok()?;
+    Some(Located {
+        type_index: unaliased_type(image, at.type_index).ok()?,
+        ..at
+    })
 }
 
 /// Whether a member along `path` is an in-out of its instance, which the image keeps as a

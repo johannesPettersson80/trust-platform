@@ -15,6 +15,8 @@
 //! END_VAR
 //! PROGRAM MainProg VAR Pumps : ARRAY[1..3] OF Pump; Count : DINT; END_VAR    (* P 0, P 20 *)
 //! (* the instance Main of MainProg at P 0, 24 bytes; inputs %IB0..%IB1, outputs %QB0 *)
+//! TYPE Place : Point; END_TYPE                    (* aliases, as the type table may name them *)
+//! TYPE PumpSet : ARRAY[1..3] OF Pump; END_TYPE
 //! ```
 //!
 //! The starting values are left at zero: the tests read what their writes leave.
@@ -35,7 +37,7 @@ use crate::native::image::{
     StringPool, SymbolRecord, Target, TaskRecord, TypeRecord, NONE, SYMBOL_CONSTANT,
     SYMBOL_PROGRAM, TABLE_PREFIX_BYTES,
 };
-use crate::native::memory::{member_display_path, Place};
+use crate::native::memory::{layout, member_display_path, unaliased_type, Layout, Place};
 use crate::native::program::{admit, Device, ModuleCode, NativeProgram};
 use crate::native::reflect::{
     array_shape, leaf_type, path_of, resolve_for_write, resolve_path, Located, PathError,
@@ -75,10 +77,14 @@ const PUMPS: u32 = 4;
 const TABLE: u32 = 5;
 /// The program type `MainProg`.
 const MAIN: u32 = 6;
+/// `Place`, an alias of `Point`.
+const PLACE: u32 = 7;
+/// `PumpSet`, an alias of `ARRAY[1..3] OF Pump`.
+const PUMP_SET: u32 = 8;
 
 /// The type table of the declarations above and its detail list.
 fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
-    let count = 7usize;
+    let count = 9usize;
     let base = TABLE_PREFIX_BYTES + count * TypeRecord::BYTES;
     let mut details = Vec::new();
     let at = |details: &[u8]| u32::try_from(base + details.len()).unwrap();
@@ -114,6 +120,11 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
     }
     let main = at(&details);
     members(&mut details, &[("Pumps", PUMPS, 0), ("Count", DINT, 20)]);
+    // An alias's detail is its base type (§5.8).
+    let place = at(&details);
+    details.extend_from_slice(&POINT.to_le_bytes());
+    let pump_set = at(&details);
+    details.extend_from_slice(&PUMPS.to_le_bytes());
     let record = |kind, name, size, alignment, detail, count| TypeRecord {
         kind,
         name,
@@ -137,6 +148,8 @@ fn types(strings: &mut StringPool) -> (Vec<TypeRecord>, Vec<u8>) {
         record(type_kind::ARRAY, 0, 18, 2, pumps, 1),
         record(type_kind::ARRAY, 0, 12, 2, table, 2),
         record(type_kind::PROGRAM, strings.add("MainProg"), 24, 4, main, 2),
+        record(type_kind::ALIAS, strings.add("Place"), 4, 2, place, 0),
+        record(type_kind::ALIAS, strings.add("PumpSet"), 18, 2, pump_set, 0),
     ];
     assert_eq!(types.len(), count);
     (types, details)
@@ -525,6 +538,28 @@ fn a_variable_is_named_as_the_debugger_names_it_whatever_form_names_it() {
         CompiledVariables::display_path(&program, "Table[9,9]"),
         None
     );
+}
+
+#[test]
+fn an_alias_has_the_layout_of_its_base_type() {
+    // Specification 44 §5.8: an alias's detail names its base type. Worked by hand: `PumpSet` is
+    // `ARRAY[1..3] OF Pump`, three instances 6 bytes apart, and `Place` is `Point`, one value.
+    // Catches a layout read from the alias record's own kind, which took an aliased array of
+    // instances for one value.
+    let bytes = image();
+    let image = Image::parse(&bytes).unwrap();
+    assert_eq!(unaliased_type(&image, PUMP_SET), Ok(PUMPS));
+    assert_eq!(unaliased_type(&image, PLACE), Ok(POINT));
+    assert_eq!(unaliased_type(&image, POINT), Ok(POINT));
+    assert_eq!(
+        layout(&image, PUMP_SET),
+        Ok(Layout::Instances {
+            element: PUMP,
+            dimensions: vec![(1, 3)],
+            stride: 6,
+        })
+    );
+    assert_eq!(layout(&image, PLACE), Ok(Layout::Value));
 }
 
 #[test]

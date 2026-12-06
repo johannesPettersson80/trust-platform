@@ -547,3 +547,32 @@ fn a_deployment_into_a_runtime_that_holds_no_program_breaks_no_binding() {
     assert_eq!(answer["broken"], json!([]), "{answer}");
     assert!(root.join("program.tpi").exists(), "the image was written");
 }
+
+/// Specification 34 STATE-08: a `restart` queued while the resource is Stopped starts the program
+/// again, as in a runtime that `trust-runtime run` starts. Worked by hand: the program is stopped,
+/// `POST /api/control` with a cold `restart` answers that the restart is queued, and the resource
+/// runs again within 5 s. Catches a harness whose runner never reads the restart that the control
+/// requests queue (until 6 December 2026, checklist G473, so no test of this harness could see a
+/// stopped program start again after a rollback or a deployment).
+#[test]
+fn a_stopped_program_starts_again_when_a_restart_is_queued() {
+    let plant = plant("restart-stopped", WebAuthMode::Local, None);
+    stop_program(&plant.running);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/control",
+        json!({"id": 1, "type": "restart", "params": {"mode": "cold"}}),
+        &[],
+    );
+    assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{answer}");
+    assert_eq!(answer["result"]["status"], json!("restart queued"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while plant.running.handle.state() != trust_runtime::scheduler::ResourceState::Running {
+        assert!(
+            Instant::now() < deadline,
+            "the program starts again: {:?}",
+            plant.running.handle.state()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

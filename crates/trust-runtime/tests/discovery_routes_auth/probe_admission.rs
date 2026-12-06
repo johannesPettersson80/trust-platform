@@ -64,6 +64,12 @@ fn probe_body(url: &str) -> String {
     json!({ "url": url }).to_string()
 }
 
+/// The probe's body for the address `url` and the port `port`, as the web IDE's Online panel sends
+/// what a user typed in its two fields.
+fn typed_probe_body(url: &str, port: &str) -> String {
+    json!({ "url": url, "port": port }).to_string()
+}
+
 /// Whether `path` exists within `timeout`.
 fn appears_within(path: &Path, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
@@ -178,38 +184,47 @@ fn another_sites_page_cannot_turn_the_probe_on_the_runtime_itself() {
     );
 }
 
-/// The probe takes a runtime's web origin and nothing more. From the runtime's own page, with JSON,
-/// each URL that names a path, a query, a fragment or user-info is refused with 400 and
-/// `{"ok": false, "error": "invalid url"}`, and nothing is sent: the other runtime receives no
-/// request, and this runtime's setup writes no `runtime.toml`. Wrong behaviour caught: a probe that
-/// posts to the URL's path, as it did, or that cuts the path off and probes anyway.
+/// The probe takes a runtime's web origin and nothing more, however the address and the port are
+/// typed. From the runtime's own page, with JSON, each address that names a path, a query, a
+/// fragment or user-info, in its URL or through its port, is refused with 400, `invalid url` and
+/// the hint of the forms taken, and nothing is sent: the other runtime receives no request, and
+/// this runtime's setup writes no `runtime.toml`. Wrong behaviour caught: a probe that posts to the
+/// URL's path, as it did, or that cuts the path off and probes anyway, or a join of the address
+/// and the port that lets the port carry a path or user-info (U22).
 #[test]
 fn the_probe_refuses_a_url_with_more_than_a_runtimes_origin() {
     let (project, base) = local_runtime("url-rule");
     let other = other_runtime();
-    let origin = format!("http://127.0.0.1:{}", other.port);
+    let port = other.port.to_string();
+    let origin = format!("http://127.0.0.1:{port}");
     let own_page = [JSON, ("Origin", base.as_str())];
-    let urls = [
-        format!("{origin}/api/control#"),
-        format!("{origin}/api/rollback"),
-        format!("{origin}?probe=1"),
-        format!("{origin}#"),
-        format!("http://plant:secret@127.0.0.1:{}", other.port),
-        format!("{base}/api/setup/apply#"),
+    let typed = [
+        (format!("{origin}/api/control#"), String::new()),
+        (format!("{origin}/api/rollback"), String::new()),
+        (format!("{origin}?probe=1"), String::new()),
+        (format!("{origin}#"), String::new()),
+        (
+            format!("http://plant:secret@127.0.0.1:{port}"),
+            String::new(),
+        ),
+        (format!("{base}/api/setup/apply#"), String::new()),
+        (format!("127.0.0.1:{port}/api/control#"), String::new()),
+        ("127.0.0.1".to_owned(), format!("{port}/api/rollback")),
+        ("127.0.0.1".to_owned(), format!("{port}#")),
+        ("plant".to_owned(), format!("secret@127.0.0.1:{port}")),
     ];
-    let answers: Vec<_> = urls
+    let answers: Vec<_> = typed
         .iter()
-        .map(|url| (url, probe(&base, &own_page, &probe_body(url))))
+        .map(|(url, port)| {
+            let answer = probe(&base, &own_page, &typed_probe_body(url, port));
+            ((url, port), answer)
+        })
         .collect();
     let sent: Vec<String> = other.requests.try_iter().collect();
     let set_up = project.join("runtime.toml").exists();
     let _ = std::fs::remove_dir_all(&project);
-    for (url, (status, answer)) in answers {
-        assert_eq!(
-            (status, answer),
-            (400, json!({ "ok": false, "error": "invalid url" })),
-            "{url}"
-        );
+    for (typed, (status, answer)) in answers {
+        assert_eq!((status, answer), (400, invalid_url()), "{typed:?}");
     }
     assert_eq!(
         sent,
@@ -220,32 +235,72 @@ fn the_probe_refuses_a_url_with_more_than_a_runtimes_origin() {
 }
 
 /// The runtime's own page, with its own `Origin`, and a program on the same computer, which sends
-/// none, probe a runtime by its web origin, with or without a terminal slash: each probe sends one
-/// `status` request to `/api/control` of that runtime and answers its name and state, as
-/// specification 11 projects them. Wrong behaviour caught: rules that refuse the web IDE's own
-/// probe or a program on loopback, or an origin rule that refuses the slash a user types.
+/// none, probe a runtime by its web origin, with or without a terminal slash, or by the address and
+/// the port that a user types: each probe sends one `status` request to `/api/control` of that
+/// runtime and answers its name and state, as specification 11 projects them, with its origin and
+/// `this_runtime: false`. Wrong behaviour caught: rules that refuse the web IDE's own probe or a
+/// program on loopback, an origin rule that refuses the slash a user types, or a probe that leaves
+/// the join of the address and the port, or the origin, to the browser (U22).
 #[test]
 fn the_runtimes_own_page_and_a_program_probe_a_runtime_by_its_origin() {
     let (project, base) = local_runtime("own-page");
     let other = other_runtime();
-    let origin = format!("http://127.0.0.1:{}", other.port);
+    let port = other.port.to_string();
+    let origin = format!("http://127.0.0.1:{port}");
     let own_page = ("Origin", base.as_str());
     let answers = [
         probe(&base, &[JSON, own_page], &probe_body(&origin)),
         probe(&base, &[JSON, own_page], &probe_body(&format!("{origin}/"))),
         probe(&base, &[JSON], &probe_body(&origin)),
+        probe(
+            &base,
+            &[JSON, own_page],
+            &typed_probe_body("127.0.0.1", &port),
+        ),
+        probe(
+            &base,
+            &[JSON, own_page],
+            &typed_probe_body(&format!("127.0.0.1:{port}"), "80"),
+        ),
     ];
     let sent: Vec<String> = other.requests.try_iter().collect();
     let _ = std::fs::remove_dir_all(&project);
+    let running = json!({
+        "ok": true,
+        "name": "plc-b",
+        "state": "running",
+        "origin": origin,
+        "this_runtime": false,
+    });
     for (status, answer) in answers {
-        assert_eq!(
-            (status, &answer),
-            (
-                200,
-                &json!({ "ok": true, "name": "plc-b", "state": "running" })
-            ),
-            "{answer}"
-        );
+        assert_eq!((status, &answer), (200, &running), "{answer}");
     }
-    assert_eq!(sent, vec!["POST /api/control HTTP/1.1"; 3]);
+    assert_eq!(sent, vec!["POST /api/control HTTP/1.1"; 5]);
+}
+
+/// A probe of the runtime's own origin, as the probe reached the runtime, answers that origin with
+/// `this_runtime: true` and asks nothing: by its URL, with or without the slash, by the address and
+/// the port as the Online panel's fields hold them, and from a program on the same computer.
+/// Wrong behaviour caught: a probe that asks its own runtime over the network, whose answer would
+/// carry the runtime's name and state, or that leaves the browser to decide which runtime is its
+/// own, as the Online panel did by comparing with its page's origin (U22).
+#[test]
+fn a_probe_of_the_runtimes_own_origin_asks_nothing() {
+    let (project, base) = local_runtime("own-origin");
+    let (host, port) = base
+        .trim_start_matches("http://")
+        .split_once(':')
+        .expect("the runtime's address and port");
+    let own_page = ("Origin", base.as_str());
+    let answers = [
+        probe(&base, &[JSON, own_page], &probe_body(&base)),
+        probe(&base, &[JSON, own_page], &probe_body(&format!("{base}/"))),
+        probe(&base, &[JSON, own_page], &typed_probe_body(host, port)),
+        probe(&base, &[JSON], &probe_body(&base)),
+    ];
+    let _ = std::fs::remove_dir_all(&project);
+    let own = json!({ "ok": true, "origin": base, "this_runtime": true });
+    for (status, answer) in answers {
+        assert_eq!((status, &answer), (200, &own), "{answer}");
+    }
 }

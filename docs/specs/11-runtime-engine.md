@@ -6795,7 +6795,13 @@ status-bar state, compact toolbar and overflow actions, hidden-panel CSS
 semantics, and ARIA-selected tab state.
 
 Online control defaults to the same runtime web origin and normalizes both
-wrapped and direct API payloads. I/O configuration reads and writes follow the
+wrapped and direct API payloads. Connecting the Online panel sends the address
+and the port that the user typed, or a discovered runtime's `web_url`, to
+`POST /api/probe` (runtime discovery) and takes its answer: the panel reaches
+the runtime at the answer's `origin`, through `/api/control/proxy` and as the
+deployment's `target` unless `this_runtime` is true, and shows the origin
+without its scheme. An address that the probe refuses shows the probe's error
+and hint. The browser has no rule of its own for what an address names. I/O configuration reads and writes follow the
 active workspace. The hardware surface preserves the MQTT connectivity probe,
 Runtime Cloud topology, and realtime-link transport projection; settings
 preserve the documented realtime-link fields. Removed legacy fleet mutation
@@ -8364,6 +8370,14 @@ Rules:
   requests on a separate four-worker lane with at most four admitted requests.
   An incomplete request body must not prevent an unrelated admitted request
   from being served.
+- **Every connection is read.** The web server reads each open connection on a
+  thread of its own, apart from the two lanes, from the moment it accepts the
+  connection. A burst of connections, as a browser opens up to six to one
+  server at once, is each read while the first ones stay open, so each request
+  on them is admitted to its lane or refused as below. (Until 6 December 2026,
+  checklist G474, the last connections of a burst could stay unread while the
+  first ones stayed open, so a page such as the Web IDE could wait forever for
+  some of its files; tiny_http's fix, tiny-http/tiny-http#291.)
 - **Saturation fails visibly.** A request that cannot be admitted without
   exceeding its lane's fixed bound receives HTTP `503 Service Unavailable`, a
   `Retry-After: 1` header, and the stable denial code `server_busy`; the server
@@ -8421,22 +8435,45 @@ Rules:
   and its announced web port. `web_url` is `null` when the runtime announces no
   web port or no usable address; a client then offers no link and makes none up.
   `/api/probe` accepts exactly `POST /api/probe`, whose JSON body
-  carries `url`, `username` and `password`; credentials never travel in the URL,
-  and every other request on that path, a GET or any request that carries a
-  query string, is refused with `405`. The probe makes the runtime send a
-  request, with the credentials it is given, so it takes the POST admission
-  rules of section 6.9.7 before it reads its body, as a route that changes the
-  runtime does: another site's page is refused with 403, and a body that is not
-  JSON with 415. `url` is the probed runtime's web origin: `http://` or
-  `https://`, a host (a name of ASCII letters, digits, `-`, `.` and `_`, an IPv4
-  address, or an IPv6 address in brackets) and an optional port up to 65535,
-  with at most one terminal slash. Anything else, a path, a query, a fragment or
-  user-info included, is refused with 400 and `invalid url`, and nothing is
-  sent. The probe then sends its `status` request to `<origin>/api/control`.
-  (3 December 2026, checklist G427: the probe took neither rule, so another
-  site's page could make a runtime post to its own routes, for example with the
-  `url` `http://127.0.0.1:8080/api/setup/apply#`, whose fragment the request
-  drops.)
+  carries `url`, an optional `port` (a string, as a port field holds it),
+  `username` and `password`; credentials
+  never travel in the URL, and every other request on that path, a GET or any
+  request that carries a query string, is refused with `405`. The probe makes
+  the runtime send a request, with the credentials it is given, so it takes the
+  POST admission rules of section 6.9.7 before it reads its body, as a route
+  that changes the runtime does: another site's page is refused with 403, and a
+  body that is not JSON with 415. `url` and `port` name the probed runtime as a
+  user types an address and a port: a `url` with a scheme or with its own port
+  is taken as it is, an IPv6 address without brackets is put in brackets, and a
+  `url` without a port takes `port` when it is given. The result names the
+  runtime as the `target` of `/api/control/proxy` does ("Unified Web IDE deploy
+  contract"): `host:port`, which is taken as `http://host:port`, or `http://`
+  or `https://`, a host (a name of ASCII letters, digits, `-`, `.` and `_`, an
+  IPv4 address, or an IPv6 address in brackets) and an optional port up to
+  65535, with at most one terminal slash. Anything else, a path, a query, a
+  fragment or user-info included, is refused with 400, the error `invalid url`
+  and a `hint` that names the forms taken, and nothing is sent. The answer
+  carries `origin`, the probed runtime's web origin without the terminal slash,
+  and `this_runtime`, which is `true` when the address names the probing
+  runtime by the origin that the probe reached it by: `https` when its web
+  interface serves TLS and `http` otherwise, with the probe's `Host`. An
+  address with a scheme names it when its origin is that one, compared as a
+  browser compares origins: without case, an IPv6 address in its shortest
+  form, and a port of 80 for `http` or 443 for `https` counting as none. An
+  address without a scheme names it when its host and port are that origin's,
+  compared alike, and its `origin` is then the probing runtime's scheme with
+  the address. The probe sends nothing to its own runtime and answers
+  `{"ok": true, "origin": <origin>, "this_runtime": true}`; otherwise it sends
+  its `status` request to `<origin>/api/control` and answers what it learns
+  with `origin` and `this_runtime: false`. (3 December 2026, checklist G427:
+  the probe took neither rule, so another site's page could make a runtime
+  post to its own routes, for example with the `url`
+  `http://127.0.0.1:8080/api/setup/apply#`, whose fragment the request drops.
+  4 December 2026, checklist U22: the web IDE's Online panel joined the address
+  and the port, added `http://`, removed terminal slashes and compared the
+  origin with its page's own in JavaScript, so the IDE of a runtime that serves
+  HTTPS took its own runtime, whose address it fills in without a scheme, for
+  another one, and asked it over HTTP.)
 - A resolved service replaces the entry with the same runtime ID and receives a
   fresh observation timestamp. A removal event matches the exact entry ID or
   runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix

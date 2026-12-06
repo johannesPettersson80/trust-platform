@@ -2272,8 +2272,9 @@ the binding list and the page permissions. Its version is the hash of its conten
    values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
    It never compiles the project's source files: after the installation of an image built
    elsewhere they need not be the running program's sources, and an image need not hold its
-   sources (specification 44 §5.3). While the runtime holds no program, nothing can be checked,
-   and a bundle is refused.
+   sources (specification 44 §5.3). A type that the tables name through an alias (specification
+   44 §5.8) is its base type to every check, as it is to the program (IEC 61131-3 §6.4.4.9). While
+   the runtime holds no program, nothing can be checked, and a bundle is refused.
 3. **Atomic activation:** a bundle that passes every check is activated in one step, and the
    previous bundle is kept. The runtime's existing deployment mechanism (payload validation and
    atomic switch) is reused where it applies.
@@ -3123,7 +3124,12 @@ specification that contradicts it.
    by one of its names or numbers, also for an input whose type is an alias of an enumeration,
    which has its base's values (IEC 61131-3 §6.4.4.9); and a text no longer than the input's
    `STRING[n]` or `WSTRING[n]` holds, else the command is refused before the call, never cut,
-   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5).
+   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5). A
+   command that fails several of these checks is refused for the first that fails in this order,
+   by the binding checks of `hmi check`, of a deployment and of the editor as by the runtime: the
+   instance implements the interface; the interface declares the method; the method takes inputs
+   only; it returns BOOL; each argument names an input; at most one takes the value the control
+   sends; each fixed value converts to its input's type and fits it.
 
 ### 21.3 Builder
 

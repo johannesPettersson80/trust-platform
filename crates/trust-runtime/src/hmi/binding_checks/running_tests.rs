@@ -46,6 +46,7 @@ METHOD SetRange : BOOL
 VAR_INPUT
     Low : REAL;
     High : REAL;
+    Margin : REAL;
 END_VAR
 END_METHOD
 METHOD SetName : BOOL
@@ -62,6 +63,11 @@ END_METHOD
 METHOD SetMany : BOOL
 VAR_INPUT
     Values : ARRAY[*] OF REAL;
+END_VAR
+END_METHOD
+METHOD Measure : REAL
+VAR_INPUT
+    Leader : TON;
 END_VAR
 END_METHOD
 END_INTERFACE
@@ -85,8 +91,9 @@ METHOD PUBLIC SetRange : BOOL
 VAR_INPUT
     Low : REAL;
     High : REAL;
+    Margin : REAL;
 END_VAR
-    SetRange := Low < High;
+    SetRange := Low + Margin < High;
 END_METHOD
 METHOD PUBLIC SetName : BOOL
 VAR_INPUT
@@ -106,6 +113,12 @@ VAR_INPUT
     Values : ARRAY[*] OF REAL;
 END_VAR
     SetMany := TRUE;
+END_METHOD
+METHOD PUBLIC Measure : REAL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+    Measure := Speed;
 END_METHOD
     Running := StartCmd;
 END_FUNCTION_BLOCK
@@ -421,6 +434,69 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
             command.method
         );
         assert_eq!(check(index), refused, "the image, {}", command.method);
+    }
+}
+
+/// Specification 39 §21.2 item 5: a command with several faults is refused for the first in the
+/// runtime's order, by the declarations, which the editor and `hmi check` read, as by the running
+/// program: the method's parameters before its result, then the arguments' names and the one
+/// entered value, and last each fixed value's conversion. Worked by hand from `PROGRAM`: `Measure`
+/// takes a `TON` and returns REAL; `SetSetpoint` has no input `Wrong`, and "fast" is no REAL;
+/// `SetRange` is given two entered values beside `Margin := 'fast'`. Catches an editor that checks
+/// the result before the parameters, or converts each fixed value as it names it (until 6 December
+/// 2026, checklist G411, the editor and `hmi check` named another first fault than a deployment).
+#[test]
+fn a_command_with_several_faults_is_refused_for_the_first_in_the_runtimes_order() {
+    let declarations = CompileSession::from_source(PROGRAM)
+        .declarations()
+        .expect("the program compiles");
+    let compiled = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let (_harness, image) = running(PROGRAM);
+    let running = RunningProgram::new(image.image());
+    let entered = || Argument::Input { input: true };
+    let five = || Argument::Constant(HmiScalar::Number(5.0));
+    let fast = || Argument::Constant(HmiScalar::Text("fast".into()));
+    for (command, refusal) in [
+        (
+            command("Main.P101", "ISetpoint", "Measure", &[]),
+            "HMI methods accept only input parameters",
+        ),
+        (
+            command(
+                "Main.P101",
+                "ISetpoint",
+                "SetSetpoint",
+                &[("Value", fast()), ("Wrong", five())],
+            ),
+            "SetSetpoint has no argument Wrong",
+        ),
+        (
+            command(
+                "Main.P101",
+                "ISetpoint",
+                "SetRange",
+                &[("High", entered()), ("Low", entered()), ("Margin", fast())],
+            ),
+            "One visual control supplies one entered value",
+        ),
+    ] {
+        let at = path(&command.instance);
+        let refused = Err(refusal.to_string());
+        assert_eq!(
+            compiled.check_command(&at, &command),
+            refused,
+            "the declarations, {}",
+            command.method
+        );
+        assert_eq!(
+            running.check_command(&at, &command),
+            refused,
+            "the image, {}",
+            command.method
+        );
     }
 }
 
