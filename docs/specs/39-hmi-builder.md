@@ -2371,7 +2371,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      they are and are not checked. An updated bundle that it carries is checked against the
      running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
      no program it is refused;
-   - the check runs before the resource's state is looked at, so a deployment that breaks
+   - the check runs after the deployment's other checks (specification 11, `POST /api/deploy`),
+     as an installation's does (below), so a deployment refused for another reason is refused
+     for that reason, and before the resource's state is looked at, so a deployment that breaks
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
