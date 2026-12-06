@@ -401,9 +401,26 @@ const MEMBER_CASES: [MemberCase; 6] = [
 /// is a file of the project like any other.
 #[test]
 fn a_structures_member_types_are_read_where_it_is_declared_whichever_file_uses_it() {
+    let (actual, expected) = program_errors_in_each_arrangement(&MEMBER_CASES);
+    assert_eq!(
+        actual, expected,
+        "each case: its name, the program file's errors with every declaration in a file of its own, \
+         with the declarations in one other file, and with everything in one file"
+    );
+}
+
+/// A case's name and the errors of its program's file in each arrangement of the project's files.
+type Arrangements = (&'static str, Vec<String>, Vec<String>, Vec<String>);
+
+/// For each case, the errors that its program's file has, and those the case expects, with every
+/// declaration in a file of its own, with the declarations in one other file, and with everything
+/// in one file.
+fn program_errors_in_each_arrangement(
+    cases: &[MemberCase],
+) -> (Vec<Arrangements>, Vec<Arrangements>) {
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    for (case, item_files, structure, program, errors) in MEMBER_CASES {
+    for (case, item_files, structure, program, errors) in cases {
         let errors: Vec<String> = errors.iter().map(|error| (*error).to_string()).collect();
         let mut apart = item_files.to_vec();
         apart.push(structure);
@@ -419,9 +436,57 @@ fn a_structures_member_types_are_read_where_it_is_declared_whichever_file_uses_i
         let together_errors = error_messages_by_file(&[&together])
             .pop()
             .expect("the one file");
-        expected.push((case, errors.clone(), errors.clone(), errors));
-        actual.push((case, apart_errors, beside_errors, together_errors));
+        expected.push((*case, errors.clone(), errors.clone(), errors));
+        actual.push((*case, apart_errors, beside_errors, together_errors));
     }
+    (actual, expected)
+}
+
+/// The cases of a `USING` directive that a file holds after a declaration, each worked out from
+/// rule 2 of specification 04 §9, under which the directive applies to every declaration of its
+/// file wherever it is written, and rule 5:
+/// - a member of a structure declared before its file's `USING Lib` has `Lib.Item`;
+/// - a structure declared before its file's `USING Lib` extends `Lib.Item`;
+/// - a variable of a program declared before its file's `USING Lib` has `Lib.TON`, before the
+///   standard block, as with the directive first (Table 66, feature 1).
+///
+/// Each program reads a member only `Lib.Item` or `Lib.TON` has.
+const LATE_USING_CASES: [MemberCase; 3] = [
+    (
+        "a member of a structure has the declaration that its file's later USING brings in",
+        &[LIB_ITEM],
+        "TYPE Box : STRUCT x : Item; END_STRUCT END_TYPE\nUSING Lib;\n",
+        "PROGRAM P\nVAR b : Box; i : INT; END_VAR\ni := b.x.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a structure extends the declaration that its file's later USING brings in",
+        &[LIB_ITEM],
+        "TYPE Derived EXTENDS Item : STRUCT own : INT; END_STRUCT END_TYPE\nUSING Lib;\n",
+        "PROGRAM P\nVAR d : Derived; i : INT; END_VAR\ni := d.lib_only;\nEND_PROGRAM\n",
+        &[],
+    ),
+    (
+        "a variable of a program has the block that its file's later USING brings in",
+        &[LIB_TON],
+        "",
+        "PROGRAM P\nVAR t : TON; i : INT; END_VAR\ni := t.lib_only;\nEND_PROGRAM\nUSING Lib;\n",
+        &[],
+    ),
+];
+
+/// Rule 2 of specification 04 §9 (IEC 61131-3 Ed.3 §6.9.4: a directive enables its namespaces "in
+/// the enclosing namespace"): a `USING` directive that a file holds after a declaration applies to
+/// that declaration too, so the program's file has no error in any arrangement of the project's
+/// files. Catches the file's own declarations collected in document order (G461), measured with
+/// the collector before the fix: the structure's base written before the directive could not be
+/// resolved ("cannot resolve type 'Item'", "no field 'lib_only' on struct"), and the program's
+/// `TON` written before it named the standard block ("no member 'lib_only' on type"), while the
+/// compiler, which reads every directive of the file, built `Lib.TON`. The first case guards a
+/// late directive that applies to nothing.
+#[test]
+fn a_files_using_applies_to_every_declaration_of_the_file_wherever_it_is_written() {
+    let (actual, expected) = program_errors_in_each_arrangement(&LATE_USING_CASES);
     assert_eq!(
         actual, expected,
         "each case: its name, the program file's errors with every declaration in a file of its own, \

@@ -898,3 +898,16 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
 - Reason:
   - Example 1's `TON` names `Standard.Timers.TON` only if the block's own directive comes before the standard `TON` of the global namespace, and Table 66, feature 1, means the same in the global namespace only if the standard blocks come after its directives, as a language's built-in names come after a module's imports in Python.
   - C# orders the lookup the same way (ECMA-334, namespace and type names): each namespace's own types, from any file, before the types its `using` directives import, then the enclosing namespace, and two imported types of the name are an error rather than a choice. A choice could be silently wrong, while an error is fixed by qualifying the name.
+
+## 2026-12-06 - Where a file's USING directives apply
+
+- Area: namespaces (`USING`)
+- IEC context: IEC 61131-3 Ed.3 §6.9.4 lets a `USING` directive follow the name of a namespace or a POU, or stand in the global namespace, and says that it "enables the use of the language elements contained in the specified namespaces immediately in the enclosing namespace resp. POU. The enclosing namespace might be the global namespace, too." Annex A puts the directives first: `Namespace_Decl` has them after the namespace's name, before its elements, and `POU_Decl` has them before its declarations. The standard has no source files, so it does not say whether a file is one `POU_Decl`, nor what a directive that a file holds after a declaration applies to.
+- Decision:
+  - A namespace's directives follow its name; a directive after a declaration of the namespace is a syntax error (specification 04 §9, rule 2).
+  - A file's directives apply to every declaration of the file, wherever they are written, so a directive that a file holds after a declaration is accepted and applies to that declaration too, in the file itself as in every file that reads one of its types (rule 5).
+- Reason:
+  - §6.9.4 makes a directive enable its namespaces in the enclosing namespace, the whole of it, not in the declarations that follow it. The compiler, the constant expressions and the reading of a type from another file (checklist G440) already apply each block's directives to the whole block.
+  - Refusing a file's late directive would refuse a form that truST's own tests use in dozens of places: a file declares a namespace, then says `USING` for it, then declares the program that uses it. Such a file reads the same under the decision.
+  - C# applies a compilation unit's `using` directives to the whole unit (ECMA-334), though it requires them first; Rust's `use` and ECMAScript's `import` apply to their whole module wherever they are written.
+- Until 6 December 2026 (checklist G461), the checks of the file itself applied such a directive only to some of the declarations before it: a structure's base before it could not be resolved, and a variable of a type named like a standard block, `TON`, before it named the standard block, while the compiler and another file that used one of the file's types read the directive.
