@@ -399,8 +399,9 @@ END_FUNCTION_BLOCK
     - `ABSTRACT`: the standard leaves an abstract block's features to the
       implementer (§6.6.7.5), and truST gives it those of an abstract class
       (§6.6.5.8), as CODESYS does. An `ABSTRACT` function block cannot be
-      instantiated; it may be the type of an input or in-out parameter, or the
-      target type of a reference or pointer. An `ABSTRACT` method is declared
+      instantiated, also not as an array's element, a structure's member or a
+      result (section 5, rule 7); it may be the type of an input or in-out parameter,
+      or the target type of a reference or pointer. An `ABSTRACT` method is declared
       only in an `ABSTRACT` block, without `OVERRIDE` or `FINAL`, and a block
       that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
       (`E208` at the block's name). Unlike an abstract class, an abstract block
@@ -674,6 +675,39 @@ END_CLASS
    may take the name of a `PRIVATE` variable of the base chain (item 1: "This rule does not
    apply on PRIVATE variables"). A method or property may not, as item 2 makes no exception,
    and an `INTERNAL` variable of a base in another namespace reserves its name.
+7. **Abstract instances**: an `ABSTRACT` class "cannot be instantiated" and "may be used as a
+   type of an input or in-out parameter" (IEC 61131-3 Ed.3 §6.6.5.8.2); an `ABSTRACT` function
+   block has the same features (section 3, rule 10). A declaration instantiates the abstract
+   type, an error (`E202`) at its name, when its type is:
+    - the abstract type itself, except for an input or in-out parameter;
+    - an array of it, at any depth and in every section, inputs and in-outs included, also
+      behind a reference or pointer to the array: the array's elements are instances, and
+      CODESYS refuses a `REFERENCE TO ARRAY` of an abstract function block too (C0434).
+
+    The same holds for a structure's or union's member, an error at the member in the type's
+    declaration whether a variable has the type or not, and for a function's or method's result
+    and a property's value, an error at the type in the header, an interface's methods and
+    properties included, as every implementation has the result. A `TYPE` that names such an
+    array instantiates nothing until a declaration has it, and a `VAR_EXTERNAL` instantiates
+    nothing: it names a global, which is checked at its own declaration. A reference or pointer to
+    the abstract type itself (`REF_TO Shape`) holds an instance of a derived class or block, and is
+    allowed.
+
+8. **Copies into an abstract type**: an in-out of an `ABSTRACT` class or function block, and a
+   reference or pointer to one dereferenced, name an instance of a type derived from it (rule 7),
+   and two such instances may be of different types, so a value is not copied into one by the
+   abstract type; nor into an input of the abstract type, which holds a copy of its argument
+   (specification 44 §6.2). An assignment whose target has the abstract type, and an argument for
+   an input of it, are errors (`E202`) at the target or the argument, under both profiles, where
+   the types would otherwise allow the copy: `cannot copy a value into ABSTRACT function block
+   'Device': the instances may be of different derived types`. CODESYS refuses such an assignment
+   in the same way (C0511: "The concrete function blocks may have different types and therefore
+   cannot be copied"). Under the CODESYS profile a reference in value position names the variable
+   it references (DEV-031), so `r := held` and `held := r` copy as well. A reference assigned a
+   reference, `REF=` and an argument for an in-out bind and copy nothing, and a copy between
+   variables of a concrete class or block is unchanged. An input of the abstract type thus takes
+   no argument (`...; declare it VAR_IN_OUT or a reference instead`): an in-out, a reference or an
+   interface passes an instance of a derived class or block.
 
 Table 48 and §6.6.5.2 permit ordinary `VAR` and `VAR_EXTERNAL` class
 declarations and explicitly forbid `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,

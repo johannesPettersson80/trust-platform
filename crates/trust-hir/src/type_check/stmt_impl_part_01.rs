@@ -138,6 +138,12 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             || is_context_real
             || is_context_char
         {
+            if self
+                .checker
+                .refuse_copy_into_abstract(target, target_type, value_type)
+            {
+                return;
+            }
             if let Some(message) = self.strict_enum_assignment(target_type, value_type, value) {
                 self.checker.diagnostics.error(
                     DiagnosticCode::IncompatibleAssignment,

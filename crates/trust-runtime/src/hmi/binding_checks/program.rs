@@ -4,6 +4,8 @@
 //! from a program's compiled declarations.
 
 use smol_str::SmolStr;
+use trust_hir::types::TypeRegistry;
+use trust_hir::TypeId;
 
 use super::{global_write_block, member_write_block};
 use crate::debug::dap::value_type_name;
@@ -14,7 +16,7 @@ use crate::hmi::member_paths::{resolve_member_with, MemberPath};
 use crate::hmi::write_value::enumeration_values;
 use crate::memory::VariableStorage;
 use crate::runtime::RuntimeMetadata;
-use crate::value::Value;
+use crate::value::{default_value_for_type_id, DateTimeProfile, Value};
 
 /// What a path names in a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,16 @@ impl Held {
                 _ => None,
             },
         }
+    }
+
+    /// What the checks read of a variable of the declared type `type_id`, its kinds and the
+    /// runtime's name of its type, from the type's default value. The editor's declarations, which
+    /// hold types but no values, name a type by it in a refusal (§7 item 6). `None` for a function
+    /// block or class, whose variables are instances, and for a type without a value of its own.
+    pub fn of_type(type_id: TypeId, registry: &TypeRegistry) -> Option<Self> {
+        default_value_for_type_id(type_id, registry, &DateTimeProfile::default())
+            .ok()
+            .map(|value| Self::of(&value))
     }
 
     /// Whether it is a value of `kind`.

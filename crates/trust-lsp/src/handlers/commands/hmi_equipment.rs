@@ -92,7 +92,7 @@ fn inspect_result<C: ServerContext>(context: &C, args: Vec<Value>) -> Result<Val
         text_document: args.text_document,
     };
     let inputs = super::project_inputs(context, &selection, HMI_EQUIPMENT_COMMAND)?;
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let (design, design_text) = read_design(&inputs.root, &inputs.open)?;
     let definitions = super::hmi_program_edits::project_pairs_edited(&inputs.root, &inputs.open);
     let selected = select(

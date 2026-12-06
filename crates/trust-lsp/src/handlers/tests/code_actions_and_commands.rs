@@ -10,3 +10,5 @@ mod code_actions_and_commands_part_03;
 mod code_actions_and_commands_part_04;
 #[path = "code_actions_and_commands_part_05.rs"]
 mod code_actions_and_commands_part_05;
+#[path = "missing_override_quick_fix.rs"]
+mod missing_override_quick_fix;

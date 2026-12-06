@@ -212,6 +212,27 @@ pub(super) fn check_direction(
     ))
 }
 
+/// The refusal of a binding to `path` whose variable holds no kind of value that the property
+/// `property` of a `kind` takes (`accepts`, §7 item 6), in the words of both checks, the editor's
+/// and the runtime's: `"<path>" is <type>; a <kind>'s <property> needs <kinds>`. `held` is what
+/// the path names, `None` for an instance, which holds no kind of value.
+pub fn kind_refusal(
+    path: &str,
+    held: Option<&Held>,
+    kind: &str,
+    property: &str,
+    accepts: &[ValueKind],
+) -> String {
+    let needed = accepts
+        .iter()
+        .map(|accepted| accepted.words())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    // As the debugger names an instance's type.
+    let actual = held.map_or("INSTANCE", Held::type_name);
+    format!("\"{path}\" is {actual}; a {kind}'s {property} needs {needed}")
+}
+
 /// Whether the program has a binding's value with a kind its property takes; its direction is
 /// [`check_direction`]'s.
 pub(super) fn check_binding_with_remote(
@@ -266,20 +287,16 @@ pub(super) fn check_binding_with_remote(
         Named::Instance(_) => false,
     };
     if !taken {
-        let needed = rule
-            .accepts
-            .iter()
-            .map(|accepted| accepted.words())
-            .collect::<Vec<_>>()
-            .join(" or ");
-        let actual = match &named {
-            Named::Value(held) => held.type_name().to_string(),
-            // As the debugger names an instance's type.
-            Named::Instance(_) => "INSTANCE".to_string(),
+        let held = match &named {
+            Named::Value(held) => Some(held),
+            Named::Instance(_) => None,
         };
-        return Err(format!(
-            "\"{}\" is {actual}; a {kind}'s {property} needs {needed}",
-            binding.path
+        return Err(kind_refusal(
+            &binding.path,
+            held,
+            kind,
+            property,
+            &rule.accepts,
         ));
     }
     if binding.direction != HmiBindingDirection::Read

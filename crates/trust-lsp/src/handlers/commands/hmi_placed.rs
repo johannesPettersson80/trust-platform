@@ -69,7 +69,8 @@ pub(super) fn instances_value_with_context<C: ServerContext>(
             ))
         }
     };
-    let index = super::hmi_authoring::declarations::Declarations::read(&project.sources);
+    let index =
+        super::hmi_authoring::declarations::Declarations::read(&project.sources, project.profile);
     let pairs = super::hmi_authoring::bundle::pairs_of(&bundle, &args.faceplate);
     let matches = |node: &trust_runtime::hmi::variable_tree::VariableNode| {
         if node.kind != trust_runtime::hmi::variable_tree::VariableKind::FunctionBlock {
@@ -156,7 +157,8 @@ pub(super) fn placed_value_with_context<C: ServerContext>(context: &C, args: Vec
         Ok(bundle) => bundle,
         Err(error) => return refused(format!("the HMI files cannot be read: {error}")),
     };
-    let index = super::hmi_authoring::declarations::Declarations::read(&project.sources);
+    let index =
+        super::hmi_authoring::declarations::Declarations::read(&project.sources, project.profile);
     let mut placed = serde_json::Map::new();
     for object in &page.objects {
         if object.kind != PLACED_FACEPLATE {

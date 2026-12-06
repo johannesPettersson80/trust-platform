@@ -968,6 +968,19 @@ Planned with the user on 3 October 2026.
    - bindings use runtime instance paths, for example `FeedArea.P101.Running`;
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
+   - a path names a member whatever access specifier its declaration gives it: `PUBLIC`, `PRIVATE`,
+     `PROTECTED` or `INTERNAL` (IEC 61131-3 Ed.3 §6.6.5.10 for a class, §6.6.7.7 for a function
+     block), so a function block's or class's `VAR` without an access specifier, which is not
+     `PUBLIC` under the IEC rules, is named as its `VAR PUBLIC` is. An access specifier says from
+     where code may name a member, and the standard says nothing of an HMI, which reads and writes
+     an instance's variables from outside the program. CODESYS exports an instance's local variables
+     as symbols unless they are hidden: its help for `{attribute 'hide_all_locals'}` says the hidden
+     ones "are hidden in the symbol configuration and therefore cannot be exported as symbols" (item
+     1 says what hiding does here). The same holds for a property of the next bullet. A path names
+     no `VAR_EXTERNAL` member, which names a global that the instance does not hold (a path names
+     the global itself), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
+     editor's picker and checks left out every `PRIVATE` and `PROTECTED` member, which
+     `trust-runtime hmi check`, deployment and the runtime's display named;
    - a path may name a property of a function block or class instance whose GET only returns one of
      its block's variables, one the block declares or one it inherits (`Setpoint := Position;`):
      the program keeps it as an alias of that variable, as CODESYS monitors such a property
@@ -1015,12 +1028,18 @@ Planned with the user on 3 October 2026.
    problems under Problems, each with its fix where the editor has one (refined on 7 October
    2026). Continuous checks use declarations and component definitions, without constructing or
    executing a runtime. Explicit Build and deployment retain full program checks.
-   The continuous checks and the variable picker read the edited declarations with the runtime's
-   own rules: a property is a variable where the program keeps it as an alias (item 2), and a
-   write is refused where the runtime's check refuses it, for its reason and in its words, so the
-   editor and `trust-runtime hmi check` list the same problems for a page. Until 5 December 2026
-   (checklist G415) the editor kept rules of its own: it refused a write to every property and to
-   a function block's public variable, and took a read binding to a property whose GET computes.
+   The continuous checks and the variable picker read the edited declarations under the project's
+   `vendor_profile`, as its build reads them (specification 14 §6.6.2), and with the runtime's own
+   rules: a member is named whatever its access specifier, a property is a variable where the
+   program keeps it as an alias (item 2), and a binding to a value of a kind its property does not
+   take, and a write, are refused where the runtime's check refuses them, for the runtime's reasons
+   and in its words, so the editor and `trust-runtime hmi check` list the same problems for a page.
+   Until 5 December 2026 (checklist G415) the editor kept rules of its own: it refused a write to
+   every property and to a function block's public variable, and took a read binding to a property
+   whose GET computes. Until 5 December 2026 (checklist G458) it also read the declarations under
+   the IEC rules in every project, left out every `PRIVATE` and `PROTECTED` member, said that one
+   was "not declared yet", and refused a value of another kind in words of its own ("`P` has
+   incompatible type `T`").
 7. **Edited and deployed programs:**
    - the editor checks bindings against the edited program;
    - Deploy checks them against the running program (§16.2);
