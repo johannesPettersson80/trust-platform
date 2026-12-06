@@ -10,7 +10,7 @@ zenoh-link-tls take.
 
 This directory is the crates.io package of tiny_http 0.12.0 (upstream commit `212b1c45`, `.cargo_vcs_info.json`),
 patched in for the root and the fuzz workspaces (`[patch.crates-io]`). Its `Cargo.lock` and `.github/` were removed,
-since no lock or workflow of this crate is read here. Three files differ from the package:
+since no lock or workflow of this crate is read here. Four files differ from the package:
 
 - `Cargo.toml`: rustls 0.23.46 without its default features, with the aws-lc-rs provider that every rustls
   configuration of truST names (specification 11 §6.9.6), and no rustls-pemfile.
@@ -21,6 +21,16 @@ since no lock or workflow of this crate is read here. Three files differ from th
 - `src/lib.rs`: `#![allow(warnings)]` in place of `#![deny(rust_2018_idioms)]`. Cargo caps the lints of a crates.io
   dependency (`--cap-lints allow`) but not of a path dependency, and the workspace builds with `-D warnings`, which
   failed on upstream's unused imports on Windows and an unused trait. `#![forbid(unsafe_code)]` stays.
+- `src/util/task_pool.rs`: upstream's fix of a burst of connections, pull request
+  [tiny-http/tiny-http#291](https://github.com/tiny-http/tiny-http/pull/291) at `cb5b83100f7c`, unmerged on 6 December
+  2026, applied unchanged. The pool reads each connection on a thread of its own and starts four idle threads; `spawn`
+  added a thread only when no thread was idle, and a woken thread counts as idle until it takes the queue's lock again,
+  so six connections accepted before the woken threads ran left the last two unread while the first four stayed open
+  (checklist G474: a browser's page waited forever for two of its files). With the fix, `spawn` adds a thread when the
+  idle threads are no more than the queued tasks. Its unit test runs in
+  `crates/trust-runtime/tests/web_dispatch_hol_probe.rs`, which includes this file, since this crate is outside the
+  workspace.
 
-To take a later tiny_http, compare its `src/ssl/rustls.rs`, its `src/lib.rs` and its rustls version with these changes; when a
+To take a later tiny_http, compare its `src/ssl/rustls.rs`, its `src/lib.rs`, its `src/util/task_pool.rs` (keep #291's fix
+until a release has it) and its rustls version with these changes; when a
 release takes rustls 0.23 or later, remove this directory and the two `[patch]` entries.

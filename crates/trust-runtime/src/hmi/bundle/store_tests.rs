@@ -129,3 +129,63 @@ fn a_read_never_sees_a_bundle_half_switched() {
     }
     std::fs::remove_dir_all(root).ok();
 }
+
+/// Specification 39 §16.4 items 3 and 6: a rollback of the project selects another deployment,
+/// whose folder holds its own bundles. A read that comes while the folder switches waits for the
+/// switch, then reads the deployment it selected. Catches a switch that reads do not wait for, so
+/// that a read could take one deployment's files beside another's.
+#[cfg(unix)]
+#[test]
+fn a_read_waits_while_the_project_folder_switches() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let (one, two) = (bundle("One"), bundle("Two"));
+    let deployments = trust_test_support::unique_temp_path("trust-hmi-store-switch");
+    for (name, bundle) in [("first", &one), ("second", &two)] {
+        let folder = deployments.join(name);
+        std::fs::create_dir_all(&folder).expect("a deployment");
+        bundle.write(&folder).expect("its bundle");
+    }
+    let current = deployments.join("current");
+    std::os::unix::fs::symlink(deployments.join("second"), &current).expect("current");
+    let store = Arc::new(BundleStore::new(current.clone()));
+    let (entered, switching) = channel();
+    let (release, released) = channel::<()>();
+    let switcher = {
+        let store = store.clone();
+        let first = deployments.join("first");
+        std::thread::spawn(move || {
+            store.switch_folder(|| {
+                entered.send(()).expect("the switch has begun");
+                released.recv().expect("released");
+                // One rename replaces the link, as the program store's rollback replaces it.
+                let next = current.with_file_name("current.next");
+                std::os::unix::fs::symlink(&first, &next).expect("the new link");
+                std::fs::rename(&next, &current).expect("the link replaced");
+            });
+        })
+    };
+    switching.recv().expect("the switch has begun");
+    let (sent, read) = channel();
+    let reader = {
+        let store = store.clone();
+        std::thread::spawn(move || sent.send(store.read(HmiBundle::read)).expect("sent"))
+    };
+    assert!(
+        read.recv_timeout(Duration::from_millis(200)).is_err(),
+        "a read while the folder switches waits for the switch"
+    );
+    release.send(()).expect("release");
+    let after = read
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the read ends once the folder has switched")
+        .expect("readable");
+    assert_eq!(
+        after, one,
+        "the read takes the deployment that the switch selected"
+    );
+    switcher.join().expect("the switch");
+    reader.join().expect("the read");
+    std::fs::remove_dir_all(deployments).ok();
+}

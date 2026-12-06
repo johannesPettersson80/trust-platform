@@ -168,7 +168,8 @@ overrides, as in CODESYS, which has no such keyword. A `FINAL` method cannot be
 overridden, and a `FINAL` function block cannot be extended. An `ABSTRACT`
 function block cannot be instantiated: it is a base for others, and a block
 that extends it implements each of its `ABSTRACT` methods unless it is
-`ABSTRACT` too.
+`ABSTRACT` too. An `ABSTRACT` method has no statements, since it has no
+implementation of its own, and `SUPER` cannot call it.
 
 Used in OSCAT OOP for two cases:
 

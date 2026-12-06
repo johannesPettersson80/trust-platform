@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::hmi::binding_checks::running_tests::running;
+use crate::hmi::binding_checks::RunningProgram;
 
 const RUNNING: &str = "PROGRAM Main\nVAR\n    Level : REAL;\nEND_VAR\nEND_PROGRAM\n";
 const RENAMED: &str = "PROGRAM Main\nVAR\n    Height : REAL;\nEND_VAR\nEND_PROGRAM\n";
@@ -49,9 +50,10 @@ fn no_installation_is_checked_until_the_web_server_serves_the_hmi() {
     let (_renamed, renamed) = running(RENAMED);
     let exchange = HmiExchange::default();
     assert_eq!(
-        exchange
-            .program_change
-            .broken(&RunningProgram::new(renamed.image()), Some(&running_image)),
+        exchange.program_change.broken(
+            &RunningProgram::new(renamed.image()),
+            Some(&RunningProgram::new(running_image.image()))
+        ),
         Ok(Vec::new())
     );
 }
@@ -72,7 +74,10 @@ fn the_served_check_lists_the_bindings_the_new_program_breaks_and_no_old_problem
     let (_renamed, renamed) = running(RENAMED);
     let broken = exchange
         .program_change
-        .broken(&RunningProgram::new(renamed.image()), Some(&running_image))
+        .broken(
+            &RunningProgram::new(renamed.image()),
+            Some(&RunningProgram::new(running_image.image())),
+        )
         .expect("the check runs");
     assert_eq!(broken.len(), 1, "{broken:?}");
     assert_eq!(
@@ -83,7 +88,7 @@ fn the_served_check_lists_the_bindings_the_new_program_breaks_and_no_old_problem
     assert_eq!(
         exchange.program_change.broken(
             &RunningProgram::new(running_image.image()),
-            Some(&running_image)
+            Some(&RunningProgram::new(running_image.image()))
         ),
         Ok(Vec::new())
     );

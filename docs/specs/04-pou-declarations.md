@@ -406,7 +406,15 @@ END_FUNCTION_BLOCK
       that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
       (`E208` at the block's name). Unlike an abstract class, an abstract block
       need not declare an abstract method: it may implement every method and be
-      a base that is not instantiated, as `FB_Device` in `libraries/plant` is.
+      a base that is not instantiated, as `FB_Device` in `libraries/plant` is;
+    - an `ABSTRACT` method "is abstract" (Table 48, row 8): it has no
+      implementation, and the classes and blocks that derive from its owner
+      implement it (§6.6.5.8.3). Its body therefore holds no statement, an
+      empty statement (`;`) and comments being none, and no call through
+      `SUPER` or `SUPER^` reaches it, as `SUPER` "offers access to methods of
+      the base class implementation" by static name binding (§6.6.5.7.3): an
+      error (`E202`) at the statements or at the method's name, in a class as
+      in a block.
 
     Under a CODESYS `vendor_profile` (specification 14) a block's method
     overrides an inherited method of the same name without `OVERRIDE`, as
@@ -650,7 +658,8 @@ END_CLASS
 
 ```
 CLASS ABSTRACT BaseController
-  METHOD PUBLIC ABSTRACT Execute;
+  METHOD PUBLIC ABSTRACT Execute
+  END_METHOD
 END_CLASS
 
 CLASS FINAL SpecificController EXTENDS BaseController
@@ -914,7 +923,7 @@ END_METHOD
 |----------|-------------|
 | `OVERRIDE` | Overrides an inherited method of a base class or function block |
 | `FINAL` | Cannot be overridden in derived classes or function blocks |
-| `ABSTRACT` | No implementation, must be overridden |
+| `ABSTRACT` | No implementation, must be overridden; holds no statement, and `SUPER` does not call it (section 3, rule 10) |
 
 ```
 CLASS Base
@@ -1209,7 +1218,18 @@ END_VAR
 ### Rules
 
 1. Namespaces can be nested
-2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66)
+2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66).
+   A directive enables the namespaces it names "in the enclosing namespace resp. POU" (§6.9.4), so it
+   applies to the whole of the namespace, POU or file that holds it. A namespace's directives follow
+   its name, before its declarations (Annex A, `Namespace_Decl`), and a directive after one of them is
+   a syntax error. A file's directives stand before its declarations too (Annex A, `POU_Decl`), but a
+   directive that a file holds after a declaration is accepted, and it applies to every declaration
+   of the file all the same, in the file itself as in every file that reads one of its types
+   (rule 5), as the compiler reads it (docs/IEC_DECISIONS.md, 2026-12-06). (Until 6 December 2026,
+   checklist G461, the checks of the file itself applied such a directive only to some of the
+   declarations before it: a structure's base written before it could not be resolved, and a
+   variable of a type named like a standard block, `TON`, written before it named the standard
+   block, where the compiler built the block that the directive brings in.)
 3. USING brings names from the referenced namespace into scope (direct members only)
 4. Qualified names can always be used
 5. A one-part type name names its nearest declaration (IEC 61131-3 Ed.3 §6.9.1, §6.9.3, §6.9.4, Table 65

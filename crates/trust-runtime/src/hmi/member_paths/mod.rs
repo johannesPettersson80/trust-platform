@@ -9,7 +9,7 @@
 use indexmap::IndexMap;
 use smol_str::SmolStr;
 use trust_hir::symbols::ParamDirection;
-use trust_runtime_core::native::image::NONE;
+use trust_runtime_core::native::image::{Image, NONE};
 
 use crate::harness::Declarations;
 use crate::memory::VariableStorage;
@@ -127,14 +127,18 @@ fn is_identifier(name: &str) -> bool {
 /// their declared bounds, matched without regard to case (IEC 61131-3 §6.1.2). `None` for a path
 /// that names nothing, a remote path among them.
 pub fn locate_member(path: &MemberPath, program: &dyn ProgramRead) -> Option<Located> {
-    let image = program.program_image();
-    // A path starts at a global or a program instance (§7.2), never at a program's variable by
-    // its own name.
-    let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
-    if root.parent != NONE || root.area == 0 {
+    if !starts_at_a_root(&program.program_image(), path) {
         return None;
     }
     program.locate(&located_text(path)).ok()
+}
+
+/// Whether `path` starts where a path may start in the running program `image` (§7.2): at a
+/// global or a program instance, never at a program's variable by its own name.
+pub(crate) fn starts_at_a_root(image: &Image<'_>, path: &MemberPath) -> bool {
+    image
+        .find_symbol(&path.root.to_ascii_uppercase())
+        .is_some_and(|(_, root)| root.parent == NONE && root.area != 0)
 }
 
 /// The value at `path` in the running program; `None` for a path that names nothing, and for an

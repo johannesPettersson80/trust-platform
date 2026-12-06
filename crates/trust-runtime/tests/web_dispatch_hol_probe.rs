@@ -376,3 +376,63 @@ fn saturated_body_lane_rejects_promptly_without_blocking_hmi_and_recovers() {
         thread::sleep(Duration::from_millis(25));
     }
 }
+
+/// Specification 11, "Every connection is read": a browser opens up to six connections to one
+/// server at once. Worked by hand: a new server, idle for 100 ms as a browser that opens a page
+/// finds it, reads its connections with four idle threads; six connections opened at once and held
+/// open each send `GET /ide`, and each is answered `HTTP/1.1 200` within 5 s, in each of three
+/// rounds on a new server. Catches a pool that leaves the last connections of a burst unread while
+/// the first ones stay open (until 6 December 2026, checklist G474: tiny_http 0.12.0's pool left
+/// one or two of them unanswered in 24 of 30 such rounds on the builder).
+#[test]
+fn a_burst_of_six_held_connections_is_each_answered() {
+    for round in 0..3 {
+        let base = start_test_server(control_state("PROGRAM Main\nEND_PROGRAM\n"));
+        let addr = base
+            .strip_prefix("http://")
+            .expect("test server base should be http");
+        // The pause lets the threads that served the readiness check fall idle; threads that have
+        // just run wake at once and hide a pool that miscounts its idle threads.
+        thread::sleep(Duration::from_millis(100));
+        let mut streams: Vec<TcpStream> = (0..6)
+            .map(|_| TcpStream::connect(addr).expect("connect"))
+            .collect();
+        for stream in &mut streams {
+            write!(
+                stream,
+                "GET /ide HTTP/1.1\r\nHost: {addr}\r\nConnection: keep-alive\r\n\r\n"
+            )
+            .expect("send the request");
+        }
+        let answers: Vec<String> = streams
+            .iter_mut()
+            .map(|stream| {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("set the read timeout");
+                let mut status = [0_u8; 12];
+                match stream.read_exact(&mut status) {
+                    Ok(()) => String::from_utf8_lossy(&status).into_owned(),
+                    Err(error) => format!("no answer: {error}"),
+                }
+            })
+            .collect();
+        assert_eq!(
+            answers,
+            vec!["HTTP/1.1 200"; 6],
+            "round {round}: each held connection is answered"
+        );
+    }
+}
+
+/// The threads that read the web server's connections: tiny_http's `TaskPool`
+/// (`third_party/tiny_http/src/util/task_pool.rs`), which reads each open connection on a thread of
+/// its own. The vendored tiny_http is outside the workspace (`third_party/tiny_http/VENDORED.md`), so
+/// the pool's own unit test runs here: upstream's
+/// `a_burst_of_blocking_jobs_does_not_reserve_an_idle_worker_twice`, in which each connection of a
+/// burst that stays open is read (specification 11, "Every connection is read";
+/// tiny-http/tiny-http#291). The vendored code keeps upstream's form and lints.
+#[rustfmt::skip]
+#[allow(warnings, clippy::all, clippy::pedantic)]
+#[path = "../../../third_party/tiny_http/src/util/task_pool.rs"]
+mod task_pool;

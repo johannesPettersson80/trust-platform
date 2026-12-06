@@ -2,7 +2,7 @@
 //! through `POST /api/deploy` and the active HMI's bindings: the image it brings is checked, never
 //! its sources; the bindings it breaks refuse it, and no problem the active bundle has already; an
 //! updated bundle comes with it; broken bindings may be accepted; what cannot be read is refused;
-//! and the check comes before the resource's state.
+//! and the check comes after the deployment's own checks and before the resource's state.
 
 use super::*;
 
@@ -280,6 +280,55 @@ fn a_program_deployment_that_passes_the_bindings_waits_for_a_stopped_resource() 
     );
 }
 
+/// Specification 11, `POST /api/deploy`, and specification 39 §16.4 item 6: the HMI's bindings are
+/// judged last, after the deployment's own checks, which a deployment answers whatever the state of
+/// the resource. The runtime's installed policy requires signed deployments, and its program runs.
+/// The unsigned deployment of `RENAMED`, which breaks a binding of the active bundle, the same one
+/// accepting the broken bindings, and the check of the first are each answered with the policy's
+/// refusal, and nothing is written. Catches the bindings judged first (409 with `broken`), the
+/// state looked at before the signature (`resource_not_running`), and a check that answers
+/// otherwise than the deployment (checklist G446).
+#[test]
+fn the_bindings_are_judged_after_the_deployments_own_checks() {
+    let signed_deploys = format!(
+        "{RUNTIME_TOML}\n[runtime.deploy]\nrequire_signed = true\nkeyring_path = \"security/deploy-keys.toml\"\n"
+    );
+    let plant = plant_configured(
+        "program-signed-policy",
+        WebAuthMode::Local,
+        None,
+        &signed_deploys,
+    );
+    let deployment = json!({
+        "program_tpi_b64": image_of(RENAMED),
+        "sources": [{ "path": "src/main.st", "content": RENAMED }],
+    });
+    let mut accepting = deployment.clone();
+    accepting["accept_broken_bindings"] = json!(true);
+    let policy = "signed deploy required by runtime.deploy.require_signed";
+    for (route, body) in [
+        ("/api/deploy", &deployment),
+        ("/api/deploy", &accepting),
+        ("/api/deploy/check", &deployment),
+    ] {
+        let (status, answer, _) = post(&plant.running.base, route, body.clone(), &[]);
+        assert_eq!(status, 200, "{route}: {answer}");
+        assert_eq!(answer["ok"], json!(false), "{route}: {answer}");
+        assert!(
+            answer["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(policy)),
+            "{route}: {answer}"
+        );
+        assert_eq!(answer.get("broken"), None, "{route}: {answer}");
+        assert_eq!(answer.get("error_code"), None, "{route}: {answer}");
+    }
+    assert!(
+        !plant_root(&plant).join("src/main.st").exists(),
+        "nothing is written"
+    );
+}
+
 /// Adds two problems to the active bundle of `plant` that no deployment causes: a page that binds
 /// `Main.Gone`, which the running program lacks, and one that binds `Owner:Main.Level`, a value of a
 /// runtime that has declared nothing (specification 39 §20, cross-runtime operation contract
@@ -457,14 +506,16 @@ fn holding_no_program(name: &str) -> (std::path::PathBuf, Running) {
 
 /// Specification 39 §16.4 item 6: an updated bundle that comes without an image is checked against
 /// the running program, so while the runtime holds no program it is refused with 503 and the
-/// active bundle stays. Catches such a bundle activated unchecked.
+/// active bundle stays. The deployment brings the runtime's I/O configuration, as one that passes
+/// its own checks does, since the bundle is judged after them (specification 11). Catches such a
+/// bundle activated unchecked.
 #[test]
 fn an_updated_bundle_without_an_image_is_refused_while_the_runtime_holds_no_program() {
     let (_root, running) = holding_no_program("program-bundle-no-program");
     let (status, answer, _) = post(
         &running.base,
         "/api/deploy",
-        json!({ "hmi": bundle("Second", "Main.Level").to_json() }),
+        json!({ "hmi": bundle("Second", "Main.Level").to_json(), "io_toml": IO_TOML }),
         &[],
     );
     assert_eq!(status, 503, "{answer}");
@@ -495,4 +546,33 @@ fn a_deployment_into_a_runtime_that_holds_no_program_breaks_no_binding() {
     assert_eq!(answer["ok"], json!(true), "{answer}");
     assert_eq!(answer["broken"], json!([]), "{answer}");
     assert!(root.join("program.tpi").exists(), "the image was written");
+}
+
+/// Specification 34 STATE-08: a `restart` queued while the resource is Stopped starts the program
+/// again, as in a runtime that `trust-runtime run` starts. Worked by hand: the program is stopped,
+/// `POST /api/control` with a cold `restart` answers that the restart is queued, and the resource
+/// runs again within 5 s. Catches a harness whose runner never reads the restart that the control
+/// requests queue (until 6 December 2026, checklist G473, so no test of this harness could see a
+/// stopped program start again after a rollback or a deployment).
+#[test]
+fn a_stopped_program_starts_again_when_a_restart_is_queued() {
+    let plant = plant("restart-stopped", WebAuthMode::Local, None);
+    stop_program(&plant.running);
+    let (status, answer, _) = post(
+        &plant.running.base,
+        "/api/control",
+        json!({"id": 1, "type": "restart", "params": {"mode": "cold"}}),
+        &[],
+    );
+    assert_eq!((status, &answer["ok"]), (200, &json!(true)), "{answer}");
+    assert_eq!(answer["result"]["status"], json!("restart queued"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while plant.running.handle.state() != trust_runtime::scheduler::ResourceState::Running {
+        assert!(
+            Instant::now() < deadline,
+            "the program starts again: {:?}",
+            plant.running.handle.state()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

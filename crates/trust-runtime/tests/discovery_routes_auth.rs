@@ -229,6 +229,22 @@ fn json_body(body: &str) -> Value {
     serde_json::from_str(body).expect("json body")
 }
 
+/// The answer to a probe whose address the probe refuses (specification 11, runtime discovery).
+fn invalid_url() -> Value {
+    json!({
+        "ok": false,
+        "error": "invalid url",
+        "hint": "give a host name or an IP address, with an optional port such as \
+                 192.168.1.20:8080, or an http:// or https:// URL without a path",
+    })
+}
+
+/// The answer to a probe of `origin`, another runtime, that nothing answers there (specification
+/// 11, runtime discovery).
+fn unreachable(origin: &str) -> Value {
+    json!({ "ok": false, "error": "unreachable", "origin": origin, "this_runtime": false })
+}
+
 // Specification 11, runtime discovery: `/api/discovery` and `/api/probe` require the same web
 // authentication as the other routes. It would catch a route that answers an unauthenticated
 // request with its payload, or an authenticated request with a refusal.
@@ -255,10 +271,7 @@ fn discovery_and_probe_routes_require_web_auth() {
     );
     let (status, body) = post(&base, "/api/probe", Some(WEB_TOKEN), probe.as_str());
     assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        json_body(&body),
-        json!({"ok": false, "error": "unreachable"})
-    );
+    assert_eq!(json_body(&body), unreachable("http://127.0.0.1:1"));
 }
 
 // Specification 11, runtime discovery: `/api/probe` accepts exactly `POST /api/probe` with its
@@ -301,10 +314,7 @@ fn probe_takes_credentials_in_the_body() {
         .as_str(),
     );
     assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        json_body(&body),
-        json!({"ok": false, "error": "unreachable"})
-    );
+    assert_eq!(json_body(&body), unreachable("http://127.0.0.1:1"));
 
     let (status, _) = post(&base, "/api/probe", Some(WEB_TOKEN), "{}");
     assert_eq!(status, 400, "a body without a target is malformed");
@@ -312,13 +322,12 @@ fn probe_takes_credentials_in_the_body() {
         &base,
         "/api/probe",
         Some(WEB_TOKEN),
-        json!({"url": "127.0.0.1:8080"}).to_string().as_str(),
+        json!({"url": "127.0.0.1:8080/api/control"})
+            .to_string()
+            .as_str(),
     );
     assert_eq!(status, 400, "{body}");
-    assert_eq!(
-        json_body(&body),
-        json!({"ok": false, "error": "invalid url"})
-    );
+    assert_eq!(json_body(&body), invalid_url());
 }
 
 #[path = "discovery_routes_auth/probe_admission.rs"]

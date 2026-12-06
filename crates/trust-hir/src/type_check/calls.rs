@@ -239,6 +239,7 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                             format!("'{}' is not callable", name),
                         );
                     };
+                    self.check_super_call_target(base, member, resolved.id, &name);
 
                     self.check_call_arguments(call_target.param_owner, &call_target.kind, node);
                     return self.checked_call_result_type(node, &call_target);
@@ -287,6 +288,29 @@ impl<'a, 'b> CallChecker<'a, 'b> {
 
         self.checker
             .legacy_suppressed_type(DiagnosticCode::CannotResolve, callee.text_range())
+    }
+
+    /// A call through `SUPER` or `SUPER^` runs the base's own method, not the instance's override,
+    /// so it cannot reach an `ABSTRACT` method, which has no implementation (IEC 61131-3 Ed.3 Table
+    /// 48, row 8; specification 04, rule 10 of section 3): an error (`E202`) at the method's name,
+    /// under every profile.
+    fn check_super_call_target(
+        &mut self,
+        receiver: &SyntaxNode,
+        member: &SyntaxNode,
+        method: SymbolId,
+        name: &str,
+    ) {
+        let abstract_method = self.checker.symbols.get(method).is_some_and(|symbol| {
+            matches!(symbol.kind, SymbolKind::Method { .. }) && symbol.modifiers.is_abstract
+        });
+        if abstract_method && is_super(receiver) {
+            self.checker.diagnostics.error(
+                DiagnosticCode::InvalidOperation,
+                member.text_range(),
+                format!("SUPER cannot call ABSTRACT method '{name}', which has no implementation"),
+            );
+        }
     }
 
     pub(super) fn check_call_arguments(

@@ -28,6 +28,11 @@ mod program_deploy;
 #[path = "web_hmi_deploy/deploy_audit.rs"]
 mod deploy_audit;
 
+// A program store keeps its deployments behind symbolic links, which the test makes as Unix does.
+#[cfg(unix)]
+#[path = "web_hmi_deploy/project_rollback.rs"]
+mod project_rollback;
+
 const PROGRAM: &str =
     "PROGRAM Main\nVAR\n    Level : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
 
@@ -66,9 +71,19 @@ const IO_TOML: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
 const RUNTIME_TOML: &str = "[bundle]\nversion = 1\n\n[resource]\nname = \"Cpu\"\ncycle_interval_ms = 100\n\n[runtime.control]\nendpoint = \"tcp://127.0.0.1:0\"\nmode = \"production\"\ndebug_enabled = false\nauth_token = \"t\"\n\n[runtime.log]\nlevel = \"info\"\n\n[runtime.retain]\nmode = \"none\"\nsave_interval_ms = 1000\n\n[runtime.watchdog]\nenabled = false\ntimeout_ms = 5000\naction = \"halt\"\n\n[runtime.fault]\npolicy = \"halt\"\n\n[runtime.web]\nenabled = true\nlisten = \"127.0.0.1:0\"\nauth = \"local\"\ntls = false\n\n[runtime.tls]\nmode = \"disabled\"\n";
 
 fn plant(name: &str, auth: WebAuthMode, token: Option<&str>) -> Plant {
+    plant_configured(name, auth, token, RUNTIME_TOML)
+}
+
+/// A plant as [`plant`] makes one, whose installed runtime configuration is `runtime_toml`.
+fn plant_configured(
+    name: &str,
+    auth: WebAuthMode,
+    token: Option<&str>,
+    runtime_toml: &str,
+) -> Plant {
     let root = project(
         name,
-        &[("runtime.toml", RUNTIME_TOML), ("io.toml", IO_TOML)],
+        &[("runtime.toml", runtime_toml), ("io.toml", IO_TOML)],
     );
     bundle("First", "Main.Level")
         .write(&root)

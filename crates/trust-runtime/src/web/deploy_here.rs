@@ -19,7 +19,7 @@ use super::deploy_audit::{self, short, Asked};
 use super::hmi_display::trends::share_trended_paths;
 use super::hmi_program_check::{check_program_change, ProgramCheck};
 use super::models::RollbackRequest;
-use crate::control::hmi_ports::hmi_exchange;
+use crate::control::hmi_ports::{checked_image, hmi_exchange};
 use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::bundle::store::BundleStore;
@@ -139,13 +139,9 @@ impl ThisRuntime<'_> {
     /// while the resource is Stopped, short of what writing the files can refuse. It writes nothing
     /// and restarts nothing.
     pub(super) fn check(&self, payload: &DeployRequest) -> (u16, Value) {
-        let bundle_root = match self.admitted(payload) {
-            Ok(admitted) => admitted.bundle_root,
-            Err(refused) => return refused.answer,
-        };
-        match check_deploy(bundle_root, payload) {
-            Ok(()) => (200, json!({ "ok": true })),
-            Err(error) => (200, json!({ "ok": false, "error": error.to_string() })),
+        match self.admitted(payload) {
+            Ok(_) => (200, json!({ "ok": true })),
+            Err(refused) => refused.answer,
         }
     }
 
@@ -185,8 +181,17 @@ impl ThisRuntime<'_> {
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
             return (200, refusal);
         }
-        match apply_rollback(bundle_root.parent().unwrap_or(bundle_root)) {
+        // The deployment that the rollback selects holds the HMI bundles that ran with it
+        // (specification 39 §16.4 items 3 and 6): its links change under the lock that every HMI
+        // read takes, and the open pages and the trends then learn of its bundle, as at an
+        // activation.
+        let rolled = self
+            .hmi_store
+            .switch_folder(|| apply_rollback(bundle_root.parent().unwrap_or(bundle_root)));
+        match rolled {
             Ok(result) => {
+                self.hmi_generation.fetch_add(1, Ordering::AcqRel);
+                share_trended_paths(self.hmi_store, &hmi_exchange(self.control_state));
                 if let Some(restart) = payload.restart.as_deref() {
                     let hold = held.taken().or(payload.hold.as_deref());
                     self.restart(restart, hold, request_token);
@@ -213,9 +218,13 @@ impl ThisRuntime<'_> {
         );
     }
 
-    /// The deployment of `payload` as this runtime admits it, or its refusal in any state: a
-    /// runtime without a project folder, an HMI bundle that cannot be read, or a program that
-    /// breaks the HMI's bindings (specification 39 §16.4 item 6).
+    /// The deployment of `payload` as this runtime admits it, or its refusal in any state, in this
+    /// order (specification 11, `POST /api/deploy`): a runtime without a project folder, an HMI
+    /// bundle or a program image that cannot be read, the deployment's own checks
+    /// ([`check_deploy`]: its configuration, the signature policy in force, its files and the
+    /// admission of its program), and last a program that breaks the HMI's bindings, so that a
+    /// deployment refused for another reason is refused for that reason (specification 39 §16.4
+    /// item 6).
     fn admitted(&self, payload: &DeployRequest) -> Result<Admitted<'_>, Refused> {
         let refused = |status, body, hmi| Refused {
             answer: (status, body),
@@ -233,20 +242,32 @@ impl ThisRuntime<'_> {
             }
         };
         let version = hmi.as_ref().map(HmiBundle::short_version);
-        match check_program_change(
+        let bindings = match check_program_change(
             payload,
             hmi,
-            self.control_state.program_image().as_deref(),
+            &checked_image(self.control_state),
             self.hmi_store,
             self.hmi_access,
             &hmi_exchange(self.control_state).remote_values.catalogue(),
         ) {
+            ProgramCheck::Unreadable { status, body } => {
+                return Err(refused(status, body, version))
+            }
+            bindings => bindings,
+        };
+        if let Err(error) = check_deploy(bundle_root, payload) {
+            let body = json!({ "ok": false, "error": error.to_string() });
+            return Err(refused(200, body, version));
+        }
+        match bindings {
             ProgramCheck::Proceed { hmi, broken } => Ok(Admitted {
                 bundle_root,
                 hmi,
                 broken,
             }),
-            ProgramCheck::Refuse { status, body } => Err(refused(status, body, version)),
+            ProgramCheck::Unreadable { status, body } | ProgramCheck::Refuse { status, body } => {
+                Err(refused(status, body, version))
+            }
         }
     }
 }

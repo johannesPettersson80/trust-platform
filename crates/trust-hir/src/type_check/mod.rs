@@ -312,6 +312,18 @@ fn is_this_or_super(node: &SyntaxNode) -> bool {
     matches!(node.kind(), SyntaxKind::ThisExpr | SyntaxKind::SuperExpr)
 }
 
+/// Whether `node` is `SUPER` or CODESYS's `SUPER^`, which names the same (specification 04).
+fn is_super(node: &SyntaxNode) -> bool {
+    match node.kind() {
+        SyntaxKind::SuperExpr => true,
+        SyntaxKind::DerefExpr => node
+            .children()
+            .next()
+            .is_some_and(|inner| inner.kind() == SyntaxKind::SuperExpr),
+        _ => false,
+    }
+}
+
 fn last_expression_child(node: &SyntaxNode) -> Option<SyntaxNode> {
     node.children()
         .filter(|child| is_expression_kind(child.kind()))

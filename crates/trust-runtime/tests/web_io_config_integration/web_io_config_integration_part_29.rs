@@ -105,9 +105,11 @@ fn a_body_one_byte_over_a_routes_limit_is_refused_and_nothing_acts() {
 
 /// §6.9.7: `POST /api/deploy` carries a program image of up to 64 MiB as base64, an HMI bundle and
 /// the sources, so its limit is 256 MiB. A deployment of nothing, `{}` and spaces, one byte over
-/// 1 MiB is parsed and reaches the resource state, which refuses it; one byte over 256 MiB is
-/// refused with 413. Catches the general 1 MiB limit on the deployment, which would refuse a
-/// program whose image is larger than about 750 KiB, and a deployment read without a limit.
+/// 1 MiB is parsed and refused by the deployment's own checks, as this project has no
+/// `runtime.toml` for its preflight to read (specification 11, `POST /api/deploy`); one byte over
+/// 256 MiB is refused with 413. Catches the general 1 MiB limit on the deployment, which would
+/// refuse a program whose image is larger than about 750 KiB, and a deployment read without a
+/// limit.
 #[test]
 fn a_deployment_takes_a_body_of_up_to_256_mib() {
     let project = make_project("body-limit-deploy");
@@ -116,8 +118,14 @@ fn a_deployment_takes_a_body_of_up_to_256_mib() {
     let oversized = post_padded(&base, "/api/deploy", "{}", 256 * MIB + 1);
     let _ = std::fs::remove_dir_all(&project);
     assert_eq!(
-        (status, &answer["ok"], answer["error_code"].as_str()),
-        (200, &json!(false), Some("resource_not_running")),
+        (
+            status,
+            &answer["ok"],
+            answer["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("deploy preflight requires runtime.toml")),
+        ),
+        (200, &json!(false), true),
         "a deployment over 1 MiB: {answer}"
     );
     assert_eq!(

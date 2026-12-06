@@ -17,10 +17,10 @@ use super::hmi_operate::session_token;
 use super::http_post_policy::hmi_write_route;
 use super::pairing::PairingStore;
 use crate::config::WebAuthMode;
+use crate::control::hmi_ports::{checked_image, CheckedImage};
 use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::access::sessions::SessionStore;
-use crate::hmi::binding_checks::RunningProgram;
 use crate::hmi::bundle::checks::check_bundle_with_remote;
 use crate::hmi::bundle::store::{BundleStore, Versions};
 use crate::hmi::bundle::{HmiBundle, MAX_BYTES};
@@ -145,25 +145,25 @@ fn deploy(mut request: Request, ctx: &HmiDeployContext<'_>) {
         }
     };
     let version = bundle.short_version();
-    let Some(image) = ctx.control_state.program_image() else {
-        audit(
-            ctx,
-            "hmi.deploy",
-            &who,
-            Some(&version),
-            "refused",
-            "the running program cannot be read",
-        );
-        return respond(
-            request,
-            503,
-            &json!({ "ok": false, "error": "the running program cannot be read" }),
-        );
+    // While the resource is Stopped, the bundle is checked against the installed program, which
+    // its next start runs (§16.2 item 2).
+    let image = checked_image(ctx.control_state)
+        .and_then(|image| image.ok_or_else(|| "the running program cannot be read".to_string()));
+    let program = match image
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(CheckedImage::program)
+    {
+        Ok(program) => program,
+        Err(reason) => {
+            audit(ctx, "hmi.deploy", &who, Some(&version), "refused", &reason);
+            return respond(request, 503, &json!({ "ok": false, "error": reason }));
+        }
     };
     let problems = check_bundle_with_remote(
         &bundle,
         Catalogue::shipped(),
-        &RunningProgram::new(image.image()),
+        &program,
         &ctx.access.write,
         &ctx.control_state
             .resource

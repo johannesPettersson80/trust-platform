@@ -2258,13 +2258,23 @@ the binding list and the page permissions. Its version is the hash of its conten
    - every bound path exists, with a compatible type and direction;
    - every control is within the policy.
 
-   The running program is the image the runtime runs. The check reads the image's symbol and type
+   The running program is the image the runtime runs. While the resource is Stopped, it is the
+   installed program, the program image of the project folder, which the next start loads
+   (specification 34 STATE-08), and not the program that stopped: an installation or a deployment
+   changes the installed program while the resource is Stopped. So a bundle deployed between an
+   installation and the start is checked against the program that it will serve, and the next
+   installation is compared with the installed program (§16.4 item 6). A runtime that does not
+   load its program from the project folder, such as one embedded in another program, holds no
+   program image there, and its checks read the program that stopped. (Until 6 December 2026,
+   checklist G408, the checks read the program that stopped, so an installed program could start
+   with bindings that no check had seen.) The check reads the image's symbol and type
    tables (specification 44 §5.7, §5.8), through which the runtime reads and writes the program's
    values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
    It never compiles the project's source files: after the installation of an image built
    elsewhere they need not be the running program's sources, and an image need not hold its
-   sources (specification 44 §5.3). While the runtime holds no program, nothing can be checked,
-   and a bundle is refused.
+   sources (specification 44 §5.3). A type that the tables name through an alias (specification
+   44 §5.8) is its base type to every check, as it is to the program (IEC 61131-3 §6.4.4.9). While
+   the runtime holds no program, nothing can be checked, and a bundle is refused.
 3. **Atomic activation:** a bundle that passes every check is activated in one step, and the
    previous bundle is kept. The runtime's existing deployment mechanism (payload validation and
    atomic switch) is reused where it applies.
@@ -2371,7 +2381,9 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      they are and are not checked. An updated bundle that it carries is checked against the
      running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
      no program it is refused;
-   - the check runs before the resource's state is looked at, so a deployment that breaks
+   - the check runs after the deployment's other checks (specification 11, `POST /api/deploy`),
+     as an installation's does (below), so a deployment refused for another reason is refused
+     for that reason, and before the resource's state is looked at, so a deployment that breaks
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
@@ -2394,6 +2406,16 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
      `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
    - the runtime serves its HMI through its web server, so a runtime whose web server is off
      serves no HMI, and an installation into it has no bindings to check.
+
+   A rollback of the project (`POST /api/rollback`, specification 11) checks no binding. The
+   active bundle is the `hmi/` folder of the deployment that runs (item 3), and each deployment
+   starts from a copy of the one before it, its HMI folders included (specification 34 §11.2, the
+   computer's program store), so the rollback selects the previous deployment together with the
+   bundles that ran with it. Its links change under the lock that every HMI read takes, and then
+   the open pages are told of the active bundle (item 5) and the runtime keeps the values that its
+   trends show (§5.9 item 1), as after an activation. (Until 6 December 2026, checklist G408, the
+   pages were not told, and the runtime kept the trended values of the bundle that the rollback
+   left.)
 
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
@@ -3078,7 +3100,12 @@ specification that contradicts it.
    by one of its names or numbers, also for an input whose type is an alias of an enumeration,
    which has its base's values (IEC 61131-3 §6.4.4.9); and a text no longer than the input's
    `STRING[n]` or `WSTRING[n]` holds, else the command is refused before the call, never cut,
-   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5).
+   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5). A
+   command that fails several of these checks is refused for the first that fails in this order,
+   by the binding checks of `hmi check`, of a deployment and of the editor as by the runtime: the
+   instance implements the interface; the interface declares the method; the method takes inputs
+   only; it returns BOOL; each argument names an input; at most one takes the value the control
+   sends; each fixed value converts to its input's type and fits it.
 
 ### 21.3 Builder
 
