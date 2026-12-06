@@ -68,11 +68,10 @@ impl TypeChecker<'_> {
         match self.symbols.type_by_id(target) {
             Some(Type::Reference {
                 target: referenced, ..
-            })
-                if !matches!(
-                    self.symbols.type_by_id(self.resolve_alias_type(source)),
-                    Some(Type::Reference { .. } | Type::Null)
-                ) =>
+            }) if !matches!(
+                self.symbols.type_by_id(self.resolve_alias_type(source)),
+                Some(Type::Reference { .. } | Type::Null)
+            ) =>
             {
                 *referenced
             }
