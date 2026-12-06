@@ -67,6 +67,27 @@ variable := expression;
 2. Right side expression type must be compatible with left side type
 3. For structured types, both sides must be the same type
 4. Implicit type conversion follows defined rules (e.g., INT to REAL)
+5. Under a CODESYS `vendor_profile` (specification 14), `:=` into a
+   `REFERENCE TO` writes the variable the reference names, as `target^ :=
+   value` does, for any value but `NULL`: a value of the referenced type; an
+   instance given to a reference to a function block or class, which is copied
+   into the instance the reference names; and another reference of either
+   spelling, `REF(x)` among them, whose value is copied, so `ra := rb` is
+   `ra^ := rb^`. CODESYS copies a value whenever references are assigned with
+   `:=`, "no matter whether the reference is on the left, on the right, or on
+   both sides" (CODESYS help, Data Type: REFERENCE). Two references must still
+   have reference types that the assignment accepts (specification 02 §4.1),
+   as CODESYS checks "whether their base types match", and the copy must be a
+   valid assignment of the types they name: `rInt := rSint`, and a reference
+   to a derived function block assigned to a reference to its base, are
+   errors. `NULL` clears the reference, and `REF=` and an argument for a
+   `REFERENCE TO` input (§3.1) bind it. A write through a reference that names
+   nothing fails with a null reference at run time. A `REF_TO` keeps the IEC
+   meaning in every profile: a reference or `NULL` assigned to it rebinds it,
+   and only a value of the type it references is written through it. Under
+   the IEC rules `:=` rebinds a reference of either spelling
+   ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md)
+   DEV-031).
 
 ### Assignment Attempt (Section 6.6.6.7)
 
@@ -122,7 +143,9 @@ pointed-to value and never performs the `?=` checked-copy fallback.
   under the vendor rules: strings of any declared size are mutually
   bindable, and a derived `STRUCT` variable binds behind a base-`STRUCT`
   reference. Numeric widening never aliases — a `WORD` variable cannot bind
-  behind an `INT` reference. Pointer notation: `ref := REF(variable)`.
+  behind an `INT` reference. Pointer notation: `ref := REF(variable)` binds a
+  `REF_TO`, and a `REFERENCE TO` under the IEC rules; under a CODESYS
+  `vendor_profile` it copies into a `REFERENCE TO` (§2, rule 5).
 - `ref1 REF= ref2` rebinds `ref1` to the same storage as `ref2`; the two
   reference target types must be compatible in either direction.
 - `ref REF= NULL` (or the integer literal `0`) clears the reference; the
@@ -174,10 +197,13 @@ Shared rules:
   `fbDoIt_1(piInput := ADR(iValue))`. The actual must be a variable that
   `REF=` could bind: writable, not `CONSTANT`, and of the referenced type, with
   no implicit conversion; a value that names no variable is an error. A
-  reference, `NULL` or an instance given to such an input, any actual for a
-  `REF_TO` input, and every actual under the IEC rules, are taken as an
-  assignment takes them. A function block's input keeps its binding for a
-  later call that leaves the input out
+  reference given to such an input binds it to the variable the reference
+  names, `NULL` clears it and an instance binds it to that instance, as each
+  binds a `REF_TO`; any actual for a `REF_TO` input, and every actual under the
+  IEC rules, are taken as an assignment to a `REF_TO` takes them. The copy of
+  `:=` into a `REFERENCE TO` (§2, rule 5) is the assignment statement's alone.
+  A function block's input keeps its binding for a later call that leaves the
+  input out
   ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md)
   DEV-031).
 - A complete non-formal call supplies every declared input, output, and in-out

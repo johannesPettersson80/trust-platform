@@ -60,23 +60,17 @@ impl TypeChecker<'_> {
         true
     }
 
-    /// The type that an assignment of a value of `source` to a target of `target` copies into. A
-    /// reference target takes a value that is no reference and not `NULL` into the variable it
-    /// references, as only the CODESYS profile allows (DEV-031); a reference or `NULL` rebinds it.
+    /// The type that an assignment of a value of `source` to a target of `target` copies into: the
+    /// variable a reference names when the assignment writes through it, as only the CODESYS
+    /// profile does (`writes_through_reference`, DEV-031), else the target itself. A reference
+    /// that the assignment binds or rebinds copies nothing.
     fn copied_into(&self, target: TypeId, source: TypeId) -> TypeId {
-        let target = self.resolve_alias_type(target);
-        match self.symbols.type_by_id(target) {
+        let resolved = self.resolve_alias_type(target);
+        match self.symbols.type_by_id(resolved) {
             Some(Type::Reference {
                 target: referenced, ..
-            })
-                if !matches!(
-                    self.symbols.type_by_id(self.resolve_alias_type(source)),
-                    Some(Type::Reference { .. } | Type::Null)
-                ) =>
-            {
-                *referenced
-            }
-            _ => target,
+            }) if self.writes_through_reference(target, source) => *referenced,
+            _ => resolved,
         }
     }
 

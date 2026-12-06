@@ -27,6 +27,7 @@ mod overlap;
 mod partial;
 mod places;
 mod prelude;
+mod reference_copies;
 mod reference_inputs;
 mod refusals;
 mod strings;
@@ -462,7 +463,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         }
         self.refuse_read_only(&target)?;
         let place = self.place(&target)?;
-        self.store(&place, &value)
+        self.assign(&target, &place, &value)
     }
 
     /// `reference REF= source` (a vendor extension every profile accepts; specification 06,

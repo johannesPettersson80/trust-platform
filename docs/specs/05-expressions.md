@@ -226,7 +226,9 @@ pInt^ := 100;          // Dereference and assign
 spelling `REFERENCE TO T`) in value position denotes the referenced value, as
 CODESYS's `REFERENCE TO` does. Member access, indexing, arithmetic, and
 assignment copy through the reference without `^`; `^` remains valid on
-references. Equality comparisons (`=`, `<>`) of a reference with a value or
+references. Assigned with `:=`, a `REFERENCE TO` is itself written through for
+any value but `NULL`, another reference included (specification 06 §2, rule
+5). Equality comparisons (`=`, `<>`) of a reference with a value or
 with another reference compare the denoted values, and with `NULL` they test
 whether the reference names nothing; ordering comparisons (`<`, `<=`, `>`,
 `>=`) still require an explicit `^` dereference. `POINTER TO` operands keep requiring explicit `^` and

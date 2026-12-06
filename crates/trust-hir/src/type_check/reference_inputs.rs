@@ -29,31 +29,6 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Whether, under the CODESYS profile, assigning a value of `source` to a reference of type
-    /// `target` writes the variable the reference names rather than the reference (DEV-031): a
-    /// value that is no reference, pointer, interface or `NULL`, given to a reference to a type
-    /// that is no class or function block, whose instance the reference binds instead.
-    pub(super) fn writes_through_reference(&self, target: TypeId, source: TypeId) -> bool {
-        let Some(Type::Reference {
-            target: referenced, ..
-        }) = self.symbols.type_by_id(self.resolve_alias_type(target))
-        else {
-            return false;
-        };
-        let instance = matches!(
-            self.symbols
-                .type_by_id(self.resolve_alias_type(*referenced)),
-            Some(Type::FunctionBlock { .. } | Type::Class { .. })
-        );
-        let rebinds = matches!(
-            self.symbols.type_by_id(self.resolve_alias_type(source)),
-            Some(
-                Type::Reference { .. } | Type::Pointer { .. } | Type::Interface { .. } | Type::Null
-            )
-        );
-        !instance && !rebinds
-    }
-
     /// Refuses an argument of `source` for the input `name` of type `param` that the input would
     /// bind but cannot: under the CODESYS profile a `REFERENCE TO` input given a value binds the
     /// variable the value names, as `REF=` binds its source, so the value must be a variable, not
@@ -79,7 +54,7 @@ impl TypeChecker<'_> {
         else {
             return;
         };
-        if source == TypeId::UNKNOWN || !self.writes_through_reference(param, source) {
+        if source == TypeId::UNKNOWN || !self.is_referenced_value(param, source) {
             return;
         }
         if !self.is_valid_lvalue(value) {

@@ -1268,7 +1268,10 @@ reference of the argument of its last call and reads and writes the variable thr
 `VAR_IN_OUT` of a function or a method is the caller's variable itself. Under a CODESYS profile
 a `REFERENCE TO` input given a variable takes the reference of that variable, as `REF` takes it,
 where an assignment would write through the input (specification 06 §3.1; docs/IEC_DEVIATIONS.md
-DEV-031); a function block's input keeps it for a later call that leaves the input out. Under a CODESYS profile
+DEV-031); a function block's input keeps it for a later call that leaves the input out. Under a
+CODESYS profile an assignment statement into a `REFERENCE TO` given anything but `NULL` writes the
+variable the reference names, as `target^ := value` does, rather than the reference (specification
+06 §2, rule 5): another reference's value or an instance is copied there. Under a CODESYS profile
 a string `VAR_IN_OUT` of a function or a method takes a variable of its family, `STRING` or
 `WSTRING`, of any capacity (docs/IEC_DEVIATIONS.md DEV-035; the other profiles keep the capacity
 equal), as CODESYS takes one for its libraries' `STRING(1)` buffers whose size a further argument
