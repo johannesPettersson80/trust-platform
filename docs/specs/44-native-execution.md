@@ -1271,7 +1271,10 @@ where an assignment would write through the input (specification 06 §3.1; docs/
 DEV-031); a function block's input keeps it for a later call that leaves the input out. Under a
 CODESYS profile an assignment statement into a `REFERENCE TO` given anything but `NULL` writes the
 variable the reference names, as `target^ := value` does, rather than the reference (specification
-06 §2, rule 5): another reference's value or an instance is copied there. Under a CODESYS profile
+06 §2, rule 5): the value another reference names, `REF(x)` and a call's result that is a reference
+among them, and an instance, `THIS` and a call's result of a block's type among them, are copied
+there, a text cut to the target's length; a `REFERENCE TO` an array of variable length is rebound
+as a `REF_TO` is. Under a CODESYS profile
 a string `VAR_IN_OUT` of a function or a method takes a variable of its family, `STRING` or
 `WSTRING`, of any capacity (docs/IEC_DEVIATIONS.md DEV-035; the other profiles keep the capacity
 equal), as CODESYS takes one for its libraries' `STRING(1)` buffers whose size a further argument

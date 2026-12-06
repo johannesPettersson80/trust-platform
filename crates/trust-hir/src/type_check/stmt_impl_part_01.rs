@@ -127,8 +127,22 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             return;
         }
         // Under the CODESYS profile a reference assigned to a `REFERENCE TO` copies the value it
-        // names into the variable the target names (specification 06 §2, rule 5).
-        let (target_type, value_type) = self.checker.copied_types(target_type, value_type);
+        // names into the variable the target names (specification 06 §2, rule 5), so the two
+        // references must name values of one type.
+        let Some((target_type, value_type)) = self.checker.copied_types(target_type, value_type)
+        else {
+            let message = format!(
+                "cannot assign '{}' to '{}'",
+                self.checker.type_name(value_type),
+                self.checker.type_name(target_type)
+            );
+            self.checker.diagnostics.error(
+                DiagnosticCode::IncompatibleAssignment,
+                node.text_range(),
+                message,
+            );
+            return;
+        };
         let errors_before = self.checker.diagnostics.error_count();
 
         let is_context_int = self

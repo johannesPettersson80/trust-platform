@@ -109,9 +109,9 @@ re-check them against this rule when touched.
     CODESYS's `REFERENCE TO` does: member access, indexing, arithmetic,
     assignment and arguments use the referenced value. `:=` into a
     `REFERENCE TO` writes the variable it names for any value but `NULL`,
-    another reference included (`ra := rb` is `ra^ := rb^`), as CODESYS copies
-    a value whenever references are assigned with `:=` (specification 06 §2,
-    rule 5). A reference assigned to a `REF_TO` still rebinds it, `REF=`
+    another reference to a value of the same type included (`ra := rb` is
+    `ra^ := rb^`), as CODESYS copies a value whenever references are assigned
+    with `:=` (specification 06 §2, rule 5). A reference assigned to a `REF_TO` still rebinds it, `REF=`
     rebinds explicitly, and a `POINTER TO` still needs `^`.
   - Referencing is implicit in the same way: an argument that is a value binds
     a `REFERENCE TO` input to the variable it names, as CODESYS's

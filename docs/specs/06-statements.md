@@ -71,20 +71,29 @@ variable := expression;
    `REFERENCE TO` writes the variable the reference names, as `target^ :=
    value` does, for any value but `NULL`: a value of the referenced type; an
    instance given to a reference to a function block or class, which is copied
-   into the instance the reference names; and another reference of either
-   spelling, `REF(x)` among them, whose value is copied, so `ra := rb` is
-   `ra^ := rb^`. CODESYS copies a value whenever references are assigned with
-   `:=`, "no matter whether the reference is on the left, on the right, or on
-   both sides" (CODESYS help, Data Type: REFERENCE). Two references must still
-   have reference types that the assignment accepts (specification 02 §4.1),
-   as CODESYS checks "whether their base types match", and the copy must be a
-   valid assignment of the types they name: `rInt := rSint`, and a reference
-   to a derived function block assigned to a reference to its base, are
-   errors. `NULL` clears the reference, and `REF=` and an argument for a
-   `REFERENCE TO` input (§3.1) bind it. A write through a reference that names
-   nothing fails with a null reference at run time. A `REF_TO` keeps the IEC
-   meaning in every profile: a reference or `NULL` assigned to it rebinds it,
-   and only a value of the type it references is written through it. Under
+   into the instance the reference names, `THIS` and a call whose result is of
+   a function block's type (specification 44 §6.4) among them; and another
+   reference of either spelling, `REF(x)` and a call whose result is a
+   reference among them, whose value is copied, so `ra := rb` is `ra^ :=
+   rb^`. CODESYS copies a value whenever references are assigned with `:=`,
+   "no matter whether the reference is on the left, on the right, or on both
+   sides" (CODESYS help, Data Type: REFERENCE). The two references must name
+   values of one type, as CODESYS checks "whether their base types match":
+   one type, its aliases followed, or two `STRING`s or two `WSTRING`s, the
+   copy cutting the text to the target's length. Any other pair is an error,
+   `cannot assign 'REFERENCE TO SINT' to 'REFERENCE TO INT'`: `rInt := rSint`,
+   a reference to a derived function block, class or structure given to a
+   reference to its base, and a reference to a block given to a reference to
+   an interface; `REF=` binds such a reference instead. `NULL` clears the
+   reference, and `REF=` and an argument for a `REFERENCE TO` input (§3.1)
+   bind it. A write through a reference that names nothing fails with a null
+   reference at run time. A `REF_TO` keeps the IEC meaning in every profile:
+   a reference or `NULL` assigned to it rebinds it, an instance binds it, and
+   any other value of the type it references is written through it. A
+   reference or `NULL` assigned to a `REFERENCE TO` an array of variable
+   length (specification 03), which names no array of a size to copy into,
+   rebinds it as it rebinds a `REF_TO`. `RETURN expression` (§4) gives a
+   result that is a reference as an assignment to a `REF_TO` does. Under
    the IEC rules `:=` rebinds a reference of either spelling
    ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md)
    DEV-031).
@@ -390,6 +399,12 @@ END_IF;
    variable has already been assigned on that control-flow path.
 4. In programs, function blocks, and procedures, `RETURN;` performs an early
    exit. A value-bearing return is rejected there.
+5. In a function or method whose result is a reference, `RETURN expression;`
+   gives the result as an assignment to a `REF_TO` does, whatever the
+   result's spelling (§2, rule 5): a reference binds the result to the
+   variable it names, and a value of the referenced type is written through
+   it. So `RETURN r;` returns the reference `r`, where `F := r` copies under
+   a CODESYS `vendor_profile` into the variable that `F` names.
 
 ## 5. IF Statement (Section 7.3.3.3.2)
 

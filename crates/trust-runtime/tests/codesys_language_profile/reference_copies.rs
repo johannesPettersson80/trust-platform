@@ -5,6 +5,8 @@
 //! reference assigned to it rebinds it.
 
 use super::*;
+use trust_runtime::error::RuntimeError;
+use trust_runtime::harness::SourceFile;
 
 /// CODESYS's `Ref1 := Ref2` on two `REFERENCE TO INT`, two `REFERENCE TO` a structure, two
 /// `REFERENCE TO STRING` and two `REFERENCE TO` an array, and a `REFERENCE TO` a block given an
@@ -185,4 +187,259 @@ END_PROGRAM
     assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
     assert_eq!(harness.get_output("a"), Some(Value::Int(0)));
     assert_eq!(harness.get_output("b"), Some(Value::Int(7)));
+}
+
+/// The sources a `REFERENCE TO` copies from, each into its own variable: `REF` of a string, into
+/// strings of its length and of a shorter one, of a wide string, of an array and of a structure; a
+/// function's result that is a reference to a structure; a method's result of the block's type,
+/// which names `THIS`; `THIS` assigned to a reference input; another reference to a block; and,
+/// beside them, what binds: a `REF_TO` given a `REFERENCE TO`, a function's `RETURN` of a
+/// reference, and a reference to an array of variable length given another that names nothing. A
+/// `REFERENCE TO` member of a structure copies as a variable does.
+const SOURCES: &str = r#"
+TYPE Pair :
+STRUCT
+    x : INT;
+    y : INT;
+END_STRUCT
+END_TYPE
+
+TYPE Link :
+STRUCT
+    slot : REFERENCE TO INT;
+END_STRUCT
+END_TYPE
+
+FUNCTION_BLOCK Counter
+VAR_INPUT
+    n : INT;
+END_VAR
+METHOD PUBLIC CopyInto
+VAR_INPUT
+    into : REFERENCE TO Counter;
+END_VAR
+into := THIS;
+END_METHOD
+METHOD PUBLIC Same : Counter
+Same := THIS;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION PairOf : REFERENCE TO Pair
+VAR_IN_OUT
+    p : Pair;
+END_VAR
+PairOf REF= p;
+END_FUNCTION
+
+FUNCTION Back : REFERENCE TO INT
+VAR_INPUT
+    r : REFERENCE TO INT;
+END_VAR
+RETURN r;
+END_FUNCTION
+
+FUNCTION Rebound : INT
+VAR_INPUT
+    src : REFERENCE TO ARRAY[*] OF INT;
+END_VAR
+VAR_OUTPUT
+    dst : REFERENCE TO ARRAY[*] OF INT;
+END_VAR
+dst := src;
+Rebound := 1;
+END_FUNCTION
+
+PROGRAM Main
+VAR
+    s1 : STRING := 'a';
+    s3 : STRING := 'xyz';
+    rs1 : REFERENCE TO STRING;
+    s5 : STRING[2];
+    rs5 : REFERENCE TO STRING[2];
+    w1 : WSTRING := "a";
+    w3 : WSTRING := "uvw";
+    rw1 : REFERENCE TO WSTRING;
+    arr1 : ARRAY[0..1] OF INT;
+    arr3 : ARRAY[0..1] OF INT := [5, 6];
+    rarr1 : REFERENCE TO ARRAY[0..1] OF INT;
+    sa : Pair;
+    sb : Pair := (x := 1, y := 2);
+    sc : Pair := (x := 3, y := 4);
+    sd : Pair;
+    rsa : REFERENCE TO Pair;
+    rsd : REFERENCE TO Pair;
+    h1 : Counter;
+    h2 : Counter;
+    h3 : Counter;
+    h4 : Counter;
+    rh : REFERENCE TO Counter;
+    rh4 : REFERENCE TO Counter;
+    a : INT;
+    ra : REFERENCE TO INT;
+    pf : REF_TO INT;
+    b : INT := 5;
+    rb : REFERENCE TO INT;
+    c : INT;
+    holder : Link;
+    y : INT := 4;
+    got : INT;
+    reboundResult : INT;
+    arr1First : INT;
+    arr1Second : INT;
+    saX : INT;
+    saY : INT;
+    sdX : INT;
+    sdY : INT;
+    h2N : INT;
+    h3N : INT;
+    h4N : INT;
+END_VAR
+rs1 REF= s1;
+rs1 := REF(s3);
+rs5 REF= s5;
+rs5 := REF(s3);
+rw1 REF= w1;
+rw1 := REF(w3);
+rarr1 REF= arr1;
+rarr1 := REF(arr3);
+rsa REF= sa;
+rsa := PairOf(p := sb);
+rsd REF= sd;
+rsd := REF(sc);
+h1.n := 7;
+h2.n := 2;
+h3.n := 3;
+h4.n := 4;
+rh REF= h2;
+rh := h1.Same();
+h1.CopyInto(into := h3);
+rh4 REF= h4;
+rh4 := rh;
+ra REF= a;
+pf := ra;
+pf^ := 11;
+rb REF= b;
+holder.slot REF= c;
+holder.slot := rb;
+got := Back(r := y);
+reboundResult := Rebound();
+arr1First := arr1[0];
+arr1Second := arr1[1];
+saX := sa.x;
+saY := sa.y;
+sdX := sd.x;
+sdY := sd.y;
+h2N := h2.n;
+h3N := h3.n;
+h4N := h4.n;
+END_PROGRAM
+"#;
+
+// Worked by hand, in one cycle, from specification 06 §2, rule 5. `rs1 := REF(s3)` copies 'xyz'
+// into `s1`, and `rs5 := REF(s3)` copies it cut to the two characters of `s5`, 'xy'; `rw1 :=
+// REF(w3)` copies "uvw" into `w1`; `rarr1 := REF(arr3)` copies [5, 6] into `arr1`; `rsa := PairOf(p
+// := sb)`, whose result names `sb`, copies (1, 2) into `sa`; `rsd := REF(sc)` copies (3, 4) into
+// `sd`. With `h1.n` 7: `rh := h1.Same()`, whose result names `h1`, copies `h1` into `h2`, and
+// `h1.CopyInto(into := h3)` binds its input to `h3` (specification 06 §3.1) and copies `THIS`,
+// `h1`, into it, so `h2.n` and `h3.n` are 7; `rh4 := rh` then copies `h2` into `h4`, so `h4.n` is 7
+// too. The `REF_TO` `pf := ra` rebinds `pf` to the variable `ra` names, so `pf^ := 11` writes `a`:
+// 11. `holder.slot := rb` copies `b`'s 5 into `c`. `RETURN r` binds `Back`'s result to `y`, so the
+// call reads 4. In `Rebound`, called without its input, `dst := src` rebinds `dst` to the nothing
+// `src` names, and the call gives 1. Catches each copy taken as a binding (`s1` = 'a', `s5` = '',
+// `w1` = "a", `arr1` = [0, 0], `sa` = (0, 0), `sd` = (0, 0), `h2.n` = 2, `h3.n` = 3, `h4.n` = 4,
+// `c` = 0), a build that refuses a source that is no variable's name (`REF`, a call, `THIS`) or an
+// instance given to a method's reference input, a `REF_TO` or a `RETURN` that copies into the
+// reference that names nothing (a null reference), and a reference to an array of variable length
+// taken for a copy (a write through `dst`, which names nothing: a null reference, or no build).
+#[test]
+fn a_reference_to_copies_from_every_source_of_its_type() {
+    let session =
+        CompileSession::from_source(SOURCES).with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session).expect("the CODESYS profile builds it");
+    let cycle = harness.cycle();
+    assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    for (name, value) in [
+        ("arr1First", 5),
+        ("arr1Second", 6),
+        ("saX", 1),
+        ("saY", 2),
+        ("sdX", 3),
+        ("sdY", 4),
+        ("h2N", 7),
+        ("h3N", 7),
+        ("h4N", 7),
+        ("a", 11),
+        ("c", 5),
+        ("got", 4),
+        ("reboundResult", 1),
+    ] {
+        assert_eq!(harness.get_output(name), Some(Value::Int(value)), "{name}");
+    }
+    assert_eq!(harness.get_output("s1"), Some(Value::String("xyz".into())));
+    assert_eq!(harness.get_output("s5"), Some(Value::String("xy".into())));
+    assert_eq!(harness.get_output("w1"), Some(Value::WString("uvw".into())));
+}
+
+// Specification 06 §2, rule 5: a write through a reference that names nothing fails with a null
+// reference at run time, and a copy into a `REFERENCE TO` is such a write. Worked by hand: `ra`
+// names nothing, so `ra := rb` ends the cycle with `NullReference`. Catches a copy into a reference
+// that names nothing taken for a binding (no error).
+#[test]
+fn a_copy_into_a_reference_that_names_nothing_fails() {
+    let session = CompileSession::from_source(
+        r#"
+PROGRAM Main
+VAR
+    b : INT := 5;
+    ra : REFERENCE TO INT;
+    rb : REFERENCE TO INT;
+END_VAR
+rb REF= b;
+ra := rb;
+END_PROGRAM
+"#,
+    )
+    .with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session).expect("the CODESYS profile builds it");
+    let cycle = harness.cycle();
+    assert!(
+        matches!(cycle.errors.as_slice(), [RuntimeError::NullReference]),
+        "{:?}",
+        cycle.errors
+    );
+}
+
+// Specification 06 §2, rule 5, with a reference type that another file declares: `RefInt` is a
+// `REFERENCE TO INT`, so `ra := rb` copies. Worked by hand: `ra := rb` writes `b`'s 5 into `a`, and
+// `ra := 6` then writes 6 into `a`: `a` = 6, `b` = 5. Catches the target's type read in another
+// file's table of types (`a` = 0 and `b` = 6, as a binding gives, or a build that fails).
+#[test]
+fn a_reference_type_of_another_file_copies() {
+    let session = CompileSession::from_sources(vec![
+        SourceFile::with_path("types.st", "TYPE RefInt : REFERENCE TO INT;\nEND_TYPE\n"),
+        SourceFile::with_path(
+            "main.st",
+            r#"
+PROGRAM Main
+VAR
+    a : INT;
+    b : INT := 5;
+    ra : RefInt;
+    rb : RefInt;
+END_VAR
+ra REF= a;
+rb REF= b;
+ra := rb;
+ra := 6;
+END_PROGRAM
+"#,
+        ),
+    ])
+    .with_conversion_profile(ConversionProfile::Codesys);
+    let mut harness = TestHarness::from_session(session).expect("the CODESYS profile builds it");
+    let cycle = harness.cycle();
+    assert!(cycle.errors.is_empty(), "{:?}", cycle.errors);
+    assert_eq!(harness.get_output("a"), Some(Value::Int(6)));
+    assert_eq!(harness.get_output("b"), Some(Value::Int(5)));
 }

@@ -16,7 +16,8 @@ use crate::native::NativeError;
 impl Lowerer<'_, '_> {
     /// The reference that a function's or a method's input of registry type `type_id`, a reference
     /// to `target`, takes from the argument `value`: the variable the value names, when the input
-    /// binds one ([`Self::bound_variable`]), else the reference the value is.
+    /// binds one ([`Self::bound_variable`]), else the instance the value is, or the reference
+    /// ([`Self::reference_or_instance`]), as an assignment takes them.
     pub(super) fn input_reference(
         &mut self,
         type_id: TypeId,
@@ -25,7 +26,7 @@ impl Lowerer<'_, '_> {
     ) -> Result<String, NativeError> {
         match self.bound_variable(type_id, value, target)? {
             Some(reference) => Ok(reference),
-            None => self.reference_to(value, Some(target)),
+            None => self.reference_or_instance(value, target),
         }
     }
 

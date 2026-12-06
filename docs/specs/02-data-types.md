@@ -688,7 +688,8 @@ refInt^ := 100;  // myInt is now 100
   same storage or instance while retaining the destination's declared
   reference type (IEC 61131-3 Ed.3, 6.4.4.10.3). Under a CODESYS
   `vendor_profile` (specification 14), `:=` into a `REFERENCE TO` copies the
-  value the source names instead (specification 06 §2, rule 5).
+  value the source names instead, and the two must name values of one type
+  (specification 06 §2, rule 5).
 - `REF_TO` and `POINTER TO` are distinct type families. `REF(...)` produces
   `REF_TO T`; `ADR(...)` produces `POINTER TO T`. Neither ordinary assignment
   nor assignment attempt implicitly converts one family to the other.

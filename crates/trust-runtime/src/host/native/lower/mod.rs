@@ -658,17 +658,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
                 self.store(&variable, value)
             }
             Kind::Ref { target, .. } => {
-                let reference = match self.instance_source(*target, value)? {
-                    // A result of a function block's type names the instance assigned to it,
-                    // `THIS` or an instance (§6.4; IEC §6.6.5.7.2).
-                    Some(source) => {
-                        let instance = self.as_type(value, &source, *target)?;
-                        self.bind(&format!(
-                            "w.areas.refer(cx, {instance}, abi::RefValue::INSTANCE)?"
-                        ))
-                    }
-                    None => self.reference_to(value, Some(*target))?,
-                };
+                let reference = self.reference_or_instance(value, *target)?;
                 self.line(&format!("{}.set({reference});", place.expr));
                 Ok(())
             }
