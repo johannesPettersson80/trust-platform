@@ -95,9 +95,10 @@ task, and the task panel shows each step:
 2. It builds the project for the runtime's CPU. When the project has an HMI, a
    `hmi/screen.toml`, it reads the project's HMI too.
 3. The runtime checks the deployment, the project's HMI included, while its program still runs.
-4. It stops the runtime's program.
+4. It takes the runtime's deployment hold, so that no other client installs, rolls back or starts
+   a program on the runtime until the deployment ends, and stops the runtime's program.
 5. It installs the new program, with the project's HMI, and starts it cold: its RETAIN variables
-   take their initial values.
+   take their initial values. The start ends the hold.
 6. It waits until the new program runs.
 
 A refusal at step 3 stops nothing, and the runtime keeps running its program. The task's output
@@ -110,9 +111,16 @@ names each binding that is in the way as `<file>:<line>: <message>`:
   with those bindings accepted. The program runs, and those bindings show "not in running program"
   on the runtime's HMI until that HMI is updated.
 
+While another client deploys to the runtime, from another IDE or with `trust-runtime ctl install`
+for example, the runtime refuses the hold at step 4. The task then ends before the stop with
+"another client is deploying to this runtime: try again when its deployment has ended", and the
+runtime keeps running its program. A task that ends without the new program running gives the hold
+back, so the next Deploy can start at once.
+
 A runtime of an earlier release cannot check a deployment before its program stops, nor the
 project's HMI against the new program. The IDE then deploys the program without the project's HMI,
-says so in the task's output, and the runtime keeps its HMI.
+says so in the task's output, and the runtime keeps its HMI. Such a runtime cannot hold a
+deployment either: the task says so and deploys without the hold.
 
 ## Validation and Evidence
 

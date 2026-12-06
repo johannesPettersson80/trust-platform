@@ -37,6 +37,10 @@ use crate::simulator_replay;
 use crate::status::{self, EventRead};
 use crate::trace;
 
+/// The error of a request whose type the runtime does not serve, as a runtime of an earlier release
+/// answers a request that came after it (specification 11, §6.8.1).
+pub const UNSUPPORTED_REQUEST: &str = "unsupported request";
+
 /// One request line's serialized response and the work to run after writing it.
 #[derive(Debug)]
 pub struct PreparedLine {
@@ -258,7 +262,7 @@ fn answer<H: ControlHost>(admitted: Admitted, host: &H, client: Option<&str>) ->
         status::status_for(request.id, host, Some(role))
     } else {
         route(&request, host)
-            .unwrap_or_else(|| ControlResponse::error(request.id, "unsupported request".into()))
+            .unwrap_or_else(|| ControlResponse::error(request.id, UNSUPPORTED_REQUEST.into()))
     };
     audited(host, &request, client, response)
 }

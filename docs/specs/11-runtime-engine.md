@@ -6925,7 +6925,9 @@ with 409 before a task starts. The IDE server runs one deployment at a time,
 whatever its target: while one runs, a request is refused with 409 and the
 error `deployment #<n> is running: deploy again when it has ended`, where `<n>`
 is the running task's number, and starts no task. So the steps of two
-deployments from one IDE server never interleave. The task:
+deployments from one IDE server never interleave, and the runtime's deployment
+hold (step 4) keeps the task's steps apart from every other client's
+deployment to the same runtime. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
@@ -6952,15 +6954,25 @@ deployments from one IDE server never interleave. The task:
    HMI bundle that comes with a program image against the program, so the task
    then deploys the program without the project's HMI, says so, and the
    runtime keeps its HMI;
-4. stops the runtime's program with `shutdown` (specification 34 STATE-08),
-   unless the runtime reports it stopped, and waits up to 10 seconds for the
-   Stopped state. A program that has not stopped by then ends the task, and
-   nothing is deployed. A `shutdown` that the runtime does not answer ends the
-   task with the error and the state that the runtime reports when asked once
-   more;
+4. takes the runtime's deployment hold with `deployment.hold` (specification
+   34 §11.2), so that no other client installs, rolls back or starts a program
+   on the runtime until the task's deployment has started or the task has
+   ended. A hold that the runtime refuses, as it refuses one while another
+   client holds it (`deployment_held`), that it gives without an id, or that
+   it does not answer ends the task with the refusal or the error before
+   anything is stopped, and the runtime keeps running its program. A runtime
+   that answers `unsupported request`, as a runtime of an earlier release
+   does, is named so in the task's output, and the task goes on without a
+   hold. The task then stops the runtime's program with `shutdown`
+   (specification 34 STATE-08), unless the runtime reports it stopped, and
+   waits up to 10 seconds for the Stopped state. A program that has not
+   stopped by then ends the task, and nothing is deployed. A `shutdown` that
+   the runtime does not answer ends the task with the error and the state that
+   the runtime reports when asked once more;
 5. deploys, through the web interface's deployment (`POST /api/deploy`, above),
    the program image that its build wrote for the target,
    `build/program.<triple>.tpi` (section 6.8.1d), with `restart: "cold"`, with
+   the hold of step 4 as `hold`, so that the deployment's start ends it, with
    the project's HMI bundle of step 2 as `hmi`, which the runtime checks
    against the new program and activates with it (specification 39 §16.3,
    §16.4 item 6), and, when the request asked for it and no HMI goes with the
@@ -6990,9 +7002,17 @@ the last. (4 December 2026, checklist G420: the task counted 100 questions, so
 a runtime whose answers each took up to 5 seconds held the task for minutes.)
 
 A deployment that the runtime refuses writes nothing (above), so the task then
-starts the runtime's program again with `restart warm`, when its state was
-running before the task stopped it, and ends with the refusal, followed by
-the error of that restart when the runtime does not answer it. The check of
+starts the runtime's program again with `restart warm` and the hold of step 4
+as `hold`, when its state was running before the task stopped it, and ends
+with the refusal, followed by the error of that restart when the runtime does
+not answer it. A task that ends without the new program running, once step 4
+took the hold, releases the hold with `deployment.release` (specification 34
+§11.2), whatever ended it; where a start that named the hold has ended it
+already, the release changes nothing. A release that the runtime does not
+answer is named in the task's output, with the error: the hold then lapses 60
+seconds after the runtime last received a request that named it. (5 December
+2026, checklist G400c: the task took no hold, so another client could install
+or start a program between the task's stop and its start.) The check of
 step 3 brings the refusals that it foresees before the stop: a deployment
 signature policy, an image that the runtime does not admit, a project's HMI
 bundle that does not fit the new program, and, for a project without an HMI, a

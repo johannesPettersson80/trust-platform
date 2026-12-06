@@ -6,13 +6,19 @@ use std::cell::{Cell, RefCell};
 use super::*;
 
 mod hmi;
+mod hold;
 
 /// The image that the fake build gives, base64.
 const IMAGE_B64: &str = "aW1hZ2U=";
 
+/// The deployment hold that the fake runtime gives (specification 34 §11.2).
+const HOLD: &str = "3";
+
 /// A runtime that answers `status` with the next of its states, holding the last one, and records
 /// each request it is given. A state written `!<error>` is a `status` that fails with the error.
 /// Each `status` takes `status_takes` of the task's clock, `time`; every other request takes none.
+/// It gives the deployment hold [`HOLD`], which ends, as on a runtime, at an accepted start that
+/// names it, a `restart` or a deployment's start, and at a release that names it.
 struct FakeRuntime {
     platform: &'static str,
     /// The `program_control` that `status` reports; `None` for an older runtime that reports none.
@@ -23,6 +29,10 @@ struct FakeRuntime {
     deploy_answer: Value,
     /// The requests that fail, each with its error.
     failing: Vec<(&'static str, &'static str)>,
+    /// The answer to `deployment.hold`.
+    hold_answer: Value,
+    /// The deployment hold in force.
+    held: RefCell<Option<String>>,
     requests: RefCell<Vec<String>>,
     status_takes: Duration,
     time: Cell<Duration>,
@@ -40,6 +50,8 @@ impl FakeRuntime {
             check_answer: Some(json!({ "ok": true })),
             deploy_answer,
             failing: Vec::new(),
+            hold_answer: json!({ "hold": HOLD }),
+            held: RefCell::new(None),
             requests: RefCell::new(Vec::new()),
             status_takes: Duration::ZERO,
             time: Cell::new(Duration::ZERO),
@@ -64,8 +76,14 @@ impl FakeRuntime {
         self
     }
 
-    /// The runtime with its `request` (`shutdown`, `restart`, `check` or `deploy`) failing with
-    /// `error`.
+    /// The runtime with `deployment.hold` answering `answer`.
+    fn with_hold_answer(mut self, answer: Value) -> Self {
+        self.hold_answer = answer;
+        self
+    }
+
+    /// The runtime with its `request` (`shutdown`, `restart`, `deployment.hold`,
+    /// `deployment.release`, `check` or `deploy`) failing with `error`.
     fn failing(mut self, request: &'static str, error: &'static str) -> Self {
         self.failing.push((request, error));
         self
@@ -81,11 +99,27 @@ impl FakeRuntime {
     fn requests(&self) -> Vec<String> {
         self.requests.borrow().clone()
     }
+
+    /// The deployment hold in force.
+    fn held(&self) -> Option<String> {
+        self.held.borrow().clone()
+    }
+
+    /// Ends the hold that `params` names when it is the hold in force, and returns whether it was.
+    fn end_hold(&self, params: Option<&Value>) -> bool {
+        let named = params.and_then(|params| params["hold"].as_str());
+        let mut held = self.held.borrow_mut();
+        let ends = named.is_some() && held.as_deref() == named;
+        if ends {
+            *held = None;
+        }
+        ends
+    }
 }
 
 impl DeployTarget for FakeRuntime {
     fn control(&self, request_type: &str, params: Option<Value>) -> Result<Value, String> {
-        self.requests.borrow_mut().push(match params {
+        self.requests.borrow_mut().push(match &params {
             Some(params) => format!("{request_type} {params}"),
             None => request_type.to_string(),
         });
@@ -111,7 +145,16 @@ impl DeployTarget for FakeRuntime {
                     "fault": fault,
                 }))
             }
-            "shutdown" | "restart" => Ok(json!({ "status": "ok" })),
+            "shutdown" => Ok(json!({ "status": "ok" })),
+            "restart" => {
+                self.end_hold(params.as_ref());
+                Ok(json!({ "status": "ok" }))
+            }
+            "deployment.hold" => {
+                *self.held.borrow_mut() = self.hold_answer["hold"].as_str().map(str::to_string);
+                Ok(self.hold_answer.clone())
+            }
+            "deployment.release" => Ok(json!({ "released": self.end_hold(params.as_ref()) })),
             other => Err(format!("unexpected request {other}")),
         }
     }
@@ -128,7 +171,13 @@ impl DeployTarget for FakeRuntime {
         self.requests.borrow_mut().push(format!("deploy {request}"));
         match self.failure("deploy") {
             Some(error) => Err(error),
-            None => Ok(self.deploy_answer.clone()),
+            None => {
+                // An admitted deployment's start ends the hold it names.
+                if self.deploy_answer["ok"] == json!(true) {
+                    self.end_hold(Some(&request));
+                }
+                Ok(self.deploy_answer.clone())
+            }
         }
     }
 }
@@ -152,12 +201,22 @@ impl Clock for FakeClock<'_> {
     }
 }
 
-/// The deployment that the task sends: the built image, started cold.
+/// The deployment that the task sends: the built image, started cold, with the task's hold.
 fn deploy_request() -> String {
     format!(
         "deploy {}",
-        json!({ "program_tpi_b64": IMAGE_B64, "restart": "cold" })
+        json!({ "program_tpi_b64": IMAGE_B64, "restart": "cold", "hold": HOLD })
     )
+}
+
+/// The release of the task's hold.
+fn release_request() -> String {
+    format!("deployment.release {}", json!({ "hold": HOLD }))
+}
+
+/// The warm start of the program that ran before, with the task's hold.
+fn warm_restart_request() -> String {
+    format!("restart {}", json!({ "mode": "warm", "hold": HOLD }))
 }
 
 /// The check of the deployment that the task asks for: the body of [`deploy_request`].
@@ -242,11 +301,13 @@ fn run_started(runtime: &FakeRuntime, start: Start) -> Run {
 #[test]
 fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() {
     // Steps 1 to 6: the status names the build target, the build comes first, the runtime checks
-    // the deployment before its program is stopped, the program is stopped and reported stopped
-    // before the image is deployed with a cold restart, and the task waits until the new program
-    // runs. Wrong behaviour: the deployment sent to a running program (which the runtime refuses),
-    // sent before the stop is reported, carrying sources or another restart, the check left out or
-    // asked after the stop, or the task ending before the program runs.
+    // the deployment before its program is stopped, the task takes the runtime's deployment hold
+    // before the stop, the program is stopped and reported stopped before the image is deployed
+    // with a cold restart and the hold, whose start ends the hold, and the task waits until the
+    // new program runs. Wrong behaviour: the deployment sent to a running program (which the
+    // runtime refuses), sent before the stop is reported, carrying sources or another restart,
+    // the check left out or asked after the stop, the hold taken only after the stop or not named
+    // by the deployment, or the task ending before the program runs.
     let runtime = FakeRuntime::new(
         "linux-x86_64",
         &["running", "running", "stopped", "stopped", "running"],
@@ -260,6 +321,7 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             "status".to_string(),
@@ -267,6 +329,11 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
             "status".to_string(),
             "status".to_string(),
         ]
+    );
+    assert_eq!(
+        runtime.held(),
+        None,
+        "the new program's start ended the hold"
     );
     assert_eq!(
         run.pauses, 2,
@@ -278,6 +345,7 @@ fn a_running_program_is_stopped_then_the_new_one_is_deployed_and_started_cold() 
             "The runtime runs on linux-x86_64, and its program is running.",
             "Building the project for x86_64...",
             "Checking the deployment with the runtime...",
+            "Taking the runtime's deployment hold...",
             "Stopping the runtime's program...",
             "Installing the new program...",
             "Starting the new program (cold)...",
@@ -303,6 +371,7 @@ fn a_stopped_program_is_deployed_without_a_stop() {
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             deploy_request(),
             "status".to_string()
         ]
@@ -326,8 +395,10 @@ fn a_failed_build_leaves_the_program_running() {
 fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
     // A deployment that the runtime refuses after its check passed, as when something changed in
     // between, writes nothing, so the task starts the program that ran before again with `restart
-    // warm`, and ends with the refusal. Wrong behaviour: the plant left stopped, the old program
-    // started cold (its RETAIN variables lost), or the refusal reported as a success.
+    // warm` and the task's hold, which that start ends, gives the hold back, and ends with the
+    // refusal. Wrong behaviour: the plant left stopped, the old program started cold (its RETAIN
+    // variables lost), its start refused for the task's own hold, or the refusal reported as a
+    // success.
     let runtime = FakeRuntime::new(
         "linux-x86_64",
         &["running", "stopped"],
@@ -346,18 +417,22 @@ fn a_refused_deployment_starts_the_program_that_ran_again_warm() {
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
-            format!("restart {}", json!({ "mode": "warm" })),
+            warm_restart_request(),
+            release_request(),
         ]
     );
+    assert_eq!(runtime.held(), None);
 }
 
 #[test]
 fn a_refused_deployment_to_a_stopped_program_starts_nothing() {
-    // The program that ran before is started again only when it was running. Wrong behaviour: a
-    // stopped program started by a deployment that failed.
+    // The program that ran before is started again only when it was running, and the task gives
+    // its hold back. Wrong behaviour: a stopped program started by a deployment that failed, or
+    // the runtime left held for a minute after it.
     let runtime = FakeRuntime::new(
         "linux-x86_64",
         &["stopped"],
@@ -372,8 +447,15 @@ fn a_refused_deployment_to_a_stopped_program_starts_nothing() {
     );
     assert_eq!(
         runtime.requests(),
-        vec!["status".to_string(), check_request(), deploy_request()]
+        vec![
+            "status".to_string(),
+            check_request(),
+            "deployment.hold".to_string(),
+            deploy_request(),
+            release_request(),
+        ]
     );
+    assert_eq!(runtime.held(), None);
 }
 
 #[test]
@@ -395,10 +477,14 @@ fn a_program_that_does_not_stop_within_ten_seconds_gets_no_deployment() {
     let requests = runtime.requests();
     assert_eq!(
         requests.len(),
-        104,
-        "status, check, shutdown and 101 questions"
+        106,
+        "status, check, hold, shutdown, 101 questions and the release"
     );
-    assert!(!requests.iter().any(|request| request.starts_with("deploy")));
+    assert!(!requests
+        .iter()
+        .any(|request| request.starts_with("deploy ")));
+    assert_eq!(requests.last(), Some(&release_request()));
+    assert_eq!(runtime.held(), None);
 }
 
 #[test]
@@ -573,10 +659,13 @@ fn a_stop_that_the_runtime_does_not_answer_ends_the_task_with_the_state_it_then_
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
-            "status".to_string()
+            "status".to_string(),
+            release_request(),
         ]
     );
+    assert_eq!(runtime.held(), None);
 }
 
 #[test]
@@ -604,10 +693,12 @@ fn a_deployment_without_an_answer_starts_nothing_again() {
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
             "status".to_string(),
+            release_request(),
         ]
     );
 }
@@ -722,6 +813,7 @@ fn a_runtime_without_the_check_is_named_so_and_deployed_to() {
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             deploy_request(),
@@ -757,9 +849,11 @@ fn a_wait_lasts_ten_seconds_however_long_the_runtime_takes_to_answer() {
         vec![
             "status".to_string(),
             check_request(),
+            "deployment.hold".to_string(),
             "shutdown".to_string(),
             "status".to_string(),
             "status".to_string(),
+            release_request(),
         ]
     );
     assert_eq!((run.pauses, run.took), (1, Duration::from_millis(15_100)));
