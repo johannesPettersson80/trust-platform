@@ -58,6 +58,17 @@ class CiTestJobTests(unittest.TestCase):
             self.assertIn(measuring, config)
         self.assertEqual(config.count('threads-required = "num-test-threads"'), 7)
 
+    def test_a_test_whose_child_outlives_it_fails(self) -> None:
+        # Catches a leak reported only as a note again: a test's child kept running after it, beside
+        # the tests after it, and passed with `LEAK` in every Linux and macOS summary for a month
+        # (W71). nextest 0.9.140, which the job installs, failed such a test with this setting and
+        # passed one whose child ended 0.2 s after it (W72, specification 22).
+        profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+        self.assertEqual(
+            profile["profile"]["ci"].get("leak-timeout"),
+            {"period": "500ms", "result": "fail"},
+        )
+
     def test_the_scan_overhead_comparison_runs_alone_and_its_figures_stay_in_the_log(self) -> None:
         # Catches the OpenOT scan-overhead comparison beside other tests again: a loaded runner failed
         # it on #1025 (5 December 2026, W68), and on the builder it went wrong only beside load. Also
