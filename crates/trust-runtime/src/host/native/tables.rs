@@ -12,7 +12,7 @@ use super::model::Model;
 use super::module::Module;
 use super::stack::StackFigure;
 use super::tools::Tool;
-use super::types::{Kind, Member, Ty, TypeInfo};
+use super::types::{nearest_member_seen_from, Kind, Member, Ty, TypeInfo};
 use super::NativeError;
 use trust_plc_abi as abi;
 use trust_runtime_core::native::image::{
@@ -625,9 +625,9 @@ fn member_detail(
     offset
 }
 
-/// The aliases of a function block's or class's properties after its members (specification 44 §5.8):
-/// each the place and type of the variable its GET returns, with `MEMBER_ALIAS`, and constant unless
-/// its SET only assigns that variable. Returns how many it wrote.
+/// The aliases of a function block's or class's properties after its members (specification 44 §5.8),
+/// those it inherits included: each the place and type of the variable its GET returns, with
+/// `MEMBER_ALIAS`, and constant unless its SET only assigns that variable. Returns how many it wrote.
 fn alias_detail(
     pool: &mut StringPool,
     details: &mut Vec<u8>,
@@ -639,14 +639,11 @@ fn alias_detail(
         return 0;
     };
     let mut written = 0;
-    for alias in owner.property_aliases() {
-        let Some(member) = members
-            .iter()
-            .find(|member| member.name.eq_ignore_ascii_case(&alias.member))
-        else {
+    for (alias, writable, depth) in model.types.defs.property_aliases_of(owner) {
+        let Some(member) = nearest_member_seen_from(members, depth, &alias.member) else {
             continue;
         };
-        let constant = if alias.writable {
+        let constant = if writable {
             0
         } else {
             u32::from(SYMBOL_CONSTANT)

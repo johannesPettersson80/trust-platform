@@ -18,7 +18,7 @@ use crate::access::AccessRole;
 use crate::dispatch::dispatch_value;
 use crate::loading::reload;
 use crate::loading::tests::{program, transfer_of};
-use crate::ports::RecordsPort;
+use crate::ports::{BrokenBinding, RecordsPort};
 use crate::tests::fake_host::FakeHost;
 use crate::transfer::{TransferSession, PART_BYTES};
 
@@ -66,6 +66,25 @@ fn upload(host: &FakeHost, container: &[u8]) -> String {
 /// `program.install {transfer}` through the shared rule, for the upload `transfer`.
 fn install_of(host: &FakeHost, id: u64, transfer: &str) -> ControlResponse {
     request(id, Some(&json!({ "transfer": transfer })), host)
+}
+
+/// The binding that the HMI check of these tests reports as broken: a page bound to a variable that
+/// the new program does not declare (specification 39 §16.4 item 6).
+fn broken_level() -> BrokenBinding {
+    BrokenBinding {
+        file: "hmi/pages/overview.toml".into(),
+        line: 11,
+        message: "\"Main.Level\" is not a variable of the program".into(),
+    }
+}
+
+/// `broken_level` as the replies list it.
+fn broken_level_listed() -> serde_json::Value {
+    json!([{
+        "file": "hmi/pages/overview.toml",
+        "line": 11,
+        "message": "\"Main.Level\" is not a variable of the program",
+    }])
 }
 
 #[test]
@@ -227,4 +246,193 @@ fn bytecode_reload_while_running_is_still_allowed() {
         .expect("a running resource takes an online change");
     assert_eq!(program.bytes, b"x".to_vec());
     assert_eq!(program.prehash, None);
+}
+
+#[test]
+fn an_install_that_would_break_hmi_bindings_is_refused_with_them_and_writes_nothing() {
+    // Specification 39 §16.4 item 6 and 34 §11.2: the bindings of the HMI that the runtime serves are
+    // checked against the program image that the container holds, and a program that breaks one is
+    // refused with `hmi_bindings_broken`. The error names each binding by file, line and message, the
+    // result lists them as `POST /api/deploy` does, and nothing is written. Wrong behaviour: the
+    // program is committed and the HMI shows the binding as "not in running program" only afterwards,
+    // the refusal does not say which binding breaks, or the check reads something other than the
+    // program image.
+    let mut host = store_host();
+    host.hmi_bindings = Ok(vec![broken_level()]);
+    let id = upload(&host, &transfer_of(program()));
+    let refused = install_of(&host, 1, &id);
+    assert_refusal(
+        &refused,
+        "the program would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; deploy it with an updated HMI bundle, or accept the broken bindings",
+        Some("hmi_bindings_broken"),
+    );
+    assert_eq!(
+        refused.result,
+        Some(json!({ "broken": broken_level_listed() }))
+    );
+    assert!(
+        host.commits.borrow().is_empty(),
+        "a refused install writes nothing"
+    );
+    assert_eq!(
+        *host.binding_checks.borrow(),
+        vec![program().to_vec()],
+        "the check reads the program image that the container holds"
+    );
+}
+
+#[test]
+fn an_install_that_accepts_broken_bindings_installs_and_lists_them() {
+    // Specification 39 §16.4 item 6 and 34 §11.2: `accept_broken_bindings: false` is no acceptance,
+    // and with `true` the program is installed and the reply lists the bindings it breaks beside the
+    // program's identity. Wrong behaviour: `false` installs, `true` is ignored and the install is
+    // refused, or the reply hides what broke.
+    let mut host = store_host();
+    host.hmi_bindings = Ok(vec![broken_level()]);
+    let container = transfer_of(program());
+    let id = upload(&host, &container);
+    let refused = request(
+        1,
+        Some(&json!({ "transfer": id, "accept_broken_bindings": false })),
+        &host,
+    );
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("hmi_bindings_broken"),
+        "{refused:?}"
+    );
+    let id = upload(&host, &container);
+    let installed = request(
+        2,
+        Some(&json!({ "transfer": id, "accept_broken_bindings": true })),
+        &host,
+    );
+    assert!(installed.ok, "an accepted install commits: {installed:?}");
+    assert_eq!(
+        installed.result,
+        Some(json!({
+            "status": "installed",
+            "sequence": 3,
+            "program_sha256": "11".repeat(32),
+            "bytes": 6412,
+            "broken": broken_level_listed(),
+        }))
+    );
+    assert_eq!(*host.commits.borrow(), vec![container]);
+}
+
+#[test]
+fn the_hmi_bindings_are_judged_after_every_other_check() {
+    // Specification 34 §11.2: the binding check is the last check, so a program that is refused for
+    // another reason is refused for that reason, even when it also breaks a binding: here its retained
+    // values, and its memory, which a device with 1 byte for programs cannot hold. A binding check that
+    // cannot run refuses the install with its reason. Wrong behaviour: the binding refusal is the reply,
+    // so the client accepts the broken bindings only to meet the real refusal on its next try, or a
+    // check that cannot run lets the program in unchecked.
+    let mut retained = store_host();
+    retained.retained_refusal =
+        Some("invalid retained value for 'r': value 100 outside declared subrange 0..10");
+    retained.hmi_bindings = Ok(vec![broken_level()]);
+    let id = upload(&retained, &transfer_of(program()));
+    let refused = install_of(&retained, 1, &id);
+    assert_refusal(
+        &refused,
+        "the retained values cannot be restored: retain migration error 'invalid retained value for 'r': value 100 outside declared subrange 0..10'",
+        None,
+    );
+
+    let mut small = store_host();
+    small.device_descriptor.program_memory_bytes = Some(1);
+    small.hmi_bindings = Ok(vec![broken_level()]);
+    let id = upload(&small, &transfer_of(program()));
+    let refused = install_of(&small, 2, &id);
+    assert!(!refused.ok, "a program the device cannot hold is refused");
+    assert_eq!(refused.error_code, None, "{refused:?}");
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("insufficient memory: the program needs")),
+        "{refused:?}"
+    );
+    assert!(small.commits.borrow().is_empty(), "nothing is written");
+
+    let mut failing = store_host();
+    failing.hmi_bindings = Err("the active HMI bundle cannot be read");
+    let id = upload(&failing, &transfer_of(program()));
+    let refused = install_of(&failing, 3, &id);
+    assert_refusal(
+        &refused,
+        "the HMI binding check could not run: the active HMI bundle cannot be read",
+        None,
+    );
+    assert!(failing.commits.borrow().is_empty(), "nothing is written");
+}
+
+#[test]
+fn an_accept_broken_bindings_that_is_not_true_or_false_is_refused_and_leaves_the_transfer_open() {
+    // Specification 34 §11.2: the params are checked before the transfer is taken, so a request whose
+    // `accept_broken_bindings` is not true or false is refused with the params' text and its upload
+    // stays open. Wrong behaviour: `"yes"` is read as acceptance, or as none, and the install goes on.
+    let host = store_host();
+    let id = upload(&host, &transfer_of(program()));
+    let refused = request(
+        1,
+        Some(&json!({ "transfer": id, "accept_broken_bindings": "yes" })),
+        &host,
+    );
+    assert_refusal(
+        &refused,
+        "invalid params: accept_broken_bindings must be true or false",
+        None,
+    );
+    let installed = install_of(&host, 2, &id);
+    assert!(installed.ok, "the upload is still open: {installed:?}");
+}
+
+/// `program.install {transfer, accept_broken_bindings}` of `container` through the request
+/// pipeline, which writes the request's audit record.
+fn dispatched_install(host: &FakeHost, id: u64, container: &[u8], accept: bool) -> ControlResponse {
+    let transfer = upload(host, container);
+    dispatch_value(
+        json!({ "id": id, "type": "program.install", "params": { "transfer": transfer, "accept_broken_bindings": accept } }),
+        host,
+        None,
+    )
+}
+
+#[test]
+fn the_record_of_an_install_lists_the_broken_bindings_that_it_accepted() {
+    // Specification 11, "Runtime control audit and debug projection", and 39 §16.4 item 6: the audit
+    // record of an install that accepted bindings of the HMI as broken lists them, each with file,
+    // line and message, as its reply does. A refused install names them in its error, and an install
+    // that breaks none lists none. Wrong behaviour: the bindings that an install accepted leave no
+    // durable record (checklist G409), or a record lists bindings that its install did not accept.
+    let mut host = store_host();
+    host.hmi_bindings = Ok(vec![broken_level()]);
+    let container = transfer_of(program());
+    assert!(!dispatched_install(&host, 1, &container, false).ok);
+    assert!(dispatched_install(&host, 2, &container, true).ok);
+    host.hmi_bindings = Ok(vec![]);
+    assert!(dispatched_install(&host, 3, &container, false).ok);
+    let records: Vec<_> = host
+        .audits()
+        .into_iter()
+        .filter(|record| record.request_type == "program.install")
+        .map(|record| (record.request_id, record.ok, record.error, record.details))
+        .collect();
+    let refusal = "the program would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; deploy it with an updated HMI bundle, or accept the broken bindings";
+    assert_eq!(
+        records,
+        vec![
+            (1, false, Some(refusal.to_string()), None),
+            (
+                2,
+                true,
+                None,
+                Some(json!({ "accepted_broken_bindings": broken_level_listed() }))
+            ),
+            (3, true, None, None),
+        ]
+    );
 }

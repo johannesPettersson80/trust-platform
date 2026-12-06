@@ -6,6 +6,7 @@
 mod builtins;
 mod defs;
 mod helpers;
+mod references;
 mod strings;
 mod system_types;
 mod table;

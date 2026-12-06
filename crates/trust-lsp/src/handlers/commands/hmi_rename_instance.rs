@@ -37,7 +37,8 @@ fn rename_result(state: &ServerState, args: Vec<Value>) -> Result<Value, String>
     };
     let inputs = super::project_inputs(state, &selection, HMI_RENAME_INSTANCE_COMMAND)?;
     let mut edit = rename_declaration(state, &inputs, &args.instance, &args.new_name)?;
-    let index = super::hmi_authoring::declarations::Declarations::read(&inputs.sources);
+    let index =
+        super::hmi_authoring::declarations::Declarations::read(&inputs.sources, inputs.profile);
     let is_loop = index
         .resolve(&args.instance)
         .is_some_and(|node| super::hmi_generate::is_loop(&node.type_name));

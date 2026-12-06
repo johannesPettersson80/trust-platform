@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use trust_hir::project::{Project, SourceKey};
-use trust_hir::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable, VarQualifier, Visibility};
+use trust_hir::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable, VarQualifier};
 use trust_hir::types::{Type, TypeId};
 use trust_runtime::hmi::catalogue::ValueKind;
 use trust_runtime::hmi::variable_tree::{ArrayShape, VariableAccess, VariableKind, VariableNode};
+use trust_runtime::program_model::PropertyAlias;
+use trust_runtime::stdlib::conversions::ConversionProfile;
 
 pub(in crate::handlers::commands) struct Declarations {
     pub symbols: Arc<SymbolTable>,
@@ -16,23 +18,24 @@ pub(in crate::handlers::commands) struct Declarations {
     pub source_texts: std::collections::HashMap<trust_hir::db::FileId, String>,
     names: BTreeMap<String, SymbolId>,
     qualified: std::collections::HashMap<SymbolId, String>,
+    /// The property aliases of each function block and class, by its qualified name in upper
+    /// case, as the program's lowering keeps them (specification 44 §5.8).
+    pub(super) property_aliases: std::collections::HashMap<String, Vec<PropertyAlias>>,
+    /// What each symbol declares, by the symbol.
+    pub(super) members: std::collections::HashMap<SymbolId, Vec<SymbolId>>,
     pub variables: Vec<VariableNode>,
 }
 
 impl Declarations {
-    pub fn read(sources: &[super::super::LoadedSource]) -> Arc<Self> {
-        use sha2::{Digest, Sha256};
+    /// The declarations of `sources`, analysed under the language rules of the project's
+    /// `vendor_profile`, `profile`, as its build analyses them (specification 14 §6.6.2): the
+    /// CODESYS rules make a method without an access specifier `PUBLIC`, the IEC rules
+    /// `PROTECTED`.
+    pub fn read(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Arc<Self> {
         use std::sync::{Mutex, OnceLock};
         type Cache = std::collections::VecDeque<(String, Arc<Declarations>)>;
         static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-        let mut digest = Sha256::new();
-        for source in sources {
-            digest.update(source.path.to_string_lossy().as_bytes());
-            digest.update([0]);
-            digest.update(source.text.as_bytes());
-            digest.update([0]);
-        }
-        let key = hex::encode(digest.finalize()).to_string();
+        let key = Self::cache_key(sources, profile);
         let mut cache = CACHE
             .get_or_init(Default::default)
             .lock()
@@ -40,14 +43,37 @@ impl Declarations {
         if let Some((_, index)) = cache.iter().find(|(stored, _)| stored == &key) {
             return index.clone();
         }
-        let index = Arc::new(Self::collect(sources));
+        let index = Arc::new(Self::collect(sources, profile));
         cache.push_front((key, index.clone()));
         cache.truncate(2);
         index
     }
-    fn collect(sources: &[super::super::LoadedSource]) -> Self {
+
+    /// What [`Self::read`] keeps a reading by: each source's path and text, and the profile, so
+    /// that a reading is not reused under the other profile.
+    pub(super) fn cache_key(
+        sources: &[super::super::LoadedSource],
+        profile: ConversionProfile,
+    ) -> String {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(format!("{profile:?}").as_bytes());
+        digest.update([0]);
+        for source in sources {
+            digest.update(source.path.to_string_lossy().as_bytes());
+            digest.update([0]);
+            digest.update(source.text.as_bytes());
+            digest.update([0]);
+        }
+        hex::encode(digest.finalize()).to_string()
+    }
+
+    fn collect(sources: &[super::super::LoadedSource], profile: ConversionProfile) -> Self {
         let _trace = trust_hir::timing::CompilerStage::new("hmi.declarations", sources.len());
         let mut project = Project::new();
+        project
+            .database_mut()
+            .set_dialect(trust_runtime::harness::dialect_of(profile));
         let anchor = project.set_source_text(
             SourceKey::from_virtual("hmi-declaration-index"),
             String::new(),
@@ -85,6 +111,23 @@ impl Declarations {
                 )
             })
             .collect();
+        // The property aliases come from the program's own rule (§7 item 2), which resolves the
+        // name that a GET of an alias's shape returns; only a file that declares one is analysed.
+        let mut property_aliases = std::collections::HashMap::new();
+        for file in source_texts.keys() {
+            for (block, aliases) in
+                trust_runtime::harness::file_property_aliases(project.database(), *file)
+            {
+                property_aliases.insert(block.to_ascii_uppercase(), aliases);
+            }
+        }
+        let mut members: std::collections::HashMap<SymbolId, Vec<SymbolId>> =
+            std::collections::HashMap::new();
+        for symbol in symbols.iter() {
+            if let Some(parent) = symbol.parent {
+                members.entry(parent).or_default().push(symbol.id);
+            }
+        }
         let mut result = Self {
             source_paths,
             source_texts,
@@ -93,6 +136,8 @@ impl Declarations {
             symbols,
             names,
             qualified,
+            property_aliases,
+            members,
             variables: Vec::new(),
         };
         let texts: Vec<_> = sources.iter().map(|s| s.text.as_str()).collect();
@@ -118,7 +163,7 @@ impl Declarations {
         }
         roots.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, ty, owner) in roots {
-            let children = result.children(owner, &name, false, 0);
+            let children = result.children(owner, &name, None, 0);
             result.variables.push(VariableNode {
                 path: name.clone(),
                 name,
@@ -130,6 +175,7 @@ impl Declarations {
                 access: None,
                 children,
                 array: None,
+                type_id: None,
             });
         }
         let globals: Vec<_> = result
@@ -157,9 +203,13 @@ impl Declarations {
             })
             .collect();
         for (name, ty, constant) in globals {
-            result
-                .variables
-                .push(result.node(&name, &name, ty, constant, 0));
+            result.variables.push(result.node(
+                &name,
+                &name,
+                ty,
+                constant.then(|| "is a constant".to_string()),
+                0,
+            ));
         }
         result
     }
@@ -190,97 +240,126 @@ impl Declarations {
             .or_else(|| self.symbols.get(id).map(|symbol| symbol.name.to_string()))
             .unwrap_or_default()
     }
+    /// The members of an instance of the program, function block or class `owner` at `path`: its
+    /// own, then those it inherits (IEC 61131-3 Edition 3, 6.6.5.3). A member is the one that the
+    /// nearest block declares, as a call reaches it, and a property is the one of its nearest GET
+    /// (§7 item 2). `block` is why what holds the instance cannot be written, which its members
+    /// share; otherwise the runtime's rule decides for each (§7 item 6).
     fn children(
         &self,
         owner: SymbolId,
         path: &str,
-        blocked: bool,
+        block: Option<&str>,
         depth: usize,
     ) -> Vec<VariableNode> {
         if depth > 12 {
             return vec![];
         }
-        let mut members: Vec<_> = self
-            .symbols
-            .iter()
-            .filter(|s| s.parent == Some(owner))
-            .collect();
-        members.sort_by_key(|s| (s.range.start(), s.id.0));
         let in_program = self
             .symbols
             .get(owner)
             .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Program));
-        let mut found: Vec<_> = members
-            .into_iter()
-            .filter_map(|member| {
-                let access = match member.kind {
-                    SymbolKind::Variable {
-                        qualifier: VarQualifier::Temp,
-                    } => return None,
-                    SymbolKind::Variable { qualifier } => Some(match qualifier {
-                        VarQualifier::Input => VariableAccess::Input,
-                        VarQualifier::Output => VariableAccess::Output,
-                        VarQualifier::InOut => VariableAccess::InOut,
-                        _ => VariableAccess::Internal,
-                    }),
-                    SymbolKind::Parameter { direction } => Some(match direction {
-                        trust_hir::symbols::ParamDirection::In => VariableAccess::Input,
-                        trust_hir::symbols::ParamDirection::Out => VariableAccess::Output,
-                        trust_hir::symbols::ParamDirection::InOut => VariableAccess::InOut,
-                    }),
-                    SymbolKind::Constant => None,
-                    SymbolKind::Property { has_get: true, .. }
-                        if member.visibility == Visibility::Public =>
-                    {
-                        None
-                    }
-                    _ => return None,
-                };
-                if matches!(
-                    member.visibility,
-                    Visibility::Private | Visibility::Protected
-                ) {
-                    return None;
+        let instance_type = self.name(owner);
+        let mut found = Vec::new();
+        // The names that a nearer block declares; a SET alone leaves the GET to a farther one.
+        let mut taken = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::new();
+        let mut level = Some(owner);
+        while let Some(id) = level.filter(|id| visited.insert(*id)) {
+            let mut members: Vec<_> = self.members_of(id).collect();
+            members.sort_by_key(|s| (s.range.start(), s.id.0));
+            for member in members {
+                let set_alone = matches!(member.kind, SymbolKind::Property { has_get: false, .. });
+                if set_alone || !taken.insert(member.name.to_ascii_uppercase()) {
+                    continue;
                 }
-                let readonly = blocked
-                    || member.is_constant
-                    || (!in_program
-                        && matches!(
-                            access,
-                            Some(VariableAccess::Output | VariableAccess::Internal)
-                        ))
-                    || matches!(member.kind, SymbolKind::Property { .. });
-                let mut node = self.node(
-                    &member.name,
-                    &format!("{path}.{}", member.name),
-                    member.type_id,
-                    readonly,
-                    depth + 1,
-                );
-                node.access = access;
-                Some(node)
-            })
-            .collect();
-        if let Some(reference) = self.symbols.extends_reference(owner)
-            && let trust_hir::semantic::SemanticOutcome::Resolved(base) = reference.outcome()
-        {
-            for member in self.children(*base, path, blocked, depth + 1) {
-                if !found
-                    .iter()
-                    .any(|node| node.name.eq_ignore_ascii_case(&member.name))
-                {
-                    found.push(member);
-                }
+                found.extend(self.member_node(
+                    member,
+                    &instance_type,
+                    in_program,
+                    path,
+                    block,
+                    depth,
+                ));
             }
+            level = self.base_id(id);
         }
         found
     }
+
+    /// The node of `member`, a member of an instance of `instance_type` at `path`, or `None` for a
+    /// member that a binding cannot name (§7 item 2): a temporary, a `VAR_EXTERNAL` or a
+    /// `VAR_IN_OUT`, which names a variable that the instance does not hold, and a property that is
+    /// no alias of a variable. A
+    /// member's access specifier decides nothing: the program names a `PRIVATE` or `PROTECTED`
+    /// member as a `PUBLIC` one. A property's node is the variable its GET returns, of its type.
+    fn member_node(
+        &self,
+        member: &Symbol,
+        instance_type: &str,
+        in_program: bool,
+        path: &str,
+        block: Option<&str>,
+        depth: usize,
+    ) -> Option<VariableNode> {
+        let (access, ty) = match member.kind {
+            SymbolKind::Variable {
+                qualifier: VarQualifier::Temp | VarQualifier::External | VarQualifier::InOut,
+            } => return None,
+            SymbolKind::Variable { qualifier } => (
+                Some(match qualifier {
+                    VarQualifier::Input => VariableAccess::Input,
+                    VarQualifier::Output => VariableAccess::Output,
+                    _ => VariableAccess::Internal,
+                }),
+                member.type_id,
+            ),
+            SymbolKind::Parameter { direction } => (
+                Some(match direction {
+                    trust_hir::symbols::ParamDirection::In => VariableAccess::Input,
+                    trust_hir::symbols::ParamDirection::Out => VariableAccess::Output,
+                    trust_hir::symbols::ParamDirection::InOut => return None,
+                }),
+                member.type_id,
+            ),
+            SymbolKind::Constant => (None, member.type_id),
+            SymbolKind::Property { has_get: true, .. } => {
+                let declaring = member.parent?;
+                let alias = self.property_alias(declaring, &member.name)?;
+                let variable = self
+                    .symbols
+                    .resolve_member_symbol_in_hierarchy(declaring, &alias.member)?;
+                (None, self.symbols.get(variable)?.type_id)
+            }
+            _ => return None,
+        };
+        let write_block = block.map(str::to_string).or_else(|| {
+            if in_program {
+                (member.is_constant || matches!(member.kind, SymbolKind::Constant))
+                    .then(|| "is a constant".to_string())
+            } else {
+                self.member_write_block(instance_type, &member.name)
+            }
+        });
+        let mut node = self.node(
+            &member.name,
+            &format!("{path}.{}", member.name),
+            ty,
+            write_block,
+            depth + 1,
+        );
+        node.access = access;
+        Some(node)
+    }
+
+    /// The node of a variable `name` at `path` of type `ty`; `block` is why it cannot be written,
+    /// which its fields, elements and members share.
     pub(in crate::handlers::commands) fn node(
         &self,
         name: &str,
         path: &str,
         ty: TypeId,
-        blocked: bool,
+        block: Option<String>,
         depth: usize,
     ) -> VariableNode {
         let resolved = self.symbols.resolve_alias_type(ty);
@@ -295,11 +374,12 @@ impl Declarations {
             type_name: typename,
             kind: VariableKind::Value,
             kinds: vec![],
-            writable: !blocked,
-            write_block: blocked.then(|| "Read-only declaration".into()),
+            writable: block.is_none(),
+            write_block: block.clone(),
             access: None,
             children: vec![],
             array: None,
+            type_id: Some(ty),
         };
         if depth > 12 {
             node.writable = false;
@@ -310,7 +390,7 @@ impl Declarations {
                 node.kind = VariableKind::FunctionBlock;
                 node.writable = false;
                 if let Some(owner) = self.symbol(name) {
-                    node.children = self.children(owner.id, path, blocked, depth);
+                    node.children = self.children(owner.id, path, block.as_deref(), depth);
                 }
             }
             Some(Type::Struct { fields, .. }) => {
@@ -323,7 +403,7 @@ impl Declarations {
                             &field.name,
                             &format!("{path}.{}", field.name),
                             field.type_id,
-                            blocked,
+                            block.clone(),
                             depth + 1,
                         )
                     })
@@ -346,7 +426,7 @@ impl Declarations {
                         name,
                         &format!("{path}[{indices}]"),
                         *element,
-                        blocked,
+                        block.clone(),
                         depth + 1,
                     )),
                 });
@@ -508,10 +588,13 @@ mod tests {
     use super::super::super::LoadedSource;
     use super::*;
     fn read(text: &str) -> Arc<Declarations> {
-        Declarations::read(&[LoadedSource {
-            path: "/declarations/main.st".into(),
-            text: text.into(),
-        }])
+        Declarations::read(
+            &[LoadedSource {
+                path: "/declarations/main.st".into(),
+                text: text.into(),
+            }],
+            ConversionProfile::Iec,
+        )
     }
     #[test]
     fn declaration_discovery_does_not_require_executable_program_statements() {

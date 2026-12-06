@@ -173,3 +173,195 @@ fn hmi_file_check_checks_a_pair_against_the_program() {
     assert_eq!(check(&nowhere), vec![("the program has no function block or program `Nope`".to_string(), 2)]);
     std::fs::remove_dir_all(root).expect("remove temp dir");
 }
+
+/// Specification 39, §7 items 2 and 6 (checklist G415): the editor's live check refuses a write
+/// binding for the reason the runtime's check gives, in its words, and a property is a variable
+/// only where the program keeps it as an alias, so the editor and `hmi check` list the same
+/// problems for a page.
+#[test]
+fn hmi_live_check_answers_member_writes_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-member-writes");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "FUNCTION_BLOCK Pump\nVAR_OUTPUT\n    Running : BOOL;\nEND_VAR\nVAR PUBLIC\n    Enabled : BOOL;\nEND_VAR\nVAR PUBLIC CONSTANT\n    Fixed : BOOL := TRUE;\nEND_VAR\nPUBLIC PROPERTY Ready : BOOL\nGET\n    Ready := Enabled;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Busy : BOOL\nGET\n    Busy := Running AND Enabled;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Armed : BOOL\nGET\n    Armed := Enabled;\nEND_GET\nSET\n    Enabled := Armed;\nEND_SET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let members = ["Running", "Enabled", "Fixed", "Ready", "Busy", "Armed"];
+    // Every write is in the write policy, so that only the bindings' own problems remain.
+    let policy: String = members
+        .iter()
+        .map(|member| format!("[[runtime.web.hmi.write]]\npath = \"Main.P.{member}\"\nrole = \"operator\"\n\n"))
+        .collect();
+    std::fs::write(root.join("runtime.toml"), policy).expect("write runtime.toml");
+    let root_uri = Url::from_directory_path(&root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri],
+        ..MockContext::default()
+    };
+    let mut page = "format = 1\ntitle = \"Pump\"\n".to_string();
+    for (row, member) in members.iter().enumerate() {
+        page.push_str(&format!(
+            "\n[[object]]\nid = \"{}\"\ntype = \"switch\"\nat = [0, {}]\nsize = [160, 48]\n\n[object.bind]\nvalue = {{ path = \"Main.P.{member}\", direction = \"read-write\" }}\n",
+            member.to_ascii_lowercase(),
+            row * 60
+        ));
+    }
+    let problems = |authoring: bool| -> Vec<(String, String)> {
+        let result = hmi_checks::check_value_with_context(&context, vec![json!({ "text": page, "file": "hmi/pages/pump.toml", "authoring": authoring })]);
+        assert_eq!(result["ok"], true, "{result}");
+        result["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .map(|problem| (problem["object"].as_str().unwrap_or_default().to_string(), problem["message"].as_str().unwrap_or_default().to_string()))
+            .collect()
+    };
+    // By hand: an output and a constant cannot be written, nor a property whose GET returns a
+    // variable without a SET that only assigns it; a property whose GET computes is no variable.
+    // The block's own variable `Enabled` is written, and so is the property `Armed`, whose SET
+    // only assigns it. Catches the editor's former "is read-only" for all six.
+    let expected: Vec<(String, String)> = [
+        ("running", "\"Main.P.Running\" is an output of Pump and cannot be written"),
+        ("fixed", "\"Main.P.Fixed\" is a constant and cannot be written"),
+        ("ready", "\"Main.P.Ready\" is a property the HMI can only read and cannot be written"),
+        ("busy", "\"Main.P.Busy\" is not a variable of the program"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(problems(true), expected, "the editor's live check");
+    assert_eq!(problems(false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}
+
+/// The problems that the editor's live check (`authoring`) or the runtime's check list for `page`
+/// in the project at `root`, as (object, message).
+fn page_problems(root: &std::path::Path, page: &str, authoring: bool) -> Vec<(String, String)> {
+    let root_uri = Url::from_directory_path(root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri],
+        ..MockContext::default()
+    };
+    let result = hmi_checks::check_value_with_context(&context, vec![json!({ "text": page, "file": "hmi/pages/plant.toml", "authoring": authoring })]);
+    assert_eq!(result["ok"], true, "{result}");
+    result["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .map(|problem| (problem["object"].as_str().unwrap_or_default().to_string(), problem["message"].as_str().unwrap_or_default().to_string()))
+        .collect()
+}
+
+/// A page of `value` displays, one per (id, path).
+fn value_page(bindings: &[(&str, &str)]) -> String {
+    let mut page = "format = 1\ntitle = \"Plant\"\n".to_string();
+    for (row, (id, path)) in bindings.iter().enumerate() {
+        page.push_str(&format!("\n[[object]]\nid = \"{id}\"\ntype = \"value\"\nat = [0, {}]\nsize = [160, 48]\n\n[object.bind]\nvalue = \"{path}\"\n", row * 60));
+    }
+    page
+}
+
+/// Specification 39, §7 items 2 and 6 (checklist G458): the editor's live check names a member
+/// whatever its access specifier, names no `VAR_EXTERNAL` member, and refuses a variable of a kind
+/// the property does not take in the runtime's words, naming its type as the runtime does, so the
+/// editor and `hmi check` list the same problems for a page.
+#[test]
+fn hmi_live_check_names_members_and_types_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-member-access");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "VAR_GLOBAL\n    Plant : INT;\nEND_VAR\n\nTYPE Recipe :\nSTRUCT\n    Speed : REAL;\nEND_STRUCT\nEND_TYPE\n\nFUNCTION_BLOCK Pump\nVAR\n    Hours : REAL;\nEND_VAR\nVAR PRIVATE\n    Wear : REAL;\nEND_VAR\nVAR_EXTERNAL\n    Plant : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\n    Levels : ARRAY[1..3] OF REAL;\n    R : Recipe;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = value_page(&[
+        ("hours", "Main.P.Hours"),
+        ("wear", "Main.P.Wear"),
+        ("plant", "Main.P.Plant"),
+        ("levels", "Main.Levels"),
+        ("recipe", "Main.R"),
+        ("pump", "Main.P"),
+    ]);
+    // By hand: `Hours`, `PROTECTED` under the IEC rules, and the `PRIVATE` `Wear` are read as any
+    // variable is (§7 item 2). `Plant` names the global, which `Pump` does not hold. A `value`
+    // display's value takes a single value (the catalogue), so an array, a structure and an
+    // instance are refused, each named as the runtime names its value: `ARRAY`, the structure's
+    // type, `INSTANCE`. Catches the editor's former "not declared yet" for `Hours` and `Wear`, and
+    // its "Main.Levels has incompatible type ARRAY[1..3] OF REAL".
+    let expected: Vec<(String, String)> = [
+        ("plant", "\"Main.P.Plant\" is not a variable of the program"),
+        ("levels", "\"Main.Levels\" is ARRAY; a value's value needs a single value"),
+        ("recipe", "\"Main.R\" is Recipe; a value's value needs a single value"),
+        ("pump", "\"Main.P\" is INSTANCE; a value's value needs a single value"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(page_problems(&root, &page, true), expected, "the editor's live check");
+    assert_eq!(page_problems(&root, &page, false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}
+
+/// Specification 39, §7 item 2 (checklist G469): a path names no in-out of an instance, which
+/// refers to the variable that the instance's call passes, nor a field of one; the block's own
+/// variable and the variables its call passes are named. The editor's live check and the
+/// runtime's check refuse a binding to either in the same words, as deployment does. Catches both
+/// checks taking `Main.V.Demand` as the `REAL` it is declared as while deployment, which reads the
+/// running program, refused it as a reference, and the editor's "not declared yet" for a path
+/// through an in-out.
+#[test]
+fn hmi_live_check_names_no_in_out_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-in-out");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "TYPE Point :\nSTRUCT\n    X : REAL;\nEND_STRUCT\nEND_TYPE\n\nFUNCTION_BLOCK Valve\nVAR_IN_OUT\n    Demand : REAL;\n    Feed : Point;\nEND_VAR\nVAR\n    Open : BOOL;\nEND_VAR\n    Open := Demand > Feed.X;\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    V : Valve;\n    Level : REAL;\n    Where : Point;\nEND_VAR\n    V(Demand := Level, Feed := Where);\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = value_page(&[
+        ("demand", "Main.V.Demand"),
+        ("feed", "Main.V.Feed.X"),
+        ("open", "Main.V.Open"),
+        ("level", "Main.Level"),
+        ("where", "Main.Where.X"),
+    ]);
+    // By hand: `Demand` and `Feed` are the block's in-outs, so neither they nor `Feed.X` name a
+    // variable (§7 item 2); `Open` is the block's own `BOOL`, and `Level` and `Where.X`, the
+    // variables the call passes, are `REAL`s, each a single value, as a `value` display's value
+    // takes (the catalogue).
+    let expected: Vec<(String, String)> = [
+        ("demand", "\"Main.V.Demand\" is not a variable of the program"),
+        ("feed", "\"Main.V.Feed.X\" is not a variable of the program"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(page_problems(&root, &page, true), expected, "the editor's live check");
+    assert_eq!(page_problems(&root, &page, false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}
+
+/// Specification 39, §7 item 6, and specification 14 §6.6.2 (checklist G458): the editor reads
+/// the declarations under the project's `vendor_profile`, as its build does. Under the CODESYS
+/// rules a method without an access specifier is `PUBLIC` (docs/IEC_DEVIATIONS.md DEV-028), so a
+/// button's command to it is taken. Catches the editor's former reading under the IEC rules,
+/// which made the method `PROTECTED` and refused the command with "Choose an instance exposing
+/// public I_Start.Start" while the runtime's check took it.
+#[test]
+fn hmi_live_check_reads_a_method_command_under_the_projects_profile() {
+    let root = temp_dir("trustlsp-hmi-codesys-command");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(root.join("trust-lsp.toml"), "[project]\nvendor_profile = \"codesys\"\n").expect("write trust-lsp.toml");
+    std::fs::write(
+        root.join("src/main.st"),
+        "INTERFACE I_Start\nMETHOD Start : BOOL\nEND_METHOD\nEND_INTERFACE\n\nFUNCTION_BLOCK Pump IMPLEMENTS I_Start\nMETHOD Start : BOOL\n    Start := TRUE;\nEND_METHOD\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = "format = 1\ntitle = \"Pump\"\n\n[[object]]\nid = \"start\"\ntype = \"button\"\nat = [0, 0]\nsize = [100, 40]\n\n[object.command]\ninterface = \"I_Start\"\nmethod = \"Start\"\ninstance = \"Main.P\"\n";
+    assert_eq!(page_problems(&root, page, true), Vec::new(), "the editor's live check");
+    assert_eq!(page_problems(&root, page, false), Vec::new(), "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}

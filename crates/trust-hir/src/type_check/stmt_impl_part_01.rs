@@ -71,9 +71,18 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             return;
         }
 
-        if !self
-            .checker
-            .check_assignable_target_symbol(target, resolved_target.as_ref())
+        // Under the CODESYS profile a value assigned to an input that is a reference writes the
+        // variable the input names, not the input (DEV-031; specification 02 §4.4), so whether
+        // the input itself is assigned waits for the value's type.
+        let through_input = !is_ref_bind
+            && !is_ref_assign
+            && self
+                .checker
+                .is_codesys_reference_input(resolved_target.as_ref());
+        if !through_input
+            && !self
+                .checker
+                .check_assignable_target_symbol(target, resolved_target.as_ref())
         {
             return;
         }
@@ -109,6 +118,31 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
         } else {
             value_type
         };
+        if through_input
+            && !self.checker.writes_through_reference(target_type, value_type)
+            && !self
+                .checker
+                .check_assignable_target_symbol(target, resolved_target.as_ref())
+        {
+            return;
+        }
+        // Under the CODESYS profile a reference assigned to a `REFERENCE TO` copies the value it
+        // names into the variable the target names (specification 06 §2, rule 5), so the two
+        // references must name values of one type.
+        let Some((target_type, value_type)) = self.checker.copied_types(target_type, value_type)
+        else {
+            let message = format!(
+                "cannot assign '{}' to '{}'",
+                self.checker.type_name(value_type),
+                self.checker.type_name(target_type)
+            );
+            self.checker.diagnostics.error(
+                DiagnosticCode::IncompatibleAssignment,
+                node.text_range(),
+                message,
+            );
+            return;
+        };
         let errors_before = self.checker.diagnostics.error_count();
 
         let is_context_int = self
@@ -121,6 +155,12 @@ impl<'a, 'b> StmtChecker<'a, 'b> {
             || is_context_real
             || is_context_char
         {
+            if self
+                .checker
+                .refuse_copy_into_abstract(target, target_type, value_type)
+            {
+                return;
+            }
             if let Some(message) = self.strict_enum_assignment(target_type, value_type, value) {
                 self.checker.diagnostics.error(
                     DiagnosticCode::IncompatibleAssignment,

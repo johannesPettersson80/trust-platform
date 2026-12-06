@@ -83,6 +83,7 @@ NOT infer retryability from diagnostic text. The required lifecycle behavior is:
 | The endpoint is reached but rejects authentication/authorization, or opening detects an incompatible schema generation, corrupt schema metadata, incompatible required product capability, corrupt local database/spool, or another deterministic storage/schema violation | report persistence as `faulted` immediately; do not consume the reconnect budget or reopen repeatedly |
 | An established worker loses remote commit or maintenance availability | preserve the last durable checkpoint/counters, report `retrying`, and reconnect under the bounded policy |
 | Identity conflict, checkpoint regression, capacity exhaustion, malformed stored canonical data, or deterministic projection corruption | report `faulted`; do not retry or delete durable state |
+| A defect stops the worker: a panic in the worker or in a database client | report `faulted` with the error `OpenOT persistence worker stopped on an internal error; the runtime's standard error names it`; the panic's message goes to the runtime's standard error |
 
 Opening and schema-initialization code MUST return an explicitly classified reachability
 failure for the retryable open case. Generic commit/storage errors are not
@@ -172,6 +173,105 @@ variables. Inline connection URLs, passwords, and tokens are not accepted.
 Secret values MUST be redacted from errors, logs, status, and support output.
 Remote production connections MUST use authenticated TLS; an explicit
 development-only TLS relaxation MAY be introduced only by a later specification.
+The connection URL cannot relax it: a PostgreSQL or TimescaleDB connection
+requires TLS whatever the URL's `sslmode` says, so a server that answers the
+SSLRequest with `N` faults persistence and is sent nothing more, and a URL with
+`sslmode=disable` is refused before any connection. (Until 4 December 2026,
+checklist G449b, the URL's default `sslmode`, `prefer`, went on without TLS
+after an `N`, and sent the login in plain text.) `tls` is `require` in each
+remote SQL backend's table. SQL Server's also takes `strict`, TDS 8.0's strict
+encryption (MS-TDS 3.2.5.1): the connection opens with the TLS handshake, which
+offers the ALPN protocol `tds/8.0`, and every TDS message, PRELOGIN among them,
+then travels over TLS. SQL Server 2022 and later take it. SQL Server speaks TLS
+1.3 only there, and negotiates it when TLS 1.3 is enabled on the server, TLS
+1.2 otherwise; over TLS 1.3 the connection offers the hybrid key exchange of
+specification 11, 6.9.6, first, and a server whose TLS library has ML-KEM
+negotiates it. Under `require` the connection is encrypted TDS 7.4, whose
+PRELOGIN packets carry the TLS handshake, and SQL Server negotiates TLS 1.2.
+`strict` in another backend's table, and any value but these two, is refused
+before services start. A SQL Server connection is encrypted as `tls` says
+whatever the URL's `Encrypt` says. The values that the client reads, `true`,
+`false`, `yes` and `no` in any case and `DANGER_PLAINTEXT`, change nothing, so
+a server that declines encryption faults persistence and is sent nothing more.
+A URL whose `Encrypt` the client cannot read, SqlClient's `Strict`, `Mandatory`
+and `Optional` among them, is refused before any connection with a message that
+names `tls`, whose summary the persistence status keeps. A SQL Server URL that
+sets the client's own trust is refused before any connection too:
+`TrustServerCertificate=true` would trust any certificate, and
+`TrustServerCertificateCA` a CA file beside `ca_cert_path`.
+`TrustServerCertificate=false` is accepted. The URL is read as the SQL Server
+client reads an ADO.NET connection string: a key in any case and with spaces
+around it, a value with or without quotes, and the last value of a key that it
+gives more than once. (Until 5 December 2026, checklist G452, a URL with `TrustServerCertificate=true` stopped the persistence worker
+without a fault, and the CA file that `TrustServerCertificateCA` named was
+trusted beside `ca_cert_path`.) A SQL Server URL's `HostNameInCertificate`,
+which the client also reads as `HostName In Certificate`, names the host that
+the server's certificate must name in place of the connection's host
+(specification 11, 6.9.6), as Microsoft's SqlClient reads the key: for a server
+reached by an address or an alias that its certificate does not name. The
+certificate's chain is still checked against `ca_cert_path`. SqlClient's other
+spelling, `Host Name In Certificate`, is not read, so the certificate must then
+name the connection's host.
+
+A TLS failure that no retry fixes MUST fault persistence at once for every
+backend, as a reached endpoint's rejection of authentication does (the table
+above): the server's refusal of the TLS handshake, the client's refusal of the
+server's certificate, a server without TLS, and a CA file that holds no
+certificate, a section that cannot be read, or a certificate that the TLS
+library cannot take as a trust anchor. A connection lost during the TLS
+handshake is a lost connection and is retried. Three TLS failures can clear
+without a change of the connection's settings and are retried as a lost
+connection is (RFC 8446, 6.2): a server certificate that is not yet valid or
+has expired, which the PLC's clock decides, as a PLC may set its clock only
+after it starts (from NTP); the server's `internal_error` alert, a failure of
+the server that is not about the connection; and a message that one side cannot
+decrypt or verify (`bad_record_mac`, `decrypt_error`), as when it was corrupted
+in the network. SQL Server's client passes on the TLS library's error only as
+text: a refused certificate as a TLS error, and any other error of the TLS
+library as an I/O error of invalid data. Persistence never decides a retry by an
+error's text, which a release of either library may change, so these three
+fault SQL Server's persistence at once. SQL Server's client reads the
+CA file by the extension of its name, `.pem` and `.crt` as PEM and `.der` as
+one DER certificate, so a SQL Server CA file of another name rejects `start()`
+synchronously, as a missing CA file does. (Until 5 December 2026, checklist
+G449e, MySQL and InfluxDB 3 retried a refused handshake or certificate until
+their retries ran out, as MySQL did a malformed CA file and SQL Server a CA
+file of another name; MySQL took a CA file without a certificate, and MySQL
+and InfluxDB 3 one with a section that is not a certificate; and PostgreSQL
+and TimescaleDB faulted at once on a certificate outside its validity, on the
+`internal_error` alert and on a corrupted message.)
+
+The status's last error names a TLS failure of a PostgreSQL, TimescaleDB, MySQL
+or InfluxDB 3 connection after the backend's name, as `PostgreSQL TLS
+certificate expired`. The failure is found by the type of the TLS library's
+error, never by its text:
+
+| Failure | Name |
+| --- | --- |
+| No certificate that the connection trusts issued the server's certificate | `TLS certificate issuer not trusted` |
+| The server's certificate does not name the connection's host among its subject alternative names | `TLS certificate does not name the host` |
+| The server's certificate has expired | `TLS certificate expired` |
+| The server's certificate is not valid yet | `TLS certificate not yet valid` |
+| The server's certificate is a certificate authority's (`CA:TRUE`) | `TLS certificate is a CA certificate` |
+| The server's certificate is not an X.509 version 3 certificate | `TLS certificate is not version 3` |
+| The signature of the server's certificate does not verify | `TLS certificate signature invalid` |
+| The server's certificate is signed with an algorithm that the connection does not support | `TLS certificate signature algorithm not supported` |
+| The extended key usage of the server's certificate leaves out server authentication | `TLS certificate not for server authentication` |
+| The server's certificate cannot be decoded | `TLS certificate malformed` |
+| Another refusal of the server's certificate | `TLS certificate refused` |
+| The server's `internal_error` alert | `TLS server internal error` |
+| A message that one side cannot decrypt or verify | `TLS message corrupted` |
+| Another alert of the server | `TLS handshake refused by the server` |
+| No TLS version or cipher suite that both sides support | `TLS server offers no supported version or cipher suite` |
+| A host name that TLS cannot check | `host name not valid for TLS` |
+| Another failure of the TLS library | `TLS handshake failed` |
+| A MySQL server whose greeting does not offer TLS | `server without TLS` |
+
+A connection that fails otherwise is named by its step, as `MySQL connect with
+required TLS`. A PostgreSQL or TimescaleDB server without TLS is named so, as its
+client reports it by text alone, and so is every TLS failure of SQL Server,
+whose client reports none by type. (Until 5 December 2026, checklist G449f, the
+status named the step alone.)
 
 InfluxDB `max_bytes` is required and bounds the spool's logical SQLite page
 footprint. Startup fails if the schema alone exceeds it. A transaction that

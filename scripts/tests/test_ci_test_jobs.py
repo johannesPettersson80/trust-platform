@@ -4,6 +4,7 @@ tests, these read the workflow's text."""
 
 from __future__ import annotations
 
+import tomllib
 import unittest
 
 from scripts.tests.test_release_workflow import CI, ROOT, jobs, step_texts, steps
@@ -51,9 +52,64 @@ class CiTestJobTests(unittest.TestCase):
             "binary(failure_injection_hung_driver_watchdog)",
             # Accelerated scans against a 200 ms real-time watchdog (G74).
             "binary(simulation_workflow) & test(=accelerated_clock_keeps_watchdog_semantics)",
+            # The OpenOT scan-overhead comparison (W68).
+            "binary(openot_scan_timing)",
         ):
             self.assertIn(measuring, config)
-        self.assertEqual(config.count('threads-required = "num-test-threads"'), 6)
+        self.assertEqual(config.count('threads-required = "num-test-threads"'), 7)
+
+    def test_a_test_whose_child_outlives_it_fails(self) -> None:
+        # Catches a leak reported only as a note again: a test's child kept running after it, beside
+        # the tests after it, and passed with `LEAK` in every Linux and macOS summary for a month
+        # (W71). nextest 0.9.140, which the job installs, failed such a test with this setting and
+        # passed one whose child ended 0.2 s after it (W72, specification 22).
+        profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+        self.assertEqual(
+            profile["profile"]["ci"].get("leak-timeout"),
+            {"period": "500ms", "result": "fail"},
+        )
+
+    def test_the_scan_overhead_comparison_runs_alone_and_its_figures_stay_in_the_log(self) -> None:
+        # Catches the OpenOT scan-overhead comparison beside other tests again: a loaded runner failed
+        # it on #1025 (5 December 2026, W68), and on the builder it went wrong only beside load. Also
+        # catches a profile that drops a passing run's figures, which specification 33 asks to report
+        # for every window.
+        profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
+        overrides = [
+            override
+            for override in profile["profile"]["ci"]["overrides"]
+            if override["filter"] == "binary(openot_scan_timing)"
+        ]
+        self.assertEqual(len(overrides), 1, "the comparison has one override")
+        self.assertEqual(overrides[0].get("threads-required"), "num-test-threads")
+        self.assertEqual(overrides[0].get("success-output"), "final")
+
+    def test_the_scan_overhead_comparison_runs_once_after_the_suite(self) -> None:
+        # Catches the comparison back in the suite's two attempts, where a passing second attempt hid
+        # its failure on #1025 (5 December 2026, W68), which specification 33 forbids (G454); a step
+        # that retries it; a step that passes when its filter selects no test, as the mesh TLS gate
+        # passed for months without testing anything; and a step that skips Linux or macOS.
+        suite = steps(self.job)["Run full test suite"]
+        self.assertIn("command+=(-E 'not binary(openot_scan_timing)')", suite)
+        self.assertEqual(suite.count("command+=(-E"), 1)
+        self.assertLess(
+            suite.index("command=(cargo nextest run --all-targets --no-fail-fast --profile ci)"),
+            suite.index("command+=(-E 'not binary(openot_scan_timing)')"),
+        )
+        names = list(steps(self.job))
+        comparison = steps(self.job)["OpenOT scan-overhead comparison, run once"]
+        self.assertEqual(
+            names.index("OpenOT scan-overhead comparison, run once"),
+            names.index("Run full test suite") + 1,
+        )
+        self.assertIn(
+            "command=(cargo nextest run --all-targets --no-fail-fast --profile ci "
+            "-E 'binary(openot_scan_timing)')",
+            comparison,
+        )
+        self.assertRegex(comparison, r"(?m)^        if: \$\{\{ matrix.os != 'windows-latest' \}\}$")
+        for retrying in ("for attempt", "until ", "while ", "--retries", "--no-tests", "|| true"):
+            self.assertNotIn(retrying, comparison)
 
     def test_the_build_fits_its_budget_on_every_system(self) -> None:
         # Catches the Ubuntu build back on one job: it took 1,339 s against 862 s with two jobs (probe run

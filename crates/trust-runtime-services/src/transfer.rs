@@ -8,10 +8,13 @@
 mod ids;
 mod reply_parts;
 mod session;
+mod signed;
 pub mod wire;
 
 #[cfg(test)]
 mod reply_tests;
+#[cfg(test)]
+mod signed_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]

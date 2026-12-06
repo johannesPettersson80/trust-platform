@@ -1618,6 +1618,7 @@ fn openot_database_example_persists_same_real_st_workload_to_every_network_backe
         &sqlserver_url,
         &format!("logging_e2e_{pid}"),
         std::path::Path::new(&sqlserver_ca),
+        trust_runtime::config::OpenOtSqlServerTlsMode::Strict,
         vec![definition.clone()],
     )
     .expect("open SQL Server e2e sink");

@@ -109,6 +109,33 @@ fn the_standalone_ide_server_refuses_a_deployment_to_itself() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+#[test]
+fn a_deployment_whose_accept_broken_bindings_is_not_true_or_false_is_refused() {
+    // Specification 11, "Unified Web IDE deploy contract": `accept_broken_bindings` is `true` or
+    // `false`, and any other value is refused with 400 before a task starts. Wrong behaviour: a
+    // value such as "yes" taken for an acceptance, or for none, so that a client's mistake decides
+    // whether bindings of the runtime's HMI may break.
+    let project = make_project("deploy-accept-value");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_standalone_ide_server(state, project.clone());
+    let editor = session(&base, "editor", &[]);
+    let headers = [("X-Trust-Ide-Session", editor.as_str())];
+
+    let (status, answer) = request_json(
+        "POST",
+        &format!("{base}/api/ide/deploy"),
+        Some(json!({ "target": null, "accept_broken_bindings": "yes" })),
+        &headers,
+    );
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["ok"], json!(false), "{answer}");
+    // The server numbers its tasks from 1: no task was started.
+    let (status, answer) =
+        request_json("GET", &format!("{base}/api/ide/task?id=1"), None, &headers);
+    assert_eq!(status, 404, "{answer}");
+    let _ = std::fs::remove_dir_all(project);
+}
+
 /// A stand-in for another runtime at `http://127.0.0.1:<port>`, whose thread keeps its listener,
 /// answers every request with a running status and reports the request line of each.
 struct OtherRuntime {

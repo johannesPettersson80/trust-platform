@@ -1,13 +1,10 @@
 //! Binding checks of HMI pages against the compiled program (specification 39, §7.6).
 
 use serde::Serialize;
-use trust_hir::symbols::ParamDirection;
 
 use super::catalogue::{Catalogue, ComponentDef, ValueKind};
-use super::member_paths::{find_ignoring_case as find, MemberPath};
+use super::member_paths::MemberPath;
 use super::page_files::{HmiBinding, HmiBindingDirection, HmiObject, HmiPage, MODE_NAMES};
-use crate::program_model::{FunctionBlockBase, VarDef};
-use crate::runtime::RuntimeMetadata;
 
 mod attachments;
 mod faceplate_fields;
@@ -15,12 +12,15 @@ mod pairs;
 mod placed;
 mod program;
 mod running;
+mod write_rule;
 
 pub use faceplate_fields::{check_faceplate, field_problems, without_fields};
 pub use pairs::{block_named, check_pair, PairProblem, PairProgram};
 pub use placed::check_placements;
 pub use program::{CheckedProgram, Held, Named, Program};
 pub use running::RunningProgram;
+pub use write_rule::{block_member_write_block, Declared, DeclaringBlock};
+pub(crate) use write_rule::{global_write_block, member_write_block, ONLY_READ_PROPERTY};
 mod pipes;
 
 #[cfg(test)]
@@ -32,7 +32,11 @@ mod pipe_tests;
 #[cfg(test)]
 mod running_configured_tests;
 #[cfg(test)]
-mod running_tests;
+mod running_hand_written_tests;
+#[cfg(test)]
+mod running_property_tests;
+#[cfg(test)]
+pub(crate) mod running_tests;
 #[cfg(test)]
 mod tests;
 
@@ -210,6 +214,27 @@ pub(super) fn check_direction(
     ))
 }
 
+/// The refusal of a binding to `path` whose variable holds no kind of value that the property
+/// `property` of a `kind` takes (`accepts`, §7 item 6), in the words of both checks, the editor's
+/// and the runtime's: `"<path>" is <type>; a <kind>'s <property> needs <kinds>`. `held` is what
+/// the path names, `None` for an instance, which holds no kind of value.
+pub fn kind_refusal(
+    path: &str,
+    held: Option<&Held>,
+    kind: &str,
+    property: &str,
+    accepts: &[ValueKind],
+) -> String {
+    let needed = accepts
+        .iter()
+        .map(|accepted| accepted.words())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    // As the debugger names an instance's type.
+    let actual = held.map_or("INSTANCE", Held::type_name);
+    format!("\"{path}\" is {actual}; a {kind}'s {property} needs {needed}")
+}
+
 /// Whether the program has a binding's value with a kind its property takes; its direction is
 /// [`check_direction`]'s.
 pub(super) fn check_binding_with_remote(
@@ -264,20 +289,16 @@ pub(super) fn check_binding_with_remote(
         Named::Instance(_) => false,
     };
     if !taken {
-        let needed = rule
-            .accepts
-            .iter()
-            .map(|accepted| accepted.words())
-            .collect::<Vec<_>>()
-            .join(" or ");
-        let actual = match &named {
-            Named::Value(held) => held.type_name().to_string(),
-            // As the debugger names an instance's type.
-            Named::Instance(_) => "INSTANCE".to_string(),
+        let held = match &named {
+            Named::Value(held) => Some(held),
+            Named::Instance(_) => None,
         };
-        return Err(format!(
-            "\"{}\" is {actual}; a {kind}'s {property} needs {needed}",
-            binding.path
+        return Err(kind_refusal(
+            &binding.path,
+            held,
+            kind,
+            property,
+            &rule.accepts,
         ));
     }
     if binding.direction != HmiBindingDirection::Read
@@ -342,51 +363,4 @@ fn direction_words(direction: HmiBindingDirection) -> &'static str {
         HmiBindingDirection::Write => "writes",
         HmiBindingDirection::ReadWrite => "reads and writes",
     }
-}
-
-/// Why a global cannot be written, if it cannot: it is a constant. The variable picker uses the
-/// same rule for the roots of its tree (§7.1).
-pub(super) fn global_write_block(metadata: &RuntimeMetadata, name: &str) -> Option<String> {
-    metadata
-        .global_is_constant(name)
-        .then(|| "is a constant".to_string())
-}
-
-/// Why a member of an instance cannot be written from outside it, if it cannot: it is a
-/// constant, or an output of a function block (or of a block it extends). The variable picker
-/// uses the same rule (§7.1).
-pub(super) fn member_write_block(
-    metadata: &RuntimeMetadata,
-    type_name: &str,
-    member: &str,
-) -> Option<String> {
-    let is_constant = |vars: &[VarDef]| {
-        vars.iter()
-            .any(|var| var.constant && var.name.eq_ignore_ascii_case(member))
-    };
-    if let Some(program) = find(metadata.program_templates(), type_name) {
-        return is_constant(&program.vars).then(|| "is a constant".to_string());
-    }
-    let mut block = find(metadata.function_blocks(), type_name)?;
-    // Inheritance chains are short; the bound only guards against a malformed cycle.
-    for _ in 0..32 {
-        if let Some(param) = block
-            .params
-            .iter()
-            .find(|param| param.name.eq_ignore_ascii_case(member))
-        {
-            return (param.direction == ParamDirection::Out)
-                .then(|| format!("is an output of {}", block.name));
-        }
-        if is_constant(&block.vars) {
-            return Some("is a constant".to_string());
-        }
-        match &block.base {
-            Some(FunctionBlockBase::FunctionBlock(base)) => {
-                block = find(metadata.function_blocks(), base)?;
-            }
-            _ => return None,
-        }
-    }
-    None
 }

@@ -57,6 +57,9 @@ pub(super) fn collect_using_directives(node: &SyntaxNode) -> Vec<SmolStr> {
     names
 }
 
+/// `name` qualified with the namespaces that enclose `node`, the outermost first. A namespace
+/// declared by a dotted name gives all its parts (`NAMESPACE Mid.Inner`, IEC 61131-3 Ed.3 Table 65,
+/// feature 2).
 pub(super) fn namespace_qualified_name(node: &SyntaxNode, name: &str) -> SmolStr {
     let mut parts = Vec::new();
     for ancestor in node.ancestors() {

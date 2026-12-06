@@ -58,6 +58,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let result = apply_deploy(&root, request).unwrap();
     assert!(result.written.contains(&"runtime.toml".to_string()));
@@ -114,6 +115,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let result = apply_deploy(&root, request).expect("deploy should pass");
     assert!(result.written.contains(&"runtime.toml".to_string()));
@@ -166,6 +168,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let err = apply_deploy(&root, request).expect_err("schema should fail");
     assert!(err
@@ -253,6 +256,7 @@ fn signed_request(root: &Path, key_id: &str, secret: &str) -> DeployRequest {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let key_dir = root.join("security");
     fs::create_dir_all(&key_dir).expect("security dir");
@@ -397,6 +401,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let program = admitted_program();
     let result = apply_deploy(&root, request(&program)).unwrap();
@@ -471,6 +476,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let error = apply_deploy(&root, request).expect_err("a bytecode program is refused");
     assert!(
@@ -514,6 +520,7 @@ fn a_request_cannot_turn_off_require_signed() {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let error =
         apply_deploy(&root, unsigned).expect_err("the installed policy requires a signature");
@@ -568,6 +575,7 @@ fn a_request_cannot_name_its_own_keyring() {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let payload_sha = deploy_payload_sha256(&request);
     request.signature = Some(DeploySignature {
@@ -687,4 +695,134 @@ fn a_deployment_to_a_hung_resource_is_refused_before_its_state_is_read() {
             "error_code": "resource_not_running",
         }))
     );
+}
+
+/// The files under `root`, each path with its bytes, in path order.
+fn folder_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("read the folder") {
+            let path = entry.expect("a folder entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = fs::read(&path).expect("read the file");
+                files.push((path, bytes));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A case of [`a_check_answers_as_the_deployment_and_writes_nothing`]: the `runtime.toml` that the
+/// project holds, `None` for a project folder that does not exist; the program image and the
+/// bytecode engine's program that the request brings; and a part of the refusal, `None` for a
+/// deployment that is admitted.
+struct CheckCase<'a> {
+    name: &'a str,
+    installed: Option<&'a str>,
+    image: Option<&'a [u8]>,
+    bytecode: Option<&'a [u8]>,
+    refusal: Option<&'a str>,
+}
+
+/// Specification 11, `POST /api/deploy/check`: the check of a deployment answers as the deployment
+/// is answered, its refusals included, and writes nothing. The cases: a program that the runtime
+/// admits, a payload that is no program image, an unsigned deployment to a project whose installed
+/// policy requires a signature, the bytecode engine's program, and a project folder that does not
+/// exist. Catches a check that leaves out the program's admission, the signature policy or the
+/// payload's checks, so that the deployment is refused only after the web IDE has stopped the
+/// program (G420), and a check that writes the program or its record.
+#[test]
+fn a_check_answers_as_the_deployment_and_writes_nothing() {
+    let program = admitted_program();
+    let signed = runtime_with_signed_policy();
+    let unsigned = signed.replace("require_signed = true", "require_signed = false");
+    let request = |case: &CheckCase| DeployRequest {
+        runtime_toml: None,
+        io_toml: None,
+        program_tpi_b64: case.image.map(|bytes| STANDARD.encode(bytes)),
+        program_stbc_b64: case.bytecode.map(|bytes| STANDARD.encode(bytes)),
+        sources: None,
+        signature: None,
+        restart: Some("cold".to_string()),
+        hmi: None,
+        accept_broken_bindings: None,
+        hold: None,
+    };
+    let cases = [
+        CheckCase {
+            name: "a program that the runtime admits",
+            installed: Some(&unsigned),
+            image: Some(&program),
+            bytecode: None,
+            refusal: None,
+        },
+        CheckCase {
+            name: "a payload that is no program image",
+            installed: Some(&unsigned),
+            image: Some(&[1, 2, 3]),
+            bytecode: None,
+            refusal: Some("not a program image"),
+        },
+        CheckCase {
+            name: "an unsigned deployment under the installed signed policy",
+            installed: Some(&signed),
+            image: Some(&program),
+            bytecode: None,
+            refusal: Some("signed deploy required by runtime.deploy.require_signed"),
+        },
+        CheckCase {
+            name: "the bytecode engine's program",
+            installed: Some(&unsigned),
+            image: None,
+            bytecode: Some(&[1, 2, 3]),
+            refusal: Some("rebuild the project"),
+        },
+        CheckCase {
+            name: "a project folder that does not exist",
+            installed: None,
+            image: Some(&program),
+            bytecode: None,
+            refusal: Some("project folder not found"),
+        },
+    ];
+    for case in &cases {
+        let root = trust_test_support::unique_temp_path("trust-deploy-check");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create root");
+        let project = match case.installed {
+            Some(runtime_toml) => {
+                fs::write(root.join("runtime.toml"), runtime_toml).expect("install runtime.toml");
+                root.clone()
+            }
+            None => root.join("missing"),
+        };
+        let before = folder_files(&root);
+        let checked = check_deploy(&project, &request(case)).map_err(|error| error.to_string());
+        let after_check = folder_files(&root);
+        let deployed = apply_deploy(&project, request(case))
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+        let after_deploy = folder_files(&root);
+        let _ = fs::remove_dir_all(&root);
+        let name = case.name;
+        assert_eq!(
+            checked, deployed,
+            "{name}: the check answers as the deployment"
+        );
+        assert!(after_check == before, "{name}: the check writes nothing");
+        match case.refusal {
+            None => {
+                assert_eq!(checked, Ok(()), "{name}");
+                assert!(after_deploy != before, "{name}: the deployment writes");
+            }
+            Some(refusal) => assert!(
+                checked.as_ref().is_err_and(|error| error.contains(refusal)),
+                "{name}: {checked:?}"
+            ),
+        }
+    }
 }

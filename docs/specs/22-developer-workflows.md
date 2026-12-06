@@ -61,9 +61,14 @@ apply setup. Every `POST` takes the POST admission rules: `Content-Type:
 application/json`, otherwise 415, and an `Origin` equal to the setup page's
 own, `http://<Host>`, otherwise 403; only a loopback client may omit `Origin`.
 A page of another site can therefore not apply setup with a form or a
-`no-cors` request either. With a token, as with remote access, the token
-protects the routes and the address is not checked. (3 December 2026: the setup
-server admitted every request; checklist G419d.)
+`no-cors` request either. The body of an apply is read as the runtime's routes
+read theirs: at most 1 MiB, a larger body refused with 413 once one byte beyond
+the limit is read, and an empty or malformed one with 400, each with
+`contract_violation`, and a refused apply writes nothing. With a token, as with
+remote access, the token protects the routes and the address is not checked.
+(3 December 2026: the setup server admitted every request; checklist G419d. 5
+December 2026: it read the body of an apply whole, of any size; checklist
+G433.)
 
 Guided setup modes have explicit side-effect boundaries. Browser and CLI dry
 runs report their effective project, access, and device defaults without
@@ -682,6 +687,32 @@ contract:
   command line or in the log. GitHub had refused three anonymous clones in a
   row on 22 November 2026 (`scripts/tests/test_workflow_downloads.py` pins the
   rule);
+- the Supply Chain gate (`scripts/supply_chain_gate.sh`) fetches from github.com
+  with the job's token in the same way: its step sets `GITHUB_TOKEN` to
+  `${{ github.token }}`, and the gate gives it to git through git's environment
+  configuration. Cargo fetches the git dependencies through git
+  (`CARGO_NET_GIT_FETCH_WITH_CLI`), and cargo-deny clones its advisory database
+  with git, so both carry it. cargo-audit fetches with a library that reads no
+  such configuration, so the gate fetches cargo-audit's database with git into
+  `target/advisory-db`, a clone the first time and an update in place after, up
+  to three times, after pauses of 15 and 30 seconds, and every `cargo audit`
+  reads it there without fetching (`--db`, `--no-fetch`); when the third fetch
+  fails, the audits do not run and the gate fails, after its other checks. On
+  4 December 2026 GitHub answered every anonymous fetch of a Supply Chain job
+  with 403 for about 50 seconds, cargo's fetch of the OpenOT git dependency and
+  cargo-deny's clone of the advisory database alike (xtask's
+  `portability::supply_chain_tests` and `scripts/tests/test_workflow_downloads.py`
+  pin the rule);
+- every job that builds in `cross` pulls the image of each target it builds
+  for first, through `scripts/ci_pull_cross_image.sh`, after it installs
+  `cross` and before its first `cross` build. The image is the one the
+  installed `cross` runs, `ghcr.io/cross-rs/<target>:<cross version>`, and the
+  pull is tried three times, after pauses of 15 and 30 seconds; the step fails
+  when the third pull fails, naming the image. `cross` pulls a missing image
+  itself, once and without a retry: on 2 December 2026, during GitHub's outage
+  of Actions, docker could not pull the x86-64 image and failed the Release
+  workflow's x86-64 Linux build twice, before anything was built
+  (`scripts/tests/test_ci_pull_cross_image.py` pins the rule);
 - every Python test module under `scripts/tests` runs in CI: a workflow, or a
   script that a workflow runs, names it, because a module that nothing names
   never runs. On 13 November 2026 five of the 34 ran nowhere, and the comms
@@ -786,7 +817,9 @@ reported "0 passed" and the gate passed without testing anything.
 
 The full test suite runs under cargo-nextest with the `ci` profile of
 `.config/nextest.toml` on every system: every test in its own process, and the tests of
-all programs in parallel. A test that asserts how long something takes runs alone: the
+all programs in parallel. A test whose child process outlives it fails: the profile gives the
+test's output 500 ms to close after the test ends, and a child that still holds it is a leak, which
+fails the test rather than leaving a note in the summary (W72). A test that asserts how long something takes runs alone: the
 profile names it and gives it every test thread, so that no other test runs beside it.
 Under `cargo test`, which runs one program at a time, the test holds its program's
 measurement lock alone while the program's other tests share it, or it runs in a test
@@ -802,6 +835,13 @@ The suite has two hours on macOS and Windows and one hour on Linux,
 which `CI_FULL_TEST_TIMEOUT_SECONDS` may change: their runners are slower, and a macOS
 runner took longer than an hour (28 October 2026). An attempt that exceeds its limit
 fails.
+
+A failed suite runs once more, and the job passes when that second attempt passes; the
+job then records `test-<os>-retry-rescued.txt`. A test whose failure must not be hidden
+that way leaves the suite's attempts and runs in a step of its own after the suite, once,
+where a filter that selects no test fails: the OpenOT scan-overhead comparison of
+specification 33, section 6, on Linux and macOS, since it is a Unix test (5 December 2026,
+G454; on #1025 its failure was hidden by the second attempt).
 
 A test that expects no watchdog fault from real cycles against a short watchdog runs alone
 too, as the debugger's pause tests do with their 20 ms watchdog.
@@ -1109,7 +1149,13 @@ the tapes, each program that they run starts
 once in the `vhs` image with `--version`, and before `code-server` starts, the
 language server starts once in its image with `command --help`. The captures
 fail when one does not start, so that a capture never shows a loader's error or
-an extension without its language server. `code-server` starts without its
+an extension without its language server. `vhs` records each tape in a headless
+browser, which on a busy runner can exit before `vhs` connects to it: `vhs` then
+stops with `could not start browser` before it records anything. On 3 December
+2026 Docs Captures on `main` failed so at one tape (run 47020438566), and the
+scheduled run of the same commit passed. Such a tape is recorded again, after 5
+and then 10 seconds, three attempts in all; a tape that fails in any other way
+stops the captures at once. `code-server` starts without its
 update check (`--disable-update-check`): its notice of a newer release would
 cover the corner of a picture. It runs as the user who runs the captures, as the
 terminal captures' container does, with its home in the container's `/tmp`, so

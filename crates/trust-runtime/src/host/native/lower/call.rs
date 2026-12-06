@@ -10,7 +10,7 @@ use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 use super::object::Receiver;
 use super::text::Text;
 use super::{Frame, Lowerer, Need, Place};
-use crate::native::types::{mangle, rust_field, Kind, Ty};
+use crate::native::types::{mangle, nearest_member, rust_field, Kind, Ty};
 use crate::native::NativeError;
 use crate::program_model::{FunctionDef, Param};
 
@@ -468,7 +468,7 @@ impl<'a> Lowerer<'_, 'a> {
                     self.open_source(&arg.value, *target)?
                 }
                 (Kind::Ref { target, .. }, Some(arg)) => {
-                    let reference = self.reference_to(&arg.value, Some(*target))?;
+                    let reference = self.input_reference(param.type_id, &arg.value, *target)?;
                     let temp = self.bind(&format!("Cell::new({reference})"));
                     format!("&{temp}")
                 }
@@ -715,14 +715,11 @@ impl<'a> Lowerer<'_, 'a> {
         };
         use trust_runtime_core::native::image::{SYMBOL_INPUT, SYMBOL_IN_OUT, SYMBOL_OUTPUT};
         let member_place = |name: &str| {
-            members
-                .iter()
-                .find(|member| member.name.eq_ignore_ascii_case(name))
-                .map(|member| Place {
-                    expr: format!("{}.{}", instance.expr, member.field()),
-                    ty: member.ty,
-                    is_ref: false,
-                })
+            nearest_member(&members, name).map(|member| Place {
+                expr: format!("{}.{}", instance.expr, member.field()),
+                ty: member.ty,
+                is_ref: false,
+            })
         };
         let (en_member, eno_member) = (member_place("EN"), member_place("ENO"));
         // `EN`, when the call names it, is evaluated before every other actual, and a call it
@@ -769,9 +766,7 @@ impl<'a> Lowerer<'_, 'a> {
                         Kind::StdFb(fb) => fb.member_named(name),
                         _ => name.as_str(),
                     };
-                    members
-                        .iter()
-                        .find(|member| member.name.eq_ignore_ascii_case(name))
+                    nearest_member(&members, name)
                 }
                 None => positional.get(position).copied(),
             };
@@ -822,7 +817,7 @@ impl<'a> Lowerer<'_, 'a> {
             } else if arg.output || member.flags & SYMBOL_OUTPUT != 0 {
                 outputs.copies.push((place, arg.value));
             } else {
-                self.store(&place, &arg.value)?;
+                self.block_input(instance.ty, &place, &member.name, &arg.value)?;
             }
         }
         // `ENO` starts TRUE, and the body may set it FALSE (specification 10 §7.5).
@@ -962,7 +957,9 @@ impl Lowerer<'_, '_> {
                 }
                 ParamDirection::Out => outputs.copies.push((place, arg.value)),
                 ParamDirection::In if arg.output => outputs.copies.push((place, arg.value)),
-                ParamDirection::In => self.store(&place, &arg.value)?,
+                ParamDirection::In => {
+                    self.program_input(instance, &place, &member.name, &arg.value)?
+                }
             }
         }
         self.call_line(&body, &format!("cx, w, &w.p.{field}, &w.r.{field}"));

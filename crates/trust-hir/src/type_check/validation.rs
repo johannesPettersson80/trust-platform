@@ -364,7 +364,10 @@ impl<'a> TypeChecker<'a> {
             if let Some(current) = self.current_pou_symbol {
                 self.record_resolved_symbol(node, current);
             }
-            return self.current_function_return.unwrap_or(TypeId::VOID);
+            // The result variable's type, from which the native build tells what `:=` into it
+            // does (specification 06 §2, rule 5).
+            let result = self.current_function_return.unwrap_or(TypeId::VOID);
+            return self.record_expression_type(node, result);
         }
         if let Some(resolved) = resolved
             && let Some(symbol) = self.symbols.get(resolved.id)

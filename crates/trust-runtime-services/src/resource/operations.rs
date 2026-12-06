@@ -13,7 +13,8 @@ use trust_runtime_core::scheduler::ResourceState;
 
 use super::replies::{hung_refusal, no_installed_program, queue_refusal, resource_not_running};
 use crate::debug::replies::no_line_table;
-use crate::ports::ResourcePort;
+use crate::loading::deployment_hold::{self, named_hold};
+use crate::ports::{RecordsPort, ResourcePort};
 use crate::protocol::ControlResponse;
 use crate::status::{invalid_params, validate_object_fields};
 
@@ -104,6 +105,11 @@ pub fn resume<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
 /// `restart` with `{"mode": "cold" | "warm"}`: queues a restart that the scan takes at its next
 /// boundary, in the faulted wait, or in the stopped wait.
 ///
+/// A `hold` member that is not a string is refused with the params, and while another client holds
+/// the runtime's deployment hold a `restart` that does not name it is refused with
+/// `deployment_held`; one that names it ends the hold once it is queued (specification 34 §11.2,
+/// "The deployment hold").
+///
 /// A hung resource has no scan to take it and refuses. A stopped one refuses too, unless the
 /// platform starts a stopped resource again (specification 34, STATE-08: on every runtime the
 /// restart starts the installed program as a new process would); a device without an installed
@@ -113,11 +119,15 @@ pub fn resume<H: ResourcePort>(id: u64, host: &H) -> ControlResponse {
     clippy::missing_panics_doc,
     reason = "the serde_json::json! conversions of these values cannot fail"
 )]
-pub fn restart<H: ResourcePort>(
+pub fn restart<H: ResourcePort + RecordsPort>(
     id: u64,
     params: Option<serde_json::Value>,
     host: &H,
 ) -> ControlResponse {
+    let named = match named_hold(id, params.as_ref()) {
+        Ok(named) => named.map(String::from),
+        Err(refusal) => return refusal,
+    };
     let params: RestartParams = match params {
         Some(value) => match serde_json::from_value(value) {
             Ok(parsed) => parsed,
@@ -130,6 +140,11 @@ pub fn restart<H: ResourcePort>(
         "warm" => RestartMode::Warm,
         _ => return ControlResponse::error(id, "invalid restart mode".into()),
     };
+    // Another client's deployment hold refuses the start (specification 34 §11.2, "The deployment
+    // hold").
+    if let Err(refusal) = deployment_hold::admit(id, named.as_deref(), host) {
+        return refusal;
+    }
     if host.is_hung() {
         return hung_refusal(id);
     }
@@ -143,6 +158,8 @@ pub fn restart<H: ResourcePort>(
         }
     }
     host.update_pending_restart(|pending| *pending = Some(coalesce_restart(*pending, mode)));
+    // The start that names the hold ends it.
+    deployment_hold::end_at_start(named.as_deref(), host);
     ControlResponse::ok(id, json!({"status": "restart queued"}))
 }
 

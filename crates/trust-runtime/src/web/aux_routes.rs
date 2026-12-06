@@ -337,17 +337,11 @@ pub(super) fn handle_aux_route(
             let _ = request.respond(response);
             return AuxRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response = Response::from_string("invalid body").with_status_code(400);
-            let _ = request.respond(response);
-            return AuxRouteOutcome::Handled;
-        }
-        let payload: SetupApplyRequest = match serde_json::from_str(&body) {
+        let payload: SetupApplyRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
+        {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string("invalid json").with_status_code(400);
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return AuxRouteOutcome::Handled;
             }
         };
@@ -399,17 +393,10 @@ pub(super) fn handle_aux_route(
             let _ = request.respond(response);
             return AuxRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response = Response::from_string("invalid body").with_status_code(400);
-            let _ = request.respond(response);
-            return AuxRouteOutcome::Handled;
-        }
-        let payload: IoConfigRequest = match serde_json::from_str(&body) {
+        let payload: IoConfigRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string("invalid json").with_status_code(400);
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return AuxRouteOutcome::Handled;
             }
         };
@@ -440,17 +427,11 @@ pub(super) fn handle_aux_route(
             let _ = request.respond(response);
             return AuxRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response = Response::from_string("invalid body").with_status_code(400);
-            let _ = request.respond(response);
-            return AuxRouteOutcome::Handled;
-        }
-        let payload: serde_json::Value = match serde_json::from_str(&body) {
+        let payload: serde_json::Value = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
+        {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string("invalid json").with_status_code(400);
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return AuxRouteOutcome::Handled;
             }
         };
@@ -479,17 +460,11 @@ pub(super) fn handle_aux_route(
             let _ = request.respond(response);
             return AuxRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response = Response::from_string("invalid body").with_status_code(400);
-            let _ = request.respond(response);
-            return AuxRouteOutcome::Handled;
-        }
-        let payload: serde_json::Value = match serde_json::from_str(&body) {
+        let payload: serde_json::Value = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES)
+        {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string("invalid json").with_status_code(400);
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return AuxRouteOutcome::Handled;
             }
         };

@@ -66,7 +66,7 @@ pub(super) fn quality_value<C: ServerContext>(context: &C, args: Vec<Value>) -> 
     let variables = project_inputs(context, &selection, HMI_QUALITY_COMMAND)
         .ok()
         .and_then(|inputs| {
-            let declarations = Declarations::read(&inputs.sources);
+            let declarations = Declarations::read(&inputs.sources, inputs.profile);
             design_variables::json(&inputs, declarations.as_ref()).ok()
         })
         .and_then(|tree| tree.as_array().cloned())

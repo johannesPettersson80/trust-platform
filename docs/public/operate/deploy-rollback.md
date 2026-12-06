@@ -35,6 +35,19 @@ the exact CLI contract before you automate rollout on a target root.
 *Figure:* The `rollback` command surface. Keep this close to the deployment root
 you operate so you know which flag set the runtime expects.
 
+## Audit records
+
+A deployment and a rollback through the runtime's web interface, which the
+browser IDE's **Deploy** uses, go to the runtime's audit log, refused or done.
+The runtime's log shows each as a `control_audit` event of type `deploy` or
+`rollback`, with who made it, its outcome and, for a refusal, the reason that
+its answer gave. A deployment's record also lists the files that it wrote, the
+restart that it asked for, the version of the HMI pages that it brought and the
+HMI bindings that it accepted as broken. A rollback's record names the
+deployments that are current and previous after it. HMI pages that a deployment
+brings also get the HMI's own record, `hmi.deploy`, as a deployment from the
+HMI Builder does. A check of a deployment writes no record.
+
 ## Pre-deploy checklist
 
 - build succeeded

@@ -310,7 +310,9 @@ fn data_kind(symbols: &SymbolTable, type_id: TypeId) -> DataKind {
             | Type::WChar,
         ) => DataKind::Atomic,
         Some(Type::Enum { base, .. } | Type::Subrange { base, .. }) => data_kind(symbols, *base),
-        Some(Type::Pointer { target } | Type::Reference { target }) => data_kind(symbols, *target),
+        Some(Type::Pointer { target } | Type::Reference { target, .. }) => {
+            data_kind(symbols, *target)
+        }
         Some(Type::Unknown) | None => DataKind::Unknown,
         Some(_) => DataKind::NonAtomic,
     }

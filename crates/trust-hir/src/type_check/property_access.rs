@@ -10,7 +10,7 @@ use crate::diagnostics::DiagnosticCode;
 
 /// A property's accessor: `GET` serves a read, `SET` a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PropertyAccessor {
+pub(crate) enum PropertyAccessor {
     Get,
     Set,
 }
@@ -30,7 +30,7 @@ impl PropertyAccessor {
 /// accessor, else the nearest base block's declaration of the property's name and type that
 /// declares it. `None` when no block declares it, or when a nearer base declares the name as
 /// another kind of member or with another type, which hides the bases beyond it.
-pub(super) fn property_accessor_declaration(
+pub(crate) fn property_accessor_declaration(
     symbols: &SymbolTable,
     property: SymbolId,
     accessor: PropertyAccessor,

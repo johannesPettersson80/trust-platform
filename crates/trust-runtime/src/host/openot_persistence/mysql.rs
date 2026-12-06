@@ -1,9 +1,13 @@
 use std::path::Path;
 
 use mysql::{params, prelude::Queryable, Conn, Opts, OptsBuilder, SslOpts, TxOpts};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
 
+use super::ca_file::check_trust_anchors;
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
+use super::tls_failure::{is_final_tls_failure, tls_failure_reason};
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
 
 const REQUIRED_TABLES: &[&str] = &[
@@ -64,17 +68,10 @@ impl MySqlDocumentSink {
         let options = Opts::from_url(connection_url).map_err(|error| {
             PersistenceError::InvalidConfig(format!("MySQL parse connection URL: {error}"))
         })?;
+        check_ca_file(ca_cert_path)?;
         let ssl = SslOpts::default().with_root_cert_path(Some(ca_cert_path.to_path_buf()));
         let options = OptsBuilder::from_opts(options).ssl_opts(Some(ssl));
-        let mut connection = Conn::new(options).map_err(|error| {
-            let retryable = error.is_connectivity_error();
-            let message = format!("MySQL connect with required TLS: {error}");
-            if retryable {
-                PersistenceError::Connection(message)
-            } else {
-                PersistenceError::Commit(message)
-            }
-        })?;
+        let mut connection = Conn::new(options).map_err(mysql_connect_error)?;
         let ssl_cipher: Option<(String, String)> = connection
             .query_first("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
             .map_err(|error| mysql_error("inspect TLS session", error))?;
@@ -691,3 +688,68 @@ pub(super) fn mysql_error(context: &'static str, error: mysql::Error) -> Persist
         PersistenceError::Commit(message)
     }
 }
+
+/// Reads the CA file as the mysql crate reads it when it connects, and refuses what the crate would
+/// take without a certificate or refuse only when a server answers, with an error that it counts as
+/// a connectivity error, which persistence would retry (specification 33): an empty file, with which
+/// the connection would trust only the authorities built into the crate, a malformed PEM section,
+/// and a certificate that rustls cannot take as a trust anchor. As the crate does, it takes a file
+/// without certificate sections for one DER certificate.
+fn check_ca_file(ca_cert_path: &Path) -> Result<(), PersistenceError> {
+    let ca_file = std::fs::read(ca_cert_path)
+        .map_err(|error| PersistenceError::Commit(format!("MySQL read CA certificate: {error}")))?;
+    let unreadable = |reason: &dyn std::fmt::Display| {
+        PersistenceError::Commit(format!("MySQL parse CA certificate: {reason}"))
+    };
+    let mut certificates = CertificateDer::pem_slice_iter(&ca_file)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| unreadable(&error))?;
+    if certificates.is_empty() && !ca_file.is_empty() {
+        certificates.push(CertificateDer::from(ca_file));
+    }
+    if certificates.is_empty() {
+        return Err(unreadable(&"the file holds no certificate"));
+    }
+    check_trust_anchors(&certificates).map_err(|reason| unreadable(&reason))
+}
+
+/// A failed connect (specification 33). A server that refuses the TLS handshake, one whose
+/// certificate rustls refuses and one without TLS fault persistence at once, as a refused login
+/// does, while a connection lost in the handshake is retried, as are a certificate outside its
+/// validity and the server's `internal_error` alert (`is_final_tls_failure`). The mysql crate
+/// counts all of them as connectivity errors: it reports a TLS setting that it cannot build as its
+/// TLS error, a server without TLS as a driver error, and rustls's refusal, which comes when the
+/// handshake runs on the connection's first packet, inside the I/O error of its packet codec,
+/// through which every read and write of the connection passes. The error is named by the TLS
+/// failure where TLS failed, else by the step. The mysql crate's error gives its cause through the
+/// deprecated `cause` alone, so its variants that hold one are looked into here.
+fn mysql_connect_error(error: mysql::Error) -> PersistenceError {
+    let final_tls = match &error {
+        mysql::Error::TlsError(_)
+        | mysql::Error::DriverError(mysql::DriverError::TlsNotSupported) => true,
+        mysql::Error::CodecError(codec) => {
+            std::error::Error::source(codec).is_some_and(is_final_tls_failure)
+        }
+        _ => false,
+    };
+    let reason = match &error {
+        mysql::Error::DriverError(mysql::DriverError::TlsNotSupported) => {
+            Some("server without TLS")
+        }
+        mysql::Error::CodecError(codec) => tls_failure_reason(codec),
+        mysql::Error::TlsError(tls) => tls_failure_reason(tls),
+        mysql::Error::IoError(io) => tls_failure_reason(io),
+        _ => None,
+    };
+    let context = reason.unwrap_or("connect with required TLS");
+    let message = format!("MySQL {context}: {error}");
+    if !final_tls && error.is_connectivity_error() {
+        PersistenceError::Connection(message)
+    } else {
+        PersistenceError::Commit(message)
+    }
+}
+
+#[cfg(test)]
+#[path = "mysql_tls_tests.rs"]
+mod tls_tests;

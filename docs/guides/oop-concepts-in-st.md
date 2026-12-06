@@ -143,10 +143,39 @@ A function block declaring `EXTENDS BaseFb` automatically gets every method,
 property, and variable of `BaseFb`. The subclass can add new methods, override
 existing ones, and call the parent's version with `SUPER^.Method()`.
 
+An override says `OVERRIDE` after its access specifier and keeps the base
+method's inputs, result and access specifier. In the OSCAT example
+`mixed_vendor_vfd_adapter` each maker's adapter overrides the mask that
+`VendorDriveAdapter` reads its drive's status word with (shortened):
+
+```st
+FUNCTION_BLOCK VendorDriveAdapter
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#0;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter
+METHOD PUBLIC OVERRIDE RunningMask : WORD
+RunningMask := WORD#16#0800;
+END_METHOD
+END_FUNCTION_BLOCK
+```
+
+A method named like a base method without `OVERRIDE` is an error, as IEC
+61131-3 asks for the keyword. Under a CODESYS `vendor_profile` the name alone
+overrides, as in CODESYS, which has no such keyword. A `FINAL` method cannot be
+overridden, and a `FINAL` function block cannot be extended. An `ABSTRACT`
+function block cannot be instantiated: it is a base for others, and a block
+that extends it implements each of its `ABSTRACT` methods unless it is
+`ABSTRACT` too. An `ABSTRACT` method has no statements, since it has no
+implementation of its own, and `SUPER` cannot call it.
+
 Used in OSCAT OOP for two cases:
 
-- **Adapter base class** plus vendor-specific subclasses (`AbbAcs580Adapter`
-  base, `DanfossFc302Adapter EXTENDS AbbAcs580Adapter`).
+- **Adapter base class** plus vendor-specific subclasses (`VendorDriveAdapter`
+  base, `AbbAcs580Adapter`, `DanfossFc302Adapter` and `SiemensG120Adapter`
+  extending it).
 - **Template Method base class** that defines a workflow with overridable
   hooks.
 
@@ -209,6 +238,33 @@ END_FUNCTION_BLOCK
 After `L.Kp := 25.0;`, reading `L.Kp` runs `Controller`'s `GET` and gives 10.
 The declaration keeps the base's type, and the inherited accessor keeps its
 own access: a `PROTECTED` getter stays protected.
+
+The block may also implement an interface with the accessors it declares and
+those it keeps. `IGain` requires both accessors of `Kp`; `Limited` declares the
+`SET` and keeps `Controller`'s `GET`, and together they implement the
+interface:
+
+```st
+INTERFACE IGain
+PROPERTY Kp : REAL
+GET END_GET
+SET END_SET
+END_PROPERTY
+END_INTERFACE
+
+FUNCTION_BLOCK Limited EXTENDS Controller IMPLEMENTS IGain
+PUBLIC PROPERTY Kp : REAL       // the SET; the GET is Controller's
+SET
+    _kp := LIMIT(0.0, Kp, 10.0);
+END_SET
+END_PROPERTY
+END_FUNCTION_BLOCK
+```
+
+With `Gain : IGain;` naming `L`, `Gain.Kp := 25.0;` runs `Limited`'s `SET` and
+stores 10, and reading `Gain.Kp` runs `Controller`'s `GET` and gives 10. Any
+user of the interface can call the kept accessor, so it must be `PUBLIC` or
+`INTERNAL` in the base: a `PROTECTED` `GET` there is an error.
 
 ---
 

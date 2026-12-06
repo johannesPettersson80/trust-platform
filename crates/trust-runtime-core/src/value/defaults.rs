@@ -186,7 +186,7 @@ mod tests {
     };
     use alloc::{string::String, vec};
     use trust_hir::types::{StructField, TypeRegistry, UnionVariant};
-    use trust_hir::{Type, TypeId};
+    use trust_hir::{ReferenceSpelling, Type, TypeId};
 
     #[test]
     fn defaults_for_core_elementary_values_match_runtime_contract() {
@@ -350,7 +350,7 @@ mod tests {
             Ok(Value::DInt(0))
         );
 
-        let reference = registry.register_reference(TypeId::DINT);
+        let reference = registry.register_reference(TypeId::DINT, ReferenceSpelling::RefTo);
         let pointer = registry.register_pointer(TypeId::BOOL);
         assert_eq!(
             default_value_for_type_id(reference, &registry, &profile),

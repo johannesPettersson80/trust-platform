@@ -4,8 +4,7 @@ fn lower_program_node(
     inputs: &mut LoweringInputs<'_>,
 ) -> Result<LoweredProgram, CompileError> {
     let name = qualified_pou_name(program_node)?;
-    let using = collect_using_directives(program_node);
-    let mut ctx = inputs.context(registry, using);
+    let mut ctx = inputs.context(registry, program_node);
     let vars = lower_program_var_blocks(program_node, &mut ctx)?;
     let mut globals = vars.globals;
     let mut access = Vec::new();
@@ -67,7 +66,7 @@ fn lower_function_block_node(
     {
         // A base in a namespace is written qualified, for example `Lib.Base`.
         let raw = node_text(&base_name);
-        let resolved = resolve_named_type(ctx.registry, &raw, &ctx.using)?;
+        let resolved = resolve_named_type(ctx.registry, &raw, &ctx.scopes)?;
         let type_id = ctx
             .registry
             .lookup(resolved.as_ref())
@@ -94,21 +93,13 @@ fn lower_function_block_node(
     {
         methods.push(lower_method_node(&method_node, ctx)?);
     }
-    let mut property_aliases = Vec::new();
-    // A property can alias any variable of the block but a VAR_IN_OUT, which holds a reference.
-    let variables: Vec<&str> = params
-        .iter()
-        .filter(|param| param.direction != ParamDirection::InOut)
-        .map(|param| param.name.as_str())
-        .chain(vars.iter().map(|var| var.name.as_str()))
-        .collect();
     for property_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Property)
     {
         methods.extend(lower_property_methods(&property_node, ctx)?);
-        property_aliases.extend(property_alias(&property_node, &variables));
     }
+    let property_aliases = property_aliases_of(node, &name, ctx);
     for action_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Action)
@@ -147,7 +138,7 @@ fn lower_class_node(
     {
         // A base in a namespace is written qualified, for example `Lib.Base`.
         let raw = node_text(&base_name);
-        base = Some(resolve_named_type(ctx.registry, &raw, &ctx.using)?);
+        base = Some(resolve_named_type(ctx.registry, &raw, &ctx.scopes)?);
     }
 
     let vars = lower_class_var_blocks(node, ctx)?;
@@ -158,15 +149,13 @@ fn lower_class_node(
     {
         methods.push(lower_method_node(&method_node, ctx)?);
     }
-    let variables: Vec<&str> = vars.iter().map(|var| var.name.as_str()).collect();
-    let mut property_aliases = Vec::new();
     for property_node in node
         .children()
         .filter(|child| child.kind() == SyntaxKind::Property)
     {
         methods.extend(lower_property_methods(&property_node, ctx)?);
-        property_aliases.extend(property_alias(&property_node, &variables));
     }
+    let property_aliases = property_aliases_of(node, &name, ctx);
 
     Ok(ClassDef {
         name,
@@ -192,7 +181,7 @@ fn lower_implemented_interfaces(
     clause
         .children()
         .filter(|child| matches!(child.kind(), SyntaxKind::Name | SyntaxKind::QualifiedName))
-        .map(|name| resolve_named_type(ctx.registry, &node_text(&name), &ctx.using))
+        .map(|name| resolve_named_type(ctx.registry, &node_text(&name), &ctx.scopes))
         .collect()
 }
 
@@ -224,7 +213,7 @@ fn lower_interface_node(
             .filter(|child| matches!(child.kind(), SyntaxKind::Name | SyntaxKind::QualifiedName))
         {
             let raw = node_text(&base_name);
-            bases.push(resolve_named_type(ctx.registry, &raw, &ctx.using)?);
+            bases.push(resolve_named_type(ctx.registry, &raw, &ctx.scopes)?);
         }
     }
 
@@ -290,6 +279,7 @@ fn lower_method_node(
         registry: ctx.registry,
         profile: ctx.profile,
         using,
+        scopes: NameScopes::around(node),
         file_id: ctx.file_id,
         semantic_db: ctx.semantic_db,
         semantic_file_id: ctx.semantic_file_id,
@@ -343,53 +333,18 @@ fn lower_action_node(
     })
 }
 
-/// The alias of a property whose GET only returns one of `variables` (`Prop := Var;`), writable when its
-/// SET only assigns that variable (`Var := Prop;`) (specification 44 §5.8); `None` for a property whose
-/// GET does anything else, which a name read does not find.
-fn property_alias(property: &SyntaxNode, variables: &[&str]) -> Option<PropertyAlias> {
-    let name: SmolStr = node_text(
-        &property
-            .children()
-            .find(|child| child.kind() == SyntaxKind::Name)?,
-    )
-    .into();
-    // The one assignment of an accessor, as its target's and its value's names.
-    let only_assignment = |accessor: SyntaxKind| -> Option<(String, String)> {
-        let node = property.children().find(|child| child.kind() == accessor)?;
-        let mut statements = node
-            .descendants()
-            .filter(|statement| statement.kind().is_statement_node());
-        let assignment = statements.next()?;
-        if statements.next().is_some() || assignment.kind() != SyntaxKind::AssignStmt {
-            return None;
-        }
-        let names: Vec<String> = assignment
-            .children()
-            .filter(|side| side.kind() == SyntaxKind::NameRef)
-            .map(|side| node_text(&side))
-            .collect();
-        match names.as_slice() {
-            [target, value] if assignment.children().count() == 2 => {
-                Some((target.clone(), value.clone()))
-            }
-            _ => None,
-        }
-    };
-    let (target, value) = only_assignment(SyntaxKind::PropertyGet)?;
-    if !target.eq_ignore_ascii_case(&name) {
-        return None;
+/// The aliases of the properties that the function block or class `block`, named `name`, declares
+/// itself (specification 44 §5.8); none where the lowering has no semantic analysis, as for a
+/// debugger's expression, which declares no block.
+fn property_aliases_of(
+    block: &SyntaxNode,
+    name: &str,
+    ctx: &LoweringContext<'_>,
+) -> Vec<PropertyAlias> {
+    match (ctx.semantic_db, ctx.semantic_file_id) {
+        (Some(db), Some(file)) => block_property_aliases(block, name, db, file),
+        _ => Vec::new(),
     }
-    let member = variables
-        .iter()
-        .find(|variable| variable.eq_ignore_ascii_case(&value))?;
-    let writable = only_assignment(SyntaxKind::PropertySet).is_some_and(|(target, value)| {
-        target.eq_ignore_ascii_case(member) && value.eq_ignore_ascii_case(&name)
-    });
-    Some(PropertyAlias {
-        name,
-        member: SmolStr::new(member),
-        writable,
-    })
 }
 
 fn lower_property_methods(
@@ -411,6 +366,7 @@ fn lower_property_methods(
         registry: ctx.registry,
         profile: ctx.profile,
         using,
+        scopes: NameScopes::around(node),
         file_id: ctx.file_id,
         semantic_db: ctx.semantic_db,
         semantic_file_id: ctx.semantic_file_id,

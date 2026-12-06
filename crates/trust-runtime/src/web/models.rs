@@ -22,9 +22,14 @@ pub(super) struct SetupApplyRequest {
     pub(super) use_system_io: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+/// The body of `POST /api/rollback`; an empty body is the request without a restart.
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct RollbackRequest {
     pub(super) restart: Option<String>,
+    /// The deployment hold that the client holds (specification 34 §11.2, "The deployment hold"). A
+    /// `hold` that is not a string, `null` among them, makes the body malformed.
+    #[serde(default, deserialize_with = "super::deploy::hold_text")]
+    pub(super) hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +246,10 @@ pub(super) struct IdeTaskJob {
     pub(super) output: String,
     pub(super) started_ms: u64,
     pub(super) finished_ms: Option<u64>,
+    /// A deployment that the runtime refused for the bindings of its HMI that the new program
+    /// breaks, and for nothing else, so that it may run again accepting them (specification 11,
+    /// "Unified Web IDE deploy contract").
+    pub(super) accept_broken_bindings_offered: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,6 +270,7 @@ pub(super) struct IdeTaskSnapshot {
     pub(super) locations: Vec<IdeTaskLocation>,
     pub(super) started_ms: u64,
     pub(super) finished_ms: Option<u64>,
+    pub(super) accept_broken_bindings_offered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

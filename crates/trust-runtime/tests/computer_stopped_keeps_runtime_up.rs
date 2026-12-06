@@ -7,6 +7,10 @@
 //!
 //! The tests need the toolchain of specification 44 §4.6 at TRUST_TOOLCHAIN.
 
+#[path = "computer_stopped_keeps_runtime_up/deploy_check.rs"]
+mod deploy_check;
+#[path = "computer_stopped_keeps_runtime_up/deployment_hold.rs"]
+mod deployment_hold;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "computer_stopped_keeps_runtime_up/simulation_time.rs"]
@@ -905,5 +909,7 @@ fn a_store_runtime_keeps_its_pairings_and_its_history_in_the_store_folder() {
     );
 }
 
+#[path = "computer_stopped_keeps_runtime_up/hmi_after_restart.rs"]
+mod hmi_after_restart;
 #[path = "computer_stopped_keeps_runtime_up/ide_deploy.rs"]
 mod ide_deploy;

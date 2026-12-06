@@ -10,12 +10,13 @@ use trust_hir::symbols::ParamDirection;
 
 use super::binding_checks::{global_write_block, member_write_block};
 use super::catalogue::ValueKind;
-use super::member_paths::find_ignoring_case as find;
+use super::member_paths::{declared_in_out, find_ignoring_case as find};
 use crate::debug::dap::value_type_name;
 use crate::memory::{InstanceId, VariableStorage};
 use crate::program_model::FunctionBlockBase;
 use crate::runtime::RuntimeMetadata;
 use crate::value::Value;
+use trust_hir::TypeId;
 
 mod published;
 pub use published::published_variables;
@@ -53,6 +54,11 @@ pub struct VariableNode {
     /// Bounds and element template of an array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub array: Option<ArrayShape>,
+    /// The variable's declared type, where declarations built the node (the editor's, §7 item 6),
+    /// by which a refusal names its type as the runtime does (`Held::of_type`); `None` in a tree
+    /// built from a program's values or its image. Not sent to a client.
+    #[serde(skip)]
+    pub type_id: Option<TypeId>,
 }
 
 /// What a variable holds.
@@ -79,8 +85,6 @@ pub enum VariableAccess {
     Input,
     /// `VAR_OUTPUT`.
     Output,
-    /// `VAR_IN_OUT`.
-    InOut,
     /// `VAR`, internal to the block.
     Internal,
 }
@@ -159,6 +163,7 @@ impl TreeBuilder<'_> {
             access,
             children: Vec::new(),
             array: None,
+            type_id: None,
         };
         match value {
             Value::Instance(id) => self.instance(&mut node, *id, block, depth)?,
@@ -243,6 +248,7 @@ impl TreeBuilder<'_> {
             for (member, member_value) in &current.variables {
                 if is_listed(member, member_value)
                     && !self.member_hidden(declaring, member)
+                    && !declared_in_out(self.metadata, declaring, member)
                     && !node
                         .children
                         .iter()
@@ -309,11 +315,12 @@ impl TreeBuilder<'_> {
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(member))
             {
-                return Some(match param.direction {
-                    ParamDirection::In => VariableAccess::Input,
-                    ParamDirection::Out => VariableAccess::Output,
-                    ParamDirection::InOut => VariableAccess::InOut,
-                });
+                return match param.direction {
+                    ParamDirection::In => Some(VariableAccess::Input),
+                    ParamDirection::Out => Some(VariableAccess::Output),
+                    // Not listed: a path names no in-out (`declared_in_out`).
+                    ParamDirection::InOut => None,
+                };
             }
             if current
                 .vars

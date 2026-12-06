@@ -351,7 +351,7 @@ mod tests {
         StructField, TypeRegistry, UnionVariant, POINTER_REFERENCE_HANDLE_SIZE_BYTES,
     };
     #[cfg(feature = "hir")]
-    use trust_hir::{Type, TypeId};
+    use trust_hir::{ReferenceSpelling, Type, TypeId};
 
     #[test]
     fn string_value_size_counts_utf8_bytes_and_utf16_code_units() {
@@ -543,7 +543,7 @@ mod tests {
         let wide = registry.register_wstring_with_length(2);
         let with_wide =
             registry.register_struct("WithWide", vec![field("b", byte), field("w", wide)]);
-        let reference = registry.register_reference(TypeId::INT);
+        let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
         let with_reference = registry.register_struct(
             "WithReference",
             vec![field("b", bool), field("r", reference)],
@@ -690,7 +690,7 @@ mod tests {
                 target: TypeId::LINT,
             },
         );
-        let reference = registry.register_reference(TypeId::INT);
+        let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
         let pointer = registry.register_pointer(TypeId::INT);
 
         for (type_id, expected) in [

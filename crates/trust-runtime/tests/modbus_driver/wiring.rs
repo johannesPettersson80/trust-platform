@@ -8,7 +8,7 @@
 //! point-map unit tests, moved onto a real connection.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
@@ -33,6 +33,17 @@ fn driver_at(addr: SocketAddr, fields: &str) -> ModbusTcpDriver {
     let params: toml::Value =
         toml::from_str(&format!("address = \"{addr}\"\n{fields}\n")).expect("params");
     ModbusTcpDriver::from_params(&params).expect("driver")
+}
+
+/// The driver of the server at `addr` with `fields`, whose worker waits for an answer as long as
+/// the test waits for what must happen in the end ([`EVENTUALLY`]). A test whose server holds an
+/// answer needs it: a worker that gave the held request up, when a loaded runner ran the test late,
+/// would connect again, and the test servers take one connection (checklist W66).
+fn patient_driver_at(addr: SocketAddr, fields: &str) -> ModbusTcpDriver {
+    driver_at(
+        addr,
+        &format!("timeout_ms = {}\n{fields}", EVENTUALLY.as_millis()),
+    )
 }
 
 /// A degraded health with `error`.
@@ -68,11 +79,17 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
 /// "With `fault`, an incomplete input refresh sets `Faulted`, records `modbus input refresh
 /// pending`, returns `IoTransport`, and leaves the caller's input bytes unchanged even when an older
 /// accepted snapshot is cached"; with `warn` or `ignore` it "sets `Degraded` ... and returns
-/// success. If an accepted snapshot exists, it may be copied". The server answers the first read
-/// with input register 0x1122 and holds its answer to the second past the 40 ms deadline. The
-/// computer worker's unit test with a stalled worker, moved onto a real connection. Catches stale
-/// data handed to a faulting scan, a running scan under `warn` or `ignore` left without its last
-/// good inputs, and a pending refresh reported as ok.
+/// success. If an accepted snapshot exists, it may be copied". The server answers with input
+/// register 0x1122 until the driver has accepted it, then holds its answer to a read past the 40 ms
+/// deadline, and the test reads once more behind that read. The test reads until the driver has
+/// accepted the answer: a loaded runner may answer the first read after the deadline, which leaves
+/// it pending, and a Windows runner did (checklist W66). The worker waits for an answer as long as
+/// the test does, so it never gives a late one up. The test then asks the server to hold a read and
+/// reads on until the server holds one, so that the read it checks finds every earlier read
+/// answered and its own refresh pending: an answer that came late could otherwise make the driver
+/// healthy again after that read. The computer worker's unit test with a stalled worker, moved
+/// onto a real connection. Catches stale data handed to a faulting scan, a running scan under
+/// `warn` or `ignore` left without its last good inputs, and a pending refresh reported as ok.
 #[test]
 fn a_pending_refresh_follows_on_error_with_an_accepted_snapshot() {
     for policy in ["fault", "warn", "ignore"] {
@@ -80,13 +97,19 @@ fn a_pending_refresh_follows_on_error_with_an_accepted_snapshot() {
             vec![0x1122],
             vec![],
         )));
-        let (addr, release) = start_withholding_modbus_server(state, 1);
-        let mut driver = driver_at(addr, &format!("timeout_ms = 1000\non_error = \"{policy}\""));
+        let withhold = Arc::new(AtomicBool::new(false));
+        let (addr, release) = start_withholding_modbus_server(state, Arc::clone(&withhold));
+        let mut driver = patient_driver_at(addr, &format!("on_error = \"{policy}\""));
         let mut first = [0; 2];
-        driver
-            .read_inputs(&mut first)
-            .expect("the first refresh is answered");
-        assert_eq!(first, [0x11, 0x22], "{policy}");
+        wait_until(
+            &format!("{policy}: a read must give input register 0x1122"),
+            || driver.read_inputs(&mut first).is_ok() && first == [0x11, 0x22],
+        );
+        withhold.store(true, Ordering::SeqCst);
+        wait_until(&format!("{policy}: the server must hold a read"), || {
+            let _ = driver.read_inputs(&mut [0; 2]);
+            !withhold.load(Ordering::SeqCst)
+        });
 
         let mut inputs = [0xAA, 0xBB];
         let result = driver.read_inputs(&mut inputs);
@@ -124,8 +147,9 @@ fn a_pending_refresh_follows_on_error_with_an_accepted_snapshot() {
 fn an_output_handoff_pending_at_its_deadline_is_written_later() {
     for policy in ["fault", "warn", "ignore"] {
         let state = Arc::new(Mutex::new(ModbusTestState::with_registers(vec![], vec![0])));
-        let (addr, release) = start_withholding_modbus_server(Arc::clone(&state), 0);
-        let mut driver = driver_at(addr, &format!("timeout_ms = 1000\non_error = \"{policy}\""));
+        let holds_the_first = Arc::new(AtomicBool::new(true));
+        let (addr, release) = start_withholding_modbus_server(Arc::clone(&state), holds_the_first);
+        let mut driver = patient_driver_at(addr, &format!("on_error = \"{policy}\""));
 
         let result = driver.write_outputs(&[0x33, 0x44]);
 
@@ -159,33 +183,49 @@ fn an_output_handoff_pending_at_its_deadline_is_written_later() {
 /// the reported driver health but not the output path, so they never unconfirm a safe-state
 /// handoff": the read of input register 7 is refused with exception 2 and faults the driver as the
 /// typed `IoAddress` error, while the write of 12 34 that the server then answers leaves the output
-/// path ok, the health the runtime reads to confirm a safe state. The server takes one connection,
-/// so the write also proves that a valid exception keeps the connection. Catches a safe state
-/// unconfirmed by an input fault (the computer's output path was its whole health), an exception
-/// rewritten to a transport error, and a connection given up after a valid exception.
+/// path ok, the health the runtime reads to confirm a safe state. The server takes one connection
+/// and answers every request on it, so the write also proves that a valid exception keeps the
+/// connection. It holds its answer to the first read past the 40 ms deadline, as a loaded runner
+/// is late: that read is `modbus input refresh pending`, and each read after it is a refresh of its
+/// own, a request on the wire. A server that answered two requests had closed the connection by
+/// the write, on a Windows runner (checklist W63). On such a runner the write's handoff may also be
+/// pending at its deadline ("returns `IoTransport`" under `fault`); it is written later. Catches a
+/// safe state unconfirmed by an input fault (the computer's output path was its whole health), an
+/// exception rewritten to a transport error, and a connection given up after a valid exception.
 #[test]
 fn an_input_failure_leaves_the_output_path_confirmed() {
     let state = Arc::new(Mutex::new(ModbusTestState::with_registers(
         vec![0],
         vec![0],
     )));
-    let addr = start_modbus_server(Arc::clone(&state), 2);
-    let mut driver = driver_at(addr, "input_start = 7");
+    let holds_the_first = Arc::new(AtomicBool::new(true));
+    let (addr, release) = start_withholding_modbus_server(Arc::clone(&state), holds_the_first);
+    let mut driver = patient_driver_at(addr, "input_start = 7");
     let exception =
         "modbus exception code 2 (ILLEGAL DATA ADDRESS): 0x04 Read Input Registers at address 7";
 
     assert_eq!(
+        driver.read_inputs(&mut [0; 2]),
+        Err(RuntimeError::IoTransport(INPUT_PENDING.into()))
+    );
+    release.send(()).expect("the server holds the first read");
+    assert_eq!(
         super::read_settled(&mut driver, &mut [0; 2]),
         Err(RuntimeError::IoAddress(exception.into()))
     );
-    assert_eq!(driver.write_outputs(&[0x12, 0x34]), Ok(()));
-
-    assert_eq!(driver.output_health(), IoDriverHealth::Ok);
-    assert_eq!(driver.health(), faulted(exception));
-    assert_eq!(
-        state.lock().expect("modbus state lock").holding_registers,
-        [0x1234]
+    let written = driver.write_outputs(&[0x12, 0x34]);
+    assert!(
+        written.is_ok() || written == Err(RuntimeError::IoTransport(OUTPUT_PENDING.into())),
+        "{written:?}"
     );
+    wait_until(
+        "the write must reach the server on the same connection and confirm the output path",
+        || {
+            state.lock().expect("modbus state lock").holding_registers == [0x1234]
+                && driver.output_health() == IoDriverHealth::Ok
+        },
+    );
+    assert_eq!(driver.health(), faulted(exception));
 }
 
 /// "Reconnect uses a non-zero bounded backoff and cannot spin on an unavailable endpoint", and the

@@ -845,3 +845,69 @@ This file tracks implementation decisions made where IEC 61131-3 leaves room for
   - Completion offers what an `INTERNAL` namespace holds where code may name it, the parent included.
 - Reason:
   - The figure is the standard's rule, and its separate column for the parent says that an `INTERNAL` namespace is internal to its parent, as a nested module that only its owner uses. Keeping a sibling out follows the figure's "All Namespaces except parent namespace" column literally.
+
+## 2026-12-03 - Unique names along a base chain
+
+- Area: class and function block inheritance (`EXTENDS`): the names of the derived type's
+  variables, methods and properties
+- IEC context:
+  - For a class, IEC 61131-3 Ed.3 §6.6.5.5.5 item 1 makes an error of a variable "with the name of
+    a variable already contained in its base class, whether defined there or inherited", and adds
+    "This rule does not apply on PRIVATE variables"; item 2 makes an error of "a method with the
+    name of a variable already contained in its base class", without the exception.
+  - For a function block, §6.6.7.2.9 item 3 says that "The names of the variables in the base and
+    the derived function blocks shall be unique", without the exception, and §6.6.7.2.8 that "The
+    inheritance of function block is like the inheritance of classes".
+  - The standard has no properties; truST's are the CODESYS kind (specification 04).
+- Decision:
+  - A derived function block may not declare a variable named like a variable of its base chain,
+    whatever that variable's access specifier, nor a method or property named like one
+    (specification 04, rule 6 of section 3).
+  - A derived class may not either (rule 6 of section 5), with item 1's exception: a derived
+    class's variable may take the name of a `PRIVATE` variable of the base chain. A method or
+    property may not.
+  - "Contained in its base class" covers each variable of the base chain, whether the derived type
+    inherits it or not: an `INTERNAL` variable of a base in another namespace reserves its name.
+  - A property counts as its `GET` and `SET` methods, so item 2 applies to it. A variable may not
+    be named like a property of the base chain either; a derived class's variable may take a
+    `PRIVATE` property's name, as it may a `PRIVATE` variable's.
+  - Item 3's "variables" include a base's `VAR_TEMP` variables under the IEC rules; the CODESYS
+    profile leaves their names free (`docs/IEC_DEVIATIONS.md` DEV-063).
+- Reason:
+  - Each rule is read as written: item 1's exception is for a class's variables, and neither item 2
+    nor §6.6.7.2.9 item 3 has one. §6.6.7.2.8 describes how function blocks inherit; it does not
+    lift item 3's rule, which is the one written for them. CODESYS refuses every repeated variable
+    name in a block and its base except a `VAR_TEMP` one (compiler error C0097, "Duplicate
+    definition of variable").
+  - An `INTERNAL` variable is named as `instance.name` inside its namespace, so a derived variable
+    of that name would give the access two meanings there; item 1 exempts only `PRIVATE`.
+  - A property is read and written as `instance.name`, as a variable is, so a variable of the same
+    name would give that access two meanings.
+- Until 3 December 2026 a function block got none of these checks, and a class accepted a method
+  or property named like a `PRIVATE` base variable.
+
+## 2026-12-04 - The declaration a type name names
+
+- Area: namespaces (`NAMESPACE`, `USING`), type names
+- IEC context: IEC 61131-3 Ed.3 §6.9.1 puts a namespace's members "in the local scope of the namespace" and makes "all standard functions and function blocks" elements of the global namespace. §6.9.3 lets code inside a namespace name its elements without qualification. §6.9.4 lets a `USING` directive follow the name of a namespace or a POU, or stand in the global namespace: in its Example 1 a block of `Infeed` with `USING Standard.Timers;` declares `Ton1 : TON`, and Table 66, feature 1, does the same in the global namespace. The NOTE of Table 65 makes the declarations of one namespace in several files one namespace. The standard does not say which declaration a name names when a scope's own declarations, its `USING` directives, the enclosing scopes and the standard blocks offer several.
+- Decision:
+  - A one-part type name names its nearest declaration: from the scope that names it outward, each scope's own declarations of the name, then those that the scope's `USING` directives bring in (specification 04 §9, rule 5).
+  - Every file of the project counts alike, so the result does not depend on how the files split the project.
+  - Two different declarations that one scope's directives bring in make the name ambiguous, an error, even when an outer scope declares the name.
+  - The standard function blocks come after every scope, so a `USING` in the global namespace brings in a block named like a standard one before the standard block.
+- Reason:
+  - Example 1's `TON` names `Standard.Timers.TON` only if the block's own directive comes before the standard `TON` of the global namespace, and Table 66, feature 1, means the same in the global namespace only if the standard blocks come after its directives, as a language's built-in names come after a module's imports in Python.
+  - C# orders the lookup the same way (ECMA-334, namespace and type names): each namespace's own types, from any file, before the types its `using` directives import, then the enclosing namespace, and two imported types of the name are an error rather than a choice. A choice could be silently wrong, while an error is fixed by qualifying the name.
+
+## 2026-12-06 - Where a file's USING directives apply
+
+- Area: namespaces (`USING`)
+- IEC context: IEC 61131-3 Ed.3 §6.9.4 lets a `USING` directive follow the name of a namespace or a POU, or stand in the global namespace, and says that it "enables the use of the language elements contained in the specified namespaces immediately in the enclosing namespace resp. POU. The enclosing namespace might be the global namespace, too." Annex A puts the directives first: `Namespace_Decl` has them after the namespace's name, before its elements, and `POU_Decl` has them before its declarations. The standard has no source files, so it does not say whether a file is one `POU_Decl`, nor what a directive that a file holds after a declaration applies to.
+- Decision:
+  - A namespace's directives follow its name; a directive after a declaration of the namespace is a syntax error (specification 04 §9, rule 2).
+  - A file's directives apply to every declaration of the file, wherever they are written, so a directive that a file holds after a declaration is accepted and applies to that declaration too, in the file itself as in every file that reads one of its types (rule 5).
+- Reason:
+  - §6.9.4 makes a directive enable its namespaces in the enclosing namespace, the whole of it, not in the declarations that follow it. The compiler, the constant expressions and the reading of a type from another file (checklist G440) already apply each block's directives to the whole block.
+  - Refusing a file's late directive would refuse a form that truST's own tests use in dozens of places: a file declares a namespace, then says `USING` for it, then declares the program that uses it. Such a file reads the same under the decision.
+  - C# applies a compilation unit's `using` directives to the whole unit (ECMA-334), though it requires them first; Rust's `use` and ECMAScript's `import` apply to their whole module wherever they are written.
+- Until 6 December 2026 (checklist G461), the checks of the file itself applied such a directive only to some of the declarations before it: a structure's base before it could not be resolved, and a variable of a type named like a standard block, `TON`, before it named the standard block, while the compiler and another file that used one of the file's types read the directive.

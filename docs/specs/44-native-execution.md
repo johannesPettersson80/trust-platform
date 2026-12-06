@@ -616,12 +616,24 @@ interface it implements itself, through a base or through an interface that exte
 61131-3 §6.6.6.4), so that a tool finds the instances of a block and of the blocks derived from it,
 and the instances that implement an interface, without the sources; a standard function block has
 no base and no interface. A function block's or class's members are followed, before its base, by
-the aliases of its properties whose GET only returns one of its variables (`Prop := Var;`, a
-`VAR_IN_OUT` excepted), as CODESYS monitors such a property (specification 11): each the property's
-name with that variable's type, offset and flags and the flag `MEMBER_ALIAS` (bit 8 of the member's
-flags), and `SYMBOL_CONSTANT` too unless the property's SET only assigns that variable
-(`Var := Prop;`). The record's count includes them. A name lookup finds an alias, so that a read of
-the property reads the variable and a write writes it; the values, the retain store, online change
+the aliases of its properties whose GET only returns one of its variables, its own or one it
+inherits (`Prop := Var;`, a `VAR_IN_OUT` excepted), as CODESYS monitors such a property
+(specification 11). Its properties
+include those it inherits. A call of a property's GET reaches the nearest block that declares a GET
+of it, and a call of its SET the nearest block that declares a SET of it, so of a property that a
+block declares again, the alias is the nearest GET's, and a GET that does more hides its base's
+alias. Each alias is the property's name with that variable's type, offset and flags and the flag
+`MEMBER_ALIAS` (bit 8 of the member's flags), and `SYMBOL_CONSTANT` too unless the SET that a write
+of the property reaches is declared by the alias's own block and only assigns that variable
+(`Var := Prop;`), so that no write goes around a SET that a derived block declares again. The
+variable is the one that the GET's own block names (§6.4): of an inherited property, its base's,
+even where a derived class declares a variable of the same name, as it may where the base's is
+`PRIVATE`. A variable that the GET's block inherits is the one that trust-hir resolves the GET's
+name to (§3); a base's `PRIVATE` variable, which the GET cannot name (specification 09 §5.4), is
+none, and a name that resolves to no variable of the block or of a block it extends, a global's
+for one, makes no alias (5 December 2026, G417: CODESYS monitors a property whatever its GET
+reads, so where its variable is declared makes no difference). The record's count includes them. A name lookup finds an alias, so that a read of the
+property reads the variable and a write writes it; the values, the retain store, online change
 and the layout skip it. A property whose GET does more is not listed, and a name lookup does not
 find it. A `STRUCT OVERLAP` lists its members at
 the byte offsets their relative addresses name, so that members share bytes, and a `BOOL` member
@@ -653,17 +665,37 @@ the kernel restores into the runtime.
 
 ### 5.11 Signature
 
-`SIGN` holds: algorithm (4: 0 unsigned, 2 Ed25519ph), the signer's public key (32), the signature
-(64). The signature is Ed25519ph of RFC 8032 §5.1, the prehashed Ed25519, with the context
-`truST program image` (19 bytes): it signs the SHA-512 of bytes 0 to the start of `SIGN`, which is
-always the last section, so the bytes it covers are the image less its last 100. A device can hash
-those bytes as they arrive, in the parts of an upload (specification 34 PORT-05), and its check at
-an install or an online change then costs only the signature's own arithmetic; a device that admits
-an image from its store hashes the bytes where they lie. The context keeps a signature over an
-image from ever being taken for a signature over anything else the same key signs. Algorithm 1, the
-pure Ed25519 of 0.20 to 0.29, is malformed now: a tool signs again what it signed before. The native
-build always writes `SIGN`, unsigned (algorithm 0 and zeros), so that signing fills it in place
-without moving a byte; the CRC of §5.2 covers the header and the section table, not `SIGN`. The tools that deploy sign what they build
+`SIGN` holds the algorithm (4 bytes: 0 unsigned, 2 Ed25519ph, 3 Ed25519ph and SLH-DSA), then the
+signer's public keys and signatures. Algorithm 2 takes 100 bytes: the signer's Ed25519 public key
+(32) and the Ed25519ph signature (64). Algorithm 3 takes 7,988: the signer's Ed25519 public key
+(32), its SLH-DSA public key (32), the Ed25519ph signature (64) and the SLH-DSA signature (7,856).
+Algorithm 0 takes either length; the build writes zeros after it. The Ed25519ph signature is Ed25519ph of
+RFC 8032 §5.1, the prehashed Ed25519, with the context `truST program image` (19 bytes). The SLH-DSA
+signature is HashSLH-DSA of FIPS 205 (Algorithms 23 and 25) with the parameter set
+SLH-DSA-SHA2-128s and the prehash SHA-512, in its deterministic form, with the same context. The
+deterministic form is the signer's rule, so that signing an image again writes the same bytes;
+verification cannot tell it from the hedged form, and a device verifies either. Both sign the
+SHA-512 of bytes 0 to the start of `SIGN`, which is always the last section, so the bytes they
+cover are the image less `SIGN`. An image of algorithm 3 is signed only when both its signatures
+verify, so that on a device that trusts the signer's pair of keys (below) it stays signed while
+either algorithm holds: SLH-DSA, whose security rests on hash functions alone, against a quantum
+computer that would break Ed25519, and Ed25519 against a fault yet to be found in the younger
+SLH-DSA (owner, 4 December 2026, checklist G450). Both rest on the one SHA-512 that they sign. A
+device can hash
+the signed bytes as they arrive, in the parts of an upload (specification 34 PORT-05), as the
+section table (§5.2, §5.3) in the first part says where `SIGN` starts, and its check at an install
+or an online change then costs only the signatures' own arithmetic, which for algorithm 3 includes
+the SLH-DSA verification, about 2,200 compressions of SHA-256, unless the device verified that
+signature too before the check, as a chip does for an online change (below); a device that admits
+an image from its store hashes the bytes where they lie. The context keeps a signature over an image from
+ever being taken for a signature over anything else the same key signs. Algorithm 1, the pure
+Ed25519 of 0.20 to 0.29, is malformed now: a tool signs again what it signed before. The native
+build always writes `SIGN`, unsigned (algorithm 0 and zeros) and 100 bytes long. Signing first
+makes `SIGN` as long as its algorithm needs, 100 bytes for algorithm 2 and 7,988 for algorithm 3,
+at the end of the image, and sets the image's length (§5.2), `SIGN`'s length in the section table
+and the CRC to match, so that no byte before `SIGN` moves; the CRC of §5.2 covers the header and
+the section table, not `SIGN`.
+The tools that deploy sign what they build
 (`trust-runtime build`, `trust-dev test --device`, and the programs a tool installs on a device to
 step or test it); the simulator (§8.9) and `trust-dev test` on this computer run their images
 unsigned. They sign with the project's key (`trust-lsp.toml` `[signing] key = <path>`, relative to
@@ -671,33 +703,82 @@ the project folder, which must exist), or else with the user's own key, `signing
 configuration folder (`$XDG_CONFIG_HOME/trust`, else `~/.config/trust`, on Linux;
 `~/Library/Application Support/trust` on macOS; `%APPDATA%\trust` on Windows), which the first
 signing creates, readable by its owner alone. A private key never lies in the project folder, which
-is shared, unless the project names it there (24 October 2026). A key file is an Ed25519 key in
-PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it; no tool prints it, and
-`trust-runtime build` reports the signer's public key.
+is shared, unless the project names it there (24 October 2026). A key file holds an Ed25519 key in
+PKCS#8 PEM, as `openssl genpkey -algorithm ed25519` writes it, with which a tool signs with
+algorithm 2, or that key and an SLH-DSA-SHA2-128s key in PKCS#8 PEM, as `openssl genpkey -algorithm
+SLH-DSA-SHA2-128s` of OpenSSL 3.5 writes it, in either order, with which a tool signs with
+algorithm 3, deterministically. Text outside the PEM documents is explanatory (RFC 7468 §2); any
+other document in the file, a key of another algorithm, a second key of either kind, or a PEM
+boundary out of place makes it no key file: a line of that text with five dashes, as an indented or
+damaged boundary, a `-----BEGIN` line inside a document, an `-----END` line outside one, or a
+document without its end, since a document passed over as text would leave a key of both signing
+with algorithm 2. A tool checks each image it signs as a device does, against the key's own public
+keys, and refuses one that does not verify, such as one signed with a key file whose SLH-DSA public
+key does not belong to its private key, rather than report as trusted a key whose images every
+device refuses. The first signing creates the user's own key with both, so that a new user's programs
+carry the post-quantum signature from the start (checklist G450c, under the owner's decision of
+4 December 2026 to sign programs post-quantum). A user's own key that an earlier release created
+holds an Ed25519 key alone and keeps signing with algorithm 2: no tool rewrites a key file, since a
+key copied to several computers would get another SLH-DSA key on each. Its owner either adds an
+SLH-DSA key to the file, keeping its Ed25519 key, so that a device that lists that key's 64 digits
+admits its images of algorithm 3 as before, or moves the file away, so that the next signing
+creates a new key of both. No tool prints a private key, and `trust-runtime build` reports the
+signer's public key as a device's list of trusted keys takes it: 64 hexadecimal digits for an
+Ed25519 key alone, 128 for both, the Ed25519 key first.
 
-A device holds a list of trusted public keys, each 64 hexadecimal digits: a chip in its
+A device holds a list of trusted keys, each 64 hexadecimal digits, a signer's Ed25519 public key,
+or 128, the signer's Ed25519 public key followed by its SLH-DSA public key: a chip in its
 `device.toml` (specification 34 TARGET-02) or set over the control link by Admin; a computer in
 `[signing] trusted_keys` of the `device.toml` in truST's configuration folder of the user that runs
-trust-runtime, read once when it first admits an image. At step 4 of §10.2 every device refuses an
-image whose `SIGN` has another length or names another algorithm (`the program's signature section
-is malformed`). A device whose list names keys refuses an image that is unsigned or signed by a key
-not in it (`the program is not signed by a key this device trusts`), judging the key before it
-verifies anything, and one whose signature does not verify over its bytes (`the program's signature
-does not verify: it was changed after signing`); it reports `signature: trusted` in `status`, as
+trust-runtime, read once when it first admits an image. An entry of 64 digits trusts the images its
+key signs, with algorithm 2 or 3, so that a device keeps admitting a signer's programs while the
+signer moves to algorithm 3; an entry of 128 digits trusts only the images of algorithm 3 that both
+its keys sign, which a quantum computer cannot forge (owner, 4 December 2026, G450). An entry of 64
+digits names no SLH-DSA key, so it admits an image of algorithm 3 whose SLH-DSA signature verifies
+under the key that the image itself carries: a list that trusts a signer by an entry of 64 digits,
+alone or beside its pair, protects that signer's images only as far as Ed25519 does. At step 4 of
+§10.2 every device refuses an image whose `SIGN` names another algorithm, or has another length
+than its algorithm takes (`the program's signature section is malformed`). A device whose list
+names keys refuses an image that is unsigned or signed by keys that no entry trusts (`the program is
+not signed by a key this device trusts`), judging the keys before it verifies anything, and one
+whose signature, or either of whose two signatures, does not verify over its bytes (`the program's
+signature does not verify: it was changed after signing`); it reports `signature: trusted` in
+`status`, as
 does a computer whose `device.toml` cannot be read, which admits no image and names the file's
-error. A device whose list is empty checks no signature: with no key to trust, a signature proves
+error. A chip whose list holds an entry it cannot read, such as a key form of a later firmware, or
+whose newest settings record, or a sector of its settings, it cannot read (specification 34
+TARGET-02), admits no image either
+(`the device admits no program, since it cannot read its trusted keys: <why>`, naming the entry or
+the record) and reports `signature: trusted`: a list read in part could trust fewer signers than
+its owner set, or none, and then check no signature. A device whose list is empty checks no signature: with no key to trust, a signature proves
 nothing that the record's hash (§10.2 step 1) does not. It admits signed and unsigned images alike
 and reports `signature: none`, so that development needs no setup. An online change is admitted as
 an install is, against the same list. A chip reads its list once at boot, so a list that
 `device.set` changes applies from the next boot (specification 34 TARGET-02). A chip that trusts
-keys hashes an online change's upload between scans: its loop hashes the signed bytes that have
-arrived a SHA-512 block (128 bytes) at a time, only while the next scan leaves time for one more
-block as long as the last one took, and once the upload is complete it holds the requests back until
-every signed byte is hashed, so the request that takes the upload never hashes it while the program
-runs. A chip that trusts no key hashes nothing. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
+keys does the work of an online change's signature check between scans. Its loop hashes the signed
+bytes that have arrived a SHA-512 block (128 bytes) at a time, and once the upload is complete and
+they are all hashed, it verifies the SLH-DSA signature of an image of algorithm 3 over that hash in
+steps: one that reads `SIGN`, then 267, FIPS 205's 14 FORS trees, the FORS key, and for each of its
+7 layers 35 WOTS+ chains and the tree's root, the longest step a layer's root of about 19
+compressions of SHA-256. It takes a step only while the next scan leaves time for one more as long
+as the last one took. The first pass of its loop with the work after each scan, and each pass while
+no program runs, takes one step anyway when no step fits in that pass and the work holds the
+requests back (below), so that the work ends however little time the scans leave, each scan then
+late by one step at most. Once the upload is complete it holds
+the requests back until the work is done, so the request that takes the upload never does it while
+the program runs, and the check at the online change's boundary takes the verdict instead of
+verifying the signature again: a verdict on the image's own SLH-DSA key over the same hash, and no
+other. The verification does not judge the signer, which the check does: an image signed by a key
+the chip does not trust is verified too, and then refused. A chip that trusts no key does none of
+this work, nor does one whose list holds an entry it cannot read (above), which admits no image. The ESP32-C6 hashes about 12 µs a byte, 50 ms a part
 of 4,096 bytes, which, hashed in the request, stalled the scans by that much (S5 bench, 25 October
 2026); the pure Ed25519 of 0.20 hashed a 90 KB image in one block of 0.85 s (bench, 24 October 2026),
-which an online change took from the running scan. Its signature code is built at `opt-level = 3`
+which an online change took from the running scan. Verified in one go at the boundary, as 0.61 did,
+the SLH-DSA signature of an online change held a running program on the ESP32-C6 back by 13
+activations of its 10 ms task; in steps between scans, by 3, which the Ed25519ph check at the
+boundary takes, as a refused change that loads nothing shows. The change answered after 151 ms
+either way (a program whose scans take 0.13 ms, a change of 9,868 bytes signed with both; device
+run of 4 December 2026, checklist G450b). Its signature code is built at `opt-level = 3`
 in the firmware's profile (`sha2`, `curve25519-dalek` and `ed25519-dalek`), with the precomputed
 tables of the base point. Signing is for authenticity and integrity; it hides nothing, and the symbol table and the
 optional sources keep the program readable on the device.
@@ -821,7 +902,7 @@ by field and through the cells, which the copy of a function block instance is (
 | `FUNCTION` (§6.6.2) | `fn f_<name>(cx: &mut Cx, inputs…, in_outs: &mut …) -> Result<T, Fault>`; `VAR` and `VAR_TEMP` are Rust locals; `EN`/`ENO` as specification 04 §EN/ENO |
 | `FUNCTION_BLOCK` (§6.6.3) | an instance struct (`VAR_INPUT`, `VAR_OUTPUT`, `VAR`, `VAR_IN_OUT` as `Ref`, nested instances inline); a body function taking `&mut` instance; a call writes the inputs, calls the body, reads the outputs (IEC §6.6.3.4) |
 | `METHOD` (§6.6.5.4, §6.6.7.2) | a function taking `&mut` instance; inputs by value, `VAR_IN_OUT` as the caller's variable, `VAR_OUTPUT` as a place in the caller that the caller copies to the output's variable after the call (IEC §6.6.1.4); `THIS` is the instance; a call without an instance (`m()`) is a call on `THIS`; `SUPER.m()` is a direct call of the base's method on the instance's base part (IEC §6.6.5.7.3). A method's result of a reference's, a pointer's or an interface's type, `SUPER.m()`'s too, is the value its result variable holds when the call returns (IEC §6.6.5.4.3, rule 8), a reference wherever one goes (§7.3), so that an override's `GetAlarm := SUPER.GetAlarm(Index)` returns the base's alarm. A function block instance given as an input of a method or a function is the caller's instance, whose outputs the callee reads (IEC §6.6.3.4.1, Table 42 feature 9a), as the runtime passes it; a result of a function block's type is a reference to the instance assigned to it, as `THIS` is a reference to the own instance (§6.6.5.7.2), so that `b.SetVolume(10).Build()` calls `Build` on `b`, and an interface it is assigned to names that instance (IEC §6.6.6.5.1); it starts as `NULL`, and an instance that lies in no area cannot be named, which is the fault `ReferenceLifetime` (§7.3). A function block instance as an input of a function block, and such a result assigned to a variable of the block's type, are not compiled yet (NX-09) |
-| `CLASS` (§6.6.5), inheritance (`EXTENDS`, also of function blocks, §6.6.7) | the base struct embedded as the first field, so an instance of a derived type is an instance of its base at the same address; a method the type does not declare is its base's. A call is bound statically when no type derived from the receiver's declared type overrides the method (IEC §6.6.8.5 note); otherwise, and for the body of a function block that a derived type extends, the call is a `match` on the instance's class id, the derived types that override as arms and the declared type's method as the default (§6.6.8.3 to §6.6.8.5). `SUPER()` in a derived function block's body is a direct call of its base's own body on the instance's base part (§6.6.7.2.9, Table 48 10c). `REF` of a derived instance stored in a reference to its base, and a derived instance as the argument of a base's `VAR_IN_OUT`, are the instance's base part |
+| `CLASS` (§6.6.5), inheritance (`EXTENDS`, also of function blocks, §6.6.7) | the base struct embedded as the first field, so an instance of a derived type is an instance of its base at the same address; a method the type does not declare is its base's. A name in its methods and its body, and a member named through an instance, is the nearest declaration: the type's own variable before an inherited one, a nearer base's before a farther one. A derived class may declare a variable named like a base's `PRIVATE` one (IEC §6.6.5.5.5 item 1; specification 09 §5.1), and only the base's own methods name the base's (specification 09 §5.4), through the base's part. A call is bound statically when no type derived from the receiver's declared type overrides the method (IEC §6.6.8.5 note); otherwise, and for the body of a function block that a derived type extends, the call is a `match` on the instance's class id, the derived types that override as arms and the declared type's method as the default (§6.6.8.3 to §6.6.8.5). `SUPER()` in a derived function block's body is a direct call of its base's own body on the instance's base part (§6.6.7.2.9, Table 48 10c). `REF` of a derived instance stored in a reference to its base, and a derived instance as the argument of a base's `VAR_IN_OUT`, are the instance's base part |
 | `INTERFACE` (§6.6.6), dynamic binding | the build knows every class (closed world): a call through an interface reference is a `match` on the instance's class id over every laid-out type that implements the interface, directly, through a base or through an interface that extends it, each arm a direct call of the method that type reaches; a type that implements no method of the name (an abstract base) has no arm. The class id lies in the first four bytes of every instance of a hierarchy that implements an interface or has more than one type, one id per type, given in the order the types are laid out; the starting memory holds each instance's id, and an instance of a type outside such hierarchies has none. A variable that holds such an instance cannot be a frame variable (a function's or a method's `VAR`, a `VAR_TEMP`): a dynamic call reaches an instance only where it lies in an area, so the build refuses it (NX-09). An interface's value is `NULL`, or the reference of kind instance to an instance or `THIS`; two interface values are equal when they name the same instance. `?=` (Table 52) is a `match` on the class id as well |
 | `ACTION` (specification 04 §8) | a method of its POU without parameters, result or variables of its own; an action of a program as a program's method is |
 | A program's `METHOD` (specification 04 §4) | `fn pm_<prog>__<name>(cx, w, me: &P_<prog>, mr: &PR_<prog>, inputs…)`: a function on the variables of the program instance it is called on, bound as a method's call; a call by the bare name in the program's body passes the instance that runs the body, `Prog.m()` (CODESYS profile, `docs/IEC_DEVIATIONS.md` DEV-030) the instance of the program's name; its `VAR_STAT` variables are members of the program's instance under hidden names, retained as the program's variables are |
@@ -1185,6 +1266,15 @@ the instance's part of the base type, which lies first in it, with the base type
 `VAR_IN_OUT` of a function block stores the
 reference of the argument of its last call and reads and writes the variable through it, and a
 `VAR_IN_OUT` of a function or a method is the caller's variable itself. Under a CODESYS profile
+a `REFERENCE TO` input given a variable takes the reference of that variable, as `REF` takes it,
+where an assignment would write through the input (specification 06 §3.1; docs/IEC_DEVIATIONS.md
+DEV-031); a function block's input keeps it for a later call that leaves the input out. Under a
+CODESYS profile an assignment statement into a `REFERENCE TO` given anything but `NULL` writes the
+variable the reference names, as `target^ := value` does, rather than the reference (specification
+06 §2, rule 5): the value another reference names, `REF(x)` and a call's result that is a reference
+among them, and an instance, `THIS` and a call's result of a block's type among them, are copied
+there, a text cut to the target's length; a `REFERENCE TO` an array of variable length is rebound
+as a `REF_TO` is. Under a CODESYS profile
 a string `VAR_IN_OUT` of a function or a method takes a variable of its family, `STRING` or
 `WSTRING`, of any capacity (docs/IEC_DEVIATIONS.md DEV-035; the other profiles keep the capacity
 equal), as CODESYS takes one for its libraries' `STRING(1)` buffers whose size a further argument
@@ -2293,6 +2383,10 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.58 | 18 November 2026 | A Rust POU's call time on the device (specification 48 RU-49; checklist G213, under the owner's delegation): kernel interface 8 gives a debug image the kernel's monotonic `clock` and `Cx::rust_times`, a record per Rust POU of its budget, its longest call and its calls over budget, and the Rust POU table `RUSTPOUS` (§5.13) names each POU with its budget for the image's target, under image format version 6: release 0.43.0 reads version 5, with the crate table of 0.57, and would refuse the new section as unknown before any other reason. The refusal of another format version names the version this runtime reads (`image format version <n>, this runtime reads 6`), where it said 1. The generated code names a POU by its number only, so that layer 1 stays one text. A release image measures nothing. |
 | 0.59 | 19 November 2026 | The service table `SERVICES` (§5.14, image format version 6, which 0.58 brought; specification 48 RU-63; checklist G198, R5b1b, decided under the owner's delegation of 18 November 2026: only the variables the project declares writable by a service): each service's `writes` from `trust.toml`, checked by the build and by every image check (§10.2, step 5), in the signed image so that a chip holds a service to them as a computer does. |
 | 0.60 | 24 November 2026 | §12.2 says what the copy plan does with a located variable: the images' bytes are carried by address and the variable by its name, as specification 11 §6.7.1 decides for `%M`, so a variable renamed at the same address starts at its initial value and is reported as new. The earlier "follows its address, not its name" read as if it took its address's value (checklist G297, found by the replay of a changed build, specification 48 RU-60). No behaviour changes. |
+| 0.61 | 4 December 2026 | §5.11: post-quantum signatures (checklist G450; the owner's decision of 4 December 2026: Ed25519ph and SLH-DSA together, both required, a signer's Ed25519 key alone still trusted while the signer moves). Algorithm 3 signs an image with Ed25519ph and with FIPS 205's HashSLH-DSA of SLH-DSA-SHA2-128s over SHA-512, deterministic, both with the image's context over the one SHA-512, in a `SIGN` of 7,988 bytes, and is signed only when both verify; algorithm 0 takes 100 bytes or 7,988. A trusted key is 64 hexadecimal digits, an Ed25519 key, which trusts algorithms 2 and 3, or 128, a signer's Ed25519 and SLH-DSA keys, which trust only algorithm 3 signed by both. A device that receives an image reads where `SIGN` starts from the section table in the upload's first part. |
+| 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). When that work holds the requests back and no step fits in the first pass after a scan, the loop takes one step anyway, so that the work ends however little time a program's scans leave, each scan late by one step at most. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
+| 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
+| 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review); such a chip does none of the work on an online change's signature between scans. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

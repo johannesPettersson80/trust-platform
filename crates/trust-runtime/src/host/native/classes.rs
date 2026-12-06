@@ -15,8 +15,8 @@ use smol_str::SmolStr;
 use super::types::{lay_out, mangle, Elem, Kind, Member, Ty, TypeInfo, Types};
 use super::NativeError;
 use crate::program_model::{
-    ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef, InterfaceDef, MethodDef, Param,
-    VarDef,
+    property_setter_method_name, ClassDef, EdgeInput, FunctionBlockBase, FunctionBlockDef,
+    InterfaceDef, MethodDef, Param, PropertyAlias, VarDef,
 };
 
 /// The project's function blocks, classes and interfaces, by their names in capitals.
@@ -202,6 +202,43 @@ impl<'a> Defs<'a> {
         None
     }
 
+    /// The properties that a name read of an instance of `owner` reads as one of its variables
+    /// (specification 44 §5.8), its own and those it inherits, each with whether a write of it
+    /// writes that variable and how many bases up from `owner` its block is, 0 for `owner`'s own,
+    /// since the variable is the one that block names (§6.4). A call of a property's GET reaches
+    /// the nearest block that declares a GET of it, and a call of its SET the nearest that declares
+    /// a SET. So of a property that a block declares again, the alias is the nearest GET's, and a
+    /// GET that does more hides its base's alias; and the alias is written only when the nearest
+    /// SET is its own block's and only assigns the variable, so that a SET a derived block declares
+    /// is never written around.
+    pub(in crate::native) fn property_aliases_of(
+        &self,
+        owner: Owner<'a>,
+    ) -> Vec<(&'a PropertyAlias, bool, usize)> {
+        let reached_in = |name: &str, here: Owner<'a>| {
+            self.method(owner, name)
+                .is_some_and(|(declaring, _)| declaring.same(here))
+        };
+        let mut aliases = Vec::new();
+        let mut current = Some(owner);
+        for depth in 0..=self.function_blocks.len() + self.classes.len() {
+            let Some(here) = current else {
+                break;
+            };
+            aliases.extend(
+                here.property_aliases()
+                    .iter()
+                    .filter(|alias| reached_in(&alias.name, here))
+                    .map(|alias| {
+                        let setter = property_setter_method_name(&alias.name);
+                        (alias, alias.writable && reached_in(&setter, here), depth)
+                    }),
+            );
+            current = self.base(here);
+        }
+        aliases
+    }
+
     /// The method named `name` of interface `interface` or of an interface it extends, through
     /// any of its bases.
     pub(in crate::native) fn interface_method(
@@ -254,8 +291,9 @@ impl<'a> Owner<'a> {
         }
     }
 
-    /// The properties a name read reads as one of the owner's variables (specification 44 §5.8).
-    pub(in crate::native) fn property_aliases(self) -> &'a [crate::program_model::PropertyAlias] {
+    /// The properties that the owner declares and a name read reads as one of its variables
+    /// (specification 44 §5.8); [`Defs::property_aliases_of`] adds those it inherits.
+    pub(in crate::native) fn property_aliases(self) -> &'a [PropertyAlias] {
         match self {
             Self::Fb(def) => &def.property_aliases,
             Self::Class(def) => &def.property_aliases,
@@ -335,6 +373,26 @@ impl<'a> Owner<'a> {
             owner = current.base_name().and_then(|base| types.owner(base));
         }
         false
+    }
+
+    /// Its input, output or in-out `name`, where it or a type it extends declares it.
+    pub(in crate::native) fn declared_param(
+        self,
+        types: &Types<'a>,
+        name: &str,
+    ) -> Option<&'a Param> {
+        let mut owner = Some(self);
+        while let Some(current) = owner {
+            if let Some(param) = current
+                .params()
+                .iter()
+                .find(|param| param.name.eq_ignore_ascii_case(name))
+            {
+                return Some(param);
+            }
+            owner = current.base_name().and_then(|base| types.owner(base));
+        }
+        None
     }
 
     /// Whether its variable `name`, an input or output of a function block included, is hidden from

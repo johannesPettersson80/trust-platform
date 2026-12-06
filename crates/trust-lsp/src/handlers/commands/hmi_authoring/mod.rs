@@ -11,6 +11,9 @@ pub(crate) mod design_variables;
 pub(crate) mod documents;
 pub(crate) mod equipment_settings;
 pub(crate) mod io;
+mod member_rules;
+#[cfg(test)]
+mod member_rules_tests;
 pub(crate) mod pairs;
 pub(crate) mod placements;
 pub(crate) mod propose;

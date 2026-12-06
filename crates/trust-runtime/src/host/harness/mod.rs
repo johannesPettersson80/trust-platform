@@ -25,12 +25,13 @@ mod util;
 pub use crate::boundary::{BoundaryEntry, BoundaryError};
 pub use api::{CompileSession, Declarations};
 pub use bindings::runtime_with_bindings;
-pub(crate) use build::dialect_of;
+pub use build::dialect_of;
 #[cfg(test)]
 pub(crate) use build::lower_application;
 pub(crate) use build::lower_application_and_frontend;
 pub(crate) use build::LoweredApplication;
 pub use coerce::{coerce_initializer_value_to_type, coerce_value_to_type};
+pub use compiler::file_property_aliases;
 pub use expression::{compile_debug_expression, project_expression_types};
 pub use harness::TestHarness;
 pub(crate) use lower::{import_hir_type_to_runtime, literal_text};

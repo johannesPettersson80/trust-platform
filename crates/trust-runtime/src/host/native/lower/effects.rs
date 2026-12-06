@@ -152,12 +152,7 @@ impl Lowerer<'_, '_> {
                 }
             }
             Frame::FunctionBlock(ty) | Frame::Method(ty) => {
-                if let Some(member) = self
-                    .info(ty)
-                    .members()
-                    .iter()
-                    .find(|member| member.name.eq_ignore_ascii_case(name))
-                {
+                if let Some(member) = self.info(ty).member(name) {
                     return member.flags & SYMBOL_IN_OUT == 0;
                 }
             }
@@ -197,9 +192,7 @@ impl Lowerer<'_, '_> {
             Frame::Program(index) => self.model.program_types[index].member(name).is_some(),
             Frame::FunctionBlock(ty) | Frame::Method(ty) => self
                 .info(ty)
-                .members()
-                .iter()
-                .find(|member| member.name.eq_ignore_ascii_case(name))
+                .member(name)
                 .is_some_and(|member| member.flags & SYMBOL_IN_OUT == 0),
             Frame::Function => false,
         }
@@ -237,9 +230,7 @@ impl Lowerer<'_, '_> {
         match self.frame {
             Frame::FunctionBlock(ty) | Frame::Method(ty) => self
                 .info(ty)
-                .members()
-                .iter()
-                .find(|member| member.name.eq_ignore_ascii_case(name))
+                .member(name)
                 .is_some_and(|member| member.flags & SYMBOL_IN_OUT != 0),
             Frame::Program(_) | Frame::Function => false,
         }

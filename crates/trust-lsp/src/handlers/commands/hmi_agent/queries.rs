@@ -559,7 +559,7 @@ fn declared_variables(state: &ServerState, argument: &Argument) -> AgentResult<V
     };
     let inputs = project_inputs(state, &selection, HMI_FILE_CHECK_COMMAND)
         .map_err(AgentError::validation)?;
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     design_variables::variables(&inputs, index.as_ref()).map_err(AgentError::validation)
 }
 

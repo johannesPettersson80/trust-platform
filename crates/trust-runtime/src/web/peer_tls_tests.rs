@@ -107,3 +107,30 @@ fn a_ca_bundle_without_a_certificate_stops_the_start() {
         );
     }
 }
+
+/// Specification 11, 6.9.6: a call to another runtime offers the hybrid post-quantum key exchange
+/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1, with a CA bundle and with the
+/// public roots alike; each call goes to a listener that records its ClientHello. Catches a call
+/// made with ureq's own TLS settings, which take rustls's ring provider in a process that installed
+/// none, and so offer X25519, secp256r1 and secp384r1 only.
+#[test]
+fn a_call_to_another_runtime_offers_the_hybrid_post_quantum_key_exchange_first() {
+    use crate::security::client_hello_recorder::{ClientHelloRecorder, OFFERED_GROUPS};
+
+    for materials in [
+        None,
+        Some(without_a_bundle()),
+        Some(materials(PEER_CERTIFICATE)),
+    ] {
+        let tls = peer_tls_config(materials.as_ref()).expect("the TLS settings");
+        let recorder = ClientHelloRecorder::start();
+        let url = format!("https://{}/api/control", recorder.address());
+        call(tls, &url).expect_err("the listener answers nothing");
+        assert_eq!(
+            recorder.offered(),
+            OFFERED_GROUPS,
+            "with a CA bundle: {}",
+            materials.is_some_and(|materials| materials.ca_path.is_some())
+        );
+    }
+}

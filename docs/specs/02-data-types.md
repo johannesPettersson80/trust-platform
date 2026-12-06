@@ -459,6 +459,18 @@ function-block inheritance model restricted to field structure:
 - The base must name a `STRUCT` type. Field access on a derived variable
   resolves against the full base chain; a derived value is assignment-
   compatible with its base type (`base := derived`), but not the reverse.
+- The base's name is looked up as every type name is (specification 04 §9,
+  rules 5 and 6), from where the derived structure is declared: a one-part
+  name names its nearest declaration, so a structure in a namespace extends
+  its own or an enclosing namespace's structure of that name before a global
+  one, and a structure that a `USING` directive brings in; a qualified name
+  such as `Lib.Shape` names the declaration of that name. A one-part name that
+  two declarations brought in by one scope's `USING` directives make ambiguous
+  is an error. (4 December 2026, checklist G443: the analysis looked a base up
+  as a global name first, and the runtime under the derived structure's own
+  namespace and then as a global name, so a structure in a nested namespace
+  got a global structure of the name in place of its enclosing namespace's,
+  and a base that only a `USING` directive brought in was not found.)
 - Redeclaring an inherited field name in a derived struct is a duplicate-
   declaration diagnostic; an inheritance cycle is a cyclic-dependency
   diagnostic.
@@ -674,14 +686,21 @@ refInt^ := 100;  // myInt is now 100
 - Ordinary assignment accepts the same target type and the standard
   derived-to-base reference direction; it makes the destination reference the
   same storage or instance while retaining the destination's declared
-  reference type (IEC 61131-3 Ed.3, 6.4.4.10.3).
+  reference type (IEC 61131-3 Ed.3, 6.4.4.10.3). Under a CODESYS
+  `vendor_profile` (specification 14), `:=` into a `REFERENCE TO` copies the
+  value the source names instead, and the two must name values of one type
+  (specification 06 §2, rule 5).
 - `REF_TO` and `POINTER TO` are distinct type families. `REF(...)` produces
   `REF_TO T`; `ADR(...)` produces `POINTER TO T`. Neither ordinary assignment
   nor assignment attempt implicitly converts one family to the other.
 - The CODESYS-style spelling `REFERENCE TO T` is accepted as a vendor-style
-  alias for `REF_TO T` and denotes the same IEC reference type. A `REFERENCE
-  TO` declaration follows every `REF_TO` rule in this section, including the
-  required target type.
+  spelling of `REF_TO T`. A `REFERENCE TO` declaration follows every `REF_TO`
+  rule in this section, including the required target type, and a reference of
+  one spelling is assignable to a reference of the other with the same target
+  type. The type keeps its spelling: a diagnostic or a hover names it
+  `REFERENCE TO T`, as it is declared. Under a CODESYS `vendor_profile` the
+  spelling decides what `:=` does: it copies a value into a `REFERENCE TO`, as
+  CODESYS does, and rebinds a `REF_TO` (specification 06 §2, rule 5).
 - Assignment attempt `target ?= source` performs the dynamic interface or
   downcast compatibility check. It overwrites `target` with the compatible
   reference on success and with `NULL` on failure, irrespective of the
@@ -764,6 +783,15 @@ extension boundary. They are product behavior, not IEC reference requirements:
   that exact selected storage identity.
 - Assignment to a `VAR_INPUT` pointer slot is rejected because the parameter
   itself is read-only.
+- Under a CODESYS `vendor_profile` (specification 14) a value assigned to a
+  `VAR_INPUT` reference in its own POU writes the variable the reference names,
+  as `input^ := value` does (`docs/IEC_DEVIATIONS.md` DEV-031), so it is
+  accepted: the input is not assigned. A `REFERENCE TO` input is so written
+  through for any value but `NULL`, a reference and an instance included
+  (specification 06 §2, rule 5). `NULL` assigned to it, and `REF=` or `?=`
+  applied to it, would rebind the input and stay rejected, as do a reference,
+  `NULL` and, for a reference to a function block or class, an instance
+  assigned to a `REF_TO` input.
 - Dereferencing a valid `VAR_INPUT` pointer produces the pointed-to storage,
   which remains writable unless the pointed-to declaration is independently
   constant. This applies through array indexes, structure fields, and nested

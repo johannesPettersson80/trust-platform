@@ -161,15 +161,15 @@ END_FUNCTION_BLOCK
 
 (* ABB ACS580, ABB Drives profile: bit 2 RDY_REF, operation enabled, and bit 3 TRIPPED. *)
 FUNCTION_BLOCK AbbAcs580Adapter EXTENDS VendorDriveAdapter
-METHOD PUBLIC RunningMask : WORD
+METHOD PUBLIC OVERRIDE RunningMask : WORD
 RunningMask := WORD#16#0004;
 END_METHOD
 
-METHOD PUBLIC FaultMask : WORD
+METHOD PUBLIC OVERRIDE FaultMask : WORD
 FaultMask := WORD#16#0008;
 END_METHOD
 
-METHOD PUBLIC VendorTag : DWORD
+METHOD PUBLIC OVERRIDE VendorTag : DWORD
 VendorTag := DWORD#16#10000000;
 END_METHOD
 END_FUNCTION_BLOCK
@@ -177,15 +177,15 @@ END_FUNCTION_BLOCK
 (* Danfoss FC 302, FC profile: bit 11, in operation, and bit 3, trip. Bit 1 is drive ready and bit 8
    speed = reference, neither a fault nor running. *)
 FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter
-METHOD PUBLIC RunningMask : WORD
+METHOD PUBLIC OVERRIDE RunningMask : WORD
 RunningMask := WORD#16#0800;
 END_METHOD
 
-METHOD PUBLIC FaultMask : WORD
+METHOD PUBLIC OVERRIDE FaultMask : WORD
 FaultMask := WORD#16#0008;
 END_METHOD
 
-METHOD PUBLIC VendorTag : DWORD
+METHOD PUBLIC OVERRIDE VendorTag : DWORD
 VendorTag := DWORD#16#20000000;
 END_METHOD
 END_FUNCTION_BLOCK
@@ -193,15 +193,15 @@ END_FUNCTION_BLOCK
 (* Siemens G120, PROFIdrive status word ZSW1: bit 2, operation enabled, and bit 3, fault present.
    Bit 10 is the speed comparison, not running. *)
 FUNCTION_BLOCK SiemensG120Adapter EXTENDS VendorDriveAdapter
-METHOD PUBLIC RunningMask : WORD
+METHOD PUBLIC OVERRIDE RunningMask : WORD
 RunningMask := WORD#16#0004;
 END_METHOD
 
-METHOD PUBLIC FaultMask : WORD
+METHOD PUBLIC OVERRIDE FaultMask : WORD
 FaultMask := WORD#16#0008;
 END_METHOD
 
-METHOD PUBLIC VendorTag : DWORD
+METHOD PUBLIC OVERRIDE VendorTag : DWORD
 VendorTag := DWORD#16#30000000;
 END_METHOD
 END_FUNCTION_BLOCK

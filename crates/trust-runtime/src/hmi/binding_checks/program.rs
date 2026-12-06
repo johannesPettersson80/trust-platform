@@ -4,6 +4,8 @@
 //! from a program's compiled declarations.
 
 use smol_str::SmolStr;
+use trust_hir::types::TypeRegistry;
+use trust_hir::TypeId;
 
 use super::{global_write_block, member_write_block};
 use crate::debug::dap::value_type_name;
@@ -14,7 +16,7 @@ use crate::hmi::member_paths::{resolve_member_with, MemberPath};
 use crate::hmi::write_value::enumeration_values;
 use crate::memory::VariableStorage;
 use crate::runtime::RuntimeMetadata;
-use crate::value::Value;
+use crate::value::{default_value_for_type_id, DateTimeProfile, Value};
 
 /// What a path names in a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,16 @@ impl Held {
         }
     }
 
+    /// What the checks read of a variable of the declared type `type_id`, its kinds and the
+    /// runtime's name of its type, from the type's default value. The editor's declarations, which
+    /// hold types but no values, name a type by it in a refusal (§7 item 6). `None` for a function
+    /// block or class, whose variables are instances, and for a type without a value of its own.
+    pub fn of_type(type_id: TypeId, registry: &TypeRegistry) -> Option<Self> {
+        default_value_for_type_id(type_id, registry, &DateTimeProfile::default())
+            .ok()
+            .map(|value| Self::of(&value))
+    }
+
     /// Whether it is a value of `kind`.
     pub fn is(&self, kind: ValueKind) -> bool {
         self.kinds.contains(&kind)
@@ -74,8 +86,8 @@ pub trait CheckedProgram {
     fn named(&self, path: &MemberPath) -> Option<Named>;
 
     /// Why what `path` names cannot be written from outside the program, if it cannot: it is a
-    /// constant, or an output of a function block or of a block it extends (specification 39, §7
-    /// item 6). `None` also where the path names nothing.
+    /// constant, an output of a function block or of a block it extends, or a property the HMI can
+    /// only read (specification 39, §7 item 6). `None` also where the path names nothing.
     fn write_block(&self, path: &MemberPath) -> Option<String>;
 
     /// The names and numbers of the values of the enumeration `type_name`; `None` for a type
@@ -103,7 +115,7 @@ pub struct Program<'a> {
 
 impl CheckedProgram for Program<'_> {
     fn named(&self, path: &MemberPath) -> Option<Named> {
-        match resolve_member_with(path, self.storage, |_, _| {})? {
+        match resolve_member_with(path, self.metadata, self.storage, |_, _| {})? {
             Value::Instance(id) => {
                 // A program instance that a configuration names is of its program's type, not
                 // of its own name, which its storage holds (IEC 61131-3 §6.8.1, Table 62
@@ -127,7 +139,7 @@ impl CheckedProgram for Program<'_> {
 
     fn write_block(&self, path: &MemberPath) -> Option<String> {
         let mut block = global_write_block(self.metadata, &path.root);
-        resolve_member_with(path, self.storage, |type_name, member| {
+        resolve_member_with(path, self.metadata, self.storage, |type_name, member| {
             if block.is_none() {
                 block = member_write_block(self.metadata, type_name, member);
             }

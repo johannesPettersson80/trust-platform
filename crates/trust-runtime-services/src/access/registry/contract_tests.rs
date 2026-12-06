@@ -134,6 +134,8 @@ const ADMIN: &[&str] = &[
     "ads.route_add",
     "ads.route_remove",
     "bytecode.reload",
+    "deployment.hold",
+    "deployment.release",
     "device.reset",
     "device.set",
     "firmware.install",

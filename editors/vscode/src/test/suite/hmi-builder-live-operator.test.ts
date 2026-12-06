@@ -274,7 +274,10 @@ suite("HMI Builder: deployed Live connection", () => {
 
   /** Live operation dependencies for a deployed bundle `v1` at `endpoint()`, with `changes` over them. */
   function deps(
-    changes: Partial<LiveOperatorDeps> & { request?: LiveSessionDeps["request"]; openSocket?: LiveSessionDeps["openSocket"] },
+    changes: Partial<LiveOperatorDeps> & {
+      request?: LiveSessionDeps["request"];
+      openSocket?: LiveSessionDeps["openSocket"];
+    },
     endpoint: () => string = () => "tcp://plc:9000",
   ): LiveOperatorDeps {
     const { request, openSocket, ...rest } = changes;
@@ -324,10 +327,20 @@ suite("HMI Builder: deployed Live connection", () => {
       (message) => messages.push(message),
     );
     await operator.handle({ type: "operateOpen", id: "one", page: "overview" });
-    const failing = operator.handle({ type: "operateRequest", id: "one", request: 1, method: "GET", path: "/api/hmi/session" });
+    const failing = operator.handle({
+      type: "operateRequest",
+      id: "one",
+      request: 1,
+      method: "GET",
+      path: "/api/hmi/session",
+    });
     await posted(() => (paths.includes("/api/hmi/session") ? true : undefined));
     await operator.handle({ type: "operateRequest", id: "one", request: 2, method: "GET", path: "/api/hmi/alarms" });
-    assert.deepStrictEqual(paths, ["/api/hmi/page?name=overview", "/api/hmi/session"], "nothing goes out while the reason is pending");
+    assert.deepStrictEqual(
+      paths,
+      ["/api/hmi/page?name=overview", "/api/hmi/session"],
+      "nothing goes out while the reason is pending",
+    );
     assert.strictEqual(ended(messages)(), undefined, "the reason is still pending");
     release();
     await failing;
@@ -350,10 +363,7 @@ suite("HMI Builder: deployed Live connection", () => {
     await operator.handle({ type: "operateSocket", id: "one", socket: 1, path: "/ws/hmi?page=overview" });
     endpoint = "tcp://second:9000";
     await operator.checkTarget();
-    assert.strictEqual(
-      await posted(ended(messages)),
-      "The selected run target changed. Reopen Live mode to connect.",
-    );
+    assert.strictEqual(await posted(ended(messages)), "The selected run target changed. Reopen Live mode to connect.");
   });
 
   test("unsaved changes end operation before a request goes out", async () => {

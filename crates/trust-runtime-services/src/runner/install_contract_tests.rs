@@ -646,11 +646,15 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
     // between scans and holds the requests back until they are all hashed, so the request that takes
     // the upload, an online change's, never hashes them while the program runs. The 1,000-byte image
     // arrives in one part; `status` comes in the same pass, after it. The part is answered, and
-    // `status` waits: in that pass the loop hashes the 900 signed bytes (the image less its 100-byte
-    // `SIGN`), and in the next it answers `status`. Wrong behaviour caught: a request served while
+    // `status` waits: in that pass the loop hashes the 900 signed bytes (those before `SIGN`, at 900
+    // in the section table), and in the next it answers `status`. Wrong behaviour caught: a request served while
     // the hash is owed, which would hash the image in the request on the C6, 50 ms a part (S5 bench,
     // 25 October 2026), and a loop that never hashes, which would hold the link back for good.
-    static KEYS: [[u8; 32]; 1] = [[9; 32]];
+    use trust_runtime_core::native::signature::TrustedKey;
+    static KEYS: [TrustedKey; 1] = [TrustedKey::Signer {
+        ed25519: [9; 32],
+        slh_dsa: None,
+    }];
     let rig = Rig::new(FlashProbe::erased(), CheckpointProbe::erased());
     let defaults = TestPlatform::default();
     let platform = TestPlatform {
@@ -663,6 +667,18 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
     let mut runner = rig.runner_with(platform);
     let mut image = b"TRSTI001".to_vec();
     image.resize(1_000, 0x5A);
+    // The header's section count (1) at 112, the section table's offset (128) at 116, and the
+    // table's one entry: `SIGN` (16), its flags, its offset (900) and its length (100).
+    for (at, word) in [
+        (112, 1u32),
+        (116, 128),
+        (128, 16),
+        (132, 0),
+        (136, 900),
+        (140, 100),
+    ] {
+        image[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
     let begin = rig.ports.call(
         &mut runner,
         &json!({
@@ -705,5 +721,60 @@ fn requests_wait_while_an_image_uploads_hash_is_owed() {
             .collect::<Vec<_>>(),
         vec![json!(3)],
         "`status` is answered once the hash is done: {second:?}"
+    );
+}
+
+#[test]
+fn a_chip_keeps_the_deployment_hold_and_installs_only_the_holders_program_while_it_lasts() {
+    // Specification 34 §11.2, "The deployment hold": a chip keeps the runtime's hold as a computer
+    // does. Its first hold is "1"; an install that does not name it is refused with
+    // `deployment_held` before anything is checked or taken, so the flash is not touched, and the
+    // holder's install of the same upload then commits. Wrong behaviour caught: a chip's loop that
+    // keeps no hold, so that another client's install writes the flash during the holder's
+    // deployment.
+    let rig = Rig::new(FlashProbe::erased(), CheckpointProbe::erased());
+    let mut runner = rig.runner();
+    let container = transfer_of(RetainMode::None);
+    let transfer = rig.upload(&mut runner, &container);
+    let hold = rig
+        .ports
+        .call(&mut runner, &json!({"id": 30, "type": "deployment.hold"}));
+    assert_eq!(hold["result"], json!({"hold": "1"}), "{hold}");
+    let uploaded = rig.flash.ops();
+
+    let refused = rig
+        .ports
+        .call(&mut runner, &install_request(INSTALL_ID, &transfer));
+    assert_eq!(
+        refused["error"],
+        json!(
+            "another client is deploying to this runtime: try again when its deployment has ended"
+        )
+    );
+    assert_eq!(refused["error_code"], json!("deployment_held"));
+    assert_eq!(
+        rig.flash.ops(),
+        uploaded,
+        "the refused install writes nothing"
+    );
+
+    rig.ports.link.send(&json!({
+        "id": INSTALL_ID,
+        "type": "program.install",
+        "params": {"transfer": transfer, "hold": "1"},
+    }));
+    let mut answer = None;
+    for _ in 0..=MAX_PASSES {
+        runner.run_pass().expect("the test wait does not fail");
+        if let Some(reply) = rig.ports.link.take_replies().pop() {
+            answer = Some(reply);
+            break;
+        }
+    }
+    let installed = answer.expect("the holder's install is answered");
+    assert_eq!(
+        installed["result"]["status"],
+        json!("installed"),
+        "{installed}"
     );
 }

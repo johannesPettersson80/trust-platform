@@ -195,6 +195,8 @@ impl DebugControlServer {
             io_snapshot,
             io_snapshot_seen_ms,
             pending_restart,
+            // No client holds the simulator for a deployment until one takes the hold.
+            deployment_hold: Default::default(),
             auth_token: Arc::new(Mutex::new(auth_token.map(SmolStr::new))),
             control_requires_auth: matches!(endpoint, ControlEndpoint::Tcp(_)),
             control_mode: Arc::new(Mutex::new(ControlMode::Debug)),

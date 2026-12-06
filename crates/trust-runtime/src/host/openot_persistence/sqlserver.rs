@@ -7,6 +7,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
+use crate::config::OpenOtSqlServerTlsMode;
 
 type TdsClient = Client<Compat<TcpStream>>;
 const SQLSERVER_PROJECTED_DOCUMENTS_PER_STATEMENT: usize = 100;
@@ -48,9 +49,15 @@ impl std::fmt::Debug for SqlServerDocumentSink {
 }
 
 impl SqlServerDocumentSink {
-    /// Connects with CA-verified TLS and opens the initial schema generation.
-    pub fn open(url: &str, schema: &str, ca: &Path) -> Result<Self, PersistenceError> {
-        Self::open_with_definitions(url, schema, ca, Vec::new())
+    /// Connects with CA-verified TLS, encrypted as `tls` says, and opens the initial schema
+    /// generation.
+    pub fn open(
+        url: &str,
+        schema: &str,
+        ca: &Path,
+        tls: OpenOtSqlServerTlsMode,
+    ) -> Result<Self, PersistenceError> {
+        Self::open_with_definitions(url, schema, ca, tls, Vec::new())
     }
 
     #[doc(hidden)]
@@ -58,13 +65,24 @@ impl SqlServerDocumentSink {
         url: &str,
         schema: &str,
         ca: &Path,
+        tls: OpenOtSqlServerTlsMode,
         definitions: Vec<open_ot_definition::DefinitionFile>,
     ) -> Result<Self, PersistenceError> {
         validate_identifier(schema)?;
+        refuse_url_encryption(url)?;
         let mut config = Config::from_ado_string(url)
             .map_err(|error| sql_error("parse connection string", error))?;
-        config.encryption(EncryptionLevel::Required);
+        refuse_url_trust(url)?;
+        // The configuration sets the encryption, whatever the URL's `Encrypt` says
+        // (specification 33).
+        config.encryption(match tls {
+            OpenOtSqlServerTlsMode::Require => EncryptionLevel::Required,
+            OpenOtSqlServerTlsMode::Strict => EncryptionLevel::Strict,
+        });
         config.trust_cert_ca(ca.display().to_string());
+        // The TLS library takes the process's rustls provider (specification 11, 6.9.6).
+        crate::security::ensure_rustls_crypto_provider()
+            .map_err(|error| PersistenceError::Commit(format!("SQL Server TLS: {error}")))?;
         let runtime = tokio::runtime::Runtime::new()
             .map_err(|error| PersistenceError::Commit(format!("SQL Server runtime: {error}")))?;
         let client = runtime.block_on(async {
@@ -829,8 +847,66 @@ fn commit_error(message: &str) -> PersistenceError {
     PersistenceError::Commit(format!("SQL Server {message}"))
 }
 
+/// A failed connect. A refused TLS handshake is final, as a refused login is (specification 33):
+/// tiberius reports a certificate that rustls refuses as a TLS error, and any other refusal, a TLS
+/// version or cipher suite that the server and rustls do not share or an alert from the server,
+/// as an I/O error of invalid data, which no retry fixes.
 fn sqlserver_connect_error(error: tiberius::error::Error) -> PersistenceError {
+    if let tiberius::error::Error::Io {
+        kind: std::io::ErrorKind::InvalidData,
+        ..
+    } = error
+    {
+        return PersistenceError::Commit(format!("SQL Server connect with required TLS: {error}"));
+    }
     sqlserver_error("connect with required TLS", error)
+}
+
+/// The refusal of a connection URL with `TrustServerCertificate=true`.
+const URL_TRUSTS_ANY_CERTIFICATE: &str = "SQL Server connection URL trusts any certificate: \
+     persistence verifies the server's certificate with the CA file that `ca_cert_path` names, so \
+     `TrustServerCertificate` may be left out or be `false`";
+
+/// The refusal of a connection URL with `TrustServerCertificateCA`.
+const URL_NAMES_A_CA_FILE: &str = "SQL Server connection URL names a CA file: persistence \
+     trusts the one that `ca_cert_path` names, so leave `TrustServerCertificateCA` out of the URL";
+
+/// The refusal of a connection URL whose `Encrypt` the client cannot read. The words before the
+/// colon are the ones that the persistence status keeps (`service_error`).
+const URL_ENCRYPT_UNREAD: &str = "SQL Server connection URL sets an Encrypt value that cannot be \
+     read - leave Encrypt out and set tls: `runtime.openot.persistence.sqlserver.tls` sets the \
+     encryption, `require`, or `strict` for TDS 8.0's strict encryption";
+
+/// Refuses a connection URL whose `Encrypt` value the client cannot read, SqlClient's `Strict`,
+/// `Mandatory` and `Optional` among them (specification 33): the URL is read whole when its own
+/// `Encrypt` gives way to a later one, as the client reads a key given twice, and not otherwise.
+/// The configuration's `tls` sets the encryption in its place.
+fn refuse_url_encryption(url: &str) -> Result<(), PersistenceError> {
+    if Config::from_ado_string(url).is_err()
+        && Config::from_ado_string(&format!("{url};Encrypt=true")).is_ok()
+    {
+        return Err(PersistenceError::Commit(URL_ENCRYPT_UNREAD.to_string()));
+    }
+    Ok(())
+}
+
+/// Refuses a connection URL that sets the client's own trust (specification 33):
+/// `TrustServerCertificate=true` would trust any certificate, and `TrustServerCertificateCA` a CA
+/// file beside `ca_cert_path`. tiberius gives no access to either setting, and adding the CA file
+/// to a configuration that trusts any certificate panics. tiberius refuses a URL that holds both
+/// keys, so `url`, which parses, is read again with each key added: a refusal shows that `url`
+/// holds the other one.
+fn refuse_url_trust(url: &str) -> Result<(), PersistenceError> {
+    let holds_the_other = |added: &str| Config::from_ado_string(&format!("{url};{added}")).is_err();
+    if holds_the_other("TrustServerCertificateCA=ca.pem") {
+        return Err(PersistenceError::Commit(
+            URL_TRUSTS_ANY_CERTIFICATE.to_string(),
+        ));
+    }
+    if holds_the_other("TrustServerCertificate=true") {
+        return Err(PersistenceError::Commit(URL_NAMES_A_CA_FILE.to_string()));
+    }
+    Ok(())
 }
 
 fn sqlserver_error(context: &str, error: tiberius::error::Error) -> PersistenceError {
@@ -848,6 +924,10 @@ fn sqlserver_error(context: &str, error: tiberius::error::Error) -> PersistenceE
 pub(super) fn sql_error(context: &str, error: tiberius::error::Error) -> PersistenceError {
     sqlserver_error(context, error)
 }
+
+#[cfg(test)]
+#[path = "sqlserver_tls_tests.rs"]
+mod tls_tests;
 
 #[cfg(test)]
 mod tests {

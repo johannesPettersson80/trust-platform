@@ -312,6 +312,54 @@ class DocsCapturesWorkflowContractTests(unittest.TestCase):
         self.assertIn("trust-runtime does not start in vhs-under-test", result.stderr)
         self.assertEqual(tape_runs(runs), [])
 
+    def test_a_tape_whose_browser_did_not_start_is_recorded_again(self) -> None:
+        # Catches captures that stop when vhs's headless browser exits before vhs connects to it,
+        # which records nothing: on 3 December 2026 Docs Captures on main failed so at one tape (run
+        # 47020438566), and the scheduled run of the same commit passed. Such a tape is recorded
+        # again, 5 and then 10 seconds later, and the captures go on (specification 22, "Docs
+        # Captures").
+        with tempfile.TemporaryDirectory() as temp:
+            result, calls = run_stubbed(
+                Path(temp),
+                ["/bin/bash", str(CAPTURES / "run-terminal-captures.sh")],
+                {"DOCKER_STUB_BROWSER_FAILS": "2"},
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        recorded = recordings(calls)
+        first = recorded[0]
+        self.assertEqual(recorded[:6], [first, "sleep 5", first, "sleep 10", first, recorded[5]])
+        self.assertNotEqual(recorded[5], first)
+        self.assertNotIn("sleep 5", recorded[6:])
+        self.assertEqual(len(recorded), len(terminal_tapes()) + 4)
+        self.assertEqual(result.stderr.count(f"the browser that records {first} did not start"), 2)
+
+    def test_a_tape_whose_browser_never_starts_stops_the_captures_after_three_attempts(self) -> None:
+        # Catches a retry without end, and captures that go on without the tape's picture.
+        with tempfile.TemporaryDirectory() as temp:
+            result, calls = run_stubbed(
+                Path(temp),
+                ["/bin/bash", str(CAPTURES / "run-terminal-captures.sh")],
+                {"DOCKER_STUB_BROWSER_FAILS": "3"},
+            )
+        self.assertNotEqual(result.returncode, 0)
+        recorded = recordings(calls)
+        first = recorded[0]
+        self.assertEqual(recorded, [first, "sleep 5", first, "sleep 10", first])
+        self.assertIn(f"could not record {first}", result.stderr)
+
+    def test_a_tape_that_fails_otherwise_stops_the_captures_at_once(self) -> None:
+        # Catches a retry of every failure, which would record a broken tape three times.
+        with tempfile.TemporaryDirectory() as temp:
+            result, calls = run_stubbed(
+                Path(temp),
+                ["/bin/bash", str(CAPTURES / "run-terminal-captures.sh")],
+                {"DOCKER_STUB_TAPE_FAILS": "1"},
+            )
+        self.assertNotEqual(result.returncode, 0)
+        recorded = recordings(calls)
+        self.assertEqual(len(recorded), 1)
+        self.assertIn(f"could not record {recorded[0]}", result.stderr)
+
     def test_code_server_captures_run_the_language_server_built_in_cross_that_starts_in_the_image(self) -> None:
         # Catches the code-server captures running a language server built on the runner. The
         # captured workspace names target/debug/trust-lsp, which was the runner's own build, and a
@@ -508,20 +556,30 @@ def terminal_tapes() -> list[str]:
 def run_stubbed(
     temp: Path, command: list[str], extra_env: dict[str, str]
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-    """Runs `command` with `cross`, `docker`, `npm`, `npx`, `cargo` and `rustc` stubbed, the images
-    named `vhs-under-test` and `code-server-under-test`: the result, and each stubbed call in order as
-    [name, argument, ...], where a `cross` call names its CROSS_CONTAINER_OPTS first. The docker stub
-    fails a call with `--version` when DOCKER_STUB_FAILS_VERSION is set, and one with
-    `command --help` when DOCKER_STUB_FAILS_HELP is set; `rustc` prints /opt/rust-sysroot."""
+    """Runs `command` with `cross`, `docker`, `npm`, `npx`, `cargo`, `sleep` and `rustc` stubbed, the
+    images named `vhs-under-test` and `code-server-under-test`: the result, and each stubbed call in
+    order as [name, argument, ...], where a `cross` call names its CROSS_CONTAINER_OPTS first. The
+    docker stub fails a call with `--version` when DOCKER_STUB_FAILS_VERSION is set, and one with
+    `command --help` when DOCKER_STUB_FAILS_HELP is set. Of the calls that record a tape (with
+    `-w`), it fails the first DOCKER_STUB_BROWSER_FAILS as vhs does when its browser does not start,
+    and every one with another error when DOCKER_STUB_TAPE_FAILS is set. `sleep` returns at once,
+    and `rustc` prints /opt/rust-sysroot."""
     stubs = temp / "bin"
     stubs.mkdir(exist_ok=True)
     log = temp / "calls"
     log.unlink(missing_ok=True)
-    for name in ("cross", "docker", "npm", "npx", "cargo"):
+    for name in ("cross", "docker", "npm", "npx", "cargo", "sleep"):
         options = ' "CROSS_CONTAINER_OPTS=$CROSS_CONTAINER_OPTS"' if name == "cross" else ""
         failures = (
             'case " $* " in *" --version "*) [ -n "$DOCKER_STUB_FAILS_VERSION" ] && exit 1 ;; esac\n'
             'case " $* " in *" command --help "*) [ -n "$DOCKER_STUB_FAILS_HELP" ] && exit 1 ;; esac\n'
+            'case " $* " in *" -w "*)\n'
+            '  if [ "$(grep -cx -- -w "$DOCKER_STUB_LOG")" -le "${DOCKER_STUB_BROWSER_FAILS:-0}" ]; then\n'
+            '    echo "could not start browser: browser exited unexpectedly before its debugging endpoint was ready"\n'
+            '    echo "recording failed"; exit 1\n'
+            '  fi\n'
+            '  [ -n "$DOCKER_STUB_TAPE_FAILS" ] && { echo "Error: unknown command"; exit 1; } ;;\n'
+            'esac\n'
             if name == "docker"
             else ""
         )
@@ -535,6 +593,7 @@ def run_stubbed(
         if name not in ("TRUST_TOOLCHAIN", "CARGO_TARGET_DIR")
     }
     env["PATH"] = f"{stubs}{os.pathsep}{env['PATH']}"
+    env["DOCKER_STUB_LOG"] = str(log)
     env["TRUST_CAPTURE_VHS_IMAGE"] = "vhs-under-test"
     env["TRUST_CAPTURE_CODESERVER_IMAGE"] = "code-server-under-test"
     result = subprocess.run(command, env={**env, **extra_env}, capture_output=True, text=True)
@@ -556,6 +615,16 @@ def run_terminal_captures(
 def tape_runs(runs: list[list[str]]) -> list[list[str]]:
     """The `docker` calls that record a tape: those that run in the repository's folder."""
     return [run for run in runs if "-w" in run]
+
+
+def recordings(calls: list[list[str]]) -> list[str]:
+    """In order, the tape that each `docker` call records, and each pause between them, as
+    `sleep <seconds>`."""
+    return [
+        call[-1] if call[0] == "docker" else " ".join(call)
+        for call in calls
+        if (call[0] == "docker" and "-w" in call) or call[0] == "sleep"
+    ]
 
 
 def code_server_runs(calls: list[list[str]]) -> list[list[str]]:

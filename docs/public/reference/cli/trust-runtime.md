@@ -799,7 +799,10 @@ Important control subcommands:
 - `io-force`
 - `io-unforce`
 - `restart`
-- `install <container> [--restart cold|warm]` (any `--endpoint`, also `serial:///dev/ttyACM0`)
+- `install <container> [--restart cold|warm] [--accept-broken-bindings]` (any `--endpoint`,
+  also `serial:///dev/ttyACM0`; a program that breaks bindings of the runtime's HMI, those that
+  the running program takes, is refused with `hmi_bindings_broken`, naming them, and
+  `--accept-broken-bindings` installs it all the same and prints them)
 - `firmware <image> [--wait <seconds>]` (a chip's truST firmware, while its program is stopped)
 - `record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` (the resource's next
   cycles, saved as a cycle trace)
@@ -816,6 +819,14 @@ control server, web UI and other services; `restart cold` or `restart warm` star
 program again. `shutdown --exit` also ends the runtime's process. Both need the Admin role. A
 chip answers `--exit` as a plain `shutdown`, because its firmware never ends. The process also
 ends on SIGINT or SIGTERM, and `trust-runtime fleet runtime stop` sends the exit.
+
+One client at a time deploys to a runtime. A client that deploys can hold the runtime with the
+control request `deployment.hold`. While it holds it, `install`, `firmware`, `restart` and
+`device-reset` from every other client are refused with `deployment_held`: "another client is
+deploying to this runtime: try again when its deployment has ended". `shutdown` is never refused.
+The hold ends when that client starts its program or releases the hold, or 60 seconds after its
+last request. An `install` or a `firmware` that runs while nobody holds the runtime holds it until
+it has been answered, so a client that asks for the hold meanwhile is refused in the same way.
 
 `firmware` updates a chip's truST firmware: the image goes into the firmware slot that does not
 run, the chip restarts into it and runs it on trial until its boot is done, and the command waits

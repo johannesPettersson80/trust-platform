@@ -27,6 +27,8 @@ mod overlap;
 mod partial;
 mod places;
 mod prelude;
+mod reference_copies;
+mod reference_inputs;
 mod refusals;
 mod strings;
 mod text;
@@ -461,7 +463,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
         }
         self.refuse_read_only(&target)?;
         let place = self.place(&target)?;
-        self.store(&place, &value)
+        self.assign(&target, &place, &value)
     }
 
     /// `reference REF= source` (a vendor extension every profile accepts; specification 06,
@@ -656,17 +658,7 @@ impl<'m, 'a> Lowerer<'m, 'a> {
                 self.store(&variable, value)
             }
             Kind::Ref { target, .. } => {
-                let reference = match self.instance_source(*target, value)? {
-                    // A result of a function block's type names the instance assigned to it,
-                    // `THIS` or an instance (§6.4; IEC §6.6.5.7.2).
-                    Some(source) => {
-                        let instance = self.as_type(value, &source, *target)?;
-                        self.bind(&format!(
-                            "w.areas.refer(cx, {instance}, abi::RefValue::INSTANCE)?"
-                        ))
-                    }
-                    None => self.reference_to(value, Some(*target))?,
-                };
+                let reference = self.reference_or_instance(value, *target)?;
                 self.line(&format!("{}.set({reference});", place.expr));
                 Ok(())
             }

@@ -242,6 +242,25 @@ impl Lowerer<'_, '_> {
         }
     }
 
+    /// The reference that a reference to `target` takes from `value`, by an assignment or as an
+    /// argument: an instance, `THIS` among them, binds it to that instance (§6.4; specification 06
+    /// §3.1), and any other value is the reference it is ([`Self::reference_to`]).
+    pub(super) fn reference_or_instance(
+        &mut self,
+        value: &SyntaxNode,
+        target: Ty,
+    ) -> Result<String, NativeError> {
+        match self.instance_source(target, value)? {
+            Some(source) => {
+                let instance = self.as_type(value, &source, target)?;
+                Ok(self.bind(&format!(
+                    "w.areas.refer(cx, {instance}, abi::RefValue::INSTANCE)?"
+                )))
+            }
+            None => self.reference_to(value, Some(target)),
+        }
+    }
+
     /// The reference value `value`, of the reference type `held`, as a reference to `target` when
     /// given: a reference to an instance of a type derived from `target` assigned to a reference
     /// of `target`'s type names the instance's part of that type, which lies first in it and spans

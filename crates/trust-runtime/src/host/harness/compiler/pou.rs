@@ -20,6 +20,8 @@ use super::model::{
     AccessPart, AccessPath, GlobalInit, LoweredProgram, LoweringContext, LoweringInputs,
     ProgramVars,
 };
+use super::name_scopes::NameScopes;
+use super::property_alias::block_property_aliases;
 use super::vars::{
     declares_hidden, declares_instance_path, declares_no_exit, declares_noinit, lower_init_args,
     parse_var_decl, reject_borrowed_storage_initializer, validate_retention_policy,

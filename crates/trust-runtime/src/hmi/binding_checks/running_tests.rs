@@ -46,6 +46,7 @@ METHOD SetRange : BOOL
 VAR_INPUT
     Low : REAL;
     High : REAL;
+    Margin : REAL;
 END_VAR
 END_METHOD
 METHOD SetName : BOOL
@@ -62,6 +63,11 @@ END_METHOD
 METHOD SetMany : BOOL
 VAR_INPUT
     Values : ARRAY[*] OF REAL;
+END_VAR
+END_METHOD
+METHOD Measure : REAL
+VAR_INPUT
+    Leader : TON;
 END_VAR
 END_METHOD
 END_INTERFACE
@@ -85,8 +91,9 @@ METHOD PUBLIC SetRange : BOOL
 VAR_INPUT
     Low : REAL;
     High : REAL;
+    Margin : REAL;
 END_VAR
-    SetRange := Low < High;
+    SetRange := Low + Margin < High;
 END_METHOD
 METHOD PUBLIC SetName : BOOL
 VAR_INPUT
@@ -106,6 +113,12 @@ VAR_INPUT
     Values : ARRAY[*] OF REAL;
 END_VAR
     SetMany := TRUE;
+END_METHOD
+METHOD PUBLIC Measure : REAL
+VAR_INPUT
+    Leader : TON;
+END_VAR
+    Measure := Speed;
 END_METHOD
     Running := StartCmd;
 END_FUNCTION_BLOCK
@@ -203,7 +216,7 @@ const PATHS: &[&str] = &[
 
 /// The program's image after one scan, as the web server reads it: from the runtime's debug
 /// control, here with debugging disabled, the production default.
-pub(super) fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
+pub(crate) fn running(source: &str) -> (TestHarness, Arc<AdmittedImage>) {
     let mut harness = TestHarness::from_source(source).expect("the program builds");
     let debug = DebugControl::new().with_enabled_flag(Arc::new(AtomicBool::new(false)));
     harness.runtime_mut().set_debug_control(debug.clone());
@@ -421,5 +434,158 @@ fn the_running_program_answers_every_check_as_its_declarations_do() {
             command.method
         );
         assert_eq!(check(index), refused, "the image, {}", command.method);
+    }
+}
+
+/// Specification 39 §21.2 item 5: a command with several faults is refused for the first in the
+/// runtime's order, by the declarations, which the editor and `hmi check` read, as by the running
+/// program: the method's parameters before its result, then the arguments' names and the one
+/// entered value, and last each fixed value's conversion. Worked by hand from `PROGRAM`: `Measure`
+/// takes a `TON` and returns REAL; `SetSetpoint` has no input `Wrong`, and "fast" is no REAL;
+/// `SetRange` is given two entered values beside `Margin := 'fast'`. Catches an editor that checks
+/// the result before the parameters, or converts each fixed value as it names it (until 6 December
+/// 2026, checklist G411, the editor and `hmi check` named another first fault than a deployment).
+#[test]
+fn a_command_with_several_faults_is_refused_for_the_first_in_the_runtimes_order() {
+    let declarations = CompileSession::from_source(PROGRAM)
+        .declarations()
+        .expect("the program compiles");
+    let compiled = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let (_harness, image) = running(PROGRAM);
+    let running = RunningProgram::new(image.image());
+    let entered = || Argument::Input { input: true };
+    let five = || Argument::Constant(HmiScalar::Number(5.0));
+    let fast = || Argument::Constant(HmiScalar::Text("fast".into()));
+    for (command, refusal) in [
+        (
+            command("Main.P101", "ISetpoint", "Measure", &[]),
+            "HMI methods accept only input parameters",
+        ),
+        (
+            command(
+                "Main.P101",
+                "ISetpoint",
+                "SetSetpoint",
+                &[("Value", fast()), ("Wrong", five())],
+            ),
+            "SetSetpoint has no argument Wrong",
+        ),
+        (
+            command(
+                "Main.P101",
+                "ISetpoint",
+                "SetRange",
+                &[("High", entered()), ("Low", entered()), ("Margin", fast())],
+            ),
+            "One visual control supplies one entered value",
+        ),
+    ] {
+        let at = path(&command.instance);
+        let refused = Err(refusal.to_string());
+        assert_eq!(
+            compiled.check_command(&at, &command),
+            refused,
+            "the declarations, {}",
+            command.method
+        );
+        assert_eq!(
+            running.check_command(&at, &command),
+            refused,
+            "the image, {}",
+            command.method
+        );
+    }
+}
+
+/// A block with in-outs, one it extends, and instances of both, one in an array, called with the
+/// variables the in-outs refer to.
+const IN_OUTS: &str = r#"
+TYPE Point :
+STRUCT
+    X : REAL;
+    Y : REAL;
+END_STRUCT
+END_TYPE
+
+FUNCTION_BLOCK Valve
+VAR_IN_OUT
+    Demand : REAL;
+    Feed : Point;
+END_VAR
+VAR
+    Open : BOOL;
+END_VAR
+    Open := Demand > Feed.X;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BigValve EXTENDS Valve
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    V1 : Valve;
+    V2 : BigValve;
+    Valves : ARRAY[1..2] OF Valve;
+    Level : REAL;
+    Where : Point;
+END_VAR
+    V1(Demand := Level, Feed := Where);
+    V2(Demand := Level, Feed := Where);
+END_PROGRAM
+"#;
+
+/// Specification 39 §7 item 2 (checklist G469): a path names no in-out of an instance, which
+/// refers to the variable that the instance's call passes, nor a part of one: in an instance of
+/// the block, of a block that extends it and in an array's element. The program's declarations,
+/// which `trust-runtime hmi check` reads, and its image, which deployment reads, both name nothing
+/// there, so the binding check refuses a binding to one in the same words ("is not a variable of
+/// the program"). The block's own variable and the variables the call passes are named. Catches
+/// the declarations naming `Main.V1.Demand` as the `REAL` it is declared as while the image named
+/// it a reference (`REF`), so that `hmi check` took a page that deployment refused.
+#[test]
+fn a_path_names_no_in_out_in_the_declarations_or_the_image() {
+    let declarations = CompileSession::from_source(IN_OUTS)
+        .declarations()
+        .expect("the program compiles");
+    let compiled = Program {
+        metadata: declarations.metadata(),
+        storage: declarations.storage(),
+    };
+    let (_harness, image) = running(IN_OUTS);
+    let running = RunningProgram::new(image.image());
+    let programs: [(&str, &dyn CheckedProgram); 2] =
+        [("the declarations", &compiled), ("the image", &running)];
+    for (name, program) in programs {
+        for nothing in [
+            "Main.V1.Demand",
+            "Main.V1.Feed",
+            "Main.V1.Feed.X",
+            "Main.V2.Demand",
+            "Main.Valves[2].Feed",
+        ] {
+            assert_eq!(program.named(&path(nothing)), None, "{name}: {nothing}");
+        }
+        assert_eq!(
+            program.named(&path("Main.V2")),
+            Some(Named::Instance("BigValve".into())),
+            "{name}"
+        );
+        for (value, type_name) in [
+            ("Main.V1.Open", "BOOL"),
+            ("Main.V2.Open", "BOOL"),
+            ("Main.Valves[1].Open", "BOOL"),
+            ("Main.Level", "REAL"),
+            ("Main.Where.X", "REAL"),
+        ] {
+            match program.named(&path(value)) {
+                Some(Named::Value(held)) => {
+                    assert_eq!(held.type_name(), type_name, "{name}: {value}")
+                }
+                other => panic!("{name}: {value} names {other:?}"),
+            }
+        }
     }
 }

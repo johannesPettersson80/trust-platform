@@ -4,6 +4,7 @@ use super::declarations::Declarations;
 use crate::handlers::context::ServerContext;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use trust_runtime::hmi::binding_checks::{kind_refusal, Held};
 use trust_runtime::hmi::page_files::{problem_line, HmiBindingDirection};
 
 pub(in crate::handlers::commands) fn check<C: ServerContext>(
@@ -35,7 +36,7 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                     .collect::<Vec<_>>()
                     .join("\n")
             })?;
-            let index = Declarations::read(&inputs.sources);
+            let index = Declarations::read(&inputs.sources, inputs.profile);
             let line = |key| super::super::hmi_checks::key_line(text, None, key);
             let mut problems = vec![];
             let bundle = super::bundle::read_edited(&inputs.root, &inputs.open)
@@ -87,7 +88,7 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
             Ok(page) => page,
             Err(errors) => return Ok(super::super::hmi_files::file_errors(&errors)),
         };
-        let index = Declarations::read(&inputs.sources);
+        let index = Declarations::read(&inputs.sources, inputs.profile);
         let variables = super::design_variables::variables(&inputs, index.as_ref())?;
         let resolve = |path: &str| super::declarations::resolve_nodes(&variables, path);
         let check = |component: &trust_runtime::hmi::catalogue::ComponentDef,
@@ -123,6 +124,15 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                 return Ok(());
             }
             let Some(value) = resolve(&binding.path) else {
+                // A member that names no variable, such as a property that is no alias of one, a
+                // `VAR_EXTERNAL` or a `VAR_IN_OUT`, names nothing, as the runtime answers (§7 item
+                // 2).
+                if index.names_a_member(&binding.path) {
+                    return Err(format!(
+                        "\"{}\" is not a variable of the program",
+                        binding.path
+                    ));
+                }
                 // An undeclared draft is expected before Create PLC code. Report it without
                 // trying to compile or synthesizing a fake running instance.
                 return Err(format!(
@@ -131,13 +141,25 @@ pub(in crate::handlers::commands) fn check<C: ServerContext>(
                 ));
             };
             if !rule.accepts.iter().any(|kind| value.kinds.contains(kind)) {
-                return Err(format!(
-                    "{} has incompatible type {}",
-                    binding.path, value.type_name
+                // In the runtime's words, naming the type as it does (§7 item 6).
+                let held = value
+                    .type_id
+                    .and_then(|ty| Held::of_type(ty, &index.registry));
+                return Err(kind_refusal(
+                    &binding.path,
+                    held.as_ref(),
+                    &component.kind,
+                    property,
+                    &rule.accepts,
                 ));
             }
             if binding.direction != HmiBindingDirection::Read && !value.writable {
-                return Err(format!("{} is read-only", binding.path));
+                // In the runtime's words and with its reason (§7 item 6).
+                return Err(format!(
+                    "\"{}\" {} and cannot be written",
+                    binding.path,
+                    value.write_block.as_deref().unwrap_or("is read-only")
+                ));
             }
             if let Some(quality) = &binding.quality
                 && !resolve(quality).is_some_and(|node| {

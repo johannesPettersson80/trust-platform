@@ -6,6 +6,12 @@
 # Every failing test is reported, not only the first.
 fail-fast = false
 
+# A test whose child process outlives it fails (specification 22): such a child keeps running beside
+# the tests after it. nextest waits 500 ms for the test's output to close, which a child that ends
+# with its test does, and calls the test leaky after that. Until W72 a leak was only a note in the
+# summary, and one stood in every Linux and macOS suite for a month (W71).
+leak-timeout = { period = "500ms", result = "fail" }
+
 # A test that asserts how long something takes runs alone: it takes every test thread, so that no
 # other test of any program runs beside it (specification 22). Under `cargo test` the program's own
 # measurement lock does that for its program.
@@ -49,3 +55,13 @@ threads-required = "num-test-threads"
 [[profile.ci.overrides]]
 filter = 'binary(simulation_workflow) & test(=accelerated_clock_keeps_watchdog_semantics)'
 threads-required = "num-test-threads"
+
+# The OpenOT scan-overhead comparison times real scans with and without the persistence worker
+# against a fixed limit (specification 33, section 6). It ran alone as a program of its own until the
+# suite moved to cargo-nextest (W26). Beside other tests a loaded runner held the test thread during
+# one runtime's scans and failed the comparison (5 December 2026, #1025, W68). Specification 33 asks
+# for the figures of every window: the log keeps those of every run.
+[[profile.ci.overrides]]
+filter = 'binary(openot_scan_timing)'
+threads-required = "num-test-threads"
+success-output = "final"

@@ -12,9 +12,10 @@ use crate::symbols::{
     ParamDirection, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolTable, UsingResolution,
     VarQualifier, Visibility,
 };
-use crate::types::{Type, TypeId};
+use crate::types::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
+mod abstract_copies;
 mod bit_literals;
 mod calls;
 mod compatibility;
@@ -26,6 +27,8 @@ mod literal_range;
 mod literals;
 mod ops;
 mod property_access;
+mod reference_copies;
+mod reference_inputs;
 mod standard;
 mod stmt;
 mod symbol_resolve;
@@ -35,6 +38,7 @@ pub(crate) use fb_init_args::check_fb_init_arguments;
 pub(crate) use literal_range::untyped_literal_out_of_range_message;
 pub(crate) use literals::{exact_int_literal_value, integer_type_range_fits, string_literal_info};
 pub use ops::{BinaryOp, UnaryOp};
+pub(crate) use property_access::{property_accessor_declaration, PropertyAccessor};
 pub(crate) use standard::{is_conversion_function_name, is_standard_function_name};
 
 fn non_value_role(kind: &SymbolKind) -> Option<&'static str> {
@@ -306,6 +310,18 @@ fn is_this_or_super(node: &SyntaxNode) -> bool {
         _ => node.clone(),
     };
     matches!(node.kind(), SyntaxKind::ThisExpr | SyntaxKind::SuperExpr)
+}
+
+/// Whether `node` is `SUPER` or CODESYS's `SUPER^`, which names the same (specification 04).
+fn is_super(node: &SyntaxNode) -> bool {
+    match node.kind() {
+        SyntaxKind::SuperExpr => true,
+        SyntaxKind::DerefExpr => node
+            .children()
+            .next()
+            .is_some_and(|inner| inner.kind() == SyntaxKind::SuperExpr),
+        _ => false,
+    }
 }
 
 fn last_expression_child(node: &SyntaxNode) -> Option<SyntaxNode> {

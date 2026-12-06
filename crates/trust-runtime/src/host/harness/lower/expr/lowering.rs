@@ -538,20 +538,13 @@ fn lower_sizeof_named_type_operand(
     }
 }
 
+/// The type that a `SIZEOF` operand names, as a type reference names it (specification 04 §9,
+/// rule 5), or `None` when it names none.
 fn resolve_type_name_from_operand(
     name: &str,
     ctx: &mut LoweringContext<'_>,
 ) -> Result<Option<TypeId>, CompileError> {
-    if let Some(type_id) = ctx.registry.lookup(name) {
-        return Ok(Some(type_id));
-    }
-    if name.contains('.') {
-        return Ok(None);
-    }
-    match resolve_type_name(name, ctx) {
-        Ok(type_id) => Ok(Some(type_id)),
-        Err(_) => Ok(None),
-    }
+    Ok(resolve_type_name(name, ctx).ok())
 }
 
 fn qualified_type_operand_name(node: &SyntaxNode) -> Option<String> {
@@ -643,9 +636,9 @@ pub(crate) fn import_hir_type_to_runtime(
             let target = import_hir_type_to_runtime(registry, symbols, target)?;
             Ok(registry.register_pointer(target))
         }
-        Type::Reference { target } => {
+        Type::Reference { target, spelling } => {
             let target = import_hir_type_to_runtime(registry, symbols, target)?;
-            Ok(registry.register_reference(target))
+            Ok(registry.register_reference(target, spelling))
         }
         Type::Subrange { base, lower, upper } => {
             let base = import_hir_type_to_runtime(registry, symbols, base)?;
@@ -694,8 +687,9 @@ fn type_name_for_anonymous_hir_type(registry: &TypeRegistry, ty: &Type) -> Strin
                 .type_name(*target)
                 .unwrap_or_else(|| smol_str::SmolStr::new("?"))
         ),
-        Type::Reference { target } => format!(
-            "REF_TO {}",
+        Type::Reference { target, spelling } => format!(
+            "{} {}",
+            spelling.keywords(),
             registry
                 .type_name(*target)
                 .unwrap_or_else(|| smol_str::SmolStr::new("?"))

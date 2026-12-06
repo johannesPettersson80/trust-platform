@@ -1,18 +1,26 @@
 //! Program changes and the HMI (specification 39, §16.3, §16.4 item 6). Before a program
 //! deployment through the runtime writes anything, the active bundle's bindings are checked
-//! against the new program. Broken bindings refuse the deployment, unless it carries an updated
-//! bundle that passes against the new program, or accepts them; then they show as "not in running
-//! program".
+//! against the new program: the image the deployment brings, read by its symbol and type tables as
+//! the running program is (§16.2 item 2). The bindings it breaks, those the running program takes
+//! and the new one does not, refuse the deployment, unless it carries an updated bundle that
+//! passes against the new program, or accepts them; then they show as "not in running program". A
+//! deployment without an image installs no program, so only an updated bundle it carries is
+//! checked, against the running program.
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Value};
+use trust_runtime_core::native::image::Image;
+use trust_runtime_core::native::program::AdmittedImage;
 
 use super::deploy::DeployRequest;
 use crate::hmi::access::config::HmiAccessConfig;
-use crate::hmi::binding_checks::Program;
+use crate::hmi::binding_checks::{CheckedProgram, RunningProgram};
 use crate::hmi::bundle::checks::{check_bundle_with_remote, BundleProblem};
 use crate::hmi::bundle::store::BundleStore;
 use crate::hmi::bundle::HmiBundle;
 use crate::hmi::catalogue::Catalogue;
+use crate::hmi::program_change::broken_bindings;
 
 /// What the check decided.
 pub(super) enum ProgramCheck {
@@ -22,88 +30,67 @@ pub(super) enum ProgramCheck {
         hmi: Option<HmiBundle>,
         broken: Vec<Value>,
     },
-    /// Nothing changes; answer with this status and body.
+    /// The image that the deployment brings cannot be read, so nothing of it can be checked:
+    /// nothing changes; answer with this status and body before any other check.
+    Unreadable { status: u16, body: Value },
+    /// The HMI refuses the deployment, for the bindings it breaks or an updated bundle that does not
+    /// fit: nothing changes; answer with this status and body once every other check of the
+    /// deployment has passed (§16.4 item 6).
     Refuse { status: u16, body: Value },
 }
 
-/// The check of a program deployment against the active bundle and an updated one.
+/// The check of a program deployment against the active bundle and `hmi`, the updated bundle that
+/// it brings, as read from it; `running` is the image of the program the runtime runs, `None`
+/// while it holds none.
 pub(super) fn check_program_change(
     request: &DeployRequest,
+    hmi: Option<HmiBundle>,
+    running: Option<&AdmittedImage>,
     store: &BundleStore,
     access: &HmiAccessConfig,
     remote: &std::collections::BTreeMap<String, Value>,
 ) -> ProgramCheck {
-    let hmi = match request.hmi.as_ref().map(HmiBundle::from_json).transpose() {
-        Ok(hmi) => hmi,
-        Err(error) => {
-            return refuse(
-                400,
-                json!({ "ok": false, "error": format!("the HMI bundle: {error}") }),
-            )
-        }
-    };
-    // Without new sources there is no new program to compare.
-    let Some(sources) = request
-        .sources
-        .as_ref()
-        .filter(|sources| !sources.is_empty())
-    else {
-        return ProgramCheck::Proceed {
-            hmi,
-            broken: Vec::new(),
+    let Some(encoded) = request.program_tpi_b64.as_deref() else {
+        // No program is installed: the bindings of the active bundle stay as they are.
+        let Some(updated) = hmi else {
+            return ProgramCheck::Proceed {
+                hmi: None,
+                broken: Vec::new(),
+            };
         };
-    };
-    let session = crate::harness::CompileSession::from_sources(
-        sources
-            .iter()
-            .map(|source| {
-                crate::harness::SourceFile::with_path(source.path.as_str(), source.content.clone())
-            })
-            .collect(),
-    );
-    let declarations = match session.declarations() {
-        Ok(declarations) => declarations,
-        Err(error) => {
+        let Some(running) = running else {
             return refuse(
-                422,
-                json!({ "ok": false, "error": format!("the program does not compile: {error}") }),
-            )
-        }
-    };
-    let program = Program {
-        metadata: declarations.metadata(),
-        storage: declarations.storage(),
-    };
-    if let Some(updated) = &hmi {
-        let problems = check_bundle_with_remote(
+                503,
+                json!({ "ok": false, "error": "the running program cannot be read" }),
+            );
+        };
+        return check_updated(
             updated,
-            Catalogue::shipped(),
-            &program,
-            &access.write,
+            &RunningProgram::new(running.image()),
+            "the running program",
+            access,
             remote,
         );
-        if !problems.is_empty() {
-            return refuse(
-                422,
-                json!({ "ok": false, "error": "the HMI bundle does not fit the new program", "problems": listed(&problems) }),
-            );
-        }
-        return ProgramCheck::Proceed {
-            hmi,
-            broken: Vec::new(),
-        };
+    };
+    let bytes = match STANDARD.decode(encoded.trim()) {
+        Ok(bytes) => bytes,
+        Err(error) => return unreadable(&error),
+    };
+    let program = match Image::parse(&bytes) {
+        Ok(image) => RunningProgram::new(image),
+        Err(error) => return unreadable(&error),
+    };
+    if let Some(updated) = hmi {
+        return check_updated(updated, &program, "the new program", access, remote);
     }
-    let active = store.read(HmiBundle::read).unwrap_or_default();
-    let broken = if active.files.is_empty() {
-        Vec::new()
-    } else {
-        check_bundle_with_remote(
-            &active,
-            Catalogue::shipped(),
-            &program,
-            &access.write,
-            remote,
-        )
+    let broken = match broken_bindings(store, access, remote, &program, running) {
+        Ok(broken) => broken,
+        Err(error) => {
+            return refuse(
+                500,
+                json!({ "ok": false, "error": format!("the HMI binding check could not run: {error}") }),
+            )
+        }
     };
     if broken.is_empty() {
         return ProgramCheck::Proceed {
@@ -125,6 +112,42 @@ pub(super) fn check_program_change(
             "broken": listed(&broken),
         }),
     )
+}
+
+/// The updated bundle a deployment carries, checked against `program`, the program that runs
+/// after the deployment, which `which` names in a refusal.
+fn check_updated(
+    updated: HmiBundle,
+    program: &dyn CheckedProgram,
+    which: &str,
+    access: &HmiAccessConfig,
+    remote: &std::collections::BTreeMap<String, Value>,
+) -> ProgramCheck {
+    let problems = check_bundle_with_remote(
+        &updated,
+        Catalogue::shipped(),
+        program,
+        &access.write,
+        remote,
+    );
+    if !problems.is_empty() {
+        return refuse(
+            422,
+            json!({ "ok": false, "error": format!("the HMI bundle does not fit {which}"), "problems": listed(&problems) }),
+        );
+    }
+    ProgramCheck::Proceed {
+        hmi: Some(updated),
+        broken: Vec::new(),
+    }
+}
+
+/// The refusal of an image that cannot be read, of which nothing can be checked.
+fn unreadable(error: &dyn std::fmt::Display) -> ProgramCheck {
+    ProgramCheck::Unreadable {
+        status: 422,
+        body: json!({ "ok": false, "error": format!("the program image cannot be read: {error}") }),
+    }
 }
 
 fn refuse(status: u16, body: Value) -> ProgramCheck {

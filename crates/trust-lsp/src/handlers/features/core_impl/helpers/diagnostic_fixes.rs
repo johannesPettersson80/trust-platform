@@ -317,6 +317,41 @@ pub(in super::super) fn missing_end_text_edit(
     })
 }
 
+/// Inserts `OVERRIDE` before the name of the method that `diagnostic` stands at, the place that IEC
+/// 61131-3 Ed.3 gives the keyword (after the access specifier and `FINAL` or `ABSTRACT`). Nothing
+/// is offered for a method that has the keyword already.
+pub(in super::super) fn missing_override_text_edit(
+    source: &str,
+    root: &SyntaxNode,
+    diagnostic: &Diagnostic,
+) -> Option<TextEdit> {
+    let start = TextSize::from(position_to_offset(source, diagnostic.range.start)?);
+    let method = find_enclosing_node_of_kind(root, TextRange::empty(start), SyntaxKind::Method)?;
+    if method
+        .children_with_tokens()
+        .any(|element| element.kind() == SyntaxKind::KwOverride)
+    {
+        return None;
+    }
+    let name = method
+        .children()
+        .find(|node| matches!(node.kind(), SyntaxKind::Name | SyntaxKind::QualifiedName))?;
+    let name_start = name
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| !token.kind().is_trivia())?
+        .text_range()
+        .start();
+    let position = offset_to_position(source, name_start.into());
+    Some(TextEdit {
+        range: Range {
+            start: position,
+            end: position,
+        },
+        new_text: "OVERRIDE ".to_string(),
+    })
+}
+
 pub(in super::super) fn missing_return_text_edit(
     state: &ServerState,
     doc: &crate::state::Document,

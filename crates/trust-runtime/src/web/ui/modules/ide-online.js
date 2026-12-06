@@ -623,7 +623,8 @@ async function onlineRetryConnection() {
 
 // ── Deploy (specification 11, "Unified Web IDE deploy contract") ──
 // The IDE server builds the project for the runtime, stops the runtime's program, installs the new
-// one and starts it, as one task. This module confirms, starts the task and shows its output.
+// one and starts it, as one task. This module confirms, starts the task and shows its output, and
+// keeps the request for the task's Deploy Anyway, which starts it again (ide-commands.js).
 
 async function onlineDeployFlow() {
   if (onlineState.connectionState !== "online") {
@@ -643,12 +644,14 @@ async function onlineDeployFlow() {
     `Deploy ${projectName} to the runtime ${runtimeName}?\nThe IDE builds the project for the runtime, stops the runtime's program and installs the new one. The new program starts cold: its RETAIN variables take their initial values.`
   );
   if (!proceed) return;
+  const request = {
+    target: onlineRemoteTarget(),
+    auth_basic: onlineConnectionCredentials() || undefined,
+  };
+  state.lastDeploy = { request, projectName, runtimeName };
   setStatus("Deploying...");
   try {
-    await startTask("deploy", {
-      target: onlineRemoteTarget(),
-      auth_basic: onlineConnectionCredentials() || undefined,
-    });
+    await startTask("deploy", request);
   } catch (err) {
     const message = String(err?.message || err);
     if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${message}`, "error");

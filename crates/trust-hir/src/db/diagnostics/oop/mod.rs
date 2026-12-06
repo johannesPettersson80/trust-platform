@@ -1,11 +1,11 @@
 use super::super::queries::*;
 use super::super::*;
 use super::context::{
-    find_symbol_by_name_range, namespace_path_for_symbol,
-    resolve_type_symbol_by_name_in_scope_outcome,
+    find_symbol_by_name_range, namespace_path_for_symbol, resolve_header_type_symbol_outcome,
 };
 use crate::semantic::SemanticOutcome;
 
+mod abstract_instances;
 mod dut_extends;
 mod interfaces;
 mod modifiers;
@@ -13,8 +13,31 @@ mod overrides;
 mod shadowing;
 mod system_names;
 
+pub(in crate::db) use abstract_instances::check_abstract_instantiations;
 pub(in crate::db) use dut_extends::check_dut_extends_semantics;
 pub(in crate::db) use interfaces::check_interface_conformance;
+
+/// Whose methods the inheritance checks look at. A function block's inheritance "is like the
+/// inheritance of classes" (IEC 61131-3 Ed.3 §6.6.7.2.8), so a block gets a class's checks, with two
+/// differences that specification 04 states: an `ABSTRACT` block need not declare an `ABSTRACT`
+/// method, as the standard leaves an abstract block's features to the implementer (§6.6.7.5), and
+/// under the CODESYS profile a block's method overrides its base's by its name alone, as CODESYS has
+/// no `OVERRIDE` keyword (docs/IEC_DEVIATIONS.md DEV-064).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MethodOwner {
+    Class,
+    FunctionBlock,
+}
+
+impl MethodOwner {
+    /// The owner's kind, as the messages name it.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::FunctionBlock => "function block",
+        }
+    }
+}
 
 pub(super) fn visibility_label(visibility: Visibility) -> &'static str {
     match visibility {
@@ -25,12 +48,25 @@ pub(super) fn visibility_label(visibility: Visibility) -> &'static str {
     }
 }
 
+/// The checks of each class's and function block's own declaration: its modifiers, its methods'
+/// overrides and the abstract methods it must implement (IEC 61131-3 Ed.3 §6.6.5.5, §6.6.5.8 and,
+/// for blocks, §6.6.7.2.8 to §6.6.7.2.11). A class's `EXTENDS` clause and inherited names are
+/// checked here too; a block's are checked with its other header checks
+/// ([`check_extends_implements_semantics`]).
 pub(in crate::db) fn check_class_semantics(
     symbols: &SymbolTable,
     root: &SyntaxNode,
     diagnostics: &mut DiagnosticBuilder,
 ) {
-    for node in root.descendants().filter(|n| n.kind() == SyntaxKind::Class) {
+    for node in root
+        .descendants()
+        .filter(|n| matches!(n.kind(), SyntaxKind::Class | SyntaxKind::FunctionBlock))
+    {
+        let owner = if node.kind() == SyntaxKind::Class {
+            MethodOwner::Class
+        } else {
+            MethodOwner::FunctionBlock
+        };
         let Some((class_name, class_range)) = name_from_node(&node) else {
             continue;
         };
@@ -49,20 +85,28 @@ pub(in crate::db) fn check_class_semantics(
             .map(|sym| sym.id)
             .collect();
 
-        let declared_vars: Vec<SymbolId> = symbols
-            .iter()
-            .filter(|sym| sym.parent == Some(class_id))
-            .filter(|sym| matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant))
-            .map(|sym| sym.id)
-            .collect();
-
         modifiers::check_class_modifiers(
             symbols,
             class_symbol,
+            owner,
             class_range,
             &declared_methods,
             diagnostics,
         );
+        modifiers::check_abstract_method_bodies(symbols, &node, diagnostics);
+        let inherited_methods = collect_inherited_methods(symbols, class_id);
+        overrides::check_method_overrides(
+            symbols,
+            class_symbol,
+            owner,
+            class_range,
+            &declared_methods,
+            &inherited_methods,
+            diagnostics,
+        );
+        if owner == MethodOwner::FunctionBlock {
+            continue;
+        }
 
         let extends_clause = node
             .children()
@@ -101,80 +145,7 @@ pub(in crate::db) fn check_class_semantics(
             }
         }
 
-        let inherited_vars = collect_inherited_variables(symbols, class_id);
-        let inherited_methods = collect_inherited_methods(symbols, class_id);
-
-        shadowing::check_member_shadowing(
-            symbols,
-            &declared_vars,
-            &declared_methods,
-            &inherited_vars,
-            diagnostics,
-        );
-
-        overrides::check_method_overrides(
-            symbols,
-            class_symbol,
-            class_range,
-            &declared_methods,
-            &inherited_methods,
-            diagnostics,
-        );
-    }
-}
-
-pub(in crate::db) fn check_abstract_instantiations(
-    symbols: &SymbolTable,
-    root: &SyntaxNode,
-    diagnostics: &mut DiagnosticBuilder,
-) {
-    for var_decl in root
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::VarDecl)
-    {
-        for name_node in var_decl.children().filter(|n| n.kind() == SyntaxKind::Name) {
-            let Some((name, range)) = name_from_node(&name_node) else {
-                continue;
-            };
-            let Some(symbol_id) = find_symbol_by_name_range(symbols, name.as_str(), range) else {
-                continue;
-            };
-            let Some(symbol) = symbols.get(symbol_id) else {
-                continue;
-            };
-            let symbol_type = symbols.resolve_alias_type(symbol.type_id);
-            let resolved_type = symbol_type;
-
-            let Some(Type::Class { name: class_name }) = symbols.type_by_id(resolved_type) else {
-                continue;
-            };
-            let Some(class_id) = symbols.resolve_global_or_qualified_name(class_name.as_str())
-            else {
-                continue;
-            };
-            let Some(class_symbol) = symbols.get(class_id) else {
-                continue;
-            };
-            if !class_symbol.modifiers.is_abstract {
-                continue;
-            }
-
-            if let SymbolKind::Parameter {
-                direction: ParamDirection::In | ParamDirection::InOut,
-            } = symbol.kind
-            {
-                continue;
-            }
-
-            diagnostics.error(
-                DiagnosticCode::InvalidOperation,
-                range,
-                format!(
-                    "cannot instantiate ABSTRACT class '{}' here",
-                    class_symbol.name
-                ),
-            );
-        }
+        shadowing::check_inherited_names(symbols, class_id, diagnostics);
     }
 }
 
@@ -221,19 +192,15 @@ pub(in crate::db) fn check_extends_implements_semantics(
                 else {
                     continue;
                 };
-                let Some(scope_id) = symbols.scope_for_owner(interface_id) else {
+                if symbols.scope_for_owner(interface_id).is_none() {
                     continue;
-                };
+                }
                 // Each base, at its place in the list (specification 04, "Interface
                 // Inheritance"; IEC 61131-3 Ed.3 §6.6.6.6.2).
                 for (parts, base_range) in implements_clause_names(&clause) {
                     let base_name = qualified_name_string(&parts);
                     let SemanticOutcome::Resolved(base_id) =
-                        resolve_type_symbol_by_name_in_scope_outcome(
-                            symbols,
-                            base_name.as_str(),
-                            scope_id,
-                        )
+                        resolve_header_type_symbol_outcome(symbols, interface_id, &base_name)
                     else {
                         continue;
                     };
@@ -290,13 +257,18 @@ pub(in crate::db) fn check_extends_implements_semantics(
                             extends_range,
                             "FUNCTION_BLOCK EXTENDS must reference a FUNCTION_BLOCK or CLASS",
                         );
-                    } else if matches!(base_symbol.kind, SymbolKind::Class)
-                        && base_symbol.modifiers.is_final
-                    {
+                    } else if base_symbol.modifiers.is_final {
+                        // IEC 61131-3 Ed.3 §6.6.7.2.11: "A function block with the specifier
+                        // FINAL cannot be a base function block", as a FINAL class cannot.
+                        let what = if matches!(base_symbol.kind, SymbolKind::Class) {
+                            "class"
+                        } else {
+                            "function block"
+                        };
                         diagnostics.error(
                             DiagnosticCode::InvalidOperation,
                             extends_range,
-                            format!("cannot extend FINAL class '{}'", base_symbol.name),
+                            format!("cannot extend FINAL {what} '{}'", base_symbol.name),
                         );
                     }
                 }
@@ -307,6 +279,7 @@ pub(in crate::db) fn check_extends_implements_semantics(
                         "function block inheritance cycle detected",
                     );
                 }
+                shadowing::check_inherited_names(symbols, fb_id, diagnostics);
             }
             _ => {}
         }
@@ -331,13 +304,13 @@ pub(in crate::db) fn resolve_extends_symbol_outcome(
     let Some(name) = symbols.extends_name(owner) else {
         return SemanticOutcome::Unknown { name: None, range };
     };
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return SemanticOutcome::InvariantViolation {
             message: SmolStr::new("cannot resolve owner scope for EXTENDS declaration"),
             range,
         };
-    };
-    match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+    }
+    match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
         SemanticOutcome::Resolved(symbol_id) => SemanticOutcome::Resolved(symbol_id),
         SemanticOutcome::Unknown { name, .. } => SemanticOutcome::Unknown { name, range },
         SemanticOutcome::Ambiguous { name, .. } => SemanticOutcome::Ambiguous { name, range },
@@ -371,14 +344,14 @@ pub(in crate::db) fn resolve_extends_interfaces(
     symbols: &SymbolTable,
     owner: SymbolId,
 ) -> Vec<SymbolId> {
-    let Some(scope_id) = symbols.scope_for_owner(owner) else {
+    if symbols.scope_for_owner(owner).is_none() {
         return Vec::new();
-    };
+    }
     symbols
         .extends_names(owner)
         .into_iter()
         .filter_map(|name| {
-            match resolve_type_symbol_by_name_in_scope_outcome(symbols, name.as_str(), scope_id) {
+            match resolve_header_type_symbol_outcome(symbols, owner, name.as_str()) {
                 SemanticOutcome::Resolved(base_id) => Some(base_id),
                 _ => None,
             }
@@ -440,35 +413,6 @@ fn extends_chain_cycle(
         current = Some(base_id);
     }
     false
-}
-
-pub(in crate::db) fn collect_inherited_variables(
-    symbols: &SymbolTable,
-    class_id: SymbolId,
-) -> FxHashMap<SmolStr, SymbolId> {
-    let mut vars = FxHashMap::default();
-    let mut visited = FxHashSet::default();
-    let mut current = resolve_extends_symbol(symbols, class_id);
-    while let Some(base_id) = current {
-        if !visited.insert(base_id) {
-            break;
-        }
-        for sym in symbols.iter() {
-            if sym.parent != Some(base_id) {
-                continue;
-            }
-            if !matches!(sym.kind, SymbolKind::Variable { .. } | SymbolKind::Constant) {
-                continue;
-            }
-            if !member_is_inherited(symbols, sym, class_id) {
-                continue;
-            }
-            let key = normalize_member_name(sym.name.as_str());
-            vars.entry(key).or_insert(sym.id);
-        }
-        current = resolve_extends_symbol(symbols, base_id);
-    }
-    vars
 }
 
 pub(in crate::db) fn collect_inherited_methods(

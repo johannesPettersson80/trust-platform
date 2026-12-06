@@ -25,7 +25,7 @@ use crate::debug::{answer as answer_debug, is_debug_operation};
 use crate::events::{wall_time, RuntimeEvent};
 use crate::identify;
 use crate::live_values::{io_requests, var_requests};
-use crate::loading::{firmware_install, program_install};
+use crate::loading::{deployment_hold, firmware_install, program_install};
 use crate::method_call;
 use crate::ports::{AuditRecord, ControlHost};
 use crate::protocol::{
@@ -36,6 +36,10 @@ use crate::simulator_advance;
 use crate::simulator_replay;
 use crate::status::{self, EventRead};
 use crate::trace;
+
+/// The error of a request whose type the runtime does not serve, as a runtime of an earlier release
+/// answers a request that came after it (specification 11, §6.8.1).
+pub const UNSUPPORTED_REQUEST: &str = "unsupported request";
 
 /// One request line's serialized response and the work to run after writing it.
 #[derive(Debug)]
@@ -258,7 +262,7 @@ fn answer<H: ControlHost>(admitted: Admitted, host: &H, client: Option<&str>) ->
         status::status_for(request.id, host, Some(role))
     } else {
         route(&request, host)
-            .unwrap_or_else(|| ControlResponse::error(request.id, "unsupported request".into()))
+            .unwrap_or_else(|| ControlResponse::error(request.id, UNSUPPORTED_REQUEST.into()))
     };
     audited(host, &request, client, response)
 }
@@ -309,10 +313,12 @@ fn route<H: ControlHost>(request: &ControlRequest, host: &H) -> Option<ControlRe
         "shutdown" => operations::shutdown(id, request.params.as_ref()),
         "identify" => identify::identify(id, request.params.as_ref(), host),
         "program.install" => program_install::request(id, request.params.as_ref(), host),
+        "deployment.hold" => deployment_hold::hold(id, host),
+        "deployment.release" => deployment_hold::release(id, request.params.as_ref(), host),
         "firmware.install" => firmware_install::request(id, request.params.as_ref(), host),
         "device.get" => device::get(id, host),
         "device.set" => device::set(id, request.params.as_ref(), host),
-        "device.reset" => device::reset(id, host),
+        "device.reset" => device::reset(id, request.params.as_ref(), host),
         "transfer.begin" | "transfer.part" | "transfer.status" | "transfer.get"
         | "transfer.abort" => transfers::answer_transfer(request, host),
         "program.active" => transfers::program_active(id, host),
@@ -348,9 +354,24 @@ fn audited<H: ControlHost>(
         error: response.error.as_ref().map(SmolStr::new),
         auth_present: request.auth.is_some(),
         client,
-        details: host.audit_details(request),
+        details: host
+            .audit_details(request)
+            .or_else(|| reply_details(request, &response)),
     });
     response.with_audit_id(audit_id)
+}
+
+/// The details that the audit record of `request` takes from its reply `response`, where the host
+/// gives none: the bindings of the HMI that an installation accepted as broken (specification 11,
+/// "Runtime control audit and debug projection").
+fn reply_details(
+    request: &ControlRequest,
+    response: &ControlResponse,
+) -> Option<serde_json::Value> {
+    match request.r#type.as_str() {
+        "program.install" => program_install::audit_details(response),
+        _ => None,
+    }
 }
 
 mod device;

@@ -1293,6 +1293,7 @@ pub fn trust_runtime_core::native::memory::retained_place(image: &trust_runtime_
 pub fn trust_runtime_core::native::memory::symbol_place(image: &trust_runtime_core::native::image::Image<'_>, index: u32) -> core::result::Result<(trust_runtime_core::native::memory::Place, u32), trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime_core::native::memory::type_name(image: &trust_runtime_core::native::image::Image<'_>, type_index: u32) -> smol_str::SmolStr
 pub fn trust_runtime_core::native::memory::type_shape(image: &trust_runtime_core::native::image::Image<'_>, type_index: u32) -> core::result::Result<trust_runtime_core::native::memory::TypeShape, trust_runtime_core::error::RuntimeError>
+pub fn trust_runtime_core::native::memory::unaliased_type(image: &trust_runtime_core::native::image::Image<'_>, type_index: u32) -> core::result::Result<u32, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime_core::native::memory::write_by_symbol<M: trust_runtime_core::native::memory::ProgramMemory + ?core::marker::Sized>(memory: &mut M, index: u32, value: &trust_runtime_core::value::Value) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime_core::native::memory::write_place<M: trust_runtime_core::native::memory::ProgramMemory + ?core::marker::Sized>(memory: &mut M, place: trust_runtime_core::native::memory::Place, type_index: u32, value: &trust_runtime_core::value::Value) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub mod trust_runtime_core::native::program

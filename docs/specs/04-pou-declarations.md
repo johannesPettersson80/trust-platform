@@ -104,7 +104,11 @@ END_FUNCTION
 2. **Return value**: Assigned through the IEC function-name result variable or
    through the truST value-bearing RETURN extension recorded as `DEV-022`.
    The IEC profile requires the assignment (`E206`); IEC 61131-3 Ed.3 §6.6.2.2
-   does not, so this is truST's own rule. Under the CODESYS profiles a function
+   does not, so this is truST's own rule. It does not apply to an `ABSTRACT`
+   method, which has no implementation to assign its result in: the classes
+   and function blocks that derive from its owner implement it (§6.6.5.8.3),
+   and a call on an instance reaches the implementation of the instance's own
+   class or block. Under the CODESYS profiles a function
    or method whose body leaves its result unassigned, or reaches a bare `RETURN`
    before assigning it, returns the default value of its result type, without a
    diagnostic, as CODESYS does with the methods it scaffolds.
@@ -337,9 +341,22 @@ END_FUNCTION_BLOCK
       the input and in-out formals only, and an output formal binds only by name
       with `=>` ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-044).
     - A base in a namespace is written qualified (`EXTENDS Lib.Base`) or found
-      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66).
+      through `USING`; both give the same inheritance (IEC 61131-3 Ed.3 Tables 64–66),
+      wherever the derived block is used (rule 8 of "USING Directive").
     - Calling a derived function block runs only its own body; the base's body does not
       run.
+    - **Inherited names** (IEC 61131-3 Ed.3 §6.6.7.2.9 item 3: "The names of the variables in
+      the base and the derived function blocks shall be unique", and §6.6.5.5.5 item 2, which
+      §6.6.7.2.8 extends to function blocks: their inheritance "is like the inheritance of
+      classes"). A derived function block may not declare a variable, in any section, named
+      like a variable of its base chain, whatever that variable's access specifier, nor a
+      method or property named like one; the names compare without case. The base chain's
+      variables are those of each block or class above it, whether the derived block inherits
+      them or not, so a `PRIVATE` variable, and an `INTERNAL` variable of a base in another
+      namespace, reserve their names ([`IEC_DECISIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DECISIONS.md), "Unique names along a base chain"). Under a
+      CODESYS `vendor_profile` (specification 14) a base's `VAR_TEMP` leaves its name free, and
+      the derived block's own variable of that name hides it ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-063). Each such
+      declaration is an error (`E202`) at the derived block's member.
 7. **Can implement interfaces**: A function block declaration may use
    `IMPLEMENTS` with one or more interface names; the parser preserves the
    complete ordered interface list for semantic validation (IEC 61131-3 Ed.3
@@ -365,6 +382,47 @@ END_FUNCTION_BLOCK
    specifier keeps its meaning, and `VAR_IN_OUT`, `VAR_TEMP`, and
    `VAR_EXTERNAL` members stay restricted because they only mean something
    inside the POU. CLASS members keep the PROTECTED default under both rules.
+10. **FINAL, ABSTRACT and overrides**: a function block's inheritance "is like
+    the inheritance of classes" (IEC 61131-3 Ed.3 §6.6.7.2.8), so a block's
+    methods follow a class's override rules (§6.6.5.5.3-§6.6.5.5.5,
+    §6.6.7.2.10-§6.6.7.2.11; section 7, "Method Modifiers"). Each breach is an
+    error (`E202`) at the method, or at the `EXTENDS` clause for a base:
+    - a method that overrides an inherited method writes `OVERRIDE` after its
+      access specifier (`METHOD PUBLIC OVERRIDE Run`), keeps the inherited
+      method's signature and repeats its access specifier; it may add `FINAL`.
+      An inherited `PRIVATE` method, or an `INTERNAL` one of a base in another
+      namespace, is not inherited, so a method of its name is a new method;
+    - `OVERRIDE` on a method that overrides none is an error (§6.6.5.5.5 item 4);
+    - a `FINAL` method is not overridden, and a `FINAL` function block is no
+      base: "A function block with the specifier FINAL cannot be a base function
+      block" (§6.6.7.2.11);
+    - `ABSTRACT`: the standard leaves an abstract block's features to the
+      implementer (§6.6.7.5), and truST gives it those of an abstract class
+      (§6.6.5.8), as CODESYS does. An `ABSTRACT` function block cannot be
+      instantiated, also not as an array's element, a structure's member or a
+      result (section 5, rule 7); it may be the type of an input or in-out parameter,
+      or the target type of a reference or pointer. An `ABSTRACT` method is declared
+      only in an `ABSTRACT` block, without `OVERRIDE` or `FINAL`, and a block
+      that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
+      (`E208` at the block's name). Unlike an abstract class, an abstract block
+      need not declare an abstract method: it may implement every method and be
+      a base that is not instantiated, as `FB_Device` in `libraries/plant` is;
+    - an `ABSTRACT` method "is abstract" (Table 48, row 8): it has no
+      implementation, and the classes and blocks that derive from its owner
+      implement it (§6.6.5.8.3). Its body therefore holds no statement, an
+      empty statement (`;`) and comments being none, and no call through
+      `SUPER` or `SUPER^` reaches it, as `SUPER` "offers access to methods of
+      the base class implementation" by static name binding (§6.6.5.7.3): an
+      error (`E202`) at the statements or at the method's name, in a class as
+      in a block.
+
+    Under a CODESYS `vendor_profile` (specification 14) a block's method
+    overrides an inherited method of the same name without `OVERRIDE`, as
+    CODESYS has no such keyword ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-064); the other rules
+    hold, so it keeps the inherited signature and access specifier. There
+    `FB_init` and `FB_exit` override nothing, since each part of an instance
+    runs its own (specification 10 §4.8), and a derived `FB_init` may add inputs
+    to its base's. A class keeps the `OVERRIDE` rule under every profile.
 
 Table 40 permits input, output, in-out, external, ordinary, and temporary
 sections. truST also accepts `VAR_STAT` as ordinary persistent instance
@@ -600,7 +658,8 @@ END_CLASS
 
 ```
 CLASS ABSTRACT BaseController
-  METHOD PUBLIC ABSTRACT Execute;
+  METHOD PUBLIC ABSTRACT Execute
+  END_METHOD
 END_CLASS
 
 CLASS FINAL SpecificController EXTENDS BaseController
@@ -619,6 +678,47 @@ END_CLASS
 3. Instantiation: `VAR MyMotor: Motor; END_VAR`
 4. Cannot be associated with TASKs directly
 5. EXTENDS must reference a CLASS type; FINAL classes cannot be extended (Table 48, IEC 61131-3 Ed.3 §6.6.5.5.4)
+6. A derived class may not declare a variable named like a variable of its base chain, nor
+   a method or property named like one (IEC 61131-3 Ed.3 §6.6.5.5.5 items 1 and 2), as rule 6
+   of section 3 states for a function block, with one exception: a derived class's variable
+   may take the name of a `PRIVATE` variable of the base chain (item 1: "This rule does not
+   apply on PRIVATE variables"). A method or property may not, as item 2 makes no exception,
+   and an `INTERNAL` variable of a base in another namespace reserves its name.
+7. **Abstract instances**: an `ABSTRACT` class "cannot be instantiated" and "may be used as a
+   type of an input or in-out parameter" (IEC 61131-3 Ed.3 §6.6.5.8.2); an `ABSTRACT` function
+   block has the same features (section 3, rule 10). A declaration instantiates the abstract
+   type, an error (`E202`) at its name, when its type is:
+    - the abstract type itself, except for an input or in-out parameter;
+    - an array of it, at any depth and in every section, inputs and in-outs included, also
+      behind a reference or pointer to the array: the array's elements are instances, and
+      CODESYS refuses a `REFERENCE TO ARRAY` of an abstract function block too (C0434).
+
+    The same holds for a structure's or union's member, an error at the member in the type's
+    declaration whether a variable has the type or not, and for a function's or method's result
+    and a property's value, an error at the type in the header, an interface's methods and
+    properties included, as every implementation has the result. A `TYPE` that names such an
+    array instantiates nothing until a declaration has it, and a `VAR_EXTERNAL` instantiates
+    nothing: it names a global, which is checked at its own declaration. A reference or pointer to
+    the abstract type itself (`REF_TO Shape`) holds an instance of a derived class or block, and is
+    allowed.
+
+8. **Copies into an abstract type**: an in-out of an `ABSTRACT` class or function block, and a
+   reference or pointer to one dereferenced, name an instance of a type derived from it (rule 7),
+   and two such instances may be of different types, so a value is not copied into one by the
+   abstract type; nor into an input of the abstract type, which holds a copy of its argument
+   (specification 44 §6.2). An assignment whose target has the abstract type, and an argument for
+   an input of it, are errors (`E202`) at the target or the argument, under both profiles, where
+   the types would otherwise allow the copy: `cannot copy a value into ABSTRACT function block
+   'Device': the instances may be of different derived types`. CODESYS refuses such an assignment
+   in the same way (C0511: "The concrete function blocks may have different types and therefore
+   cannot be copied"). Under the CODESYS profile a reference in value position names the variable
+   it references (DEV-031), so `held := r` copies as well, and `:=` into a `REFERENCE TO` copies
+   an instance or the value another reference names (specification 06 §2, rule 5), so `r := held`
+   and `r := r2` do. A `REF_TO` assigned a reference or an instance, `REF=` and an argument for an
+   in-out bind and copy nothing, and a copy between variables of a concrete class or block is
+   unchanged. An input of the abstract type thus takes
+   no argument (`...; declare it VAR_IN_OUT or a reference instead`): an in-out, a reference or an
+   interface passes an instance of a derived class or block.
 
 Table 48 and §6.6.5.2 permit ordinary `VAR` and `VAR_EXTERNAL` class
 declarations and explicitly forbid `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,
@@ -821,9 +921,9 @@ END_METHOD
 
 | Modifier | Description |
 |----------|-------------|
-| `OVERRIDE` | Overrides base class method |
-| `FINAL` | Cannot be overridden in derived classes |
-| `ABSTRACT` | No implementation, must be overridden |
+| `OVERRIDE` | Overrides an inherited method of a base class or function block |
+| `FINAL` | Cannot be overridden in derived classes or function blocks |
+| `ABSTRACT` | No implementation, must be overridden; holds no statement, and `SUPER` does not call it (section 3, rule 10) |
 
 ```
 CLASS Base
@@ -916,11 +1016,26 @@ no `GET` is rejected with "property '<name>' has no getter", and a write that
 reaches no `SET` with "property '<name>' has no setter" (3 December 2026,
 G418).
 
+For the inherited-name rules (rule 6 of sections 3 and 5) a property counts as
+its `GET` and `SET` methods, so a derived class or function block may not
+declare a property named like a variable of its base chain (IEC 61131-3 Ed.3
+§6.6.5.5.5 item 2). A property is read and written as a variable is, so a
+derived class or function block may not declare a variable named like a
+property of its base chain either, which would give `instance.name` two
+meanings; as for a variable, a derived class's variable alone may take the name
+of a `PRIVATE` property.
+
 An interface property signature is implicitly `PUBLIC`, matching an IEC
 interface method prototype. An explicit access token on an interface property
 signature is rejected. An implementing property must be `PUBLIC` or
 `INTERNAL`, must match the declared type, and must provide every accessor
-required by the interface signature.
+required by the interface signature. An accessor that the implementing property
+keeps from a base declaration, as described above, provides it as well, since a
+call through the interface reaches it. That accessor must then be `PUBLIC` or
+`INTERNAL` in the base's declaration, or the property is rejected with
+"property '<name>' implementing interface '<interface>' takes its GET from
+'<base>', where it must be PUBLIC or INTERNAL" (`SET` for a setter) (5 December
+2026, G432).
 
 ## 8. ACTION Declaration (Table 56, Table 72; Section 6.7.4)
 
@@ -1048,6 +1163,39 @@ NAMESPACE Company
 END_NAMESPACE
 ```
 
+A nested namespace may also be declared by its qualified name, or by a qualified name around
+lexically nested declarations. Every declaration of one qualified name adds to the same namespace, in
+one file or in several, and its elements are named alike whichever form declared them (IEC 61131-3
+Ed.3 §6.9.2, Table 65 and its NOTE). The three declarations below add `TimeTick`, `TimeResolution`
+and `TimeLimit` to the one namespace `Company.Project.Module`, so the first is named
+`Company.Project.Module.TimeTick` from outside and `TimeTick` inside the namespace:
+
+```
+NAMESPACE Company
+  NAMESPACE Project
+    NAMESPACE Module
+      FUNCTION TimeTick : DWORD
+        // ...
+      END_FUNCTION
+    END_NAMESPACE
+  END_NAMESPACE
+END_NAMESPACE
+
+NAMESPACE Company.Project.Module
+  FUNCTION TimeResolution : DWORD
+    // ...
+  END_FUNCTION
+END_NAMESPACE
+
+NAMESPACE Company.Project
+  NAMESPACE Module
+    FUNCTION TimeLimit : DWORD
+      // ...
+    END_FUNCTION
+  END_NAMESPACE
+END_NAMESPACE
+```
+
 ### USING Directive
 
 ```
@@ -1070,10 +1218,38 @@ END_VAR
 ### Rules
 
 1. Namespaces can be nested
-2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66)
+2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66).
+   A directive enables the namespaces it names "in the enclosing namespace resp. POU" (§6.9.4), so it
+   applies to the whole of the namespace, POU or file that holds it. A namespace's directives follow
+   its name, before its declarations (Annex A, `Namespace_Decl`), and a directive after one of them is
+   a syntax error. A file's directives stand before its declarations too (Annex A, `POU_Decl`), but a
+   directive that a file holds after a declaration is accepted, and it applies to every declaration
+   of the file all the same, in the file itself as in every file that reads one of its types
+   (rule 5), as the compiler reads it (docs/IEC_DECISIONS.md, 2026-12-06). (Until 6 December 2026,
+   checklist G461, the checks of the file itself applied such a directive only to some of the
+   declarations before it: a structure's base written before it could not be resolved, and a
+   variable of a type named like a standard block, `TON`, written before it named the standard
+   block, where the compiler built the block that the directive brings in.)
 3. USING brings names from the referenced namespace into scope (direct members only)
 4. Qualified names can always be used
-5. Name conflicts resolved by qualification
+5. A one-part type name names its nearest declaration (IEC 61131-3 Ed.3 §6.9.1, §6.9.3, §6.9.4, Table 65
+   NOTE, Table 66; docs/IEC_DECISIONS.md, 2026-12-04). The lookup starts at the scope that names the type
+   and goes outward: the POU (a method's or property's own scope, then its block's or class's), each
+   enclosing namespace from the innermost, and the global namespace. At each scope, the scope's own
+   declarations of the name come first, then those that the scope's `USING` directives bring in. A
+   namespace's own declarations are those under its path, the global namespace's those outside every
+   namespace, and a POU has none. A declaration counts the same whichever file of the project holds it: a
+   namespace declared in several files is one namespace. Two different declarations that one scope's
+   directives bring in make the name ambiguous, an error even when an outer scope declares the name;
+   qualification resolves it. A variable or function of the name does not end the lookup. The standard
+   function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
+   name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
+   name. A data type's member types and a structure's base (`EXTENDS`, specification 02 §3.5.1) are
+   named where the data type is declared, through its own file's `USING` directives, so another file that uses the type reads them
+   as the type's own file does. (Until 5 December 2026, checklist G440, another file named a member's
+   type as if it were written where that file used the data type: through its own scopes and `USING`
+   directives first, then as the global declaration, then as the data type's namespace's, and never
+   through the data type's file's directives.)
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3
@@ -1091,6 +1267,21 @@ END_VAR
    the attribute before the list: the PLCopen import writes a CODESYS list's attributes there
    (specification 22). A list outside any namespace has no name to qualify with, and the attribute
    requires nothing there
+8. The names after a function block's, class's or interface's `EXTENDS` and `IMPLEMENTS` are read
+   where that type is declared: in the namespace that holds it, with the `USING` directives in force
+   there, which are its file's at the top, its namespace's and its own. The type's own directive
+   follows its name and so comes before `EXTENDS` (IEC 61131-3 Ed.3 §6.9.4: within a function
+   block or class it "shall immediately follow the type name"; Annex A, `FB_Decl`, `Class_Decl`
+   and `Interface_Decl`). The type's own members do not hide these names: a member named like the
+   base leaves `EXTENDS Base` naming the type. Each such name is looked up as a name in the type's
+   body is, without the type's members: through the type's own `USING` directives first, then in
+   the namespace that holds the type, its declarations before its directives, and so outward to the
+   global namespace. So with `USING Lib` on a class in namespace `Mid`, `IMPLEMENTS IThing` names
+   `Lib.IThing` even where `Mid` declares an `IThing` too. Another file that extends or uses the type reads its
+   bases through the type's own file's `USING` directives, not its own, as an imported type keeps
+   the context of its initializers (specification 09 §3.5.2). So a block in one file that extends
+   `Base` through `USING Lib` has `Lib.Base` as its base for every file of the project (checklist
+   G436).
 
 ### Namespace implementation notes
 
@@ -1125,7 +1316,7 @@ redefine the IEC POU taxonomy.
 2. **Missing implementation**: ABSTRACT method not overridden
 3. **Interface compliance**: All methods implemented
 4. **Override without base**: OVERRIDE on non-virtual method
-5. **FINAL violation**: Extending FINAL class/overriding FINAL method
+5. **FINAL violation**: Extending a FINAL class or function block, overriding a FINAL method
 6. **Access violation**: Calling PRIVATE/PROTECTED inappropriately
 7. **Return value**: Function/method must assign return value (IEC profile; see rule 2 of
    section 6.6.1.2's rules for the CODESYS profiles)
@@ -1138,6 +1329,6 @@ redefine the IEC POU taxonomy.
 3. Type mismatch in call
 4. Invalid inheritance (circular, FINAL violation)
 5. Interface method not implemented
-6. Abstract class instantiation
+6. Abstract class or function block instantiation
 7. Invalid use of THIS/SUPER
 8. OVERRIDE without matching base method

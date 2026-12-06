@@ -6,7 +6,9 @@ mod config;
 mod dependency_prelude;
 mod edge;
 mod model;
+mod name_scopes;
 mod pou;
+mod property_alias;
 mod struct_extends;
 mod types;
 mod vars;
@@ -29,10 +31,12 @@ pub(crate) use model::{
     ProgramConnection, ProgramInstanceConfig, ResolvedAccess, WildcardRequirement,
 };
 pub(super) use model::{CompileTimeConsts, LoweringContext, LoweringInputs};
+pub(super) use name_scopes::NameScopes;
 pub(crate) use pou::qualified_pou_name;
 pub(super) use pou::{
     lower_classes, lower_function_blocks, lower_functions, lower_interfaces, lower_programs,
 };
+pub use property_alias::file_property_aliases;
 pub(super) use struct_extends::add_struct_bases;
 pub(crate) use types::{class_type_name, function_block_type_name};
 pub(super) use types::{

@@ -279,9 +279,10 @@ fn format_type_definition(symbols: &SymbolTable, symbol: &Symbol) -> String {
             name,
             format_type_ref(symbols, *target)
         ),
-        Type::Reference { target } => format!(
-            "TYPE {} : REF_TO {};\nEND_TYPE",
+        Type::Reference { target, spelling } => format!(
+            "TYPE {} : {} {};\nEND_TYPE",
             name,
+            spelling.keywords(),
             format_type_ref(symbols, *target)
         ),
         Type::Subrange { base, lower, upper } => {
@@ -326,7 +327,9 @@ fn format_type_ref(symbols: &SymbolTable, type_id: TypeId) -> String {
         Some(Type::Pointer { target }) => {
             format!("POINTER TO {}", format_type_ref(symbols, *target))
         }
-        Some(Type::Reference { target }) => format!("REF_TO {}", format_type_ref(symbols, *target)),
+        Some(Type::Reference { target, spelling }) => {
+            format!("{} {}", spelling.keywords(), format_type_ref(symbols, *target))
+        }
         Some(Type::Subrange { base, lower, upper }) => {
             let base_name = format_type_ref(symbols, *base);
             format!("{}({}..{})", base_name, lower, upper)

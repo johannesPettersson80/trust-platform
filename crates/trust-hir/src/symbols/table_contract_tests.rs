@@ -1,7 +1,7 @@
 use super::*;
 use crate::semantic::{DeclarationKind, DeclarationReferenceKind, SemanticOutcome, SemanticRole};
 use crate::symbols::{SymbolOrigin, VarQualifier};
-use crate::types::{InitializerRecord, StructField, UnionVariant};
+use crate::types::{InitializerRecord, ReferenceSpelling, StructField, UnionVariant};
 use text_size::{TextRange, TextSize};
 
 fn range(start: u32, end: u32) -> TextRange {
@@ -412,7 +412,7 @@ fn compound_type_registration_retains_structural_payload() {
     );
     let array_id = table.register_array_type(TypeId::INT, vec![(1, 3), (-1, 1)]);
     let pointer_id = table.register_pointer_type(struct_id);
-    let reference_id = table.register_reference_type(union_id);
+    let reference_id = table.register_reference_type(union_id, ReferenceSpelling::RefTo);
     let subrange_id = table.register_subrange_type(TypeId::INT, -2, 2);
 
     assert!(matches!(
@@ -438,7 +438,7 @@ fn compound_type_registration_retains_structural_payload() {
     ));
     assert!(matches!(
         table.type_by_id(reference_id),
-        Some(Type::Reference { target }) if *target == union_id
+        Some(Type::Reference { target, .. }) if *target == union_id
     ));
     assert!(matches!(
         table.type_by_id(subrange_id),

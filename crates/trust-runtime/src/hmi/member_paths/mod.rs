@@ -8,11 +8,14 @@
 
 use indexmap::IndexMap;
 use smol_str::SmolStr;
-use trust_runtime_core::native::image::NONE;
+use trust_hir::symbols::ParamDirection;
+use trust_runtime_core::native::image::{Image, NONE};
 
 use crate::harness::Declarations;
 use crate::memory::VariableStorage;
+use crate::program_model::PropertyAlias;
 use crate::runtime::program_access::{Located, ProgramRead};
+use crate::runtime::RuntimeMetadata;
 use crate::value::{array_offset_i64, Value};
 
 #[cfg(test)]
@@ -124,14 +127,18 @@ fn is_identifier(name: &str) -> bool {
 /// their declared bounds, matched without regard to case (IEC 61131-3 §6.1.2). `None` for a path
 /// that names nothing, a remote path among them.
 pub fn locate_member(path: &MemberPath, program: &dyn ProgramRead) -> Option<Located> {
-    let image = program.program_image();
-    // A path starts at a global or a program instance (§7.2), never at a program's variable by
-    // its own name.
-    let (_, root) = image.find_symbol(&path.root.to_ascii_uppercase())?;
-    if root.parent != NONE || root.area == 0 {
+    if !starts_at_a_root(&program.program_image(), path) {
         return None;
     }
     program.locate(&located_text(path)).ok()
+}
+
+/// Whether `path` starts where a path may start in the running program `image` (§7.2): at a
+/// global or a program instance, never at a program's variable by its own name.
+pub(crate) fn starts_at_a_root(image: &Image<'_>, path: &MemberPath) -> bool {
+    image
+        .find_symbol(&path.root.to_ascii_uppercase())
+        .is_some_and(|(_, root)| root.parent == NONE && root.area != 0)
 }
 
 /// The value at `path` in the running program; `None` for a path that names nothing, and for an
@@ -161,16 +168,24 @@ fn located_text(path: &MemberPath) -> String {
     text
 }
 
-/// Resolves a path against the declarations' storage. Identifiers match without regard to case,
-/// as in IEC 61131-3; array indices use the declared bounds.
-pub fn resolve_member<'a>(path: &MemberPath, storage: &'a VariableStorage) -> Option<&'a Value> {
-    resolve_member_with(path, storage, |_, _| {})
+/// Resolves a path against the declarations' storage, `metadata` naming the properties that the
+/// program keeps as aliases of its variables (specification 39 §7 item 2). Identifiers match
+/// without regard to case, as in IEC 61131-3; array indices use the declared bounds.
+pub fn resolve_member<'a>(
+    path: &MemberPath,
+    metadata: &RuntimeMetadata,
+    storage: &'a VariableStorage,
+) -> Option<&'a Value> {
+    resolve_member_with(path, metadata, storage, |_, _| {})
 }
 
 /// Resolves a path like [`resolve_member`] and reports each step that names a member of a
-/// program or function block instance, with the instance's type name and the member's name.
+/// program, function block or class instance, with the instance's own type and the member's name,
+/// a property's for a property. The write checks search the instance's chain from its own type,
+/// as a call of a property's SET reaches the nearest block that declares a SET of it.
 pub fn resolve_member_with<'a>(
     path: &MemberPath,
+    metadata: &RuntimeMetadata,
     storage: &'a VariableStorage,
     mut on_instance_member: impl FnMut(&str, &str),
 ) -> Option<&'a Value> {
@@ -179,8 +194,9 @@ pub fn resolve_member_with<'a>(
         current = match segment {
             PathSegment::Field(name) => match current {
                 Value::Instance(id) => {
-                    let (declaring, found) = instance_member(storage, *id, name)?;
-                    on_instance_member(declaring.as_str(), name.as_str());
+                    let own_type = &storage.get_instance(*id)?.type_name;
+                    let (_, found) = instance_member(metadata, storage, *id, name)?;
+                    on_instance_member(own_type.as_str(), name.as_str());
                     found
                 }
                 Value::Struct(structure) => find_ignoring_case(structure.fields(), name)?,
@@ -233,7 +249,8 @@ pub fn path_steps(path: &MemberPath, declarations: &Declarations) -> Option<Vec<
         current = match segment {
             PathSegment::Field(name) => match current {
                 Value::Instance(id) => {
-                    let (declaring, found) = instance_member(storage, *id, name)?;
+                    let (declaring, found) =
+                        instance_member(declarations.metadata(), storage, *id, name)?;
                     let declaring_type = match program {
                         Some(program) if Some(*id) == root => program.clone(),
                         _ => declaring.clone(),
@@ -255,21 +272,102 @@ pub fn path_steps(path: &MemberPath, declarations: &Declarations) -> Option<Vec<
     Some(steps)
 }
 
-/// A member of an instance with the type that declares it. An inherited member lives in the
-/// instance's base part (IEC 61131-3 Edition 3, 6.6.5.3), so the chain of parents is searched.
+/// A member of an instance with the type that declares it: a variable, or a property that the
+/// program keeps as an alias of one of its type's variables, whose value is that variable's
+/// (specification 44 §5.8). An inherited member lives in the instance's base part (IEC 61131-3
+/// Edition 3, 6.6.5.3), so the chain of parents is searched, nearest first: a property that a
+/// block declares again is its own, as the image lists it. A property whose GET does more is no
+/// alias and names nothing, and so does an in-out ([`declared_in_out`]).
 fn instance_member<'a>(
+    metadata: &RuntimeMetadata,
     storage: &'a VariableStorage,
     id: crate::memory::InstanceId,
     name: &str,
 ) -> Option<(&'a SmolStr, &'a Value)> {
-    let mut instance = storage.get_instance(id)?;
+    let mut level = id;
+    let mut instance = storage.get_instance(level)?;
     for _ in 0..32 {
         if let Some(found) = find_ignoring_case(&instance.variables, name) {
+            if declared_in_out(metadata, &instance.type_name, name) {
+                return None;
+            }
             return Some((&instance.type_name, found));
+        }
+        if let Some(property) = declared_property(metadata, &instance.type_name, name) {
+            let found = nearest_variable(storage, level, &property?.member)?;
+            return Some((&instance.type_name, found));
+        }
+        level = instance.parent?;
+        instance = storage.get_instance(level)?;
+    }
+    None
+}
+
+/// The variable `name` of the instance part `id` or, when that part's block does not declare it,
+/// of the nearest base part that does: the variable that a GET of the part's block names, its own
+/// or one it inherits (specification 44 §5.8, §6.4).
+fn nearest_variable<'a>(
+    storage: &'a VariableStorage,
+    id: crate::memory::InstanceId,
+    name: &str,
+) -> Option<&'a Value> {
+    let mut instance = storage.get_instance(id)?;
+    // Inheritance chains are short; the bound only guards against a malformed cycle.
+    for _ in 0..32 {
+        if let Some(found) = find_ignoring_case(&instance.variables, name) {
+            return Some(found);
         }
         instance = storage.get_instance(instance.parent?)?;
     }
     None
+}
+
+/// Whether the function block or program `type_name` declares `member` as `VAR_IN_OUT`: it refers
+/// to the variable that a call of its instance passes, and it "can only be used in the function
+/// block body and within the call statement" (IEC 61131-3 Ed.3 §6.6.7.2.6, §6.6.7.7), so an HMI
+/// path names no such member (specification 39 §7 item 2). A configured program instance is found
+/// by its own name, as its storage names it.
+pub(crate) fn declared_in_out(metadata: &RuntimeMetadata, type_name: &str, member: &str) -> bool {
+    let named = |name: &str| name.eq_ignore_ascii_case(member);
+    if let Some(block) = find_ignoring_case(metadata.function_blocks(), type_name) {
+        return block
+            .params
+            .iter()
+            .any(|param| param.direction == ParamDirection::InOut && named(&param.name));
+    }
+    find_ignoring_case(metadata.programs(), type_name)
+        .or_else(|| find_ignoring_case(metadata.program_templates(), type_name))
+        .is_some_and(|program| {
+            program
+                .vars
+                .iter()
+                .any(|var| var.in_out && named(&var.name))
+        })
+}
+
+/// Whether the function block or class `type_name` itself declares a property or method `name`
+/// (a property's GET is a method of its name): `Some` with the property's alias when the program
+/// keeps it as one (specification 44 §5.8), else `Some(None)`; `None` where it declares neither.
+pub(crate) fn declared_property<'m>(
+    metadata: &'m RuntimeMetadata,
+    type_name: &str,
+    name: &str,
+) -> Option<Option<&'m PropertyAlias>> {
+    let (methods, aliases) = match find_ignoring_case(metadata.function_blocks(), type_name) {
+        Some(block) => (&block.methods, &block.property_aliases),
+        None => {
+            let class = find_ignoring_case(metadata.classes(), type_name)?;
+            (&class.methods, &class.property_aliases)
+        }
+    };
+    methods
+        .iter()
+        .any(|method| method.name.eq_ignore_ascii_case(name))
+        .then(|| {
+            aliases
+                .iter()
+                .find(|alias| alias.name.eq_ignore_ascii_case(name))
+        })
 }
 
 fn element<'a>(value: &'a Value, indices: &[i64]) -> Option<&'a Value> {

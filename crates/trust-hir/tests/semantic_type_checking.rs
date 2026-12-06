@@ -1,11 +1,19 @@
 mod common;
 
+#[path = "semantic_type_checking/abstract_copies.rs"]
+mod abstract_copies;
+#[path = "semantic_type_checking/abstract_instances.rs"]
+mod abstract_instances;
+#[path = "semantic_type_checking/abstract_methods.rs"]
+mod abstract_methods;
 #[path = "semantic_type_checking/array_wildcard_compatibility.rs"]
 mod array_wildcard_compatibility;
 #[path = "semantic_type_checking/assignments_and_var_access.rs"]
 mod assignments_and_var_access;
 #[path = "semantic_type_checking/basics_and_warnings.rs"]
 mod basics_and_warnings;
+#[path = "semantic_type_checking/block_overrides.rs"]
+mod block_overrides;
 #[path = "semantic_type_checking/bounded_value_semantics.rs"]
 mod bounded_value_semantics;
 #[path = "semantic_type_checking/call_binding_contract_acceptance.rs"]
@@ -38,10 +46,16 @@ mod expression_operator_contract_acceptance;
 mod expression_operator_contract_rejection;
 #[path = "semantic_type_checking/generic_type_contract.rs"]
 mod generic_type_contract;
+#[path = "semantic_type_checking/header_names.rs"]
+mod header_names;
 #[path = "semantic_type_checking/hir_mutation_hardening.rs"]
 mod hir_mutation_hardening;
+#[path = "semantic_type_checking/imported_data_types.rs"]
+mod imported_data_types;
 #[path = "semantic_type_checking/incomplete_standard_calls.rs"]
 mod incomplete_standard_calls;
+#[path = "semantic_type_checking/inherited_names.rs"]
+mod inherited_names;
 #[path = "semantic_type_checking/internal_namespace_elements.rs"]
 mod internal_namespace_elements;
 #[path = "semantic_type_checking/member_access_acceptance.rs"]
@@ -76,6 +90,12 @@ mod property_accessors;
 mod reference_contract_acceptance;
 #[path = "semantic_type_checking/reference_contract_rejection.rs"]
 mod reference_contract_rejection;
+#[path = "semantic_type_checking/reference_copies.rs"]
+mod reference_copies;
+#[path = "semantic_type_checking/reference_inputs.rs"]
+mod reference_inputs;
+#[path = "semantic_type_checking/reference_spellings.rs"]
+mod reference_spellings;
 #[path = "semantic_type_checking/sizeof_semantics.rs"]
 mod sizeof_semantics;
 #[path = "semantic_type_checking/standard_block_collisions.rs"]
@@ -88,6 +108,8 @@ mod string_length_contract;
 mod string_size_qualified_references;
 #[path = "semantic_type_checking/struct_initializers.rs"]
 mod struct_initializers;
+#[path = "semantic_type_checking/type_names_across_files.rs"]
+mod type_names_across_files;
 #[path = "semantic_type_checking/types_and_references.rs"]
 mod types_and_references;
 #[path = "semantic_type_checking/unused_parameters_of_implementing_methods.rs"]

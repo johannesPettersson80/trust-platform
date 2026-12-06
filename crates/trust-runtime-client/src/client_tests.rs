@@ -247,6 +247,58 @@ fn a_runtime_that_does_not_answer_within_the_wait_is_named_with_the_wait() {
     assert_eq!(error.io_kind(), Some(std::io::ErrorKind::TimedOut));
 }
 
+/// Specification 11 §6.8.1: a client over a stream that its caller connected names, in a wait that
+/// runs out, the endpoint the caller gives, as a client that connected itself names its own; one
+/// given no endpoint names only the wait. Catches the error without the endpoint, as `trust-runtime
+/// ctl` printed it (`no response within 750 ms`, checklist G413).
+#[test]
+fn a_stream_client_names_the_endpoint_that_its_caller_gives() {
+    use std::io::{BufRead, BufReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let address = listener.local_addr().expect("local address");
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().expect("accept the client");
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().expect("clone the connection"))
+                .read_line(&mut line)
+                .expect("read the request");
+            held.push(stream);
+        }
+        // Never answers; holds the connections until the clients gave up.
+        let _ = finished.recv_timeout(Duration::from_secs(10));
+        drop(held);
+    });
+    let ask = |name: Option<String>| {
+        let stream = std::net::TcpStream::connect(address).expect("connect");
+        let mut client = ControlClient::from_stream(stream, None);
+        if let Some(name) = name {
+            client = client.with_endpoint_name(name);
+        }
+        client
+            .set_timeout(Duration::from_millis(200))
+            .expect("the wait");
+        client
+            .request("status", None)
+            .expect_err("a runtime that never answers gives no result")
+    };
+
+    let named = ask(Some(format!("tcp://{address}")));
+    let unnamed = ask(None);
+    let _ = done.send(());
+    server.join().expect("the fake runtime ends");
+
+    assert_eq!(
+        named.to_string(),
+        format!("no response from tcp://{address} within 200 ms")
+    );
+    assert_eq!(named.io_kind(), Some(std::io::ErrorKind::TimedOut));
+    assert_eq!(unnamed.to_string(), "no response within 200 ms");
+}
+
 /// Specification 11 §6.8.1: the response must end with a newline. A runtime that stops while it
 /// writes its answer, after a whole JSON object but before the line end, has given no answer.
 /// Catches the line read up to the end of the connection taken as the answer.

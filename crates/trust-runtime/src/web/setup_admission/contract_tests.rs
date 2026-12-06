@@ -2,6 +2,7 @@
 //! needs no token, and every `POST` takes the runtime's POST admission rules (specification 11,
 //! §6.9.7). Each expected status is worked from those rules.
 
+use std::io::Read;
 use std::net::SocketAddr;
 
 use tiny_http::{Header, Method, Request, TestRequest};
@@ -150,4 +151,59 @@ fn with_a_token_a_client_on_another_computer_is_left_to_the_token_check() {
         ),
         None
     );
+}
+
+/// The limit of a body that the wizard reads, as the runtime's routes have it: 1 MiB.
+const LIMIT: usize = 1_048_576;
+
+/// The status and the denial code that refuse the body `body`, or `None` when the wizard reads it.
+fn body_refusal(body: String) -> Option<(u16, String)> {
+    let body: &'static str = Box::leak(body.into_boxed_str());
+    let mut request: Request = TestRequest::new()
+        .with_method(Method::Post)
+        .with_body(body)
+        .into();
+    let refusal = browser_setup_body::<serde_json::Value>(&mut request).err()?;
+    let status = refusal.status_code().0;
+    let mut text = String::new();
+    refusal
+        .into_reader()
+        .read_to_string(&mut text)
+        .expect("the refusal's body");
+    let refusal: serde_json::Value = serde_json::from_str(&text).expect("a refusal in JSON");
+    Some((
+        status,
+        refusal["denial_code"].as_str().unwrap_or("").to_string(),
+    ))
+}
+
+/// A JSON object padded with spaces, which JSON allows, to `length` bytes.
+fn padded(length: usize) -> String {
+    let object = r#"{"resource_name":"plc"}"#;
+    format!("{object}{}", " ".repeat(length - object.len()))
+}
+
+/// Specification 11 §6.9.7, inclusive at the limit: a body of exactly 1 MiB is read, and one byte
+/// more is refused with 413 and `contract_violation`. Catches a wizard that reads a body of any
+/// size (checklist G433), and a limit one byte off either way.
+#[test]
+fn a_body_is_read_up_to_1_mib_and_refused_with_413_beyond() {
+    assert_eq!(body_refusal(padded(LIMIT)), None);
+    assert_eq!(
+        body_refusal(padded(LIMIT + 1)),
+        Some((413, "contract_violation".to_string()))
+    );
+}
+
+/// An empty body, and one that is not JSON, are refused with 400 and `contract_violation`.
+/// Catches a wizard that applies its defaults for a body that it cannot read.
+#[test]
+fn a_body_that_is_not_json_is_refused_with_400() {
+    for body in ["", "{", "project_path=/srv/plc"] {
+        assert_eq!(
+            body_refusal(body.to_string()),
+            Some((400, "contract_violation".to_string())),
+            "{body:?}"
+        );
+    }
 }

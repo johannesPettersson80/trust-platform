@@ -193,7 +193,10 @@ pub(super) fn handle_ops_route(
         let _ = request.respond(response);
         return OpsRouteOutcome::Handled;
     }
-    if *method == Method::Post && url == "/api/deploy" {
+    // A deployment, and its check, which takes the same body and answers as the deployment would
+    // while the resource is Stopped, writing nothing (specification 11, "A deployment through the
+    // web interface").
+    if *method == Method::Post && (url == "/api/deploy" || url == "/api/deploy/check") {
         let request_token = match check_auth(&request, auth, auth_token, pairing, AccessRole::Admin)
         {
             Ok(token) => token,
@@ -206,22 +209,10 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
-        let payload: DeployRequest = match serde_json::from_str(&body) {
+        let payload: DeployRequest = match read_json_body(&mut request, MAX_DEPLOY_REQUEST_BYTES) {
             Ok(value) => value,
-            Err(_) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": "invalid json" }).to_string(),
-                )
-                .with_status_code(StatusCode(400));
-                let _ = request.respond(response);
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
                 return OpsRouteOutcome::Handled;
             }
         };
@@ -232,7 +223,11 @@ pub(super) fn handle_ops_route(
             hmi_access: ctx.hmi_access,
             hmi_generation: ctx.hmi_generation,
         };
-        let (status, body) = here.deploy(payload, request_token.as_deref());
+        let (status, body) = if url == "/api/deploy/check" {
+            here.check(&payload)
+        } else {
+            here.deploy(payload, request_token.as_deref())
+        };
         let response = Response::from_string(body.to_string())
             .with_status_code(StatusCode(status))
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
@@ -252,57 +247,26 @@ pub(super) fn handle_ops_route(
             let _ = request.respond(response);
             return OpsRouteOutcome::Handled;
         }
-        let mut body = String::new();
-        if request.as_reader().read_to_string(&mut body).is_err() {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
+        // A malformed body is refused before anything rolls back; an empty one asks for no
+        // restart (specification 11 §6.8.2).
         let payload: RollbackRequest =
-            serde_json::from_str(&body).unwrap_or(RollbackRequest { restart: None });
-        let Some(bundle_root) = bundle_root.as_ref() else {
-            let response = Response::from_string(
-                json!({ "ok": false, "error": "project folder unavailable" }).to_string(),
-            )
-            .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        };
-        // A rollback changes which program the runtime starts next, as a deployment does, so it is
-        // accepted only while the resource is Stopped (specification 34 §11.2, decision Q11). A
-        // refusal changes no link.
-        if let Some(refusal) = refusal_unless_stopped(&**control_state) {
-            let response = Response::from_string(refusal.to_string())
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-            let _ = request.respond(response);
-            return OpsRouteOutcome::Handled;
-        }
-        let root = bundle_root
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| bundle_root.clone());
-        let result = apply_rollback(&root);
-        let body = match result {
-            Ok(result) => {
-                if let Some(restart) = payload.restart.as_ref() {
-                    let _ = dispatch_control_request(
-                        json!({ "id": 1, "type": "restart", "params": { "mode": restart } }),
-                        control_state,
-                        Some("web"),
-                        request_token.as_deref(),
-                    );
+            match read_optional_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return OpsRouteOutcome::Handled;
                 }
-                json!({
-                    "ok": true,
-                    "current": result.current.display().to_string(),
-                    "previous": result.previous.display().to_string(),
-                })
-            }
-            Err(err) => json!({ "ok": false, "error": err.to_string() }),
+            };
+        let here = super::deploy_here::ThisRuntime {
+            control_state,
+            bundle_root: bundle_root.as_deref(),
+            hmi_store: ctx.hmi_store,
+            hmi_access: ctx.hmi_access,
+            hmi_generation: ctx.hmi_generation,
         };
+        let (status, body) = here.rollback(&payload, request_token.as_deref());
         let response = Response::from_string(body.to_string())
+            .with_status_code(StatusCode(status))
             .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
         let _ = request.respond(response);
         return OpsRouteOutcome::Handled;

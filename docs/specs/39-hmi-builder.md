@@ -665,7 +665,9 @@ missing.
    - a row per alarm in the order of §13.6, item 3: the priority mark, blinking while the alarm is
      unacknowledged and its data fresh; the message; and the time it became active, its path and
      its state (Unacknowledged, Acknowledged, or Cleared, unacknowledged);
-   - an unacknowledged row has an Acknowledge button. Selecting a row opens the alarm: its path,
+   - an unacknowledged row has an Acknowledge button, which says Sending… in the pending colour
+     and takes no press while its acknowledgement is on its way (§13.5, item 4). Selecting a row
+     opens the alarm: its path,
      priority, state, time, first out and how often it was raised, and the actions its state
      allows (specification 40, §4): acknowledge; shelve for 15 minutes or 1, 4, 8 or 24 hours;
      unshelve; reset, for a latching alarm; a comment; and, for an Engineer, out of service and
@@ -966,6 +968,46 @@ Planned with the user on 3 October 2026.
    - bindings use runtime instance paths, for example `FeedArea.P101.Running`;
    - paths reach members of function block instances, structure fields and array elements
      (`FeedArea.Pumps[2].Running`);
+   - a path names a member whatever access specifier its declaration gives it: `PUBLIC`, `PRIVATE`,
+     `PROTECTED` or `INTERNAL` (IEC 61131-3 Ed.3 §6.6.5.10 for a class, §6.6.7.7 for a function
+     block), so a function block's or class's `VAR` without an access specifier, which is not
+     `PUBLIC` under the IEC rules, is named as its `VAR PUBLIC` is. An access specifier says from
+     where code may name a member, and the standard says nothing of an HMI, which reads and writes
+     an instance's variables from outside the program. CODESYS exports an instance's local variables
+     as symbols unless they are hidden: its help for `{attribute 'hide_all_locals'}` says the hidden
+     ones "are hidden in the symbol configuration and therefore cannot be exported as symbols" (item
+     1 says what hiding does here). The same holds for a property of the next bullet. A path names
+     no `VAR_EXTERNAL` member, which names a global that the instance does not hold (a path names
+     the global itself), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
+     editor's picker and checks left out every `PRIVATE` and `PROTECTED` member, which
+     `trust-runtime hmi check`, deployment and the runtime's display named;
+   - a path names no `VAR_IN_OUT` member of an instance, nor a field or an element of one. An
+     in-out refers to the variable that the instance's call passes, which may be another one at
+     each call, and "can only be used in the function block body and within the call statement"
+     (IEC 61131-3 Ed.3 §6.6.7.2.6, §6.6.7.7), so code outside the block does not name it either
+     (specification 14, completion after `.`). A path names the variable that the call passes.
+     The editor's picker does not offer an in-out, and the binding checks refuse a binding to one
+     as one to any path that names nothing: `"Main.V.Demand" is not a variable of the program`.
+     CODESYS's and TwinCAT's help on the symbol configuration, pointers and references says
+     nothing of an in-out as a symbol. Decided on 5 December 2026 (checklist G469), when
+     `trust-runtime hmi check` and the editor took a binding to an in-out as one to a value of its
+     declared type, while deployment, which reads the running program, where an in-out is a
+     reference, refused it;
+   - a path may name a property of a function block or class instance whose GET only returns one of
+     its block's variables, one the block declares or one it inherits (`Setpoint := Position;`):
+     the program keeps it as an alias of that variable, as CODESYS monitors such a property
+     (specification 44 §5.8), so the binding reads the variable. A block's properties include those
+     it inherits through any number of blocks. A
+     call of a property's GET reaches the nearest block that declares a GET of it, and a call of its
+     SET the nearest block that declares a SET of it, so of a property that a block declares again,
+     the GET and the SET that a call reaches count. The binding
+     writes the variable when that SET is declared by the same block as that GET and only assigns the
+     variable (`Position := Setpoint;`), so that a SET a derived block declares again is never
+     written around. A property whose GET does more names nothing, because reading it would run the
+     program's code outside its scan; decided on 3 December 2026 (checklist G404), when the runtime
+     took such a binding and the binding checks refused it. A property over a variable that its
+     block inherits names that variable as one over the block's own does, since 5 December 2026
+     (checklist G417): CODESYS monitors a property whatever its GET reads;
    - global variables are not required.
 3. **Runtime support (phase 1 foundation):**
    - the runtime shall expose nested members (function block instance members, structure
@@ -985,8 +1027,10 @@ Planned with the user on 3 October 2026.
    - a path that does not resolve in the program;
    - a variable whose kind of value the property does not accept;
    - a direction the property does not allow;
-   - a binding that writes to a target that cannot be written: a constant or a function block
-     output.
+   - a binding that writes to a target that cannot be written: a constant, of a program, a
+     function block or a class; a function block output; or a property without the SET of item 2,
+     one with no SET, or whose SET that a write reaches does more than assign its variable or is
+     another block's than its GET, which the error calls `is a property the HMI can only read`.
 
    Decided on 2 October 2026 while the user was away, approved by the user on 3 October 2026: the editor checks every page
    and popup file of a project when it opens or changes and when a source file of the project is
@@ -996,6 +1040,18 @@ Planned with the user on 3 October 2026.
    problems under Problems, each with its fix where the editor has one (refined on 7 October
    2026). Continuous checks use declarations and component definitions, without constructing or
    executing a runtime. Explicit Build and deployment retain full program checks.
+   The continuous checks and the variable picker read the edited declarations under the project's
+   `vendor_profile`, as its build reads them (specification 14 §6.6.2), and with the runtime's own
+   rules: a member is named whatever its access specifier, a property is a variable where the
+   program keeps it as an alias (item 2), and a binding to a value of a kind its property does not
+   take, and a write, are refused where the runtime's check refuses them, for the runtime's reasons
+   and in its words, so the editor and `trust-runtime hmi check` list the same problems for a page.
+   Until 5 December 2026 (checklist G415) the editor kept rules of its own: it refused a write to
+   every property and to a function block's public variable, and took a read binding to a property
+   whose GET computes. Until 5 December 2026 (checklist G458) it also read the declarations under
+   the IEC rules in every project, left out every `PRIVATE` and `PROTECTED` member, said that one
+   was "not declared yet", and refused a value of another kind in words of its own ("`P` has
+   incompatible type `T`").
 7. **Edited and deployed programs:**
    - the editor checks bindings against the edited program;
    - Deploy checks them against the running program (§16.2);
@@ -1805,6 +1861,15 @@ operator to act; anything that needs no action is an event.
    outcome is shown like any command outcome.
 3. The requests for the alarm list, the records and the operator actions are specified in
    specification 40, §5.1.
+4. **One press, one action** (3 December 2026, checklist G422): an action is on its way from the
+   operator's press until the runtime answers it. An applied action stays on its way until the
+   next alarm list, or its final outcome (confirmed or timed out), arrives on the value stream, so
+   that the list shows what the action did. A refusal, a timeout or an unknown outcome ends it at
+   once: the alarm keeps the action, and the notice says why. While an action is on its way, a
+   press of the same action for the same alarm sends nothing, on the alarm list's row or in the
+   alarm's dialog. A second press would be a new command, which the runtime refuses once the
+   first has applied (an acknowledged alarm cannot be acknowledged) and records as the
+   operator's action.
 
 ### 13.6 Display
 
@@ -2198,8 +2263,9 @@ the binding list and the page permissions. Its version is the hash of its conten
    values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
    It never compiles the project's source files: after the installation of an image built
    elsewhere they need not be the running program's sources, and an image need not hold its
-   sources (specification 44 §5.3). While the runtime holds no program, nothing can be checked,
-   and a bundle is refused.
+   sources (specification 44 §5.3). A type that the tables name through an alias (specification
+   44 §5.8) is its base type to every check, as it is to the program (IEC 61131-3 §6.4.4.9). While
+   the runtime holds no program, nothing can be checked, and a bundle is refused.
 3. **Atomic activation:** a bundle that passes every check is activated in one step, and the
    previous bundle is kept. The runtime's existing deployment mechanism (payload validation and
    atomic switch) is reused where it applies.
@@ -2231,6 +2297,11 @@ When a program deployment would break bindings of the active HMI bundle, the dep
 - offer to deploy the program together with an updated HMI bundle.
 
 Bindings that remain broken are shown as "not in running program".
+
+The web IDE's Deploy sends a project that has an HMI with its bundle, which the runtime checks
+against the new program and activates with it. For a project without an HMI, it lists the
+bindings of the runtime's HMI that the program breaks and offers to deploy the program with them
+accepted (Deploy Anyway, specification 11, "Unified Web IDE deploy contract"; checklist G402).
 
 ### 16.4 Bundle and requests
 
@@ -2267,25 +2338,75 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    with file and line.
 4. **Deploy permission:** the runtime's administrator access (as for the project deploy), or an
    HMI session with the Engineer role. Each deploy and rollback, refused or done, goes to the
-   audit log with who, the versions and the outcome.
+   audit log with who, the versions and the outcome (`hmi.deploy`, `hmi.rollback`). A bundle that
+   a program deployment brings (item 6) is deployed with the administrator access, and it is
+   recorded the same way, as the administrator's deploy. (Until 5 December 2026, checklist G409,
+   such a bundle was activated without a record.)
 5. **Old browsers:** the value stream sends `{ "bundle": "<version>" }` with the active version
    when it opens, after the expected update period and the session, and again whenever the active
    version changes. A page therefore learns of a bundle activated between loading the page and
    opening its stream (8 November 2026: a deployment in that moment was never told). A page drawn
    from another version tells the user to reload, and its commands are refused as out of date.
-6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with new
-   sources) checks the active bundle's bindings against the new program before it writes
-   anything:
-   - when bindings would break, nothing changes and the answer lists them (`broken`, each with
+6. **Program changes:** a program deployment through the runtime (`POST /api/deploy` with a new
+   program image, `program_tpi_b64`) checks the active bundle's bindings against the new image
+   before it writes anything. The image is the program that will run, and it is read as §16.2
+   item 2 reads the running program; source files that come with it are not compiled. A
+   deployment breaks a binding that the running program takes and the new one does not: the
+   active bundle is checked against both, and only the problems it has against the new program
+   and not against the running one count. A problem the bundle has already is not caused by the
+   deployment and refuses nothing: a binding of a variable the running program lacks, a remote
+   value whose owning runtime has not declared it within the freshness bound (Cross-runtime
+   operation contract refinement, §20), or a fault in a page file. While the runtime holds no
+   program, no binding works, so a deployment breaks none:
+   - when it breaks bindings, nothing changes and the answer lists them (`broken`, each with
      file, line and message);
    - the deployment may carry an updated bundle (`hmi` in the deploy request); it must pass
      against the new program and is activated with it;
-   - with `accept_broken_bindings`, the program is deployed alone and the answer still lists the
-     broken bindings;
-   - the check runs before the resource's state is looked at, so a deployment that would break
+   - with `accept_broken_bindings`, the program is deployed alone, and the answer still lists the
+     broken bindings, as the deployment's audit record does (`accepted_broken_bindings`,
+     specification 11, "A deployment through the web interface");
+   - an image that cannot be read is refused with 422, and nothing is written;
+   - an active bundle that cannot be read cannot be checked, so the deployment is refused with
+     500 (`the HMI binding check could not run`, with the reason) and nothing is written;
+   - a deployment without an image installs no program, so the active bundle's bindings stay as
+     they are and are not checked. An updated bundle that it carries is checked against the
+     running program, as `POST /api/hmi/deploy` checks one (item 3), and while the runtime holds
+     no program it is refused;
+   - the check runs after the deployment's other checks (specification 11, `POST /api/deploy`),
+     as an installation's does (below), so a deployment refused for another reason is refused
+     for that reason, and before the resource's state is looked at, so a deployment that breaks
      bindings is answered with them whatever the state; a deployment that passes is then taken
      only while the resource is Stopped, as every installation is (specification 34 §11.2,
      decision Q11), and is otherwise refused with `resource_not_running` and nothing written.
+
+   An installation through the control protocol (`program.install`, which `trust-runtime ctl
+   install` sends; specification 34 §11.2) is checked the same way, against the program image
+   that its container holds, as its last check, so a program that is refused for another reason
+   is refused for that reason:
+   - when it breaks bindings, those that the running program takes (as above), nothing is
+     written and the request is refused with the error code `hmi_bindings_broken`; the error
+     names each broken binding by file, line and message, and the result lists them (`broken`,
+     as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is written;
+   - with `accept_broken_bindings: true` in the request (`ctl install --accept-broken-bindings`),
+     the program is installed and the reply lists the broken bindings (`broken`), and so does the
+     request's audit record (`accepted_broken_bindings`, specification 11, "Runtime control audit
+     and debug projection");
+   - an installation carries no bundle: an updated bundle is deployed with the program through
+     `POST /api/deploy`, or with `POST /api/hmi/deploy` once the new program runs;
+   - the runtime serves its HMI through its web server, so a runtime whose web server is off
+     serves no HMI, and an installation into it has no bindings to check.
+
+   A rollback of the project (`POST /api/rollback`, specification 11) checks no binding. The
+   active bundle is the `hmi/` folder of the deployment that runs (item 3), and each deployment
+   starts from a copy of the one before it, its HMI folders included (specification 34 §11.2, the
+   computer's program store), so the rollback selects the previous deployment together with the
+   bundles that ran with it. Its links change under the lock that every HMI read takes, and then
+   the open pages are told of the active bundle (item 5) and the runtime keeps the values that its
+   trends show (§5.9 item 1), as after an activation. (Until 6 December 2026, checklist G408, the
+   pages were not told, and the runtime kept the trended values of the bundle that the rollback
+   left.)
 
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
@@ -2604,6 +2725,13 @@ Deliverables:
      the open screens show and reads the alarm states, on the PLC thread; the calling task's
      interval and priority set how often this happens, and a scan without a call does no HMI
      work. A command therefore reaches every task before any output it affects is published.
+     A program that the runtime loads anew, as a `restart` that finds the resource Stopped loads
+     it after a stop or a deployment (specification 34 STATE-08), serves the same screens: those
+     open across the stop get its values from its first call of the block, and the method
+     commands queued for the program that stopped are withdrawn (§21.2). (4 December 2026,
+     checklist G447: the program loaded anew served no screen, so the HMI kept the last values
+     of the program that stopped, marked stale, or showed none, until the runtime's process
+     started again.)
      (Integration with the shared execution engine, 23 October 2026: this work moved from
      directly after the calling task to the end of that scan.) Sending pages to browsers, logins
      and websockets stay on the web server's own threads. The screens' values and commands follow §11.1; the editor's one-off reads (a
@@ -2753,6 +2881,15 @@ this specification.
     must cover completion of the entire value update, not only the first changed card;
   - at least 30 frames per second while animating;
   - page load of 2 s or less from a running runtime.
+
+### 19.7 Source format
+
+The HMI's TypeScript and CSS files keep Prettier's format: the HMI Builder's and display's sources
+(`src/hmiBuilder`), the equipment files of the network canvas and the HMI's VS Code tests, the
+files that `npm run format:hmi` writes. CI's VS Code job checks them with `npm run
+format:hmi:check`, which reads the same files, after `npm ci` installs Prettier. A pull request
+that leaves one of them unformatted fails. (Until 5 December 2026, checklist G453, nothing ran the
+check, and five files lost the format.)
 
 ## 20. Decisions
 
@@ -2954,7 +3091,12 @@ specification that contradicts it.
    by one of its names or numbers, also for an input whose type is an alias of an enumeration,
    which has its base's values (IEC 61131-3 §6.4.4.9); and a text no longer than the input's
    `STRING[n]` or `WSTRING[n]` holds, else the command is refused before the call, never cut,
-   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5).
+   with `runtime_string_capacity_exceeded` in `error_code`, as a write is (§12.8 item 5). A
+   command that fails several of these checks is refused for the first that fails in this order,
+   by the binding checks of `hmi check`, of a deployment and of the editor as by the runtime: the
+   instance implements the interface; the interface declares the method; the method takes inputs
+   only; it returns BOOL; each argument names an input; at most one takes the value the control
+   sends; each fixed value converts to its input's type and fits it.
 
 ### 21.3 Builder
 

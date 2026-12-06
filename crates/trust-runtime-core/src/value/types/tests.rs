@@ -2,7 +2,7 @@ use super::*;
 use crate::memory::MemoryLocation;
 use alloc::vec;
 #[cfg(feature = "hir")]
-use trust_hir::types::{StructField, UnionVariant};
+use trust_hir::types::{ReferenceSpelling, StructField, UnionVariant};
 
 #[test]
 fn primitive_from_conversions_preserve_exact_runtime_tags() {
@@ -741,7 +741,7 @@ fn declared_type_matching_covers_elementary_and_recursive_value_boundaries() {
     assert!(!value_matches_type(&registry, subrange, &Value::Int(3)));
     assert!(!value_matches_type(&registry, subrange, &Value::DInt(1)));
 
-    let reference = registry.register_reference(TypeId::INT);
+    let reference = registry.register_reference(TypeId::INT, ReferenceSpelling::RefTo);
     let pointer = registry.register_pointer(TypeId::INT);
     for type_id in [reference, pointer] {
         assert!(value_matches_type(

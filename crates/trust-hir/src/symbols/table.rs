@@ -86,6 +86,10 @@ pub struct SymbolTable {
     extends: FxHashMap<SymbolId, Vec<OopReference>>,
     /// Implements relationships retained as semantic reference records.
     implements: FxHashMap<SymbolId, Vec<OopReference>>,
+    /// For a function block, class or interface imported from another file: the namespaces that
+    /// each scope around its header uses there, from its own scope outward
+    /// (`table_header_names.rs`).
+    imported_header_usings: FxHashMap<SymbolId, Vec<Vec<Vec<SmolStr>>>>,
     /// Constant values by (scope, name).
     const_values: FxHashMap<(Option<SmolStr>, SmolStr), i64>,
     /// Source-backed initializer records for declaration defaults.
@@ -126,6 +130,7 @@ impl SymbolTable {
             named_text_types: FxHashSet::default(),
             extends: FxHashMap::default(),
             implements: FxHashMap::default(),
+            imported_header_usings: FxHashMap::default(),
             const_values: FxHashMap::default(),
             initializer_catalog: InitializerCatalog::default(),
             import_collisions: Vec::new(),
@@ -254,15 +259,26 @@ impl SymbolTable {
 
     /// Resolves a name via USING directives in the given scope.
     pub fn resolve_using_in_scope(&self, scope: &Scope, name: &str) -> UsingResolution {
-        if scope.using_directives.is_empty() {
-            return UsingResolution::None;
-        }
+        self.resolve_through_usings(
+            scope
+                .using_directives
+                .iter()
+                .map(|using| using.path.as_slice()),
+            name,
+        )
+    }
 
+    /// Resolves `name` as a direct member of one of the namespaces `paths`.
+    fn resolve_through_usings<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p [SmolStr]>,
+        name: &str,
+    ) -> UsingResolution {
         let mut matches = FxHashSet::default();
         let mut first = None;
 
-        for using in &scope.using_directives {
-            let mut parts = using.path.clone();
+        for path in paths {
+            let mut parts = path.to_vec();
             parts.push(SmolStr::new(name));
             let Some(symbol_id) = self.resolve_qualified(&parts) else {
                 continue;
@@ -683,13 +699,6 @@ impl SymbolTable {
         let target_name = self.type_name(target).unwrap_or_else(|| SmolStr::new("?"));
         let name = format!("POINTER TO {}", target_name);
         self.register_type(name, Type::Pointer { target })
-    }
-
-    /// Registers a reference type.
-    pub fn register_reference_type(&mut self, target: TypeId) -> TypeId {
-        let target_name = self.type_name(target).unwrap_or_else(|| SmolStr::new("?"));
-        let name = format!("REF_TO {}", target_name);
-        self.register_type(name, Type::Reference { target })
     }
 
     /// Registers a subrange type.
@@ -1187,15 +1196,15 @@ impl SymbolTable {
         DeclarationCatalog::new(entries, references)
     }
 
-    /// Resolves a raw OOP reference name relative to the owning symbol's scope.
+    /// Resolves a name after the `EXTENDS` or `IMPLEMENTS` of `owner`: a qualified one as written,
+    /// a simple one where `owner` is declared (`resolve_header_name`, `table_header_names.rs`).
     #[must_use]
     pub fn resolve_oop_reference_for_owner(&self, owner: SymbolId, name: &str) -> Option<SymbolId> {
         let parts = split_qualified_name(name);
         let symbol_id = if parts.len() > 1 {
             self.resolve_qualified(&parts)
         } else {
-            let scope_id = self.scope_for_owner(owner)?;
-            self.resolve(name, scope_id)
+            self.resolve_header_name(owner, name)
         }?;
         self.get(symbol_id)
             .filter(|symbol| {
@@ -1297,7 +1306,7 @@ impl SymbolTable {
         let symbol_id = if parts.len() > 1 {
             self.resolve_qualified(&parts)
         } else {
-            let Some(scope_id) = self.scope_for_owner(owner) else {
+            if self.scope_for_owner(owner).is_none() {
                 return SemanticOutcome::InvariantViolation {
                     message: SmolStr::new(format!(
                         "missing owner scope while resolving declaration reference '{}'",
@@ -1305,8 +1314,8 @@ impl SymbolTable {
                     )),
                     range,
                 };
-            };
-            self.resolve(name, scope_id)
+            }
+            self.resolve_header_name(owner, name)
         };
 
         let Some(symbol_id) = symbol_id else {
@@ -1550,5 +1559,8 @@ mod tests {
 #[cfg(test)]
 #[path = "table_contract_tests.rs"]
 mod contract_tests;
+
+#[path = "table_header_names.rs"]
+mod header_names;
 
 include!("declaration_types.rs");

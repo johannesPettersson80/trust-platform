@@ -11,7 +11,8 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use trust_runtime_services::ports::ResourcePort;
+use trust_runtime_services::loading::deployment_hold::{self, ChangeHold};
+use trust_runtime_services::ports::{RecordsPort, ResourcePort};
 use trust_runtime_services::resource::replies::{hung_refusal, resource_not_running};
 
 use crate::config::{validate_io_toml_text, validate_runtime_toml_text};
@@ -38,6 +39,11 @@ pub struct DeployRequest {
     /// program".
     #[serde(default)]
     pub accept_broken_bindings: Option<bool>,
+    /// The deployment hold that the client holds, which admits the deployment while it lasts and
+    /// which its `restart` ends (specification 34 §11.2, "The deployment hold"). A `hold` that is
+    /// not a string, `null` among them, makes the body malformed.
+    #[serde(default, deserialize_with = "hold_text")]
+    pub hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,6 +126,47 @@ pub fn refusal_unless_stopped<H: ResourcePort>(host: &H) -> Option<serde_json::V
     }))
 }
 
+/// Admits a deployment or a rollback whose `hold` member is `named` against the runtime's deployment
+/// hold (specification 34 §11.2, "The deployment hold"; specification 11 §6.8.2): the hold that the
+/// request holds while it runs and names in its `restart`. A hold that the request took for itself,
+/// because it named none while none was in force, ends once the request has been answered.
+///
+/// # Errors
+///
+/// While another client holds the runtime, the refusal that `program.install` gets for the same
+/// hold, with its `error` message and its stable `error_code` (`deployment_held`) as the members of
+/// the web reply.
+pub fn admit_change<'h, H: RecordsPort>(
+    host: &'h H,
+    named: Option<&str>,
+) -> Result<ChangeHold<'h, H>, serde_json::Value> {
+    deployment_hold::admit_change(0, named, host).map_err(|refusal| {
+        json!({
+            "ok": false,
+            "error": refusal.error,
+            "error_code": refusal.error_code,
+        })
+    })
+}
+
+/// Reads the `hold` member of the body of a deployment or a rollback, a string when it is present:
+/// `null` and every other value make the body malformed (specification 11 §6.8.2).
+pub(super) fn hold_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+/// The `restart` request that a deployment or a rollback sends once it is done, with its `hold`
+/// when it has one, so that the start ends the hold (specification 34 §11.2).
+pub fn restart_request(mode: &str, hold: Option<&str>) -> serde_json::Value {
+    let mut params = json!({ "mode": mode });
+    if let Some(hold) = hold {
+        params["hold"] = json!(hold);
+    }
+    json!({ "id": 1, "type": "restart", "params": params })
+}
+
 /// Deploys a request into the project folder `bundle_root`. The request's signature policy is the
 /// installed one (spec 11). The program is admitted before anything is written, and the program
 /// store commits the deployment: a project that is a store's `current` link gets a new bundle, and
@@ -128,18 +175,37 @@ pub fn apply_deploy(
     bundle_root: &Path,
     request: DeployRequest,
 ) -> Result<DeployResult, RuntimeError> {
-    if !bundle_root.is_dir() {
-        return Err(RuntimeError::ControlError(
-            format!("project folder not found: {}", bundle_root.display()).into(),
-        ));
-    }
-    preflight_deploy(bundle_root, &request)?;
-    let payload = deploy_payload(&request)?;
+    let payload = checked_payload(bundle_root, &request)?;
     let deployed = program_store::deploy(bundle_root, &payload, None)?;
     Ok(DeployResult {
         written: deployed.written,
         restart: request.restart,
     })
+}
+
+/// Checks a deployment into the project folder `bundle_root` as [`apply_deploy`] checks it, the
+/// program's admission included, and writes nothing the runtime reads (specification 11, `POST
+/// /api/deploy/check`).
+///
+/// # Errors
+///
+/// The refusal that [`apply_deploy`] gives `request` before it writes anything.
+pub fn check_deploy(bundle_root: &Path, request: &DeployRequest) -> Result<(), RuntimeError> {
+    let payload = checked_payload(bundle_root, request)?;
+    program_store::check(bundle_root, &payload)?;
+    Ok(())
+}
+
+/// The files of `request` once its project folder, its configuration and its signature policy
+/// admit it.
+fn checked_payload(bundle_root: &Path, request: &DeployRequest) -> Result<Payload, RuntimeError> {
+    if !bundle_root.is_dir() {
+        return Err(RuntimeError::ControlError(
+            format!("project folder not found: {}", bundle_root.display()).into(),
+        ));
+    }
+    preflight_deploy(bundle_root, request)?;
+    deploy_payload(request)
 }
 
 /// The files a deploy request brings, in the order the store writes them: `runtime.toml`,

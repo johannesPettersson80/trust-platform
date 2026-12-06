@@ -1,7 +1,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 
-use super::defs::{ArrayDimensionExt, StructField, Type, TypeId, UnionVariant};
+use super::defs::{ArrayDimensionExt, ReferenceSpelling, StructField, Type, TypeId, UnionVariant};
 use super::strings::DEFAULT_STRING_LENGTH;
 use crate::symbols::EnumValueResolution;
 
@@ -259,11 +259,11 @@ impl TypeRegistry {
         self.register(name, Type::Pointer { target })
     }
 
-    /// Registers a reference type.
-    pub fn register_reference(&mut self, target: TypeId) -> TypeId {
+    /// Registers a reference type, named with its spelling.
+    pub fn register_reference(&mut self, target: TypeId, spelling: ReferenceSpelling) -> TypeId {
         let target_name = self.type_name(target).unwrap_or_else(|| "?".into());
-        let name = format!("REF_TO {}", target_name);
-        self.register(name, Type::Reference { target })
+        let name = format!("{} {}", spelling.keywords(), target_name);
+        self.register(name, Type::Reference { target, spelling })
     }
 
     /// Gets the name of a type by ID.

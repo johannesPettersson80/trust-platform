@@ -204,7 +204,8 @@ END_PROGRAM
 }
 
 /// Members a function block inherits (IEC 61131-3 Edition 3, 6.6.5.3) are reached through the
-/// derived instance's path, with the declaring type reported for the write checks.
+/// derived instance's path. The write checks get the instance's own type and find the type that
+/// declares the member from it, so an inherited output names its base.
 #[test]
 fn inherited_members_resolve_through_the_derived_instance() {
     let source = r#"
@@ -231,31 +232,39 @@ END_VAR
 END_PROGRAM
 "#;
     let declarations = declarations(source);
-    let storage = declarations.storage();
+    let (metadata, storage) = (declarations.metadata(), declarations.storage());
     let path = |text: &str| MemberPath::parse(text).expect("a path");
     assert_eq!(
-        resolve_member(&path("Main.Block.Value"), storage),
+        resolve_member(&path("Main.Block.Value"), metadata, storage),
         Some(&Value::Int(2))
     );
     assert_eq!(
-        resolve_member(&path("Main.Block.Gain"), storage),
+        resolve_member(&path("Main.Block.Gain"), metadata, storage),
         Some(&Value::Int(4)),
         "an inherited input"
     );
     assert_eq!(
-        resolve_member(&path("Main.Block.Result"), storage),
+        resolve_member(&path("Main.Block.Result"), metadata, storage),
         Some(&Value::Int(9)),
         "an inherited output"
     );
     let mut owners = Vec::new();
-    resolve_member_with(&path("Main.Block.Result"), storage, |type_name, member| {
-        owners.push(format!("{type_name}.{member}"))
-    });
+    resolve_member_with(
+        &path("Main.Block.Result"),
+        metadata,
+        storage,
+        |type_name, member| owners.push(format!("{type_name}.{member}")),
+    );
     assert!(
         owners
             .last()
-            .is_some_and(|owner| owner.eq_ignore_ascii_case("Base.Result")),
-        "the declaring type: {owners:?}"
+            .is_some_and(|owner| owner.eq_ignore_ascii_case("Derived.Result")),
+        "the instance's own type: {owners:?}"
+    );
+    assert_eq!(
+        crate::hmi::binding_checks::member_write_block(metadata, "Derived", "Result").as_deref(),
+        Some("is an output of Base"),
+        "the type that declares the output"
     );
 }
 
@@ -305,6 +314,84 @@ fn an_inherited_member_names_the_base_that_declares_it() {
         Some(PathStep::Member {
             declaring_type: "Base".into()
         })
+    );
+}
+
+/// Specification 39, §7 item 2 and §7.8: a property that the program keeps as an alias of a
+/// variable names the block that declares it, a base for an inherited one, so that a rename of the
+/// property follows the path; a property whose GET computes, and one that a block declares again
+/// with such a GET, name nothing. Catches a property that does not resolve in the declarations,
+/// as before G404, and a block's own GET that does not hide its base's alias.
+#[test]
+fn a_property_names_the_block_that_declares_it() {
+    let source = "FUNCTION_BLOCK Base\nVAR\n    Raw : INT := 7;\nEND_VAR\nPUBLIC PROPERTY Level : INT\nGET\n    Level := Raw;\nEND_GET\nEND_PROPERTY\nPUBLIC PROPERTY Scaled : INT\nGET\n    Scaled := Raw;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Derived EXTENDS Base\nPUBLIC PROPERTY Scaled : INT\nGET\n    Scaled := Raw * 10;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Block : Derived;\nEND_VAR\n    Block();\nEND_PROGRAM\n";
+    let declarations = declarations(source);
+    let path = |text: &str| MemberPath::parse(text).expect("a path");
+    assert_eq!(
+        path_steps(&path("Main.Block.Level"), &declarations),
+        Some(vec![
+            PathStep::Root {
+                instance_type: Some("Main".into())
+            },
+            PathStep::Member {
+                declaring_type: "Main".into()
+            },
+            PathStep::Member {
+                declaring_type: "Base".into()
+            },
+        ])
+    );
+    assert_eq!(
+        resolve_member(
+            &path("Main.Block.Level"),
+            declarations.metadata(),
+            declarations.storage()
+        ),
+        Some(&Value::Int(7)),
+        "the property reads Raw"
+    );
+    assert_eq!(path_steps(&path("Main.Block.Scaled"), &declarations), None);
+    assert_eq!(
+        resolve_member(
+            &path("Main.Block.Scaled"),
+            declarations.metadata(),
+            declarations.storage()
+        ),
+        None
+    );
+}
+
+/// Specification 39, §7 items 2 and 8, with specification 44 §5.8 (G417): a property whose GET
+/// returns a variable that its block inherits reads that variable, 7 here, the starting value of
+/// `Base`'s `Raw`, through `Derived`'s `Mine` and through `Leaf`, which inherits `Mine`; the path
+/// names `Derived`, which declares the property, so that a rename of the property follows it.
+/// Catches the property naming nothing, as before G417, and the path naming `Base`, which
+/// declares the variable but not the property.
+#[test]
+fn a_property_over_an_inherited_variable_reads_it_and_names_its_own_block() {
+    let source = "FUNCTION_BLOCK Base\nVAR\n    Raw : INT := 7;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Derived EXTENDS Base\nPUBLIC PROPERTY Mine : INT\nGET\n    Mine := Raw;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Leaf EXTENDS Derived\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    Block : Derived;\n    Deeper : Leaf;\nEND_VAR\n    Block();\n    Deeper();\nEND_PROGRAM\n";
+    let declarations = declarations(source);
+    let path = |text: &str| MemberPath::parse(text).expect("a path");
+    for text in ["Main.Block.Mine", "Main.Deeper.Mine"] {
+        assert_eq!(
+            resolve_member(&path(text), declarations.metadata(), declarations.storage()),
+            Some(&Value::Int(7)),
+            "{text} reads Base's Raw"
+        );
+    }
+    assert_eq!(
+        path_steps(&path("Main.Block.Mine"), &declarations),
+        Some(vec![
+            PathStep::Root {
+                instance_type: Some("Main".into())
+            },
+            PathStep::Member {
+                declaring_type: "Main".into()
+            },
+            PathStep::Member {
+                declaring_type: "Derived".into()
+            },
+        ])
     );
 }
 

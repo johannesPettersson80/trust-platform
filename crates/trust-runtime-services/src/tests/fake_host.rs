@@ -14,7 +14,7 @@ use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::error::RuntimeError;
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::memory::{Generation, InstanceId};
-use trust_runtime_core::ports::{MonotonicClock, WallClock};
+use trust_runtime_core::ports::{MonotonicClock, MonotonicInstant, WallClock};
 use trust_runtime_core::retain::RestartMode;
 use trust_runtime_core::scheduler::ResourceState;
 use trust_runtime_core::value::Value;
@@ -32,10 +32,11 @@ use crate::live_values::queues::{
 };
 use crate::live_values::var_requests::VariableQueuePort;
 use crate::live_values::RequestQueueFull;
+use crate::loading::deployment_hold::DeploymentHold;
 use crate::metrics::RuntimeMetricsSnapshot;
 use crate::ports::{
-    AccessPort, AuditRecord, AuditSink, EventSink, ExtensionDispatch, ProgramControl,
-    ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
+    AccessPort, AuditRecord, AuditSink, BrokenBinding, EventSink, ExtensionDispatch,
+    ProgramControl, ProgramIdentities, ProgramIdentity, RecordsPort, ResourcePort, StatusPort,
     TransferSessionError,
 };
 use crate::protocol::{ControlRequest, ControlResponse};
@@ -180,6 +181,11 @@ pub(crate) struct FakeHost {
     pub(crate) has_program_store: bool,
     /// The retained-value check's refusal text, when the check refuses.
     pub(crate) retained_refusal: Option<&'static str>,
+    /// What the HMI binding check of an install answers: the bindings the program breaks, or why
+    /// the check could not run.
+    pub(crate) hmi_bindings: Result<Vec<BrokenBinding>, &'static str>,
+    /// The programs whose HMI bindings were checked, in order.
+    pub(crate) binding_checks: RefCell<Vec<Vec<u8>>>,
     /// The containers the commit was asked to store, in order.
     pub(crate) commits: RefCell<Vec<Vec<u8>>>,
     /// The identity a commit gives the program; `None` refuses every commit.
@@ -199,6 +205,15 @@ pub(crate) struct FakeHost {
     /// The image of the program the variable requests write, which they resolve their paths and
     /// types against; none unless a test gives one.
     pub(crate) program_image: Option<Vec<u8>>,
+    /// The runtime's deployment hold, which every runtime keeps.
+    pub(crate) deployment_hold: RefCell<DeploymentHold>,
+    /// The reading of the monotonic clock that the hold is measured on, in whole seconds from the
+    /// clock's origin; a test moves it on.
+    pub(crate) monotonic_s: Cell<u64>,
+    /// When a test sets it, each commit asks for the deployment hold as another client would while
+    /// the install runs, and keeps the answer in `holds_asked_at_commit`.
+    pub(crate) ask_hold_at_commit: bool,
+    pub(crate) holds_asked_at_commit: RefCell<Vec<ControlResponse>>,
 }
 
 /// Pairings kept in memory: an empty file, writes that succeed, and zero bytes as random numbers,
@@ -261,6 +276,8 @@ impl FakeHost {
             identify: None,
             has_program_store: false,
             retained_refusal: None,
+            hmi_bindings: Ok(Vec::new()),
+            binding_checks: RefCell::new(Vec::new()),
             commits: RefCell::new(Vec::new()),
             commit_identity: None,
             steps: RefCell::new(Vec::new()),
@@ -270,6 +287,10 @@ impl FakeHost {
             variable_reads: RefCell::new(Vec::new()),
             pairings: None,
             program_image: None,
+            deployment_hold: RefCell::new(DeploymentHold::default()),
+            monotonic_s: Cell::new(0),
+            ask_hold_at_commit: false,
+            holds_asked_at_commit: RefCell::new(Vec::new()),
         }
     }
 
@@ -556,6 +577,15 @@ impl RecordsPort for FakeHost {
         self.has_program_store
     }
 
+    fn with_deployment_hold<R>(
+        &self,
+        use_hold: impl FnOnce(&mut DeploymentHold, MonotonicInstant) -> R,
+    ) -> Option<R> {
+        let now =
+            MonotonicInstant::from_origin(core::time::Duration::from_secs(self.monotonic_s.get()));
+        Some(use_hold(&mut self.deployment_hold.borrow_mut(), now))
+    }
+
     fn check_retained_values(&self, _admitted: &Admitted<'_>) -> Result<(), RuntimeError> {
         match self.retained_refusal {
             Some(text) => Err(RuntimeError::RetainMigration(text.into())),
@@ -563,7 +593,18 @@ impl RecordsPort for FakeHost {
         }
     }
 
+    fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
+        self.binding_checks
+            .borrow_mut()
+            .push(admitted.program.to_vec());
+        self.hmi_bindings.clone().map_err(String::from)
+    }
+
     fn commit_program(&self, container: Vec<u8>) -> Result<ProgramIdentity, String> {
+        if self.ask_hold_at_commit {
+            let answer = crate::loading::deployment_hold::hold(9, self);
+            self.holds_asked_at_commit.borrow_mut().push(answer);
+        }
         self.commits.borrow_mut().push(container);
         self.commit_identity
             .ok_or_else(|| String::from("the fake store refuses the commit"))
