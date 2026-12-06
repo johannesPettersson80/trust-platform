@@ -12,7 +12,8 @@ use alloc::vec::Vec;
 use smol_str::SmolStr;
 
 use super::image::{
-    Image, RetainRecord, SymbolRecord, MEMBER_HIDDEN, NONE, SYMBOL_INSTANCE, SYMBOL_PROGRAM,
+    Image, RetainRecord, SymbolRecord, TypeRecord, MEMBER_HIDDEN, NONE, SYMBOL_INSTANCE,
+    SYMBOL_PROGRAM,
 };
 use super::values::{damaged, holds_non_finite, read_value, Types, Writer, MAX_TYPE_NESTING};
 use crate::error::RuntimeError;
@@ -494,7 +495,7 @@ pub enum Layout {
     },
 }
 
-/// The layout of type `type_index`.
+/// The layout of type `type_index`; an alias has its base type's.
 ///
 /// # Errors
 ///
@@ -502,7 +503,7 @@ pub enum Layout {
 pub fn layout(image: &Image<'_>, type_index: u32) -> Result<Layout, RuntimeError> {
     use super::image::type_kind as kind;
     let types = Types::of(image)?;
-    let ty = types.get(type_index)?;
+    let (_, ty) = unaliased(&types, type_index)?;
     match ty.kind {
         kind::FUNCTION_BLOCK | kind::CLASS | kind::PROGRAM => {
             let mut members = Vec::new();
@@ -616,6 +617,39 @@ pub fn type_shape(image: &Image<'_>, type_index: u32) -> Result<TypeShape, Runti
     shape_of(&Types::of(image)?, type_index, 0)
 }
 
+/// The type that type `type_index` is through its aliases (specification 44 §5.8): an alias's
+/// base type, and the type itself for a type that is no alias.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidBundle`] for a type the type table does not hold, an alias whose detail
+/// does not read, and aliases nested deeper than a declaration nests them.
+pub fn unaliased_type(image: &Image<'_>, type_index: u32) -> Result<u32, RuntimeError> {
+    unaliased(&Types::of(image)?, type_index).map(|(index, _)| index)
+}
+
+/// Type `type_index` through its aliases, with its record.
+fn unaliased(types: &Types<'_>, type_index: u32) -> Result<(u32, TypeRecord), RuntimeError> {
+    let mut index = type_index;
+    for _ in 0..MAX_TYPE_NESTING {
+        let ty = types.get(index)?;
+        if ty.kind != super::image::type_kind::ALIAS {
+            return Ok((index, ty));
+        }
+        index = alias_base(types, &ty)?;
+    }
+    Err(damaged("type table"))
+}
+
+/// The base type that the alias `ty` names in its detail.
+fn alias_base(types: &Types<'_>, ty: &TypeRecord) -> Result<u32, RuntimeError> {
+    types
+        .detail(ty, 4)?
+        .first_chunk::<4>()
+        .map(|word| u32::from_le_bytes(*word))
+        .ok_or_else(|| damaged("type table"))
+}
+
 /// The shape of type `type_index` at the nesting `depth`, which a damaged table cannot make endless.
 fn shape_of(types: &Types<'_>, type_index: u32, depth: u8) -> Result<TypeShape, RuntimeError> {
     use super::image::type_kind as kind;
@@ -640,14 +674,7 @@ fn shape_of(types: &Types<'_>, type_index: u32, depth: u8) -> Result<TypeShape, 
                 dimensions: dimensions.collect(),
             }
         }
-        kind::ALIAS => {
-            let base = types
-                .detail(&ty, 4)?
-                .first_chunk::<4>()
-                .map(|word| u32::from_le_bytes(*word))
-                .ok_or_else(|| damaged("type table"))?;
-            shape_of(types, base, depth + 1)?
-        }
+        kind::ALIAS => shape_of(types, alias_base(types, &ty)?, depth + 1)?,
         elementary if elementary < kind::ENUM => TypeShape::Elementary(elementary),
         _ => TypeShape::Other,
     })

@@ -128,12 +128,14 @@ pub(crate) fn declared_method_in<'a>(
     None
 }
 
-/// Validate a declared command without executing the PLC or changing any instance: `block`
-/// implements the interface, the interface declares the method, the method returns BOOL (TRUE
-/// when the instance accepts the command) and takes inputs only, and the arguments name its
-/// inputs, each fixed value fitting its type, a text within its input's declared capacity, as the
-/// runtime checks it (specification 39, §21.2 item 5). An input the arguments leave out is no
-/// error: a call gives it the initial value the interface declares (IEC 61131-3 §6.6.1).
+/// Validate a declared command without executing the PLC or changing any instance, with the
+/// runtime's checks in the runtime's order, so that the first that fails is the reason the runtime
+/// gives (specification 39, §21.2 item 5): `block` implements the interface, the interface
+/// declares the method, the method takes inputs only and returns BOOL (TRUE when the instance
+/// accepts the command), the arguments name its inputs, at most one takes the entered value, and
+/// each fixed value fits its type, a text within its input's declared capacity. An input the
+/// arguments leave out is no error: a call gives it the initial value the interface declares
+/// (IEC 61131-3 §6.6.1).
 pub fn check(
     metadata: &RuntimeMetadata,
     block: &str,
@@ -148,12 +150,6 @@ pub fn check(
     }
     let method = declared_method(metadata, &command.interface, &command.method)
         .ok_or_else(|| format!("{} has no method {}", command.interface, command.method))?;
-    if method.return_type != Some(trust_hir::TypeId::BOOL) {
-        return Err(format!(
-            "{}.{} must return BOOL, TRUE when the command is accepted",
-            command.interface, command.method
-        ));
-    }
     // A method that takes an output, an in-out, a function block instance or an `ARRAY[*]` has
     // no tool entry in the program's image, so the runtime refuses its command (§21.2 item 5).
     if method.params.iter().any(|p| {
@@ -161,27 +157,37 @@ pub fn check(
     }) {
         return Err("HMI methods accept only input parameters".into());
     }
-    let mut entered = 0;
+    if method.return_type != Some(trust_hir::TypeId::BOOL) {
+        return Err(format!(
+            "{}.{} must return BOOL, TRUE when the command is accepted",
+            command.interface, command.method
+        ));
+    }
+    let mut given = Vec::with_capacity(command.arguments.len());
     for (name, value) in &command.arguments {
         let parameter = method
             .params
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| format!("{} has no argument {name}", command.method))?;
-        match value {
-            Argument::Input { .. } => entered += 1,
-            Argument::Constant(value) => {
-                // The messages name the input as the method declares it, as the runtime's do.
-                let converted = convert(metadata, parameter.type_id, &scalar(value))
-                    .map_err(|e| format!("{}: {e}", parameter.name))?;
-                if let Some(capacity) = declared_capacity(metadata.registry(), parameter.type_id) {
-                    text_fits(capacity, &converted, &parameter.name)?;
-                }
-            }
-        }
+        given.push((parameter, value));
     }
+    let entered = given
+        .iter()
+        .filter(|(_, value)| matches!(value, Argument::Input { .. }))
+        .count();
     if entered > 1 {
         return Err("One visual control supplies one entered value".into());
+    }
+    for (parameter, value) in given {
+        if let Argument::Constant(value) = value {
+            // The messages name the input as the method declares it, as the runtime's do.
+            let converted = convert(metadata, parameter.type_id, &scalar(value))
+                .map_err(|e| format!("{}: {e}", parameter.name))?;
+            if let Some(capacity) = declared_capacity(metadata.registry(), parameter.type_id) {
+                text_fits(capacity, &converted, &parameter.name)?;
+            }
+        }
     }
     Ok(())
 }
