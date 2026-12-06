@@ -1049,7 +1049,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Error := FALSE;
             ErrorID := WORD#16#0000;
             ReferencePosition := g_trust_motion_commanded_position[AxisIndex];
-            TargetPosition := ReferencePosition + AcceptedDistance;
+            TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
             g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
             g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
             g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
