@@ -93,6 +93,7 @@ pub(in crate::db) fn check_class_semantics(
             &declared_methods,
             diagnostics,
         );
+        modifiers::check_abstract_method_bodies(symbols, &node, diagnostics);
         let inherited_methods = collect_inherited_methods(symbols, class_id);
         overrides::check_method_overrides(
             symbols,
