@@ -139,13 +139,9 @@ impl ThisRuntime<'_> {
     /// while the resource is Stopped, short of what writing the files can refuse. It writes nothing
     /// and restarts nothing.
     pub(super) fn check(&self, payload: &DeployRequest) -> (u16, Value) {
-        let bundle_root = match self.admitted(payload) {
-            Ok(admitted) => admitted.bundle_root,
-            Err(refused) => return refused.answer,
-        };
-        match check_deploy(bundle_root, payload) {
-            Ok(()) => (200, json!({ "ok": true })),
-            Err(error) => (200, json!({ "ok": false, "error": error.to_string() })),
+        match self.admitted(payload) {
+            Ok(_) => (200, json!({ "ok": true })),
+            Err(refused) => refused.answer,
         }
     }
 
@@ -213,9 +209,13 @@ impl ThisRuntime<'_> {
         );
     }
 
-    /// The deployment of `payload` as this runtime admits it, or its refusal in any state: a
-    /// runtime without a project folder, an HMI bundle that cannot be read, or a program that
-    /// breaks the HMI's bindings (specification 39 §16.4 item 6).
+    /// The deployment of `payload` as this runtime admits it, or its refusal in any state, in this
+    /// order (specification 11, `POST /api/deploy`): a runtime without a project folder, an HMI
+    /// bundle or a program image that cannot be read, the deployment's own checks
+    /// ([`check_deploy`]: its configuration, the signature policy in force, its files and the
+    /// admission of its program), and last a program that breaks the HMI's bindings, so that a
+    /// deployment refused for another reason is refused for that reason (specification 39 §16.4
+    /// item 6).
     fn admitted(&self, payload: &DeployRequest) -> Result<Admitted<'_>, Refused> {
         let refused = |status, body, hmi| Refused {
             answer: (status, body),
@@ -233,7 +233,7 @@ impl ThisRuntime<'_> {
             }
         };
         let version = hmi.as_ref().map(HmiBundle::short_version);
-        match check_program_change(
+        let bindings = match check_program_change(
             payload,
             hmi,
             self.control_state.program_image().as_deref(),
@@ -241,12 +241,24 @@ impl ThisRuntime<'_> {
             self.hmi_access,
             &hmi_exchange(self.control_state).remote_values.catalogue(),
         ) {
+            ProgramCheck::Unreadable { status, body } => {
+                return Err(refused(status, body, version))
+            }
+            bindings => bindings,
+        };
+        if let Err(error) = check_deploy(bundle_root, payload) {
+            let body = json!({ "ok": false, "error": error.to_string() });
+            return Err(refused(200, body, version));
+        }
+        match bindings {
             ProgramCheck::Proceed { hmi, broken } => Ok(Admitted {
                 bundle_root,
                 hmi,
                 broken,
             }),
-            ProgramCheck::Refuse { status, body } => Err(refused(status, body, version)),
+            ProgramCheck::Unreadable { status, body } | ProgramCheck::Refuse { status, body } => {
+                Err(refused(status, body, version))
+            }
         }
     }
 }

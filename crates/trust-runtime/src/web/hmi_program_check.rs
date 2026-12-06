@@ -30,7 +30,12 @@ pub(super) enum ProgramCheck {
         hmi: Option<HmiBundle>,
         broken: Vec<Value>,
     },
-    /// Nothing changes; answer with this status and body.
+    /// The image that the deployment brings cannot be read, so nothing of it can be checked:
+    /// nothing changes; answer with this status and body before any other check.
+    Unreadable { status: u16, body: Value },
+    /// The HMI refuses the deployment, for the bindings it breaks or an updated bundle that does not
+    /// fit: nothing changes; answer with this status and body once every other check of the
+    /// deployment has passed (§16.4 item 6).
     Refuse { status: u16, body: Value },
 }
 
@@ -139,10 +144,10 @@ fn check_updated(
 
 /// The refusal of an image that cannot be read, of which nothing can be checked.
 fn unreadable(error: &dyn std::fmt::Display) -> ProgramCheck {
-    refuse(
-        422,
-        json!({ "ok": false, "error": format!("the program image cannot be read: {error}") }),
-    )
+    ProgramCheck::Unreadable {
+        status: 422,
+        body: json!({ "ok": false, "error": format!("the program image cannot be read: {error}") }),
+    }
 }
 
 fn refuse(status: u16, body: Value) -> ProgramCheck {

@@ -7029,9 +7029,11 @@ and `false` for every other task), and the browser offers Deploy Anyway. Its
 confirmation says that those bindings show as "not in running program"
 (specification 39 §11.1) until the runtime's HMI is updated, and it starts
 the refused request again, for the same project and runtime, with
-`accept_broken_bindings: true`. The runtime checks the bindings before the
-deployment's signature and its files (above), so a deployment that accepts
-them can still be refused for another reason. A project's HMI that does not
+`accept_broken_bindings: true`. The runtime judges the bindings last, after
+the deployment's signature, its files and the admission of its program
+(below), so a deployment that it refused for them has passed every other
+check, and once it accepts them it is refused only for what changed after
+the check. A project's HMI that does not
 fit the new program is not offered: its pages are repaired in the project,
 which is deployed again. The confirmation of Deploy names the project and the
 runtime, and says that the runtime's program stops and that the new program
@@ -7149,12 +7151,16 @@ Otherwise its reply is `{"ok": false, "error": <message>, "error_code":
 "resource_not_running"}`, with the message and the code that `program.install`
 gives for the same state, and a hung scan thread is refused as `program.install`
 refuses it. A refused deployment writes nothing. The refusal comes after the
-authorization and after the check of the active HMI's bindings against the program the
-deployment brings (specification 39 §16.4 item 6), which reads only that program and the HMI's
-files, so that a program that breaks bindings is answered with them whatever the state; it
-comes before the deployment's signature or any other file is read. A
-deployment that asks for a `restart` has that restart sent once the deployment
-is installed, which starts the new program (specification 34 STATE-08). A
+authorization and after the deployment's own checks, which it answers whatever
+the state, in the order that `POST /api/deploy/check` gives below: the active
+HMI's bindings against the program the deployment brings come last
+(specification 39 §16.4 item 6), as they do for `program.install`, so that a
+deployment refused for another reason is refused for that reason, and one that
+breaks bindings is answered with them. (6 December 2026, checklist G446: the
+bindings were judged before the deployment's signature and files, so a
+deployment that accepted its broken bindings could then be refused for its
+signature.) A deployment that asks for a `restart` has that restart sent once
+the deployment is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
 refusal, and a refused rollback changes no link. Its body, `{"restart":
@@ -7186,12 +7192,13 @@ It writes nothing, installs nothing and sends no restart. Its reply is
 deployment's status and body: `{"ok": false, "error": <message>}`, which for
 the HMI's bindings also lists them (`broken`) or the problems of an HMI bundle
 that comes with the program (`problems`, specification 39 §16.4 item 6). The
-refusals come from the project folder, its `runtime.toml` and `io.toml`, the
-deployment signature policy in force, the files that the deployment brings,
-the HMI's bindings, or the admission of the program image on this computer
-(specification 34 §5.1.1). A runtime without a project folder
-answers it with 400 and `project folder unavailable`, as it answers the
-deployment. A deployment can still be refused after a check that passed, when
+refusals come in this order: a runtime without a project folder, which answers
+with 400 and `project folder unavailable`, as it answers the deployment; an HMI
+bundle or a program image that cannot be read; the project folder and its
+`runtime.toml`; the deployment signature policy in force; its `io.toml`; the
+files that the deployment brings; the admission of the program image on this
+computer (specification 34 §5.1.1); and last the HMI's bindings. A deployment
+can still be refused after a check that passed, when
 something changes in between, while another deployment, install or rollback
 changes the project folder, or when the project folder or its program store
 cannot be written. (4 December 2026, checklist G420: the web IDE's
