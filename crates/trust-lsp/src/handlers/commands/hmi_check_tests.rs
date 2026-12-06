@@ -365,3 +365,98 @@ fn hmi_live_check_reads_a_method_command_under_the_projects_profile() {
     assert_eq!(page_problems(&root, page, false), Vec::new(), "the runtime's check");
     std::fs::remove_dir_all(root).expect("remove temp dir");
 }
+
+/// Specification 39 §7 item 1 and specification 10 §4.8 (checklist G475): the editor's variable
+/// picker and Tags list no variable marked `{attribute 'hide'}`, nor a `VAR` local of a block
+/// marked `{attribute 'hide_all_locals'}`, as the runtime's tree leaves them out, and a binding
+/// that names one still binds: the editor's live check and the runtime's check take it, and the
+/// quality warnings read it. Catches the editor's list that offered `gHidden`, `Main.secret`,
+/// `Main.fb.inHidden`, `Main.fb.hidden` and `Main.priv.inside`, and a fix that took them out of the
+/// declarations the checks read, which would refuse each binding as "not a variable of the
+/// program" and drop the unit warning of `Main.secret`.
+#[test]
+fn hmi_editor_lists_no_hidden_variable_and_a_binding_still_names_one() {
+    let root = temp_dir("trustlsp-hmi-hidden");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "VAR_GLOBAL\n    gShown : DINT := 1;\n    {attribute 'hide'}\n    gHidden : DINT := 2;\nEND_VAR\n\nFUNCTION_BLOCK FB_Hide\nVAR_INPUT\n    inShown : INT;\n    {attribute 'hide'}\n    inHidden : INT;\nEND_VAR\nVAR_OUTPUT\n    outCopy : INT;\nEND_VAR\nVAR\n    shown : INT := 3;\n    {attribute 'hide'}\n    hidden : INT := 4;\nEND_VAR\noutCopy := hidden;\nEND_FUNCTION_BLOCK\n\n{attribute 'hide_all_locals'}\nFUNCTION_BLOCK FB_Private\nVAR_INPUT\n    visibleIn : INT;\nEND_VAR\nVAR\n    inside : INT := 5;\nEND_VAR\ninside := inside + visibleIn;\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    fb : FB_Hide;\n    priv : FB_Private;\n    count : DINT := 0;\n    {attribute 'hide'}\n    secret : REAL := 7.5;\nEND_VAR\ncount := count + 1;\nfb();\npriv();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let root_uri = Url::from_directory_path(&root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri.clone()],
+        ..MockContext::default()
+    };
+    fn paths(nodes: &Value, out: &mut Vec<String>) {
+        for node in nodes.as_array().into_iter().flatten() {
+            out.push(node["path"].as_str().unwrap_or_default().to_string());
+            paths(&node["children"], out);
+        }
+    }
+    let listed = |answer: Option<Value>| -> Vec<String> {
+        let answer = answer.expect("an answer");
+        assert_eq!(answer["ok"], true, "{answer}");
+        let mut out = Vec::new();
+        paths(&answer["variables"], &mut out);
+        out.sort();
+        out
+    };
+    // By hand: the shown global, the program, its two blocks, `count`, and each block's members
+    // that no attribute hides: `FB_Hide`'s `inShown`, `outCopy` and `shown`, and `FB_Private`'s
+    // input `visibleIn`, which `hide_all_locals` does not hide, as it hides `VAR` locals only.
+    let mut expected: Vec<String> = [
+        "gShown",
+        "Main",
+        "Main.fb",
+        "Main.fb.inShown",
+        "Main.fb.outCopy",
+        "Main.fb.shown",
+        "Main.priv",
+        "Main.priv.visibleIn",
+        "Main.count",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    expected.sort();
+    assert_eq!(
+        listed(hmi_bindings_value_with_context(&context, vec![json!({ "authoring": true })])),
+        expected,
+        "the editor's picker and Tags"
+    );
+    assert_eq!(listed(hmi_bindings_value_with_context(&context, vec![])), expected, "the runtime's tree");
+    // By hand: each hidden variable is a single value, as a `value` display's value takes.
+    let page = value_page(&[
+        ("gHidden", "gHidden"),
+        ("secret", "Main.secret"),
+        ("inHidden", "Main.fb.inHidden"),
+        ("hidden", "Main.fb.hidden"),
+        ("inside", "Main.priv.inside"),
+    ]);
+    assert_eq!(page_problems(&root, &page, true), Vec::new(), "the editor's live check");
+    assert_eq!(page_problems(&root, &page, false), Vec::new(), "the runtime's check");
+    // By hand (§14.1): a number bound to a REAL without a unit is warned of, here the hidden
+    // `Main.secret`, named by the object's id, as it has no label.
+    let quality = hmi_quality::quality_value(
+        &context,
+        vec![json!({
+            "root_uri": root_uri.to_string(),
+            "page": { "objects": [{ "id": "secret", "type": "value", "size": [160, 48], "bind": { "value": { "path": "Main.secret" } } }], "cuts": [] },
+        })],
+    );
+    assert_eq!(quality["ok"], true, "{quality}");
+    let units: Vec<&Value> = quality["objects"]
+        .as_array()
+        .expect("object warnings")
+        .iter()
+        .filter(|warning| warning["kind"] == "unit")
+        .collect();
+    assert_eq!(
+        units,
+        [&json!({ "kind": "unit", "object": "secret", "message": "secret shows a REAL value without a unit. Add its unit, or choose No unit if the number has none." })],
+        "{quality}"
+    );
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}

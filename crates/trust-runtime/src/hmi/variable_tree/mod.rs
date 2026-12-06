@@ -59,6 +59,13 @@ pub struct VariableNode {
     /// built from a program's values or its image. Not sent to a client.
     #[serde(skip)]
     pub type_id: Option<TypeId>,
+    /// Whether the variable is hidden: marked `{attribute 'hide'}`, or a `VAR` local of a POU
+    /// marked `{attribute 'hide_all_locals'}` (specification 10 §4.8). Only a tree that
+    /// declarations built holds such a node, so that the binding checks resolve it, as a binding
+    /// that names it still binds; the editor's lists leave it out (§7 item 1), and a tree built
+    /// from a program's values does not list it. Not sent to a client.
+    #[serde(skip)]
+    pub hidden: bool,
 }
 
 /// What a variable holds.
@@ -164,6 +171,7 @@ impl TreeBuilder<'_> {
             children: Vec::new(),
             array: None,
             type_id: None,
+            hidden: false,
         };
         match value {
             Value::Instance(id) => self.instance(&mut node, *id, block, depth)?,

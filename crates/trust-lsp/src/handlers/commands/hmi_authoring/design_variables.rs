@@ -78,6 +78,7 @@ pub(in crate::handlers::commands) fn variables(
                 children: vec![],
                 array: None,
                 type_id: None,
+                hidden: false,
             });
             variables.len() - 1
         };
@@ -94,12 +95,42 @@ pub(in crate::handlers::commands) fn variables(
     Ok(variables)
 }
 
+/// The whole tree as JSON, hidden variables included, which the quality warnings read, as a
+/// binding that names a hidden variable still binds (specification 10 §4.8); each node that names
+/// no declared variable yet is marked `pending`.
 pub(in crate::handlers::commands) fn json(
     inputs: &ProjectInputs,
     index: &Declarations,
 ) -> Result<serde_json::Value, String> {
-    let mut value =
-        serde_json::to_value(variables(inputs, index)?).map_err(|error| error.to_string())?;
+    marked(variables(inputs, index)?, index)
+}
+
+/// The tree that the editor lists, its variable picker and its Tags (specification 39 §7 item 1),
+/// as [`json`] gives it but without the hidden variables (specification 10 §4.8), as the runtime's
+/// tree leaves them out.
+pub(in crate::handlers::commands) fn listed_json(
+    inputs: &ProjectInputs,
+    index: &Declarations,
+) -> Result<serde_json::Value, String> {
+    let mut nodes = variables(inputs, index)?;
+    leave_out_hidden(&mut nodes);
+    marked(nodes, index)
+}
+
+/// Leaves the hidden nodes out of `nodes`, with what they hold, at every depth.
+fn leave_out_hidden(nodes: &mut Vec<VariableNode>) {
+    nodes.retain(|node| !node.hidden);
+    for node in nodes {
+        leave_out_hidden(&mut node.children);
+        if let Some(array) = &mut node.array {
+            leave_out_hidden(&mut array.element.children);
+        }
+    }
+}
+
+/// `nodes` as JSON, each node that names no declared variable yet marked `pending`.
+fn marked(nodes: Vec<VariableNode>, index: &Declarations) -> Result<serde_json::Value, String> {
+    let mut value = serde_json::to_value(nodes).map_err(|error| error.to_string())?;
     fn mark(node: &mut serde_json::Value, index: &Declarations) {
         if node["path"]
             .as_str()
