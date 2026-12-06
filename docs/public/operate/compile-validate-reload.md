@@ -53,6 +53,16 @@ agents and editors from pushing an obviously broken program into a live
 runtime. In other words, hot reload is guarded by diagnostics instead of
 replacing the running program with a broken one.
 
+## When the change breaks HMI bindings
+
+A runtime that serves an HMI refuses an online change whose program no longer has a variable
+that the HMI shows: the reload fails with `hmi_bindings_broken`, names each binding by file,
+line and message, and the running program stays as it was. To change the program anyway, send
+the reload again with `accept_broken_bindings: true` (`runtime.reload` and
+`runtime.compile_reload` take it as a parameter, and the console as
+`/reload --accept-broken-bindings`). The result then lists the broken bindings, and the HMI
+shows them as "not in running program" until you deploy the HMI updated for the new program.
+
 ## Editor Path
 
 Humans usually take the same loop through:

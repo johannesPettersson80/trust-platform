@@ -231,12 +231,25 @@ pub(crate) fn format_payload(
     .context("serialize format payload")
 }
 
+/// The params of the `bytecode.reload` request that sends the program image `image` (specification
+/// 34, "Online change as a request"): its bytes in standard base64, and `accept_broken_bindings:
+/// true` when the caller accepts the bindings of the runtime's HMI that the new program breaks
+/// (specification 39 §16.4 item 6).
+pub(crate) fn reload_params(image: &[u8], accept_broken_bindings: bool) -> JsonValue {
+    let mut params = json!({ "bytes": BASE64_STANDARD.encode(image) });
+    if accept_broken_bindings {
+        params["accept_broken_bindings"] = JsonValue::Bool(true);
+    }
+    params
+}
+
 pub(crate) fn compile_reload_payload(
     workspace_root: &Path,
     project_root: &Path,
     sources_root: Option<&Path>,
     endpoint: Option<String>,
     token: Option<String>,
+    accept_broken_bindings: bool,
     issues_limit: Option<u64>,
 ) -> anyhow::Result<JsonValue> {
     let summary =
@@ -301,9 +314,7 @@ pub(crate) fn compile_reload_payload(
         endpoint,
         token,
         "bytecode.reload",
-        Some(json!({
-            "bytes": BASE64_STANDARD.encode(image),
-        })),
+        Some(reload_params(&image, accept_broken_bindings)),
     ) {
         Ok(control) => json!({
             "endpoint": control.endpoint,

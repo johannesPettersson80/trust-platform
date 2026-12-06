@@ -457,3 +457,69 @@ fn unknown_io_subcommand_is_visible_and_does_not_issue_request() {
     assert!(requests.lock().expect("lock request log").is_empty());
     finish_client(client, server);
 }
+
+/// The binding that the program of the `/reload` test breaks, as a runtime's reply lists it.
+fn reload_broken_level() -> serde_json::Value {
+    json!([{
+        "file": "hmi/pages/overview.toml",
+        "line": 11,
+        "message": "\"Main.Level\" is not a variable of the program",
+    }])
+}
+
+#[test]
+fn reload_accepting_broken_bindings_sends_it_and_lists_each_binding() {
+    // Specification 34 ("Online change as a request") and specification 39 §16.4 item 6: `/reload`
+    // sends the project's program image alone, and a refusal with `hmi_bindings_broken` shows the
+    // runtime's text and the command that accepts. `/reload --accept-broken-bindings` sends
+    // `accept_broken_bindings: true`, and the console shows `Reloaded.` and one line
+    // `broken <file>:<line>: <message>` for each binding that the reply lists, as `ctl install`
+    // prints them. Another argument sends nothing. Wrong behaviour: the flag is not sent, so the
+    // runtime refuses the change again; the console hides which bindings broke; or a mistyped
+    // flag changes the program without the acceptance.
+    let root = trust_test_support::unique_temp_path("trust-console-reload");
+    std::fs::create_dir_all(&root).expect("a project folder");
+    std::fs::write(root.join(crate::native::PROGRAM_IMAGE_FILE), b"image").expect("an image");
+    let refusal = "the online change would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; accept the broken bindings to change the program, then deploy the HMI updated for it";
+    let (mut client, requests, server) = scripted_client(vec![
+        json!({"ok": false, "error": refusal, "error_code": "hmi_bindings_broken", "result": {"broken": reload_broken_level()}}),
+        json!({"ok": true, "result": {"status": "reloaded", "broken": reload_broken_level()}}),
+    ]);
+    let mut state = state();
+    state.bundle_root = Some(root);
+
+    execute_command("/reload --accept", &mut client, &mut state).expect("a mistyped flag");
+    assert_eq!(
+        output_text(&state),
+        "Usage: /reload [--accept-broken-bindings]"
+    );
+    assert!(requests.lock().expect("lock request log").is_empty());
+
+    execute_command("/reload", &mut client, &mut state).expect("the refused change");
+    assert_eq!(
+        output_text(&state),
+        format!("{refusal}\nTo change the program anyway: /reload --accept-broken-bindings")
+    );
+    execute_command("/reload --accept-broken-bindings", &mut client, &mut state)
+        .expect("the accepted change");
+    assert_eq!(
+        output_text(&state),
+        "Reloaded.\nbroken hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program"
+    );
+
+    let sent: Vec<serde_json::Value> = requests
+        .lock()
+        .expect("lock request log")
+        .iter()
+        .map(|request| request["params"].clone())
+        .collect();
+    // `aW1hZ2U=` is the five bytes `image` in standard base64.
+    assert_eq!(
+        sent,
+        [
+            json!({"bytes": "aW1hZ2U="}),
+            json!({"bytes": "aW1hZ2U=", "accept_broken_bindings": true}),
+        ]
+    );
+    finish_client(client, server);
+}

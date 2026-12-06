@@ -141,7 +141,7 @@ pub(super) fn command_catalog(beginner: bool) -> Vec<CommandHelp> {
         },
         CommandHelp {
             cmd: "reload",
-            desc: "Reload program bytecode",
+            desc: "Change the running program online",
             beginner: false,
         },
         CommandHelp {

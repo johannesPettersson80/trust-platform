@@ -3,8 +3,6 @@ use std::io::{self, BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::Context;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
@@ -23,6 +21,9 @@ mod harness;
 mod issue_cap;
 #[path = "agent/mcp_provider.rs"]
 mod mcp_provider;
+#[cfg(test)]
+#[path = "agent/reload_tests.rs"]
+mod reload_tests;
 pub(crate) use issue_cap::bound_issue_lines;
 pub use mcp_provider::run_agent_serve_mcp;
 const JSON_RPC_VERSION: &str = "2.0";
@@ -441,6 +442,7 @@ impl AgentServer {
             sources_root.as_deref(),
             params.runtime.endpoint,
             params.runtime.token,
+            params.runtime.accept_broken_bindings,
             issues_limit,
         ) {
             Ok(payload) => payload,
@@ -479,9 +481,10 @@ impl AgentServer {
             params.endpoint,
             params.token,
             "bytecode.reload",
-            Some(json!({
-                "bytes": BASE64_STANDARD.encode(image),
-            })),
+            Some(crate::workflow::reload_params(
+                &image,
+                params.accept_broken_bindings,
+            )),
         )
         .map_err(AgentCommandError::from_anyhow)?;
         Ok(json!({
@@ -858,6 +861,11 @@ struct RuntimeReloadParams {
     sources_root: Option<String>,
     endpoint: Option<String>,
     token: Option<String>,
+    /// Accepts the bindings of the runtime's HMI that the new program breaks (specification 39
+    /// §16.4 item 6): the reload then runs, and its result lists them (`broken`). Without it, a
+    /// program that breaks one is refused with the bindings named.
+    #[serde(default)]
+    accept_broken_bindings: bool,
 }
 
 /// `runtime.compile_reload` — the runtime transaction params plus the
