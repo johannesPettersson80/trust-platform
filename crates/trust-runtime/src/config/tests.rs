@@ -4,7 +4,7 @@ use super::{
     RuntimeBundle, RuntimeConfig,
 };
 
-fn runtime_toml() -> String {
+pub(super) fn runtime_toml() -> String {
     r#"
 [bundle]
 version = 1

@@ -178,9 +178,25 @@ requires TLS whatever the URL's `sslmode` says, so a server that answers the
 SSLRequest with `N` faults persistence and is sent nothing more, and a URL with
 `sslmode=disable` is refused before any connection. (Until 4 December 2026,
 checklist G449b, the URL's default `sslmode`, `prefer`, went on without TLS
-after an `N`, and sent the login in plain text.) A SQL Server connection
-requires encryption whatever the URL's `Encrypt` says, and a SQL Server URL
-that sets the client's own trust is refused before any connection:
+after an `N`, and sent the login in plain text.) `tls` is `require` in each
+remote SQL backend's table. SQL Server's also takes `strict`, TDS 8.0's strict
+encryption (MS-TDS 3.2.5.1): the connection opens with the TLS handshake, which
+offers the ALPN protocol `tds/8.0`, and every TDS message, PRELOGIN among them,
+then travels over TLS. SQL Server 2022 and later take it. SQL Server speaks TLS
+1.3 only there, and negotiates it when TLS 1.3 is enabled on the server, TLS
+1.2 otherwise; over TLS 1.3 the connection offers the hybrid key exchange of
+specification 11, 6.9.6, first, and a server whose TLS library has ML-KEM
+negotiates it. Under `require` the connection is encrypted TDS 7.4, whose
+PRELOGIN packets carry the TLS handshake, and SQL Server negotiates TLS 1.2.
+`strict` in another backend's table, and any value but these two, is refused
+before services start. A SQL Server connection is encrypted as `tls` says
+whatever the URL's `Encrypt` says. The values that the client reads, `true`,
+`false`, `yes` and `no` in any case and `DANGER_PLAINTEXT`, change nothing, so
+a server that declines encryption faults persistence and is sent nothing more.
+A URL whose `Encrypt` the client cannot read, SqlClient's `Strict`, `Mandatory`
+and `Optional` among them, is refused before any connection with a message that
+names `tls`, whose summary the persistence status keeps. A SQL Server URL that
+sets the client's own trust is refused before any connection too:
 `TrustServerCertificate=true` would trust any certificate, and
 `TrustServerCertificateCA` a CA file beside `ca_cert_path`.
 `TrustServerCertificate=false` is accepted. The URL is read as the SQL Server

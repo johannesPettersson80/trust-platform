@@ -238,8 +238,14 @@ signed with RSA or ECDSA and SHA-256 or SHA-384, or with RSA and SHA-512, as
 the commands above sign it. A certificate signed otherwise, such as with ECDSA
 and SHA-512, RSA-PSS or Ed25519, gets SCRAM-SHA-256 without that binding.
 
-SQL Server connections use encrypted TDS 7.4, over which SQL Server speaks TLS
-1.2 only, so they negotiate classical ECDHE.
+SQL Server connections with `tls = "require"` use encrypted TDS 7.4, over
+which SQL Server speaks TLS 1.2 only, so they negotiate classical ECDHE. With
+`tls = "strict"`, TDS 8.0's strict encryption for SQL Server 2022 and later,
+they negotiate TLS 1.3 when the server allows it and offer the hybrid first; a
+server whose TLS library has no ML-KEM negotiates X25519, as SQL Server 2025 on
+Linux did with the OpenSSL 3.0 of its Ubuntu 22.04 image, and a server that
+allows only TLS 1.2 negotiates classical ECDHE ([SQL
+Server](openot-database-sqlserver.md)).
 
 ## Inspect and operate
 

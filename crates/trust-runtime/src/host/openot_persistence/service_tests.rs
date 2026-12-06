@@ -149,7 +149,7 @@ fn service_rejects_missing_database_ca_before_worker_start() {
 fn service_rejects_a_sql_server_ca_file_named_otherwise_than_it_reads_before_worker_start() {
     use crate::config::{
         OpenOtMySqlPersistenceConfig, OpenOtPersistenceBackend, OpenOtPersistenceConfig,
-        OpenOtPersistenceTlsMode, OpenOtSqlServerPersistenceConfig,
+        OpenOtPersistenceTlsMode, OpenOtSqlServerPersistenceConfig, OpenOtSqlServerTlsMode,
     };
 
     let root = trust_test_support::unique_temp_path(&format!(
@@ -178,7 +178,7 @@ fn service_rejects_a_sql_server_ca_file_named_otherwise_than_it_reads_before_wor
             sqlserver: Some(OpenOtSqlServerPersistenceConfig {
                 connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_CA_NAME_URL".into(),
                 schema: "trust_logging".into(),
-                tls: OpenOtPersistenceTlsMode::Require,
+                tls: OpenOtSqlServerTlsMode::Require,
                 ca_cert_path: Some("database-ca.cer".into()),
             }),
             ..OpenOtPersistenceConfig::default()
