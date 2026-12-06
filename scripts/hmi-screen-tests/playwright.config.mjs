@@ -2,7 +2,9 @@
 // against the tank-level example in simulation, tutorial 24's alarm journey against a tank-level
 // runtime of its own, room heating's Try it steps 1 and 4 against that example, the role locks
 // against the equipment example, and its alarm actions on an equipment runtime of their own; the
-// reference page compares the drawing with its approved screenshots. CHROMIUM may name a browser of
+// reference page compares the drawing with its approved screenshots. The Web IDE's start and status
+// bar (specification 11, "Unified Web IDE editor start and status bar contract") run against a
+// tank-level runtime of their own, whose project lies in a long path. CHROMIUM may name a browser of
 // its own.
 import { defineConfig } from "@playwright/test";
 
@@ -17,6 +19,8 @@ const ROOM_HEATING_PORT = Number(process.env.HMI_SCREEN_ROOM_HEATING_PORT || 184
 const ROOM_HEATING_CONTROL_PORT = Number(process.env.HMI_SCREEN_ROOM_HEATING_CONTROL_PORT || 19486);
 const ALARM_ACTIONS_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_PORT || 18487);
 const ALARM_ACTIONS_CONTROL_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_CONTROL_PORT || 19487);
+const WEB_IDE_PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
+const WEB_IDE_CONTROL_PORT = Number(process.env.HMI_SCREEN_WEB_IDE_CONTROL_PORT || 19488);
 
 export default defineConfig({
   testDir: "tests",
@@ -86,6 +90,13 @@ export default defineConfig({
       // Room heating's Try it steps start, trip and recover the plant on a runtime of their own.
       command: `node serve-example.mjs room_heating ${ROOM_HEATING_PORT} ${ROOM_HEATING_CONTROL_PORT}`,
       url: `http://127.0.0.1:${ROOM_HEATING_PORT}/hmi/overview`,
+      timeout: 240_000,
+      reuseExistingServer: false,
+    },
+    {
+      // The Web IDE's tests open, create and delete files in a project of their own.
+      command: `node serve-example.mjs hmi_tank_level ${WEB_IDE_PORT} ${WEB_IDE_CONTROL_PORT} web-ide`,
+      url: `http://127.0.0.1:${WEB_IDE_PORT}/ide`,
       timeout: 240_000,
       reuseExistingServer: false,
     },

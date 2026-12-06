@@ -274,8 +274,12 @@ function formatTimestampMs(value) {
   return new Date(asNumber).toLocaleTimeString();
 }
 
+/** Shows `text` as the last status message. Its tooltip holds the whole message, which the status bar
+ * cuts with an ellipsis when it is longer than its space (specification 11, "Unified Web IDE editor
+ * start and status bar contract"). */
 function setStatus(text) {
   el.statusText.textContent = text;
+  el.statusText.title = text;
 }
 
 function bumpTelemetry(key, amount = 1) {
@@ -852,7 +856,7 @@ async function bootstrapUiMode() {
   }
 
   if (el.statusText) {
-    el.statusText.textContent = "Standalone mode: runtime not connected";
+    setStatus("Standalone mode: runtime not connected");
   }
 }
 
@@ -949,11 +953,8 @@ async function bootstrap() {
   } catch (error) {
     bumpTelemetry("bootstrap_failures");
     const reason = String(error?.message || error);
-    if (reason.toLowerCase().includes("too many active ide sessions")) {
-      setStatus("IDE bootstrap failed: session limit reached. Close inactive tabs or restart runtime.");
-    } else {
-      setStatus(`IDE bootstrap failed: ${reason}`);
-    }
+    setStatus(`IDE bootstrap failed: ${reason}`);
+    showStartFailure(reason);
     updateSaveBadge("err", "error");
     flushFrontendTelemetry().catch(() => {});
   }

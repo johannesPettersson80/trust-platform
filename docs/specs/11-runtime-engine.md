@@ -6798,6 +6798,41 @@ preserve the documented realtime-link fields. Removed legacy fleet mutation
 routes remain not found rather than forwarding to a current Runtime Cloud
 operation.
 
+###### Unified Web IDE editor start and status bar contract
+
+The editor area opens no file by itself. When the IDE starts, opens a project
+or creates one, it shows the editors that were open in that project when this
+browser last showed it: their tabs in their order, with the one that was active
+shown again. A file that no longer exists or can no longer be read is left out,
+and with no editor left the area shows the welcome panel. The browser keeps
+these editors for each project as view state, as VS Code keeps the editors of
+each folder it opens, and the server stores nothing of them. A file that a
+build writes, such as `build/build.json`, opens only when the user opens it.
+Renaming or moving a file keeps its tab under its new path. Deleting the
+active file shows the last tab of the other open editors, or the welcome panel
+when none is left. (6 December 2026, checklist G444: the IDE opened the first
+file of the project in alphabetical order, the build report of a project that
+had been built.)
+
+A start that fails replaces the welcome panel with its reason and a Try again
+action, which loads the IDE again. The reason is the server's error as it
+answered, for example the refusal of local authentication with its hint, or the
+IDE's own message when its editor modules cannot load. The welcome panel's
+actions, which need a session, are not offered. (6 December 2026, checklist
+G431: the reason showed only in the status line, beside a welcome panel whose
+actions could not work.)
+
+The status bar is one row of three groups: the connection, the editing mode
+and the project's path on the left; the runtime's state and the last status
+message in the middle; the program sync badge, the latency and the draft state
+on the right. Each item keeps its text on one line. When the row is too short,
+the project's path gives way first: it is cut in its middle, so that its start
+and the project's folder stay in view, and its tooltip holds the whole path. A
+status message longer than its space ends in an ellipsis, with the whole
+message in its tooltip. Below 760 px the three groups stack, each on a row of
+its own. (6 December 2026, checklist G445: with a long path the connection
+pill and the runtime's state broke onto two and three lines.)
+
 ###### Unified Web IDE hardware and settings interaction contract
 
 The `Hardware` and `Settings` tabs are rendered operator surfaces, not

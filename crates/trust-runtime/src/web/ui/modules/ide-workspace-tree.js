@@ -272,7 +272,7 @@ function applyProjectSelection(selection) {
     const projectName = projectPath ? projectPath.split("/").filter(Boolean).pop() || projectPath : "";
     el.ideTitle.textContent = projectName || "truST IDE";
   }
-  el.statusProject.textContent = state.activeProject || "--";
+  renderStatusProject(state.activeProject);
   if (state.activeProject) {
     const shortName = state.activeProject.split("/").filter(Boolean).pop() || state.activeProject;
     el.scopeNote.textContent = shortName;
@@ -519,6 +519,18 @@ async function doOpenProject(pathStr) {
   await bootstrapFiles();
 }
 
+/** The project's path in the status bar, in two parts: the start, which gives way first when the
+ * bar is short, and the project's folder, which stays; the tooltip holds the whole path
+ * (specification 11, "Unified Web IDE editor start and status bar contract"). */
+function renderStatusProject(path) {
+  const text = path || "--";
+  const cut = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
+  const [head, tail] = el.statusProject.children;
+  head.textContent = cut > 0 ? text.slice(0, cut) : "";
+  tail.textContent = cut > 0 ? text.slice(cut) : text;
+  el.statusProject.title = path || "";
+}
+
 async function openProjectFlow() {
   openProjectPanel();
 }
@@ -553,9 +565,7 @@ async function bootstrapFiles() {
   state.tree = Array.isArray(result.tree) ? result.tree : [];
   state.files = flattenFiles(state.tree, []).sort((a, b) => a.localeCompare(b));
   renderFileTree();
-  if (!state.activePath && state.files.length > 0) {
-    await openFile(state.files[0]);
-  } else if (!state.activePath) {
-    renderBreadcrumbs(null);
+  if (!state.activePath) {
+    await restoreOpenEditors();
   }
 }
