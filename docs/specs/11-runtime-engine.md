@@ -2905,6 +2905,12 @@ needed by the change before replacing live execution state:
 An image holds one resource (specification 44 NX-03), so a change names none;
 the runtime keeps its resource identity.
 
+Before a reload request is queued, a runtime that serves an HMI checks the new
+program against the bindings of its active bundle (specification 39 §16.4 item
+6; specification 34, "Online change as a request"): a program that breaks one
+is refused with `hmi_bindings_broken`, and nothing is queued, unless the request
+accepts the broken bindings, which the reply of the applied change then lists.
+
 A reload request waits up to five seconds for the resource to take it. If the
 resource has not started applying the request by then, the request is withdrawn
 and never applied, and the reply reports the timeout; once the resource has
@@ -4691,9 +4697,10 @@ Every accepted or denied control operation attempts to emit its audit record.
 If the audit sink is unavailable, the request retains its normal semantic
 result and audit identity, and the runtime emits an `AuditDropped` event; it
 must not pretend durable audit succeeded. The record of an installation
-(`program.install`) that accepted bindings of the HMI as broken lists them
-(`accepted_broken_bindings`, each with file, line and message), as its reply
-does (specification 39 §16.4 item 6); a refused one names them in its error. A
+(`program.install`) or an online change (`bytecode.reload`) that accepted
+bindings of the HMI as broken lists them (`accepted_broken_bindings`, each with
+file, line and message), as its reply does (specification 39 §16.4 item 6); a
+refused one names them in its error. A
 request for a compiled-out or disabled feature returns the stable code
 `feature_disabled` and emits a `FeatureDisabled` event.
 

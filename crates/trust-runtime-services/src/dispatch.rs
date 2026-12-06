@@ -25,7 +25,7 @@ use crate::debug::{answer as answer_debug, is_debug_operation};
 use crate::events::{wall_time, RuntimeEvent};
 use crate::identify;
 use crate::live_values::{io_requests, var_requests};
-use crate::loading::{deployment_hold, firmware_install, program_install};
+use crate::loading::{deployment_hold, firmware_install, hmi_bindings, program_install, reload};
 use crate::method_call;
 use crate::ports::{AuditRecord, ControlHost};
 use crate::protocol::{
@@ -362,14 +362,14 @@ fn audited<H: ControlHost>(
 }
 
 /// The details that the audit record of `request` takes from its reply `response`, where the host
-/// gives none: the bindings of the HMI that an installation accepted as broken (specification 11,
-/// "Runtime control audit and debug projection").
+/// gives none: the bindings of the HMI that an installation or an online change accepted as broken
+/// (specification 11, "Runtime control audit and debug projection").
 fn reply_details(
     request: &ControlRequest,
     response: &ControlResponse,
 ) -> Option<serde_json::Value> {
     match request.r#type.as_str() {
-        "program.install" => program_install::audit_details(response),
+        "program.install" | reload::OPERATION => hmi_bindings::audit_details(response),
         _ => None,
     }
 }

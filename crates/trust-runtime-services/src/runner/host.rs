@@ -787,20 +787,21 @@ impl<P: RunnerPlatform, C: MonotonicClock> RecordsPort for RunnerHost<'_, P, C> 
 impl<P: RunnerPlatform, C: MonotonicClock> RunnerHost<'_, P, C> {
     /// `bytecode.reload` on a loop that can change its program online (specification 34 §11.3): the
     /// shared rule admits the request ([`reload::admit`]), and the change is queued for the program's
-    /// next boundary. The reply built here is `reloaded`, which the loop holds and writes when the
-    /// change is applied; a failure replaces it (the loop's `finish_change`). A loop that has no
-    /// program to change refuses with the reason it has none.
+    /// next boundary. The reply built here is `reloaded`, with the bindings of the HMI that the change
+    /// accepted as broken ([`reload::reloaded`]), which the loop holds and writes when the change is
+    /// applied; a failure replaces it (the loop's `finish_change`). A loop that has no program to
+    /// change refuses with the reason it has none.
     fn queue_online_change(&self, request: &ControlRequest) -> ControlResponse {
         let id = request.id;
-        let program = match reload::admit(id, request.params.clone(), self) {
-            Ok(program) => program,
+        let change = match reload::admit(id, request.params.clone(), self) {
+            Ok(change) => change,
             Err(refusal) => return refusal,
         };
         if let Some(reason) = self.program.missing_program() {
             return no_installed_program(id, reason);
         }
-        match self.change.begin(program) {
-            Ok(()) => ControlResponse::ok(id, serde_json::json!({"status": "reloaded"})),
+        match self.change.begin(change.program) {
+            Ok(()) => reload::reloaded(id, &change.broken),
             Err(refusal) => ControlResponse::error(id, refusal),
         }
     }
