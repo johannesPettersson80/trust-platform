@@ -375,6 +375,26 @@ impl<'a> Owner<'a> {
         false
     }
 
+    /// Its input, output or in-out `name`, where it or a type it extends declares it.
+    pub(in crate::native) fn declared_param(
+        self,
+        types: &Types<'a>,
+        name: &str,
+    ) -> Option<&'a Param> {
+        let mut owner = Some(self);
+        while let Some(current) = owner {
+            if let Some(param) = current
+                .params()
+                .iter()
+                .find(|param| param.name.eq_ignore_ascii_case(name))
+            {
+                return Some(param);
+            }
+            owner = current.base_name().and_then(|base| types.owner(base));
+        }
+        None
+    }
+
     /// Whether its variable `name`, an input or output of a function block included, is hidden from
     /// the lists a reader browses, where it or a type it extends declares it (specification 10 §4.8).
     pub(in crate::native) fn declares_hidden(self, types: &Types<'a>, name: &str) -> bool {

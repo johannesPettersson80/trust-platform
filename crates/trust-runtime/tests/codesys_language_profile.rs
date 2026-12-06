@@ -21,6 +21,8 @@ mod mixed_comparisons;
 mod noinit;
 #[path = "codesys_language_profile/online_change_calls.rs"]
 mod online_change_calls;
+#[path = "codesys_language_profile/reference_inputs.rs"]
+mod reference_inputs;
 #[path = "codesys_language_profile/reference_text.rs"]
 mod reference_text;
 #[path = "codesys_language_profile/string_byte_pointers.rs"]

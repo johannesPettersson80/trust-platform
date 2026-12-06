@@ -345,6 +345,13 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                             .checker
                             .is_contextual_char_literal(param.type_id, &arg.expr);
                     if self.checker.is_assignable(param.type_id, arg_type) || context_literal {
+                        self.checker.check_reference_input_argument(
+                            &param.name,
+                            param.type_id,
+                            &arg.expr,
+                            arg_type,
+                            arg.range,
+                        );
                         self.checker.check_string_literal_assignment(
                             param.type_id,
                             &arg.expr,

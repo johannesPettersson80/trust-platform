@@ -110,6 +110,11 @@ re-check them against this rule when touched.
     assignment and arguments use the referenced value. Assigning a reference to
     a reference still rebinds it, `REF=` rebinds explicitly, and a `POINTER TO`
     still needs `^`.
+  - Referencing is implicit in the same way: an argument that is a value binds
+    a `REFERENCE TO` input to the variable it names, as CODESYS's
+    `fbDoIt(riInput := iValue)` binds it (`ADR(iValue)` in pointer notation),
+    and a value assigned to a reference input in its POU writes the variable
+    the input names (specification 06 §3.1, specification 02 §4.4).
   - Implicit dereferencing contradicts the explicit dereferencing required.
 - Impact:
   - The same source fails on the default rules and on a strictly conforming
