@@ -32,6 +32,8 @@ mod pipe_tests;
 #[cfg(test)]
 mod running_configured_tests;
 #[cfg(test)]
+mod running_hand_written_tests;
+#[cfg(test)]
 mod running_property_tests;
 #[cfg(test)]
 pub(crate) mod running_tests;

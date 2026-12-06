@@ -304,11 +304,16 @@ fn start_inner(
         service.clone().start_sampler(move || sampled.snapshot());
         service
     });
+    // One restart signal for the runner and the control requests, as `trust-runtime run` wires it:
+    // a restart that a request queues is the one that the scan thread carries out (specification
+    // 34 STATE-08).
+    let pending_restart = Arc::new(Mutex::new(None));
     let handle = ResourceRunner::new(
         harness.into_runtime(),
         StdClock::new(),
         trust_runtime::value::Duration::from_millis(10),
     )
+    .with_restart_signal(Arc::clone(&pending_restart))
     .spawn("hmi-display-test")
     .expect("the resource starts");
     let state = Arc::new(ControlState {
@@ -335,7 +340,7 @@ fn start_inner(
         io_snapshot: Arc::new(Mutex::new(None)),
         io_snapshot_seen_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         deployment_hold: Default::default(),
-        pending_restart: Arc::new(Mutex::new(None)),
+        pending_restart,
         auth_token: Arc::new(Mutex::new(auth_token.map(SmolStr::new))),
         control_requires_auth: auth_token.is_some(),
         control_mode: Arc::new(Mutex::new(ControlMode::Debug)),
