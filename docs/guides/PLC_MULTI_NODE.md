@@ -39,6 +39,14 @@ Expected outcome:
 - the runtimes that advertise themselves with mDNS are listed, with their names
 
 The browser IDE's Online panel lists the runtimes that its runtime discovered.
+To connect the IDE to another runtime, click the connection button at the left
+of the status bar ("Offline" or "ONLINE") and choose **Connect** next to a
+runtime under **Discovered Runtimes**, or type its address under **Manual
+Connection**: a host name or an IP address with the web port in its own field,
+`address:port`, or an `http://` or `https://` URL. The IDE's runtime checks the
+address and asks that runtime for its status; an address with a path, a query
+or a user name is refused, and the dialog names the forms it takes. **Recent**
+lists the runtimes that the IDE connected to.
 A runtime also finds its mesh peers: `trust-runtime discover --only
 trust_runtime --endpoint <a runtime's control endpoint>` searches from inside
 that runtime (Tutorial 15, step 7).

@@ -2,6 +2,7 @@
 
 #![allow(missing_docs)]
 
+use super::runtime_web_origin::{own_origin, typed_runtime_address};
 use super::*;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -189,24 +190,36 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
-        // A runtime's web origin and nothing more: a path, a query or a fragment would send the
-        // probe's request to another route than `/api/control` (checklist G427).
-        let Some(target) = runtime_web_origin(&payload.url) else {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid url" }).to_string())
-                    .with_status_code(400);
-            let _ = request.respond(response);
+        // The address and the port as a user typed them, which must name a runtime's web origin
+        // and nothing more: a path, a query or a fragment would send the probe's request to
+        // another route than `/api/control` (checklists G427 and U22).
+        let address = typed_runtime_address(&payload.url, &payload.port);
+        let Some(target) = proxy_target_origin(&address) else {
+            let _ = request.respond(aux_json_response(
+                400,
+                json!({ "ok": false, "error": "invalid url", "hint": PROBE_ADDRESS_HINT }),
+            ));
             return AuxRouteOutcome::Handled;
         };
-        let probe = probe_remote_runtime(
+        let host = header_value(&request, "Host");
+        if let Some(origin) = own_origin(&address, ctx.web_tls_enabled, host.as_deref()) {
+            let _ = request.respond(aux_json_response(
+                200,
+                json!({ "ok": true, "origin": origin, "this_runtime": true }),
+            ));
+            return AuxRouteOutcome::Handled;
+        }
+        let mut probe = probe_remote_runtime(
             ctx.peer_tls,
             target.as_str(),
             payload.username.trim(),
             payload.password.as_str(),
         );
-        let response = Response::from_string(probe.to_string())
-            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-        let _ = request.respond(response);
+        if let Some(answer) = probe.as_object_mut() {
+            answer.insert("origin".to_owned(), json!(target));
+            answer.insert("this_runtime".to_owned(), json!(false));
+        }
+        let _ = request.respond(aux_json_response(200, probe));
         return AuxRouteOutcome::Handled;
     }
     if *method == Method::Post && url == "/api/control/proxy" {
@@ -568,11 +581,18 @@ struct ControlProxyRequest {
     auth_basic: Option<ProxyBasicAuth>,
 }
 
-/// One `/api/probe` request: the runtime to probe and the credentials its control endpoint needs
-/// (specification 11, runtime discovery).
+/// What a refused probe's answer says that its `url` and `port` may name.
+const PROBE_ADDRESS_HINT: &str =
+    "give a host name or an IP address, with an optional port such as \
+     192.168.1.20:8080, or an http:// or https:// URL without a path";
+
+/// One `/api/probe` request: the runtime to probe, by the address and the port that a user typed,
+/// and the credentials its control endpoint needs (specification 11, runtime discovery).
 #[derive(Debug, Deserialize)]
 struct ProbeRequest {
     url: String,
+    #[serde(default)]
+    port: String,
     #[serde(default)]
     username: String,
     #[serde(default)]
