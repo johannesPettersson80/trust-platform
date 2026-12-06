@@ -13,7 +13,7 @@ use trust_runtime_core::deployment::DeviceDescriptor;
 use trust_runtime_core::fault::FaultSite;
 use trust_runtime_core::memory::{Generation, InstanceId};
 use trust_runtime_core::native::fault_place::fault_place;
-use trust_runtime_core::ports::WallClock;
+use trust_runtime_core::ports::{MonotonicInstant, WallClock};
 use trust_runtime_services::access::{AccessRole, AuthFailure, PairingService};
 use trust_runtime_services::capabilities::LastReset;
 use trust_runtime_services::cycle_step::{StepOutcome, StepRefusal, StepRequest};
@@ -27,6 +27,7 @@ use trust_runtime_services::live_values::queues::{
 };
 use trust_runtime_services::live_values::var_requests::VariableQueuePort;
 use trust_runtime_services::live_values::RequestQueueFull;
+use trust_runtime_services::loading::deployment_hold::DeploymentHold;
 use trust_runtime_services::method_call::{MethodCall, MethodCallRefusal};
 use trust_runtime_services::metrics::RuntimeMetricsSnapshot;
 use trust_runtime_services::ports::{
@@ -524,6 +525,15 @@ impl RecordsPort for ControlState {
         use_identify: impl FnOnce(&mut dyn IdentifyState) -> R,
     ) -> Option<R> {
         self.identify.with_identify(use_identify)
+    }
+
+    /// The runtime's one deployment hold, which the web interface's deployment and rollback check
+    /// too (specification 34 §11.2, "The deployment hold").
+    fn with_deployment_hold<R>(
+        &self,
+        use_hold: impl FnOnce(&mut DeploymentHold, MonotonicInstant) -> R,
+    ) -> Option<R> {
+        Some(self.deployment_hold.with(use_hold))
     }
 
     /// The project folder is the program store `program.install` commits to (specification 34

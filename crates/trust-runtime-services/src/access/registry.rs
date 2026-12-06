@@ -404,6 +404,16 @@ pub(super) const OPERATION_POLICIES: &[OperationPolicy] = &[
     ),
     operation("shutdown", RolePolicy::Fixed(AccessRole::Admin), false),
     operation(
+        "deployment.hold",
+        RolePolicy::Fixed(AccessRole::Admin),
+        false,
+    ),
+    operation(
+        "deployment.release",
+        RolePolicy::Fixed(AccessRole::Admin),
+        false,
+    ),
+    operation(
         "bytecode.reload",
         RolePolicy::Fixed(AccessRole::Admin),
         false,

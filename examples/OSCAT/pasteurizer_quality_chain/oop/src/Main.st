@@ -98,22 +98,22 @@ END_FUNCTION_BLOCK
 
 (* Milk: 72.0 °C for 15 s, so at most 200 l/min through the tube. *)
 FUNCTION_BLOCK MilkPasteurizer EXTENDS BasePasteurizerTemplate
-METHOD PUBLIC RequiredTemperature : REAL
+METHOD PUBLIC OVERRIDE RequiredTemperature : REAL
 RequiredTemperature := REAL#72.0;
 END_METHOD
 
-METHOD PUBLIC RequiredHoldSeconds : INT
+METHOD PUBLIC OVERRIDE RequiredHoldSeconds : INT
 RequiredHoldSeconds := INT#15;
 END_METHOD
 END_FUNCTION_BLOCK
 
 (* Cream: 75.0 °C for 20 s, so at most 150 l/min through the tube. *)
 FUNCTION_BLOCK CreamPasteurizer EXTENDS BasePasteurizerTemplate
-METHOD PUBLIC RequiredTemperature : REAL
+METHOD PUBLIC OVERRIDE RequiredTemperature : REAL
 RequiredTemperature := REAL#75.0;
 END_METHOD
 
-METHOD PUBLIC RequiredHoldSeconds : INT
+METHOD PUBLIC OVERRIDE RequiredHoldSeconds : INT
 RequiredHoldSeconds := INT#20;
 END_METHOD
 END_FUNCTION_BLOCK

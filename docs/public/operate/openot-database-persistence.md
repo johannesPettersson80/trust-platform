@@ -228,8 +228,9 @@ dates. A server's
 `internal_error` alert, a failure of the server itself, is retried as well
 (`TLS server internal error`), as is a message that the runtime or the server
 cannot decrypt or verify, which happens when it was corrupted in the network
-(`TLS message corrupted`). SQL Server's client reports all of these as one
-error, so a SQL Server connection faults at once on them too.
+(`TLS message corrupted`). SQL Server's client passes these failures on only
+as a message's text, which the runtime does not rely on, so a SQL Server
+connection faults at once on them too.
 
 PostgreSQL binds SCRAM-SHA-256-PLUS authentication to the server's certificate
 (`tls-server-end-point`) when the server offers it and the certificate is

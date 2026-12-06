@@ -143,10 +143,38 @@ A function block declaring `EXTENDS BaseFb` automatically gets every method,
 property, and variable of `BaseFb`. The subclass can add new methods, override
 existing ones, and call the parent's version with `SUPER^.Method()`.
 
+An override says `OVERRIDE` after its access specifier and keeps the base
+method's inputs, result and access specifier. In the OSCAT example
+`mixed_vendor_vfd_adapter` each maker's adapter overrides the mask that
+`VendorDriveAdapter` reads its drive's status word with (shortened):
+
+```st
+FUNCTION_BLOCK VendorDriveAdapter
+METHOD PUBLIC RunningMask : WORD
+RunningMask := WORD#0;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK DanfossFc302Adapter EXTENDS VendorDriveAdapter
+METHOD PUBLIC OVERRIDE RunningMask : WORD
+RunningMask := WORD#16#0800;
+END_METHOD
+END_FUNCTION_BLOCK
+```
+
+A method named like a base method without `OVERRIDE` is an error, as IEC
+61131-3 asks for the keyword. Under a CODESYS `vendor_profile` the name alone
+overrides, as in CODESYS, which has no such keyword. A `FINAL` method cannot be
+overridden, and a `FINAL` function block cannot be extended. An `ABSTRACT`
+function block cannot be instantiated: it is a base for others, and a block
+that extends it implements each of its `ABSTRACT` methods unless it is
+`ABSTRACT` too.
+
 Used in OSCAT OOP for two cases:
 
-- **Adapter base class** plus vendor-specific subclasses (`AbbAcs580Adapter`
-  base, `DanfossFc302Adapter EXTENDS AbbAcs580Adapter`).
+- **Adapter base class** plus vendor-specific subclasses (`VendorDriveAdapter`
+  base, `AbbAcs580Adapter`, `DanfossFc302Adapter` and `SiemensG120Adapter`
+  extending it).
 - **Template Method base class** that defines a workflow with overridable
   hooks.
 

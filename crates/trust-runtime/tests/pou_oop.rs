@@ -34,7 +34,7 @@ FUNCTION_BLOCK DerivedFb EXTENDS BaseFb
 VAR PUBLIC
     extra : INT := INT#3;
 END_VAR
-METHOD PUBLIC GetCount : INT
+METHOD PUBLIC OVERRIDE GetCount : INT
 GetCount := count + extra;
 END_METHOD
 METHOD PUBLIC GetSuper : INT
@@ -430,7 +430,7 @@ VAR_OUTPUT
     m : INT;
 END_VAR
 SUPER^();
-METHOD PUBLIC Advance
+METHOD PUBLIC OVERRIDE Advance
 SUPER^.Advance();
 THIS^.n := THIS^.n + 10;
 m := THIS^.n;
@@ -459,6 +459,9 @@ END_PROGRAM
     harness.assert_eq("m", 11i16);
     harness.assert_eq("runs", 1i16);
 }
+
+#[path = "pou_oop/abstract_methods.rs"]
+mod abstract_methods;
 
 #[path = "pou_oop/instance_copies.rs"]
 mod instance_copies;

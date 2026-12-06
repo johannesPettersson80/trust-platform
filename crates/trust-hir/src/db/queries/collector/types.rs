@@ -1,11 +1,11 @@
 use super::const_utils::*;
+use super::type_name_scopes::declaring_scopes;
 use super::*;
 use crate::attributes::declares_attribute;
 use crate::db::diagnostics::{
     ambiguous_type_message, is_expression_kind, resolve_pending_types_with_table,
 };
 use crate::semantic::{QualifiedName, SemanticOutcome, SemanticRole, LEGACY_UNKNOWN_TYPE_ID};
-use crate::symbols::UsingResolution;
 use crate::types::{checked_string_length, ArrayDimensionExt, StructField, UnionVariant};
 
 impl SymbolCollector<'_> {
@@ -256,45 +256,17 @@ impl SymbolCollector<'_> {
             .register_type(qualified_name.clone(), carrier_type)
     }
 
+    /// The type that the qualified name `parts`, as written, names in another file of the project.
     fn resolve_project_type_path_outcome(
         &mut self,
         parts: &[SmolStr],
         range: Option<TextRange>,
     ) -> SemanticOutcome<TypeId> {
-        for candidate in self.project_type_candidates(parts) {
-            if let Some(outcome) = self.import_project_type(&candidate, range) {
-                return outcome;
-            }
-        }
-
-        SemanticOutcome::Unknown {
-            name: qualified_name_from_parts(parts),
-            range,
-        }
-    }
-
-    pub(super) fn diagnose_project_type_import_cycle(
-        &mut self,
-        candidate: &SmolStr,
-        range: Option<TextRange>,
-    ) {
-        let should_emit = !self
-            .diagnosed_project_type_import_failures
-            .contains(candidate);
-        for active in self.importing_project_types.iter() {
-            self.diagnosed_project_type_import_failures
-                .insert(active.clone());
-        }
-        self.diagnosed_project_type_import_failures
-            .insert(candidate.clone());
-
-        if should_emit {
-            self.diagnostics.error(
-                DiagnosticCode::CyclicDependency,
-                range.unwrap_or_else(|| TextRange::empty(0.into())),
-                format!("cyclic project type import involving '{}'", candidate),
-            );
-        }
+        self.import_project_type(&qualified_name_string(parts))
+            .unwrap_or_else(|| SemanticOutcome::Unknown {
+                name: qualified_name_from_parts(parts),
+                range,
+            })
     }
 
     pub(super) fn import_project_data_type(
@@ -325,7 +297,23 @@ impl SymbolCollector<'_> {
         };
         let (_, namespace_parts) = split_imported_type_name(qualified_name)?;
         let previous_namespace = self.namespace_override.replace(namespace_parts);
+        // Its members' types and its base are named where it is declared, through its own file's
+        // `USING` directives (specification 04 §9, rule 5; checklist G440).
+        let previous_scopes = self.declaring_scopes.replace(declaring_scopes(decl));
+        // The declaring file reports each fault of the declaration, at its place there; what
+        // collecting it here finds is the same faults at that file's offsets, so this file keeps
+        // none of it: no diagnostic, no type name left to check, no initialiser left to check
+        // after the merge (specification 26 §3; checklist G460).
+        let diagnostics = std::mem::take(&mut self.diagnostics);
+        let pending_types = self.pending_types.len();
+        let deferred = self.deferred_initializers.as_ref().map(Vec::len);
         let type_id = self.register_imported_data_type(&type_def, qualified_name.clone());
+        self.diagnostics = diagnostics;
+        self.pending_types.truncate(pending_types);
+        if let (Some(list), Some(len)) = (self.deferred_initializers.as_mut(), deferred) {
+            list.truncate(len);
+        }
+        self.declaring_scopes = previous_scopes;
         self.namespace_override = previous_namespace;
         (type_id != TypeId::UNKNOWN).then_some(type_id)
     }
@@ -748,11 +736,7 @@ impl SymbolCollector<'_> {
                     range,
                     ambiguous_type_message(name),
                 );
-            } else if type_id == TypeId::UNKNOWN
-                && !self
-                    .diagnosed_project_type_import_failures
-                    .contains(&qualified_name)
-            {
+            } else if type_id == TypeId::UNKNOWN {
                 self.pending_types.push(PendingType {
                     name: qualified_name,
                     range,
@@ -1017,43 +1001,8 @@ impl SymbolCollector<'_> {
         if parts.is_empty() {
             return SemanticOutcome::Unknown { name: None, range };
         }
-        if parts.len() == 1 && self.namespace_override.is_none() {
-            return self.resolve_one_part_type_outcome(&parts[0], range);
-        }
         if parts.len() == 1 {
-            let scoped_outcome = self.resolve_type_in_scope_outcome(
-                parts[0].as_str(),
-                self.table.current_scope(),
-                range,
-            );
-            match scoped_outcome.clone() {
-                SemanticOutcome::Resolved(type_id) => {
-                    if let SemanticOutcome::Resolved(symbol_id) = self
-                        .resolve_symbol_in_scope_outcome(
-                            parts[0].as_str(),
-                            self.table.current_scope(),
-                            range,
-                        )
-                    {
-                        self.refuse_internal_type_outside(symbol_id, range);
-                    }
-                    return SemanticOutcome::Resolved(type_id);
-                }
-                SemanticOutcome::Unknown { .. } => {
-                    return self.resolve_project_type_path_outcome(parts, range);
-                }
-                SemanticOutcome::WrongKind { .. } => {
-                    if let Some(type_id) = self.table.lookup_registered_type_name(parts[0].as_str())
-                    {
-                        return SemanticOutcome::Resolved(type_id);
-                    }
-                    match self.resolve_project_type_path_outcome(parts, range) {
-                        SemanticOutcome::Unknown { .. } => return scoped_outcome,
-                        outcome => return outcome,
-                    }
-                }
-                outcome => return outcome,
-            }
+            return self.resolve_one_part_type_outcome(&parts[0], range);
         }
 
         let current_namespace = self.current_namespace_path();
@@ -1076,143 +1025,6 @@ impl SymbolCollector<'_> {
             }
         }
         self.resolve_project_type_path_outcome(parts, range)
-    }
-
-    fn resolve_type_in_scope_outcome(
-        &self,
-        name: &str,
-        scope_id: ScopeId,
-        range: Option<TextRange>,
-    ) -> SemanticOutcome<TypeId> {
-        if let Some(id) = TypeId::from_builtin_name(name) {
-            return SemanticOutcome::Resolved(id);
-        }
-
-        match self.resolve_symbol_in_scope_outcome(name, scope_id, range) {
-            SemanticOutcome::Resolved(symbol_id) => {
-                let Some(symbol) = self.table.get(symbol_id) else {
-                    return SemanticOutcome::InvariantViolation {
-                        message: SmolStr::new("resolved symbol is missing from table"),
-                        range,
-                    };
-                };
-                if symbol.is_type() {
-                    SemanticOutcome::Resolved(symbol.type_id)
-                } else {
-                    SemanticOutcome::WrongKind {
-                        symbol_id,
-                        expected: SemanticRole::Type,
-                        actual: collector_semantic_role_for_symbol(symbol),
-                        range,
-                    }
-                }
-            }
-            SemanticOutcome::Unknown { .. } => {
-                if let Some(id) = self.table.lookup_registered_type_name(name) {
-                    SemanticOutcome::Resolved(id)
-                } else {
-                    SemanticOutcome::Unknown {
-                        name: QualifiedName::new(vec![SmolStr::new(name)]),
-                        range,
-                    }
-                }
-            }
-            SemanticOutcome::Ambiguous { name, range } => {
-                SemanticOutcome::Ambiguous { name, range }
-            }
-            SemanticOutcome::WrongKind {
-                symbol_id,
-                expected,
-                actual,
-                range,
-            } => SemanticOutcome::WrongKind {
-                symbol_id,
-                expected,
-                actual,
-                range,
-            },
-            SemanticOutcome::SuppressedCascade { primary, range } => {
-                SemanticOutcome::SuppressedCascade { primary, range }
-            }
-            SemanticOutcome::InvariantViolation { message, range } => {
-                SemanticOutcome::InvariantViolation { message, range }
-            }
-        }
-    }
-
-    fn resolve_symbol_in_scope_outcome(
-        &self,
-        name: &str,
-        scope_id: ScopeId,
-        range: Option<TextRange>,
-    ) -> SemanticOutcome<SymbolId> {
-        let mut current = Some(scope_id);
-        while let Some(current_scope) = current {
-            let Some(scope) = self.table.get_scope(current_scope) else {
-                break;
-            };
-            if let Some(symbol_id) = scope.lookup_local(name) {
-                return SemanticOutcome::Resolved(symbol_id);
-            }
-            match self.table.resolve_using_in_scope(scope, name) {
-                UsingResolution::Single(symbol_id) => {
-                    return SemanticOutcome::Resolved(symbol_id);
-                }
-                UsingResolution::Ambiguous => {
-                    return SemanticOutcome::Ambiguous {
-                        name: QualifiedName::new(vec![SmolStr::new(name)])
-                            .expect("single-part qualified name"),
-                        range,
-                    };
-                }
-                UsingResolution::None => {}
-            }
-            current = scope.parent;
-        }
-
-        SemanticOutcome::Unknown {
-            name: QualifiedName::new(vec![SmolStr::new(name)]),
-            range,
-        }
-    }
-
-    fn project_type_candidates(&self, parts: &[SmolStr]) -> Vec<SmolStr> {
-        if parts.is_empty() {
-            return Vec::new();
-        }
-        if parts.len() > 1 {
-            return vec![qualified_name_string(parts)];
-        }
-
-        let name = parts[0].clone();
-        let mut candidates = Vec::new();
-        candidates.push(name.clone());
-
-        let current_namespace = self.current_namespace_path();
-        for prefix_len in (1..=current_namespace.len()).rev() {
-            let qualified = qualify_name(&current_namespace[..prefix_len], &name);
-            if !candidates.contains(&qualified) {
-                candidates.push(qualified);
-            }
-        }
-
-        let mut scope_id = Some(self.table.current_scope());
-        while let Some(current) = scope_id {
-            let Some(scope) = self.table.get_scope(current) else {
-                break;
-            };
-            for using in &scope.using_directives {
-                let mut qualified = using.path.clone();
-                qualified.push(name.clone());
-                let qualified = qualified_name_string(&qualified);
-                if !candidates.contains(&qualified) {
-                    candidates.push(qualified);
-                }
-            }
-            scope_id = scope.parent;
-        }
-
-        candidates
     }
 
     pub(super) fn resolve_pending_types(&mut self) {

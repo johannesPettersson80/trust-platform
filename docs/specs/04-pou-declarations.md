@@ -104,7 +104,11 @@ END_FUNCTION
 2. **Return value**: Assigned through the IEC function-name result variable or
    through the truST value-bearing RETURN extension recorded as `DEV-022`.
    The IEC profile requires the assignment (`E206`); IEC 61131-3 Ed.3 §6.6.2.2
-   does not, so this is truST's own rule. Under the CODESYS profiles a function
+   does not, so this is truST's own rule. It does not apply to an `ABSTRACT`
+   method, which has no implementation to assign its result in: the classes
+   and function blocks that derive from its owner implement it (§6.6.5.8.3),
+   and a call on an instance reaches the implementation of the instance's own
+   class or block. Under the CODESYS profiles a function
    or method whose body leaves its result unassigned, or reaches a bare `RETURN`
    before assigning it, returns the default value of its result type, without a
    diagnostic, as CODESYS does with the methods it scaffolds.
@@ -378,6 +382,39 @@ END_FUNCTION_BLOCK
    specifier keeps its meaning, and `VAR_IN_OUT`, `VAR_TEMP`, and
    `VAR_EXTERNAL` members stay restricted because they only mean something
    inside the POU. CLASS members keep the PROTECTED default under both rules.
+10. **FINAL, ABSTRACT and overrides**: a function block's inheritance "is like
+    the inheritance of classes" (IEC 61131-3 Ed.3 §6.6.7.2.8), so a block's
+    methods follow a class's override rules (§6.6.5.5.3-§6.6.5.5.5,
+    §6.6.7.2.10-§6.6.7.2.11; section 7, "Method Modifiers"). Each breach is an
+    error (`E202`) at the method, or at the `EXTENDS` clause for a base:
+    - a method that overrides an inherited method writes `OVERRIDE` after its
+      access specifier (`METHOD PUBLIC OVERRIDE Run`), keeps the inherited
+      method's signature and repeats its access specifier; it may add `FINAL`.
+      An inherited `PRIVATE` method, or an `INTERNAL` one of a base in another
+      namespace, is not inherited, so a method of its name is a new method;
+    - `OVERRIDE` on a method that overrides none is an error (§6.6.5.5.5 item 4);
+    - a `FINAL` method is not overridden, and a `FINAL` function block is no
+      base: "A function block with the specifier FINAL cannot be a base function
+      block" (§6.6.7.2.11);
+    - `ABSTRACT`: the standard leaves an abstract block's features to the
+      implementer (§6.6.7.5), and truST gives it those of an abstract class
+      (§6.6.5.8), as CODESYS does. An `ABSTRACT` function block cannot be
+      instantiated, also not as an array's element, a structure's member or a
+      result (section 5, rule 7); it may be the type of an input or in-out parameter,
+      or the target type of a reference or pointer. An `ABSTRACT` method is declared
+      only in an `ABSTRACT` block, without `OVERRIDE` or `FINAL`, and a block
+      that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
+      (`E208` at the block's name). Unlike an abstract class, an abstract block
+      need not declare an abstract method: it may implement every method and be
+      a base that is not instantiated, as `FB_Device` in `libraries/plant` is.
+
+    Under a CODESYS `vendor_profile` (specification 14) a block's method
+    overrides an inherited method of the same name without `OVERRIDE`, as
+    CODESYS has no such keyword ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md) DEV-064); the other rules
+    hold, so it keeps the inherited signature and access specifier. There
+    `FB_init` and `FB_exit` override nothing, since each part of an instance
+    runs its own (specification 10 §4.8), and a derived `FB_init` may add inputs
+    to its base's. A class keeps the `OVERRIDE` rule under every profile.
 
 Table 40 permits input, output, in-out, external, ordinary, and temporary
 sections. truST also accepts `VAR_STAT` as ordinary persistent instance
@@ -638,6 +675,23 @@ END_CLASS
    may take the name of a `PRIVATE` variable of the base chain (item 1: "This rule does not
    apply on PRIVATE variables"). A method or property may not, as item 2 makes no exception,
    and an `INTERNAL` variable of a base in another namespace reserves its name.
+7. **Abstract instances**: an `ABSTRACT` class "cannot be instantiated" and "may be used as a
+   type of an input or in-out parameter" (IEC 61131-3 Ed.3 §6.6.5.8.2); an `ABSTRACT` function
+   block has the same features (section 3, rule 10). A declaration instantiates the abstract
+   type, an error (`E202`) at its name, when its type is:
+    - the abstract type itself, except for an input or in-out parameter;
+    - an array of it, at any depth and in every section, inputs and in-outs included, also
+      behind a reference or pointer to the array: the array's elements are instances, and
+      CODESYS refuses a `REFERENCE TO ARRAY` of an abstract function block too (C0434).
+
+    The same holds for a structure's or union's member, an error at the member in the type's
+    declaration whether a variable has the type or not, and for a function's or method's result
+    and a property's value, an error at the type in the header, an interface's methods and
+    properties included, as every implementation has the result. A `TYPE` that names such an
+    array instantiates nothing until a declaration has it, and a `VAR_EXTERNAL` instantiates
+    nothing: it names a global, which is checked at its own declaration. A reference or pointer to
+    the abstract type itself (`REF_TO Shape`) holds an instance of a derived class or block, and is
+    allowed.
 
 Table 48 and §6.6.5.2 permit ordinary `VAR` and `VAR_EXTERNAL` class
 declarations and explicitly forbid `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`,
@@ -840,8 +894,8 @@ END_METHOD
 
 | Modifier | Description |
 |----------|-------------|
-| `OVERRIDE` | Overrides base class method |
-| `FINAL` | Cannot be overridden in derived classes |
+| `OVERRIDE` | Overrides an inherited method of a base class or function block |
+| `FINAL` | Cannot be overridden in derived classes or function blocks |
 | `ABSTRACT` | No implementation, must be overridden |
 
 ```
@@ -1152,7 +1206,12 @@ END_VAR
    qualification resolves it. A variable or function of the name does not end the lookup. The standard
    function blocks come after every scope, so `USING Standard.Timers;` in the global namespace makes `TON`
    name `Standard.Timers.TON` (Table 66, feature 1). A qualified name always names the declaration of that
-   name
+   name. A data type's member types and a structure's base (`EXTENDS`, specification 02 §3.5.1) are
+   named where the data type is declared, through its own file's `USING` directives, so another file that uses the type reads them
+   as the type's own file does. (Until 5 December 2026, checklist G440, another file named a member's
+   type as if it were written where that file used the data type: through its own scopes and `USING`
+   directives first, then as the global declaration, then as the data type's namespace's, and never
+   through the data type's file's directives.)
 6. INTERNAL access specifier limits scope to namespace. Besides a namespace and a member, a namespace's
    `TYPE`, `FUNCTION`, `FUNCTION_BLOCK`, `PROGRAM`, `CLASS` and `INTERFACE` declaration may be INTERNAL, the
    keyword directly after the declaring keyword (`FUNCTION INTERNAL TimeTick : DWORD`, IEC 61131-3 Ed.3
@@ -1219,7 +1278,7 @@ redefine the IEC POU taxonomy.
 2. **Missing implementation**: ABSTRACT method not overridden
 3. **Interface compliance**: All methods implemented
 4. **Override without base**: OVERRIDE on non-virtual method
-5. **FINAL violation**: Extending FINAL class/overriding FINAL method
+5. **FINAL violation**: Extending a FINAL class or function block, overriding a FINAL method
 6. **Access violation**: Calling PRIVATE/PROTECTED inappropriately
 7. **Return value**: Function/method must assign return value (IEC profile; see rule 2 of
    section 6.6.1.2's rules for the CODESYS profiles)
@@ -1232,6 +1291,6 @@ redefine the IEC POU taxonomy.
 3. Type mismatch in call
 4. Invalid inheritance (circular, FINAL violation)
 5. Interface method not implemented
-6. Abstract class instantiation
+6. Abstract class or function block instantiation
 7. Invalid use of THIS/SUPER
 8. OVERRIDE without matching base method

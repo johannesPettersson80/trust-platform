@@ -1,8 +1,10 @@
 use super::super::super::*;
+use super::MethodOwner;
 
 pub(super) fn check_class_modifiers(
     symbols: &SymbolTable,
     class_symbol: &Symbol,
+    owner: MethodOwner,
     class_range: TextRange,
     declared_methods: &[SymbolId],
     diagnostics: &mut DiagnosticBuilder,
@@ -11,7 +13,7 @@ pub(super) fn check_class_modifiers(
         diagnostics.error(
             DiagnosticCode::InvalidOperation,
             class_range,
-            "class cannot be FINAL and ABSTRACT",
+            format!("{} cannot be FINAL and ABSTRACT", owner.label()),
         );
     }
 
@@ -22,7 +24,10 @@ pub(super) fn check_class_modifiers(
             .unwrap_or(false)
     });
 
-    if class_symbol.modifiers.is_abstract && !has_abstract_method {
+    // A class only (IEC 61131-3 Ed.3 §6.6.5.8.2): an ABSTRACT block may implement every method, to
+    // be a base that is not instantiated, as §6.6.7.5 leaves its features to the implementer
+    // (specification 04).
+    if owner == MethodOwner::Class && class_symbol.modifiers.is_abstract && !has_abstract_method {
         diagnostics.error(
             DiagnosticCode::InvalidOperation,
             class_range,
@@ -38,7 +43,7 @@ pub(super) fn check_class_modifiers(
             diagnostics.error(
                 DiagnosticCode::InvalidOperation,
                 method_sym.range,
-                "abstract method requires an ABSTRACT class",
+                format!("abstract method requires an ABSTRACT {}", owner.label()),
             );
         }
         if method_sym.modifiers.is_abstract && method_sym.modifiers.is_override {

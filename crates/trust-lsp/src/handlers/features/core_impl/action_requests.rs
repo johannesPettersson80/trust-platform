@@ -200,6 +200,13 @@ fn code_action_with_ticket(
 
                 actions.push(CodeActionOrCommand::CodeAction(action));
             }
+            Some("E202")
+                if trust_hir::diagnostics::is_missing_override_message(&diagnostic.message) =>
+            {
+                if let Some(edit) = missing_override_text_edit(&doc.content, &root, diagnostic) {
+                    push_quickfix_action(&mut actions, "Insert OVERRIDE", diagnostic, uri, edit);
+                }
+            }
             Some("W005") | Some("E203") => {
                 if let Some(edit) = implicit_conversion_text_edit(&doc, &root, diagnostic) {
                     push_quickfix_action(

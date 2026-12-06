@@ -264,6 +264,44 @@ fn check_redeclared_prototypes(
     }
 }
 
+/// A block's method that implements an interface's: the nearest declaration of its name in the
+/// block's chain, and its signature.
+struct ImplementingMethod {
+    declaration: SymbolId,
+    signature: MethodSignature,
+}
+
+/// Where an error about the implementing member `declaration`, whose name is at `range`, is
+/// reported, and the block that its message names (specification 09 §5.3): the member's own name
+/// when this file declares it; the interface's name in the `IMPLEMENTS` clause when the member is a
+/// base's from another file, since its range belongs to that file, with that base's name.
+fn member_site(
+    symbols: &SymbolTable,
+    context: &InterfaceCheckContext<'_>,
+    declaration: SymbolId,
+    range: TextRange,
+) -> (TextRange, Option<SmolStr>) {
+    match symbols.get(declaration) {
+        Some(member) if member.origin.is_some() => (
+            context.interface_range,
+            member
+                .parent
+                .and_then(|block| symbols.get(block))
+                .map(|block| block.name.clone()),
+        ),
+        _ => (range, None),
+    }
+}
+
+/// The member as an error names it: `method 'Run'`, or `method 'Run' of 'Base'` for a base's
+/// member from another file.
+fn member_label(what: &str, name: &str, base: Option<&str>) -> String {
+    match base {
+        Some(base) => format!("{what} '{name}' of '{base}'"),
+        None => format!("{what} '{name}'"),
+    }
+}
+
 /// A block's property that implements an interface's: the nearest declaration of its name in the
 /// block's chain, and the declarations whose `GET` and `SET` a call reaches, that declaration's own
 /// or a base's of the same name and type (specification 04, "truST PROPERTY access extension").
@@ -299,7 +337,7 @@ fn collect_implementation_members_with_table(
     symbols: &SymbolTable,
     owner_id: SymbolId,
 ) -> (
-    FxHashMap<SmolStr, MethodSignature>,
+    FxHashMap<SmolStr, ImplementingMethod>,
     FxHashMap<SmolStr, ImplementingProperty>,
 ) {
     let mut methods = FxHashMap::default();
@@ -322,8 +360,15 @@ fn collect_implementation_members_with_table(
                     if methods.contains_key(&key) {
                         continue;
                     }
-                    if let Some(sig) = method_signature_from_table(symbols, sym.id) {
-                        methods.insert(key, sig);
+                    if let Some(signature) = method_signature_from_table(symbols, sym.id) {
+                        let declaration = sym.id;
+                        methods.insert(
+                            key,
+                            ImplementingMethod {
+                                declaration,
+                                signature,
+                            },
+                        );
                     }
                 }
                 SymbolKind::Property { .. } => {
@@ -350,11 +395,11 @@ fn check_interface_methods_with_table(
     symbols: &SymbolTable,
     context: &InterfaceCheckContext<'_>,
     expected: &FxHashMap<SmolStr, MethodSignature>,
-    provided: &FxHashMap<SmolStr, MethodSignature>,
+    provided: &FxHashMap<SmolStr, ImplementingMethod>,
     diagnostics: &mut DiagnosticBuilder,
 ) {
     for (key, expected_sig) in expected {
-        let Some(actual_sig) = provided.get(key) else {
+        let Some(implementing) = provided.get(key) else {
             if !context.allow_missing {
                 diagnostics.error(
                     DiagnosticCode::InterfaceConformance,
@@ -367,14 +412,18 @@ fn check_interface_methods_with_table(
             }
             continue;
         };
+        let actual_sig = &implementing.signature;
+        let (site, base) =
+            member_site(symbols, context, implementing.declaration, actual_sig.range);
+        let member = member_label("method", &actual_sig.name, base.as_deref());
 
         if !method_signatures_match_with_table(symbols, expected_sig, actual_sig) {
             diagnostics.error(
                 DiagnosticCode::InterfaceConformance,
-                actual_sig.range,
+                site,
                 format!(
-                    "method '{}' does not match interface '{}' signature",
-                    actual_sig.name, context.interface_name
+                    "{member} does not match interface '{}' signature",
+                    context.interface_name
                 ),
             );
             continue;
@@ -386,14 +435,14 @@ fn check_interface_methods_with_table(
         ) {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::InterfaceConformance,
-                actual_sig.range,
+                site,
                 format!(
-                    "method '{}' implementing interface '{}' must be PUBLIC or INTERNAL",
-                    actual_sig.name, context.interface_name
+                    "{member} implementing interface '{}' must be PUBLIC or INTERNAL",
+                    context.interface_name
                 ),
             );
             diagnostic = diagnostic.with_related(
-                actual_sig.range,
+                site,
                 "Hint: update the access specifier to PUBLIC or INTERNAL to satisfy the interface.",
             );
             diagnostics.add(diagnostic);
@@ -423,6 +472,9 @@ fn check_interface_properties_with_table(
             continue;
         };
         let actual_sig = &implementing.signature;
+        let (site, base) =
+            member_site(symbols, context, implementing.declaration, actual_sig.range);
+        let member = member_label("property", &actual_sig.name, base.as_deref());
 
         if !property_signatures_match_with_table(
             symbols,
@@ -431,10 +483,10 @@ fn check_interface_properties_with_table(
         ) {
             diagnostics.error(
                 DiagnosticCode::InterfaceConformance,
-                actual_sig.range,
+                site,
                 format!(
-                    "property '{}' does not match interface '{}' signature",
-                    actual_sig.name, context.interface_name
+                    "{member} does not match interface '{}' signature",
+                    context.interface_name
                 ),
             );
             continue;
@@ -446,14 +498,14 @@ fn check_interface_properties_with_table(
         ) {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::InterfaceConformance,
-                actual_sig.range,
+                site,
                 format!(
-                    "property '{}' implementing interface '{}' must be PUBLIC or INTERNAL",
-                    actual_sig.name, context.interface_name
+                    "{member} implementing interface '{}' must be PUBLIC or INTERNAL",
+                    context.interface_name
                 ),
             );
             diagnostic = diagnostic.with_related(
-                actual_sig.range,
+                site,
                 "Hint: update the access specifier to PUBLIC or INTERNAL to satisfy the interface.",
             );
             diagnostics.add(diagnostic);
@@ -465,7 +517,7 @@ fn check_interface_properties_with_table(
 /// A call through the interface reaches each accessor that the interface requires, also one that
 /// the implementing property keeps from a base, so that accessor's declaration must be `PUBLIC` or
 /// `INTERNAL` (specification 04, "truST PROPERTY access extension"). Reported at the implementing
-/// property, naming the base.
+/// property's site ([`member_site`]), naming the base that lends the accessor.
 fn check_kept_accessor_access(
     symbols: &SymbolTable,
     context: &InterfaceCheckContext<'_>,
@@ -486,17 +538,24 @@ fn check_kept_accessor_access(
         if matches!(kept.visibility, Visibility::Public | Visibility::Internal) {
             continue;
         }
-        let base = kept
+        let lender = kept
             .parent
             .and_then(|block| symbols.get(block))
             .map(|block| block.name.clone())
             .unwrap_or_default();
+        let (site, base) = member_site(
+            symbols,
+            context,
+            implementing.declaration,
+            implementing.signature.range,
+        );
+        let member = member_label("property", &implementing.signature.name, base.as_deref());
         diagnostics.error(
             DiagnosticCode::InterfaceConformance,
-            implementing.signature.range,
+            site,
             format!(
-                "property '{}' implementing interface '{}' takes its {accessor} from '{base}', where it must be PUBLIC or INTERNAL",
-                implementing.signature.name, context.interface_name
+                "{member} implementing interface '{}' takes its {accessor} from '{lender}', where it must be PUBLIC or INTERNAL",
+                context.interface_name
             ),
         );
     }

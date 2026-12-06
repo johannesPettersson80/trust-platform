@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 
 use super::auth_helpers::dispatch_control_request;
 use super::deploy::{
-    apply_deploy, apply_rollback, check_deploy, refusal_unless_stopped, DeployRequest,
+    admit_change, apply_deploy, apply_rollback, check_deploy, refusal_unless_stopped,
+    restart_request, DeployRequest,
 };
 use super::deploy_audit::{self, short, Asked};
 use super::hmi_display::trends::share_trended_paths;
@@ -79,6 +80,16 @@ impl ThisRuntime<'_> {
         payload: DeployRequest,
         request_token: Option<&str>,
     ) -> (Option<String>, (u16, Value)) {
+        // Another client's deployment hold refuses the deployment once its body is read, before its
+        // HMI and the state of the resource are checked, as it refuses `program.install`; a
+        // deployment that names no hold holds the runtime itself until it has been answered, and
+        // its restart names the hold it holds (specification 34 §11.2, "The deployment hold"). A
+        // refusal writes nothing.
+        let held = match admit_change(self.control_state, payload.hold.as_deref()) {
+            Ok(held) => held,
+            Err(refusal) => return (None, (200, refusal)),
+        };
+        let start_hold = held.taken().or(payload.hold.as_deref()).map(str::to_string);
         let Admitted {
             bundle_root,
             hmi,
@@ -111,7 +122,7 @@ impl ThisRuntime<'_> {
             }
         });
         if let Some(restart) = result.restart.as_deref() {
-            self.restart(restart, request_token);
+            self.restart(restart, start_hold.as_deref(), request_token);
         }
         let answer = json!({
             "ok": true,
@@ -156,22 +167,29 @@ impl ThisRuntime<'_> {
         payload: &RollbackRequest,
         request_token: Option<&str>,
     ) -> (u16, Value) {
+        // A rollback changes which program the runtime starts next, as a deployment does, so
+        // another client's deployment hold refuses it once its body is read; a rollback that names
+        // no hold holds the runtime itself until it has been answered, and its restart names the
+        // hold it holds (specification 34 §11.2, "The deployment hold"). A refusal changes no link.
+        let held = match admit_change(self.control_state, payload.hold.as_deref()) {
+            Ok(held) => held,
+            Err(refusal) => return (200, refusal),
+        };
         let Some(bundle_root) = self.bundle_root else {
             return (
                 400,
                 json!({ "ok": false, "error": "project folder unavailable" }),
             );
         };
-        // A rollback changes which program the runtime starts next, as a deployment does, so it is
-        // accepted only while the resource is Stopped (specification 34 §11.2, decision Q11). A
-        // refusal changes no link.
+        // A resource that is not Stopped refuses the rollback (decision Q11).
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
             return (200, refusal);
         }
         match apply_rollback(bundle_root.parent().unwrap_or(bundle_root)) {
             Ok(result) => {
                 if let Some(restart) = payload.restart.as_deref() {
-                    self.restart(restart, request_token);
+                    let hold = held.taken().or(payload.hold.as_deref());
+                    self.restart(restart, hold, request_token);
                 }
                 let answer = json!({
                     "ok": true,
@@ -184,10 +202,11 @@ impl ThisRuntime<'_> {
         }
     }
 
-    /// Asks the runtime for the restart `mode`, as the client with `request_token` would.
-    fn restart(&self, mode: &str, request_token: Option<&str>) {
+    /// Asks the runtime for the restart `mode`, as the client with `request_token` would, naming the
+    /// deployment hold `hold` when there is one, so that the start ends it (specification 34 §11.2).
+    fn restart(&self, mode: &str, hold: Option<&str>, request_token: Option<&str>) {
         let _ = dispatch_control_request(
-            json!({ "id": 1, "type": "restart", "params": { "mode": mode } }),
+            restart_request(mode, hold),
             self.control_state,
             Some("web"),
             request_token,

@@ -1,11 +1,17 @@
 mod common;
 
+#[path = "semantic_type_checking/abstract_instances.rs"]
+mod abstract_instances;
+#[path = "semantic_type_checking/abstract_methods.rs"]
+mod abstract_methods;
 #[path = "semantic_type_checking/array_wildcard_compatibility.rs"]
 mod array_wildcard_compatibility;
 #[path = "semantic_type_checking/assignments_and_var_access.rs"]
 mod assignments_and_var_access;
 #[path = "semantic_type_checking/basics_and_warnings.rs"]
 mod basics_and_warnings;
+#[path = "semantic_type_checking/block_overrides.rs"]
+mod block_overrides;
 #[path = "semantic_type_checking/bounded_value_semantics.rs"]
 mod bounded_value_semantics;
 #[path = "semantic_type_checking/call_binding_contract_acceptance.rs"]
@@ -42,6 +48,8 @@ mod generic_type_contract;
 mod header_names;
 #[path = "semantic_type_checking/hir_mutation_hardening.rs"]
 mod hir_mutation_hardening;
+#[path = "semantic_type_checking/imported_data_types.rs"]
+mod imported_data_types;
 #[path = "semantic_type_checking/incomplete_standard_calls.rs"]
 mod incomplete_standard_calls;
 #[path = "semantic_type_checking/inherited_names.rs"]

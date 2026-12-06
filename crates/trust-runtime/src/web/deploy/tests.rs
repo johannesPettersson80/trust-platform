@@ -58,6 +58,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let result = apply_deploy(&root, request).unwrap();
     assert!(result.written.contains(&"runtime.toml".to_string()));
@@ -114,6 +115,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let result = apply_deploy(&root, request).expect("deploy should pass");
     assert!(result.written.contains(&"runtime.toml".to_string()));
@@ -166,6 +168,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let err = apply_deploy(&root, request).expect_err("schema should fail");
     assert!(err
@@ -253,6 +256,7 @@ fn signed_request(root: &Path, key_id: &str, secret: &str) -> DeployRequest {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let key_dir = root.join("security");
     fs::create_dir_all(&key_dir).expect("security dir");
@@ -397,6 +401,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let program = admitted_program();
     let result = apply_deploy(&root, request(&program)).unwrap();
@@ -471,6 +476,7 @@ policy = "halt"
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let error = apply_deploy(&root, request).expect_err("a bytecode program is refused");
     assert!(
@@ -514,6 +520,7 @@ fn a_request_cannot_turn_off_require_signed() {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let error =
         apply_deploy(&root, unsigned).expect_err("the installed policy requires a signature");
@@ -568,6 +575,7 @@ fn a_request_cannot_name_its_own_keyring() {
         restart: None,
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let payload_sha = deploy_payload_sha256(&request);
     request.signature = Some(DeploySignature {
@@ -742,6 +750,7 @@ fn a_check_answers_as_the_deployment_and_writes_nothing() {
         restart: Some("cold".to_string()),
         hmi: None,
         accept_broken_bindings: None,
+        hold: None,
     };
     let cases = [
         CheckCase {

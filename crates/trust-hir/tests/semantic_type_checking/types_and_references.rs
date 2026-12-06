@@ -203,53 +203,6 @@ END_PROGRAM
 }
 
 #[test]
-fn test_cyclic_cross_file_type_import_reports_primary_diagnostic() {
-    let mut db = Database::new();
-    db.set_source_text(
-        FileId(0),
-        r#"
-TYPE A : B;
-END_TYPE
-"#
-        .to_string(),
-    );
-    db.set_source_text(
-        FileId(1),
-        r#"
-TYPE B : A;
-END_TYPE
-"#
-        .to_string(),
-    );
-    db.set_source_text(
-        FileId(2),
-        r#"
-PROGRAM Main
-VAR
-    x : A;
-END_VAR
-END_PROGRAM
-"#
-        .to_string(),
-    );
-
-    let errors = db
-        .diagnostics(FileId(2))
-        .iter()
-        .filter(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
-        .map(|diagnostic| diagnostic.code)
-        .collect::<Vec<_>>();
-    assert!(
-        errors.contains(&DiagnosticCode::CyclicDependency),
-        "expected cyclic project type import diagnostic, got {errors:?}"
-    );
-    assert!(
-        !errors.contains(&DiagnosticCode::UndefinedType),
-        "cycle must not degrade into UndefinedType cascade, got {errors:?}"
-    );
-}
-
-#[test]
 fn test_sizeof_expression() {
     check_no_errors(
         r#"

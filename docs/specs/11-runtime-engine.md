@@ -7144,7 +7144,19 @@ body that is not JSON is refused with HTTP 400 before anything rolls back
 install or rollback changing the project folder is refused with `{"ok": false,
 "error": "another deployment, install or rollback is changing the project
 folder: try again when it has ended"}` and changes nothing (specification 34
-§11.2, the computer's program store).
+§11.2, the computer's program store). While another client holds the runtime's
+deployment hold (specification 34 §11.2, "The deployment hold"), a deployment or
+a rollback whose `hold` member does not name it is refused with `{"ok": false,
+"error": "another client is deploying to this runtime: try again when its
+deployment has ended", "error_code": "deployment_held"}` and changes nothing.
+That refusal comes once the body is read, before the project folder, the
+active HMI's bindings and the state of the resource are checked. A body whose
+`hold` member is not a string, `null` among them, is malformed and refused with
+HTTP 400 before anything is read or written (section 6.9.7). A deployment or a
+rollback that names no hold while no hold lasts holds the runtime itself until
+it has been answered, as specification 34 §11.2 gives it. A deployment or a
+rollback sends the hold that it holds with its `restart`, so that the start
+ends the hold.
 
 A check of a deployment through the web interface (`POST /api/deploy/check`,
 Admin) takes the body of `POST /api/deploy` and answers, in any state of the
@@ -7683,9 +7695,9 @@ The explicit operation matrix is:
 | Minimum role | Operations |
 |---|---|
 | Viewer | `status`, `capabilities`, `health`, `tasks.stats`, `events.tail`, `events`, `faults`, `config.get`, `connectors.status`, ADS/discovery/status/route-plan reads, `comm.capabilities`, `comm.schema`, `comm.discover`, `comm.search.start` without a confirmed fieldbus scan, `comm.search.status`, `comm.search.cancel`, `comm.compare`, `fleet.topology`, `io.list`, `io.read`, `variables.read` (section 6.8.1, "Reading variables"), `service.heartbeat` (section 6.8.1, "Service heartbeats"), `hmi.read` (specification 39, §11), historian reads, debug state/stack/scope/variable/location reads, `breakpoints.list`, `var.forced`, `program.active`, `program.sources` |
-| Operator | `pause`, `resume`, `restart`, `identify`, `pair.claim` |
+| Operator | `pause`, `resume`, `restart` (refused while another client holds the deployment hold, specification 34 §11.2), `identify`, `pair.claim` |
 | Engineer | `device.get` (specification 34 TARGET-02), `variables.write` (section 6.8.1, "Writing variables"), step operations, `cycle.step`, `simulator.advance`, `method.call`, `trace.record`, `trace.read`, `trace.stop`, `simulator.replay`, breakpoint mutation, `eval`, `set`, `debug.set` (section 6.13.4), variable and I/O write/force/release, `clock.set`, `debug.evaluate`, communication apply/test, a confirmed fieldbus scan (`comm.search.start` with `confirm_fieldbus_scan = true`), ADS server doctor actions |
-| Admin | `shutdown`, `bytecode.reload`, `program.install` (specification 34 §11.2, refused unless the resource is Stopped), `firmware.install` (specification 34 TARGET-04, refused unless the resource is Stopped), `device.set` and `device.reset` (specification 34 TARGET-02, refused unless the resource is Stopped), the transfer operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and `transfer.abort` (specification 34, PORT-05), ADS route add/remove, pairing start/list/revoke, service tokens (`pair.service`), and security/exposure configuration listed below |
+| Admin | `shutdown`, `deployment.hold` and `deployment.release` (specification 34 §11.2, "The deployment hold"), `bytecode.reload`, `program.install` (specification 34 §11.2, refused unless the resource is Stopped), `firmware.install` (specification 34 TARGET-04, refused unless the resource is Stopped), `device.set` and `device.reset` (specification 34 TARGET-02, refused unless the resource is Stopped), the transfer operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and `transfer.abort` (specification 34, PORT-05), ADS route add/remove, pairing start/list/revoke, service tokens (`pair.service`), and security/exposure configuration listed below |
 
 Parameter-sensitive operations retain these boundaries:
 

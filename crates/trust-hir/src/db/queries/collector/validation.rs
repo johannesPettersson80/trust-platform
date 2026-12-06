@@ -31,22 +31,30 @@ impl SymbolCollector<'_> {
         }
     }
 
+    /// Reports each type of this file that contains itself by value, and takes every such type,
+    /// another file's among them, out of name lookup. Another file's type is reported by that file,
+    /// at its place there (specification 26 §3; checklist G460).
     pub(super) fn check_by_value_type_cycles(&mut self) {
         let declarations = self
             .table
             .iter()
             .filter(|symbol| matches!(symbol.kind, SymbolKind::Type))
-            .map(|symbol| (symbol.type_id, symbol.range, symbol.name.clone()))
+            .map(|symbol| {
+                let own = symbol.origin.is_none();
+                (symbol.type_id, symbol.range, symbol.name.clone(), own)
+            })
             .collect::<Vec<_>>();
 
-        for (type_id, range, name) in declarations {
+        for (type_id, range, name, own) in declarations {
             let mut path = FxHashSet::default();
             if self.type_reaches_by_value(type_id, type_id, &mut path, true) {
-                self.diagnostics.error(
-                    DiagnosticCode::CyclicDependency,
-                    range,
-                    format!("type '{name}' recursively contains itself by value"),
-                );
+                if own {
+                    self.diagnostics.error(
+                        DiagnosticCode::CyclicDependency,
+                        range,
+                        format!("type '{name}' recursively contains itself by value"),
+                    );
+                }
                 self.table.unpublish_type(type_id);
             }
         }
