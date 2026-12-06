@@ -2,7 +2,7 @@ use super::super::super::queries::*;
 use super::super::super::*;
 use super::super::context::{method_signature_from_table, method_signatures_match_with_table};
 use super::MethodOwner;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{missing_override_message, Diagnostic};
 
 pub(super) fn check_method_overrides(
     symbols: &SymbolTable,
@@ -84,10 +84,7 @@ pub(super) fn check_method_overrides(
             diagnostics.error(
                 DiagnosticCode::InvalidOperation,
                 method_sym.range,
-                format!(
-                    "method '{}' overrides a base method and must use OVERRIDE",
-                    method_sym.name
-                ),
+                missing_override_message(&method_sym.name),
             );
         }
     }

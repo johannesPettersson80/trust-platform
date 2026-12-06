@@ -170,6 +170,8 @@ pub(super) struct Records<C> {
     /// The newest events the event store keeps (`runtime.events.capacity`, specification 11). A
     /// program loaded in place brings the capacity of its own record ([`Records::resize`]).
     capacity: Cell<usize>,
+    /// The platform's monotonic clock, which a restart of the program does not set back.
+    clock: C,
 }
 
 impl<C: MonotonicClock> Records<C> {
@@ -178,14 +180,27 @@ impl<C: MonotonicClock> Records<C> {
     ///
     /// The event store takes its whole bound at once, so a heap that is too small for it fails
     /// here, at start, never in the middle of a scan (specification 34, ARCH-05).
-    pub(super) fn new(clock: C, start: MonotonicInstant, capacity: usize) -> Self {
+    pub(super) fn new(clock: C, start: MonotonicInstant, capacity: usize) -> Self
+    where
+        C: Clone,
+    {
         Self {
-            metrics: RefCell::new(RuntimeMetrics::with_clock(ProgramClock { clock, start })),
+            metrics: RefCell::new(RuntimeMetrics::with_clock(ProgramClock {
+                clock: clock.clone(),
+                start,
+            })),
             // One spare slot, so appending the event that displaces the oldest does not
             // reallocate mid-scan.
             events: RefCell::new(VecDeque::with_capacity(capacity + 1)),
             capacity: Cell::new(capacity),
+            clock,
         }
+    }
+
+    /// A reading of the platform's monotonic clock, which a restart of the program does not set
+    /// back, so that the deployment hold measures its lapse across one (specification 34 §11.2).
+    pub(super) fn monotonic_now(&self) -> MonotonicInstant {
+        self.clock.now()
     }
 
     /// The newest events the event store keeps.
@@ -326,5 +341,25 @@ mod tests {
         assert!(records.resize(300));
         assert_eq!(records.event_capacity(), 300);
         assert_eq!(records.events.borrow().capacity(), 301);
+    }
+
+    #[test]
+    fn the_deployment_hold_reads_the_platforms_clock_which_a_start_of_the_program_does_not_set_back(
+    ) {
+        // Specification 34 §11.2: a hold lapses 60 seconds after the runtime gave it or last
+        // received a request that named it, on the runtime's time, which a start of the program
+        // does not set back, as an online change's start in place does not. Worked by hand: the
+        // platform's clock reads 50 s when the program starts again, and 20 s later the hold's
+        // reading is 70 s, where the program's uptime is 20 s. The wrong behaviour caught: a hold
+        // measured on the program's uptime, which lasts up to a minute longer after each start.
+        let clock = crate::tests::runner_ports::TestClock::default();
+        let records = Records::new(clock.clone(), clock.now(), 200);
+        clock.advance(core::time::Duration::from_secs(50));
+        records.restart(clock.clone(), clock.now());
+        clock.advance(core::time::Duration::from_secs(20));
+        assert_eq!(
+            records.monotonic_now(),
+            MonotonicInstant::from_origin(core::time::Duration::from_secs(70))
+        );
     }
 }
