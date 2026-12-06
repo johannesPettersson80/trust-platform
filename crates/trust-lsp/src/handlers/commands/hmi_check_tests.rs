@@ -305,6 +305,45 @@ fn hmi_live_check_names_members_and_types_as_the_runtime_check() {
     std::fs::remove_dir_all(root).expect("remove temp dir");
 }
 
+/// Specification 39, §7 item 2 (checklist G469): a path names no in-out of an instance, which
+/// refers to the variable that the instance's call passes, nor a field of one; the block's own
+/// variable and the variables its call passes are named. The editor's live check and the
+/// runtime's check refuse a binding to either in the same words, as deployment does. Catches both
+/// checks taking `Main.V.Demand` as the `REAL` it is declared as while deployment, which reads the
+/// running program, refused it as a reference, and the editor's "not declared yet" for a path
+/// through an in-out.
+#[test]
+fn hmi_live_check_names_no_in_out_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-in-out");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "TYPE Point :\nSTRUCT\n    X : REAL;\nEND_STRUCT\nEND_TYPE\n\nFUNCTION_BLOCK Valve\nVAR_IN_OUT\n    Demand : REAL;\n    Feed : Point;\nEND_VAR\nVAR\n    Open : BOOL;\nEND_VAR\n    Open := Demand > Feed.X;\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    V : Valve;\n    Level : REAL;\n    Where : Point;\nEND_VAR\n    V(Demand := Level, Feed := Where);\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = value_page(&[
+        ("demand", "Main.V.Demand"),
+        ("feed", "Main.V.Feed.X"),
+        ("open", "Main.V.Open"),
+        ("level", "Main.Level"),
+        ("where", "Main.Where.X"),
+    ]);
+    // By hand: `Demand` and `Feed` are the block's in-outs, so neither they nor `Feed.X` name a
+    // variable (§7 item 2); `Open` is the block's own `BOOL`, and `Level` and `Where.X`, the
+    // variables the call passes, are `REAL`s, each a single value, as a `value` display's value
+    // takes (the catalogue).
+    let expected: Vec<(String, String)> = [
+        ("demand", "\"Main.V.Demand\" is not a variable of the program"),
+        ("feed", "\"Main.V.Feed.X\" is not a variable of the program"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(page_problems(&root, &page, true), expected, "the editor's live check");
+    assert_eq!(page_problems(&root, &page, false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}
+
 /// Specification 39, §7 item 6, and specification 14 §6.6.2 (checklist G458): the editor reads
 /// the declarations under the project's `vendor_profile`, as its build does. Under the CODESYS
 /// rules a method without an access specifier is `PUBLIC` (docs/IEC_DEVIATIONS.md DEV-028), so a

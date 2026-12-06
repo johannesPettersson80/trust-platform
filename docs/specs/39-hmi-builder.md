@@ -981,6 +981,18 @@ Planned with the user on 3 October 2026.
      the global itself), and no `VAR_TEMP`. Decided on 5 December 2026 (checklist G458), when the
      editor's picker and checks left out every `PRIVATE` and `PROTECTED` member, which
      `trust-runtime hmi check`, deployment and the runtime's display named;
+   - a path names no `VAR_IN_OUT` member of an instance, nor a field or an element of one. An
+     in-out refers to the variable that the instance's call passes, which may be another one at
+     each call, and "can only be used in the function block body and within the call statement"
+     (IEC 61131-3 Ed.3 §6.6.7.2.6, §6.6.7.7), so code outside the block does not name it either
+     (specification 14, completion after `.`). A path names the variable that the call passes.
+     The editor's picker does not offer an in-out, and the binding checks refuse a binding to one
+     as one to any path that names nothing: `"Main.V.Demand" is not a variable of the program`.
+     CODESYS's and TwinCAT's help on the symbol configuration, pointers and references says
+     nothing of an in-out as a symbol. Decided on 5 December 2026 (checklist G469), when
+     `trust-runtime hmi check` and the editor took a binding to an in-out as one to a value of its
+     declared type, while deployment, which reads the running program, where an in-out is a
+     reference, refused it;
    - a path may name a property of a function block or class instance whose GET only returns one of
      its block's variables, one the block declares or one it inherits (`Setpoint := Position;`):
      the program keeps it as an alias of that variable, as CODESYS monitors such a property

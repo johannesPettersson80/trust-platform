@@ -288,14 +288,15 @@ END_VAR
 END_PROGRAM
 ";
 
-/// Specification 39, §7 item 2 (checklist G458): a path names a member whatever its access
+/// Specification 39, §7 item 2 (checklists G458, G469): a path names a member whatever its access
 /// specifier, under the IEC rules, which make a block's or class's `VAR` `PROTECTED`, and under
 /// the CODESYS rules, which make a block's `PUBLIC`. It names no `VAR_EXTERNAL` member, which names
-/// a global the instance does not hold, and no `VAR_TEMP`. The editor answers each as the program
-/// compiled under the same profile does. Catches the editor's former tree, which named no
-/// `PRIVATE` or `PROTECTED` member and no property but a `PUBLIC` one, so that its live check
-/// called a binding to `Main.M.Hours` "not declared yet" while `trust-runtime hmi check` and
-/// deployment took it.
+/// a global the instance does not hold, no `VAR_IN_OUT` member, which refers to the variable that
+/// the instance's call passes, and no `VAR_TEMP`. The editor answers each as the program compiled
+/// under the same profile does. Catches the editor's former tree, which named no `PRIVATE` or
+/// `PROTECTED` member and no property but a `PUBLIC` one, so that its live check called a binding
+/// to `Main.M.Hours` "not declared yet" while `trust-runtime hmi check` and deployment took it,
+/// and an in-out named as the `INT` it is declared as, which deployment refused as a reference.
 #[test]
 fn the_editor_names_a_member_whatever_its_access_as_the_program_does() {
     let paths = [
@@ -306,8 +307,6 @@ fn the_editor_names_a_member_whatever_its_access_as_the_program_does() {
         "Main.M.Wear",
         "Main.M.Load",
         "Main.M.Serial",
-        // An in-out, which the program's declarations name as the variable it refers to and its
-        // image as a reference (checklist G469): the editor answers as `hmi check` does.
         "Main.M.Shared",
         "Main.M.Plant",
         "Main.M.Scratch",
@@ -352,7 +351,7 @@ fn the_editor_names_a_member_whatever_its_access_as_the_program_does() {
                 "{profile:?} {property}"
             );
         }
-        for nothing in ["Main.M.Plant", "Main.M.Scratch"] {
+        for nothing in ["Main.M.Shared", "Main.M.Plant", "Main.M.Scratch"] {
             assert_eq!(answer(&editor, nothing), None, "{profile:?} {nothing}");
         }
         // A property is the variable it returns, of that variable's type.

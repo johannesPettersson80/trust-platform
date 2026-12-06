@@ -117,10 +117,22 @@ impl Declarations {
         }
     }
 
-    /// Whether `path` names a member that the type of the instance holding it declares or
-    /// inherits, whether the member names a variable or not: a property, a `VAR_EXTERNAL`, a
-    /// temporary or a method is such a member, which no binding names (§7 item 2).
+    /// Whether the first part of `path` that names no variable, the whole path when every part
+    /// before it does, names a member that the type of the instance holding it declares or
+    /// inherits: a property, a `VAR_EXTERNAL`, a `VAR_IN_OUT`, a temporary or a method is such a
+    /// member, which no binding names (§7 item 2), and neither does a path through one.
     pub(in crate::handlers::commands) fn names_a_member(&self, path: &str) -> bool {
+        let first_unnamed = path
+            .match_indices('.')
+            .map(|(dot, _)| &path[..dot])
+            .find(|part| self.resolve(part).is_none())
+            .unwrap_or(path);
+        self.declares_member(first_unnamed)
+    }
+
+    /// Whether the last part of `path` is a member that the type of the instance holding it
+    /// declares or inherits.
+    fn declares_member(&self, path: &str) -> bool {
         let Some((holder, member)) = path.rsplit_once('.') else {
             return false;
         };
