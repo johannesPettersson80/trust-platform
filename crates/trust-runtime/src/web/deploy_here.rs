@@ -181,8 +181,17 @@ impl ThisRuntime<'_> {
         if let Some(refusal) = refusal_unless_stopped(self.control_state) {
             return (200, refusal);
         }
-        match apply_rollback(bundle_root.parent().unwrap_or(bundle_root)) {
+        // The deployment that the rollback selects holds the HMI bundles that ran with it
+        // (specification 39 §16.4 items 3 and 6): its links change under the lock that every HMI
+        // read takes, and the open pages and the trends then learn of its bundle, as at an
+        // activation.
+        let rolled = self
+            .hmi_store
+            .switch_folder(|| apply_rollback(bundle_root.parent().unwrap_or(bundle_root)));
+        match rolled {
             Ok(result) => {
+                self.hmi_generation.fetch_add(1, Ordering::AcqRel);
+                share_trended_paths(self.hmi_store, &hmi_exchange(self.control_state));
                 if let Some(restart) = payload.restart.as_deref() {
                     let hold = held.taken().or(payload.hold.as_deref());
                     self.restart(restart, hold, request_token);

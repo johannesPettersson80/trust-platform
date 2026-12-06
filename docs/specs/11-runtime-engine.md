@@ -7163,7 +7163,9 @@ signature.) A deployment that asks for a `restart` has that restart sent once
 the deployment is installed, which starts the new program (specification 34 STATE-08). A
 rollback through the web interface (`POST /api/rollback`, Admin) changes which
 program the runtime starts next, so it follows the same rule with the same
-refusal, and a refused rollback changes no link. Its body, `{"restart":
+refusal, and a refused rollback changes no link. The deployment that it selects
+comes back with the HMI bundles that ran with it (specification 39 §16.4 item
+6). Its body, `{"restart":
 <mode>}`, is optional: an empty body is the rollback without a restart, and a
 body that is not JSON is refused with HTTP 400 before anything rolls back
 (section 6.9.7). A deployment or a rollback that finds another deployment,
