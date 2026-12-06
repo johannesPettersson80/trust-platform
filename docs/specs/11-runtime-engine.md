@@ -8345,6 +8345,14 @@ Rules:
   requests on a separate four-worker lane with at most four admitted requests.
   An incomplete request body must not prevent an unrelated admitted request
   from being served.
+- **Every connection is read.** The web server reads each open connection on a
+  thread of its own, apart from the two lanes, from the moment it accepts the
+  connection. A burst of connections, as a browser opens up to six to one
+  server at once, is each read while the first ones stay open, so each request
+  on them is admitted to its lane or refused as below. (Until 6 December 2026,
+  checklist G474, the last connections of a burst could stay unread while the
+  first ones stayed open, so a page such as the Web IDE could wait forever for
+  some of its files; tiny_http's fix, tiny-http/tiny-http#291.)
 - **Saturation fails visibly.** A request that cannot be admitted without
   exceeding its lane's fixed bound receives HTTP `503 Service Unavailable`, a
   `Retry-After: 1` header, and the stable denial code `server_busy`; the server
