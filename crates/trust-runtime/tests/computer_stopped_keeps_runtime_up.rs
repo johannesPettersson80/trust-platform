@@ -911,5 +911,7 @@ fn a_store_runtime_keeps_its_pairings_and_its_history_in_the_store_folder() {
 
 #[path = "computer_stopped_keeps_runtime_up/hmi_after_restart.rs"]
 mod hmi_after_restart;
+#[path = "computer_stopped_keeps_runtime_up/hmi_installed_program.rs"]
+mod hmi_installed_program;
 #[path = "computer_stopped_keeps_runtime_up/ide_deploy.rs"]
 mod ide_deploy;

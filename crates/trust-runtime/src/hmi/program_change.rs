@@ -11,10 +11,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value as Json;
-use trust_runtime_core::native::program::AdmittedImage;
 
 use super::access::config::HmiAccessConfig;
-use super::binding_checks::{CheckedProgram, RunningProgram};
+use super::binding_checks::CheckedProgram;
 use super::bundle::checks::{check_bundle_with_remote, BundleProblem};
 use super::bundle::store::BundleStore;
 use super::bundle::HmiBundle;
@@ -22,12 +21,13 @@ use super::catalogue::Catalogue;
 use super::exchange::HmiExchange;
 
 /// The bindings of the active bundle in `store` that `program` breaks: the problems the bundle has
-/// against `program` and not against the program that runs, `running`, checked with the write rules
-/// of `access` and the remote values of `remote`, as a deployment checks a bundle (§16.2). A
-/// problem the bundle has already, such as a binding of a variable the running program lacks or a
-/// remote value whose owner has not declared it lately, is not the new program's and is not
-/// listed. While the runtime holds no program no binding works, so `program` breaks none. An empty
-/// store holds no bundle.
+/// against `program` and not against `current`, the program that the HMI's checks read now (the
+/// running program, and while the resource is Stopped the installed one, §16.2 item 2), checked
+/// with the write rules of `access` and the remote values of `remote`, as a deployment checks a
+/// bundle (§16.2). A problem the bundle has already, such as a binding of a variable the current
+/// program lacks or a remote value whose owner has not declared it lately, is not the new
+/// program's and is not listed. While the runtime holds no program no binding works, so `program`
+/// breaks none. An empty store holds no bundle.
 ///
 /// # Errors
 ///
@@ -37,9 +37,9 @@ pub fn broken_bindings(
     access: &HmiAccessConfig,
     remote: &BTreeMap<String, Json>,
     program: &dyn CheckedProgram,
-    running: Option<&AdmittedImage>,
+    current: Option<&dyn CheckedProgram>,
 ) -> Result<Vec<BundleProblem>, String> {
-    let Some(running) = running else {
+    let Some(current) = current else {
         return Ok(Vec::new());
     };
     let active = store
@@ -57,14 +57,14 @@ pub fn broken_bindings(
             remote,
         )
     };
-    let before = problems(&RunningProgram::new(running.image()));
+    let before = problems(current);
     Ok(problems(program)
         .into_iter()
         .filter(|problem| !before.contains(problem))
         .collect())
 }
 
-type Check = dyn Fn(&dyn CheckedProgram, Option<&AdmittedImage>) -> Result<Vec<BundleProblem>, String>
+type Check = dyn Fn(&dyn CheckedProgram, Option<&dyn CheckedProgram>) -> Result<Vec<BundleProblem>, String>
     + Send
     + Sync;
 
@@ -82,8 +82,8 @@ impl std::fmt::Debug for ProgramChangeCheck {
 }
 
 impl ProgramChangeCheck {
-    /// The bindings of the served HMI that `program` breaks, against the program that runs,
-    /// `running` (see [`broken_bindings`]); none while no HMI is served.
+    /// The bindings of the served HMI that `program` breaks, against the program that the HMI's
+    /// checks read now, `current` (see [`broken_bindings`]); none while no HMI is served.
     ///
     /// # Errors
     ///
@@ -92,14 +92,14 @@ impl ProgramChangeCheck {
     pub fn broken(
         &self,
         program: &dyn CheckedProgram,
-        running: Option<&AdmittedImage>,
+        current: Option<&dyn CheckedProgram>,
     ) -> Result<Vec<BundleProblem>, String> {
         let check = self
             .check
             .lock()
             .map_err(|_| String::from("the HMI binding check is unavailable"))?
             .clone();
-        check.map_or_else(|| Ok(Vec::new()), |check| check(program, running))
+        check.map_or_else(|| Ok(Vec::new()), |check| check(program, current))
     }
 }
 
@@ -109,12 +109,12 @@ impl ProgramChangeCheck {
 pub fn serve(exchange: &Arc<HmiExchange>, store: Arc<BundleStore>, access: Arc<HmiAccessConfig>) {
     // The check lives in the exchange, so it holds the exchange weakly.
     let weak = Arc::downgrade(exchange);
-    let check: Arc<Check> = Arc::new(move |program, running| {
+    let check: Arc<Check> = Arc::new(move |program, current| {
         let remote = weak
             .upgrade()
             .map(|exchange| exchange.remote_values.catalogue())
             .unwrap_or_default();
-        broken_bindings(&store, &access, &remote, program, running)
+        broken_bindings(&store, &access, &remote, program, current)
     });
     if let Ok(mut slot) = exchange.program_change.check.lock() {
         *slot = Some(check);

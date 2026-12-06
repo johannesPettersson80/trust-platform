@@ -2258,7 +2258,16 @@ the binding list and the page permissions. Its version is the hash of its conten
    - every bound path exists, with a compatible type and direction;
    - every control is within the policy.
 
-   The running program is the image the runtime runs. The check reads the image's symbol and type
+   The running program is the image the runtime runs. While the resource is Stopped, it is the
+   installed program, the program image of the project folder, which the next start loads
+   (specification 34 STATE-08), and not the program that stopped: an installation or a deployment
+   changes the installed program while the resource is Stopped. So a bundle deployed between an
+   installation and the start is checked against the program that it will serve, and the next
+   installation is compared with the installed program (§16.4 item 6). A runtime that does not
+   load its program from the project folder, such as one embedded in another program, holds no
+   program image there, and its checks read the program that stopped. (Until 6 December 2026,
+   checklist G408, the checks read the program that stopped, so an installed program could start
+   with bindings that no check had seen.) The check reads the image's symbol and type
    tables (specification 44 §5.7, §5.8), through which the runtime reads and writes the program's
    values for the HMI (specification 44 §8.8, §13.3) and checks a method command (§21.2 item 2).
    It never compiles the project's source files: after the installation of an image built
