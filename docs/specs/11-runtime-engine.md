@@ -7917,8 +7917,9 @@ hybrid stays secure while either of its two parts does, so traffic recorded now
 cannot be read later by breaking X25519 with a quantum computer; a peer without
 it negotiates a classical group and still connects. The hybrid is TLS 1.3's: a
 TLS 1.2 connection, which MQTT I/O accepts (specification 32), uses ECDHE.
-SQL Server's encrypted TDS 7.4 connection is one: SQL Server negotiates TLS 1.3
-only over TDS 8.0's strict encryption, which truST does not use.
+SQL Server's encrypted TDS 7.4 connection, `tls = "require"`, is one: SQL
+Server negotiates TLS 1.3 only over TDS 8.0's strict encryption, which
+`tls = "strict"` selects (specification 33).
 
 Every TLS client of the runtime, the language server and `trust-dev` is rustls,
 the same on Windows, macOS and Linux, as MQTT I/O's is (specification 32). It

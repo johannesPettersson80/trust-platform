@@ -472,8 +472,32 @@ pub struct OpenOtMySqlPersistenceConfig {
 pub struct OpenOtSqlServerPersistenceConfig {
     pub connection_url_env: SmolStr,
     pub schema: SmolStr,
-    pub tls: OpenOtPersistenceTlsMode,
+    pub tls: OpenOtSqlServerTlsMode,
     pub ca_cert_path: Option<PathBuf>,
+}
+
+/// The encryption of a SQL Server connection, `runtime.openot.persistence.sqlserver.tls`
+/// (specification 33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenOtSqlServerTlsMode {
+    /// `require`: encrypted TDS 7.4, whose PRELOGIN packets carry the TLS handshake. SQL Server
+    /// negotiates TLS 1.2 there.
+    Require,
+    /// `strict`: TDS 8.0's strict encryption, the TLS handshake before anything else on the
+    /// connection, which SQL Server 2022 and later and Azure SQL speak, with TLS 1.3.
+    Strict,
+}
+
+impl OpenOtSqlServerTlsMode {
+    pub fn parse(text: &str) -> Result<Self, RuntimeError> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "require" => Ok(Self::Require),
+            "strict" => Ok(Self::Strict),
+            _ => Err(RuntimeError::InvalidConfig(
+                format!("invalid SQL Server persistence TLS mode '{text}'").into(),
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

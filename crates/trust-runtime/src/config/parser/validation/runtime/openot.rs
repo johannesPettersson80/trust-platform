@@ -246,7 +246,7 @@ fn parse_openot_persistence(
     let sqlserver = persistence
         .as_ref()
         .and_then(|persistence| persistence.sqlserver.as_ref())
-        .map(|section| parse_sqlserver_persistence(section, "sqlserver"))
+        .map(parse_sqlserver_persistence)
         .transpose()?;
     let influxdb3 = persistence
         .as_ref()
@@ -331,7 +331,7 @@ fn required_persistence_tls(
 ) -> Result<OpenOtPersistenceTlsMode, RuntimeError> {
     let value = required_persistence_text(value, key)?;
     OpenOtPersistenceTlsMode::parse(value.as_str()).map_err(|_| {
-        RuntimeError::InvalidConfig(format!("invalid {key} '{value}'").into())
+        RuntimeError::InvalidConfig(format!("invalid {key} '{value}': expected \"require\"").into())
     })
 }
 
@@ -429,14 +429,25 @@ fn parse_mysql_persistence(
 
 fn parse_sqlserver_persistence(
     section: &OpenOtRemoteSqlPersistenceSection,
-    table: &str,
 ) -> Result<OpenOtSqlServerPersistenceConfig, RuntimeError> {
-    let parsed = parse_postgresql_persistence(section, table)?;
+    let prefix = "runtime.openot.persistence.sqlserver";
+    let tls_key = format!("{prefix}.tls");
+    let tls = required_persistence_text(&section.tls, &tls_key)?;
     Ok(OpenOtSqlServerPersistenceConfig {
-        connection_url_env: parsed.connection_url_env,
-        schema: parsed.schema,
-        tls: parsed.tls,
-        ca_cert_path: parsed.ca_cert_path,
+        connection_url_env: required_persistence_env_name(
+            &section.connection_url_env,
+            &format!("{prefix}.connection_url_env"),
+        )?,
+        schema: required_sql_identifier(&section.schema, &format!("{prefix}.schema"))?,
+        tls: OpenOtSqlServerTlsMode::parse(tls.as_str()).map_err(|_| {
+            RuntimeError::InvalidConfig(
+                format!("invalid {tls_key} '{tls}': expected \"require\" or \"strict\"").into(),
+            )
+        })?,
+        ca_cert_path: optional_persistence_path(
+            &section.ca_cert_path,
+            &format!("{prefix}.ca_cert_path"),
+        )?,
     })
 }
 

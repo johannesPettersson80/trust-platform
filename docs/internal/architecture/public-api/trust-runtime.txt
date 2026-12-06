@@ -1972,6 +1972,11 @@ pub enum trust_runtime::config::OpenOtPersistenceTlsMode
 pub trust_runtime::config::OpenOtPersistenceTlsMode::Require
 impl trust_runtime::config::OpenOtPersistenceTlsMode
 pub fn trust_runtime::config::OpenOtPersistenceTlsMode::parse(text: &str) -> core::result::Result<Self, trust_runtime_core::error::RuntimeError>
+pub enum trust_runtime::config::OpenOtSqlServerTlsMode
+pub trust_runtime::config::OpenOtSqlServerTlsMode::Require
+pub trust_runtime::config::OpenOtSqlServerTlsMode::Strict
+impl trust_runtime::config::OpenOtSqlServerTlsMode
+pub fn trust_runtime::config::OpenOtSqlServerTlsMode::parse(text: &str) -> core::result::Result<Self, trust_runtime_core::error::RuntimeError>
 pub enum trust_runtime::config::OpenOtTelemetryFenceMode
 pub trust_runtime::config::OpenOtTelemetryFenceMode::Fenced
 pub trust_runtime::config::OpenOtTelemetryFenceMode::Unfenced
@@ -2094,7 +2099,7 @@ pub struct trust_runtime::config::OpenOtSqlServerPersistenceConfig
 pub trust_runtime::config::OpenOtSqlServerPersistenceConfig::ca_cert_path: core::option::Option<std::path::PathBuf>
 pub trust_runtime::config::OpenOtSqlServerPersistenceConfig::connection_url_env: smol_str::SmolStr
 pub trust_runtime::config::OpenOtSqlServerPersistenceConfig::schema: smol_str::SmolStr
-pub trust_runtime::config::OpenOtSqlServerPersistenceConfig::tls: trust_runtime::config::OpenOtPersistenceTlsMode
+pub trust_runtime::config::OpenOtSqlServerPersistenceConfig::tls: trust_runtime::config::OpenOtSqlServerTlsMode
 pub struct trust_runtime::config::OpenOtSqlitePersistenceConfig
 pub trust_runtime::config::OpenOtSqlitePersistenceConfig::path: std::path::PathBuf
 pub struct trust_runtime::config::OpenOtTelemetryConfig
@@ -4441,7 +4446,7 @@ impl trust_runtime::openot_persistence::OpenOtDocumentSource for trust_runtime::
 pub fn trust_runtime::openot_persistence::SharedMemoryOpenOtSource::poll(&mut self) -> core::result::Result<trust_runtime::openot_persistence::OpenOtSourcePoll, trust_runtime::openot_persistence::PersistenceError>
 pub struct trust_runtime::openot_persistence::SqlServerDocumentSink
 impl trust_runtime::openot_persistence::SqlServerDocumentSink
-pub fn trust_runtime::openot_persistence::SqlServerDocumentSink::open(url: &str, schema: &str, ca: &std::path::Path) -> core::result::Result<Self, trust_runtime::openot_persistence::PersistenceError>
+pub fn trust_runtime::openot_persistence::SqlServerDocumentSink::open(url: &str, schema: &str, ca: &std::path::Path, tls: trust_runtime::config::OpenOtSqlServerTlsMode) -> core::result::Result<Self, trust_runtime::openot_persistence::PersistenceError>
 pub fn trust_runtime::openot_persistence::SqlServerDocumentSink::schema_version(&mut self) -> core::result::Result<u32, trust_runtime::openot_persistence::PersistenceError>
 impl core::fmt::Debug for trust_runtime::openot_persistence::SqlServerDocumentSink
 pub fn trust_runtime::openot_persistence::SqlServerDocumentSink::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result

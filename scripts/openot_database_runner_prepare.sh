@@ -110,7 +110,7 @@ cat >"$state_dir/sqlserver/mssql.conf" <<'EOF'
 forceencryption = 1
 tlscert = /var/opt/mssql/secrets/server.crt
 tlskey = /var/opt/mssql/secrets/server.key
-tlsprotocols = 1.2
+tlsprotocols = 1.2,1.3
 EOF
 chmod 644 "$state_dir/sqlserver/server.crt" "$state_dir/sqlserver/mssql.conf"
 chmod 600 "$state_dir/sqlserver/server.key"
@@ -171,6 +171,17 @@ wait_for MySQL docker exec "$prefix-mysql" mysql -h127.0.0.1 -uroot "-p$password
 wait_for MariaDB docker exec "$prefix-mariadb" mariadb -h127.0.0.1 -uroot "-p$password" -e 'SELECT 1'
 wait_for SQLServer docker exec "$prefix-sqlserver" /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P "$sqlserver_password" -C -Q "SELECT 1"
+# A connection of TDS 7.4 (`tls = "require"`) gets TLS 1.2, and one of TDS 8.0's strict
+# encryption (`tls = "strict"`) TLS 1.3, which SQL Server speaks only there (specification 33).
+# s_client's line "New, <protocol>, Cipher is <suite>" names the protocol in every OpenSSL version;
+# before OpenSSL 3.2, its "Protocol :" line of TLS 1.3 came only with a session ticket.
+strict_protocol=$( (openssl s_client -connect 127.0.0.1:51433 -servername localhost \
+  -alpn tds/8.0 -CAfile "$state_dir/tls/ca.pem" </dev/null 2>/dev/null || true) |
+  awk '/^New, / { sub(/^New, /, ""); sub(/,.*/, ""); print; exit }')
+if [[ $strict_protocol != TLSv1.3 ]]; then
+  echo "SQL Server's strict encryption negotiated '${strict_protocol:-no TLS}', not TLSv1.3" >&2
+  exit 1
+fi
 influx_authenticated_health() {
   printf 'header = "Authorization: Bearer %s"\n' "$influx_token" | \
     curl --fail --silent --config - --cacert "$state_dir/tls/ca.pem" \

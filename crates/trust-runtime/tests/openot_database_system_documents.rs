@@ -332,6 +332,7 @@ fn runtime_system_loss_and_placeholder_documents_round_trip_through_every_real_p
         std::path::Path::new(
             &std::env::var("TRUST_TEST_OPENOT_SQLSERVER_CA").expect("SQL Server CA"),
         ),
+        trust_runtime::config::OpenOtSqlServerTlsMode::Strict,
     )
     .expect("open SQL Server");
     commit_and_compare(

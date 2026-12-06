@@ -315,8 +315,8 @@ quantum computer. One without it negotiates X25519 and connects as before. Nothi
 and the certificates stay as they are.
 
 The hybrid belongs to TLS 1.3. A TLS 1.2 connection, which MQTT I/O accepts from older brokers, uses
-classical ECDHE. So does a SQL Server connection: SQL Server speaks TLS 1.3 only with the strict
-encryption of TDS 8.0, which truST does not use.
+classical ECDHE. So does a SQL Server connection under `tls = "require"`: SQL Server speaks TLS 1.3
+only with TDS 8.0's strict encryption, which `tls = "strict"` selects.
 
 Every TLS client of truST is rustls, the same on Windows, macOS and Linux. It speaks TLS 1.2 and 1.3
 with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305, and it accepts a server's certificate only
@@ -691,7 +691,7 @@ Backend tables:
 | `.postgresql` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | `tls = "require"`; the named environment variable contains the URL. |
 | `.timescaledb` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | Requires the real TimescaleDB extension and creates the OpenOT hypertable. |
 | `.mysql` | `connection_url_env`, `database`, `tls`, `ca_cert_path` | Shared by separately verified MySQL and MariaDB products. |
-| `.sqlserver` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | Encrypted TDS; Azure SQL is not implied by local SQL Server support. |
+| `.sqlserver` | `connection_url_env`, `schema`, `tls`, `ca_cert_path` | `tls = "require"` for encrypted TDS 7.4 over TLS 1.2, or `tls = "strict"` for TDS 8.0's strict encryption, over TLS 1.3 where the server allows it (SQL Server 2022 and later); Azure SQL is not implied by local SQL Server support. |
 | `.influxdb3` | `host_env`, `token_env`, `database`, `spool_path`, `max_bytes`, `ca_cert_path` | Host/token come from environment; the bundle-relative SQLite spool and its positive byte limit are mandatory. |
 
 Complete examples and operational semantics are in

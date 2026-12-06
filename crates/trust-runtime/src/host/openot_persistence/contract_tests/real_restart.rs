@@ -100,7 +100,7 @@ impl RealRestartProduct {
                 config.sqlserver = Some(OpenOtSqlServerPersistenceConfig {
                     connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_URL".into(),
                     schema: schema.into(),
-                    tls: OpenOtPersistenceTlsMode::Require,
+                    tls: crate::config::OpenOtSqlServerTlsMode::Strict,
                     ca_cert_path: Some(
                         std::env::var("TRUST_TEST_OPENOT_SQLSERVER_CA")
                             .expect("SQL Server CA")

@@ -7,6 +7,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use super::contracts::LOGGING_SCHEMA_GENERATION;
 use super::projection::LoggingProjector;
 use super::{CommitOutcome, DocumentSink, PersistenceBatch, PersistenceError};
+use crate::config::OpenOtSqlServerTlsMode;
 
 type TdsClient = Client<Compat<TcpStream>>;
 const SQLSERVER_PROJECTED_DOCUMENTS_PER_STATEMENT: usize = 100;
@@ -48,9 +49,15 @@ impl std::fmt::Debug for SqlServerDocumentSink {
 }
 
 impl SqlServerDocumentSink {
-    /// Connects with CA-verified TLS and opens the initial schema generation.
-    pub fn open(url: &str, schema: &str, ca: &Path) -> Result<Self, PersistenceError> {
-        Self::open_with_definitions(url, schema, ca, Vec::new())
+    /// Connects with CA-verified TLS, encrypted as `tls` says, and opens the initial schema
+    /// generation.
+    pub fn open(
+        url: &str,
+        schema: &str,
+        ca: &Path,
+        tls: OpenOtSqlServerTlsMode,
+    ) -> Result<Self, PersistenceError> {
+        Self::open_with_definitions(url, schema, ca, tls, Vec::new())
     }
 
     #[doc(hidden)]
@@ -58,13 +65,20 @@ impl SqlServerDocumentSink {
         url: &str,
         schema: &str,
         ca: &Path,
+        tls: OpenOtSqlServerTlsMode,
         definitions: Vec<open_ot_definition::DefinitionFile>,
     ) -> Result<Self, PersistenceError> {
         validate_identifier(schema)?;
+        refuse_url_encryption(url)?;
         let mut config = Config::from_ado_string(url)
             .map_err(|error| sql_error("parse connection string", error))?;
         refuse_url_trust(url)?;
-        config.encryption(EncryptionLevel::Required);
+        // The configuration sets the encryption, whatever the URL's `Encrypt` says
+        // (specification 33).
+        config.encryption(match tls {
+            OpenOtSqlServerTlsMode::Require => EncryptionLevel::Required,
+            OpenOtSqlServerTlsMode::Strict => EncryptionLevel::Strict,
+        });
         config.trust_cert_ca(ca.display().to_string());
         // The TLS library takes the process's rustls provider (specification 11, 6.9.6).
         crate::security::ensure_rustls_crypto_provider()
@@ -856,6 +870,25 @@ const URL_TRUSTS_ANY_CERTIFICATE: &str = "SQL Server connection URL trusts any c
 /// The refusal of a connection URL with `TrustServerCertificateCA`.
 const URL_NAMES_A_CA_FILE: &str = "SQL Server connection URL names a CA file: persistence \
      trusts the one that `ca_cert_path` names, so leave `TrustServerCertificateCA` out of the URL";
+
+/// The refusal of a connection URL whose `Encrypt` the client cannot read. The words before the
+/// colon are the ones that the persistence status keeps (`service_error`).
+const URL_ENCRYPT_UNREAD: &str = "SQL Server connection URL sets an Encrypt value that cannot be \
+     read - leave Encrypt out and set tls: `runtime.openot.persistence.sqlserver.tls` sets the \
+     encryption, `require`, or `strict` for TDS 8.0's strict encryption";
+
+/// Refuses a connection URL whose `Encrypt` value the client cannot read, SqlClient's `Strict`,
+/// `Mandatory` and `Optional` among them (specification 33): the URL is read whole when its own
+/// `Encrypt` gives way to a later one, as the client reads a key given twice, and not otherwise.
+/// The configuration's `tls` sets the encryption in its place.
+fn refuse_url_encryption(url: &str) -> Result<(), PersistenceError> {
+    if Config::from_ado_string(url).is_err()
+        && Config::from_ado_string(&format!("{url};Encrypt=true")).is_ok()
+    {
+        return Err(PersistenceError::Commit(URL_ENCRYPT_UNREAD.to_string()));
+    }
+    Ok(())
+}
 
 /// Refuses a connection URL that sets the client's own trust (specification 33):
 /// `TrustServerCertificate=true` would trust any certificate, and `TrustServerCertificateCA` a CA

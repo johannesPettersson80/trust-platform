@@ -368,6 +368,7 @@ impl OpenOtDocumentSink {
                     &connection_url,
                     sqlserver.schema.as_str(),
                     &ca_cert_path,
+                    sqlserver.tls,
                     _definitions.to_vec(),
                 )
                 .map(|sink| Self::SqlServer(Box::new(sink)))

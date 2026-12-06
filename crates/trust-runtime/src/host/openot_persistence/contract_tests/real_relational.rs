@@ -618,6 +618,9 @@ fn sink_factory_opens_toml_selected_mysql_adapter() {
     assert!(matches!(sink, OpenOtDocumentSink::MySql(_)));
 }
 
+// The SQL Server contract tests connect with `tls = "require"`, the default, and the restart,
+// performance and end-to-end tests with `strict`, so that the gate runs each mode against the real
+// server (specification 33).
 #[cfg(feature = "openot-real-database-tests")]
 #[test]
 fn sqlserver_full_projection_batch_stays_below_real_parameter_limit() {
@@ -650,6 +653,7 @@ fn sqlserver_full_projection_batch_stays_below_real_parameter_limit() {
         &connection_url,
         &schema,
         std::path::Path::new(&ca_cert_path),
+        crate::config::OpenOtSqlServerTlsMode::Require,
         vec![definition],
     )
     .expect("connect and initialize SQL Server parameter-limit fixture");
@@ -680,6 +684,7 @@ fn sqlserver_projects_every_loss_and_unresolved_document_in_one_batch() {
         &connection_url,
         &schema,
         std::path::Path::new(&ca_cert_path),
+        crate::config::OpenOtSqlServerTlsMode::Require,
         vec![open_ot_definition::sample_definition()],
     )
     .expect("connect and initialize SQL Server special-document fixture");
@@ -743,6 +748,7 @@ fn sqlserver_sink_initializes_and_commits_on_real_sql_server_2025() {
         &connection_url,
         &schema,
         std::path::Path::new(&ca_cert_path),
+        crate::config::OpenOtSqlServerTlsMode::Require,
         vec![open_ot_definition::sample_definition()],
     )
     .expect("connect and initialize real SQL Server");
@@ -851,6 +857,7 @@ fn sqlserver_sink_rejects_populated_incompatible_pre_release_schema() {
         &connection_url,
         &schema,
         std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
         vec![definition.clone()],
     )
     .expect("open SQL Server generation-1 seed");
@@ -869,6 +876,7 @@ fn sqlserver_sink_rejects_populated_incompatible_pre_release_schema() {
         &connection_url,
         &schema,
         std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
         vec![definition],
     )
     .expect_err("populated incompatible SQL Server schema must fail closed");
@@ -883,11 +891,21 @@ fn sqlserver_sink_rejects_changed_generation_1_catalog() {
     let connection_url = std::env::var("TRUST_TEST_OPENOT_SQLSERVER_URL").expect("SQL Server URL");
     let ca = std::env::var("TRUST_TEST_OPENOT_SQLSERVER_CA").expect("SQL Server CA");
     let schema = format!("logging_catalog_{}", std::process::id());
-    let mut sink = SqlServerDocumentSink::open(&connection_url, &schema, std::path::Path::new(&ca))
-        .expect("initialize SQL Server catalog fixture");
+    let mut sink = SqlServerDocumentSink::open(
+        &connection_url,
+        &schema,
+        std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
+    )
+    .expect("initialize SQL Server catalog fixture");
     sink.set_required_index_present_for_test(false)
         .expect("damage required SQL Server index");
-    let reopened = SqlServerDocumentSink::open(&connection_url, &schema, std::path::Path::new(&ca));
+    let reopened = SqlServerDocumentSink::open(
+        &connection_url,
+        &schema,
+        std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
+    );
     sink.set_required_index_present_for_test(true)
         .expect("restore required SQL Server index");
     let error = reopened.expect_err("changed SQL Server catalog must fail closed");
@@ -900,36 +918,58 @@ fn sqlserver_sink_allows_unrelated_objects_in_shared_schema() {
     let connection_url = std::env::var("TRUST_TEST_OPENOT_SQLSERVER_URL").expect("SQL Server URL");
     let ca = std::env::var("TRUST_TEST_OPENOT_SQLSERVER_CA").expect("SQL Server CA");
     let schema = format!("logging_unrelated_{}", std::process::id());
-    let mut sink = SqlServerDocumentSink::open(&connection_url, &schema, std::path::Path::new(&ca))
-        .expect("initialize shared SQL Server schema");
+    let mut sink = SqlServerDocumentSink::open(
+        &connection_url,
+        &schema,
+        std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
+    )
+    .expect("initialize shared SQL Server schema");
     sink.set_unrelated_table_present_for_test(true)
         .expect("add unrelated SQL Server table");
 
-    SqlServerDocumentSink::open(&connection_url, &schema, std::path::Path::new(&ca))
-        .expect("unrelated SQL Server table must not change the logging contract");
+    SqlServerDocumentSink::open(
+        &connection_url,
+        &schema,
+        std::path::Path::new(&ca),
+        crate::config::OpenOtSqlServerTlsMode::Require,
+    )
+    .expect("unrelated SQL Server table must not change the logging contract");
     sink.set_unrelated_table_present_for_test(false)
         .expect("remove unrelated SQL Server table");
 }
 
+/// Specification 33: the configuration's SQL Server table opens the SQL Server sink, with either
+/// encryption of `tls`: `require`, encrypted TDS 7.4 over TLS 1.2, and `strict`, TDS 8.0's strict
+/// encryption, over TLS 1.3 on the gate's SQL Server 2025, which enables it. Catches a strict
+/// connection that SQL Server refuses, and a `require` connection that a server allowing TLS 1.3
+/// for strict connections breaks.
 #[cfg(feature = "openot-real-database-tests")]
 #[test]
 fn sink_factory_opens_toml_selected_sqlserver_adapter() {
     let ca_cert_path = std::env::var("TRUST_TEST_OPENOT_SQLSERVER_CA")
         .expect("TRUST_TEST_OPENOT_SQLSERVER_CA must identify its CA certificate");
-    let config = crate::config::OpenOtPersistenceConfig {
-        enabled: true,
-        backend: Some(crate::config::OpenOtPersistenceBackend::SqlServer),
-        sqlserver: Some(crate::config::OpenOtSqlServerPersistenceConfig {
-            connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_URL".into(),
-            schema: format!("logging_factory_{}", std::process::id()).into(),
-            tls: crate::config::OpenOtPersistenceTlsMode::Require,
-            ca_cert_path: Some(ca_cert_path.into()),
-        }),
-        ..Default::default()
-    };
+    for tls in [
+        crate::config::OpenOtSqlServerTlsMode::Require,
+        crate::config::OpenOtSqlServerTlsMode::Strict,
+    ] {
+        let config = crate::config::OpenOtPersistenceConfig {
+            enabled: true,
+            backend: Some(crate::config::OpenOtPersistenceBackend::SqlServer),
+            sqlserver: Some(crate::config::OpenOtSqlServerPersistenceConfig {
+                connection_url_env: "TRUST_TEST_OPENOT_SQLSERVER_URL".into(),
+                schema: format!("logging_factory_{}", std::process::id()).into(),
+                tls,
+                ca_cert_path: Some(ca_cert_path.clone().into()),
+            }),
+            ..Default::default()
+        };
 
-    let sink = OpenOtDocumentSink::open(&config, std::path::Path::new("/"))
-        .expect("open selected SQL Server sink");
+        let sink =
+            OpenOtDocumentSink::open(&config, std::path::Path::new("/")).unwrap_or_else(|error| {
+                panic!("open the selected SQL Server sink, {tls:?}: {error:?}")
+            });
 
-    assert!(matches!(sink, OpenOtDocumentSink::SqlServer(_)));
+        assert!(matches!(sink, OpenOtDocumentSink::SqlServer(_)), "{tls:?}");
+    }
 }
