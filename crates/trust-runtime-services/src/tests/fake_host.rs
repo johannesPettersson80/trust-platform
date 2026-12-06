@@ -593,10 +593,8 @@ impl RecordsPort for FakeHost {
         }
     }
 
-    fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
-        self.binding_checks
-            .borrow_mut()
-            .push(admitted.program.to_vec());
+    fn broken_hmi_bindings(&self, program: &[u8]) -> Result<Vec<BrokenBinding>, String> {
+        self.binding_checks.borrow_mut().push(program.to_vec());
         self.hmi_bindings.clone().map_err(String::from)
     }
 

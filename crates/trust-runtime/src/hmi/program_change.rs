@@ -3,9 +3,9 @@
 //! anything: which bindings of the active bundle would the new program break, those that the
 //! running program takes and the new one does not? A deployment through
 //! the web server asks [`broken_bindings`] directly; an installation through the control protocol
-//! (`program.install`, specification 34 §11.2) asks through [`ProgramChangeCheck`], which the web
-//! server fills when it starts to serve the HMI. A runtime whose web server is off serves no HMI,
-//! so its check finds nothing to break.
+//! (`program.install`, specification 34 §11.2) and an online change (`bytecode.reload`, §11.3) ask
+//! through [`ProgramChangeCheck`], which the web server fills when it starts to serve the HMI. A
+//! runtime whose web server is off serves no HMI, so its check finds nothing to break.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -104,7 +104,8 @@ impl ProgramChangeCheck {
 }
 
 /// Has the HMI that the web server serves from `store`, with the write rules of `access`, checked
-/// by every installation of a program into the runtime of `exchange` (§16.4 item 6). The remote
+/// by every installation of a program and every online change in the runtime of `exchange`
+/// (§16.4 item 6). The remote
 /// values are read when a program is checked, as the web server's own deployment reads them.
 pub fn serve(exchange: &Arc<HmiExchange>, store: Arc<BundleStore>, access: Arc<HmiAccessConfig>) {
     // The check lives in the exchange, so it holds the exchange weakly.

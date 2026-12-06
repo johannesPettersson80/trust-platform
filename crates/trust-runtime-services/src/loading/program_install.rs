@@ -10,7 +10,6 @@
 //! programs only the header and the magic (specification 34 §5.1). The reply is the identity the
 //! store gives the program. Nothing here holds a flash, a file or a clock.
 
-use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -20,13 +19,13 @@ use trust_runtime_core::retain::checkpoint::FlashError;
 use trust_runtime_core::scheduler::ResourceState;
 
 use super::deployment_hold::{self, named_hold};
+use super::hmi_bindings::{self, Change};
 use super::install::{self, InstallError};
 use crate::dispatch::transfers::{take_upload, transfer_member};
 use crate::installation::{Admitted, ContainerBytes};
 use crate::ports::{BrokenBinding, ControlHost, ProgramIdentity};
 use crate::protocol::ControlResponse;
 use crate::resource::replies::{hung_refusal, resource_not_running};
-use crate::status::invalid_params;
 use crate::transfer::{wire, Complete};
 
 /// The refusal of `program.install` for an upload written into the firmware slots.
@@ -55,13 +54,11 @@ pub fn request<H: ControlHost>(id: u64, params: Option<&Value>, host: &H) -> Con
         Ok(transfer) => transfer,
         Err(refusal) => return refusal,
     };
-    let accept_broken_bindings = match params.get("accept_broken_bindings") {
-        None => false,
-        Some(accept) => match accept.as_bool() {
-            Some(accept) => accept,
-            None => return invalid_params(id, "accept_broken_bindings must be true or false"),
-        },
-    };
+    let accept_broken_bindings =
+        match hmi_bindings::accepted(id, params.get("accept_broken_bindings")) {
+            Ok(accept) => accept,
+            Err(refusal) => return refusal,
+        };
     let named = match named_hold(id, Some(params)) {
         Ok(named) => named,
         Err(refusal) => return refusal,
@@ -143,7 +140,7 @@ fn host_checks<H: ControlHost>(
     bindings: &mut Result<Vec<BrokenBinding>, String>,
 ) -> Result<(), RuntimeError> {
     host.check_retained_values(admitted)?;
-    *bindings = host.broken_hmi_bindings(admitted);
+    *bindings = host.broken_hmi_bindings(admitted.program);
     Ok(())
 }
 
@@ -157,25 +154,8 @@ fn passed<T>(
     accept_broken_bindings: bool,
 ) -> Result<(T, Vec<BrokenBinding>), ControlResponse> {
     let checked = checked.map_err(|error| ControlResponse::error(id, error.to_string()))?;
-    let broken = bindings.map_err(|error| {
-        ControlResponse::error(id, format!("the HMI binding check could not run: {error}"))
-    })?;
-    if broken.is_empty() || accept_broken_bindings {
-        return Ok((checked, broken));
-    }
-    let named: Vec<String> = broken
-        .iter()
-        .map(|binding| format!("{}:{}: {}", binding.file, binding.line, binding.message))
-        .collect();
-    Err(ControlResponse::error_with_code_and_result(
-        id,
-        format!(
-            "the program would break bindings of the active HMI: {}; deploy it with an updated HMI bundle, or accept the broken bindings",
-            named.join("; ")
-        ),
-        "hmi_bindings_broken",
-        json!({ "broken": listed(&broken) }),
-    ))
+    let broken = hmi_bindings::judged(id, Change::Install, bindings, accept_broken_bindings)?;
+    Ok((checked, broken))
 }
 
 /// The result of an install that committed: `status` and the identity of the program, as
@@ -189,32 +169,9 @@ fn installed_result(identity: ProgramIdentity, broken: &[BrokenBinding]) -> Valu
         "bytes": identity.bytes,
     });
     if !broken.is_empty() {
-        result["broken"] = listed(broken);
+        result["broken"] = hmi_bindings::listed(broken);
     }
     result
-}
-
-/// The details of the audit record of an install that `response` answered: the bindings of the HMI
-/// that it accepted as broken, as its reply lists them, when there are any (specification 11,
-/// "Runtime control audit and debug projection"; specification 39 §16.4 item 6). A refused install
-/// names them in its error.
-#[must_use]
-pub fn audit_details(response: &ControlResponse) -> Option<Value> {
-    let broken = response.result.as_ref()?.get("broken")?;
-    response
-        .ok
-        .then(|| json!({ "accepted_broken_bindings": broken }))
-}
-
-/// `broken` as the replies list it: each binding's file, line and message, as `POST /api/deploy`
-/// lists them (specification 39 §16.4 item 6).
-fn listed(broken: &[BrokenBinding]) -> Value {
-    broken
-        .iter()
-        .map(|binding| {
-            json!({ "file": binding.file, "line": binding.line, "message": binding.message })
-        })
-        .collect()
 }
 
 #[cfg(test)]

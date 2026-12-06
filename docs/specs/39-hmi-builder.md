@@ -2406,6 +2406,30 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - the runtime serves its HMI through its web server, so a runtime whose web server is off
      serves no HMI, and an installation into it has no bindings to check.
 
+   An online change through the control protocol (`bytecode.reload`, specification 34, "Online
+   change as a request"; specification 11 §6.7.1) replaces the running program at the scan's
+   next boundary, so it is checked the same way, against the program image that it carries, before
+   it is queued, as the request's last check, so a change that is refused for another reason is
+   refused for that reason:
+   - when it breaks bindings, those that the running program takes (as above), nothing is queued
+     and the request is refused with the error code `hmi_bindings_broken`; the error names each
+     broken binding by file, line and message and says to accept the broken bindings to change the
+     program, then deploy the HMI updated for it, and the result lists them (`broken`, as above);
+   - an active bundle that cannot be read cannot be checked, so the request is refused with
+     `the HMI binding check could not run` and the reason, and nothing is queued;
+   - with `accept_broken_bindings: true` in the request, the change is queued, and the reply to the
+     applied change lists the broken bindings beside `reloaded` (`broken`), as does the request's
+     audit record (`accepted_broken_bindings`, specification 11, "Runtime control audit and debug
+     projection"); a change that the scan then refuses runs nothing and lists none;
+   - an online change carries no bundle: the bundle updated for the new program is deployed with
+     `POST /api/hmi/deploy` once the change has run, which checks it against the running program
+     (item 3);
+   - a runtime whose web server is off serves no HMI, and an online change in it has no bindings
+     to check.
+
+   (Until 6 December 2026, checklist G408, an online change was not checked, so the bindings it
+   broke showed "not in running program" from the change on.)
+
    A rollback of the project (`POST /api/rollback`, specification 11) checks no binding. The
    active bundle is the `hmi/` folder of the deployment that runs (item 3), and each deployment
    starts from a copy of the one before it, its HMI folders included (specification 34 §11.2, the

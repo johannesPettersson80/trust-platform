@@ -58,7 +58,7 @@ fn a_reload_withdrawn_before_the_resource_takes_it_is_never_applied() {
         take: std::time::Duration::from_millis(50),
         commit: std::time::Duration::from_millis(50),
     };
-    let timed_out = super::program_handlers::reload_on_resource(1, &state, bytes, wait);
+    let timed_out = super::program_handlers::reload_on_resource(1, &state, bytes, &[], wait);
     assert!(!timed_out.ok, "a reload the resource did not take fails");
     assert_eq!(timed_out.error.as_deref(), Some("reload timeout"));
     assert_eq!(timed_out.error_code, None);
@@ -93,6 +93,7 @@ fn a_reload_the_resource_takes_reports_its_real_result() {
         1,
         &state,
         bytes,
+        &[],
         super::program_handlers::RELOAD_WAIT,
     );
     assert!(

@@ -634,14 +634,18 @@ pub trait RecordsPort {
         ))
     }
 
-    /// The bindings of the HMI that the platform serves which the admitted program would break
-    /// (specification 39 §16.4 item 6; specification 34 §11.2), read from the program's image
-    /// before any write. The default serves no HMI, so a program breaks no binding.
+    /// The bindings of the HMI that the platform serves which the program image `program` would
+    /// break (specification 39 §16.4 item 6), read from the image before the change: the image that
+    /// an installation admitted (specification 34 §11.2), or the image of an online change before
+    /// it is queued (§11.3). An image that the platform cannot read breaks no binding here: an
+    /// installation has admitted its image before this check, and the scan refuses an online
+    /// change's image that it cannot read, with its own reason (specification 11 §6.7.1). The
+    /// default serves no HMI, so a program breaks no binding.
     ///
     /// # Errors
     ///
     /// Why the check could not run, as plain text.
-    fn broken_hmi_bindings(&self, _admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
+    fn broken_hmi_bindings(&self, _program: &[u8]) -> Result<Vec<BrokenBinding>, String> {
         Ok(Vec::new())
     }
 

@@ -202,7 +202,9 @@ impl ChangeState {
         let id = pending.held.as_ref().map_or(0, |held| held.id);
         match (outcome, pending.held) {
             (ReloadOutcome::Applied(()), Some(held)) => Some(held.reloaded),
-            (outcome, _) => Some(serialized(&reload::reply(id, outcome, |()| Ok(())))),
+            // The held reply lists the bindings that the change accepted as broken; the shared reply
+            // here answers a change that was not applied, which lists none.
+            (outcome, _) => Some(serialized(&reload::reply(id, outcome, &[], |()| Ok(())))),
         }
     }
 }
