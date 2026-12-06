@@ -167,6 +167,19 @@ Shared rules:
 - `VAR_IN_OUT` is never optional. Its actual must be a writable, non-constant
   variable of the exact compatible type; no implicit conversion or temporary
   is permitted. (IEC 61131-3 Ed.3, 6.6.1.4.1 and 6.6.1.6)
+- Under a CODESYS `vendor_profile` (specification 14) an actual for a
+  `REFERENCE TO` input that is a value binds the input to the variable the
+  actual names, as `input REF= variable` binds it: CODESYS's
+  `fbDoIt(riInput := iValue)` is the reference form of
+  `fbDoIt_1(piInput := ADR(iValue))`. The actual must be a variable that
+  `REF=` could bind: writable, not `CONSTANT`, and of the referenced type, with
+  no implicit conversion; a value that names no variable is an error. A
+  reference, `NULL` or an instance given to such an input, any actual for a
+  `REF_TO` input, and every actual under the IEC rules, are taken as an
+  assignment takes them. A function block's input keeps its binding for a
+  later call that leaves the input out
+  ([`IEC_DEVIATIONS.md`](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/IEC_DEVIATIONS.md)
+  DEV-031).
 - A complete non-formal call supplies every declared input, output, and in-out
   in declaration order, excluding execution-control parameters `EN` and
   `ENO`. Positional outputs and in-outs therefore require writable actuals.

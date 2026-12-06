@@ -778,6 +778,12 @@ extension boundary. They are product behavior, not IEC reference requirements:
   that exact selected storage identity.
 - Assignment to a `VAR_INPUT` pointer slot is rejected because the parameter
   itself is read-only.
+- Under a CODESYS `vendor_profile` (specification 14) a value assigned to a
+  `VAR_INPUT` reference in its own POU writes the variable the reference names,
+  as `input^ := value` does (`docs/IEC_DEVIATIONS.md` DEV-031), so it is
+  accepted: the input is not assigned. A reference, `NULL` or, for a reference
+  to a function block or class, an instance assigned to the input, and `REF=`
+  or `?=` applied to it, would rebind the input and stay rejected.
 - Dereferencing a valid `VAR_INPUT` pointer produces the pointed-to storage,
   which remains writable unless the pointed-to declaration is independently
   constant. This applies through array indexes, structure fields, and nested

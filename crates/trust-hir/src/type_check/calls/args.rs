@@ -353,6 +353,13 @@ impl<'a, 'b> CallChecker<'a, 'b> {
                         ) {
                             continue;
                         }
+                        self.checker.check_reference_input_argument(
+                            &param.name,
+                            param.type_id,
+                            &arg.expr,
+                            arg_type,
+                            arg.range,
+                        );
                         self.checker.check_string_literal_assignment(
                             param.type_id,
                             &arg.expr,
