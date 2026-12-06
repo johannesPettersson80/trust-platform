@@ -10,7 +10,9 @@ use trust_hir::symbols::ParamDirection;
 
 use super::binding_checks::{global_write_block, member_write_block};
 use super::catalogue::ValueKind;
-use super::member_paths::{declared_in_out, find_ignoring_case as find};
+use super::member_paths::{
+    declared_in_out, find_ignoring_case as find, instance_member, property_aliases,
+};
 use crate::debug::dap::value_type_name;
 use crate::memory::{InstanceId, VariableStorage};
 use crate::program_model::FunctionBlockBase;
@@ -107,10 +109,11 @@ pub struct ArrayShape {
 
 /// Builds the tree from the compiled program and its storage.
 ///
-/// The roots are the program instances and globals in declaration order. Runtime-internal
-/// storage is not listed, nor is a variable marked `{attribute 'hide'}` (or a `VAR` local of a POU
-/// marked `{attribute 'hide_all_locals'}`), which a page still binds by its path (specification
-/// 10 §4.8). The walk is bounded so a malformed program cannot exhaust memory.
+/// The roots are the program instances and globals in declaration order. An instance's properties
+/// that the program keeps as aliases of a variable are listed with its members (§7 item 2).
+/// Runtime-internal storage is not listed, nor is a variable or a property marked
+/// `{attribute 'hide'}` (or a `VAR` local of a POU marked `{attribute 'hide_all_locals'}`), which a
+/// page still binds by its path (specification 10 §4.8). The walk is bounded so a malformed program cannot exhaust memory.
 pub fn variable_tree(
     metadata: &RuntimeMetadata,
     storage: &VariableStorage,
@@ -271,6 +274,30 @@ impl TreeBuilder<'_> {
                         self.node(member, path, member_value, access, member_block, depth + 1)?;
                     node.children.push(child);
                 }
+            }
+            // The part's properties that the program keeps as aliases of a variable, each listed
+            // where a path to it resolves (§7 item 2, specification 44 §5.8): at the nearest GET
+            // of it, unless a nearer part declares a variable, a method or a GET of its name. It
+            // holds its variable's value, and the instance's own type decides whether a binding
+            // may write it, as a write reaches the nearest SET.
+            for alias in property_aliases(self.metadata, declaring) {
+                if alias.hidden {
+                    continue;
+                }
+                let name = alias.name.as_str();
+                let Some((owner, value)) = instance_member(self.metadata, self.storage, id, name)
+                else {
+                    continue;
+                };
+                if !owner.eq_ignore_ascii_case(declaring) || !is_listed(name, value) {
+                    continue;
+                }
+                let path = format!("{}.{name}", node.path);
+                let property_block = block
+                    .clone()
+                    .or_else(|| member_write_block(self.metadata, type_name, name));
+                let child = self.node(name, path, value, None, property_block, depth + 1)?;
+                node.children.push(child);
             }
             parts += 1;
             part = current

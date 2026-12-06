@@ -440,3 +440,142 @@ END_PROGRAM
         "an output of the base cannot be written"
     );
 }
+
+/// The program of `tests/fixtures/hmi/property-aliases.st`: properties of function blocks and
+/// classes, their own and inherited, aliases and not, with and without a SET, and a SET that a
+/// derived block declares again.
+const PROPERTIES: &str = include_str!("../../../tests/fixtures/hmi/property-aliases.st");
+
+/// Specification 39 §7 item 2 (checklist G410): a property that the program keeps as an alias of a
+/// variable is listed with its instance's members, where the nearest GET of it is declared, typed as
+/// its variable, and a binding writes it only where a write of the variable through the nearest SET
+/// is allowed (§7 item 6, in the binding checks' words); a property whose nearest GET does more is
+/// not listed. Worked out by hand from the fixture. Catches the tree that listed no property, so
+/// that the HMI agent, which is offered this tree (specification 43 AT-01), was never offered a
+/// binding that the checks take.
+#[test]
+fn property_aliases_are_listed_as_their_variables() {
+    let (_declarations, tree) = tree_of(&[PROPERTIES]);
+    let main = tree.iter().find(|node| node.name == "Main").expect("Main");
+    // Each part's variables, then its aliases, the instance's own part first. `Twice` computes;
+    // `BigValve`'s `Max` computes and hides `Valve`'s alias; `Outside` returns a global, not a
+    // variable of the block; `HugeValve`'s `Trim` declares only a SET, so a read reaches `Valve`'s
+    // GET; `HugeValve`'s `IsOpen` is the one its instance names.
+    assert_eq!(
+        names(child(main, "V1")),
+        ["Open", "Position", "Limit", "Gain", "Setpoint", "Max", "IsOpen", "Trim"]
+    );
+    assert_eq!(
+        names(child(main, "V2")),
+        [
+            "Extra", "Level", "Opened", "Open", "Position", "Limit", "Gain", "Setpoint", "IsOpen",
+            "Trim"
+        ]
+    );
+    assert_eq!(
+        names(child(main, "V3")),
+        [
+            "Shut", "IsOpen", "Extra", "Level", "Opened", "Open", "Position", "Limit", "Gain",
+            "Setpoint", "Trim"
+        ]
+    );
+    assert_eq!(names(child(main, "R")), ["_speed", "Batches", "Speed"]);
+    assert_eq!(
+        names(child(main, "B")),
+        ["Lot", "Pace", "Count", "_speed", "Batches", "Speed"]
+    );
+    let property = |instance: &str, name: &str| {
+        let node = child(child(main, instance), name);
+        (
+            node.path.clone(),
+            node.type_name.clone(),
+            node.access,
+            node.write_block.clone(),
+        )
+    };
+    let row = |path: &str, type_name: &str, block: Option<&str>| {
+        (
+            path.to_string(),
+            type_name.to_string(),
+            None,
+            block.map(str::to_string),
+        )
+    };
+    let only_read = Some("is a property the HMI can only read");
+    // A SET that only assigns the variable writes it.
+    assert_eq!(
+        property("V1", "Setpoint"),
+        row("Main.V1.Setpoint", "REAL", None)
+    );
+    assert_eq!(property("V3", "Level"), row("Main.V3.Level", "REAL", None));
+    // Without a SET, or with a nearer SET than the GET, the HMI only reads it.
+    assert_eq!(property("V1", "Max"), row("Main.V1.Max", "REAL", only_read));
+    assert_eq!(
+        property("V3", "Trim"),
+        row("Main.V3.Trim", "REAL", only_read)
+    );
+    assert_eq!(
+        property("B", "Count"),
+        row("Main.B.Count", "INT", only_read)
+    );
+    // A property over an output is written as the output: not at all.
+    assert_eq!(
+        property("V2", "IsOpen"),
+        row("Main.V2.IsOpen", "BOOL", Some("is an output of Valve"))
+    );
+    assert_eq!(
+        property("V3", "IsOpen"),
+        row("Main.V3.IsOpen", "BOOL", Some("is an output of HugeValve"))
+    );
+}
+
+/// Specification 10 §4.8 and specification 14 §6.1.2 (checklist G410): a property marked
+/// `{attribute 'hide'}` is not listed, as a variable marked so is not, while a path that names it
+/// still resolves; a property over a hidden variable is its own declaration, so it is listed.
+/// Worked out by hand: `V` lists `Position` (`Raw` is hidden), then its aliases `Setpoint` and
+/// `Reading` (`Secret` is hidden). Catches a hidden property listed because it is an alias.
+#[test]
+fn a_hidden_property_is_not_listed_and_its_path_still_resolves() {
+    const HIDDEN: &str = "
+FUNCTION_BLOCK Valve
+VAR
+    Position : REAL;
+    {attribute 'hide'}
+    Raw : REAL;
+END_VAR
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := Position;
+END_GET
+END_PROPERTY
+PUBLIC PROPERTY Reading : REAL
+GET
+    Reading := Raw;
+END_GET
+END_PROPERTY
+{attribute 'hide'}
+PUBLIC PROPERTY Secret : REAL
+GET
+    Secret := Position;
+END_GET
+END_PROPERTY
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    V : Valve;
+END_VAR
+V();
+END_PROGRAM
+";
+    let (declarations, tree) = tree_of(&[HIDDEN]);
+    let main = tree.iter().find(|node| node.name == "Main").expect("Main");
+    assert_eq!(names(child(main, "V")), ["Position", "Setpoint", "Reading"]);
+    for path in ["Main.V.Secret", "Main.V.Raw"] {
+        let parsed = MemberPath::parse(path).expect("a path");
+        assert!(
+            resolve_member(&parsed, declarations.metadata(), declarations.storage()).is_some(),
+            "{path} does not resolve"
+        );
+    }
+}

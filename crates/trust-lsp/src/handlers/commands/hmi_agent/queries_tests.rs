@@ -747,3 +747,30 @@ fn the_context_offers_only_the_members_the_binding_checks_resolve() {
     assert_eq!(refused["code"], json!(VALIDATION_FAILED), "{refused}");
     ok_data(&bind("bind-hidden", "Main.P101.Hidden"));
 }
+
+/// The context offers a function block's property that the program keeps as an alias of a variable, as the HMI
+/// Builder's picker does, and no property whose GET computes, which names nothing (specification 39 §7 item 2;
+/// specification 43 AT-01; checklist G410). Catches the context that offered no property, because the runtime's
+/// tree that it keeps the declared nodes of listed none.
+#[test]
+fn the_context_offers_a_property_alias_and_no_computed_property() {
+    let project = Project::new("property-aliases");
+    project.write(
+        "src/main.st",
+        "FUNCTION_BLOCK Valve\nVAR\n    Position : REAL;\nEND_VAR\nPUBLIC PROPERTY Setpoint : REAL\nGET\n    Setpoint := Position;\nEND_GET\nSET\n    Position := Setpoint;\nEND_SET\nEND_PROPERTY\nPUBLIC PROPERTY Twice : REAL\nGET\n    Twice := Position * 2.0;\nEND_GET\nEND_PROPERTY\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    V : Valve;\nEND_VAR\nV();\nEND_PROGRAM\n",
+    );
+    let state = ServerState::new();
+    let answer = call(&state, CONTEXT, project.argument(json!({}), json!({})));
+    let context = ok_data(&answer);
+    assert_eq!(context["compilation"]["status"], json!("ready"), "{answer}");
+    let offered = all_variables(&context["variables"]);
+    let node = |path: &str| offered.iter().find(|node| node["path"] == path);
+    // By hand: `Setpoint` is the REAL `Position`, which its SET only assigns, so a binding writes it; `Twice`
+    // computes.
+    assert_eq!(
+        node("Main.V.Setpoint").map(|node| (node["type"].clone(), node["writable"].clone())),
+        Some((json!("REAL"), json!(true))),
+        "{answer}"
+    );
+    assert!(node("Main.V.Twice").is_none(), "{answer}");
+}

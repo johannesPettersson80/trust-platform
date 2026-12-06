@@ -65,6 +65,7 @@ fn alias(name: &str, member: &str, writable: bool) -> PropertyAlias {
         name: name.into(),
         member: member.into(),
         writable,
+        hidden: false,
     }
 }
 

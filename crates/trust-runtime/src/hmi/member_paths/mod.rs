@@ -278,7 +278,7 @@ pub fn path_steps(path: &MemberPath, declarations: &Declarations) -> Option<Vec<
 /// Edition 3, 6.6.5.3), so the chain of parents is searched, nearest first: a property that a
 /// block declares again is its own, as the image lists it. A property whose GET does more is no
 /// alias and names nothing, and so does an in-out ([`declared_in_out`]).
-fn instance_member<'a>(
+pub(crate) fn instance_member<'a>(
     metadata: &RuntimeMetadata,
     storage: &'a VariableStorage,
     id: crate::memory::InstanceId,
@@ -343,6 +343,20 @@ pub(crate) fn declared_in_out(metadata: &RuntimeMetadata, type_name: &str, membe
                 .iter()
                 .any(|var| var.in_out && named(&var.name))
         })
+}
+
+/// The properties that the function block or class `type_name` itself declares and the program
+/// keeps as aliases of a variable (specification 44 §5.8), in their declaration order; none for
+/// another type.
+pub(crate) fn property_aliases<'m>(
+    metadata: &'m RuntimeMetadata,
+    type_name: &str,
+) -> &'m [PropertyAlias] {
+    match find_ignoring_case(metadata.function_blocks(), type_name) {
+        Some(block) => &block.property_aliases,
+        None => find_ignoring_case(metadata.classes(), type_name)
+            .map_or(&[], |class| class.property_aliases.as_slice()),
+    }
 }
 
 /// Whether the function block or class `type_name` itself declares a property or method `name`
