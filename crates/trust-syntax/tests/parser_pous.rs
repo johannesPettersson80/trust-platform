@@ -322,6 +322,38 @@ END_PROGRAM"#
     ));
 }
 
+/// Specification 04 §9, rule 2 (IEC 61131-3 Ed.3 Annex A, `Namespace_Decl` and `POU_Decl`): a
+/// namespace's `USING` directives follow its name, so a directive after a declaration of the
+/// namespace is a syntax error, reported first at its `USING`; a file's directive after a
+/// declaration is accepted as a directive of the file, beside its declarations. Catches a
+/// namespace's late directive taken without an error, and a file's refused or taken into the
+/// declaration before it.
+#[test]
+fn a_late_using_is_an_error_in_a_namespace_and_the_files_own_in_a_file() {
+    let in_namespace = "NAMESPACE Lib\nTYPE Item : INT; END_TYPE\nUSING Other;\nEND_NAMESPACE\n";
+    let parsed = parse(in_namespace);
+    let first = parsed.errors().first().expect("a syntax error");
+    assert_eq!(&in_namespace[first.range], "USING", "{:?}", parsed.errors());
+
+    let in_file = "NAMESPACE Lib\nTYPE Item : INT; END_TYPE\nEND_NAMESPACE\nUSING Lib;\n\
+                   PROGRAM P\nEND_PROGRAM\n";
+    let parsed = parse(in_file);
+    assert!(parsed.ok(), "{:?}", parsed.errors());
+    let kinds: Vec<SyntaxKind> = parsed
+        .syntax()
+        .children()
+        .map(|child| child.kind())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::Namespace,
+            SyntaxKind::UsingDirective,
+            SyntaxKind::Program
+        ]
+    );
+}
+
 #[test]
 fn test_namespace_qualified_name() {
     insta::assert_snapshot!(snapshot_parse(

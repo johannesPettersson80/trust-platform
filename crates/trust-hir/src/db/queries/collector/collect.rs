@@ -64,6 +64,7 @@ impl SymbolCollector<'_> {
 
     pub(super) fn visit_node(&mut self, node: &SyntaxNode) {
         match node.kind() {
+            SyntaxKind::SourceFile => self.collect_file(node),
             SyntaxKind::Program => self.collect_pou(node, SymbolKind::Program, TypeId::VOID),
             SyntaxKind::Action => self.collect_action(node),
             SyntaxKind::Configuration => self.collect_configuration(node),
@@ -142,6 +143,26 @@ impl SymbolCollector<'_> {
                     self.visit_node(&child);
                 }
             }
+        }
+    }
+
+    /// The declarations of a file. Its `USING` directives apply to every declaration of the file,
+    /// wherever they are written (specification 04 §9, rule 2), as they do where another file reads
+    /// one of its types (rule 5) and as the compiler reads them, so they are collected first.
+    /// (Until 6 December 2026, checklist G461, a directive written after a declaration applied to
+    /// it only where the declaration was resolved after the whole file had been collected.)
+    fn collect_file(&mut self, node: &SyntaxNode) {
+        for using in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::UsingDirective)
+        {
+            self.collect_using_directive(&using);
+        }
+        for child in node
+            .children()
+            .filter(|child| child.kind() != SyntaxKind::UsingDirective)
+        {
+            self.visit_node(&child);
         }
     }
 

@@ -1218,7 +1218,18 @@ END_VAR
 ### Rules
 
 1. Namespaces can be nested
-2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66)
+2. USING may appear in the global namespace, inside a namespace, or immediately after a POU header (IEC 61131-3 Ed.3, Section 6.9.4, Table 66).
+   A directive enables the namespaces it names "in the enclosing namespace resp. POU" (§6.9.4), so it
+   applies to the whole of the namespace, POU or file that holds it. A namespace's directives follow
+   its name, before its declarations (Annex A, `Namespace_Decl`), and a directive after one of them is
+   a syntax error. A file's directives stand before its declarations too (Annex A, `POU_Decl`), but a
+   directive that a file holds after a declaration is accepted, and it applies to every declaration
+   of the file all the same, in the file itself as in every file that reads one of its types
+   (rule 5), as the compiler reads it (docs/IEC_DECISIONS.md, 2026-12-06). (Until 6 December 2026,
+   checklist G461, the checks of the file itself applied such a directive only to some of the
+   declarations before it: a structure's base written before it could not be resolved, and a
+   variable of a type named like a standard block, `TON`, written before it named the standard
+   block, where the compiler built the block that the directive brings in.)
 3. USING brings names from the referenced namespace into scope (direct members only)
 4. Qualified names can always be used
 5. A one-part type name names its nearest declaration (IEC 61131-3 Ed.3 §6.9.1, §6.9.3, §6.9.4, Table 65
