@@ -260,7 +260,7 @@ fn a_changed_design_rewrites_the_declaration_of_a_generated_instance() {
     let changed = DESIGN.replace("StartTimeout = \"T#10s\"", "StartTimeout = \"T#20s\"");
     fixture.design = Some(changed.clone());
     let inputs = fixture.inputs();
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let design = PlantDesign::parse(&changed).expect("the design loads");
     let definitions =
         super::super::hmi_program_edits::project_pairs_edited(&inputs.root, &inputs.open);

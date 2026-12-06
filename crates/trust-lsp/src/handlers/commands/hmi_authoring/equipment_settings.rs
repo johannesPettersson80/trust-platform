@@ -566,10 +566,13 @@ mod tests {
     const SOURCE: &str = "FUNCTION_BLOCK Base\nVAR PUBLIC RETAIN\n    StartTimeout : TIME := T#5s;\n    Gain : LREAL := 1.5;\nEND_VAR\nVAR PUBLIC\n    Unit : STRING[16] := 'bar';\nEND_VAR\nEND_FUNCTION_BLOCK\nFUNCTION_BLOCK Pump EXTENDS Base\nVAR_INPUT\n    HasFeedback : BOOL := TRUE;\nEND_VAR\nEND_FUNCTION_BLOCK\nPROGRAM Main\nVAR\n    P101 : Pump := (StartTimeout := T#10s, HasFeedback := FALSE);\n    P102 : Pump;\nEND_VAR\nEND_PROGRAM\n";
 
     fn index() -> std::sync::Arc<Declarations> {
-        Declarations::read(&[LoadedSource {
-            path: "/equipment/main.st".into(),
-            text: SOURCE.into(),
-        }])
+        Declarations::read(
+            &[LoadedSource {
+                path: "/equipment/main.st".into(),
+                text: SOURCE.into(),
+            }],
+            trust_runtime::stdlib::conversions::ConversionProfile::Iec,
+        )
     }
 
     fn setting(member: &str, unit: Option<&str>) -> HmiSetting {

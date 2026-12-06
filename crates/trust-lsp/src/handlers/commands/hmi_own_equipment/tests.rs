@@ -118,7 +118,10 @@ fn project() -> (Folder, Vec<(OwnBlock, Proposal)>, HmiBundle) {
         path: root.join("src/Main.st"),
         text: OWN.to_string(),
     });
-    let index = Declarations::read(&sources);
+    let index = Declarations::read(
+        &sources,
+        trust_runtime::stdlib::conversions::ConversionProfile::Iec,
+    );
     let edited = read_edited(&root, &BTreeMap::new()).expect("the bundle");
     let found = proposals(index.as_ref(), &root, &[], &edited);
     (folder, found, edited)
@@ -278,7 +281,10 @@ fn choosing_a_picture_rewrites_the_definition_and_every_placed_object_of_the_blo
         path: root.join("src/Main.st"),
         text: OWN.to_string(),
     }];
-    let index = Declarations::read(&sources);
+    let index = Declarations::read(
+        &sources,
+        trust_runtime::stdlib::conversions::ConversionProfile::Iec,
+    );
     let catalogue = Catalogue::shipped();
     let open = BTreeMap::new();
     let before = picture::describe(&root, &open, index.as_ref(), catalogue, "FB_MixingTank");

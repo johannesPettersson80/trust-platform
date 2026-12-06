@@ -16,6 +16,7 @@ use crate::memory::{InstanceId, VariableStorage};
 use crate::program_model::FunctionBlockBase;
 use crate::runtime::RuntimeMetadata;
 use crate::value::Value;
+use trust_hir::TypeId;
 
 mod published;
 pub use published::published_variables;
@@ -53,6 +54,11 @@ pub struct VariableNode {
     /// Bounds and element template of an array.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub array: Option<ArrayShape>,
+    /// The variable's declared type, where declarations built the node (the editor's, §7 item 6),
+    /// by which a refusal names its type as the runtime does (`Held::of_type`); `None` in a tree
+    /// built from a program's values or its image. Not sent to a client.
+    #[serde(skip)]
+    pub type_id: Option<TypeId>,
 }
 
 /// What a variable holds.
@@ -159,6 +165,7 @@ impl TreeBuilder<'_> {
             access,
             children: Vec::new(),
             array: None,
+            type_id: None,
         };
         match value {
             Value::Instance(id) => self.instance(&mut node, *id, block, depth)?,

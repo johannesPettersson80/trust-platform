@@ -110,7 +110,7 @@ fn object(
 pub(in crate::handlers::commands) fn page(
     inputs: &super::super::ProjectInputs,
 ) -> Result<Value, String> {
-    let index = Declarations::read(&inputs.sources);
+    let index = Declarations::read(&inputs.sources, inputs.profile);
     let bundle = bundle::read_edited(&inputs.root, &inputs.open).map_err(|e| e.to_string())?;
     let catalogue = super::super::hmi_symbols::project_catalogue(&inputs.root, &inputs.open)?;
     let (definitions, errors) = super::components::equipment_definitions(&bundle, &catalogue);

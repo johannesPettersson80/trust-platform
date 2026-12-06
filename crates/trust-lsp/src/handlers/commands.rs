@@ -479,7 +479,8 @@ fn hmi_bindings_value_with_context<C: ServerContext>(
         Err(error) => return Some(json!({ "ok": false, "error": error })),
     };
     if authoring {
-        let declarations = hmi_authoring::declarations::Declarations::read(&inputs.sources);
+        let declarations =
+            hmi_authoring::declarations::Declarations::read(&inputs.sources, inputs.profile);
         let variables = match hmi_authoring::design_variables::json(&inputs, declarations.as_ref())
         {
             Ok(variables) => variables,
