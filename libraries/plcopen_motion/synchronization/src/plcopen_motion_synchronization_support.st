@@ -22,24 +22,12 @@ TRUST_SYNC_SupportsSyncBufferMode :=
     (BufferMode = MC_BUFFER_MODE#mcBuffered);
 END_FUNCTION
 
-FUNCTION TRUST_SYNC_ResetAxis : BOOL
-VAR_INPUT
-    AxisIndex : UINT;
-END_VAR
-g_trust_sync_axis_initialized[AxisIndex] := TRUE;
-g_trust_sync_axis_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-g_trust_sync_axis_commanded_position[AxisIndex] := REAL#0.0;
-g_trust_sync_axis_actual_position[AxisIndex] := REAL#0.0;
-g_trust_sync_axis_last_commanded_position[AxisIndex] := REAL#0.0;
-g_trust_sync_axis_velocity[AxisIndex] := REAL#0.0;
-TRUST_SYNC_ResetAxis := TRUE;
-END_FUNCTION
-
 FUNCTION TRUST_SYNC_ClearActiveCommandSlot : BOOL
 VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 g_trust_sync_active_command_id[AxisIndex] := UINT#0;
+g_trust_sync_active_owner[AxisIndex] := UINT#0;
 g_trust_sync_active_command_kind[AxisIndex] := TRUST_SYNC_COMMAND_KIND#trustSyncNone;
 g_trust_sync_active_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
 g_trust_sync_active_master_axis_index[AxisIndex] := UINT#0;
@@ -76,6 +64,8 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 g_trust_sync_queued_command_id[AxisIndex] := UINT#0;
+g_trust_sync_queued_owner[AxisIndex] := UINT#0;
+g_trust_sync_queued_buffer_clears[AxisIndex] := UINT#0;
 g_trust_sync_queued_command_kind[AxisIndex] := TRUST_SYNC_COMMAND_KIND#trustSyncNone;
 g_trust_sync_queued_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
 g_trust_sync_queued_master_axis_index[AxisIndex] := UINT#0;
@@ -119,26 +109,6 @@ END_FOR;
 TRUST_SYNC_ResetSelection := TRUE;
 END_FUNCTION
 
-FUNCTION TRUST_SYNC_ResetSlaveKernel : BOOL
-VAR_INPUT
-    AxisIndex : UINT;
-END_VAR
-TRUST_SYNC_ResetAxis(AxisIndex := AxisIndex);
-TRUST_SYNC_ClearActiveCommandSlot(AxisIndex := AxisIndex);
-TRUST_SYNC_ClearQueuedCommandSlot(AxisIndex := AxisIndex);
-TRUST_SYNC_ResetSelection(AxisIndex := AxisIndex);
-g_trust_sync_next_command_id[AxisIndex] := UINT#0;
-g_trust_sync_aborted0_command_id[AxisIndex] := UINT#0;
-g_trust_sync_aborted1_command_id[AxisIndex] := UINT#0;
-g_trust_sync_seed_start_position[AxisIndex] := REAL#0.0;
-g_trust_sync_seed_exit_position[AxisIndex] := REAL#0.0;
-g_trust_sync_seed_ratio_numerator[AxisIndex] := REAL#1.0;
-g_trust_sync_seed_ratio_denominator[AxisIndex] := REAL#1.0;
-g_trust_sync_seed_phase_offset[AxisIndex] := REAL#0.0;
-g_trust_sync_seed_break_requested[AxisIndex] := FALSE;
-TRUST_SYNC_ResetSlaveKernel := TRUE;
-END_FUNCTION
-
 FUNCTION TRUST_SYNC_NextCommandId : UINT
 VAR_INPUT
     AxisIndex : UINT;
@@ -150,14 +120,26 @@ END_IF;
 TRUST_SYNC_NextCommandId := g_trust_sync_next_command_id[AxisIndex];
 END_FUNCTION
 
+FUNCTION TRUST_SYNC_NextOwnerToken : UINT
+(* A token that tells one coupling block instance from the others; each block takes one on its
+   first call and marks the couplings it starts with it. *)
+IF g_trust_sync_last_owner_token = UINT#65535 THEN
+    g_trust_sync_last_owner_token := UINT#1;
+ELSE
+    g_trust_sync_last_owner_token := g_trust_sync_last_owner_token + UINT#1;
+END_IF;
+TRUST_SYNC_NextOwnerToken := g_trust_sync_last_owner_token;
+END_FUNCTION
+
 FUNCTION TRUST_SYNC_CommandWasAborted : BOOL
 VAR_INPUT
     AxisIndex : UINT;
     CommandID : UINT;
 END_VAR
-TRUST_SYNC_CommandWasAborted :=
+TRUST_SYNC_CommandWasAborted := (CommandID <> UINT#0) AND (
     (g_trust_sync_aborted0_command_id[AxisIndex] = CommandID) OR
-    (g_trust_sync_aborted1_command_id[AxisIndex] = CommandID);
+    (g_trust_sync_aborted1_command_id[AxisIndex] = CommandID) OR
+    (g_trust_sync_aborted2_command_id[AxisIndex] = CommandID));
 END_FUNCTION
 
 FUNCTION TRUST_SYNC_ClearAbortedCommand : BOOL
@@ -168,10 +150,17 @@ END_VAR
 TRUST_SYNC_ClearAbortedCommand := FALSE;
 IF g_trust_sync_aborted0_command_id[AxisIndex] = CommandID THEN
     g_trust_sync_aborted0_command_id[AxisIndex] := UINT#0;
+    g_trust_sync_aborted0_error_id[AxisIndex] := WORD#16#0000;
     TRUST_SYNC_ClearAbortedCommand := TRUE;
 END_IF;
 IF g_trust_sync_aborted1_command_id[AxisIndex] = CommandID THEN
     g_trust_sync_aborted1_command_id[AxisIndex] := UINT#0;
+    g_trust_sync_aborted1_error_id[AxisIndex] := WORD#16#0000;
+    TRUST_SYNC_ClearAbortedCommand := TRUE;
+END_IF;
+IF g_trust_sync_aborted2_command_id[AxisIndex] = CommandID THEN
+    g_trust_sync_aborted2_command_id[AxisIndex] := UINT#0;
+    g_trust_sync_aborted2_error_id[AxisIndex] := WORD#16#0000;
     TRUST_SYNC_ClearAbortedCommand := TRUE;
 END_IF;
 END_FUNCTION
@@ -180,26 +169,122 @@ FUNCTION TRUST_SYNC_RecordAbortedCommand : BOOL
 VAR_INPUT
     AxisIndex : UINT;
     CommandID : UINT;
+    ErrorID : WORD;
 END_VAR
+(* The command ended before its block saw it end: with CommandAborted when ErrorID is 16#0000, and
+   with Error and ErrorID otherwise, as the single-axis kernel records its commands. *)
 TRUST_SYNC_RecordAbortedCommand := FALSE;
 IF CommandID <> UINT#0 THEN
-    IF g_trust_sync_aborted0_command_id[AxisIndex] = UINT#0 THEN
+    IF g_trust_sync_aborted0_command_id[AxisIndex] = CommandID THEN
+        g_trust_sync_aborted0_error_id[AxisIndex] := ErrorID;
+        TRUST_SYNC_RecordAbortedCommand := TRUE;
+    ELSIF g_trust_sync_aborted1_command_id[AxisIndex] = CommandID THEN
+        g_trust_sync_aborted1_error_id[AxisIndex] := ErrorID;
+        TRUST_SYNC_RecordAbortedCommand := TRUE;
+    ELSIF g_trust_sync_aborted2_command_id[AxisIndex] = CommandID THEN
+        g_trust_sync_aborted2_error_id[AxisIndex] := ErrorID;
+        TRUST_SYNC_RecordAbortedCommand := TRUE;
+    ELSIF g_trust_sync_aborted0_command_id[AxisIndex] = UINT#0 THEN
         g_trust_sync_aborted0_command_id[AxisIndex] := CommandID;
+        g_trust_sync_aborted0_error_id[AxisIndex] := ErrorID;
         TRUST_SYNC_RecordAbortedCommand := TRUE;
     ELSIF g_trust_sync_aborted1_command_id[AxisIndex] = UINT#0 THEN
         g_trust_sync_aborted1_command_id[AxisIndex] := CommandID;
+        g_trust_sync_aborted1_error_id[AxisIndex] := ErrorID;
+        TRUST_SYNC_RecordAbortedCommand := TRUE;
+    ELSIF g_trust_sync_aborted2_command_id[AxisIndex] = UINT#0 THEN
+        g_trust_sync_aborted2_command_id[AxisIndex] := CommandID;
+        g_trust_sync_aborted2_error_id[AxisIndex] := ErrorID;
         TRUST_SYNC_RecordAbortedCommand := TRUE;
     END_IF;
 END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_SYNC_AbortedCommandErrorID : WORD
+VAR_INPUT
+    AxisIndex : UINT;
+    CommandID : UINT;
+END_VAR
+(* The error recorded with the aborted command, 16#0000 for one that ended with CommandAborted. *)
+TRUST_SYNC_AbortedCommandErrorID := WORD#16#0000;
+IF g_trust_sync_aborted0_command_id[AxisIndex] = CommandID THEN
+    TRUST_SYNC_AbortedCommandErrorID := g_trust_sync_aborted0_error_id[AxisIndex];
+ELSIF g_trust_sync_aborted1_command_id[AxisIndex] = CommandID THEN
+    TRUST_SYNC_AbortedCommandErrorID := g_trust_sync_aborted1_error_id[AxisIndex];
+ELSIF g_trust_sync_aborted2_command_id[AxisIndex] = CommandID THEN
+    TRUST_SYNC_AbortedCommandErrorID := g_trust_sync_aborted2_error_id[AxisIndex];
+END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_SYNC_SlaveTakesCoupling : BOOL
+VAR_INPUT
+    SlaveIndex : UINT;
+END_VAR
+(* Whether a buffered coupling may start on the slave now: the single-axis kernel has no command on
+   it, active or queued, and the axis is neither stopping, disabled nor in ErrorStop (PLCopen Part 1
+   v2.0 §3.3 and Table 4: a buffered command starts once the previous motion and a held stop have
+   ended). *)
+TRUST_SYNC_SlaveTakesCoupling :=
+    (g_trust_motion_active_command_id[SlaveIndex] = UINT#0) AND
+    (g_trust_motion_queue_depth[SlaveIndex] = UINT#0) AND
+    (g_trust_motion_state[SlaveIndex] <> MC_AXIS_STATUS#mcStopping) AND
+    (g_trust_motion_state[SlaveIndex] <> MC_AXIS_STATUS#mcDisabled) AND
+    (g_trust_motion_state[SlaveIndex] <> MC_AXIS_STATUS#mcErrorStop);
+END_FUNCTION
+
+FUNCTION TRUST_SYNC_EndCouplingLeftBySlave : BOOL
+VAR_INPUT
+    SlaveIndex : UINT;
+END_VAR
+VAR
+    ErrorID : WORD;
+    Ended : BOOL;
+END_VAR
+(* A coupling holds its slave in SynchronizedMotion from its start (PLCopen Part 1 v2.0 §2.1). A
+   slave that has left that state was taken by another block: MC_Power with Enable FALSE (Disabled),
+   an axis error (ErrorStop), MC_Stop (Stopping) or a single-axis motion command. That ends the
+   coupling and the coupling buffered behind it, as the single-axis kernel ends its own commands:
+   with Error and the axis error in ErrorStop, and with CommandAborted otherwise. A buffered coupling
+   also ends, before it starts, when the slave's buffer is cleared, as a buffered single-axis command
+   does: by an aborting motion command, MC_Stop, a power off or an axis error (PLCopen Part 1 v2.0
+   §2.4.2: 'The buffer is cleared'). An axis error
+   of the coupled slave stops it as it stops a moving axis: ErrorStop, with the buffered commands
+   flushed (PLCopen Part 1 v2.0 §2.2.2), and the coupling ends with Error and that error. *)
+IF (g_trust_sync_active_command_id[SlaveIndex] <> UINT#0) AND (g_trust_motion_axis_error[SlaveIndex] <> WORD#16#0000) AND
+   (g_trust_motion_state[SlaveIndex] = MC_AXIS_STATUS#mcSynchronizedMotion) THEN
+    TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := SlaveIndex);
+END_IF;
+ErrorID := WORD#16#0000;
+IF g_trust_motion_state[SlaveIndex] = MC_AXIS_STATUS#mcErrorStop THEN
+    ErrorID := g_trust_motion_axis_error[SlaveIndex];
+END_IF;
+Ended := FALSE;
+IF (g_trust_sync_active_command_id[SlaveIndex] <> UINT#0) AND (g_trust_motion_state[SlaveIndex] <> MC_AXIS_STATUS#mcSynchronizedMotion) THEN
+    TRUST_SYNC_RecordAbortedCommand(AxisIndex := SlaveIndex, CommandID := g_trust_sync_active_command_id[SlaveIndex], ErrorID := ErrorID);
+    TRUST_SYNC_ClearActiveCommandSlot(AxisIndex := SlaveIndex);
+    Ended := TRUE;
+END_IF;
+IF (g_trust_sync_queued_command_id[SlaveIndex] <> UINT#0) AND
+   (Ended OR (g_trust_motion_state[SlaveIndex] = MC_AXIS_STATUS#mcDisabled) OR (g_trust_motion_state[SlaveIndex] = MC_AXIS_STATUS#mcErrorStop) OR
+    (g_trust_motion_buffer_clears[SlaveIndex] <> g_trust_sync_queued_buffer_clears[SlaveIndex])) THEN
+    TRUST_SYNC_RecordAbortedCommand(AxisIndex := SlaveIndex, CommandID := g_trust_sync_queued_command_id[SlaveIndex], ErrorID := ErrorID);
+    TRUST_SYNC_ClearQueuedCommandSlot(AxisIndex := SlaveIndex);
+    Ended := TRUE;
+END_IF;
+TRUST_SYNC_EndCouplingLeftBySlave := Ended;
 END_FUNCTION
 
 FUNCTION TRUST_SYNC_PromoteQueuedCommand : BOOL
 VAR_INPUT
     SlaveIndex : UINT;
 END_VAR
+(* A buffered coupling starts once the coupling before it has ended and the slave takes it
+   (TRUST_SYNC_SlaveTakesCoupling), from the positions of that moment. *)
 TRUST_SYNC_PromoteQueuedCommand := FALSE;
-IF (g_trust_sync_active_command_id[SlaveIndex] = UINT#0) AND (g_trust_sync_queued_command_id[SlaveIndex] <> UINT#0) THEN
+IF (g_trust_sync_active_command_id[SlaveIndex] = UINT#0) AND (g_trust_sync_queued_command_id[SlaveIndex] <> UINT#0) AND
+   TRUST_SYNC_SlaveTakesCoupling(SlaveIndex := SlaveIndex) THEN
     g_trust_sync_active_command_id[SlaveIndex] := g_trust_sync_queued_command_id[SlaveIndex];
+    g_trust_sync_active_owner[SlaveIndex] := g_trust_sync_queued_owner[SlaveIndex];
     g_trust_sync_active_command_kind[SlaveIndex] := g_trust_sync_queued_command_kind[SlaveIndex];
     g_trust_sync_active_buffer_mode[SlaveIndex] := g_trust_sync_queued_buffer_mode[SlaveIndex];
     g_trust_sync_active_master_axis_index[SlaveIndex] := g_trust_sync_queued_master_axis_index[SlaveIndex];
@@ -221,6 +306,7 @@ IF (g_trust_sync_active_command_id[SlaveIndex] = UINT#0) AND (g_trust_sync_queue
     g_trust_sync_active_master_value_source[SlaveIndex] := g_trust_sync_queued_master_value_source[SlaveIndex];
     g_trust_sync_active_cam_table_id[SlaveIndex] := g_trust_sync_queued_cam_table_id[SlaveIndex];
     TRUST_SYNC_ClearQueuedCommandSlot(AxisIndex := SlaveIndex);
+    TRUST_SYNC_BeginActiveCommand(SlaveIndex := SlaveIndex);
     TRUST_SYNC_PromoteQueuedCommand := TRUE;
 END_IF;
 END_FUNCTION
@@ -230,6 +316,7 @@ VAR_INPUT
     AxisIndex : UINT;
     Kind : TRUST_SYNC_COMMAND_KIND;
     BufferMode : MC_BUFFER_MODE;
+    Owner : UINT; (* the requesting block's token, TRUST_SYNC_NextOwnerToken *)
 END_VAR
 VAR_OUTPUT
     Accepted : BOOL;
@@ -238,27 +325,40 @@ VAR_OUTPUT
     ErrorID : WORD;
     CommandID : UINT;
 END_VAR
+(* Each request answers for itself: an error of an earlier request of the same block must not be
+   reported for a command this request has accepted. An aborting coupling also aborts the slave's
+   single-axis commands, active and buffered (CommandAborted), as an aborting single-axis command
+   does; a buffered one starts only when the slave takes it (TRUST_SYNC_SlaveTakesCoupling). *)
+Accepted := FALSE;
+ActiveNow := FALSE;
+Error := FALSE;
+ErrorID := WORD#16#0000;
+CommandID := UINT#0;
 IF NOT TRUST_SYNC_SupportsSyncBufferMode(BufferMode := BufferMode) THEN
     Error := TRUE;
     ErrorID := WORD#16#0500;
 ELSIF BufferMode = MC_BUFFER_MODE#mcAborting THEN
     IF g_trust_sync_active_command_id[AxisIndex] <> UINT#0 THEN
-        TRUST_SYNC_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_sync_active_command_id[AxisIndex]);
+        TRUST_SYNC_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_sync_active_command_id[AxisIndex], ErrorID := WORD#16#0000);
     END_IF;
     IF g_trust_sync_queued_command_id[AxisIndex] <> UINT#0 THEN
-        TRUST_SYNC_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_sync_queued_command_id[AxisIndex]);
+        TRUST_SYNC_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_sync_queued_command_id[AxisIndex], ErrorID := WORD#16#0000);
     END_IF;
+    TRUST_MOTION_AbortAllCommands(AxisIndex := AxisIndex, ErrorID := WORD#16#0000);
     TRUST_SYNC_ClearActiveCommandSlot(AxisIndex := AxisIndex);
     TRUST_SYNC_ClearQueuedCommandSlot(AxisIndex := AxisIndex);
     CommandID := TRUST_SYNC_NextCommandId(AxisIndex := AxisIndex);
     g_trust_sync_active_command_id[AxisIndex] := CommandID;
+    g_trust_sync_active_owner[AxisIndex] := Owner;
     g_trust_sync_active_command_kind[AxisIndex] := Kind;
     g_trust_sync_active_buffer_mode[AxisIndex] := BufferMode;
     Accepted := TRUE;
     ActiveNow := TRUE;
-ELSIF g_trust_sync_active_command_id[AxisIndex] = UINT#0 THEN
+ELSIF (g_trust_sync_active_command_id[AxisIndex] = UINT#0) AND (g_trust_sync_queued_command_id[AxisIndex] = UINT#0) AND
+      TRUST_SYNC_SlaveTakesCoupling(SlaveIndex := AxisIndex) THEN
     CommandID := TRUST_SYNC_NextCommandId(AxisIndex := AxisIndex);
     g_trust_sync_active_command_id[AxisIndex] := CommandID;
+    g_trust_sync_active_owner[AxisIndex] := Owner;
     g_trust_sync_active_command_kind[AxisIndex] := Kind;
     g_trust_sync_active_buffer_mode[AxisIndex] := BufferMode;
     Accepted := TRUE;
@@ -266,6 +366,8 @@ ELSIF g_trust_sync_active_command_id[AxisIndex] = UINT#0 THEN
 ELSIF g_trust_sync_queued_command_id[AxisIndex] = UINT#0 THEN
     CommandID := TRUST_SYNC_NextCommandId(AxisIndex := AxisIndex);
     g_trust_sync_queued_command_id[AxisIndex] := CommandID;
+    g_trust_sync_queued_owner[AxisIndex] := Owner;
+    g_trust_sync_queued_buffer_clears[AxisIndex] := g_trust_motion_buffer_clears[AxisIndex];
     g_trust_sync_queued_command_kind[AxisIndex] := Kind;
     g_trust_sync_queued_buffer_mode[AxisIndex] := BufferMode;
     Accepted := TRUE;
@@ -281,10 +383,14 @@ VAR_INPUT
     MasterAxisIndex : UINT;
     Source : MC_SOURCE;
 END_VAR
+(* The master's position in the single-axis kernel, which the single-axis blocks move: its
+   commanded, set or actual value, as MC_SOURCE names it. *)
 IF Source = MC_SOURCE#mcActualValue THEN
-    TRUST_SYNC_ReadMasterSourcePosition := g_trust_sync_axis_actual_position[MasterAxisIndex];
+    TRUST_SYNC_ReadMasterSourcePosition := g_trust_motion_actual_position[MasterAxisIndex];
+ELSIF Source = MC_SOURCE#mcSetValue THEN
+    TRUST_SYNC_ReadMasterSourcePosition := g_trust_motion_set_position[MasterAxisIndex];
 ELSE
-    TRUST_SYNC_ReadMasterSourcePosition := g_trust_sync_axis_commanded_position[MasterAxisIndex];
+    TRUST_SYNC_ReadMasterSourcePosition := g_trust_motion_commanded_position[MasterAxisIndex];
 END_IF;
 END_FUNCTION
 
@@ -324,10 +430,17 @@ VAR_INPUT
     SlaveIndex : UINT;
     TargetPosition : REAL;
 END_VAR
-g_trust_sync_axis_velocity[SlaveIndex] := TargetPosition - g_trust_sync_axis_commanded_position[SlaveIndex];
-g_trust_sync_axis_last_commanded_position[SlaveIndex] := g_trust_sync_axis_commanded_position[SlaveIndex];
-g_trust_sync_axis_commanded_position[SlaveIndex] := TargetPosition;
-g_trust_sync_axis_actual_position[SlaveIndex] := TargetPosition;
+VAR
+    Position : REAL;
+END_VAR
+(* The coupled slave is where the coupling puts it, in the single-axis kernel that every readback
+   reads: the virtual axis has no following error, so its commanded, set and actual positions are
+   the target. The target stays inside the slave's enabled software limits, as the target of a
+   single-axis move does (docs/PLCOPEN_DECISIONS.md, 2026-04-11). *)
+Position := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := SlaveIndex, RequestedPosition := TargetPosition);
+g_trust_motion_commanded_position[SlaveIndex] := Position;
+g_trust_motion_set_position[SlaveIndex] := Position;
+g_trust_motion_actual_position[SlaveIndex] := Position;
 TRUST_SYNC_ApplySlaveTarget := TRUE;
 END_FUNCTION
 
@@ -343,14 +456,17 @@ g_trust_sync_active_command_start_master_position[SlaveIndex] := TRUST_SYNC_Read
     MasterAxisIndex := MasterAxisIndex,
     Source := g_trust_sync_active_master_value_source[SlaveIndex]
 );
-g_trust_sync_active_command_start_slave_position[SlaveIndex] := g_trust_sync_axis_commanded_position[SlaveIndex];
+g_trust_sync_active_command_start_slave_position[SlaveIndex] := g_trust_motion_commanded_position[SlaveIndex];
 g_trust_sync_active_start_sync_seen[SlaveIndex] := FALSE;
 g_trust_sync_active_start_sync_pulse[SlaveIndex] := FALSE;
 g_trust_sync_active_end_of_profile_pulse[SlaveIndex] := FALSE;
 g_trust_sync_active_in_sync[SlaveIndex] := FALSE;
 g_trust_sync_active_in_gear[SlaveIndex] := FALSE;
 g_trust_sync_active_previous_source_position[SlaveIndex] := g_trust_sync_active_command_start_master_position[SlaveIndex];
-g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
+(* 'A change of state is reflected immediately when issuing the corresponding motion command'
+   (PLCopen Part 1 v2.0 §2.1): the slave is in SynchronizedMotion from the coupling's start, also
+   while a cam or MC_GearInPos waits for its sync position. *)
+g_trust_motion_state[SlaveIndex] := MC_AXIS_STATUS#mcSynchronizedMotion;
 TRUST_SYNC_BeginActiveCommand := TRUE;
 END_FUNCTION
 
@@ -423,27 +539,6 @@ FOR PointIndex := INT#0 TO PointCount - INT#1 DO
     g_trust_sync_selected_cam_slave[SlaveIndex, PointIndex] := TRUST_SYNC_CamRefSlavePoint(CamTable := CamTable, PointIndex := PointIndex);
 END_FOR;
 TRUST_SYNC_LoadSelectedCamFromRef := TRUE;
-END_FUNCTION
-
-FUNCTION TRUST_SYNC_LoadDefaultCamTable : BOOL
-VAR_INPUT
-    SlaveIndex : UINT;
-END_VAR
-g_trust_sync_selected_cam_ready[SlaveIndex] := TRUE;
-g_trust_sync_selected_cam_id[SlaveIndex] := SlaveIndex + UINT#1;
-g_trust_sync_selected_cam_periodic[SlaveIndex] := TRUE;
-g_trust_sync_selected_cam_master_absolute[SlaveIndex] := TRUE;
-g_trust_sync_selected_cam_slave_absolute[SlaveIndex] := TRUE;
-g_trust_sync_selected_cam_point_count[SlaveIndex] := UINT#4;
-g_trust_sync_selected_cam_master[SlaveIndex, 0] := REAL#0.0;
-g_trust_sync_selected_cam_slave[SlaveIndex, 0] := REAL#0.0;
-g_trust_sync_selected_cam_master[SlaveIndex, 1] := REAL#10.0;
-g_trust_sync_selected_cam_slave[SlaveIndex, 1] := REAL#5.0;
-g_trust_sync_selected_cam_master[SlaveIndex, 2] := REAL#20.0;
-g_trust_sync_selected_cam_slave[SlaveIndex, 2] := REAL#15.0;
-g_trust_sync_selected_cam_master[SlaveIndex, 3] := REAL#30.0;
-g_trust_sync_selected_cam_slave[SlaveIndex, 3] := REAL#30.0;
-TRUST_SYNC_LoadDefaultCamTable := TRUE;
 END_FUNCTION
 
 FUNCTION TRUST_SYNC_StoreActiveCamParameters : BOOL
@@ -637,9 +732,6 @@ CASE g_trust_sync_active_command_kind[SlaveIndex] OF
         END_IF;
         IF SourcePosition >= g_trust_sync_active_master_sync_position[SlaveIndex] THEN
             g_trust_sync_active_in_sync[SlaveIndex] := TRUE;
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcSynchronizedMotion;
-        ELSE
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
         END_IF;
         IF g_trust_sync_active_start_mode[SlaveIndex] = MC_START_MODE#mcAbsolute THEN
             EffectiveMaster := (SourcePosition * g_trust_sync_active_master_scaling[SlaveIndex]) + g_trust_sync_active_master_offset[SlaveIndex];
@@ -673,12 +765,9 @@ CASE g_trust_sync_active_command_kind[SlaveIndex] OF
         TargetPosition := g_trust_sync_active_command_start_slave_position[SlaveIndex] +
             ((SourcePosition - g_trust_sync_active_command_start_master_position[SlaveIndex]) * Ratio);
         TRUST_SYNC_ApplySlaveTarget(SlaveIndex := SlaveIndex, TargetPosition := TargetPosition);
-        IF SourcePosition <> g_trust_sync_active_command_start_master_position[SlaveIndex] THEN
-            g_trust_sync_active_in_gear[SlaveIndex] := TRUE;
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcSynchronizedMotion;
-        ELSE
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-        END_IF;
+        (* PLCopen Part 1 v2.0 §2.4.1: InGear is set when the set value equals the commanded value,
+           and the virtual slave takes its coupled position at once, also while the master stands. *)
+        g_trust_sync_active_in_gear[SlaveIndex] := TRUE;
     TRUST_SYNC_COMMAND_KIND#trustSyncGearInPos:
         StartThreshold := g_trust_sync_active_master_sync_position[SlaveIndex] - g_trust_sync_active_master_start_distance[SlaveIndex];
         IF (NOT g_trust_sync_active_start_sync_seen[SlaveIndex]) AND (SourcePosition >= StartThreshold) THEN
@@ -694,9 +783,6 @@ CASE g_trust_sync_active_command_kind[SlaveIndex] OF
                 ((SourcePosition - g_trust_sync_active_master_sync_position[SlaveIndex]) * Ratio);
             TRUST_SYNC_ApplySlaveTarget(SlaveIndex := SlaveIndex, TargetPosition := TargetPosition);
             g_trust_sync_active_in_sync[SlaveIndex] := TRUE;
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcSynchronizedMotion;
-        ELSE
-            g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
         END_IF;
 END_CASE;
 g_trust_sync_active_previous_source_position[SlaveIndex] := SourcePosition;
@@ -704,129 +790,11 @@ TRUST_SYNC_ProcessActiveCommand := TRUE;
 END_IF;
 END_FUNCTION
 
-FUNCTION_BLOCK TRUST_SYNC_TestSeed
-VAR_IN_OUT
-    Master : AXIS_REF;
-    Slave : AXIS_REF;
-END_VAR
-VAR_INPUT
-    StartPosition : REAL;
-    ExitPosition : REAL;
-    RatioNumerator : REAL;
-    RatioDenominator : REAL;
-    PhaseOffset : REAL;
-    LoadDefaultCam : BOOL;
-END_VAR
-VAR
-    MasterIndex : UINT;
-    SlaveIndex : UINT;
-END_VAR
-MasterIndex := TRUST_SYNC_AxisIndex(Axis := Master);
-SlaveIndex := TRUST_SYNC_AxisIndex(Axis := Slave);
-TRUST_SYNC_ResetAxis(AxisIndex := MasterIndex);
-TRUST_SYNC_ResetSlaveKernel(AxisIndex := SlaveIndex);
-g_trust_sync_seed_start_position[SlaveIndex] := StartPosition;
-g_trust_sync_seed_exit_position[SlaveIndex] := ExitPosition;
-g_trust_sync_seed_ratio_numerator[SlaveIndex] := RatioNumerator;
-g_trust_sync_seed_ratio_denominator[SlaveIndex] := RatioDenominator;
-g_trust_sync_seed_phase_offset[SlaveIndex] := PhaseOffset;
-g_trust_sync_seed_break_requested[SlaveIndex] := FALSE;
-IF LoadDefaultCam THEN
-    TRUST_SYNC_LoadDefaultCamTable(SlaveIndex := SlaveIndex);
-END_IF;
-END_FUNCTION_BLOCK
-
-FUNCTION_BLOCK TRUST_SYNC_AdvanceMasterAxis
-VAR_IN_OUT
-    Master : AXIS_REF;
-    Slave : AXIS_REF;
-END_VAR
-VAR_INPUT
-    NextCommandedMasterPosition : REAL;
-    NextActualMasterPosition : REAL;
-    UseActualMasterPosition : BOOL;
-    BreakSync : BOOL;
-END_VAR
-VAR_OUTPUT
-    InSync : BOOL;
-    InGear : BOOL;
-    GearSlavePosition : REAL;
-    CamSlavePosition : REAL;
-    StartSync : BOOL;
-    EndOfProfile : BOOL;
-END_VAR
-VAR
-    MasterIndex : UINT;
-    SlaveIndex : UINT;
-    Ratio : REAL;
-END_VAR
-MasterIndex := TRUST_SYNC_AxisIndex(Axis := Master);
-SlaveIndex := TRUST_SYNC_AxisIndex(Axis := Slave);
-IF NOT g_trust_sync_axis_initialized[MasterIndex] THEN
-    TRUST_SYNC_ResetAxis(AxisIndex := MasterIndex);
-END_IF;
-IF NOT g_trust_sync_axis_initialized[SlaveIndex] THEN
-    TRUST_SYNC_ResetSlaveKernel(AxisIndex := SlaveIndex);
-END_IF;
-g_trust_sync_axis_last_commanded_position[MasterIndex] := g_trust_sync_axis_commanded_position[MasterIndex];
-g_trust_sync_axis_commanded_position[MasterIndex] := NextCommandedMasterPosition;
-IF UseActualMasterPosition THEN
-    g_trust_sync_axis_actual_position[MasterIndex] := NextActualMasterPosition;
-ELSE
-    g_trust_sync_axis_actual_position[MasterIndex] := NextCommandedMasterPosition;
-END_IF;
-g_trust_sync_axis_velocity[MasterIndex] :=
-    g_trust_sync_axis_commanded_position[MasterIndex] - g_trust_sync_axis_last_commanded_position[MasterIndex];
-g_trust_sync_seed_break_requested[SlaveIndex] := BreakSync;
-IF BreakSync AND (g_trust_sync_active_command_id[SlaveIndex] <> UINT#0) THEN
-    TRUST_SYNC_RecordAbortedCommand(AxisIndex := SlaveIndex, CommandID := g_trust_sync_active_command_id[SlaveIndex]);
-    TRUST_SYNC_ClearActiveCommandSlot(AxisIndex := SlaveIndex);
-    g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-    TRUST_SYNC_PromoteQueuedCommand(SlaveIndex := SlaveIndex);
-END_IF;
-IF g_trust_sync_active_command_id[SlaveIndex] <> UINT#0 THEN
-    TRUST_SYNC_ProcessActiveCommand(SlaveIndex := SlaveIndex);
-    InSync := g_trust_sync_active_in_sync[SlaveIndex];
-    InGear := g_trust_sync_active_in_gear[SlaveIndex];
-    StartSync := g_trust_sync_active_start_sync_pulse[SlaveIndex];
-    EndOfProfile := g_trust_sync_active_end_of_profile_pulse[SlaveIndex];
-    GearSlavePosition := g_trust_sync_axis_commanded_position[SlaveIndex];
-    CamSlavePosition := g_trust_sync_axis_commanded_position[SlaveIndex];
-ELSE
-    InSync :=
-        (g_trust_sync_axis_commanded_position[MasterIndex] >= g_trust_sync_seed_start_position[SlaveIndex]) AND
-        (g_trust_sync_axis_commanded_position[MasterIndex] < g_trust_sync_seed_exit_position[SlaveIndex]) AND
-        (NOT BreakSync);
-    Ratio := REAL#0.0;
-    IF g_trust_sync_seed_ratio_denominator[SlaveIndex] <> REAL#0.0 THEN
-        Ratio := g_trust_sync_seed_ratio_numerator[SlaveIndex] / g_trust_sync_seed_ratio_denominator[SlaveIndex];
-    END_IF;
-    GearSlavePosition := (g_trust_sync_axis_commanded_position[MasterIndex] * Ratio) + g_trust_sync_seed_phase_offset[SlaveIndex];
-    CamSlavePosition := TRUST_SYNC_CamSlavePositionAt(
-        SlaveIndex := SlaveIndex,
-        SampleMaster := g_trust_sync_axis_commanded_position[MasterIndex]
-    );
-    InGear := InSync;
-    StartSync := FALSE;
-    EndOfProfile := FALSE;
-    IF InSync THEN
-        g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcSynchronizedMotion;
-        TRUST_SYNC_ApplySlaveTarget(SlaveIndex := SlaveIndex, TargetPosition := GearSlavePosition);
-    ELSE
-        g_trust_sync_axis_state[SlaveIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-    END_IF;
-END_IF;
-END_FUNCTION_BLOCK
-
 FUNCTION_BLOCK TRUST_SYNC_TestProbe
 VAR_IN_OUT
     Axis : AXIS_REF;
 END_VAR
 VAR_OUTPUT
-    State : MC_AXIS_STATUS;
-    CommandedPosition : REAL;
-    ActualPosition : REAL;
-    Velocity : REAL;
     SelectedCamReady : BOOL;
     SelectedCamID : MC_CAM_ID;
     HasActiveCommand : BOOL;
@@ -839,11 +807,9 @@ END_VAR
 VAR
     AxisIndex : UINT;
 END_VAR
+(* The synchronization kernel's own state of the axis: its selected cam and its coupling commands.
+   The axis's state and positions are read with MC_ReadStatus and MC_ReadActualPosition. *)
 AxisIndex := TRUST_SYNC_AxisIndex(Axis := Axis);
-State := g_trust_sync_axis_state[AxisIndex];
-CommandedPosition := g_trust_sync_axis_commanded_position[AxisIndex];
-ActualPosition := g_trust_sync_axis_actual_position[AxisIndex];
-Velocity := g_trust_sync_axis_velocity[AxisIndex];
 SelectedCamReady := g_trust_sync_selected_cam_ready[AxisIndex];
 SelectedCamID := g_trust_sync_selected_cam_id[AxisIndex];
 HasActiveCommand := g_trust_sync_active_command_id[AxisIndex] <> UINT#0;

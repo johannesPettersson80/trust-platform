@@ -216,6 +216,11 @@ VAR_INPUT
     ErrorID : WORD;
 END_VAR
 TRUST_MOTION_FlushQueuedCommands := FALSE;
+IF g_trust_motion_buffer_clears[AxisIndex] = UINT#65535 THEN
+    g_trust_motion_buffer_clears[AxisIndex] := UINT#0;
+ELSE
+    g_trust_motion_buffer_clears[AxisIndex] := g_trust_motion_buffer_clears[AxisIndex] + UINT#1;
+END_IF;
 IF g_trust_motion_queue_depth[AxisIndex] >= UINT#1 THEN
     TRUST_MOTION_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_motion_queue0_command_id[AxisIndex], ErrorID := ErrorID);
     g_trust_motion_queue0_command_id[AxisIndex] := UINT#0;
