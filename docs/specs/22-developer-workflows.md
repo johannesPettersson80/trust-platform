@@ -817,7 +817,9 @@ reported "0 passed" and the gate passed without testing anything.
 
 The full test suite runs under cargo-nextest with the `ci` profile of
 `.config/nextest.toml` on every system: every test in its own process, and the tests of
-all programs in parallel. A test that asserts how long something takes runs alone: the
+all programs in parallel. A test whose child process outlives it fails: the profile gives the
+test's output 500 ms to close after the test ends, and a child that still holds it is a leak, which
+fails the test rather than leaving a note in the summary (W72). A test that asserts how long something takes runs alone: the
 profile names it and gives it every test thread, so that no other test runs beside it.
 Under `cargo test`, which runs one program at a time, the test holds its program's
 measurement lock alone while the program's other tests share it, or it runs in a test

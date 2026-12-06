@@ -6,6 +6,12 @@
 # Every failing test is reported, not only the first.
 fail-fast = false
 
+# A test whose child process outlives it fails (specification 22): such a child keeps running beside
+# the tests after it. nextest waits 500 ms for the test's output to close, which a child that ends
+# with its test does, and calls the test leaky after that. Until W72 a leak was only a note in the
+# summary, and one stood in every Linux and macOS suite for a month (W71).
+leak-timeout = { period = "500ms", result = "fail" }
+
 # A test that asserts how long something takes runs alone: it takes every test thread, so that no
 # other test of any program runs beside it (specification 22). Under `cargo test` the program's own
 # measurement lock does that for its program.
