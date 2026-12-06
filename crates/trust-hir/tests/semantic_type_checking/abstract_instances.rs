@@ -101,10 +101,11 @@ END_PROGRAM
     }
 }
 
-/// Rule 7 with §6.6.5.8.2: an input or in-out parameter may have the abstract type itself, which an
-/// instance of a derived block is passed for, but no array of it, as no array of a derived block
-/// has that type. An output is an instance. Catches the parameters' exception widened to arrays
-/// (lines 8, 9 and 13 accepted) or taken away (lines 7 and 12 refused).
+/// Rule 7 with §6.6.5.8.2: an input or in-out parameter may have the abstract type itself, an
+/// in-out naming an instance of a derived block (an input takes no argument, rule 8), but no array
+/// of it, as no array of a derived block has that type. An output is an instance. Catches the
+/// parameters' exception widened to arrays (lines 8, 9 and 13 accepted) or taken away (lines 7 and
+/// 12 refused).
 #[test]
 fn an_input_or_in_out_takes_the_abstract_type_but_no_array_of_it() {
     let source = format!(

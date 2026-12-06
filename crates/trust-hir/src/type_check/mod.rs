@@ -15,6 +15,7 @@ use crate::symbols::{
 use crate::types::{Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
+mod abstract_copies;
 mod bit_literals;
 mod calls;
 mod compatibility;
