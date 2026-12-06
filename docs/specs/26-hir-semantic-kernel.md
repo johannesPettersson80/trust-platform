@@ -70,10 +70,28 @@ changing their language meaning:
 - a local value name does not collide with an imported type of the same
   spelling;
 - duplicate project type declarations are diagnosed instead of being selected
-  by file order.
+  by file order;
+- a data type that a member of its own, or of a type it holds, names again
+  through a pointer or a reference (`POINTER TO`, `REF_TO`) is that same type,
+  whichever files hold the declarations, as in one file.
 
 An imported identity that cannot be translated is unresolved. It must not be
 treated as assignment-compatible or replaced with an unrelated local type.
+
+A fault of an imported declaration is its own file's: that file reports it, at
+its place there, and a file that imports the declaration reports none of it, so
+each fault is reported once, in the file that holds it. A member type that
+names nothing, a field declared twice, a member type that two `USING`
+directives make ambiguous, an initialiser that names a member its block does
+not have and a type that contains itself by value are such faults. A file that
+uses another file's data type reports the errors of its own text, as it would
+if the type were declared there, such as an assignment that the type refuses.
+(Until 5 December 2026, checklist G460, a file that used another file's data
+type reported that declaration's faults again, at the other file's offsets,
+which in the using file pointed at unrelated text or past its end; and a type
+that a member names again through a pointer, used from a third file, was taken
+for a cycle: a false error, which stopped the build, with the member's type
+lost.)
 
 ## 4. Stable semantic outcomes and diagnostic context
 

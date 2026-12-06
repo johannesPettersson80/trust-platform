@@ -262,35 +262,11 @@ impl SymbolCollector<'_> {
         parts: &[SmolStr],
         range: Option<TextRange>,
     ) -> SemanticOutcome<TypeId> {
-        self.import_project_type(&qualified_name_string(parts), range)
+        self.import_project_type(&qualified_name_string(parts))
             .unwrap_or_else(|| SemanticOutcome::Unknown {
                 name: qualified_name_from_parts(parts),
                 range,
             })
-    }
-
-    pub(super) fn diagnose_project_type_import_cycle(
-        &mut self,
-        candidate: &SmolStr,
-        range: Option<TextRange>,
-    ) {
-        let should_emit = !self
-            .diagnosed_project_type_import_failures
-            .contains(candidate);
-        for active in self.importing_project_types.iter() {
-            self.diagnosed_project_type_import_failures
-                .insert(active.clone());
-        }
-        self.diagnosed_project_type_import_failures
-            .insert(candidate.clone());
-
-        if should_emit {
-            self.diagnostics.error(
-                DiagnosticCode::CyclicDependency,
-                range.unwrap_or_else(|| TextRange::empty(0.into())),
-                format!("cyclic project type import involving '{}'", candidate),
-            );
-        }
     }
 
     pub(super) fn import_project_data_type(
@@ -324,7 +300,19 @@ impl SymbolCollector<'_> {
         // Its members' types and its base are named where it is declared, through its own file's
         // `USING` directives (specification 04 §9, rule 5; checklist G440).
         let previous_scopes = self.declaring_scopes.replace(declaring_scopes(decl));
+        // The declaring file reports each fault of the declaration, at its place there; what
+        // collecting it here finds is the same faults at that file's offsets, so this file keeps
+        // none of it: no diagnostic, no type name left to check, no initialiser left to check
+        // after the merge (specification 26 §3; checklist G460).
+        let diagnostics = std::mem::take(&mut self.diagnostics);
+        let pending_types = self.pending_types.len();
+        let deferred = self.deferred_initializers.as_ref().map(Vec::len);
         let type_id = self.register_imported_data_type(&type_def, qualified_name.clone());
+        self.diagnostics = diagnostics;
+        self.pending_types.truncate(pending_types);
+        if let (Some(list), Some(len)) = (self.deferred_initializers.as_mut(), deferred) {
+            list.truncate(len);
+        }
         self.declaring_scopes = previous_scopes;
         self.namespace_override = previous_namespace;
         (type_id != TypeId::UNKNOWN).then_some(type_id)
@@ -748,11 +736,7 @@ impl SymbolCollector<'_> {
                     range,
                     ambiguous_type_message(name),
                 );
-            } else if type_id == TypeId::UNKNOWN
-                && !self
-                    .diagnosed_project_type_import_failures
-                    .contains(&qualified_name)
-            {
+            } else if type_id == TypeId::UNKNOWN {
                 self.pending_types.push(PendingType {
                     name: qualified_name,
                     range,
