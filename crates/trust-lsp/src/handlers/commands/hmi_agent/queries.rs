@@ -563,8 +563,8 @@ fn declared_variables(state: &ServerState, argument: &Argument) -> AgentResult<V
     design_variables::variables(&inputs, index.as_ref()).map_err(AgentError::validation)
 }
 
-/// Keeps the nodes whose path the declaration tree resolves, and the members of each that it resolves. The protected
-/// and private members of a function block are absent from that tree, so they are dropped.
+/// Keeps the nodes whose path the declaration tree resolves, and the members of each that it resolves, so that the
+/// context offers no variable that the binding checks would refuse.
 fn keep_declared(nodes: &mut Vec<Value>, declared: &[VariableNode]) {
     nodes.retain(|node| {
         node.get("path")

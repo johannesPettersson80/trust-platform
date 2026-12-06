@@ -78,6 +78,7 @@ fn property_alias(
         name,
         member,
         writable,
+        hidden: trust_hir::attributes::declares_attribute(property, "hide"),
     })
 }
 
