@@ -107,9 +107,12 @@ re-check them against this rule when touched.
   - Under the CODESYS profile a reference (`REF_TO T` or its spelling
     `REFERENCE TO T`) in value position denotes the value it references, as
     CODESYS's `REFERENCE TO` does: member access, indexing, arithmetic,
-    assignment and arguments use the referenced value. Assigning a reference to
-    a reference still rebinds it, `REF=` rebinds explicitly, and a `POINTER TO`
-    still needs `^`.
+    assignment and arguments use the referenced value. `:=` into a
+    `REFERENCE TO` writes the variable it names for any value but `NULL`,
+    another reference to a value of the same type included (`ra := rb` is
+    `ra^ := rb^`), as CODESYS copies a value whenever references are assigned
+    with `:=` (specification 06 §2, rule 5). A reference assigned to a `REF_TO` still rebinds it, `REF=`
+    rebinds explicitly, and a `POINTER TO` still needs `^`.
   - Referencing is implicit in the same way: an argument that is a value binds
     a `REFERENCE TO` input to the variable it names, as CODESYS's
     `fbDoIt(riInput := iValue)` binds it (`ADR(iValue)` in pointer notation),
@@ -119,7 +122,8 @@ re-check them against this rule when touched.
 - Impact:
   - The same source fails on the default rules and on a strictly conforming
     IEC 61131-3 implementation; `r := 3` writes the referenced variable instead
-    of failing.
+    of failing, and `ra := rb` between two `REFERENCE TO` copies the value `rb`
+    names where the IEC rules rebind `ra`.
 - Mitigation:
   - The profile applies only to CODESYS, Beckhoff and TwinCAT projects
     (specification 14). Portable source writes `r^`.

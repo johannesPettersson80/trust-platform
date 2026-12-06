@@ -90,6 +90,8 @@ mod property_accessors;
 mod reference_contract_acceptance;
 #[path = "semantic_type_checking/reference_contract_rejection.rs"]
 mod reference_contract_rejection;
+#[path = "semantic_type_checking/reference_copies.rs"]
+mod reference_copies;
 #[path = "semantic_type_checking/reference_inputs.rs"]
 mod reference_inputs;
 #[path = "semantic_type_checking/reference_spellings.rs"]

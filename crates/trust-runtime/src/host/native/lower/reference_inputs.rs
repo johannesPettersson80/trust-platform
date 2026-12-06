@@ -1,8 +1,10 @@
 //! A `REFERENCE TO` input under the CODESYS profile (docs/IEC_DEVIATIONS.md DEV-031). CODESYS
 //! binds such an input to the variable its argument names: `fbDoIt(riInput := iValue)` is the
 //! reference form of `fbDoIt_1(piInput := ADR(iValue))`, so the input takes `REF(iValue)`. A
-//! reference, an interface, an instance or `NULL` given to it is taken as an assignment takes it,
-//! and so is any argument for a `REF_TO` input and any argument under the IEC rules.
+//! reference, an interface, an instance or `NULL` given to it is stored as `store` stores it into a
+//! reference, which a reference or `NULL` rebinds and an instance binds, and so is any argument for
+//! a `REF_TO` input and any argument under the IEC rules. The copy of `:=` into a `REFERENCE TO`
+//! (`reference_copies`) is the assignment statement's alone.
 
 use trust_hir::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::syntax::SyntaxNode;
@@ -14,7 +16,8 @@ use crate::native::NativeError;
 impl Lowerer<'_, '_> {
     /// The reference that a function's or a method's input of registry type `type_id`, a reference
     /// to `target`, takes from the argument `value`: the variable the value names, when the input
-    /// binds one ([`Self::bound_variable`]), else the reference the value is.
+    /// binds one ([`Self::bound_variable`]), else the instance the value is, or the reference
+    /// ([`Self::reference_or_instance`]), as an assignment takes them.
     pub(super) fn input_reference(
         &mut self,
         type_id: TypeId,
@@ -23,7 +26,7 @@ impl Lowerer<'_, '_> {
     ) -> Result<String, NativeError> {
         match self.bound_variable(type_id, value, target)? {
             Some(reference) => Ok(reference),
-            None => self.reference_to(value, Some(target)),
+            None => self.reference_or_instance(value, target),
         }
     }
 
@@ -104,7 +107,7 @@ impl Lowerer<'_, '_> {
 
     /// Whether the registry type `type_id`, its aliases followed, is a `REFERENCE TO` under the
     /// CODESYS profile.
-    fn is_codesys_reference_to(&self, type_id: TypeId) -> bool {
+    pub(super) fn is_codesys_reference_to(&self, type_id: TypeId) -> bool {
         if !crate::harness::dialect_of(self.model.conversions).is_codesys() {
             return false;
         }

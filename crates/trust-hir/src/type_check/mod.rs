@@ -27,6 +27,7 @@ mod literal_range;
 mod literals;
 mod ops;
 mod property_access;
+mod reference_copies;
 mod reference_inputs;
 mod standard;
 mod stmt;

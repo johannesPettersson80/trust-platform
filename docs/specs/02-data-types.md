@@ -686,7 +686,10 @@ refInt^ := 100;  // myInt is now 100
 - Ordinary assignment accepts the same target type and the standard
   derived-to-base reference direction; it makes the destination reference the
   same storage or instance while retaining the destination's declared
-  reference type (IEC 61131-3 Ed.3, 6.4.4.10.3).
+  reference type (IEC 61131-3 Ed.3, 6.4.4.10.3). Under a CODESYS
+  `vendor_profile` (specification 14), `:=` into a `REFERENCE TO` copies the
+  value the source names instead, and the two must name values of one type
+  (specification 06 §2, rule 5).
 - `REF_TO` and `POINTER TO` are distinct type families. `REF(...)` produces
   `REF_TO T`; `ADR(...)` produces `POINTER TO T`. Neither ordinary assignment
   nor assignment attempt implicitly converts one family to the other.
@@ -695,7 +698,9 @@ refInt^ := 100;  // myInt is now 100
   rule in this section, including the required target type, and a reference of
   one spelling is assignable to a reference of the other with the same target
   type. The type keeps its spelling: a diagnostic or a hover names it
-  `REFERENCE TO T`, as it is declared.
+  `REFERENCE TO T`, as it is declared. Under a CODESYS `vendor_profile` the
+  spelling decides what `:=` does: it copies a value into a `REFERENCE TO`, as
+  CODESYS does, and rebinds a `REF_TO` (specification 06 §2, rule 5).
 - Assignment attempt `target ?= source` performs the dynamic interface or
   downcast compatibility check. It overwrites `target` with the compatible
   reference on success and with `NULL` on failure, irrespective of the
@@ -781,9 +786,12 @@ extension boundary. They are product behavior, not IEC reference requirements:
 - Under a CODESYS `vendor_profile` (specification 14) a value assigned to a
   `VAR_INPUT` reference in its own POU writes the variable the reference names,
   as `input^ := value` does (`docs/IEC_DEVIATIONS.md` DEV-031), so it is
-  accepted: the input is not assigned. A reference, `NULL` or, for a reference
-  to a function block or class, an instance assigned to the input, and `REF=`
-  or `?=` applied to it, would rebind the input and stay rejected.
+  accepted: the input is not assigned. A `REFERENCE TO` input is so written
+  through for any value but `NULL`, a reference and an instance included
+  (specification 06 §2, rule 5). `NULL` assigned to it, and `REF=` or `?=`
+  applied to it, would rebind the input and stay rejected, as do a reference,
+  `NULL` and, for a reference to a function block or class, an instance
+  assigned to a `REF_TO` input.
 - Dereferencing a valid `VAR_INPUT` pointer produces the pointed-to storage,
   which remains writable unless the pointed-to declaration is independently
   constant. This applies through array indexes, structure fields, and nested

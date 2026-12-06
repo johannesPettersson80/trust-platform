@@ -703,9 +703,11 @@ END_CLASS
    'Device': the instances may be of different derived types`. CODESYS refuses such an assignment
    in the same way (C0511: "The concrete function blocks may have different types and therefore
    cannot be copied"). Under the CODESYS profile a reference in value position names the variable
-   it references (DEV-031), so `r := held` and `held := r` copy as well. A reference assigned a
-   reference, `REF=` and an argument for an in-out bind and copy nothing, and a copy between
-   variables of a concrete class or block is unchanged. An input of the abstract type thus takes
+   it references (DEV-031), so `held := r` copies as well, and `:=` into a `REFERENCE TO` copies
+   an instance or the value another reference names (specification 06 §2, rule 5), so `r := held`
+   and `r := r2` do. A `REF_TO` assigned a reference or an instance, `REF=` and an argument for an
+   in-out bind and copy nothing, and a copy between variables of a concrete class or block is
+   unchanged. An input of the abstract type thus takes
    no argument (`...; declare it VAR_IN_OUT or a reference instead`): an in-out, a reference or an
    interface passes an instance of a derived class or block.
 

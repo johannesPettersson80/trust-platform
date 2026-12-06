@@ -106,13 +106,13 @@ fn the_iec_rules_neither_bind_a_reference_input_nor_write_through_it() {
     );
 }
 
-/// Specification 06 §3.1 and 02 §4.4, under the CODESYS profile: the input itself stays read-only,
-/// so a reference assigned to it (line 13), `REF=` (line 14) and an instance assigned to a
-/// reference to a block (line 16) are refused, as each rebinds it, while a value (line 15) writes
-/// through it. The argument must be a variable that `REF=` could bind: a literal (line 27) and an
-/// expression (line 28) name no variable, a constant (line 29) cannot be written through it, and a
-/// `SINT` (line 30) is no `INT`, though it converts to one. Catches each of these taken, and the
-/// value at line 15 refused.
+/// Specification 06 §3.1 and §2 rule 5, and 02 §4.4, under the CODESYS profile: the input itself
+/// stays read-only, so `REF=` (line 14) and `NULL` (line 17) are refused, as each rebinds it,
+/// while a reference (line 13), a value (line 15) and an instance given to a reference to a block
+/// (line 16) are written through it, as `:=` into a `REFERENCE TO` copies them. The argument must
+/// be a variable that `REF=` could bind: a literal (line 28) and an expression (line 29) name no
+/// variable, a constant (line 30) cannot be written through it, and a `SINT` (line 31) is no
+/// `INT`, though it converts to one. Catches each of these taken, and lines 13, 15 and 16 refused.
 #[test]
 fn a_reference_to_input_refuses_what_it_cannot_bind() {
     let source = "FUNCTION_BLOCK Helper
@@ -131,6 +131,7 @@ riInput := other;
 riInput REF= spare;
 riInput := 5;
 rHelper := spareHelper;
+riInput := NULL;
 END_FUNCTION_BLOCK
 PROGRAM Main
 VAR
@@ -165,22 +166,21 @@ END_PROGRAM
     assert_eq!(
         errors_in(Dialect::Codesys, source),
         vec![
-            assigned("riInput", 13),
             assigned("riInput", 14),
-            assigned("rHelper", 16),
-            no_variable(27),
+            assigned("riInput", 17),
             no_variable(28),
+            no_variable(29),
             (
                 DiagnosticCode::ConstantModification,
                 "cannot bind REFERENCE TO input 'riInput' to a constant".to_string(),
-                29,
+                30,
             ),
             (
                 DiagnosticCode::TypeMismatch,
                 "REFERENCE TO input 'riInput' binds a variable of its type: REFERENCE TO 'INT' vs \
                  'SINT'"
                     .to_string(),
-                30,
+                31,
             ),
         ]
     );
