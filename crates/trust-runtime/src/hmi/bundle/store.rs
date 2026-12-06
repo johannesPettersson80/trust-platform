@@ -152,6 +152,18 @@ impl BundleStore {
         Ok(self.versions_unlocked())
     }
 
+    /// Runs `switch`, which makes this store's project folder another deployment's folder, as a
+    /// rollback of the project does: the deployment it selects holds the bundles that ran with it
+    /// (§16.4 items 3 and 6). It runs under the lock that every HMI read takes, so that no read takes
+    /// one deployment's files beside another's.
+    pub(crate) fn switch_folder<T>(&self, switch: impl FnOnce() -> T) -> T {
+        let _guard = self
+            .lock
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        switch()
+    }
+
     /// The active and previous versions.
     pub fn versions(&self) -> Versions {
         let _guard = self

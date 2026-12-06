@@ -28,6 +28,11 @@ mod program_deploy;
 #[path = "web_hmi_deploy/deploy_audit.rs"]
 mod deploy_audit;
 
+// A program store keeps its deployments behind symbolic links, which the test makes as Unix does.
+#[cfg(unix)]
+#[path = "web_hmi_deploy/project_rollback.rs"]
+mod project_rollback;
+
 const PROGRAM: &str =
     "PROGRAM Main\nVAR\n    Level : REAL;\n    Setpoint : REAL;\nEND_VAR\nEND_PROGRAM\n";
 

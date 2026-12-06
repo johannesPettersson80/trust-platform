@@ -2398,6 +2398,16 @@ Decided on 2 October 2026 while the user was away, approved by the user on 3 Oct
    - the runtime serves its HMI through its web server, so a runtime whose web server is off
      serves no HMI, and an installation into it has no bindings to check.
 
+   A rollback of the project (`POST /api/rollback`, specification 11) checks no binding. The
+   active bundle is the `hmi/` folder of the deployment that runs (item 3), and each deployment
+   starts from a copy of the one before it, its HMI folders included (specification 34 §11.2, the
+   computer's program store), so the rollback selects the previous deployment together with the
+   bundles that ran with it. Its links change under the lock that every HMI read takes, and then
+   the open pages are told of the active bundle (item 5) and the runtime keeps the values that its
+   trends show (§5.9 item 1), as after an activation. (Until 6 December 2026, checklist G408, the
+   pages were not told, and the runtime kept the trended values of the bundle that the rollback
+   left.)
+
    A binding the running program does not have is shown on the page as "not in running
    program" (§11.1).
 
