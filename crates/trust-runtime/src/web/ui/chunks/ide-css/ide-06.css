@@ -74,6 +74,8 @@
 
 /* ── Unified status bar ──────────────────────────────── */
 
+/* One row, each item on one line; when the row is short, the project's path gives way first, cut
+   in its middle (specification 11, "Unified Web IDE editor start and status bar contract"). */
 .ide-unified-statusbar {
   display: flex;
   align-items: center;
@@ -84,24 +86,67 @@
   font-size: 11px;
   flex-shrink: 0;
   min-height: 28px;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .ide-status-left {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ide-status-left > * {
+  flex-shrink: 0;
+}
+
+.ide-status-left > .ide-status-path {
+  display: flex;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--ide-font-mono);
+  font-size: 11px;
+}
+
+.ide-status-path-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.ide-status-path-tail {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 .ide-status-center {
-  flex: 1;
+  flex: 1 0 auto;
   text-align: center;
   color: var(--muted);
+}
+
+#statusText {
+  display: inline-block;
+  max-width: 28vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 
 .ide-status-right {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 0 auto;
   color: var(--muted);
 }
 
@@ -121,6 +166,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
   padding: 2px 10px;
   border-radius: 999px;
   font-size: 11px;

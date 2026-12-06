@@ -1,8 +1,8 @@
 // Serves an example for the screen tests, the tank-level example (examples/hmi_tank_level) unless
 // another is named: a copy of the project with its own ports, built and run by `trust-runtime` in
-// simulation, as one of Playwright's web servers. A fixture adapts the copy only; `plant-live`
-// names the disposable Plant project instead of an example. TRUST_RUNTIME names the binary; by
-// default the debug build of this checkout.
+// simulation, as one of Playwright's web servers. A fixture adapts the copy only (`web-ide` places
+// it deeper); `plant-live` names the disposable Plant project instead of an example. TRUST_RUNTIME
+// names the binary; by default the debug build of this checkout.
 //   node serve-example.mjs [example] [web port] [control port] [fixture]
 import { plantLiveFixture } from "./plant-live-fixture.mjs";
 import { performanceFixture } from "./performance-fixture.mjs";
@@ -49,7 +49,12 @@ function patched(text, anchor, replacement, file) {
   return text.replace(anchor, replacement);
 }
 
-const project = fs.mkdtempSync(path.join(os.tmpdir(), "trust-hmi-screens-"));
+// The Web IDE's fixture puts the project in a path long enough that the IDE's status bar must cut it
+// (specification 11, "Unified Web IDE editor start and status bar contract").
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "trust-hmi-screens-"));
+const project =
+  fixture === "web-ide" ? path.join(folder, "commissioning", "line-2-filling-and-capping", "tank-level-station") : folder;
+fs.mkdirSync(project, { recursive: true });
 if (example === "plant-live") plantLiveFixture(project, repo);
 else fs.cpSync(path.join(repo, "examples", example), project, { recursive: true });
 // Screen-test fixtures live only in the disposable project, not in the shipped example.

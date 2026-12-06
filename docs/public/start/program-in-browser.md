@@ -40,6 +40,22 @@ Then:
 3. run validate
 4. inspect the project tree
 
+The first time you open a project, the editor shows the welcome panel. After
+that, the IDE shows the files you had open in that project in this browser
+again, with the one you worked in at the front. It never opens a file by
+itself, so the report that a build writes to `build/` opens only when you open
+it.
+
+If the IDE cannot start, the editor area says why in place of the welcome
+panel, in the runtime's words. For example, a runtime with `local`
+authentication admits only a browser that opens it as `localhost` or
+`127.0.0.1`, and the message says what to change. Change it, then click
+**Try again**.
+
+The status bar keeps to one row. When the project's path is too long for it,
+the path is cut in the middle, so that its start and the project's folder
+stay in view; hover over it to see the whole path.
+
 ## What Success Looks Like
 
 - `/ide` loads the project and lets you browse files

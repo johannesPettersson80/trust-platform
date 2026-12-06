@@ -146,6 +146,13 @@
             </div>
             <div class="muted"><span class="ide-kbd">Ctrl/Cmd+P</span> quick open &middot; <span class="ide-kbd">Ctrl/Cmd+S</span> save &middot; <span class="ide-kbd">Ctrl/Cmd+Shift+P</span> command palette</div>
           </div>
+          <div id="editorStartFailure" class="ide-welcome ide-start-failure" role="alert" hidden>
+            <h2>The IDE could not start</h2>
+            <p id="editorStartFailureText" class="ide-start-failure-text"></p>
+            <div class="ide-welcome-actions">
+              <button class="btn primary" id="editorStartFailureRetry" type="button">Try again</button>
+            </div>
+          </div>
           <div id="editorGrid" class="editor-grid" style="display:none">
             <div class="editor-pane" id="editorPanePrimary">
               <nav id="tabBarPrimary" class="ide-tab-bar ide-hidden" aria-label="Primary pane tabs"></nav>
@@ -277,7 +284,7 @@
       <div class="ide-status-left">
         <button class="ide-connection-pill" id="connectionPill" data-state="offline" type="button" title="Click to connect"><span class="pill-dot"></span><span id="connectionPillText">Offline</span></button>
         <span id="statusMode" style="font-weight:600;color:var(--muted-strong);font-size:11px">--</span>
-        <span id="statusProject" style="color:var(--muted);font-family:var(--ide-font-mono);font-size:11px">--</span>
+        <span id="statusProject" class="ide-status-path"><span class="ide-status-path-head"></span><span class="ide-status-path-tail">--</span></span>
       </div>
       <div class="ide-status-center">
         <span id="runtimeState" class="ide-runtime-state"></span>
