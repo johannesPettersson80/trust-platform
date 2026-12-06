@@ -26,6 +26,17 @@ test("a start that fails shows its reason in the editor area, in the runtime's w
   const reason = page.locator("#editorStartFailureText");
   await expect(reason).toContainText("unauthorized: local authentication admits only");
   await expect(reason).toContainText('set auth = "token" under [runtime.web] in runtime.toml');
+  // The status line names the failure too. The message is longer than its space there, so it ends in
+  // an ellipsis, and its tooltip holds the whole of it (until 6 December 2026 it had no tooltip).
+  const status = page.locator("#statusText");
+  await expect(status).toHaveText(`IDE bootstrap failed: ${await reason.textContent()}`);
+  const shown = await status.evaluate((element) => ({
+    text: element.textContent,
+    tooltip: element.title,
+    cut: element.scrollWidth > element.clientWidth,
+  }));
+  expect(shown.cut).toBe(true);
+  expect(shown.tooltip).toBe(shown.text);
   await expect(page.locator("#editorWelcome")).toBeHidden();
   await expect(page.locator("#welcomeNewProjectBtn")).toBeHidden();
   await expect(page.locator("#editorStartFailureRetry")).toHaveText("Try again");

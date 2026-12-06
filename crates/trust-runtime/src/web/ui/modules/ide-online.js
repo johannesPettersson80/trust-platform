@@ -608,13 +608,13 @@ function onlineUpdateStatusBar() {
   if (el.statusText) {
     if (stateLabel === "online") {
       const cycleText = onlineState.cycleMs != null ? ` | Cycle: ${onlineState.cycleMs}ms` : "";
-      el.statusText.textContent = `${onlineState.runtimeStatus || "running"}${cycleText}`;
+      setStatus(`${onlineState.runtimeStatus || "running"}${cycleText}`);
     } else if (stateLabel === "reconnecting") {
-      el.statusText.textContent = `Connection lost to ${displayTarget || "runtime"}`;
+      setStatus(`Connection lost to ${displayTarget || "runtime"}`);
     } else if (stateLabel === "lost") {
-      el.statusText.textContent = `Connection lost to ${displayTarget || "runtime"}`;
+      setStatus(`Connection lost to ${displayTarget || "runtime"}`);
     } else {
-      el.statusText.textContent = "No runtime connected";
+      setStatus("No runtime connected");
     }
   }
   if (el.statusLatency) {

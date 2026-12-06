@@ -274,8 +274,12 @@ function formatTimestampMs(value) {
   return new Date(asNumber).toLocaleTimeString();
 }
 
+/** Shows `text` as the last status message. Its tooltip holds the whole message, which the status bar
+ * cuts with an ellipsis when it is longer than its space (specification 11, "Unified Web IDE editor
+ * start and status bar contract"). */
 function setStatus(text) {
   el.statusText.textContent = text;
+  el.statusText.title = text;
 }
 
 function bumpTelemetry(key, amount = 1) {
@@ -852,7 +856,7 @@ async function bootstrapUiMode() {
   }
 
   if (el.statusText) {
-    el.statusText.textContent = "Standalone mode: runtime not connected";
+    setStatus("Standalone mode: runtime not connected");
   }
 }
 
