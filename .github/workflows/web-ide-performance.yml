@@ -76,7 +76,7 @@ jobs:
           bash scripts/native/build_toolchain_libraries.sh "${folder}" x86_64-unknown-linux-gnu
           echo "TRUST_TOOLCHAIN=${folder}" >> "${GITHUB_ENV}"
       - name: Install cargo-nextest
-        run: cargo install cargo-nextest --version 0.9.140 --locked
+        run: cargo install cargo-nextest --version 0.9.152 --locked
       - name: Run the gates on an optimized build
         # The release profile's optimization without its link-time optimization, which takes most of the
         # build's time (specification 11, 6.8.1e); the ci profile runs each gate alone on the runner and keeps
