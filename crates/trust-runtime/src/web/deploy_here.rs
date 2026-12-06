@@ -19,7 +19,7 @@ use super::deploy_audit::{self, short, Asked};
 use super::hmi_display::trends::share_trended_paths;
 use super::hmi_program_check::{check_program_change, ProgramCheck};
 use super::models::RollbackRequest;
-use crate::control::hmi_ports::hmi_exchange;
+use crate::control::hmi_ports::{checked_image, hmi_exchange};
 use crate::control::ControlState;
 use crate::hmi::access::config::HmiAccessConfig;
 use crate::hmi::bundle::store::BundleStore;
@@ -245,7 +245,7 @@ impl ThisRuntime<'_> {
         let bindings = match check_program_change(
             payload,
             hmi,
-            self.control_state.program_image().as_deref(),
+            &checked_image(self.control_state),
             self.hmi_store,
             self.hmi_access,
             &hmi_exchange(self.control_state).remote_values.catalogue(),
