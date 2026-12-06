@@ -19,7 +19,7 @@ use crate::symbols::{
     SymbolModifiers, SymbolOrigin, SymbolTable, UniqueSymbolResolution, VarQualifier, Visibility,
 };
 use crate::type_check::{string_literal_info, TypeChecker};
-use crate::types::{Type, TypeId};
+use crate::types::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::parser::parse;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 

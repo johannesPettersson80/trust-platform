@@ -582,9 +582,9 @@ impl<'a> SymbolImporter<'a> {
                 let target = self.import_type(source_file, target);
                 self.target.register_pointer_type(target)
             }
-            Type::Reference { target } => {
+            Type::Reference { target, spelling } => {
                 let target = self.import_type(source_file, target);
-                self.target.register_reference_type(target)
+                self.target.register_reference_type(target, spelling)
             }
             Type::Subrange { base, lower, upper } => {
                 let base = self.import_type(source_file, base);

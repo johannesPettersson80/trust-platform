@@ -87,7 +87,7 @@ impl<'a> TypeChecker<'a> {
         }
         let resolved = self.resolve_alias_type(type_id);
         match self.symbols.type_by_id(resolved) {
-            Some(Type::Reference { target }) => *target,
+            Some(Type::Reference { target, .. }) => *target,
             _ => type_id,
         }
     }
@@ -295,7 +295,7 @@ impl<'a> TypeChecker<'a> {
                 self.types_compatible(target, source)
             }
 
-            (Type::Reference { target: tt }, Type::Reference { target: ts }) => {
+            (Type::Reference { target: tt, .. }, Type::Reference { target: ts, .. }) => {
                 self.reference_types_compatible(*tt, *ts)
             }
 
@@ -305,13 +305,13 @@ impl<'a> TypeChecker<'a> {
             // Under the CODESYS profile, with exactly one reference side the reference denotes the
             // referenced value (DEV-031). Reference-to-reference above rebinds; `REF=` rebinds
             // explicitly.
-            (Type::Reference { target: tt }, source) if self.symbols.dialect().is_codesys() => {
+            (Type::Reference { target: tt, .. }, source) if self.symbols.dialect().is_codesys() => {
                 let Some(deref) = self.symbols.type_by_id(self.resolve_alias_type(*tt)) else {
                     return false;
                 };
                 self.types_compatible(deref, source)
             }
-            (target, Type::Reference { target: ts }) if self.symbols.dialect().is_codesys() => {
+            (target, Type::Reference { target: ts, .. }) if self.symbols.dialect().is_codesys() => {
                 let Some(deref) = self.symbols.type_by_id(self.resolve_alias_type(*ts)) else {
                     return false;
                 };

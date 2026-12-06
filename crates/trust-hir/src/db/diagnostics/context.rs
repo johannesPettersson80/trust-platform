@@ -355,7 +355,7 @@ pub(in crate::db) fn method_signatures_match_with_table(
 ) -> bool {
     let expected_return = symbols.resolve_alias_type(expected.return_type.unwrap_or(TypeId::VOID));
     let actual_return = symbols.resolve_alias_type(actual.return_type.unwrap_or(TypeId::VOID));
-    if expected_return != actual_return {
+    if !symbols.same_type(expected_return, actual_return) {
         return false;
     }
 
@@ -367,9 +367,10 @@ pub(in crate::db) fn method_signatures_match_with_table(
         if expected_param.direction != actual_param.direction {
             return false;
         }
-        if symbols.resolve_alias_type(expected_param.type_id)
-            != symbols.resolve_alias_type(actual_param.type_id)
-        {
+        if !symbols.same_type(
+            symbols.resolve_alias_type(expected_param.type_id),
+            symbols.resolve_alias_type(actual_param.type_id),
+        ) {
             return false;
         }
         if !expected_param
@@ -412,9 +413,10 @@ pub(in crate::db) fn property_signatures_match_with_table(
     expected: &PropertySignature,
     actual: &PropertySignature,
 ) -> bool {
-    if symbols.resolve_alias_type(expected.prop_type)
-        != symbols.resolve_alias_type(actual.prop_type)
-    {
+    if !symbols.same_type(
+        symbols.resolve_alias_type(expected.prop_type),
+        symbols.resolve_alias_type(actual.prop_type),
+    ) {
         return false;
     }
     if expected.has_get && !actual.has_get {

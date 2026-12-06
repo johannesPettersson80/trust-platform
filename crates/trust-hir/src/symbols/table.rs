@@ -701,13 +701,6 @@ impl SymbolTable {
         self.register_type(name, Type::Pointer { target })
     }
 
-    /// Registers a reference type.
-    pub fn register_reference_type(&mut self, target: TypeId) -> TypeId {
-        let target_name = self.type_name(target).unwrap_or_else(|| SmolStr::new("?"));
-        let name = format!("REF_TO {}", target_name);
-        self.register_type(name, Type::Reference { target })
-    }
-
     /// Registers a subrange type.
     pub fn register_subrange_type(&mut self, base: TypeId, lower: i64, upper: i64) -> TypeId {
         let base_name = self.type_name(base).unwrap_or_else(|| SmolStr::new("?"));

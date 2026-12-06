@@ -84,6 +84,8 @@ mod property_accessors;
 mod reference_contract_acceptance;
 #[path = "semantic_type_checking/reference_contract_rejection.rs"]
 mod reference_contract_rejection;
+#[path = "semantic_type_checking/reference_spellings.rs"]
+mod reference_spellings;
 #[path = "semantic_type_checking/sizeof_semantics.rs"]
 mod sizeof_semantics;
 #[path = "semantic_type_checking/standard_block_collisions.rs"]

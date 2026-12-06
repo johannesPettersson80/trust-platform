@@ -1,7 +1,7 @@
 use smol_str::SmolStr;
 use trust_hir::db::FileId;
 use trust_hir::semantic::{DeclarationCatalog, DeclarationKind};
-use trust_hir::{Type, TypeId};
+use trust_hir::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 use crate::debug::SourceLocation;
@@ -375,7 +375,8 @@ pub(crate) fn lower_type_ref(
                     .find(|n| n.kind() == SyntaxKind::TypeRef)
                     .ok_or_else(|| CompileError::new("missing REF_TO target type"))?;
                 let target = lower_type_ref(&inner, ctx)?;
-                return Ok(ctx.registry.register_reference(target));
+                let spelling = ReferenceSpelling::of(&child);
+                return Ok(ctx.registry.register_reference(target, spelling));
             }
             SyntaxKind::PointerType => {
                 let inner = child

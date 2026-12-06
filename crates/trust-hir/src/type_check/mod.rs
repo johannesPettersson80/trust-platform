@@ -12,7 +12,7 @@ use crate::symbols::{
     ParamDirection, ScopeId, ScopeKind, SymbolId, SymbolKind, SymbolTable, UsingResolution,
     VarQualifier, Visibility,
 };
-use crate::types::{Type, TypeId};
+use crate::types::{ReferenceSpelling, Type, TypeId};
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 mod bit_literals;

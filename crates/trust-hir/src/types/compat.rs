@@ -101,6 +101,9 @@ impl TypeRegistry {
             // Same type
             (a, b) if a == b => true,
 
+            // The two spellings of a reference to one target type (specification 02 §4.1).
+            (Type::Reference { target: t, .. }, Type::Reference { target: s, .. }) => t == s,
+
             (
                 Type::Array {
                     element: te,

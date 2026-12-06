@@ -220,7 +220,7 @@ impl SymbolCollector<'_> {
             Some(Type::Union { variants, .. }) => variants
                 .iter()
                 .any(|variant| self.type_formation_is_incomplete(variant.type_id, visiting)),
-            Some(Type::Pointer { target } | Type::Reference { target }) => {
+            Some(Type::Pointer { target } | Type::Reference { target, .. }) => {
                 self.type_formation_is_incomplete(*target, visiting)
             }
             Some(Type::Subrange { base, .. } | Type::Enum { base, .. }) => {
@@ -712,7 +712,9 @@ impl SymbolCollector<'_> {
                 .find(|n| n.kind() == SyntaxKind::TypeRef)
         {
             let target = self.resolve_type_from_ref(&inner_ref);
-            return self.table.register_reference_type(target);
+            return self
+                .table
+                .register_reference_type(target, ReferenceSpelling::of(&ref_node));
         }
 
         // Handle string types with length

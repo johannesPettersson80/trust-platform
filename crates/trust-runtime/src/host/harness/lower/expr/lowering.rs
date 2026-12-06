@@ -636,9 +636,9 @@ pub(crate) fn import_hir_type_to_runtime(
             let target = import_hir_type_to_runtime(registry, symbols, target)?;
             Ok(registry.register_pointer(target))
         }
-        Type::Reference { target } => {
+        Type::Reference { target, spelling } => {
             let target = import_hir_type_to_runtime(registry, symbols, target)?;
-            Ok(registry.register_reference(target))
+            Ok(registry.register_reference(target, spelling))
         }
         Type::Subrange { base, lower, upper } => {
             let base = import_hir_type_to_runtime(registry, symbols, base)?;
@@ -687,8 +687,9 @@ fn type_name_for_anonymous_hir_type(registry: &TypeRegistry, ty: &Type) -> Strin
                 .type_name(*target)
                 .unwrap_or_else(|| smol_str::SmolStr::new("?"))
         ),
-        Type::Reference { target } => format!(
-            "REF_TO {}",
+        Type::Reference { target, spelling } => format!(
+            "{} {}",
+            spelling.keywords(),
             registry
                 .type_name(*target)
                 .unwrap_or_else(|| smol_str::SmolStr::new("?"))

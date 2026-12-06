@@ -859,8 +859,8 @@ END_PROGRAM
             .lookup_registered_type_name("LibReference")
             .expect("LibReference"),
     );
-    let Type::Reference { target } = symbols.type_by_id(reference_id).expect("LibReference type")
-    else {
+    let reference = symbols.type_by_id(reference_id).expect("LibReference type");
+    let Type::Reference { target, .. } = reference else {
         panic!("LibReference must import as a REF_TO");
     };
     assert_eq!(symbols.resolve_alias_type(*target), TypeId::DINT);

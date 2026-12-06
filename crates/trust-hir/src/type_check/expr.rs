@@ -697,8 +697,9 @@ impl<'a, 'b> ExprChecker<'a, 'b> {
             return;
         }
         // Most types are comparable to themselves; two values of one interface type for equality
-        // only, which the ordering check above already refused (IEC 61131-3 §6.6.6.5.1).
-        if lhs == rhs {
+        // only, which the ordering check above already refused (IEC 61131-3 §6.6.6.5.1). A
+        // reference compares with the other spelling of its type (specification 02 §4.1).
+        if self.checker.symbols.same_type(lhs, rhs) {
             if matches!(
                 self.checker.symbols.type_by_id(lhs),
                 Some(

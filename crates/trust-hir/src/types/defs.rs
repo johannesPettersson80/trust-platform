@@ -6,6 +6,7 @@
 use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
 use text_size::TextRange;
+use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
 /// A unique identifier for a type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -308,6 +309,41 @@ impl ArrayDimensionExt for (i64, i64) {
     }
 }
 
+/// The spelling of a reference type (specification 02 §4.1): IEC's `REF_TO T` or CODESYS's
+/// `REFERENCE TO T`. Each spelling is a type of its own, named as it is spelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReferenceSpelling {
+    /// `REF_TO T` (IEC 61131-3 Ed.3 §6.4.4.10), also the type of `REF(variable)`.
+    RefTo,
+    /// `REFERENCE TO T`, CODESYS's spelling.
+    ReferenceTo,
+}
+
+impl ReferenceSpelling {
+    /// The spelling of the `ReferenceType` node `node`: `REF_TO` when its keyword is, else
+    /// `REFERENCE TO`, the only other form the parser gives it.
+    #[must_use]
+    pub fn of(node: &SyntaxNode) -> Self {
+        if node
+            .children_with_tokens()
+            .any(|element| element.kind() == SyntaxKind::KwRefTo)
+        {
+            Self::RefTo
+        } else {
+            Self::ReferenceTo
+        }
+    }
+
+    /// The keywords that begin a reference type's name.
+    #[must_use]
+    pub fn keywords(self) -> &'static str {
+        match self {
+            Self::RefTo => "REF_TO",
+            Self::ReferenceTo => "REFERENCE TO",
+        }
+    }
+}
+
 /// A type in the ST type system.
 // Variant names map directly to standard ST type names.
 #[allow(missing_docs)]
@@ -403,6 +439,8 @@ pub enum Type {
     Reference {
         /// Target type.
         target: TypeId,
+        /// The declaration's spelling, which the type's name keeps.
+        spelling: ReferenceSpelling,
     },
     /// Subrange type (integer-only).
     Subrange {
