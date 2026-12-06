@@ -490,6 +490,7 @@ END_CLASS
 | Missing OVERRIDE | Method replaces base method without OVERRIDE (IEC 61131-3 Ed.3 §6.6.5.5.3) |
 | Access specifier | Override must use the same access specifier as the base method (IEC 61131-3 Ed.3 §6.6.5.5.3) |
 | ABSTRACT constraints | ABSTRACT methods require ABSTRACT class and cannot combine with OVERRIDE/FINAL (IEC 61131-3 Ed.3 §6.6.5.8.3) |
+| ABSTRACT method body | An ABSTRACT method holds no statement, and no call through SUPER or SUPER^ reaches it (IEC 61131-3 Ed.3 Table 48 row 8, §6.6.5.7.3; specification 04, section 3, rule 10) |
 
 ```
 CLASS Base

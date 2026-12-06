@@ -406,7 +406,15 @@ END_FUNCTION_BLOCK
       that is not `ABSTRACT` implements every `ABSTRACT` method it inherits
       (`E208` at the block's name). Unlike an abstract class, an abstract block
       need not declare an abstract method: it may implement every method and be
-      a base that is not instantiated, as `FB_Device` in `libraries/plant` is.
+      a base that is not instantiated, as `FB_Device` in `libraries/plant` is;
+    - an `ABSTRACT` method "is abstract" (Table 48, row 8): it has no
+      implementation, and the classes and blocks that derive from its owner
+      implement it (§6.6.5.8.3). Its body therefore holds no statement, an
+      empty statement (`;`) and comments being none, and no call through
+      `SUPER` or `SUPER^` reaches it, as `SUPER` "offers access to methods of
+      the base class implementation" by static name binding (§6.6.5.7.3): an
+      error (`E202`) at the statements or at the method's name, in a class as
+      in a block.
 
     Under a CODESYS `vendor_profile` (specification 14) a block's method
     overrides an inherited method of the same name without `OVERRIDE`, as
@@ -650,7 +658,8 @@ END_CLASS
 
 ```
 CLASS ABSTRACT BaseController
-  METHOD PUBLIC ABSTRACT Execute;
+  METHOD PUBLIC ABSTRACT Execute
+  END_METHOD
 END_CLASS
 
 CLASS FINAL SpecificController EXTENDS BaseController
@@ -914,7 +923,7 @@ END_METHOD
 |----------|-------------|
 | `OVERRIDE` | Overrides an inherited method of a base class or function block |
 | `FINAL` | Cannot be overridden in derived classes or function blocks |
-| `ABSTRACT` | No implementation, must be overridden |
+| `ABSTRACT` | No implementation, must be overridden; holds no statement, and `SUPER` does not call it (section 3, rule 10) |
 
 ```
 CLASS Base
