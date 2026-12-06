@@ -235,3 +235,94 @@ fn hmi_live_check_answers_member_writes_as_the_runtime_check() {
     assert_eq!(problems(false), expected, "the runtime's check");
     std::fs::remove_dir_all(root).expect("remove temp dir");
 }
+
+/// The problems that the editor's live check (`authoring`) or the runtime's check list for `page`
+/// in the project at `root`, as (object, message).
+fn page_problems(root: &std::path::Path, page: &str, authoring: bool) -> Vec<(String, String)> {
+    let root_uri = Url::from_directory_path(root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri],
+        ..MockContext::default()
+    };
+    let result = hmi_checks::check_value_with_context(&context, vec![json!({ "text": page, "file": "hmi/pages/plant.toml", "authoring": authoring })]);
+    assert_eq!(result["ok"], true, "{result}");
+    result["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .map(|problem| (problem["object"].as_str().unwrap_or_default().to_string(), problem["message"].as_str().unwrap_or_default().to_string()))
+        .collect()
+}
+
+/// A page of `value` displays, one per (id, path).
+fn value_page(bindings: &[(&str, &str)]) -> String {
+    let mut page = "format = 1\ntitle = \"Plant\"\n".to_string();
+    for (row, (id, path)) in bindings.iter().enumerate() {
+        page.push_str(&format!("\n[[object]]\nid = \"{id}\"\ntype = \"value\"\nat = [0, {}]\nsize = [160, 48]\n\n[object.bind]\nvalue = \"{path}\"\n", row * 60));
+    }
+    page
+}
+
+/// Specification 39, §7 items 2 and 6 (checklist G458): the editor's live check names a member
+/// whatever its access specifier, names no `VAR_EXTERNAL` member, and refuses a variable of a kind
+/// the property does not take in the runtime's words, naming its type as the runtime does, so the
+/// editor and `hmi check` list the same problems for a page.
+#[test]
+fn hmi_live_check_names_members_and_types_as_the_runtime_check() {
+    let root = temp_dir("trustlsp-hmi-member-access");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("src/main.st"),
+        "VAR_GLOBAL\n    Plant : INT;\nEND_VAR\n\nTYPE Recipe :\nSTRUCT\n    Speed : REAL;\nEND_STRUCT\nEND_TYPE\n\nFUNCTION_BLOCK Pump\nVAR\n    Hours : REAL;\nEND_VAR\nVAR PRIVATE\n    Wear : REAL;\nEND_VAR\nVAR_EXTERNAL\n    Plant : INT;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\n    Levels : ARRAY[1..3] OF REAL;\n    R : Recipe;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = value_page(&[
+        ("hours", "Main.P.Hours"),
+        ("wear", "Main.P.Wear"),
+        ("plant", "Main.P.Plant"),
+        ("levels", "Main.Levels"),
+        ("recipe", "Main.R"),
+        ("pump", "Main.P"),
+    ]);
+    // By hand: `Hours`, `PROTECTED` under the IEC rules, and the `PRIVATE` `Wear` are read as any
+    // variable is (§7 item 2). `Plant` names the global, which `Pump` does not hold. A `value`
+    // display's value takes a single value (the catalogue), so an array, a structure and an
+    // instance are refused, each named as the runtime names its value: `ARRAY`, the structure's
+    // type, `INSTANCE`. Catches the editor's former "not declared yet" for `Hours` and `Wear`, and
+    // its "Main.Levels has incompatible type ARRAY[1..3] OF REAL".
+    let expected: Vec<(String, String)> = [
+        ("plant", "\"Main.P.Plant\" is not a variable of the program"),
+        ("levels", "\"Main.Levels\" is ARRAY; a value's value needs a single value"),
+        ("recipe", "\"Main.R\" is Recipe; a value's value needs a single value"),
+        ("pump", "\"Main.P\" is INSTANCE; a value's value needs a single value"),
+    ]
+    .into_iter()
+    .map(|(object, message)| (object.to_string(), message.to_string()))
+    .collect();
+    assert_eq!(page_problems(&root, &page, true), expected, "the editor's live check");
+    assert_eq!(page_problems(&root, &page, false), expected, "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}
+
+/// Specification 39, §7 item 6, and specification 14 §6.6.2 (checklist G458): the editor reads
+/// the declarations under the project's `vendor_profile`, as its build does. Under the CODESYS
+/// rules a method without an access specifier is `PUBLIC` (docs/IEC_DEVIATIONS.md DEV-028), so a
+/// button's command to it is taken. Catches the editor's former reading under the IEC rules,
+/// which made the method `PROTECTED` and refused the command with "Choose an instance exposing
+/// public I_Start.Start" while the runtime's check took it.
+#[test]
+fn hmi_live_check_reads_a_method_command_under_the_projects_profile() {
+    let root = temp_dir("trustlsp-hmi-codesys-command");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(root.join("trust-lsp.toml"), "[project]\nvendor_profile = \"codesys\"\n").expect("write trust-lsp.toml");
+    std::fs::write(
+        root.join("src/main.st"),
+        "INTERFACE I_Start\nMETHOD Start : BOOL\nEND_METHOD\nEND_INTERFACE\n\nFUNCTION_BLOCK Pump IMPLEMENTS I_Start\nMETHOD Start : BOOL\n    Start := TRUE;\nEND_METHOD\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    P : Pump;\nEND_VAR\n    P();\nEND_PROGRAM\n",
+    )
+    .expect("write source");
+    let page = "format = 1\ntitle = \"Pump\"\n\n[[object]]\nid = \"start\"\ntype = \"button\"\nat = [0, 0]\nsize = [100, 40]\n\n[object.command]\ninterface = \"I_Start\"\nmethod = \"Start\"\ninstance = \"Main.P\"\n";
+    assert_eq!(page_problems(&root, page, true), Vec::new(), "the editor's live check");
+    assert_eq!(page_problems(&root, page, false), Vec::new(), "the runtime's check");
+    std::fs::remove_dir_all(root).expect("remove temp dir");
+}

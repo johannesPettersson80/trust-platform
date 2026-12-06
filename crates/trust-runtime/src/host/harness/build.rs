@@ -62,7 +62,7 @@ pub(crate) fn lower_application_with(
 /// The language rules of the vendor profile whose conversion rules are `conversions`: the
 /// project's `vendor_profile` selects both (specification 07 §2.10, specification 14), so a
 /// program is never checked under one profile and converted under the other.
-pub(crate) fn dialect_of(conversions: ConversionProfile) -> Dialect {
+pub fn dialect_of(conversions: ConversionProfile) -> Dialect {
     match conversions {
         ConversionProfile::Iec => Dialect::Iec,
         ConversionProfile::Codesys => Dialect::Codesys,
