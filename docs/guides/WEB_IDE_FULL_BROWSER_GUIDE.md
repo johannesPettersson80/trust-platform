@@ -66,6 +66,12 @@ Settings:
   writes nothing. The settings panel uses it when an optional setting is emptied or reset: an
   empty Control Endpoint leaves the platform default, and an empty control or mesh token is
   removed instead of written as an empty string, which the runtime refuses.
+- `POST /api/ide/runtime-toml/edit` returns a `runtime.toml` text with keys set and removed, and
+  writes nothing. Its body is `{"text": …, "set": [{"section": "runtime.web", "key": "listen",
+  "value": "0.0.0.0:8080"}], "remove": [{"section": …, "key": …}]}`. Every other line and comment
+  stays, and an edit whose result is not a valid `runtime.toml` is refused. The Hardware tab saves a
+  communication link's fields this way and then writes the text with the version that it read, so
+  a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten.
 
 Build/test/validation:
 
