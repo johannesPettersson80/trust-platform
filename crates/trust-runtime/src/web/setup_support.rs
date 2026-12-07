@@ -442,21 +442,28 @@ pub(super) fn list_sources(bundle_root: &Path) -> Vec<String> {
     list
 }
 
-/// The path of the source `name` under the project's `src` folder and its text, or `None` when
+/// The path of the source `name` in the project's `src` folder and its text, or `None` when
 /// nothing is there yet, read by the web interface's rules (specification 11, 6.9.7). A refusal
-/// names the source and the reason. The I/O configuration is no source, whatever its folder.
+/// names the source and the reason. The I/O configuration is no source, under its own name or any
+/// other that the file system takes for it, as Windows takes `io.toml.`.
 pub(super) fn locate_source(
     bundle_root: &Path,
     name: &str,
 ) -> Result<(PathBuf, Option<String>), RuntimeError> {
+    let not_a_source = || RuntimeError::InvalidConfig("invalid source path".into());
     if io_secrets::is_io_config(Path::new(name)) {
-        return Err(RuntimeError::InvalidConfig("invalid source path".into()));
+        return Err(not_a_source());
     }
     let refused = |error: project_files::ProjectFileError| {
         RuntimeError::InvalidConfig(format!("{name} {error}").into())
     };
-    let path =
-        project_files::path_within(bundle_root, &Path::new("src").join(name)).map_err(refused)?;
+    let path = project_files::source_path_within(bundle_root, Path::new(name)).map_err(refused)?;
+    if path
+        .canonicalize()
+        .is_ok_and(|canonical| io_secrets::is_io_config(&canonical))
+    {
+        return Err(not_a_source());
+    }
     let text = project_files::read_text_if_present(&path, project_files::MAX_PROJECT_FILE_BYTES)
         .map_err(refused)?;
     Ok((path, text))

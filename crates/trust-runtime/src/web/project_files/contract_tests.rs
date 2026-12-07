@@ -110,6 +110,24 @@ fn the_read_of_a_path_that_became_a_named_pipe_after_its_check_answers_at_once()
     assert_eq!(result, Err("is not a regular file".to_string()));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_read_of_a_path_that_became_a_symbolic_link_after_its_check_follows_no_link() {
+    // Specification 11, 6.9.7: a route opens a file "without following a symbolic link". A path
+    // checked as a regular file may become a link before it is opened, here to a file outside the
+    // project: the read of the checked path refuses it. Wrong behaviour: an open that follows the
+    // link and returns the outside file's text.
+    let fixture = TempPath::new("read-link-after-check");
+    std::fs::write(fixture.root.join("outside.toml"), "secret = 1\n").expect("write outside");
+    let link = fixture.root.join("io.toml");
+    std::os::unix::fs::symlink(fixture.root.join("outside.toml"), &link).expect("link io.toml");
+    let refused = read_checked(&link, 100).expect_err("a link is not followed");
+    assert!(
+        matches!(refused, ProjectFileError::Unreadable(_)),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_path_with_a_parent_root_or_prefix_component_lies_outside_the_project() {
     // Specification 11, 6.9.7: a project file's folder lies in the project, and a path with a `..`
@@ -158,11 +176,56 @@ fn a_path_in_folders_that_do_not_exist_yet_stays_in_the_project() {
 
 #[test]
 fn a_project_that_does_not_exist_holds_no_file() {
-    // Wrong behaviour: a missing project taken for one whose files lie outside it.
+    // Specification 11, 6.9.7: "A project folder that does not exist holds no file", so that the
+    // I/O configuration routes fall back to the system or default configuration as for a project
+    // without `io.toml`. Wrong behaviour: a missing project taken for one whose files lie outside
+    // it, or a read that refuses its file instead of finding none.
     let fixture = TempPath::new("missing-project");
-    let refused =
-        path_within(&fixture.root.join("gone"), Path::new("runtime.toml")).expect_err("no project");
+    let gone = fixture.root.join("gone");
+    let refused = path_within(&gone, Path::new("runtime.toml")).expect_err("no project");
     assert!(matches!(refused, ProjectFileError::Missing), "{refused:?}");
+    assert_eq!(
+        read_project_text(&gone, "io.toml").expect("no file in no project"),
+        None
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_source_through_a_folder_link_to_another_part_of_the_project_lies_outside_src() {
+    // Specification 11, 6.9.7: "a source must also lie in `src`". `src/up` leads to the project
+    // folder, which holds `runtime.toml` and the deploy keys: `up/runtime.toml` and
+    // `up/new/main.st`, whose closest existing folder is the project, lie outside `src`. A folder
+    // link that stays in `src` is followed, and a project without `src` takes a new source in it.
+    // Wrong behaviour: checking only that the path stays in the project, which serves the
+    // project's configuration and keys as sources.
+    let fixture = TempPath::new("source-folder-link");
+    let project = fixture.root.join("project");
+    std::fs::create_dir_all(project.join("src/real")).expect("create src/real");
+    std::fs::write(project.join("runtime.toml"), "[resource]\n").expect("write runtime.toml");
+    std::os::unix::fs::symlink("..", project.join("src/up")).expect("link src/up");
+    std::os::unix::fs::symlink("real", project.join("src/inner")).expect("link src/inner");
+    for name in ["up/runtime.toml", "up/new/main.st"] {
+        let refused = source_path_within(&project, Path::new(name)).expect_err(name);
+        assert!(
+            matches!(refused, ProjectFileError::OutsideSources),
+            "{name}: {refused:?}"
+        );
+        assert_eq!(
+            format!("{name} {refused}"),
+            format!("{name} lies outside src")
+        );
+    }
+    assert_eq!(
+        source_path_within(&project, Path::new("inner/main.st")).expect("inside src"),
+        project.join("src/inner/main.st")
+    );
+    let bare = fixture.root.join("bare");
+    std::fs::create_dir_all(&bare).expect("create a project without src");
+    assert_eq!(
+        source_path_within(&bare, Path::new("main.st")).expect("a new source"),
+        bare.join("src/main.st")
+    );
 }
 
 #[cfg(unix)]

@@ -331,6 +331,63 @@ fn a_source_save_through_a_folder_link_writes_nothing_outside_the_project() {
 
 #[cfg(unix)]
 #[test]
+fn a_source_route_reads_and_writes_only_in_src() {
+    // Specification 11, §6.9.7: "a source must also lie in `src`, so a folder link under `src`
+    // that leads elsewhere in the project is refused too". runtime-a's `src/up` leads to the
+    // runtime's own folder, which holds `runtime.toml`. Wrong behaviour: a source route that
+    // checks only that the path stays in the project, which serves `runtime.toml`, the deploy keys
+    // and the endpoint file as sources, and saves a source beside them.
+    let (workspace, base) = served_workspace("g489-up-link");
+    let runtime_a = workspace.join("runtime-a");
+    std::os::unix::fs::symlink("..", runtime_a.join("src/up")).expect("link src/up");
+    let runtime_base = start_test_server(control_state(source_fixture()), runtime_a.clone());
+    let (source_status, source_body) = get(&runtime_base, "/api/source?file=up/runtime.toml");
+    let (read_status, read) = get_json(
+        &base,
+        "/api/config-ui/st/file?runtime_id=runtime-a&path=up/runtime.toml",
+    );
+    let (save_status, save) = post(
+        &base,
+        "/api/config-ui/st/file",
+        &[JSON],
+        &json!({ "runtime_id": "runtime-a", "path": "up/beside.st", "text": CHANGED_SOURCE }),
+    );
+    let saved_beside = runtime_a.join("beside.st").exists();
+    let _ = std::fs::remove_dir_all(&workspace);
+
+    assert_eq!(source_status, 404, "{source_body}");
+    assert!(
+        source_body.contains("up/runtime.toml lies outside src")
+            && !source_body.contains("cell-a-edge-ipc"),
+        "{source_body}"
+    );
+    assert_eq!(
+        (read_status, read["error_code"].as_str()),
+        (400, Some("st_read_failed")),
+        "{read}"
+    );
+    assert!(
+        read["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("up/runtime.toml lies outside src")),
+        "{read}"
+    );
+    assert_eq!(
+        (save_status, save["error_code"].as_str()),
+        (400, Some("st_write_failed")),
+        "{save}"
+    );
+    assert!(
+        save["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("up/beside.st lies outside src")),
+        "{save}"
+    );
+    assert!(!saved_beside, "the save wrote beside runtime.toml");
+}
+
+#[cfg(unix)]
+#[test]
 fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
     // Specification 11, §6.9.7: the routes refuse "a file that is a symbolic link", and the
     // refusal names it: `<file> is a symbolic link`. runtime-a's `io.toml` leads to a file outside
@@ -487,9 +544,10 @@ fn a_project_file_over_the_limit_is_refused_and_one_at_the_limit_is_read() {
     // it "with a null `revision` and `bytes` and an `error` that gives the reason", and a text over
     // the limit "is refused unwritten (`<file> would exceed the file limit (<size> > 262144
     // bytes)`)". `edge.st` holds exactly 262,144 bytes and `big.st` one more; both are a comment
-    // of `x`s, so a byte is a character. Wrong behaviour: reading a file whole whatever its size
-    // (before G489), a limit off by one either way, or a listing that reports a refused file as
-    // an empty one.
+    // of `x`s, so a byte is a character. `st/validate` "refuses a project that holds" `big.st`,
+    // and a `runtime.toml` of 262,145 bytes is not saved. Wrong behaviour: reading a file whole
+    // whatever its size (before G489), a limit off by one either way, a listing that reports a
+    // refused file as an empty one, or a configuration save without the limit.
     let (workspace, base) = served_workspace("g489-limit");
     let src = workspace.join("runtime-a/src");
     let at_limit = format!("(*{}*)", "x".repeat(LIMIT - 4));
@@ -517,6 +575,24 @@ fn a_project_file_over_the_limit_is_refused_and_one_at_the_limit_is_read() {
         &json!({ "runtime_id": "runtime-a", "path": "new.st", "text": over_limit }),
     );
     let over_written = src.join("new.st").exists();
+    let (validate_status, validate) = post(
+        &base,
+        "/api/config-ui/st/validate",
+        &[JSON],
+        &json!({ "runtime_id": "runtime-a" }),
+    );
+    let runtime_path = workspace.join("runtime-a/runtime.toml");
+    let runtime_before = std::fs::read_to_string(&runtime_path).expect("read runtime.toml");
+    let mut runtime_over = runtime_before.clone();
+    runtime_over.push('#');
+    runtime_over.push_str(&"x".repeat(LIMIT + 1 - runtime_over.len()));
+    let (runtime_status, runtime_save) = post(
+        &base,
+        "/api/config-ui/runtime/config",
+        &[JSON],
+        &json!({ "runtime_id": "runtime-a", "text": runtime_over }),
+    );
+    let runtime_after = std::fs::read_to_string(&runtime_path).expect("read runtime.toml");
     let (at_status, at) = post(
         &base,
         "/api/config-ui/st/file",
@@ -576,6 +652,32 @@ fn a_project_file_over_the_limit_is_refused_and_one_at_the_limit_is_read() {
         "{over}"
     );
     assert!(!over_written, "the text over the limit was written");
+    assert_eq!(
+        (validate_status, validate["error_code"].as_str()),
+        (400, Some("st_validation_failed")),
+        "the project holds a source that a read refuses: {validate}"
+    );
+    assert!(
+        validate["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(refusal)),
+        "{validate}"
+    );
+    assert_eq!(
+        (runtime_status, runtime_save["error_code"].as_str()),
+        (400, Some("runtime_write_failed")),
+        "{runtime_save}"
+    );
+    assert!(
+        runtime_save["message"].as_str().is_some_and(|message| {
+            message.contains("runtime.toml would exceed the file limit (262145 > 262144 bytes)")
+        }),
+        "{runtime_save}"
+    );
+    assert_eq!(
+        runtime_after, runtime_before,
+        "runtime.toml stays as it was"
+    );
     assert_eq!(at_status, 200, "{at}");
     assert_eq!(at_written, at_limit, "the text at the limit is written");
 }

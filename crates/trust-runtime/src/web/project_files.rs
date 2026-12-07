@@ -1,6 +1,6 @@
 //! The project's files as the web interface reads them (specification 11, 6.8.1e and 6.9.7): a
 //! regular file within a limit, read without waiting in a named pipe, at a path that is no symbolic
-//! link and whose folder lies in the project.
+//! link and whose folder lies in the project, and for a source in its `src` folder.
 
 use std::fmt;
 use std::io::Read;
@@ -18,6 +18,8 @@ pub(super) enum ProjectFileError {
     SymbolicLink,
     /// The path leaves the project, by `..` or through a folder link.
     OutsideProject,
+    /// A source's path leaves the project's `src` folder through a folder link.
+    OutsideSources,
     /// The path names a folder, a named pipe or a device.
     NotAFile,
     /// The file holds more bytes than the limit.
@@ -33,6 +35,7 @@ impl fmt::Display for ProjectFileError {
             Self::Missing => formatter.write_str("does not exist"),
             Self::SymbolicLink => formatter.write_str("is a symbolic link"),
             Self::OutsideProject => formatter.write_str("lies outside the project"),
+            Self::OutsideSources => formatter.write_str("lies outside src"),
             Self::NotAFile => formatter.write_str("is not a regular file"),
             Self::TooLarge { size, limit } => {
                 write!(formatter, "exceeds the file limit ({size} > {limit} bytes)")
@@ -64,8 +67,9 @@ pub(super) fn read_text_if_present(
 }
 
 /// The text of the file `relative` in the project at `root`, read by the rules above within the
-/// file limit, or `None` when nothing is there. A refusal is an error whose text names the file,
-/// as `relative` gives it, and the reason: `io.toml is a symbolic link`.
+/// file limit, or `None` when nothing is there, as in a project folder that does not exist. A
+/// refusal is an error whose text names the file, as `relative` gives it, and the reason:
+/// `io.toml is a symbolic link`.
 pub(super) fn read_project_text(
     root: &Path,
     relative: &str,
@@ -73,7 +77,11 @@ pub(super) fn read_project_text(
     let refused = |error: ProjectFileError| {
         crate::error::RuntimeError::InvalidConfig(format!("{relative} {error}").into())
     };
-    let path = path_within(root, Path::new(relative)).map_err(refused)?;
+    let path = match path_within(root, Path::new(relative)) {
+        Ok(path) => path,
+        Err(ProjectFileError::Missing) => return Ok(None),
+        Err(error) => return Err(refused(error)),
+    };
     read_text_if_present(&path, MAX_PROJECT_FILE_BYTES).map_err(refused)
 }
 
@@ -98,6 +106,24 @@ pub(super) fn path_within(root: &Path, relative: &Path) -> Result<PathBuf, Proje
         return Err(ProjectFileError::OutsideProject);
     }
     Ok(joined)
+}
+
+/// The path of the source `name` in the `src` folder of the project at `root`, refused as
+/// [`path_within`] refuses a path of the project, and also when the closest of its folders that
+/// exists lies outside `src`, as through a folder link under `src` to another part of the project,
+/// whose configuration and keys are no sources. While `src` does not exist, a write may create it.
+pub(super) fn source_path_within(root: &Path, name: &Path) -> Result<PathBuf, ProjectFileError> {
+    let path = path_within(root, &Path::new("src").join(name))?;
+    let sources = match root.join("src").canonicalize() {
+        Ok(sources) => sources,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+        Err(error) => return Err(ProjectFileError::Unreadable(error)),
+    };
+    let existing = closest_existing_folder(path.parent(), &sources)?;
+    if !existing.starts_with(&sources) {
+        return Err(ProjectFileError::OutsideSources);
+    }
+    Ok(path)
 }
 
 /// Refuses `text` as the new text of the file `relative` when it is larger than the file limit, so
@@ -135,8 +161,9 @@ pub(super) fn closest_existing_folder(
 
 /// Reads the file at `path`, whose metadata was checked. The path may name another file by now, so
 /// the file opens without waiting, as a named pipe that took its place would wait for a writer, and
-/// the open file's own metadata is checked before it is read. The read takes at most one byte more
-/// than the limit, which refuses a file that grew after the check.
+/// without following a symbolic link that took its place, and the open file's own metadata is
+/// checked before it is read. The read takes at most one byte more than the limit, which refuses a
+/// file that grew after the check.
 fn read_checked(path: &Path, limit: usize) -> Result<String, ProjectFileError> {
     let file = open_without_waiting(path).map_err(missing_or_unreadable)?;
     let metadata = file.metadata().map_err(ProjectFileError::Unreadable)?;
@@ -184,13 +211,13 @@ fn missing_or_unreadable(error: std::io::Error) -> ProjectFileError {
 }
 
 /// Opens `path` to read it without waiting: a named pipe opens at once, where a plain open waits
-/// for a writer.
+/// for a writer. A symbolic link at `path` is not followed: its open fails.
 #[cfg(unix)]
 pub(super) fn open_without_waiting(path: &Path) -> std::io::Result<std::fs::File> {
     use rustix::fs::{Mode, OFlags};
     let file = rustix::fs::open(
         path,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::empty(),
     )?;
     Ok(std::fs::File::from(file))

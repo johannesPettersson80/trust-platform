@@ -307,6 +307,44 @@ fn saving_project_io_writes_validated_configuration() {
     assert!(text.contains("%QX0.0"));
 }
 
+#[cfg(unix)]
+#[test]
+fn selecting_system_io_removes_a_linked_io_toml_and_never_the_file_it_leads_to() {
+    // Specification 11, 6.9.7: "Selecting system I/O removes the project's `io.toml` whatever it
+    // holds; a symbolic link is removed, never the file that it leads to." Wrong behaviour: a
+    // removal that follows the link, or one that keeps the link because a read refuses it.
+    let fixture = TempProject::new("use-system-link");
+    let outside = TempProject::new("use-system-link-outside");
+    outside.write("io.toml", "[io]\ndriver = \"loopback\"\n");
+    std::os::unix::fs::symlink(outside.root.join("io.toml"), fixture.root.join("io.toml"))
+        .expect("link io.toml");
+    let mut payload = request(Some("loopback"), None, None);
+    payload.use_system_io = Some(true);
+    save_io_config(&Some(fixture.root.clone()), &payload).expect("use system");
+    assert!(
+        std::fs::symlink_metadata(fixture.root.join("io.toml")).is_err(),
+        "the link is removed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.root.join("io.toml")).expect("the outside file"),
+        "[io]\ndriver = \"loopback\"\n"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_source_name_that_windows_takes_for_the_io_configuration_is_refused() {
+    // Specification 11, 6.10: the I/O configuration is no source "under any name that leads to
+    // it". Windows drops a name's trailing dots, so `io.toml.` opens `src/io.toml`, whose stored
+    // secrets the source route would serve. Wrong behaviour: a check of the requested name alone.
+    let fixture = TempProject::new("io-source-windows-name");
+    fixture.write(
+        "src/io.toml",
+        "[io]\ndriver = 'mqtt'\n[io.params]\npassword = 'stored-secret'\n",
+    );
+    assert!(read_source_file(&fixture.root, "io.toml.").is_err());
+}
+
 #[test]
 fn selecting_system_io_removes_only_project_io_file() {
     let fixture = TempProject::new("use-system");
