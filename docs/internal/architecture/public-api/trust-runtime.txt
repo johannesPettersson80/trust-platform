@@ -5879,6 +5879,7 @@ pub trust_runtime::settings::RuntimeSettings::simulation: trust_runtime::setting
 pub trust_runtime::settings::RuntimeSettings::watchdog: trust_runtime_core::watchdog::WatchdogPolicy
 pub trust_runtime::settings::RuntimeSettings::watchdog_hang_action: trust_runtime::watchdog::HangAction
 pub trust_runtime::settings::RuntimeSettings::web: trust_runtime::settings::WebSettings
+pub trust_runtime::settings::RuntimeSettings::web_url: core::option::Option<smol_str::SmolStr>
 impl trust_runtime::settings::RuntimeSettings
 pub fn trust_runtime::settings::RuntimeSettings::from_runtime_config(config: &trust_runtime::config::RuntimeConfig, simulation_enabled: bool, time_scale: u32) -> Self
 pub fn trust_runtime::settings::RuntimeSettings::new(cycle_interval: trust_runtime_core::value::datetime::Duration, base: trust_runtime::settings::BaseSettings, web: trust_runtime::settings::WebSettings, discovery: trust_runtime::settings::DiscoverySettings, mesh: trust_runtime::settings::MeshSettings, simulation: trust_runtime::settings::SimulationSettings) -> Self
@@ -6212,6 +6213,7 @@ impl trust_runtime::web::WebServerMode
 pub const fn trust_runtime::web::WebServerMode::as_str(self) -> &'static str
 pub struct trust_runtime::web::WebServer
 pub trust_runtime::web::WebServer::listen: alloc::string::String
+pub trust_runtime::web::WebServer::url: alloc::string::String
 pub fn trust_runtime::web::start_web_server(config: &trust_runtime::config::WebConfig, control_state: alloc::rcs::arc::Arc<trust_runtime::control::ControlState>, discovery: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::discovery::DiscoveryState>>, pairing: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::security::pairing::PairingStore>>, bundle_root: core::option::Option<std::path::PathBuf>, tls_materials: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::security::TlsMaterials>>) -> core::result::Result<trust_runtime::web::WebServer, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::web::start_web_server_with_mode(config: &trust_runtime::config::WebConfig, control_state: alloc::rcs::arc::Arc<trust_runtime::control::ControlState>, discovery: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::discovery::DiscoveryState>>, pairing: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::security::pairing::PairingStore>>, bundle_root: core::option::Option<std::path::PathBuf>, tls_materials: core::option::Option<alloc::rcs::arc::Arc<trust_runtime::security::TlsMaterials>>, mode: trust_runtime::web::WebServerMode) -> core::result::Result<trust_runtime::web::WebServer, trust_runtime_core::error::RuntimeError>
 pub struct trust_runtime::BoundGlobal(pub smol_str::SmolStr)
