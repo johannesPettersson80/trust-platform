@@ -280,3 +280,111 @@ END_PROGRAM
         "expected LibB qualification quick fix"
     );
 }
+
+/// The source after the "Insert missing END_*" quick fix of the server's own diagnostic `expected`,
+/// and that diagnostic's start, for `source` in a document of its own.
+fn end_quick_fix(source: &str, expected: &str) -> (tower_lsp::lsp_types::Position, String) {
+    let state = ServerState::new();
+    let uri = tower_lsp::lsp_types::Url::parse("file:///missing-end.st").unwrap();
+    state.open_document(uri.clone(), 1, source.to_string());
+    let report = document_diagnostic(
+        &state,
+        tower_lsp::lsp_types::DocumentDiagnosticParams {
+            text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: uri.clone() },
+            identifier: None,
+            previous_result_id: None,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        },
+    );
+    let tower_lsp::lsp_types::DocumentDiagnosticReportResult::Report(
+        tower_lsp::lsp_types::DocumentDiagnosticReport::Full(full),
+    ) = report
+    else {
+        panic!("expected a full diagnostic report");
+    };
+    let diagnostic = full
+        .full_document_diagnostic_report
+        .items
+        .into_iter()
+        .find(|diagnostic| diagnostic.message == expected)
+        .unwrap_or_else(|| panic!("no diagnostic '{expected}'"));
+    let start = diagnostic.range.start;
+    let actions = code_action(
+        &state,
+        tower_lsp::lsp_types::CodeActionParams {
+            text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
+            range: diagnostic.range,
+            context: tower_lsp::lsp_types::CodeActionContext {
+                diagnostics: vec![diagnostic],
+                only: None,
+                trigger_kind: None,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        },
+    )
+    .expect("code actions");
+    let edit = actions
+        .iter()
+        .find_map(|action| match action {
+            tower_lsp::lsp_types::CodeActionOrCommand::CodeAction(action)
+                if action.title == "Insert missing END_*" =>
+            {
+                action
+                    .edit
+                    .as_ref()
+                    .and_then(|edit| edit.changes.as_ref())
+                    .and_then(|changes| changes.values().next())
+                    .and_then(|edits| edits.first())
+                    .cloned()
+            }
+            _ => None,
+        })
+        .expect("the quick fix that inserts the END keyword");
+    let at = |position| {
+        super::lsp_utils::position_to_offset(source, position).expect("a position in the text")
+            as usize
+    };
+    let (from, to) = (at(edit.range.start), at(edit.range.end));
+    (
+        start,
+        format!("{}{}{}", &source[..from], edit.new_text, &source[to..]),
+    )
+}
+
+#[test]
+fn lsp_code_action_inserts_a_missing_end_at_the_end_of_the_text() {
+    // Specification 14 §6.2.1 and §6.4.2: a block left open at the end of the text has its error at
+    // the end of the text, and the quick fix puts the END keyword on a line of its own after the
+    // last line, indented as the line that opens the block, on a new line when the last line holds
+    // code. Wrong behaviour: the error lies at the file's start (line 0, character 0), so the fix
+    // writes END_PROGRAM above PROGRAM; the keyword is written before the last line's code; or it
+    // takes the indent of the last line instead of its block's.
+    let (start, fixed) = end_quick_fix("PROGRAM Pump\n    x := 1;\n", "expected END_PROGRAM");
+    assert_eq!((start.line, start.character), (2, 0));
+    assert_eq!(fixed, "PROGRAM Pump\n    x := 1;\nEND_PROGRAM\n");
+
+    let (start, fixed) = end_quick_fix("PROGRAM Pump\n    x := 1;", "expected END_PROGRAM");
+    assert_eq!((start.line, start.character), (1, 11));
+    assert_eq!(fixed, "PROGRAM Pump\n    x := 1;\nEND_PROGRAM");
+
+    let source = "PROGRAM Pump\n    IF x THEN\n        y := 1;";
+    let (start, fixed) = end_quick_fix(source, "expected END_IF");
+    assert_eq!((start.line, start.character), (2, 15));
+    assert_eq!(
+        fixed,
+        "PROGRAM Pump\n    IF x THEN\n        y := 1;\n    END_IF"
+    );
+
+    // Two blocks left open: the fix closes the inner one, indented as its own `IF` line. Its node
+    // starts with the end of the outer `THEN` line, which a fix that read the node's first line
+    // would take as the block's opening line.
+    let source = "PROGRAM Pump\n    IF x THEN\n        IF y THEN\n            z := 1;";
+    let (start, fixed) = end_quick_fix(source, "expected END_IF");
+    assert_eq!((start.line, start.character), (3, 19));
+    assert_eq!(
+        fixed,
+        "PROGRAM Pump\n    IF x THEN\n        IF y THEN\n            z := 1;\n        END_IF"
+    );
+}

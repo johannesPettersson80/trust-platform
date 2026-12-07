@@ -1,11 +1,3 @@
-function normalizeTaskLocationPath(path) {
-  const raw = String(path || "").trim().replaceAll("\\", "/");
-  if (!raw) {
-    return "";
-  }
-  return raw.startsWith("./") ? raw.slice(2) : raw;
-}
-
 function setRetryAction(action, message) {
   state.lastFailedAction = action || null;
   el.retryActionBtn.disabled = !state.lastFailedAction;
@@ -49,7 +41,7 @@ function renderTaskLinks(locations) {
     return;
   }
   for (const location of locations.slice(0, 60)) {
-    const path = normalizeTaskLocationPath(location.path);
+    const path = String(location.path || "");
     const line = Math.max(1, Number(location.line || 1));
     const column = Math.max(1, Number(location.column || 1));
     const button = document.createElement("button");

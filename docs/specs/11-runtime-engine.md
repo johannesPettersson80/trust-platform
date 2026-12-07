@@ -6614,7 +6614,14 @@ the `warnings` count and the `issues` of the compiler's warnings of the project'
 Rust crate (specification 48 RU-44), one per warning, as below; none for a
 project without a crate.
 A build whose sources have errors, or that meets a construct it does not compile
-yet at a place it knows, writes no image, and with `--json` or `--ci` it prints,
+yet at a place it knows, writes no image. Its error text gives each error of the
+sources on a line of its own, `<file>:<line>:<column>: <severity>[<code>]:
+<message>`, at the error's start, the line and column counted as in section
+6.8.1c and a syntax error with the code of its kind, so that a terminal, an
+editor and the Web IDE's task view can open the place. `trust-dev test` and
+`trust-runtime test`, which build the project before they run its tests, report
+an error of the sources the same way, each on a line of its own after the line
+`the project does not compile:`. With `--json` or `--ci` the build prints,
 in place of the error text, version 1, command `build`, `ok` false, status
 `failed`, the `project`, the error and warning counts and the `issues`, one per
 diagnostic or per construct, as `trust-runtime check` reports them (section
@@ -6688,7 +6695,13 @@ Diagnostics, hover, completion, and formatting use the same Structured Text
 analysis and formatting contracts as the language service. The format endpoint
 returns the affected path, changed flag, and complete formatted content.
 Build, test, and validate endpoints start an asynchronous job, return its job
-ID, and retain terminal output plus parsed source locations. Health reports
+ID, and retain terminal output plus the source locations parsed from it: each
+output line that begins with `<path>.st:<line>`, and optionally `:<column>` (1
+when it names none), once the `[stderr] ` that marks the job's error stream and
+the `Error: ` with which the command reports its error are taken off, names one,
+its path with `/` between its parts and without a leading `./`, the rest of the
+line its message (section 6.8.1d); each place is kept once, at most 80 of them.
+Health reports
 active sessions, tracked documents, and accumulated frontend telemetry.
 Frontend telemetry updates the same health snapshot; collaborative-presence
 functionality that is not implemented is reported explicitly as out of scope,

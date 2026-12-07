@@ -71,8 +71,18 @@ fn oscat_replaced_upstream_name_remains_absent() {
         String::from_utf8_lossy(&output.stderr)
     )
     .replace('\\', "/");
-    assert!(diagnostics.contains("src/main.st: expected expression"));
-    assert!(diagnostics.contains("src/tests.st: expected expression"));
+    // By hand: `WrongOverride := ` is 17 characters, so the keyword `OVERRIDE`, where the
+    // expression is missing, stands at line 6, column 18 of both files. Specification 11 §6.8.1d:
+    // after the line `the project does not compile:`, each error begins a line of its own, where
+    // an editor and the Web IDE's task view find its file.
+    let lines: Vec<&str> = diagnostics.lines().map(str::trim_end).collect();
+    for expected in [
+        "Error: the project does not compile:",
+        "src/main.st:6:18: error[E002]: expected expression",
+        "src/tests.st:6:18: error[E002]: expected expression",
+    ] {
+        assert!(lines.contains(&expected), "{expected}\n{diagnostics}");
+    }
 }
 
 /// The real `trust-dev agent serve-mcp` over stdio: the framing is one JSON-RPC

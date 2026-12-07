@@ -292,11 +292,24 @@ pub(in super::super) fn missing_end_text_edit(
 ) -> Option<TextEdit> {
     let expected = expected_end_keyword(&diagnostic.message)?;
     let start = position_to_offset(&doc.content, diagnostic.range.start)?;
-    let diag_range = TextRange::new(TextSize::from(start), TextSize::from(start));
+    // A block left open at the end of the text has its error there (specification 14 §6.2.1), where
+    // no node is: the block is found at the text's last character, where it ends.
+    let at_end = start > 0 && start as usize == doc.content.len();
+    let lookup = if at_end { start - 1 } else { start };
+    let diag_range = TextRange::new(TextSize::from(lookup), TextSize::from(lookup));
 
     let indent = if let Some(kind) = node_kind_for_end_keyword(expected) {
         if let Some(node) = find_enclosing_node_of_kind(root, diag_range, kind) {
-            indent_at_offset(&doc.content, usize::from(node.text_range().start()))
+            // The line that opens the block holds its first token; a node can start with the
+            // whitespace that ends the line before.
+            let opening = node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .find(|token| !token.kind().is_trivia())
+                .map_or(node.text_range().start(), |token| {
+                    token.text_range().start()
+                });
+            indent_at_offset(&doc.content, usize::from(opening))
         } else {
             indent_at_offset(&doc.content, start as usize)
         }
@@ -305,6 +318,14 @@ pub(in super::super) fn missing_end_text_edit(
     };
 
     let newline = newline_for_source(&doc.content);
+    if at_end && !doc.content.ends_with('\n') {
+        // The text's last line holds code: the keyword goes on a new line after it.
+        let end = offset_to_position(&doc.content, start);
+        return Some(TextEdit {
+            range: Range { start: end, end },
+            new_text: format!("{newline}{indent}{expected}"),
+        });
+    }
     let insert_text = format!("{indent}{expected}{newline}");
     let insert_offset = line_start_offset(&doc.content, start as usize);
     let insert_pos = offset_to_position(&doc.content, insert_offset as u32);
