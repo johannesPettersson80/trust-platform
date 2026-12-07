@@ -166,17 +166,29 @@ async function formatActiveDocument() {
     setStatus("Format document is available for .st files.");
     return;
   }
+  // The answer formats the text sent. It goes into the editor only while the editor still shows
+  // that text of this tab, so keys typed meanwhile, or another tab opened, keep their text
+  // (specification 11, "Unified Web IDE editor save contract").
+  const sent = editorText();
   const result = await apiJson("/api/ide/format", {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify({
       path: tab.path,
-      content: editorText(),
+      content: sent,
     }),
     timeoutMs: 2500,
   });
   if (!result || typeof result.content !== "string") {
     setStatus("Format did not return document content.");
+    return;
+  }
+  if (activeTab()?.path !== tab.path) {
+    setStatus(`Format skipped: ${tab.path} is no longer the active tab`);
+    return;
+  }
+  if (editorText() !== sent) {
+    setStatus(`Format skipped: ${tab.path} changed while it was formatted`);
     return;
   }
   setEditorContent(result.content);
