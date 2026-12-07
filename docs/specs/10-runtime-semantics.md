@@ -1817,7 +1817,8 @@ input or output:
 - the debugger's lists of variables leave it out on every runtime, a board
   included: the globals, a frame's locals, a program's or an instance's members
   and the instances (specification 44 §5.7, §5.8), and the HMI Builder's variable
-  picker (specification 39 §7);
+  picker and the instances that an equipment's dependency offers (specification 39
+  §7, §10.4);
 - the OPC UA server does not publish it, as CODESYS's symbol configuration
   leaves it out (specification 11, "OPC UA server surface, security, and cold
   start");
