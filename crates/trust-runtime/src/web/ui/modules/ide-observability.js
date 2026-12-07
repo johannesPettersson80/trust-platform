@@ -27,7 +27,9 @@ function diagnosticsToProblems(items) {
 
     const meta = document.createElement("p");
     meta.className = "ide-problem-meta";
-    meta.textContent = `${item.code || "diag"} at ${item.range.start.line}:${item.range.start.character}`;
+    // The analysis counts lines and columns from 0; the view shows them from 1, as the task output and the
+    // cursor do (specification 11, the IDE's diagnostics).
+    meta.textContent = `${item.code || "diag"} at ${item.range.start.line + 1}:${item.range.start.character + 1}`;
 
     row.appendChild(title);
     row.appendChild(meta);

@@ -284,11 +284,12 @@ impl<'t, 'src> Parser<'t, 'src> {
     }
 
     pub(crate) fn error(&mut self, message: &str) {
+        // With no token left, the error lies at the end of the text (specification 14 §6.2.1).
         let range = self
             .source
             .current_token()
             .map(|t| t.range)
-            .unwrap_or_else(|| text_size::TextRange::empty(text_size::TextSize::from(0)));
+            .unwrap_or_else(|| text_size::TextRange::empty(self.source.end()));
 
         self.errors.push(ParseError {
             message: message.to_string(),

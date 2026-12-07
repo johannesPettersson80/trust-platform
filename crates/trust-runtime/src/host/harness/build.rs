@@ -91,18 +91,12 @@ fn analyze_source_files(
     for (idx, source) in sources.iter().enumerate() {
         let parse = parser::parse(&source.text);
         if !parse.ok() {
-            for err in parse.errors() {
-                if label_errors {
-                    parse_errors.push(format!("{}: {err}", source_label(source, idx)));
-                } else {
-                    parse_errors.push(err.to_string());
-                }
+            let label = label_errors.then(|| source_label(source, idx));
+            for diagnostic in syntax_diagnostics(&source.text, parse.errors()) {
+                let placed = source_diagnostic(source, &diagnostic);
+                parse_errors.push(error_line(label.as_deref(), &placed));
+                located.push(placed);
             }
-            located.extend(
-                syntax_diagnostics(&source.text, parse.errors())
-                    .iter()
-                    .map(|diagnostic| source_diagnostic(source, diagnostic)),
-            );
         }
         parses.push(parse);
     }
@@ -129,13 +123,11 @@ fn analyze_source_files(
     let mut diagnostics_errors = Vec::new();
     for (idx, file_id) in file_ids.iter().enumerate() {
         let diagnostics = project.database().diagnostics(*file_id);
+        let label = label_errors.then(|| source_label(&sources[idx], idx));
         for diag in diagnostics.iter().filter(|diag| diag.is_error()) {
-            if label_errors {
-                diagnostics_errors.push(format!("{}: {diag}", source_label(&sources[idx], idx)));
-            } else {
-                diagnostics_errors.push(diag.to_string());
-            }
-            located.push(source_diagnostic(&sources[idx], diag));
+            let placed = source_diagnostic(&sources[idx], diag);
+            diagnostics_errors.push(error_line(label.as_deref(), &placed));
+            located.push(placed);
         }
     }
     if !diagnostics_errors.is_empty() {
@@ -822,6 +814,21 @@ fn position(text: &str, offset: usize) -> (u32, u32) {
     (
         u32::try_from(line).unwrap_or(u32::MAX),
         u32::try_from(column).unwrap_or(u32::MAX),
+    )
+}
+
+/// A diagnostic as the compile error's text gives it, a line of its own:
+/// `<label>:<line>:<column>: <severity>[<code>]: <message>` at its start, without the label when
+/// the errors are not labelled (specification 11 §6.8.1d).
+fn error_line(label: Option<&str>, diagnostic: &SourceDiagnostic) -> String {
+    let place = format!("{}:{}", diagnostic.line, diagnostic.column);
+    let place = match label {
+        Some(label) => format!("{label}:{place}"),
+        None => place,
+    };
+    format!(
+        "{place}: {}[{}]: {}",
+        diagnostic.severity, diagnostic.code, diagnostic.message
     )
 }
 

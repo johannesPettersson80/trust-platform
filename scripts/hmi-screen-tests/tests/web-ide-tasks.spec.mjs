@@ -126,19 +126,30 @@ test("Build starts while the active tab shows an error: the build reports the er
     const task = (await response.json()).result;
     expect(task.kind).toBe("build");
     await expect(page.locator("#ideToast")).not.toHaveText(/Fix \d+ errors? first/);
-    // The build compiles the file and fails, naming the file, the error's code and its message
-    // (`trust-runtime build`, run in the project's folder).
+    // The build compiles the file and fails, naming the file, the error's line and column, its code and
+    // its message (`trust-runtime build`, run in the project's folder; specification 11, the build's
+    // error text): `Undeclared` starts line 2 of the typed text, at its first column.
     await expect
       .poll(async () => (await api(page, `/api/ide/task?id=${task.job_id}`)).status, { timeout: 150_000 })
       .toBe("completed");
     const ended = await api(page, `/api/ide/task?id=${task.job_id}`);
     expect(ended.success).toBe(false);
-    expect(ended.output).toContain("src/task-error.st: error[E101]: undefined identifier 'Undeclared'");
+    expect(ended.output).toContain("src/task-error.st:2:1: error[E101]: undefined identifier 'Undeclared'");
     // The Tasks panel shows the end and the error, as the user reads them.
     await expect(page.locator("#taskStatus")).toContainText(`build #${task.job_id}: completed (failed)`);
     await expect(page.locator("#taskOutput")).toContainText(
-      "src/task-error.st: error[E101]: undefined identifier 'Undeclared'",
+      "src/task-error.st:2:1: error[E101]: undefined identifier 'Undeclared'",
     );
+    // The Problems view names the same place, counted from 1 (the analysis's range starts at line 1,
+    // character 0, counted from 0).
+    await expect(page.locator("#problemsPanel")).toContainText("E101 at 2:1");
+    // The task's one link names the place, and opens the file there: the cursor moves from the end of
+    // the typed text to line 2, column 1.
+    const link = page.locator("#taskLinksPanel button", { hasText: "src/task-error.st:2:1" });
+    await expect(link).toHaveCount(1);
+    await expect(page.locator("#cursorLabel")).not.toHaveText("Ln 2, Col 1");
+    await link.click();
+    await expect(page.locator("#cursorLabel")).toHaveText("Ln 2, Col 1");
     await page.screenshot({ path: test.info().outputPath("build-with-error.png") });
   } finally {
     await remove(page, "src/task-error.st");

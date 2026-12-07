@@ -3,7 +3,7 @@
   "category": "memory_map",
   "compiled": false,
   "description": "Unresolved wildcard direct address is rejected",
-  "error": "error[E202]: direct address '%M*' requires VAR_CONFIG mapping (at 21..24)",
+  "error": "3:5: error[E202]: direct address '%M*' requires VAR_CONFIG mapping",
   "kind": "compile_error",
   "version": 1
 }

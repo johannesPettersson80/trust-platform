@@ -225,6 +225,10 @@ External diagnostics can be merged from `[diagnostics].external_paths` JSON file
 - Unexpected tokens
 - Unclosed blocks
 
+A syntax error found where no token is left, such as a missing `END_PROGRAM` at the end of a
+file, lies at the end of the text, as an empty range there, not at the file's start: the editor
+marks it there, and a build reports its line and column (specification 11 §6.8.1d).
+
 ##### 6.2.2 Semantic Errors
 
 - Undefined variable
@@ -423,7 +427,9 @@ partial workspace edit.
 
 - Create missing VAR declarations for undefined identifiers (IEC 61131-3 Ed.3, 6.5.3; Tables 13-14)
 - Create missing TYPE definitions for undefined types (IEC 61131-3 Ed.3, 6.5.2; Table 11)
-- Insert missing END_* blocks (IEC 61131-3 Ed.3, 7.3; Table 72)
+- Insert missing END_* blocks (IEC 61131-3 Ed.3, 7.3; Table 72): the keyword goes on a line of its own, indented as
+  the line that opens its block. For a block left open at the end of the text (section 6.2.1) that line follows the
+  text's last line, on a new line when the last line holds text.
 - Insert missing RETURN in FUNCTION (IEC 61131-3 Ed.3, 7.3.3.3.2; Table 72)
 - Insert `OVERRIDE` before the name of a class's or function block's method that overrides a base method without it, the error that rule 10 of section 3 in `04-pou-declarations.md` gives under the IEC rules; the keyword goes after the access specifier and `FINAL` or `ABSTRACT`, and a method that has it gets no second one (IEC 61131-3 Ed.3, 6.6.5.5.3 and 6.6.7.2.8; Table 48)
 - Convert formal ↔ positional call style (IEC 61131-3 Ed.3, 6.6.1.4.2; Table 50)

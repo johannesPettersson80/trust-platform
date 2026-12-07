@@ -165,6 +165,46 @@ fn harness_api_contract_unlabeled_error_omits_source_prefix() {
     assert!(!error.contains("file 0:"), "{error}");
 }
 
+/// Specification 11 §6.8.1d and specification 14 §6.2.1: a compile that fails gives each error of
+/// the sources on a line of its own, `<file>:<line>:<column>: <severity>[<code>]: <message>`, at
+/// the error's start; a syntax error has the code of its kind, and one found with no token left
+/// lies at the end of the text. Catches byte ranges (`(at 15..26)`) that a person cannot open, a
+/// label without a place, and an error at the end of the text placed at the file's start.
+#[test]
+fn harness_api_contract_errors_name_their_file_line_and_column() {
+    // By hand: `PROGRAM Broken\n` is 15 bytes, so `Undeclared` begins line 2, column 1.
+    let semantic = CompileSession::from_sources(vec![
+        SourceFile::with_path(
+            "src/main.st",
+            "PROGRAM Broken\nUndeclared := 1;\nEND_PROGRAM\n",
+        ),
+        SourceFile::with_path("src/helper.st", helper_source()),
+    ])
+    .declarations()
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        semantic,
+        "src/main.st:2:1: error[E101]: undefined identifier 'Undeclared'"
+    );
+    // By hand: `PROGRAM Pump\nx := 1;\n` is 13 + 8 bytes; its end, where `END_PROGRAM` is
+    // missing, is line 3, column 1.
+    let syntax = CompileSession::from_sources(vec![
+        SourceFile::with_path("src/helper.st", helper_source()),
+        SourceFile::with_path("src/pump.st", "PROGRAM Pump\nx := 1;\n"),
+    ])
+    .declarations()
+    .unwrap_err()
+    .to_string();
+    assert_eq!(syntax, "src/pump.st:3:1: error[E002]: expected END_PROGRAM");
+    // Without a label, a single source's error names its line and column alone.
+    let single = CompileSession::from_source("PROGRAM Pump\nx := 1;\n")
+        .declarations()
+        .unwrap_err()
+        .to_string();
+    assert_eq!(single, "3:1: error[E002]: expected END_PROGRAM");
+}
+
 #[test]
 fn harness_api_contract_extra_program_instance_is_explicit_and_case_insensitive() {
     let default_error = CompileSession::from_source(unbound_program_source())
