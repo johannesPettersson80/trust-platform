@@ -319,6 +319,9 @@ struct IdeDocumentEntry {
     content: String,
     version: u64,
     opened_by: BTreeSet<String>,
+    /// The id of the save that last wrote the file, with the version that it wrote; any later
+    /// change of the file gives it another version.
+    last_save: Option<(String, u64)>,
 }
 
 #[derive(Debug)]

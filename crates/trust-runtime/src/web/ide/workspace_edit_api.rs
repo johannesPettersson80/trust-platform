@@ -1,5 +1,9 @@
 use super::*;
 
+/// The longest save id that a save may carry (specification 11, "Unified Web IDE editor save
+/// contract").
+const MAX_SAVE_ID_BYTES: usize = 64;
+
 impl WebIdeState {
     pub fn open_source(
         &self,
@@ -39,6 +43,7 @@ impl WebIdeState {
                 content: disk_content.clone(),
                 version: 1,
                 opened_by: BTreeSet::new(),
+                last_save: None,
             });
         if entry.content != disk_content {
             entry.content = disk_content.clone();
@@ -61,11 +66,17 @@ impl WebIdeState {
         })
     }
 
+    /// Writes `content` to the file `path` when the file is still at `expected_version`. A save
+    /// whose version the file has passed is refused as a conflict, unless the file's last change
+    /// was the write of the save `save_id` and the file still holds its text: a save whose answer
+    /// was lost, sent again, is answered with the version that it wrote, and nothing is written
+    /// (specification 11, "Unified Web IDE editor save contract"; RFC 9110, 13.1.1).
     pub fn apply_source(
         &self,
         session_token: &str,
         path: &str,
         expected_version: u64,
+        save_id: Option<&str>,
         content: String,
         write_enabled: bool,
     ) -> Result<IdeWriteResult, IdeError> {
@@ -73,6 +84,12 @@ impl WebIdeState {
             return Err(IdeError::new(
                 IdeErrorKind::Forbidden,
                 "web IDE authoring is disabled in current runtime mode",
+            ));
+        }
+        if save_id.is_some_and(|id| id.is_empty() || id.len() > MAX_SAVE_ID_BYTES) {
+            return Err(IdeError::new(
+                IdeErrorKind::InvalidInput,
+                format!("save id must be 1 to {MAX_SAVE_ID_BYTES} bytes"),
             ));
         }
         if content.len() > self.limits.max_file_bytes {
@@ -116,31 +133,47 @@ impl WebIdeState {
                     content: disk_content.clone(),
                     version: 1,
                     opened_by: BTreeSet::new(),
+                    last_save: None,
                 });
             if entry.content != disk_content {
                 entry.content = disk_content;
                 entry.version = entry.version.saturating_add(1);
             }
-            if entry.version != expected_version {
-                return Err(IdeError::conflict(entry.version));
-            }
-
-            let content = if super::super::io_secrets::is_io_config(&source_path) {
+            let restored = if super::super::io_secrets::is_io_config(&source_path) {
                 super::super::io_secrets::restore(&content, &entry.content).map_err(|_| {
                     IdeError::new(
                         IdeErrorKind::InvalidInput,
                         "invalid I/O configuration or missing stored secret",
                     )
-                })?
+                })
             } else {
-                content
+                Ok(content)
             };
+            if entry.version != expected_version {
+                let written = save_id.is_some_and(|id| {
+                    entry
+                        .last_save
+                        .as_ref()
+                        .is_some_and(|(last, version)| last == id && *version == entry.version)
+                }) && restored.as_ref().is_ok_and(|text| *text == entry.content);
+                if !written {
+                    return Err(IdeError::conflict(entry.version));
+                }
+                entry.opened_by.insert(session_token.to_string());
+                return Ok(IdeWriteResult {
+                    path: normalized,
+                    version: entry.version,
+                });
+            }
+
+            let content = restored?;
             std::fs::write(&source_path, &content).map_err(|err| {
                 IdeError::new(IdeErrorKind::Internal, format!("write failed: {err}"))
             })?;
 
             entry.content = content;
             entry.version = entry.version.saturating_add(1);
+            entry.last_save = save_id.map(|id| (id.to_string(), entry.version));
             entry.opened_by.insert(session_token.to_string());
             entry.version
         };

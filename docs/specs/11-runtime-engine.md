@@ -6879,6 +6879,27 @@ under way starts when that one ends, with the version that it wrote, so a tab's
 save is never refused for the tab's own earlier save. While the IDE is offline,
 a save writes nothing.
 
+Each save carries an id of its own, of 1 to 64 bytes; the IDE server refuses
+any other id as invalid input. A save that gets no answer, because its request
+timed out or the link failed, may have been written. The tab then keeps the
+version that it had, and sends that save again, unchanged and with its id,
+before its next save. Until that save is answered, the tab shows its text as
+unsaved changes, with its draft, even the text that it last saved, since the
+file may hold the text of either save. The IDE server answers a save whose version the file has
+passed with the version that the save wrote, and writes nothing, when the
+file's last change was that save's write and the file still holds the save's
+text (for `io.toml`, its text with the stored secrets restored). Every other
+save whose version the file has passed stays refused: a change of the file
+since the save's write, by another session or on disk, a secret-only change of
+`io.toml` included, makes it a conflict. So a save whose answer was lost is
+never refused as a conflict with the tab's own write, and the keys typed after
+it are written by the save that follows. (RFC 9110, §13.1.1, lets a server
+answer a failed precondition with success when "the change requested by the
+user agent has already succeeded", "perhaps because the prior response was
+lost". 7 December 2026, checklist G488: a save that the server wrote after the
+browser's 6-second time limit counted as failed, and the IDE refused the tab's
+next save as a conflict with the tab's own write.)
+
 The browser keeps the text of a tab that holds unsaved changes as a draft in
 its local storage, and removes the draft only when the file holds the tab's
 text. A tab that opens while the draft of its file holds other text than the

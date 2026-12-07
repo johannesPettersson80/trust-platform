@@ -110,6 +110,10 @@ Until a tab's file holds the tab's text, the browser keeps the text as a draft. 
 IDE or open the file again before a save has written the draft, the IDE shows the draft as unsaved
 changes. A save that fails keeps the draft.
 
+A save that gets no answer, because the link to the runtime is slow or drops, says `Save failed` and
+keeps your text. The IDE sends that save again before the next one, so a save that the runtime had
+written after all is never reported as a conflict with your own save.
+
 **Format document** (in the command palette, `Ctrl+Shift+P`) changes the tab only when you have not
 typed in it or opened another tab while the format was under way. Otherwise your text stays as it is,
 and the status line says that the format was skipped: run it again.
