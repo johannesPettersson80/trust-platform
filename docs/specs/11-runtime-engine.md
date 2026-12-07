@@ -6736,7 +6736,21 @@ and sort tree siblings by name. Source enumeration includes only `.st` files
 and does not follow a path outside the selected root.
 
 Reads decode UTF-8 and admit a file whose exact byte length equals the
-configured limit; one byte over returns `too_large`. Fingerprints contain exact
+configured limit; one byte over returns `too_large`. The IDE checks a project
+file before it opens it: a file over the limit returns `too_large` without
+being read, and a path that is not a regular file, such as a folder, a named
+pipe or a device, returns `not_found` without being opened, so that no request
+waits in the read of a pipe. The file then opens without waiting, and the open
+file is checked in the same way before it is read, so a path that becomes a
+named pipe after the check holds no request either. A read takes at most one
+byte more than the limit, so a file that grows after the check is refused as
+well. Opening, formatting
+and analysing a file read it in this way, and so does a write, which reads the
+file's current text first: a write to a file that a read refuses changes
+nothing. Workspace search passes over the files that a read refuses. (7
+December 2026, checklist G482: these requests read a file whole before they
+compared its size with the limit, search read every file of the project whole,
+and a named pipe held a request until a writer came.) Fingerprints contain exact
 byte length and the filesystem modification time in Unix-epoch milliseconds.
 Glob inputs are trimmed; absent or blank input disables that filter, malformed
 syntax returns `invalid_input`, and a valid pattern is preserved as the
@@ -8264,7 +8278,12 @@ pairing claim, which carries its pairing code (section 6.9.6); `GET
 that the request gives. The Web IDE's routes require the per-session token of
 `X-Trust-Ide-Session` instead, which only an authenticated `POST
 /api/ide/session` issues. (27 November 2026: the program, source and setup
-defaults routes answered without authentication.)
+defaults routes answered without authentication.) A Web IDE request whose
+session is unknown or expired is refused with `unauthorized` before the IDE
+looks at a project file, so that its answer says nothing about the project's
+files. (7 December 2026, checklist G482: opening and writing a file read it
+before they checked the session, so a request with any session token learned
+whether the file existed and whether it was over the limit.)
 
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a
