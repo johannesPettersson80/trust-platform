@@ -6897,6 +6897,14 @@ formatted` or `Format skipped: <path> is no longer the active tab`. (7 December
 after a switch of tabs it replaced the text of the other tab, whose next save
 wrote it to that tab's file.)
 
+A letter, digit, `_` or `.` typed in a Structured Text editor opens the
+completion list shortly after the key, and only while that editor still has the
+keyboard. The completion never takes the keyboard: keys typed meanwhile in the
+command palette or a dialog stay there. (7 December 2026, checklist G498: the
+completion moved the keyboard back into the editor, so the keys typed in a
+command palette opened just after an editor key, its Enter among them, went
+into the editor, and the command did not run.)
+
 ###### Unified Web IDE hardware and settings interaction contract
 
 The `Hardware` and `Settings` tabs are rendered operator surfaces, not
