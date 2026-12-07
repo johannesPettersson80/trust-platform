@@ -85,6 +85,9 @@ pub(super) struct IdeProjectCreateRequest {
 pub(super) struct IdeWriteRequest {
     pub(super) path: String,
     pub(super) expected_version: u64,
+    /// The save's own id, which recognises the save when it is sent again.
+    #[serde(default)]
+    pub(super) save_id: Option<String>,
     pub(super) content: String,
 }
 

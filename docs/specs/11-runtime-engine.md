@@ -6762,7 +6762,21 @@ and sort tree siblings by name. Source enumeration includes only `.st` files
 and does not follow a path outside the selected root.
 
 Reads decode UTF-8 and admit a file whose exact byte length equals the
-configured limit; one byte over returns `too_large`. Fingerprints contain exact
+configured limit; one byte over returns `too_large`. The IDE checks a project
+file before it opens it: a file over the limit returns `too_large` without
+being read, and a path that is not a regular file, such as a folder, a named
+pipe or a device, returns `not_found` without being opened, so that no request
+waits in the read of a pipe. The file then opens without waiting, and the open
+file is checked in the same way before it is read, so a path that becomes a
+named pipe after the check holds no request either. A read takes at most one
+byte more than the limit, so a file that grows after the check is refused as
+well. Opening, formatting
+and analysing a file read it in this way, and so does a write, which reads the
+file's current text first: a write to a file that a read refuses changes
+nothing. Workspace search passes over the files that a read refuses. (7
+December 2026, checklist G482: these requests read a file whole before they
+compared its size with the limit, search read every file of the project whole,
+and a named pipe held a request until a writer came.) Fingerprints contain exact
 byte length and the filesystem modification time in Unix-epoch milliseconds.
 Glob inputs are trimmed; absent or blank input disables that filter, malformed
 syntax returns `invalid_input`, and a valid pattern is preserved as the
@@ -6904,6 +6918,27 @@ at a time, in the order they are asked for. A save asked for while another is
 under way starts when that one ends, with the version that it wrote, so a tab's
 save is never refused for the tab's own earlier save. While the IDE is offline,
 a save writes nothing.
+
+Each save carries an id of its own, of 1 to 64 bytes; the IDE server refuses
+any other id as invalid input. A save that gets no answer, because its request
+timed out or the link failed, may have been written. The tab then keeps the
+version that it had, and sends that save again, unchanged and with its id,
+before its next save. Until that save is answered, the tab shows its text as
+unsaved changes, with its draft, even the text that it last saved, since the
+file may hold the text of either save. The IDE server answers a save whose version the file has
+passed with the version that the save wrote, and writes nothing, when the
+file's last change was that save's write and the file still holds the save's
+text (for `io.toml`, its text with the stored secrets restored). Every other
+save whose version the file has passed stays refused: a change of the file
+since the save's write, by another session or on disk, a secret-only change of
+`io.toml` included, makes it a conflict. So a save whose answer was lost is
+never refused as a conflict with the tab's own write, and the keys typed after
+it are written by the save that follows. (RFC 9110, §13.1.1, lets a server
+answer a failed precondition with success when "the change requested by the
+user agent has already succeeded", "perhaps because the prior response was
+lost". 7 December 2026, checklist G488: a save that the server wrote after the
+browser's 6-second time limit counted as failed, and the IDE refused the tab's
+next save as a conflict with the tab's own write.)
 
 The browser keeps the text of a tab that holds unsaved changes as a draft in
 its local storage, and removes the draft only when the file holds the tab's
@@ -8269,7 +8304,12 @@ pairing claim, which carries its pairing code (section 6.9.6); `GET
 that the request gives. The Web IDE's routes require the per-session token of
 `X-Trust-Ide-Session` instead, which only an authenticated `POST
 /api/ide/session` issues. (27 November 2026: the program, source and setup
-defaults routes answered without authentication.)
+defaults routes answered without authentication.) A Web IDE request whose
+session is unknown or expired is refused with `unauthorized` before the IDE
+looks at a project file, so that its answer says nothing about the project's
+files. (7 December 2026, checklist G482: opening and writing a file read it
+before they checked the session, so a request with any session token learned
+whether the file existed and whether it was over the limit.)
 
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a

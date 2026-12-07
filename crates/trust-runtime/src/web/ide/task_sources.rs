@@ -93,20 +93,15 @@ impl WebIdeState {
 
 /// Whether the IDE shows `text` for `file`, a file of the project.
 fn shows_text(file: &Path, text: &str, max_file_bytes: usize) -> bool {
-    let Ok(metadata) = std::fs::metadata(file) else {
-        return false;
-    };
     if io_secrets::is_io_config(file) {
         // The IDE shows `io.toml` with each stored secret replaced (specification 11 §6.9.7), so
         // its tab is compared with that text, never with the secrets: a tab that holds a guess of
         // one is refused as any other text, whether the guess is right or not.
-        return metadata.is_file()
-            && metadata.len() <= max_file_bytes as u64
-            && std::fs::read_to_string(file)
-                .is_ok_and(|stored| io_secrets::redact(&stored).is_ok_and(|shown| shown == text));
+        return read_source_with_limit(file, max_file_bytes)
+            .is_ok_and(|stored| io_secrets::redact(&stored).is_ok_and(|shown| shown == text));
     }
-    worth_reading(&metadata, text)
-        && std::fs::read(file).is_ok_and(|saved| saved == text.as_bytes())
+    std::fs::metadata(file).is_ok_and(|metadata| worth_reading(&metadata, text))
+        && read_source_with_limit(file, text.len()).is_ok_and(|saved| saved == text)
 }
 
 /// Whether a file with `metadata` may hold `text`, and so is read to compare them: a regular file

@@ -438,12 +438,17 @@ async function apiJson(url, options = {}) {
     }
     return payload;
   } catch (error) {
+    // A request that timed out or lost its link got no answer: the server may have carried it
+    // out. `unanswered` tells the caller so.
     if (error?.name === "AbortError") {
-      throw new Error(`request timeout after ${timeoutMs}ms`);
+      const timeout = new Error(`request timeout after ${timeoutMs}ms`);
+      timeout.unanswered = true;
+      throw timeout;
     }
     if (error instanceof TypeError) {
       state.online = false;
       updateConnectionBadge();
+      error.unanswered = true;
     }
     throw error;
   } finally {

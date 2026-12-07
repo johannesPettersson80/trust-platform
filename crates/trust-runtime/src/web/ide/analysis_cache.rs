@@ -160,6 +160,7 @@ impl WebIdeState {
                 content: saved,
                 version: 1,
                 opened_by: BTreeSet::new(),
+                last_save: None,
             })
             .opened_by
             .insert(session_token.to_string());
@@ -216,8 +217,7 @@ impl WebIdeState {
         for (index, rel_path) in files.iter().enumerate() {
             let normalized = normalize_source_path(rel_path)?;
             let disk_path = self.resolve_source_path(&normalized)?;
-            let saved = std::fs::read_to_string(&disk_path)
-                .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
+            let saved = read_source_with_limit(&disk_path, self.limits.max_file_bytes)?;
             let text = match content_override {
                 Some((override_path, override_text)) if normalized == override_path => {
                     override_text.to_string()
