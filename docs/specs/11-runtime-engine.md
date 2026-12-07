@@ -6710,7 +6710,9 @@ filesystem audit log. Tree, file-list, and workspace-search results use stable
 relative paths and honor validated include/exclude globs.
 
 Diagnostics, hover, completion, and formatting use the same Structured Text
-analysis and formatting contracts as the language service. The format endpoint
+analysis and formatting contracts as the language service. The Problems view
+shows each diagnostic at its `<line>:<column>`, both counted from 1, as the task
+view and the editor's cursor show a place. The format endpoint
 returns the affected path, changed flag, and complete formatted content.
 Build, test, and validate endpoints start an asynchronous job, return its job
 ID, and retain terminal output plus the source locations parsed from it: each

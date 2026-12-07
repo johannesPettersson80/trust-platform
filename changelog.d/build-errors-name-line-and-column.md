@@ -13,3 +13,5 @@
   the last line, indented as the line that opens the block, instead of at the top of the file.
 - The Web IDE's Tasks panel links each error of a failed build, validation or test to its file and line, the first
   one included, instead of showing "No source links detected."
+- The Web IDE's Problems view shows each error at its line and column counted from 1, as the Tasks panel and the
+  cursor do, instead of counted from 0 (`at 1:0` for the first column of the second line).
