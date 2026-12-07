@@ -2,6 +2,55 @@
 
 This file tracks implementation decisions made where PLCopen profiles or source documents leave room for interpretation.
 
+## 2026-12-07 - The homing blocks release their previous command
+
+- Area: PLCopen Motion Part 5 homing profile, `MC_StepAbsoluteSwitch`, `MC_StepLimitSwitch`, `MC_StepBlock`,
+  `MC_StepReferencePulse`, `MC_StepDistanceCoded`, `MC_HomeDirect`, `MC_HomeAbsolute`, `MC_FinishHoming`
+- PLCopen context: Part 5 v2.0 gives its blocks the buffer modes of Part 1 ("BufferMode: Defines the chronological
+  sequence of the FB. See Part 1, V 2.0 par. 2.4.2 'Aborting versus Buffered modes'") and builds a homing from steps
+  (§1.2: "By using one or more connected function blocks one can create complex homing sequences"). Part 1 v2.0
+  §2.4.1: "If an instance of a FB receives a new execute before it finished (as a series of commands on the same
+  instance), the FB won't return any feedback, like 'Done' or 'CommandAborted', for the previous action", and "With
+  'Execute' without 'ContinuousUpdate': The parameters are used with the rising edge of the 'Execute' input. To
+  modify any parameter it is necessary to change the input parameter(s) and to trigger the 'Execute' input again."
+  Beckhoff's Tc3_MC2_AdvancedHoming gives the `BufferMode` of its step blocks as "Not implemented", so TwinCAT does
+  not buffer homing steps, and none of its pages describes a new `Execute` on a busy step block.
+- Decision:
+  - A new `Execute` on a homing block whose command is still on-going releases that command, as the 2026-12-06 entry
+    decides for the single-axis blocks: the block reports only its new command, and the previous command keeps its
+    place, active or buffered, and runs on without feedback, whether the new `Execute` is accepted or refused. An
+    aborting new `Execute` aborts it without `CommandAborted`.
+  - A homing command ends only at a call of its block: a step when its condition holds, which only those calls
+    see, and `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` at the first of those calls at which they
+    are active. The kernel therefore cannot run a released homing command alone as it runs a released single-axis
+    command. The block keeps each command that it has released and runs it at each of its calls: its released
+    commands first, and then the command that it reports, which comes after them in the buffer. At a new `Execute`
+    the new command's request comes first, and the previous command then runs at the same call. A released step
+    that fails stops the axis in ErrorStop and clears the buffer as a reported step does, without feedback, and the
+    command that the block reports ends with that error. A program calls a homing block at every scan until every
+    command that it started has ended.
+  - A released homing command that an abort or a cleared buffer ends keeps its abort record until its block's next
+    call, which frees it: the block follows the command to its end. A released single-axis command leaves no
+    record, because no block follows it.
+  - Each homing command keeps the inputs of its `Execute` (§2.4.1): its axis, direction, switch mode, velocity, set
+    position, torque, time and distance limits, detection velocity limit and time, distance and dynamics; a
+    buffered `MC_FinishHoming` takes its dynamics when it starts. The reference signal is no such input: it is the
+    condition that a step waits for, so the block reads its `ReferenceSignal` input at each call, with the
+    reference signal of the command's axis.
+  - A homing block refuses a new `Execute` on another axis with `mcERR_AxisChanged` (16#0106) while a command that
+    it started, reported or released, still runs on its first axis, and releases its previous command as at any
+    refused `Execute`: the commands on the first axis run on there, and the block takes a command on the new axis
+    once they have ended. CODESYS SoftMotion reports such a change with `SMC_AXIS_REF_CHANGED_DURING_OPERATION`
+    ("AXIS_REF variable has been exchanged while the module was active"), and Beckhoff's TwinCAT CNC (TF5200)
+    diagnosis 44001 ("FB error: axis reference changed, but former order isn't acknowledged") discards the new job
+    while the job of the first axis stays active. The commands that a block follows are therefore all on one axis,
+    which holds three at most, and the block keeps three released commands.
+- Reason: Part 1 takes away only the previous action's feedback, so a homing sequence goes on as the program asked.
+  Before this decision a homing block that got a new `Execute` forgot its previous command, which then held the axis
+  in Homing for ever while the block stayed `Busy`, and a step read its inputs of the moment while it ran.
+  Refusing a changed axis, as CODESYS and Beckhoff do, keeps every command that a block follows on one axis, so the
+  block never has to drop one.
+
 ## 2026-12-06 - A new Execute releases the block's previous command
 
 - Area: PLCopen Motion Part 1 single-axis profile, `MC_Home`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
@@ -32,7 +81,7 @@ This file tracks implementation decisions made where PLCopen profiles or source 
   - The 2026-04-11 entry ignores `ContinuousUpdate` changes to a buffered block that is not yet `Active` "until a
     new `Execute` edge submits an updated command". That new `Execute` submits a second command, and the first
     runs on; with `mcAborting` the new command replaces the first.
-  - The homing step blocks of Part 5 do not release their previous command yet.
+  - The homing blocks of Part 5 release their previous command too (the 2026-12-07 entry).
 - Reason: Part 1 takes away only the previous action's feedback, so the action goes on as the program asked.
   Forgetting it also kept its place in the buffer: before this decision a series of buffered moves on one
   instance stopped the axis, and the block stayed `Busy` for ever.
@@ -121,7 +170,7 @@ This file tracks implementation decisions made where PLCopen profiles or source 
   - truST retains `mc`, `mcTM`, and `mcTV` prefixes consistently in public ST enum literals even where Part 4 allows omission when enum-qualified.
   - For `MC_COORD_SYSTEM`, truST publishes the public ST literals as `mcACS`, `mcMCS`, `mcWCS`, `mcPCS`, `mcFCS`, and `mcTCS` even though the Part 4 coordinate-system table writes these values in bare form.
   - The initial ST publication path for standardized Part 1 parameter IDs and the public `mcERR_*` namespace is `MC_Constants`, which exposes stable accessible members with those names.
-  - The initial public `mcERR_*` mapping is pinned to the spec's stable namespace table: `mcERR_None=16#0000`, `mcERR_InvalidParameter=16#0001`, `mcERR_InvalidState=16#0100`, `mcERR_AxisGrouped=16#0101`, `mcERR_GroupDisabled=16#0102`, `mcERR_GroupNotReady=16#0103`, `mcERR_NotHomed=16#0104`, `mcERR_NotPowered=16#0105`, `mcERR_BackendFault=16#0200`, `mcERR_KinematicNoSolution=16#0300`, `mcERR_KinematicSingularity=16#0301`, `mcERR_QueueFull=16#0400`, `mcERR_NotSupported=16#0500`.
+  - The initial public `mcERR_*` mapping is pinned to the spec's stable namespace table: `mcERR_None=16#0000`, `mcERR_InvalidParameter=16#0001`, `mcERR_InvalidState=16#0100`, `mcERR_AxisGrouped=16#0101`, `mcERR_GroupDisabled=16#0102`, `mcERR_GroupNotReady=16#0103`, `mcERR_NotHomed=16#0104`, `mcERR_NotPowered=16#0105`, `mcERR_BackendFault=16#0200`, `mcERR_KinematicNoSolution=16#0300`, `mcERR_KinematicSingularity=16#0301`, `mcERR_QueueFull=16#0400`, `mcERR_NotSupported=16#0500`; `mcERR_AxisChanged=16#0106` joined them on 2026-12-07.
   - Phase C compliance-matrix rows track the pinned Part 4 RFC revision dated `2025-11-18`; deferred DH/joint-introspection names must be re-verified when that Part 4 source revision changes.
   - When single-axis motion FBs consume the Part 1 software-limit parameter plane, enabled `SWLimitPos` / `SWLimitNeg` values clamp accepted position targets for `MC_Home`, `MC_MoveAbsolute`, `MC_MoveRelative`, `MC_MoveAdditive`, `MC_MoveContinuousAbsolute`, and `MC_MoveContinuousRelative`; disabled limit flags leave the target unclamped.
   - The current Phase A deferred single-axis FB set uses the `absent` path only; none of those deferred names ship as runtime placeholders in the initial release.

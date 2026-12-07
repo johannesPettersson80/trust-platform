@@ -156,6 +156,7 @@ pub(super) fn handle_file_route(
             session_token.as_str(),
             payload.path.as_str(),
             payload.expected_version,
+            payload.save_id.as_deref(),
             payload.content,
             ide_write_enabled(control_state),
         ) {

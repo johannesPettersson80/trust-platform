@@ -2381,6 +2381,7 @@ VAR_OUTPUT
     mcERR_GroupNotReady : WORD;
     mcERR_NotHomed : WORD;
     mcERR_NotPowered : WORD;
+    mcERR_AxisChanged : WORD;
     mcERR_BackendFault : WORD;
     mcERR_KinematicNoSolution : WORD;
     mcERR_KinematicSingularity : WORD;
@@ -2414,6 +2415,7 @@ mcERR_GroupDisabled := WORD#16#0102;
 mcERR_GroupNotReady := WORD#16#0103;
 mcERR_NotHomed := WORD#16#0104;
 mcERR_NotPowered := WORD#16#0105;
+mcERR_AxisChanged := WORD#16#0106;
 mcERR_BackendFault := WORD#16#0200;
 mcERR_KinematicNoSolution := WORD#16#0300;
 mcERR_KinematicSingularity := WORD#16#0301;

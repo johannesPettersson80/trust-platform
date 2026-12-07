@@ -41,8 +41,30 @@ function saveActiveTab({explicit = false} = {}) {
   return saved;
 }
 
+// A new save's id: the server recognises the save by it when it is sent again.
+function newSaveId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Sends the save `id` of `content` with `version` for the tab `tab`.
+function postSave(tab, {version, id, content}) {
+  return apiJson("/api/ide/file", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({
+      path: tab.path,
+      expected_version: version,
+      save_id: id,
+      content,
+    }),
+  });
+}
+
 // Writes the text of the open tab `tab` to its file, with the version that the tab last read or
-// wrote.
+// wrote. A save that got no answer may have been written, so it is sent again, unchanged and with
+// its id, before the tab's next save: the server answers it with the version that it wrote, when it
+// did (specification 11, "Unified Web IDE editor save contract").
 async function saveTab(tab, {explicit}) {
   if (!state.writeEnabled || tab.readOnly) {
     updateSaveBadge("warn", "read-only");
@@ -64,18 +86,17 @@ async function saveTab(tab, {explicit}) {
   }
 
   const sent = tab.content;
+  let request = null;
   updateSaveBadge("warn", "saving...");
   try {
-    const result = await apiJson("/api/ide/file", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify({
-        path: tab.path,
-        expected_version: tab.version,
-        content: sent,
-      }),
-    });
-    tab.version = result.version;
+    if (tab.unansweredSave) {
+      // Its answer now settles it, a success or a refusal such as a conflict with another writer.
+      request = tab.unansweredSave;
+      tab.unansweredSave = null;
+      tab.version = (await postSave(tab, request)).version;
+    }
+    request = {version: tab.version, id: newSaveId(), content: sent};
+    tab.version = (await postSave(tab, request)).version;
     tab.savedContent = sent;
     // Keys typed while the save was under way are not in the file: the tab keeps them as unsaved
     // changes, with their draft, and saves them next (checklist G485).
@@ -103,6 +124,12 @@ async function saveTab(tab, {explicit}) {
       setStatus(`Saved ${tab.path}`);
     }
   } catch (error) {
+    if (error?.unanswered && request) {
+      // The file may hold this save's text or the earlier one: until the save sent again is
+      // answered, the tab counts no text as saved, so it shows unsaved changes and keeps saving.
+      tab.unansweredSave = request;
+      tab.savedContent = null;
+    }
     const message = String(error.message || error);
     if (message.includes("current version")) {
       updateSaveBadge("err", "conflict");
@@ -166,17 +193,29 @@ async function formatActiveDocument() {
     setStatus("Format document is available for .st files.");
     return;
   }
+  // The answer formats the text sent. It goes into the editor only while the editor still shows
+  // that text of this tab, so keys typed meanwhile, or another tab opened, keep their text
+  // (specification 11, "Unified Web IDE editor save contract").
+  const sent = editorText();
   const result = await apiJson("/api/ide/format", {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify({
       path: tab.path,
-      content: editorText(),
+      content: sent,
     }),
     timeoutMs: 2500,
   });
   if (!result || typeof result.content !== "string") {
     setStatus("Format did not return document content.");
+    return;
+  }
+  if (activeTab()?.path !== tab.path) {
+    setStatus(`Format skipped: ${tab.path} is no longer the active tab`);
+    return;
+  }
+  if (editorText() !== sent) {
+    setStatus(`Format skipped: ${tab.path} changed while it was formatted`);
     return;
   }
   setEditorContent(result.content);
