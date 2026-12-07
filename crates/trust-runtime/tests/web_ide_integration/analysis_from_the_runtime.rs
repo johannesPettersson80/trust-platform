@@ -312,3 +312,202 @@ fn completion_ranks_by_the_text_typed_in_the_request() {
     assert_eq!(answer["result"][0]["label"], json!("counter"), "{answer}");
     let _ = std::fs::remove_dir_all(project);
 }
+
+/// The IDE's file limit, which the server advertises.
+fn max_file_bytes(base: &str) -> usize {
+    let (status, capabilities) =
+        request_json("GET", &format!("{base}/api/ide/capabilities"), None, &[]);
+    assert_eq!(status, 200, "{capabilities}");
+    capabilities["result"]["limits"]["max_file_bytes"]
+        .as_u64()
+        .expect("max_file_bytes") as usize
+}
+
+/// A function block that assigns its own input breaks IEC 61131-3 Figure 13 rule 2a, and the
+/// CODESYS language rules allow it (docs/IEC_DEVIATIONS.md, DEV-029). The project's
+/// `vendor_profile` selects the rules of the whole analysis, and the runtime's web IDE takes the
+/// same rules (specification 14, `[project]` settings): diagnostics name the assignment in a
+/// project without a profile and not in a CODESYS project. Catches the session's analysis under the
+/// IEC rules whatever the profile, which named an error that the project's build does not.
+#[test]
+fn diagnostics_follow_the_language_rules_of_the_project_s_vendor_profile() {
+    const LATCH: &str =
+        "FUNCTION_BLOCK Latch\nVAR_INPUT\n  reset : BOOL;\nEND_VAR\nreset := FALSE;\nEND_FUNCTION_BLOCK\n";
+    for (profile, names_the_assignment) in [(None, true), (Some("codesys"), false)] {
+        let project = make_project("analysis-vendor-profile");
+        if let Some(profile) = profile {
+            std::fs::write(
+                project.join("trust-lsp.toml"),
+                format!("[project]\nvendor_profile = \"{profile}\"\n"),
+            )
+            .expect("write trust-lsp.toml");
+        }
+        std::fs::write(project.join("latch.st"), LATCH).expect("write latch.st");
+        let state = control_state(source_fixture(), ControlMode::Debug, None);
+        let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+        let token = editor_token(&base);
+
+        let (status, answer) = request_json(
+            "POST",
+            &format!("{base}/api/ide/diagnostics"),
+            Some(json!({ "path": "latch.st", "content": LATCH })),
+            &[("X-Trust-Ide-Session", token.as_str())],
+        );
+        assert_eq!(status, 200, "{answer}");
+        let named = answer["result"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .any(|item| item["message"] == json!("cannot assign to input parameter 'reset'"));
+        assert_eq!(named, names_the_assignment, "{profile:?}: {answer}");
+        let _ = std::fs::remove_dir_all(project);
+    }
+}
+
+/// Go to definition and references leave out a project file that cannot be read, as the session's
+/// analysis for diagnostics, hover and completion does: with `big.st` one byte over the file limit
+/// (specification 11, 6.8.1e: "one byte over returns `too_large`"), the definition of `Pump` is in
+/// `lib.st` and `counter` has its three references. Catches an analysis of the whole project that
+/// refused every request with 413 while one of its files was over the limit.
+#[test]
+fn navigation_leaves_out_a_project_file_over_the_limit() {
+    let project = make_project("analysis-file-over-limit");
+    std::fs::write(
+        project.join("lib.st"),
+        "FUNCTION_BLOCK Pump\nVAR_INPUT\n  run : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK\n",
+    )
+    .expect("write lib.st");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let token = editor_token(&base);
+    let session = [("X-Trust-Ide-Session", token.as_str())];
+    std::fs::write(
+        project.join("big.st"),
+        "x".repeat(max_file_bytes(&base) + 1),
+    )
+    .expect("write big.st");
+
+    let (status, definition) = request_json(
+        "POST",
+        &format!("{base}/api/ide/definition"),
+        Some(json!({
+            "path": "main.st",
+            "content": "PROGRAM Main\nVAR\n  pump : Pump;\nEND_VAR\nEND_PROGRAM\n",
+            "position": { "line": 2, "character": 10 },
+        })),
+        &session,
+    );
+    assert_eq!(status, 200, "{definition}");
+    assert_eq!(
+        definition["result"]["path"],
+        json!("lib.st"),
+        "{definition}"
+    );
+
+    let (status, references) = request_json(
+        "POST",
+        &format!("{base}/api/ide/references"),
+        Some(json!({
+            "path": "main.st",
+            "content": PROGRAM,
+            "position": { "line": 5, "character": 0 },
+            "include_declaration": true,
+        })),
+        &session,
+    );
+    assert_eq!(status, 200, "{references}");
+    assert_eq!(
+        references["result"].as_array().map(Vec::len),
+        Some(3),
+        "{references}"
+    );
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Rename symbol needs every file of the project: a file that it cannot read may name the symbol,
+/// and a rename without it would leave the old name there (specification 14, 6.4.1: "Rename is
+/// atomic and fail-closed"). With `big.st` one byte over the file limit, renaming `Pump` is refused
+/// with 413 and an error that names the file, and no file changes. Catches a rename that left the
+/// file out, as navigation does, and renamed `Pump` in the others.
+#[test]
+fn a_rename_while_a_project_file_cannot_be_read_names_it_and_writes_nothing() {
+    let project = make_project("analysis-rename-file-over-limit");
+    let library = "FUNCTION_BLOCK Pump\nVAR_INPUT\n  run : BOOL;\nEND_VAR\nEND_FUNCTION_BLOCK\n";
+    let program = "PROGRAM Main\nVAR\n  pump : Pump;\nEND_VAR\nEND_PROGRAM\n";
+    std::fs::write(project.join("lib.st"), library).expect("write lib.st");
+    std::fs::write(project.join("main.st"), program).expect("write main.st");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let token = editor_token(&base);
+    let limit = max_file_bytes(&base);
+    std::fs::write(project.join("big.st"), "x".repeat(limit + 1)).expect("write big.st");
+
+    let (status, answer) = request_json(
+        "POST",
+        &format!("{base}/api/ide/rename"),
+        Some(json!({
+            "path": "main.st",
+            "position": { "line": 2, "character": 10 },
+            "new_name": "Mixer",
+        })),
+        &[("X-Trust-Ide-Session", token.as_str())],
+    );
+    assert_eq!(status, 413, "{answer}");
+    assert_eq!(
+        answer["error"],
+        json!(format!(
+            "big.st cannot be read: source file exceeds limit ({} > {limit} bytes)",
+            limit + 1
+        ))
+    );
+    for (file, text) in [("lib.st", library), ("main.st", program)] {
+        assert_eq!(
+            std::fs::read_to_string(project.join(file)).expect("read a project file"),
+            text,
+            "{file}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// A document-highlight request's body is admitted up to 1 MiB, as every JSON request's is
+/// (specification 11: "JSON body admission is inclusive at the route's byte limit. The limit is
+/// 1 MiB", and "a larger body returns HTTP 413 with `contract_violation`"). The bodies carry the
+/// program and a field that the route does not read, sized to exactly 1,048,576 bytes and to one
+/// byte more. Catches a route that reads a body of any size, which answered the larger one's
+/// highlights.
+#[test]
+fn a_document_highlight_body_over_1_mib_is_refused() {
+    let project = make_project("analysis-highlight-body-limit");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let token = editor_token(&base);
+    let content = serde_json::to_string(PROGRAM).expect("program as JSON");
+    let head = format!(
+        r#"{{"path":"main.st","content":{content},"position":{{"line":5,"character":0}},"padding":""#
+    );
+    let tail = "\"}";
+    let body_of = |size: usize| {
+        let body = format!("{head}{}{tail}", "x".repeat(size - head.len() - tail.len()));
+        assert_eq!(body.len(), size);
+        body
+    };
+    let url = format!("{base}/api/ide/document-highlight");
+    let session = [("X-Trust-Ide-Session", token.as_str())];
+
+    let (status, answer) = post_raw_json(&url, &body_of(1_048_576), &session);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer["result"].as_array().map(Vec::len),
+        Some(3),
+        "{answer}"
+    );
+    let (status, answer) = post_raw_json(&url, &body_of(1_048_577), &session);
+    assert_eq!(status, 413, "{answer}");
+    assert_eq!(
+        answer["denial_code"],
+        json!("contract_violation"),
+        "{answer}"
+    );
+    let _ = std::fs::remove_dir_all(project);
+}

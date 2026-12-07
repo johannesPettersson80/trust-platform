@@ -27,6 +27,7 @@ mod workspace_edit_api;
 mod workspace_health_api;
 mod workspace_session_api;
 
+use analysis_cache::UnreadableFile;
 pub(crate) use program_sync::IdeSyncRequest;
 pub(crate) use task_sources::{IdeTaskRequest, UnsavedTab};
 use utils::*;

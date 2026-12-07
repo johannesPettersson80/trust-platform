@@ -15,6 +15,12 @@ impl WebIdeState {
         let cache_key = session_token.to_string();
         let mut cache = guard.analysis_cache.remove(&cache_key).unwrap_or_default();
         let result = (|| -> Result<(), IdeError> {
+            // The project's vendor profile selects the language rules, as it does for the build
+            // (specification 14: the runtime's web IDE takes the same rules); a misspelled one,
+            // which the build refuses, is shown under the IEC rules.
+            cache.engine.set_dialect(crate::harness::dialect_of(
+                crate::native::conversion_profile(&root).unwrap_or_default(),
+            ));
             let refresh_due = !cache.initialized
                 || now >= cache.next_refresh_at_secs
                 || !cache.docs.contains_key(active_path);
@@ -176,7 +182,13 @@ impl WebIdeState {
             .inner
             .lock()
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
-        self.analysis_context_with_guard(&mut guard, session_token, path, content.as_deref())
+        self.analysis_context_with_guard(
+            &mut guard,
+            session_token,
+            path,
+            content.as_deref(),
+            UnreadableFile::LeaveOut,
+        )
     }
 
     pub(super) fn analysis_context_for_all_files(
@@ -190,14 +202,26 @@ impl WebIdeState {
             .lock()
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
         let _ = self.ensure_session(&mut guard, session_token, now)?;
-        self.build_analysis_context(&mut guard, session_token, content_override)
+        let (requested, content) = content_override.unzip();
+        self.build_analysis_context(
+            &mut guard,
+            session_token,
+            requested,
+            content,
+            UnreadableFile::LeaveOut,
+        )
     }
 
+    /// The analysis of every source file of the project, each as saved but `requested`, which
+    /// has `content` when the request carries its text. A project file that cannot be read, over
+    /// the file limit or not UTF-8, is `unreadable`'s case; the requested file is always refused.
     fn build_analysis_context(
         &self,
         guard: &mut IdeStateInner,
         session_token: &str,
-        content_override: Option<(&str, &str)>,
+        requested: Option<&str>,
+        content: Option<&str>,
+        unreadable: UnreadableFile,
     ) -> Result<AnalysisContext, IdeError> {
         let root = self.workspace_root()?;
         let mut files = Vec::new();
@@ -217,11 +241,20 @@ impl WebIdeState {
         for (index, rel_path) in files.iter().enumerate() {
             let normalized = normalize_source_path(rel_path)?;
             let disk_path = self.resolve_source_path(&normalized)?;
-            let saved = read_source_with_limit(&disk_path, self.limits.max_file_bytes)?;
-            let text = match content_override {
-                Some((override_path, override_text)) if normalized == override_path => {
-                    override_text.to_string()
+            let is_requested = requested == Some(normalized.as_str());
+            let saved = match read_source_with_limit(&disk_path, self.limits.max_file_bytes) {
+                Ok(saved) => saved,
+                Err(error) if is_requested => return Err(error),
+                Err(_) if unreadable == UnreadableFile::LeaveOut => continue,
+                Err(error) => {
+                    return Err(IdeError::new(
+                        error.kind(),
+                        format!("{normalized} cannot be read: {error}"),
+                    ));
                 }
+            };
+            let text = match content {
+                Some(content) if is_requested => content.to_string(),
                 _ => saved.clone(),
             };
             if text.len() > self.limits.max_file_bytes {
@@ -256,9 +289,22 @@ impl WebIdeState {
         session_token: &str,
         path: &str,
         content: Option<&str>,
+        unreadable: UnreadableFile,
     ) -> Result<AnalysisContext, IdeError> {
         let now = (self.now)();
         let _ = self.ensure_session(guard, session_token, now)?;
-        self.build_analysis_context(guard, session_token, content.map(|text| (path, text)))
+        self.build_analysis_context(guard, session_token, Some(path), content, unreadable)
     }
+}
+
+/// What the analysis of the whole project does with a project file other than the requested one
+/// that it cannot read: one over the file limit or not UTF-8 (specification 11, 6.8.1e).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UnreadableFile {
+    /// Go to definition, references and the symbol lists leave it out, as the session's analysis
+    /// for diagnostics, hover and completion does.
+    LeaveOut,
+    /// Rename symbol refuses and names it: the file may name the symbol, and a rename without it
+    /// would leave the old name there.
+    Refuse,
 }

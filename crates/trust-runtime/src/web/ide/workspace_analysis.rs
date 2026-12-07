@@ -91,8 +91,13 @@ impl WebIdeState {
             .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
         self.ensure_editor_session(&mut guard, session_token, now)?;
 
-        let context =
-            self.analysis_context_with_guard(&mut guard, session_token, &normalized, None)?;
+        let context = self.analysis_context_with_guard(
+            &mut guard,
+            session_token,
+            &normalized,
+            None,
+            UnreadableFile::Refuse,
+        )?;
         let Some(file_id) = context.file_id_by_path.get(&normalized).copied() else {
             return Err(IdeError::new(
                 IdeErrorKind::NotFound,

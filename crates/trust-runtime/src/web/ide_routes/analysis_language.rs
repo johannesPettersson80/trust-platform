@@ -402,24 +402,15 @@ fn handle_document_highlight(
         let _ = request.respond(response);
         return IdeRouteOutcome::Handled;
     };
-    let mut body = String::new();
-    if request.as_reader().read_to_string(&mut body).is_err() {
-        let response =
-            Response::from_string(json!({ "ok": false, "error": "invalid body" }).to_string())
-                .with_status_code(StatusCode(400));
-        let _ = request.respond(response);
-        return IdeRouteOutcome::Handled;
-    }
-    let payload: IdeDocumentHighlightRequest = match serde_json::from_str(&body) {
-        Ok(value) => value,
-        Err(_) => {
-            let response =
-                Response::from_string(json!({ "ok": false, "error": "invalid json" }).to_string())
-                    .with_status_code(StatusCode(400));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        }
-    };
+    // The body is read up to the 1 MiB of a JSON request (specification 11, 6.9.7).
+    let payload: IdeDocumentHighlightRequest =
+        match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
+                return IdeRouteOutcome::Handled;
+            }
+        };
     let position = trust_wasm_analysis::Position {
         line: payload.position.line,
         character: payload.position.character,

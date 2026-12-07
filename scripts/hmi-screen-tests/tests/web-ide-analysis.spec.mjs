@@ -161,7 +161,8 @@ test("the cursor on a variable highlights its uses, the write apart, and lists i
 test("typing sends the runtime one analysis request at a time", async ({ page }) => {
   await openProbe(page);
   // Each analysis answer comes 500 ms late, so that requests sent as the keys come would overlap.
-  const analysis = /^\/api\/ide\/(diagnostics|hover|completion|document-highlight)$/;
+  // References, which the cursor's rest asks for, and definitions take the same queue.
+  const analysis = /^\/api\/ide\/(diagnostics|hover|completion|document-highlight|definition|references)$/;
   let underWay = 0;
   let most = 0;
   let sent = 0;
