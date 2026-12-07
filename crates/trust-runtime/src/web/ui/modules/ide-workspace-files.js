@@ -28,17 +28,29 @@ function clearDraft(path) {
   localStorage.removeItem(`${DRAFT_PREFIX}${path}`);
 }
 
-async function saveActiveTab({explicit = false} = {}) {
+// Saves the active tab (specification 11, "Unified Web IDE editor save contract"). A tab's saves
+// run one at a time, in the order they are asked for: a save sent while another was under way
+// would carry the version that the other replaces, and the server would refuse it.
+function saveActiveTab({explicit = false} = {}) {
   const tab = activeTab();
   if (!tab) {
-    return;
+    return Promise.resolve();
   }
+  const saved = (tab.saving || Promise.resolve()).then(() => saveTab(tab, {explicit}));
+  tab.saving = saved.catch(() => {});
+  return saved;
+}
+
+// Writes the text of the open tab `tab` to its file, with the version that the tab last read or
+// wrote.
+async function saveTab(tab, {explicit}) {
   if (!state.writeEnabled || tab.readOnly) {
     updateSaveBadge("warn", "read-only");
     return;
   }
-  const latestContent = state.editorView.getValue();
-  tab.content = latestContent;
+  if (tab.path === state.activePath && state.editorView) {
+    tab.content = state.editorView.getValue();
+  }
   if (tab.content === tab.savedContent && !explicit) {
     updateSaveBadge("ok", "saved");
     return;
@@ -51,6 +63,7 @@ async function saveActiveTab({explicit = false} = {}) {
     return;
   }
 
+  const sent = tab.content;
   updateSaveBadge("warn", "saving...");
   try {
     const result = await apiJson("/api/ide/file", {
@@ -59,16 +72,25 @@ async function saveActiveTab({explicit = false} = {}) {
       body: JSON.stringify({
         path: tab.path,
         expected_version: tab.version,
-        content: tab.content,
+        content: sent,
       }),
     });
     tab.version = result.version;
-    tab.savedContent = tab.content;
-    tab.dirty = false;
-    clearDraft(tab.path);
+    tab.savedContent = sent;
+    // Keys typed while the save was under way are not in the file: the tab keeps them as unsaved
+    // changes, with their draft, and saves them next (checklist G485).
+    tab.dirty = tab.content !== sent;
+    if (tab.dirty) {
+      saveDraft(tab.path, tab.content);
+      if (tab.path === state.activePath) {
+        scheduleAutosave();
+      }
+    } else {
+      clearDraft(tab.path);
+    }
     renderTabs();
     updateDraftInfo();
-    updateSaveBadge("ok", "saved");
+    updateSaveBadge(tab.dirty ? "warn" : "ok", tab.dirty ? "dirty" : "saved");
     document.dispatchEvent(new CustomEvent("ide-file-saved", {
       detail: {
         path: tab.path,

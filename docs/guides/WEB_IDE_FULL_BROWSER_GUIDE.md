@@ -92,6 +92,18 @@ Health/telemetry:
 - `GET /api/ide/health`
 - `POST /api/ide/frontend-telemetry`
 
+## Saving
+
+The IDE saves a tab 800 milliseconds after you stop typing, when you choose **Save** (`Ctrl+S`, or
+`Cmd+S` on macOS), and before Build, Validate, Test or Deploy. A tab whose changes no save has
+written yet shows a dot. Keys that you type while a save is under way stay unsaved until the next
+save writes them. A tab's saves run one at a time, so a slow link to the runtime cannot make a
+save fail against your own earlier save (specification 11, "Unified Web IDE editor save contract").
+
+Until a tab's file holds the tab's text, the browser keeps the text as a draft. If you reload the
+IDE or open the file again before a save has written the draft, the IDE shows the draft as unsaved
+changes. A save that fails keeps the draft.
+
 ## Deploy
 
 With the Online panel connected to a runtime, **Deploy** puts the project on that runtime
