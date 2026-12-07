@@ -93,6 +93,7 @@ impl WebIdeState {
             session_token,
             &normalized,
             content.as_deref(),
+            UnreadableFile::Refuse,
         )?;
         let Some(file_id) = context.file_id_by_path.get(&normalized).copied() else {
             return Err(IdeError::new(

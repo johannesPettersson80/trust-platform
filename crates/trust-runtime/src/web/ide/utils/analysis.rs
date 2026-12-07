@@ -32,21 +32,27 @@ pub(in crate::web::ide) fn text_range_to_ide_range(text: &str, range: TextRange)
     }
 }
 
+/// The offset in `text` of `position`, whose `character` counts UTF-16 code units, as the editor
+/// counts them (specification 14, 7.6.2): a character beyond the end of its line is the line's end,
+/// a line beyond the text is the text's end, and a position inside a character that takes two units
+/// is that character's start.
 pub(in crate::web::ide) fn position_to_text_size(text: &str, position: &Position) -> TextSize {
     let line_idx = position.line as usize;
-    let char_idx = position.character as usize;
+    let target = position.character as usize;
     let mut start = 0usize;
     for (current, line) in text.split('\n').enumerate() {
         if current == line_idx {
+            let mut units = 0usize;
             let mut byte_in_line = line.len();
-            if char_idx == 0 {
-                byte_in_line = 0;
-            } else {
-                for (count, (idx, _)) in line.char_indices().enumerate() {
-                    if count == char_idx {
-                        byte_in_line = idx;
-                        break;
-                    }
+            for (idx, ch) in line.char_indices() {
+                if units >= target {
+                    byte_in_line = idx;
+                    break;
+                }
+                units += ch.len_utf16();
+                if units > target {
+                    byte_in_line = idx;
+                    break;
                 }
             }
             return TextSize::from((start + byte_in_line) as u32);
@@ -56,18 +62,18 @@ pub(in crate::web::ide) fn position_to_text_size(text: &str, position: &Position
     TextSize::from(text.len() as u32)
 }
 
+/// The position of `offset` in `text`, its `character` in UTF-16 code units, as the editor counts
+/// them (specification 14, 7.6.2).
 pub(in crate::web::ide) fn text_offset_to_position(text: &str, offset: TextSize) -> IdePosition {
     let offset = u32::from(offset) as usize;
     let safe_offset = offset.min(text.len());
     let prefix = &text[..safe_offset];
     let line = prefix.bytes().filter(|byte| *byte == b'\n').count();
-    let char_idx = prefix
-        .rsplit_once('\n')
-        .map(|(_, tail)| tail.chars().count())
-        .unwrap_or_else(|| prefix.chars().count());
+    let tail = prefix.rsplit_once('\n').map_or(prefix, |(_, tail)| tail);
+    let character = tail.chars().map(char::len_utf16).sum::<usize>();
     IdePosition {
         line: line as u32,
-        character: char_idx as u32,
+        character: character as u32,
     }
 }
 
