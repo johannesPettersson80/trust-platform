@@ -107,7 +107,7 @@ pub(super) fn execute_command(
             handle_build_command(state)?;
         }
         "reload" => {
-            handle_reload_command(client, state)?;
+            handle_reload_command(parts.collect::<Vec<_>>(), client, state)?;
         }
         "watch" => {
             if let Some(name) = parts.next() {

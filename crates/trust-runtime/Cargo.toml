@@ -54,7 +54,8 @@ urlencoding = { workspace = true, optional = true }
 roxmltree = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 glob = { workspace = true, optional = true }
-ratatui = { workspace = true, optional = true }
+# `Paragraph::line_count`: the console sizes its prompt panel by the rows its text wraps to.
+ratatui = { workspace = true, optional = true, features = ["unstable-rendered-line-info"] }
 crossterm = { workspace = true, optional = true }
 dialoguer = { workspace = true, optional = true }
 indicatif = { workspace = true, optional = true }

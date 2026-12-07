@@ -4637,6 +4637,14 @@ oldest entry, advances toward newer entries, and clears the input after the
 newest entry. Suggestion traversal wraps in both directions, and selecting a
 suggestion records and executes that exact slash-prefixed command.
 
+The prompt panel shows up to three alerts and the console's answer above the
+input line. It takes the rows that this text wraps to at the terminal's width,
+from three to eight rows with the input line (fourteen for a menu), and leaves
+the panels above at least eight rows where the terminal has them. A text that
+does not fit shows its first lines and, in its last row, how many lines it
+leaves out, `… <n> more lines` (`… 1 more line`), so that the console never cuts
+an answer unseen.
+
 Read-only mode accepts only observation and exit interaction. `/` reports
 read-only state without activating a prompt, and `q` exits. It must not issue
 pause, resume, stepping, restart, shutdown, I/O, configuration, or other
@@ -4676,6 +4684,16 @@ write succeeds. A control-backed setting is reported saved only after the
 control response is successful; when both live and durable updates are
 required, either failure is visible and success is not fabricated. Restart
 menus open only for an accepted change that actually requires restart.
+
+`/reload [--accept-broken-bindings]` changes the running program online to the
+project's program image (`bytecode.reload` with the image's bytes, specification
+34, "Online change as a request"), with `accept_broken_bindings: true` when the
+command has `--accept-broken-bindings`; any other argument shows the usage and
+sends nothing. A refusal shows the runtime's text, and a refusal with
+`hmi_bindings_broken` adds the command that accepts the broken bindings. The
+applied change shows `Reloaded.` and then one line for each HMI binding that it
+accepted as broken, `broken <file>:<line>: <message>`, as `ctl install` prints
+them (specification 39 §16.4 item 6).
 
 These unit-level rules prove console parsing and state transitions. They do not
 replace an interactive terminal smoke test for rendering, terminal restoration,
@@ -6906,6 +6924,60 @@ prove rendering, interaction, routing, focus, accessibility state, or
 cross-tab synchronization. Final acceptance also retains a real rendered
 screenshot or recording for the Hardware and Settings journeys.
 
+###### Unified Web IDE task contract
+
+Build, Validate and Test run `trust-runtime build`, `trust-runtime validate`
+and `trust-runtime test` on the active project as a task of the IDE server.
+`POST /api/ide/build`, `POST /api/ide/validate` and `POST /api/ide/test` need
+an Editor session and answer the task, and `GET /api/ide/task?id=<n>` reports
+it: its kind, whether it runs or has ended and with what success, its output,
+and the source locations that its output names. The browser shows the output
+as it grows. A build is not refused for the diagnostics that the editor
+shows: the build checks the sources and reports their errors itself, each
+with its file, as Build does in CODESYS (help page "Command: Build") and in
+TwinCAT 3 (help page "Checking Syntax"), and as Compile does in the VS Code
+extension (specification 25 §6.6 gates Start, Update and Debug, not
+Compile). A deployment whose build fails ends before anything is stopped
+(the deploy contract below).
+
+A task runs on the saved files. Before it starts a task, a deployment
+included, the browser saves each open tab that holds unsaved changes. A save
+can fail:
+
+- the file is read-only, or the runtime's mode disables authoring;
+- another session saved the file after the tab read it (a conflict);
+- the IDE is offline and keeps the text as a draft.
+
+So the browser sends, with the task's request, the text of each tab that
+still holds unsaved changes as `unsaved`: `[{path, content}]`, as
+`POST /api/ide/sync-status` takes it (below). The IDE server starts no task
+while the text of one of those tabs is not the text that the IDE shows of its
+file in the task's project, or its file does not exist. It answers 409 with
+the error
+
+`<n> open tab(s) hold(s) changes that are not saved: <path>, ...; the task runs on the saved files, so save or undo them first`
+
+naming each such file once, by its path in the project, the paths sorted. A
+tab whose text is its file's text does not stop the task. The IDE shows
+`io.toml` with each stored secret replaced (section 6.9.7), so its tab is
+compared with that text and never with the secrets: a tab that holds a
+secret, or a guess of one, is refused as any other text that is not the
+file's, and a request cannot test whether a guess is right. A body over
+1 MiB is refused with 413, and so is an unsaved text longer than the IDE's
+file limit. The server reads a tab's file only when it is a regular file
+whose size is the length of the tab's text, and `io.toml` only when it is a
+regular file within the IDE's file limit, so a request reads no more of the
+project's files than the texts that it sends, and never waits in the read of
+a named pipe or a device. A path that the IDE would not open, a symbolic link
+among them, is refused with the error that opening it gives. A request of
+Build, Validate or Test without a body sends no tabs. The browser shows a
+refusal as a notice that names the task, `<Task> did not start: <error>`, in
+its status line too, and keeps the task for Retry.
+(7 December 2026, checklist G420b: the browser started the task whatever its
+saves' outcomes were, so a task could run on older sources than the tabs
+showed. It also refused a Build itself while the active tab had error
+diagnostics, counting that tab's alone.)
+
 ###### Unified Web IDE program sync contract
 
 While the IDE is connected to a runtime, the online status bar and the header
@@ -6955,12 +7027,13 @@ Deploy in the Online panel installs the active project's program on the
 connected runtime and starts it: on the runtime that serves the IDE, or on the
 runtime that the panel connected to by its address. The IDE server carries out
 the deployment as one task. The browser asks the user to confirm, saves the
-open tabs that hold unsaved changes, starts the task and shows its output as it
-shows a build's; it decides nothing of the deployment itself.
+open tabs that hold unsaved changes and sends those that still hold some, as
+for a build (the task contract above), starts the task and shows its output as
+it shows a build's; it decides nothing of the deployment itself.
 
 `POST /api/ide/deploy` needs an Editor session and the web interface's Admin
 access, which `POST /api/deploy` needs. Its body is `{target, auth_basic,
-accept_broken_bindings}`:
+accept_broken_bindings, unsaved}`:
 `target` is `null` for the runtime that serves the IDE and otherwise the other
 runtime's web origin: `host:port`, or `http://` or `https://` with a host and
 an optional port and at most one terminal slash, the host and port as
@@ -6978,7 +7051,9 @@ admits their POSTs from another computer (the POST admission rules below). The
 optional `accept_broken_bindings`, `true` or `false` (the default), has the
 deployment accept the bindings of the runtime's HMI that the new program breaks
 (steps 3 and 5, specification 39 §16.4 item 6); any other value is refused
-with 400 before a task starts. The answer is the task, as
+with 400 before a task starts. `unsaved` is the task contract's (above): a tab
+whose text is not its file's refuses the deployment with 409 before a task
+starts, as it refuses a build. The answer is the task, as
 `POST /api/ide/build` answers, and `GET /api/ide/task` reports it with the
 kind `deploy`. A body over 1 MiB is refused with 413. The standalone IDE server
 (`trust-runtime ide serve`) runs no program, so it refuses a `target` of `null`

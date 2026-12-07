@@ -120,6 +120,21 @@ async function flushDirtyTabs() {
   }
 }
 
+// The text of each open tab that holds unsaved changes, which the IDE server takes with a task's
+// request and with the sync status (specification 11, "Unified Web IDE task contract").
+function unsavedTabs() {
+  const unsaved = [];
+  if (typeof state !== "object" || !state || !(state.openTabs instanceof Map)) {
+    return unsaved;
+  }
+  for (const [path, tab] of state.openTabs.entries()) {
+    if (path && tab?.dirty) {
+      unsaved.push({ path, content: String(tab.content ?? "") });
+    }
+  }
+  return unsaved;
+}
+
 async function formatActiveDocument() {
   const tab = activeTab();
   if (!tab || !state.editorView) {

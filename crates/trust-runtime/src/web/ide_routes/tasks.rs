@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn handle_task_route(
-    request: tiny_http::Request,
+    mut request: tiny_http::Request,
     method: &Method,
     url: &str,
     ctx: &IdeRouteContext<'_>,
@@ -45,6 +45,20 @@ pub(super) fn handle_task_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         };
+        // The task runs on the saved files: none starts while an open tab holds other text
+        // (specification 11, "Unified Web IDE task contract").
+        let payload: IdeTaskRequest =
+            match read_optional_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
+        if let Err(error) = ide_state.require_saved_tabs(&project_root, &payload.unsaved) {
+            let _ = request.respond(ide_error_response(error));
+            return IdeRouteOutcome::Handled;
+        }
         let snapshot = start_ide_task_job(
             kind,
             project_root,

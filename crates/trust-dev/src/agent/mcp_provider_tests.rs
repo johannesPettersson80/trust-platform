@@ -208,6 +208,21 @@ fn response_bounding_params_surface_in_the_advisory_schemas() {
     );
 }
 
+/// Specification 39 §16.4 item 6: both tools that change the running program online offer the
+/// acceptance of the HMI bindings that the new program breaks, as a boolean. Catches a tool whose
+/// schema hides it, so an MCP client cannot change a program that breaks a binding.
+#[test]
+fn the_online_change_tools_offer_the_acceptance_of_broken_bindings() {
+    for method in ["runtime.reload", "runtime.compile_reload"] {
+        let schema = input_schema(method);
+        assert_eq!(
+            schema["properties"]["accept_broken_bindings"]["type"],
+            json!("boolean"),
+            "{method}: {schema:#}"
+        );
+    }
+}
+
 /// Success path: `workspace_write` then `workspace_read` round-trip through
 /// raw forwarded arguments; `structuredContent` is the Agent API JSON result
 /// and the text block renders it.

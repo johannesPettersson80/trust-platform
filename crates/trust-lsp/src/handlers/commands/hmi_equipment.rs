@@ -197,20 +197,19 @@ pub(super) fn alternatives(dependencies: &[HmiDependency]) -> Vec<Vec<&HmiDepend
     grouped
 }
 
-/// The instances that may be chosen for a dependency: of the same program, implementing its
-/// interface and, when it drives an input, having that input.
+/// The instances of `variables` that may be chosen for a dependency: of the same program,
+/// implementing its interface and, when it drives an input, having that input. The inspector
+/// offers them from the tree without the hidden variables, and a change is checked against the
+/// whole tree, as a dependency that names a hidden instance still holds (specification 39 §10.4).
 fn candidates(
-    inputs: &ProjectInputs,
+    variables: &[VariableNode],
     index: &Declarations,
     selected: &Selected<'_>,
     interface: &str,
     drives: Option<&str>,
 ) -> Vec<Value> {
-    let Ok(variables) = super::hmi_authoring::design_variables::variables(inputs, index) else {
-        return Vec::new();
-    };
     let mut nodes = Vec::new();
-    flatten(&variables, &mut nodes);
+    flatten(variables, &mut nodes);
     let program = selected.instance.split('.').next().unwrap_or_default();
     let mut seen = BTreeSet::new();
     nodes
@@ -303,6 +302,9 @@ fn describe(
     );
     let chosen = choices.entry(selected.instance);
     let dependencies: Vec<Value> = if selected.owned {
+        // The choices leave hidden instances out, as the variable picker does (§7 item 1).
+        let offered =
+            super::hmi_authoring::design_variables::listed(inputs, index).unwrap_or_default();
         alternatives(&definition.dependencies)
             .into_iter()
             .map(|entries| {
@@ -319,7 +321,7 @@ fn describe(
                     .iter()
                     .flat_map(|entry| {
                         candidates(
-                            inputs,
+                            &offered,
                             index,
                             selected,
                             &entry.interface,
@@ -426,6 +428,9 @@ fn apply(
         };
         literals.insert(setting.member.clone(), literal);
     }
+    // A change may name a hidden instance by its name, as a binding may (specification 10 §4.8).
+    let whole_tree =
+        super::hmi_authoring::design_variables::variables(inputs, index).unwrap_or_default();
     for (member, target) in &changes.dependencies {
         let entries: Vec<_> = definition
             .dependencies
@@ -437,7 +442,7 @@ fn apply(
         };
         let offered = entries.iter().any(|entry| {
             candidates(
-                inputs,
+                &whole_tree,
                 index,
                 selected,
                 &entry.interface,

@@ -357,7 +357,7 @@ Returns the same JSON summary shape as `trust-dev test --output json`.
 Optional params:
 
 ```json
-{"project":"runtime-a","sources_root":"src","endpoint":"tcp://127.0.0.1:9001","token":"secret","issues_limit":500}
+{"project":"runtime-a","sources_root":"src","endpoint":"tcp://127.0.0.1:9001","token":"secret","accept_broken_bindings":false,"issues_limit":500}
 ```
 
 `issues_limit` follows the `runtime.build` rule: optional, values below 1 are
@@ -372,7 +372,8 @@ Behavior:
   same `sources_root` rule
 - blocks build/reload when the listed diagnostics contain errors
 - reuses the normal `trust-runtime build` path when diagnostics are clean
-- reuses the same `bytecode.reload` control-endpoint path as `runtime.reload`
+- reuses the same `bytecode.reload` control-endpoint path as `runtime.reload`, with its
+  `accept_broken_bindings` rule
 
 Returns a single machine-readable loop result with:
 
@@ -396,7 +397,7 @@ loops because it keeps diagnostics and reload state in one payload.
 Optional params:
 
 ```json
-{"project":"runtime-a","sources_root":"src","endpoint":"tcp://127.0.0.1:9001","token":"secret"}
+{"project":"runtime-a","sources_root":"src","endpoint":"tcp://127.0.0.1:9001","token":"secret","accept_broken_bindings":false}
 ```
 
 Behavior:
@@ -404,6 +405,12 @@ Behavior:
 - rebuilds the program image `program.tpi` for the selected project
 - reads the rebuilt image from disk
 - sends it with `bytecode.reload` to the runtime control endpoint from the project bundle or the explicit `endpoint` override
+- `accept_broken_bindings` (optional, `false` by default) accepts the bindings of the runtime's HMI
+  that the new program breaks (specification 39 §16.4 item 6): the request then carries
+  `accept_broken_bindings: true`, the program changes, and `reload.result.broken` lists the
+  bindings, each with `file`, `line` and `message`. Without it, a runtime that serves an HMI
+  refuses a program that breaks one of its bindings, and the method's error is the runtime's
+  refusal, which names each binding
 
 Returns a combined payload with the build report plus the control reload result.
 

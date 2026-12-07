@@ -4002,3 +4002,829 @@ ASSERT_TRUE(MoveAdditive.Done);
 ReadActual(Axis := Axis, Enable := TRUE);
 ASSERT_TRUE(ReadActual.Position = REAL#100.0);
 END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_series_of_buffered_moves_on_one_instance_runs_every_move
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   The previous action still runs (docs/PLCOPEN_DECISIONS.md, 2026-12-06, G476): Series's move by
+   20, buffered behind First's move to 10, and then its move by 30. A call with Execute FALSE ends a
+   command that has started (docs/PLCOPEN_DEVIATIONS.md, 2026-07-26), so Series's call after First
+   has ended runs the move by 20 without feedback and the move by 30 with Done: 10 + 20 + 30 = 60.
+   Catches the stall, in which the block forgets its queued move by 20, which then holds the axis's
+   active slot for ever (Series stays Busy, the axis at 10), and a dropped previous move (40). *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Read : MC_ReadActualPosition;
+    Status : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1480;
+Axis.InternalIndex := UINT#24;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Error);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#60.0);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_full_buffer_refuses_the_new_execute_and_the_moves_before_it_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   With First's move active, Series's moves by 20 and by 30 fill the buffer, which holds two
+   commands. Series's third Execute is refused with the full buffer's 16#0400 and reports only that
+   error; the moves by 20 and by 30 run on without feedback after First's move: 10 + 20 + 30 = 60.
+   Catches a refusal that forgets the queued previous move (the axis stalls at 10), and a block that
+   reports a previous move beside the error (Busy, Active or Done with Error). *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Read : MC_ReadActualPosition;
+    Status : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1481;
+Axis.InternalIndex := UINT#25;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0400, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#60.0);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#40.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_new_execute_runs_the_previous_move_that_became_active_first
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   First's move ends while Series's move by 20 waits in the buffer. Series's new Execute promotes
+   that move at the top of its call, before the block has started it; the new Execute releases it,
+   and it runs at once, without feedback, from 10 to 30. The new move by 30, buffered behind it,
+   starts at Series's next call and ends there: 60. Catches a release that runs only a queued
+   command: the promoted move by 20 holds the axis's active slot for ever, Series stays Busy and the
+   axis at 10. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Read : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1482;
+Axis.InternalIndex := UINT#26;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#30.0);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#60.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_an_aborting_new_execute_ends_the_previous_move_without_feedback
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   §2.4.2: "A command in a non-buffered mode acts immediately, even if this interrupts another
+   motion. The buffer is cleared." Figure 21, Note 1: "the 'CommandAborted' is not visible here,
+   because the new command works on the same instance". Series's move by 20 has become active but
+   has not started when Series's aborting move by 30 comes: the move by 20 never runs, and the move
+   by 30 starts from 10 and ends at 40, with no CommandAborted for the previous move. Catches a
+   release ahead of an aborting request, which runs the move by 20 first: 10 + 20 + 30 = 60. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Read : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1483;
+Axis.InternalIndex := UINT#27;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.CommandAborted);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#40.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_absolute_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's move to 20, buffered behind First's move to 10, keeps its place when Series's new
+   Execute is refused for a negative acceleration (16#0001): the block reports only that error, and
+   the move to 20 runs without feedback when First's move has ended: it ends at 20, with its own
+   acceleration 3, deceleration 4 and jerk 5 (First's zeros resolved to the maxima 50, 50 and 25).
+   Catches a refused new Execute that forgets the previous command (the axis stays at 10) or keeps
+   reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveAbsolute;
+    Read : MC_ReadActualPosition;
+    Probe : TRUST_MOTION_TestAxisProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1484;
+Axis.InternalIndex := UINT#28;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#20.0);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_relative_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's move by 20, buffered behind First's move to 10, keeps its place when Series's new
+   Execute is refused for a negative acceleration (16#0001): the block reports only that error, and
+   the move by 20 runs without feedback when First's move has ended: it ends at 10 + 20 = 30, with
+   its own acceleration 3, deceleration 4 and jerk 5 (First's zeros resolved to the maxima 50, 50
+   and 25). Catches a refused new Execute that forgets the previous command (the axis stays at 10)
+   or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Read : MC_ReadActualPosition;
+    Probe : TRUST_MOTION_TestAxisProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1485;
+Axis.InternalIndex := UINT#29;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#30.0);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_additive_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's move by 20, buffered behind First's move to 10, keeps its place when Series's new
+   Execute is refused for a negative acceleration (16#0001): the block reports only that error, and
+   the move by 20 runs without feedback when First's move has ended: it ends at 10 + 20 = 30, with
+   its own acceleration 3, deceleration 4 and jerk 5 (First's zeros resolved to the maxima 50, 50
+   and 25). Catches a refused new Execute that forgets the previous command (the axis stays at 10)
+   or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveAdditive;
+    Read : MC_ReadActualPosition;
+    Probe : TRUST_MOTION_TestAxisProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1486;
+Axis.InternalIndex := UINT#30;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#30.0);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_velocity_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's velocity move at 7, buffered behind First's move to 10, keeps its place when Series's
+   new Execute is refused for a negative acceleration (16#0001): the block reports only that error,
+   and the velocity move at 7 runs without feedback when First's move has ended: it starts with its
+   own acceleration 3, deceleration 4 and jerk 5 (First's zeros resolved to the maxima 50, 50 and
+   25), and ends in Standstill. Catches a refused new Execute that forgets the previous command (the
+   dynamics stay at 50, 50 and 25) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveVelocity;
+    Probe : TRUST_MOTION_TestAxisProbe;
+    Status : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1487;
+Axis.InternalIndex := UINT#31;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InVelocity);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InVelocity);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.InVelocity);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_continuous_absolute_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's continuous move to 20, buffered behind First's move to 10, keeps its place when Series's
+   new Execute is refused for a negative acceleration (16#0001): the block reports only that error,
+   and the continuous move to 20 runs without feedback when First's move has ended: it ends at 20 in
+   Standstill, with its own acceleration 3, deceleration 4 and jerk 5 (First's zeros resolved to the
+   maxima 50, 50 and 25). Catches a refused new Execute that forgets the previous command (the axis
+   stays at 10) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveContinuousAbsolute;
+    Read : MC_ReadActualPosition;
+    Status : MC_ReadStatus;
+    Probe : TRUST_MOTION_TestAxisProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1488;
+Axis.InternalIndex := UINT#24;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InEndVelocity);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InEndVelocity);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.InEndVelocity);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#20.0);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_continuous_relative_move_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's continuous move by 20, buffered behind First's move to 10, keeps its place when Series's
+   new Execute is refused for a negative acceleration (16#0001): the block reports only that error,
+   and the continuous move by 20 runs without feedback when First's move has ended: it ends at 10 +
+   20 = 30 in Standstill, with its own acceleration 3, deceleration 4 and jerk 5 (First's zeros
+   resolved to the maxima 50, 50 and 25). Catches a refused new Execute that forgets the previous
+   command (the axis stays at 10) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveContinuousRelative;
+    Read : MC_ReadActualPosition;
+    Status : MC_ReadStatus;
+    Probe : TRUST_MOTION_TestAxisProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1489;
+Axis.InternalIndex := UINT#25;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InEndVelocity);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.InEndVelocity);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#30.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.InEndVelocity);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#30.0);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#3.0);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#4.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#5.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_halt_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's halt with a deceleration of 6 and a jerk of 7, buffered behind First's move to 10, keeps
+   its place when Series's new Execute is refused for a negative deceleration (16#0001): the block
+   reports only that error, and the halt with a deceleration of 6 and a jerk of 7 runs without
+   feedback when First's move has ended: it starts, which sets the acceleration to 0 and takes its
+   deceleration of 6 and jerk of 7 (First's zeros resolved to the maxima 50 and 25), and ends in
+   Standstill. Catches a refused new Execute that forgets the previous command (the deceleration and
+   the jerk stay at 50 and 25) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_Halt;
+    Probe : TRUST_MOTION_TestAxisProbe;
+    Status : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1490;
+Axis.InternalIndex := UINT#26;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, Deceleration := REAL#6.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, Deceleration := REAL#6.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, Deceleration := REAL#-1.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, Deceleration := REAL#-1.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, Deceleration := REAL#-1.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Probe(Axis := Axis);
+ASSERT_TRUE(Probe.ResolvedDeceleration = REAL#6.0);
+ASSERT_TRUE(Probe.ResolvedJerk = REAL#7.0);
+ASSERT_TRUE(Probe.ResolvedAcceleration = REAL#0.0);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_homing_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's homing to 5, buffered behind First's move to 10, keeps its place when Series's new
+   Execute is refused for an unsupported buffer mode (16#0500): the block reports only that error,
+   and the homing to 5 runs without feedback when First's move has ended: the axis is homed at 5.
+   Catches a refused new Execute that forgets the previous command (the axis stays at 10 and not
+   homed) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_Home;
+    Read : MC_ReadActualPosition;
+    Info : MC_ReadAxisInfo;
+END_VAR
+
+Axis.AxisId := UDINT#1491;
+Axis.InternalIndex := UINT#27;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, Position := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBlendingLow);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0500, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, Position := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBlendingLow);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, Position := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBlendingLow);
+ASSERT_FALSE(Series.Error);
+ASSERT_FALSE(Series.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#5.0);
+Info(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Info.IsHomed);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_parameter_write_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's queued write of 50 to SWLimitPos, buffered behind First's move to 10, keeps its place
+   when Series's new Execute is refused for the unsupported mcDelayed (16#0500): the block reports
+   only that error, and the queued write of 50 to SWLimitPos runs without feedback when First's move
+   has ended: SWLimitPos reads 50. Catches a refused new Execute that forgets the previous command
+   (SWLimitPos keeps its default, 1000) or keeps reporting it beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_WriteParameter;
+    Constants : MC_Constants;
+    ReadParameter : MC_ReadParameter;
+END_VAR
+
+Axis.AxisId := UDINT#1492;
+Axis.InternalIndex := UINT#28;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Constants();
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#50.0, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#50.0, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#70.0, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0500, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#70.0, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#70.0, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+ReadParameter(Axis := Axis, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParameter.Value = REAL#50.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_refused_new_execute_lets_the_previous_bool_parameter_write_run_on
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   Series's queued write of TRUE to EnableLimitPos, buffered behind First's move to 10, keeps its
+   place when Series's new Execute is refused for the unsupported mcDelayed (16#0500): the block
+   reports only that error, and the queued write of TRUE to EnableLimitPos runs without feedback
+   when First's move has ended: EnableLimitPos reads TRUE. Catches a refused new Execute that
+   forgets the previous command (EnableLimitPos keeps its default, FALSE) or keeps reporting it
+   beside the error. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_WriteBoolParameter;
+    Constants : MC_Constants;
+    ReadBoolParameter : MC_ReadBoolParameter;
+END_VAR
+
+Axis.AxisId := UDINT#1493;
+Axis.InternalIndex := UINT#29;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Constants();
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0500, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Series(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_TRUE(Series.Error);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+Series(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcDelayed);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+ReadBoolParameter(Axis := Axis, Enable := TRUE, ParameterNumber := Constants.PN_EnableLimitPos);
+ASSERT_TRUE(ReadBoolParameter.Value);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_released_command_that_a_buffer_clear_ends_leaves_no_abort_record
+(* §2.4.2: "A command in a non-buffered mode acts immediately, even if this interrupts another
+   motion. The buffer is cleared." Series's move by 20, buffered behind First's move, is released
+   by Series's refused new Execute; Other's aborting move then aborts First's move and clears the
+   buffer. The kernel records First's abort, which First's next call reports and frees, and keeps
+   no record for the released move, which no block reports (§2.4.1). So no record is left. Catches
+   a released command that leaves a record no block frees: the kernel keeps three, and each one
+   left takes the place of a later abort's. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Other : MC_MoveAbsolute;
+    Queue : TRUST_MOTION_TestAxisQueueProbe;
+END_VAR
+
+Axis.AxisId := UDINT#1494;
+Axis.InternalIndex := UINT#30;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+Other(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Other.Active);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.CommandAborted);
+Queue(Axis := Axis);
+ASSERT_EQUAL(UINT#0, Queue.Aborted0CommandID);
+ASSERT_EQUAL(UINT#0, Queue.Aborted1CommandID);
+ASSERT_EQUAL(UINT#0, Queue.Aborted2CommandID);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_released_command_that_meets_an_axis_error_stops_the_axis_in_errorstop
+(* PLCopen Part 1 v2.0 §2.4.1: "If an instance of a FB receives a new execute before it
+   finished (as a series of commands on the same instance), the FB won't return any feedback,
+   like 'Done' or 'CommandAborted', for the previous action."
+   A released command meets an axis error at its start as its block's own start would: the axis goes
+   to ErrorStop where it is, and the command buffered behind it ends with Error and the axis error,
+   as in plcopen_motion_single_axis_buffered_commands_report_error_after_active_fault. Series's move
+   by 20, released by Series's refused new Execute, starts when First's move has ended at 10, after
+   the axis error 16#0200 came: the axis stays at 10 in ErrorStop, Other's buffered move to 50 ends
+   with Error and 16#0200, and Series reports only its own refusal (16#0001). Catches a kernel that
+   ends a released command despite the axis error (the axis at 30), and a block that reports the
+   error of the command it released. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    Other : MC_MoveAbsolute;
+    Read : MC_ReadActualPosition;
+    Status : MC_ReadStatus;
+END_VAR
+
+Axis.AxisId := UDINT#1495;
+Axis.InternalIndex := UINT#31;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+Other(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Other.Busy);
+ASSERT_FALSE(Other.Active);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Done);
+Seed(Axis := Axis, ResetDefaults := FALSE, ApplyState := FALSE, ApplyPowerStage := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Other(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Other.Error);
+ASSERT_EQUAL(WORD#16#0200, Other.ErrorID);
+ASSERT_FALSE(Other.Busy);
+ASSERT_FALSE(Other.CommandAborted);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.ErrorStop);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#10.0);
+Series(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#-1.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_relative_and_additive_moves_over_a_velocity_move_report_accelerating_only
+(* PLCopen Part 1 v2.0, MC_ReadMotionState: ConstantVelocity "Velocity is constant", Accelerating
+   "Increasing the absolute value of the velocity". A discrete move starts accelerating, as
+   MC_MoveAbsolute's start sets. An aborting MC_MoveRelative and an aborting MC_MoveAdditive that
+   take over a running MC_MoveVelocity, which runs at constant velocity, report Accelerating and no
+   longer ConstantVelocity. Catches their old start, which left ConstantVelocity TRUE beside
+   Accelerating. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Run : MC_MoveVelocity;
+    Relative : MC_MoveRelative;
+    Additive : MC_MoveAdditive;
+    Motion : MC_ReadMotionState;
+END_VAR
+
+Axis.AxisId := UDINT#1496;
+Axis.InternalIndex := UINT#24;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+Run(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Run.Active);
+Motion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_TRUE(Motion.ConstantVelocity);
+Relative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Active);
+Motion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_TRUE(Motion.Accelerating);
+ASSERT_FALSE(Motion.ConstantVelocity);
+Relative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Done);
+Run(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+Run(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Run.Active);
+Additive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Additive.Active);
+Motion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
+ASSERT_TRUE(Motion.Accelerating);
+ASSERT_FALSE(Motion.ConstantVelocity);
+END_TEST_PROGRAM

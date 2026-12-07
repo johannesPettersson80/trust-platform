@@ -130,6 +130,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedPosition : REAL;
     WasActive : BOOL;
     Request : TRUST_MOTION_RequestBufferedCommand;
@@ -144,27 +145,25 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
     ELSE
         AcceptedPosition := Position;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHome, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHome, BufferMode := BufferMode,
+                Position := AcceptedPosition);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -173,14 +172,11 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcHoming;
-                g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-                g_trust_motion_accelerating[AxisIndex] := FALSE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                AcceptedPosition := TRUST_MOTION_StartHome(AxisIndex := AxisIndex, Position := AcceptedPosition);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -201,11 +197,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcHoming;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            AcceptedPosition := TRUST_MOTION_StartHome(AxisIndex := AxisIndex, Position := AcceptedPosition);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -222,15 +214,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_is_homed[AxisIndex] := TRUE;
-            g_trust_motion_actual_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_set_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_commanded_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishHome(AxisIndex := AxisIndex, Position := AcceptedPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -396,6 +380,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedDeceleration : REAL;
     AcceptedJerk : REAL;
     WasActive : BOOL;
@@ -411,15 +396,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -429,13 +416,9 @@ IF Execute AND (NOT LastExecute) THEN
     ELSE
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHalt, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionHalt, BufferMode := BufferMode,
+                Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -444,19 +427,11 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                g_trust_motion_resolved_acceleration[AxisIndex] := REAL#0.0;
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-                g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-                g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-                g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-                g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-                g_trust_motion_accelerating[AxisIndex] := FALSE;
-                g_trust_motion_decelerating[AxisIndex] := TRUE;
+                TRUST_MOTION_StartHalt(AxisIndex := AxisIndex, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -477,16 +452,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            g_trust_motion_resolved_acceleration[AxisIndex] := REAL#0.0;
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := TRUE;
+            TRUST_MOTION_StartHalt(AxisIndex := AxisIndex, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -503,9 +469,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishHalt(AxisIndex := AxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -565,6 +529,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedPosition : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -587,15 +552,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF (Acceleration < REAL#0.0) OR (Deceleration < REAL#0.0) OR (Jerk < REAL#0.0) THEN
         Error := TRUE;
         ErrorID := WORD#16#0001;
@@ -606,13 +573,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
         AcceptedDirection := Direction;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAbsolute, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAbsolute, BufferMode := BufferMode,
+                Position := AcceptedPosition, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -621,22 +584,11 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-                g_trust_motion_accelerating[AxisIndex] := TRUE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -658,19 +610,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            g_trust_motion_accelerating[AxisIndex] := TRUE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -687,15 +627,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -760,6 +692,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedDistance : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -782,15 +715,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF (Acceleration < REAL#0.0) OR (Deceleration < REAL#0.0) OR (Jerk < REAL#0.0) THEN
         Error := TRUE;
         ErrorID := WORD#16#0001;
@@ -800,13 +735,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedAcceleration := Acceleration;
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveRelative, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveRelative, BufferMode := BufferMode,
+                Distance := AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -815,22 +746,12 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                ReferencePosition := g_trust_motion_actual_position[AxisIndex];
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_accelerating[AxisIndex] := TRUE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+                TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -851,19 +772,8 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := g_trust_motion_actual_position[AxisIndex];
-            TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_accelerating[AxisIndex] := TRUE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -880,15 +790,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -953,6 +855,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedDistance : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -975,15 +878,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -996,13 +901,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedAcceleration := Acceleration;
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAdditive, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveAdditive, BufferMode := BufferMode,
+                Distance := AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -1011,22 +912,12 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                ReferencePosition := g_trust_motion_commanded_position[AxisIndex];
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-                g_trust_motion_accelerating[AxisIndex] := TRUE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                ReferencePosition := TRUST_MOTION_AdditiveMoveReference(AxisIndex := AxisIndex);
+                TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -1048,19 +939,8 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := g_trust_motion_commanded_position[AxisIndex];
-            TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcDiscreteMotion;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_actual_velocity[AxisIndex] := AcceptedVelocity;
-            g_trust_motion_accelerating[AxisIndex] := TRUE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            ReferencePosition := TRUST_MOTION_AdditiveMoveReference(AxisIndex := AxisIndex);
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -1077,15 +957,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1150,6 +1022,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
     AcceptedDeceleration : REAL;
@@ -1171,15 +1044,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1192,13 +1067,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
         AcceptedDirection := Direction;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveVelocity, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveVelocity, BufferMode := BufferMode,
+                Velocity := AcceptedVelocity, Direction := AcceptedDirection, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -1207,24 +1078,12 @@ IF Execute AND (NOT LastExecute) THEN
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
-                RequestedVelocity := AcceptedVelocity;
-                IF AcceptedDirection = MC_DIRECTION#mcNegativeDirection THEN
-                    RequestedVelocity := -AcceptedVelocity;
-                END_IF;
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
+                TRUST_MOTION_StartVelocityMove(AxisIndex := AxisIndex, Velocity := AcceptedVelocity, Direction := AcceptedDirection, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
                 InVelocity := TRUE;
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-                g_trust_motion_actual_velocity[AxisIndex] := RequestedVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := RequestedVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := RequestedVelocity;
-                g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-                g_trust_motion_accelerating[AxisIndex] := FALSE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -1246,20 +1105,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            RequestedVelocity := AcceptedVelocity;
-            IF AcceptedDirection = MC_DIRECTION#mcNegativeDirection THEN
-                RequestedVelocity := -AcceptedVelocity;
-            END_IF;
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-            g_trust_motion_actual_velocity[AxisIndex] := RequestedVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := RequestedVelocity;
-            g_trust_motion_commanded_velocity[AxisIndex] := RequestedVelocity;
-            g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            TRUST_MOTION_StartVelocityMove(AxisIndex := AxisIndex, Velocity := AcceptedVelocity, Direction := AcceptedDirection, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -1275,12 +1121,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Busy := FALSE;
             Active := FALSE;
             InVelocity := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishVelocityMove(AxisIndex := AxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1354,6 +1195,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedPosition : REAL;
     AcceptedEndVelocity : REAL;
     AcceptedVelocity : REAL;
@@ -1376,15 +1218,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1399,13 +1243,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
         AcceptedDirection := Direction;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousAbsolute, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousAbsolute, BufferMode := BufferMode,
+                Position := AcceptedPosition, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -1415,22 +1255,11 @@ IF Execute AND (NOT LastExecute) THEN
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
                 InEndVelocity := TRUE;
-                AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-                g_trust_motion_commanded_position[AxisIndex] := AcceptedPosition;
-                g_trust_motion_set_position[AxisIndex] := AcceptedPosition;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-                g_trust_motion_accelerating[AxisIndex] := FALSE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                AcceptedPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -1452,19 +1281,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-            g_trust_motion_commanded_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_set_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            AcceptedPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -1480,15 +1297,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_set_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_commanded_position[AxisIndex] := AcceptedPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishContinuousMove(AxisIndex := AxisIndex, Position := AcceptedPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1560,6 +1369,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedDistance : REAL;
     AcceptedEndVelocity : REAL;
     AcceptedVelocity : REAL;
@@ -1583,15 +1393,17 @@ IF Execute AND (NOT LastExecute) THEN
     CommandAborted := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
+    WasActive := FALSE;
     IF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
         Error := TRUE;
         ErrorID := TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode);
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
-        AcceptedCommandID := UINT#0;
-        WasActive := FALSE;
     ELSIF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -1605,13 +1417,9 @@ IF Execute AND (NOT LastExecute) THEN
         AcceptedAcceleration := Acceleration;
         AcceptedDeceleration := Deceleration;
         AcceptedJerk := Jerk;
-        WasActive := FALSE;
-        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousRelative, BufferMode := BufferMode);
-        (* The block's previous command, which this request may abort, is no longer its to report:
-           its record is freed for the commands that are. *)
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionMoveContinuousRelative, BufferMode := BufferMode,
+                Distance := AcceptedDistance, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         IF Request.Error THEN
-            AcceptedCommandID := UINT#0;
             Error := TRUE;
             ErrorID := Request.ErrorID;
         ELSE
@@ -1621,23 +1429,12 @@ IF Execute AND (NOT LastExecute) THEN
             IF Request.ActiveNow THEN
                 WasActive := TRUE;
                 InEndVelocity := TRUE;
-                ReferencePosition := g_trust_motion_actual_position[AxisIndex];
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-                g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-                g_trust_motion_accelerating[AxisIndex] := FALSE;
-                g_trust_motion_decelerating[AxisIndex] := FALSE;
+                ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+                TargetPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -1659,20 +1456,8 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := g_trust_motion_actual_position[AxisIndex];
-            TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-            g_trust_motion_resolved_acceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedAcceleration, MaximumValue := g_trust_motion_max_acceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_deceleration[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedDeceleration, MaximumValue := g_trust_motion_max_deceleration_appl[AxisIndex]);
-            g_trust_motion_resolved_jerk[AxisIndex] := TRUST_MOTION_ResolveDynamicInput(RequestedValue := AcceptedJerk, MaximumValue := g_trust_motion_max_jerk_appl[AxisIndex]);
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcContinuousMotion;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
-            g_trust_motion_constant_velocity[AxisIndex] := TRUE;
-            g_trust_motion_accelerating[AxisIndex] := FALSE;
-            g_trust_motion_decelerating[AxisIndex] := FALSE;
+            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+            TargetPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
         IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
@@ -1688,15 +1473,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
-            g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
-            g_trust_motion_actual_position[AxisIndex] := TargetPosition;
-            g_trust_motion_set_position[AxisIndex] := TargetPosition;
-            g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-            g_trust_motion_actual_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_set_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_commanded_velocity[AxisIndex] := REAL#0.0;
-            g_trust_motion_constant_velocity[AxisIndex] := FALSE;
-            TRUST_MOTION_ClearActiveCommandSlot(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishContinuousMove(AxisIndex := AxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -2322,6 +2099,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedParameterNumber : INT;
     AcceptedValue : REAL;
     Request : TRUST_MOTION_RequestBufferedCommand;
@@ -2334,6 +2112,10 @@ IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
     IF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -2358,14 +2140,11 @@ IF Execute AND (NOT LastExecute) THEN
                 ErrorID := WORD#16#0001;
             END_IF;
         ELSE
-            Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteParameter, BufferMode := MC_BUFFER_MODE#mcBuffered);
-            (* The block's previous command, which this request may abort, is no longer its to report:
-               its record is freed for the commands that are. *)
-            TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+            Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteParameter, BufferMode := MC_BUFFER_MODE#mcBuffered,
+                    ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue);
             IF Request.Error THEN
                 Error := TRUE;
                 ErrorID := Request.ErrorID;
-                AcceptedCommandID := UINT#0;
             ELSIF Request.ActiveNow THEN
                 IF TRUST_MOTION_ApplyNumericParameterWrite(AxisIndex := AxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
                     Done := TRUE;
@@ -2383,6 +2162,7 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
@@ -2459,6 +2239,7 @@ VAR
     Context : TRUST_MOTION_AxisContext;
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
+    PreviousCommandID : UINT;
     AcceptedParameterNumber : INT;
     AcceptedValue : BOOL;
     Request : TRUST_MOTION_RequestBufferedCommand;
@@ -2471,6 +2252,10 @@ IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
+    (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
+       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+    PreviousCommandID := AcceptedCommandID;
+    AcceptedCommandID := UINT#0;
     IF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
@@ -2488,14 +2273,11 @@ IF Execute AND (NOT LastExecute) THEN
                 ErrorID := WORD#16#0001;
             END_IF;
         ELSE
-            Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteBoolParameter, BufferMode := MC_BUFFER_MODE#mcBuffered);
-            (* The block's previous command, which this request may abort, is no longer its to report:
-               its record is freed for the commands that are. *)
-            TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+            Request(AxisIndex := AxisIndex, Kind := TRUST_MOTION_COMMAND_KIND#trustMotionWriteBoolParameter, BufferMode := MC_BUFFER_MODE#mcBuffered,
+                    ParameterNumber := AcceptedParameterNumber, BoolValue := AcceptedValue);
             IF Request.Error THEN
                 Error := TRUE;
                 ErrorID := Request.ErrorID;
-                AcceptedCommandID := UINT#0;
             ELSIF Request.ActiveNow THEN
                 IF TRUST_MOTION_ApplyBoolParameterWrite(AxisIndex := AxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
                     Done := TRUE;
@@ -2513,6 +2295,7 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
+    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
     IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;

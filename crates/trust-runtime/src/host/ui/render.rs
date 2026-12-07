@@ -8,7 +8,10 @@ pub(super) fn render_ui(
     state: &UiState,
     no_input: bool,
 ) {
-    let mut prompt_height = (state.prompt.output.len() + state.alerts.len() + 1) as u16;
+    // The rows that the prompt panel's text wraps to, and its input line (specification 11, the
+    // terminal console contract).
+    let rows = prompt_rows(&prompt_lines(state), area.width);
+    let mut prompt_height = u16::try_from(rows + 1).unwrap_or(u16::MAX);
     let is_menu = matches!(
         state.prompt.mode,
         PromptMode::SettingsSelect
@@ -95,13 +98,6 @@ pub(super) fn render_prompt(
     state: &UiState,
     no_input: bool,
 ) {
-    let mut lines: Vec<Line> = Vec::new();
-    for alert in state.alerts.iter().take(3) {
-        lines.push(prompt_line_to_line(alert));
-    }
-    for line in state.prompt.output.iter() {
-        lines.push(prompt_line_to_line(line));
-    }
     let output_height = area.height.saturating_sub(1);
     let output_area = Rect {
         x: area.x,
@@ -109,6 +105,7 @@ pub(super) fn render_prompt(
         width: area.width,
         height: output_height,
     };
+    let lines = fitted(prompt_lines(state), area.width, output_height);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), output_area);
 
     let prompt_area = Rect {
@@ -156,4 +153,51 @@ pub(super) fn render_prompt(
             prompt_area,
         );
     }
+}
+
+/// The text of the prompt panel: up to three alerts, then the prompt's output.
+fn prompt_lines(state: &UiState) -> Vec<Line<'_>> {
+    state
+        .alerts
+        .iter()
+        .take(3)
+        .chain(state.prompt.output.iter())
+        .map(prompt_line_to_line)
+        .collect()
+}
+
+/// The rows that `lines` take in the prompt panel, wrapped at `width` as the panel draws them.
+fn prompt_rows(lines: &[Line<'_>], width: u16) -> usize {
+    Paragraph::new(lines.to_vec())
+        .wrap(Wrap { trim: true })
+        .line_count(width)
+}
+
+/// `lines` as the prompt panel shows them in `rows` rows of `width`: all of them when they fit;
+/// otherwise the first lines that fit in all rows but the last, and in that row how many lines it
+/// leaves out, so that the panel never cuts its text unseen (specification 11, the terminal
+/// console contract). When not even the first line fits, the panel shows what it can of it.
+fn fitted(lines: Vec<Line<'_>>, width: u16, rows: u16) -> Vec<Line<'_>> {
+    let rows = usize::from(rows);
+    if rows < 2 || prompt_rows(&lines, width) <= rows {
+        return lines;
+    }
+    let mut used = 0;
+    let shown = lines
+        .iter()
+        .take_while(|line| {
+            used += prompt_rows(std::slice::from_ref(*line), width);
+            used < rows
+        })
+        .count();
+    if shown == 0 {
+        return lines;
+    }
+    let left = lines.len() - shown;
+    let mut fitted: Vec<Line<'_>> = lines.into_iter().take(shown).collect();
+    fitted.push(Line::from(Span::styled(
+        format!("… {left} more {}", if left == 1 { "line" } else { "lines" }),
+        Style::default().fg(COLOR_INFO),
+    )));
+    fitted
 }

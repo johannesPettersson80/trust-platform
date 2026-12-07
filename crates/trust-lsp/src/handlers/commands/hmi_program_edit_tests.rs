@@ -212,3 +212,63 @@ fn hmi_declaration_checks_keep_write_policy_without_compiling_unfinished_logic()
     assert_eq!(allowed["problems"],json!([]),"{allowed}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Specification 39 §10.4 and specification 10 §4.8: an equipment's dependency offers the
+/// instances of its program that implement the dependency's interface, but not one hidden by
+/// `{attribute 'hide'}` or by its program's `{attribute 'hide_all_locals'}`, and a dependency that
+/// names a hidden instance by its name still holds. Catches choices that offer `Main.LT102` and
+/// `Cooling.LT201`, and a fix that also took hidden instances out of the check of a change, which
+/// would refuse `LevelInstrument = "Main.LT102"`.
+#[test]
+fn equipment_dependency_choices_leave_out_hidden_instances_and_a_dependency_still_names_one() {
+    let source = "INTERFACE IMeasurement\nMETHOD Measured : REAL\nEND_METHOD\nEND_INTERFACE\n\nFUNCTION_BLOCK Transmitter IMPLEMENTS IMeasurement\nVAR_OUTPUT\n    Value : REAL;\nEND_VAR\nMETHOD PUBLIC Measured : REAL\n    Measured := Value;\nEND_METHOD\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK Tank\nVAR_INPUT\n    LevelInstrument : IMeasurement;\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nVAR\n    LT101 : Transmitter;\n    {attribute 'hide'}\n    LT102 : Transmitter;\nEND_VAR\nEND_PROGRAM\n\n{attribute 'hide_all_locals'}\nPROGRAM Cooling\nVAR\n    LT201 : Transmitter;\nEND_VAR\nEND_PROGRAM\n";
+    let root = temp_dir("trustlsp-equipment-hidden-dependency");
+    for (path, text) in [
+        ("src/main.st", source),
+        ("hmi/panels/tank.toml", "format = 1\ntitle = \"Tank\"\nsize = [400, 300]\n"),
+        ("hmi/pairs/tank.toml", "format = 1\nblock = \"Tank\"\nfaceplate = \"tank\"\nsymbol = \"value\"\n\n[[dependencies]]\nmember = \"LevelInstrument\"\ntitle = \"Level instrument\"\ninterface = \"IMeasurement\"\nrequired = true\n\n[program]\nposition = \"actuators\"\n"),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(file, text).expect("write");
+    }
+    let root_uri = Url::from_directory_path(&root).expect("root uri");
+    let context = MockContext {
+        workspace_configs: vec![(root_uri.clone(), test_project_config(root.to_string_lossy().as_ref(), "x86_64"))],
+        workspace_folders: vec![root_uri],
+        ..MockContext::default()
+    };
+    // An instance just placed and not declared yet, so its choices are the builder's.
+    let inspect = |instance: &str, changes: Option<Value>| {
+        let mut args = json!({"instance": instance, "block": "Tank"});
+        if let Some(changes) = changes {
+            args["changes"] = changes;
+        }
+        hmi_equipment::inspect(&context, vec![args])
+    };
+    let offered = |answer: &Value| -> Vec<String> {
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["dependencies"][0]["member"], "LevelInstrument", "{answer}");
+        answer["dependencies"][0]["choices"]
+            .as_array()
+            .expect("the dependency's choices")
+            .iter()
+            .map(|choice| choice["path"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    // By hand: both of `Main`'s transmitters implement `IMeasurement` and `LT102` is hidden, so
+    // `LT101` is the one choice; `Cooling`'s one transmitter is a `VAR` local of a program that
+    // hides its locals, so it offers none.
+    assert_eq!(offered(&inspect("Main.T101", None)), ["Main.LT101"]);
+    assert_eq!(offered(&inspect("Cooling.T201", None)), Vec::<String>::new());
+    // Named by its name, the hidden transmitter is taken, as a binding that names it binds.
+    let named = inspect("Main.T101", Some(json!({"dependencies": {"LevelInstrument": "Main.LT102"}})));
+    assert_eq!(named["ok"], true, "a dependency may name a hidden instance: {named}");
+    let design = named["creates"][0]["text"].as_str().expect("the new plant.toml").to_string();
+    assert!(design.contains("LevelInstrument = \"Main.LT102\""), "{design}");
+    std::fs::write(root.join("plant.toml"), &design).expect("write plant.toml");
+    let kept = inspect("Main.T101", None);
+    assert_eq!(kept["dependencies"][0]["value"], "Main.LT102", "the dependency holds: {kept}");
+    assert_eq!(offered(&kept), ["Main.LT101"]);
+    std::fs::remove_dir_all(root).expect("remove the project");
+}
