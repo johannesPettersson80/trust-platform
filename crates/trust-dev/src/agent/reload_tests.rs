@@ -97,8 +97,20 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
         params["accept_broken_bindings"] = json!(true);
         params
     };
+    // Each call builds the program again, and an image's header holds its build time in Unix
+    // seconds and a checksum over it, so two builds differ when they fall in different seconds.
+    // Each request is compared with the image that its own call left on disk, read as soon as the
+    // call has answered: the endpoint records a request before it replies.
+    let image_on_disk = || {
+        use base64::Engine as _;
+        let image =
+            fs::read(root.join(trust_runtime::native::PROGRAM_IMAGE_FILE)).expect("the image");
+        json!(base64::engine::general_purpose::STANDARD.encode(image))
+    };
+    let mut built = Vec::new();
 
     let refused = call(&mut agent, 1, "runtime.reload", target.clone());
+    built.push(image_on_disk());
     assert!(
         refused["error"]["message"]
             .as_str()
@@ -107,6 +119,7 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
     );
 
     let reloaded = call(&mut agent, 2, "runtime.reload", accepting());
+    built.push(image_on_disk());
     assert_eq!(
         reloaded["result"]["reload"]["result"],
         json!({"status": "reloaded", "broken": broken_level()}),
@@ -114,6 +127,7 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
     );
 
     let looped = call(&mut agent, 3, "runtime.compile_reload", accepting());
+    built.push(image_on_disk());
     assert_eq!(looped["result"]["runtimeStatus"], json!("ok"), "{looped:#}");
     assert_eq!(
         looped["result"]["reload"]["result"]["broken"],
@@ -140,12 +154,15 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
             (json!("bytecode.reload"), json!(true)),
         ]
     );
-    let image = fs::read(root.join(trust_runtime::native::PROGRAM_IMAGE_FILE)).expect("the image");
-    use base64::Engine as _;
+    let carried: Vec<Value> = requests
+        .lock()
+        .expect("the request log")
+        .iter()
+        .map(|request| request["params"]["bytes"].clone())
+        .collect();
     assert_eq!(
-        requests.lock().expect("the request log")[0]["params"]["bytes"],
-        json!(base64::engine::general_purpose::STANDARD.encode(image)),
-        "the request carries the rebuilt program"
+        carried, built,
+        "each request carries the program that its own call rebuilt"
     );
     let _ = fs::remove_dir_all(&root);
 }
