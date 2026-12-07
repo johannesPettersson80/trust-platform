@@ -17,7 +17,7 @@ hmac = { version = "0.13.0", default-features = false }
 sha1 = { version = "0.11.0", default-features = false }
 # The `id` of a second client's request, which the busy reply answers; without std.
 serde = { version = "1.0.229", default-features = false, features = ["derive", "alloc"] }
-serde_json = { version = "1.0.152", default-features = false, features = ["alloc"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["alloc"] }
 # The control link's frames and peers, and the monotonic clock reading the link's stall rule takes.
 trust-runtime-core.workspace = true
 # The line framing every control link over a byte stream shares (specification 34 PORT-05), and the

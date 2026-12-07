@@ -96,7 +96,7 @@ socket2 = "0.6.5"
 
 # Serialization
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.152"
+serde_json = "1.0.157"
 schemars = "1.2.1"
 num-bigint = "0.4.6"
 toml = "1.1.8"
