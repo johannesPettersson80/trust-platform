@@ -380,7 +380,7 @@ END_TEST_PROGRAM
 TEST_PROGRAM plcopen_motion_single_axis_error_constants_resolve
 VAR
     Constants : MC_Constants;
-    ErrorCodes : ARRAY[1..13] OF WORD;
+    ErrorCodes : ARRAY[1..14] OF WORD;
     I : INT;
     J : INT;
 END_VAR
@@ -394,6 +394,7 @@ ASSERT_EQUAL(WORD#16#0102, Constants.mcERR_GroupDisabled);
 ASSERT_EQUAL(WORD#16#0103, Constants.mcERR_GroupNotReady);
 ASSERT_EQUAL(WORD#16#0104, Constants.mcERR_NotHomed);
 ASSERT_EQUAL(WORD#16#0105, Constants.mcERR_NotPowered);
+ASSERT_EQUAL(WORD#16#0106, Constants.mcERR_AxisChanged);
 ASSERT_EQUAL(WORD#16#0200, Constants.mcERR_BackendFault);
 ASSERT_EQUAL(WORD#16#0300, Constants.mcERR_KinematicNoSolution);
 ASSERT_EQUAL(WORD#16#0301, Constants.mcERR_KinematicSingularity);
@@ -413,9 +414,10 @@ ErrorCodes[10] := Constants.mcERR_KinematicNoSolution;
 ErrorCodes[11] := Constants.mcERR_KinematicSingularity;
 ErrorCodes[12] := Constants.mcERR_QueueFull;
 ErrorCodes[13] := Constants.mcERR_NotSupported;
+ErrorCodes[14] := Constants.mcERR_AxisChanged;
 
-FOR I := 1 TO 13 DO
-    FOR J := I + 1 TO 13 DO
+FOR I := 1 TO 14 DO
+    FOR J := I + 1 TO 14 DO
         ASSERT_TRUE(ErrorCodes[I] <> ErrorCodes[J]);
     END_FOR
 END_FOR
