@@ -168,6 +168,7 @@ impl WebIdeState {
                 content: content.clone(),
                 version: 1,
                 opened_by: BTreeSet::new(),
+                last_save: None,
             });
         if entry.content != content {
             entry.content = content;
@@ -257,6 +258,7 @@ impl WebIdeState {
                     content: text.clone(),
                     version: 1,
                     opened_by: BTreeSet::new(),
+                    last_save: None,
                 });
             if entry.content != text {
                 entry.content = text;

@@ -1,6 +1,8 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod save_contract;
+
 fn project_dir(name: &str) -> PathBuf {
     let path = trust_test_support::unique_temp_path(&format!("trust-runtime-web-ide-{name}"));
     let _ = std::fs::remove_dir_all(&path);
@@ -188,6 +190,7 @@ fn collaborative_conflict_detected_with_expected_version() {
             &s1.token,
             "main.st",
             doc1.version,
+            None,
             "PROGRAM Main\nVAR\nA : INT;\nEND_VAR\nEND_PROGRAM\n".to_string(),
             true,
         )
@@ -199,6 +202,7 @@ fn collaborative_conflict_detected_with_expected_version() {
             &s2.token,
             "main.st",
             doc2.version,
+            None,
             "PROGRAM Main\nVAR\nB : INT;\nEND_VAR\nEND_PROGRAM\n".to_string(),
             true,
         )
@@ -228,7 +232,14 @@ fn an_oversized_source_is_refused_before_writing() {
 
     let too_large = "X".repeat(MAX_FILE_BYTES + 1);
     let err = state
-        .apply_source(&session.token, "main.st", snapshot.version, too_large, true)
+        .apply_source(
+            &session.token,
+            "main.st",
+            snapshot.version,
+            None,
+            too_large,
+            true,
+        )
         .expect_err("oversized payload should fail");
     assert_eq!(err.kind(), IdeErrorKind::TooLarge);
     assert_eq!(
@@ -615,6 +626,7 @@ fn io_text_edits_preserve_secrets_and_reject_stale_versions_and_aliases() {
             &session.token,
             "io.toml",
             snapshot.version,
+            None,
             snapshot.content.replace("localhost:1883", "localhost:1884"),
             true,
         )
@@ -629,6 +641,7 @@ fn io_text_edits_preserve_secrets_and_reject_stale_versions_and_aliases() {
             &session.token,
             "io.toml",
             snapshot.version,
+            None,
             snapshot.content.replace("before", "after"),
             true,
         )
@@ -648,6 +661,7 @@ fn io_text_edits_preserve_secrets_and_reject_stale_versions_and_aliases() {
             &session.token,
             "io.toml",
             snapshot.version,
+            None,
             snapshot.content,
             true,
         )

@@ -2,7 +2,8 @@
 // runtime of their own (serve-example.mjs, fixture web-ide). Each test makes a file of its own at
 // the project's top and deletes it. The test holds the answer of the file's first save, as a slow
 // link to a remote runtime does: the server writes the file at once, and the browser hears of it
-// when the test lets the answer through. Meanwhile the user types on.
+// when the test lets the answer through, or never when the answer is lost. Meanwhile the user types
+// on.
 import { expect, test } from "@playwright/test";
 
 const IDE = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488)}/ide`;
@@ -108,6 +109,71 @@ async function recordSaveEnds(page, path) {
       });
     });
   }, path);
+}
+
+/** Loses the answer of the browser's first save of a file, as a slow or broken link to a remote
+ * runtime does: the server writes the file, and the browser hears nothing of it. With `how`
+ * "timeout" the answer is held past the browser's 6 s limit until `release()`; with "link" the
+ * connection resets. `written` gives the save's request and the version that the server wrote;
+ * `requests` lists the body of each save. Later saves pass. */
+async function loseFirstSaveAnswer(page, how) {
+  let letGo;
+  const released = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  let lose;
+  const written = new Promise((resolve) => {
+    lose = resolve;
+  });
+  const requests = [];
+  await page.route(
+    (url) => url.pathname === "/api/ide/file",
+    async (route) => {
+      const request = route.request();
+      if (request.method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      requests.push(request.postDataJSON());
+      if (requests.length > 1) {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      lose({ body: requests[0], version: (await response.json()).result.version });
+      if (how === "link") {
+        await route.abort("connectionreset");
+        return;
+      }
+      await released;
+      // The browser has given the request up: the answer reaches nobody.
+      await route.fulfill({ response }).catch(() => {});
+    },
+  );
+  return { written, requests, release: () => letGo() };
+}
+
+/** Records each text that the status line shows from now on, in `window.statusLines`. */
+async function recordStatusLines(page) {
+  await page.evaluate(() => {
+    window.statusLines = [];
+    const status = document.querySelector("#statusText");
+    new MutationObserver(() => window.statusLines.push(status.textContent)).observe(status, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+}
+
+/** Waits until the status line has shown `text`. */
+async function expectStatusShown(page, text) {
+  await expect.poll(() => page.evaluate(() => window.statusLines), { timeout: 15_000 }).toContain(text);
+}
+
+/** The conflicts that the status line has shown. */
+function conflictsShown(page) {
+  return page.evaluate(() => window.statusLines.filter((line) => line.startsWith("Save conflict")));
 }
 
 /** Whether the tab `path` shows unsaved changes, and the file's draft. */
@@ -264,14 +330,146 @@ test("a save asked for while another is under way waits for it and carries the v
 
     await expect.poll(() => save.requests.length, { timeout: 15_000 }).toBe(2);
     expect(save.requests[1]).toEqual({
-      body: { path, expected_version: first.version, content: typed },
+      body: { path, expected_version: first.version, save_id: expect.any(String), content: typed },
       whileHeld: false,
     });
+    // Each save carries an id of its own (checklist G488).
+    expect(save.requests[1].body.save_id).not.toBe(first.body.save_id);
     await expect.poll(() => fileText(page, path), { timeout: 15_000 }).toBe(typed);
     await expect.poll(() => unsavedState(page, path), { timeout: 15_000 }).toEqual({ dot: false, draft: null });
     const badges = await page.evaluate(() => window.badges);
     expect(badges.filter((badge) => /conflict|failed/.test(badge))).toEqual([]);
     expect(await page.evaluate(() => state.lastFailedAction ?? null)).toBeNull();
+  } finally {
+    save?.release();
+    await api(page, "/api/ide/fs/delete", { path });
+  }
+});
+
+test("a save written while its answer was lost to the time limit is sent again, and the tab's next save is no conflict", async ({ page }) => {
+  const path = "save-timeout-probe.st";
+  await start(page);
+  await createFile(page, path);
+  let save;
+  try {
+    save = await loseFirstSaveAnswer(page, "timeout");
+    await recordStatusLines(page);
+    await type(page, "PROGRAM SaveTimeoutProbe\n");
+    // 800 ms after the last key the IDE saves the file: the server writes it, and after 6 s the
+    // browser gives the save up.
+    const first = await save.written;
+    await expectStatusShown(page, "Save failed: request timeout after 6000ms");
+    expect(await fileText(page, path)).toBe(first.body.content);
+    save.release();
+
+    // The user types on. The next save sends the lost one again, unchanged and with its id, which
+    // the server answers with the version that it wrote, and then the tab's text with that version.
+    // Until 7 December 2026 (checklist G488) it sent the tab's text with the version that the lost
+    // save had replaced, and the server refused it as a conflict with that save.
+    await page.keyboard.type("END_PROGRAM\n");
+    const typed = await tabText(page, path);
+    await expectStatusShown(page, `Saved ${path}`);
+    await expect.poll(() => fileText(page, path), { timeout: 15_000 }).toBe(typed);
+    expect(save.requests[1]).toEqual(first.body);
+    expect(save.requests[2]).toMatchObject({ path, expected_version: first.version, content: typed });
+    expect(save.requests[2].save_id).not.toBe(first.body.save_id);
+    await expect.poll(() => unsavedState(page, path), { timeout: 15_000 }).toEqual({ dot: false, draft: null });
+    await page.screenshot({ path: test.info().outputPath("saved-after-lost-answer.png") });
+
+    // The lost save is settled: the save after the next one goes alone.
+    await page.keyboard.type("(* one more line *)\n");
+    const more = await tabText(page, path);
+    await expect.poll(() => fileText(page, path), { timeout: 15_000 }).toBe(more);
+    expect(save.requests).toHaveLength(4);
+    expect(await conflictsShown(page)).toEqual([]);
+  } finally {
+    save?.release();
+    await api(page, "/api/ide/fs/delete", { path });
+  }
+});
+
+test("a save written while the link dropped is sent again, and the tab's next save is no conflict", async ({ page }) => {
+  const path = "save-link-probe.st";
+  await start(page);
+  await createFile(page, path);
+  let save;
+  try {
+    save = await loseFirstSaveAnswer(page, "link");
+    await recordStatusLines(page);
+    await type(page, "PROGRAM SaveLinkProbe\n");
+    const first = await save.written;
+    // The browser's request fails as the connection resets, after the server wrote the file.
+    await expectStatusShown(page, "Save failed: Failed to fetch");
+    expect(await fileText(page, path)).toBe(first.body.content);
+    // The IDE counts itself offline, and online again once a request of its own is answered.
+    await expect.poll(() => page.evaluate(() => state.online), { timeout: 15_000 }).toBe(true);
+
+    await page.keyboard.type("END_PROGRAM\n");
+    const typed = await tabText(page, path);
+    await expect.poll(() => fileText(page, path), { timeout: 15_000 }).toBe(typed);
+    expect(save.requests[1]).toEqual(first.body);
+    expect(save.requests[2]).toMatchObject({ path, expected_version: first.version, content: typed });
+    await expect.poll(() => unsavedState(page, path), { timeout: 15_000 }).toEqual({ dot: false, draft: null });
+    expect(await conflictsShown(page)).toEqual([]);
+  } finally {
+    save?.release();
+    await api(page, "/api/ide/fs/delete", { path });
+  }
+});
+
+test("Retry after a save whose answer was lost to the time limit saves without a conflict", async ({ page }) => {
+  const path = "save-retry-probe.st";
+  await start(page);
+  await createFile(page, path);
+  let save;
+  try {
+    save = await loseFirstSaveAnswer(page, "timeout");
+    await recordStatusLines(page);
+    await type(page, "PROGRAM SaveRetryProbe\n");
+    const first = await save.written;
+    await expectStatusShown(page, "Save failed: request timeout after 6000ms");
+    save.release();
+    const text = await tabText(page, path);
+
+    // The user asks for the failed save again. Until 7 December 2026 (checklist G488) the server
+    // refused it as a conflict with its own write.
+    await page.locator("#retryActionBtn").click();
+    await expectStatusShown(page, `Saved ${path}`);
+    expect(save.requests[1]).toEqual(first.body);
+    expect(await fileText(page, path)).toBe(text);
+    await expect.poll(() => unsavedState(page, path), { timeout: 15_000 }).toEqual({ dot: false, draft: null });
+    expect(await conflictsShown(page)).toEqual([]);
+  } finally {
+    save?.release();
+    await api(page, "/api/ide/fs/delete", { path });
+  }
+});
+
+test("text deleted after a save whose answer was lost is saved, though the tab held it before that save", async ({ page }) => {
+  const path = "save-revert-probe.st";
+  await start(page);
+  await createFile(page, path);
+  let save;
+  try {
+    save = await loseFirstSaveAnswer(page, "timeout");
+    await recordStatusLines(page);
+    await type(page, "PROGRAM SaveRevertProbe\n");
+    const first = await save.written;
+    await expectStatusShown(page, "Save failed: request timeout after 6000ms");
+    save.release();
+
+    // The user deletes the text again: the tab holds the empty text that it held before the lost
+    // save, but the file holds the lost save's text. The tab shows unsaved changes and saves: the
+    // lost save, sent again, and then the empty text. Until 7 December 2026 (checklist G488) the
+    // tab counted the empty text as saved and saved nothing, and the file kept the deleted text.
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Delete");
+    expect(await tabText(page, path)).toBe("");
+    await expect.poll(() => fileText(page, path), { timeout: 15_000 }).toBe("");
+    expect(save.requests[1]).toEqual(first.body);
+    expect(save.requests[2]).toMatchObject({ path, expected_version: first.version, content: "" });
+    await expect.poll(() => unsavedState(page, path), { timeout: 15_000 }).toEqual({ dot: false, draft: null });
+    expect(await conflictsShown(page)).toEqual([]);
   } finally {
     save?.release();
     await api(page, "/api/ide/fs/delete", { path });

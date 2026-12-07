@@ -152,6 +152,7 @@ impl WebIdeState {
                             content: updated.clone(),
                             version: 1,
                             opened_by: BTreeSet::new(),
+                            last_save: None,
                         });
                 entry.content = updated;
                 entry.version = entry.version.saturating_add(1);
