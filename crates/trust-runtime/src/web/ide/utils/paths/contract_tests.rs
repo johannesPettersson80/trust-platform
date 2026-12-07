@@ -192,6 +192,78 @@ fn source_read_missing_file_is_not_found() {
 }
 
 #[test]
+fn source_read_refuses_a_folder_as_not_found() {
+    // Specification 11, 6.8.1e: "a path that is not a regular file, such as a folder, a named pipe
+    // or a device, returns `not_found` without being opened". Wrong behaviour: a folder answered
+    // with another kind of error.
+    let fixture = TempPath::new("read-folder");
+    let folder = fixture.root.join("folder.st");
+    std::fs::create_dir_all(&folder).expect("create the folder");
+    assert_eq!(
+        read_source_with_limit(&folder, 100).unwrap_err().kind(),
+        IdeErrorKind::NotFound
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn source_read_answers_a_named_pipe_at_once_as_not_found() {
+    // Specification 11, 6.8.1e: a named pipe returns `not_found` without being opened, "so that no
+    // request waits in the read of a pipe". Wrong behaviour: opening the pipe, which waits for a
+    // writer that never comes.
+    let fixture = TempPath::new("read-pipe");
+    let pipe = fixture.root.join("pipe.st");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo makes the pipe");
+    let (answered, answer) = std::sync::mpsc::channel();
+    let read_path = pipe.clone();
+    std::thread::spawn(move || {
+        let _ =
+            answered.send(read_source_with_limit(&read_path, 100).map_err(|error| error.kind()));
+    });
+    let Ok(result) = answer.recv_timeout(std::time::Duration::from_secs(10)) else {
+        // The read waits in the pipe: a writer that comes and goes lets its thread end.
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+        panic!("the read opened the pipe");
+    };
+    assert_eq!(result, Err(IdeErrorKind::NotFound));
+}
+
+#[cfg(unix)]
+#[test]
+fn source_read_refuses_a_file_over_the_limit_without_opening_it() {
+    // Specification 11, 6.8.1e: "a file over the limit returns `too_large` without being read".
+    // Only root may open this 3-byte file, so a read that opens it before comparing its size with
+    // the limit of 2 fails, with `not_found`; for root the answer is `too_large` either way. Wrong
+    // behaviour: opening the file, and reading it whole, before its size is compared.
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = TempPath::new("read-unopened");
+    let path = fixture.root.join("main.st");
+    std::fs::write(&path, "åx").expect("write source");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
+        .expect("make the file unreadable");
+    let error = read_source_with_limit(&path, 2).expect_err("too large");
+    assert_eq!(error.kind(), IdeErrorKind::TooLarge);
+    assert!(error.to_string().contains("3 > 2 bytes"), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn source_read_takes_one_byte_over_the_limit_from_a_file_longer_than_its_checked_size() {
+    // Specification 11, 6.8.1e: "A read takes at most one byte more than the limit, so a file that
+    // grows after the check is refused as well." Linux gives /proc/self/status the size 0 and more
+    // than 16 bytes when it is read, as a file that grew after the check: the read stops at 17
+    // bytes and refuses the file. Wrong behaviour: trusting the checked size, which returns the
+    // text over the limit, or reading the file whole, which reports its whole length.
+    let error = read_source_with_limit(Path::new("/proc/self/status"), 16).expect_err("too large");
+    assert_eq!(error.kind(), IdeErrorKind::TooLarge);
+    assert!(error.to_string().contains("(17 > 16 bytes)"), "{error}");
+}
+
+#[test]
 fn known_project_templates_have_expected_primary_pou() {
     assert!(project_template_source("blinky", "ignored").contains("PROGRAM Main"));
     assert!(project_template_source("pid_loop", "ignored").contains("pid : PID_FB;"));

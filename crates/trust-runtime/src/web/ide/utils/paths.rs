@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Read;
 use std::time::UNIX_EPOCH;
 
 pub(in crate::web::ide) fn normalize_source_path(path: &str) -> Result<String, IdeError> {
@@ -133,23 +134,44 @@ pub(in crate::web::ide) fn source_fingerprint(path: &Path) -> Result<SourceFinge
     })
 }
 
+/// The text of the project file at `path`, read only when it is a regular file of at most
+/// `max_file_bytes` bytes (specification 11, 6.8.1e). Its metadata is checked before the file is
+/// opened: a larger file is refused without being read, and a folder, a named pipe or a device
+/// without being opened, so that no request waits for a pipe's writer. The read takes at most one
+/// byte more than the limit, which refuses a file that grew after the check.
 pub(in crate::web::ide) fn read_source_with_limit(
     path: &Path,
     max_file_bytes: usize,
 ) -> Result<String, IdeError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
-    if text.len() > max_file_bytes {
-        return Err(IdeError::new(
-            IdeErrorKind::TooLarge,
-            format!(
-                "source file exceeds limit ({} > {} bytes)",
-                text.len(),
-                max_file_bytes
-            ),
+    let not_found = || IdeError::new(IdeErrorKind::NotFound, "source file not found");
+    let metadata = std::fs::metadata(path).map_err(|_| not_found())?;
+    if !metadata.is_file() {
+        return Err(not_found());
+    }
+    if metadata.len() > max_file_bytes as u64 {
+        return Err(source_too_large(metadata.len(), max_file_bytes));
+    }
+    let file = std::fs::File::open(path).map_err(|_| not_found())?;
+    let mut bytes = Vec::new();
+    (&file)
+        .take((max_file_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| not_found())?;
+    if bytes.len() > max_file_bytes {
+        let size = file.metadata().map_or(0, |grown| grown.len());
+        return Err(source_too_large(
+            size.max(bytes.len() as u64),
+            max_file_bytes,
         ));
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|_| not_found())
+}
+
+fn source_too_large(size: u64, max_file_bytes: usize) -> IdeError {
+    IdeError::new(
+        IdeErrorKind::TooLarge,
+        format!("source file exceeds limit ({size} > {max_file_bytes} bytes)"),
+    )
 }
 
 pub(in crate::web::ide) fn project_template_source(template: &str, _project_name: &str) -> String {

@@ -240,6 +240,94 @@ fn an_oversized_source_is_refused_before_writing() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+/// Specification 11, 6.8.1e: "a write to a file that a read refuses changes nothing". The project's
+/// file is one byte over the IDE's limit, so the IDE neither opens it nor writes over it. Catches a
+/// write that reads the large file whole and then replaces it.
+#[test]
+fn a_write_to_a_file_over_the_limit_changes_nothing() {
+    let project = project_dir("write-over-limit");
+    let large = format!("(*{}*)", "x".repeat(MAX_FILE_BYTES - 3));
+    assert_eq!(large.len(), MAX_FILE_BYTES + 1);
+    write_source(&project, "main.st", &large);
+
+    let state = WebIdeState::new(Some(project.clone()));
+    let session = state
+        .create_session(IdeRole::Editor)
+        .expect("create editor session");
+    let opening = state
+        .open_source(&session.token, "main.st")
+        .expect_err("the IDE does not open the file");
+    assert_eq!(opening.status_code(), 413);
+    let writing = state
+        .apply_source(
+            &session.token,
+            "main.st",
+            1,
+            "PROGRAM Main\nEND_PROGRAM\n".to_string(),
+            true,
+        )
+        .expect_err("the IDE does not write over the file");
+    assert_eq!(writing.status_code(), 413);
+    assert_eq!(
+        std::fs::read_to_string(project.join("main.st")).expect("read the source"),
+        large,
+        "the file is unchanged"
+    );
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Specification 11, 6.8.1e: a path that is not a regular file "returns `not_found` without being
+/// opened, so that no request waits in the read of a pipe". Opening, writing and formatting a named
+/// pipe of the project each answer at once. Catches a request that opens the pipe, which waits for
+/// a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_of_the_project_is_answered_at_once() {
+    type Request = fn(&WebIdeState, &str) -> Result<(), IdeError>;
+    let project = project_dir("named-pipe");
+    write_source(&project, "main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let pipe = project.join("pipe.st");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo makes the pipe");
+
+    let state = Arc::new(WebIdeState::new(Some(project.clone())));
+    let session = state
+        .create_session(IdeRole::Editor)
+        .expect("create editor session");
+    let requests: [(&str, Request); 3] = [
+        ("open", |state, token| {
+            state.open_source(token, "pipe.st").map(drop)
+        }),
+        ("write", |state, token| {
+            state
+                .apply_source(token, "pipe.st", 1, "x".to_string(), true)
+                .map(drop)
+        }),
+        ("format", |state, token| {
+            state.format_source(token, "pipe.st", None).map(drop)
+        }),
+    ];
+    for (name, request) in requests {
+        let (answered, answer) = std::sync::mpsc::channel();
+        let (state, token) = (Arc::clone(&state), session.token.clone());
+        std::thread::spawn(move || {
+            let _ = answered.send(request(&state, &token).map_err(|error| error.status_code()));
+        });
+        let Ok(result) = answer.recv_timeout(std::time::Duration::from_secs(10)) else {
+            // The request waits in the pipe: a writer that comes and goes lets its thread end.
+            drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+            panic!("the {name} request opened the pipe");
+        };
+        assert_eq!(result, Err(404), "{name}");
+    }
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
 #[test]
 fn diagnostics_hover_and_completion_contracts_are_exposed() {
     let project = project_dir("analysis");
@@ -518,6 +606,42 @@ fn workspace_search_respects_include_and_exclude_globs() {
         .workspace_search(&session.token, "Main", Some("["), None, 10)
         .expect_err("invalid include glob should fail");
     assert_eq!(invalid.kind(), IdeErrorKind::InvalidInput);
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Specification 11, 6.8.1e: "Workspace search passes over the files that a read refuses", and a
+/// read admits a file whose length is the limit. Two data files hold the searched word: one of
+/// exactly the limit, and one a byte over it. Catches a search that reads every file of the project
+/// whole, here a hit in the file that the IDE does not open, and a limit taken one byte short.
+#[test]
+fn workspace_search_passes_over_a_file_over_the_limit() {
+    let project = project_dir("search-over-limit");
+    write_source(
+        &project,
+        "main.st",
+        "PROGRAM Main\n  needle := 1;\nEND_PROGRAM\n",
+    );
+    write_source(
+        &project,
+        "data/exact.txt",
+        &format!("needle{}", "x".repeat(MAX_FILE_BYTES - 6)),
+    );
+    write_source(
+        &project,
+        "data/over.txt",
+        &format!("needle{}", "x".repeat(MAX_FILE_BYTES - 5)),
+    );
+
+    let state = WebIdeState::new(Some(project.clone()));
+    let session = state
+        .create_session(IdeRole::Editor)
+        .expect("create editor session");
+    let hits = state
+        .workspace_search(&session.token, "needle", None, None, 50)
+        .expect("search the project");
+    let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert_eq!(paths, ["data/exact.txt", "main.st"]);
 
     let _ = std::fs::remove_dir_all(project);
 }

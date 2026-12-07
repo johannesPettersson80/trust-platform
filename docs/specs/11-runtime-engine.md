@@ -6721,7 +6721,18 @@ and sort tree siblings by name. Source enumeration includes only `.st` files
 and does not follow a path outside the selected root.
 
 Reads decode UTF-8 and admit a file whose exact byte length equals the
-configured limit; one byte over returns `too_large`. Fingerprints contain exact
+configured limit; one byte over returns `too_large`. The IDE checks a project
+file before it opens it: a file over the limit returns `too_large` without
+being read, and a path that is not a regular file, such as a folder, a named
+pipe or a device, returns `not_found` without being opened, so that no request
+waits in the read of a pipe. A read takes at most one byte more than the limit,
+so a file that grows after the check is refused as well. Opening, formatting
+and analysing a file read it in this way, and so does a write, which reads the
+file's current text first: a write to a file that a read refuses changes
+nothing. Workspace search passes over the files that a read refuses. (7
+December 2026, checklist G482: these requests read a file whole before they
+compared its size with the limit, search read every file of the project whole,
+and a named pipe held a request until a writer came.) Fingerprints contain exact
 byte length and the filesystem modification time in Unix-epoch milliseconds.
 Glob inputs are trimmed; absent or blank input disables that filter, malformed
 syntax returns `invalid_input`, and a valid pattern is preserved as the

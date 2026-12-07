@@ -8,18 +8,7 @@ impl WebIdeState {
     ) -> Result<IdeFileSnapshot, IdeError> {
         let normalized = normalize_workspace_file_path(path)?;
         let source_path = self.resolve_source_path(&normalized)?;
-        let disk_content = std::fs::read_to_string(&source_path)
-            .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
-        if disk_content.len() > self.limits.max_file_bytes {
-            return Err(IdeError::new(
-                IdeErrorKind::TooLarge,
-                format!(
-                    "source file exceeds limit ({} > {} bytes)",
-                    disk_content.len(),
-                    self.limits.max_file_bytes
-                ),
-            ));
-        }
+        let disk_content = read_source_with_limit(&source_path, self.limits.max_file_bytes)?;
 
         let now = (self.now)();
         let mut guard = self
@@ -88,8 +77,9 @@ impl WebIdeState {
 
         let normalized = normalize_workspace_file_path(path)?;
         let source_path = self.resolve_source_path(&normalized)?;
-        let disk_content = std::fs::read_to_string(&source_path)
-            .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
+        // A write reads the file's current text as the IDE opens it, so it changes nothing in a
+        // file that the IDE does not open (specification 11, 6.8.1e).
+        let disk_content = read_source_with_limit(&source_path, self.limits.max_file_bytes)?;
 
         let now = (self.now)();
         let mut guard = self
@@ -178,8 +168,7 @@ impl WebIdeState {
             content
         } else {
             let source_path = self.resolve_source_path(&normalized)?;
-            std::fs::read_to_string(&source_path)
-                .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?
+            read_source_with_limit(&source_path, self.limits.max_file_bytes)?
         };
         if current.len() > self.limits.max_file_bytes {
             return Err(IdeError::new(

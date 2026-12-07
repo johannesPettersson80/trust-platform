@@ -227,13 +227,12 @@ impl WebIdeState {
         for (index, rel_path) in files.iter().enumerate() {
             let normalized = normalize_source_path(rel_path)?;
             let disk_path = self.resolve_source_path(&normalized)?;
-            let mut text = std::fs::read_to_string(&disk_path)
-                .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
-            if let Some((override_path, override_text)) = content_override
-                && normalized == override_path
-            {
-                text = override_text.to_string();
-            }
+            let text = match content_override {
+                Some((override_path, override_text)) if normalized == override_path => {
+                    override_text.to_string()
+                }
+                _ => read_source_with_limit(&disk_path, self.limits.max_file_bytes)?,
+            };
             if text.len() > self.limits.max_file_bytes {
                 return Err(IdeError::new(
                     IdeErrorKind::TooLarge,
