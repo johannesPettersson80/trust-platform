@@ -24,9 +24,11 @@ package "Reusable Library Packages\n(libraries/plcopen_motion/*)" {
 
 package "Shared Internal ST Kernels" {
   component "Axis Kernel\nplcopen_motion_single_axis_internal_kernel.st" as axisKernel
+  component "Axis Commands\nplcopen_motion_single_axis_internal_commands.st" as axisCommands
   component "Synchronization Support\nplcopen_motion_synchronization_support.st" as syncSupport
   component "Group Kernel\nplcopen_motion_coordinated_motion_support.st" as groupKernel
   component "Homing Support\nplcopen_motion_homing_support.st" as homeSupport
+  component "Homing Commands\nplcopen_motion_homing_commands.st" as homeCommands
 }
 
 package "Internal State Carriers\n(non-public)" {
@@ -58,15 +60,21 @@ logs --> homing
 logs --> oop
 
 single --> axisKernel
+single --> axisCommands
+axisKernel --> axisCommands
 sync --> syncSupport
 oop --> single
 oop --> sync
 syncSupport --> axisKernel
 group --> groupKernel
 homing --> homeSupport
+homing --> homeCommands
+homeCommands --> homeSupport
+homeCommands --> axisKernel
 homeSupport --> axisKernel
 
 axisKernel --> axisStore
+axisCommands --> axisStore
 syncSupport --> syncStore
 groupKernel --> groupStore
 homeSupport --> homeStore
