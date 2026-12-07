@@ -93,7 +93,12 @@ function scheduleAutoCompletionTrigger() {
     completionTriggerTimer = null;
   }
   completionTriggerTimer = setTimeout(() => {
-    startCompletion();
+    // The list opens only in the editor that still has the keyboard. The user may have moved on
+    // meanwhile, to the command palette or a dialog, whose keys stay there (specification 11,
+    // "Unified Web IDE editor save contract"; checklist G498).
+    if (state.editorView?.hasTextFocus()) {
+      startCompletion();
+    }
   }, 120);
 }
 

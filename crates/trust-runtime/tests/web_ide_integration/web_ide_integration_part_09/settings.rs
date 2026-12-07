@@ -428,3 +428,118 @@ fn settings_reset_removes_empty_control_and_mesh_tokens() {
 
     let _ = std::fs::remove_dir_all(project);
 }
+
+/// The Hardware tab saves a communication link's fields through `POST /api/ide/runtime-toml/edit`
+/// (specification 11, "Unified Web IDE hardware and settings interaction contract"): the runtime
+/// sets the keys in the text that the tab read, keeping every other line and comment, refuses a
+/// result that is not a valid runtime.toml, and writes nothing. Until 7 December 2026 (checklist
+/// G491) the tab edited the text in JavaScript and, in a runtime's IDE, posted it with no version,
+/// which `/api/ide/file` refused, so no link change was ever saved there.
+#[test]
+fn runtime_toml_edit_sets_link_keys_in_place_writes_nothing_and_refuses_an_invalid_result() {
+    let project = make_project("runtime-toml-edit");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let (_, session) = request_json(
+        "POST",
+        &format!("{base}/api/ide/session"),
+        Some(json!({ "role": "editor" })),
+        &[],
+    );
+    let token = session
+        .get("result")
+        .and_then(|v| v.get("token"))
+        .and_then(Value::as_str)
+        .expect("session token");
+    let text = r#"[bundle]
+version = 1
+
+[resource]
+name = "Cpu" # the PLC
+cycle_interval_ms = 100
+
+[runtime.control]
+mode = "production"
+debug_enabled = false
+
+[runtime.log]
+level = "info"
+
+[runtime.retain]
+mode = "none"
+save_interval_ms = 1000
+
+[runtime.watchdog]
+enabled = false
+timeout_ms = 5000
+action = "halt"
+
+[runtime.fault]
+policy = "halt"
+
+[runtime.web]
+enabled = true
+listen = "127.0.0.1:8080" # the HMI's address
+auth = "local"
+"#;
+    let edit = |body: Value, headers: &[(&str, &str)]| {
+        request_json(
+            "POST",
+            &format!("{base}/api/ide/runtime-toml/edit"),
+            Some(body),
+            headers,
+        )
+    };
+
+    let (status, edited) = edit(
+        json!({
+            "text": text,
+            "set": [
+                { "section": "runtime.web", "key": "listen", "value": "0.0.0.0:8080" },
+                { "section": "runtime.web", "key": "tls", "value": false },
+            ],
+        }),
+        &[("X-Trust-Ide-Session", token)],
+    );
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(
+        edited["result"]["text"],
+        text.replace(
+            "listen = \"127.0.0.1:8080\" # the HMI's address\nauth = \"local\"\n",
+            "listen = \"0.0.0.0:8080\" # the HMI's address\nauth = \"local\"\ntls = false\n"
+        )
+    );
+    assert!(
+        !project.join("runtime.toml").exists(),
+        "the edit writes nothing; the tab saves the text itself"
+    );
+
+    let (status, refused) = edit(
+        json!({
+            "text": text,
+            "set": [{ "section": "runtime.web", "key": "listen", "value": 8080 }],
+        }),
+        &[("X-Trust-Ide-Session", token)],
+    );
+    assert_eq!(status, 400, "a listen address that is a number: {refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("the edited runtime.toml is not valid")),
+        "{refused}"
+    );
+
+    let (status, refused) = edit(
+        json!({
+            "text": text,
+            "set": [{ "section": "runtime.web", "key": "listen", "value": null }],
+        }),
+        &[("X-Trust-Ide-Session", token)],
+    );
+    assert_eq!(status, 400, "a null value: {refused}");
+
+    let (status, _) = edit(json!({ "text": text, "set": [] }), &[]);
+    assert_eq!(status, 401, "the edit needs a session");
+
+    let _ = std::fs::remove_dir_all(project);
+}
