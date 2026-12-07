@@ -66,6 +66,12 @@ Settings:
   writes nothing. The settings panel uses it when an optional setting is emptied or reset: an
   empty Control Endpoint leaves the platform default, and an empty control or mesh token is
   removed instead of written as an empty string, which the runtime refuses.
+- `POST /api/ide/runtime-toml/edit` returns a `runtime.toml` text with keys set and removed, and
+  writes nothing. Its body is `{"text": …, "set": [{"section": "runtime.web", "key": "listen",
+  "value": "0.0.0.0:8080"}], "remove": [{"section": …, "key": …}]}`. Every other line and comment
+  stays, and an edit whose result is not a valid `runtime.toml` is refused. The Hardware tab saves a
+  communication link's fields this way and then writes the text with the version that it read, so
+  a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten.
 
 Build/test/validation:
 
@@ -103,6 +109,10 @@ save fail against your own earlier save (specification 11, "Unified Web IDE edit
 Until a tab's file holds the tab's text, the browser keeps the text as a draft. If you reload the
 IDE or open the file again before a save has written the draft, the IDE shows the draft as unsaved
 changes. A save that fails keeps the draft.
+
+A save that gets no answer, because the link to the runtime is slow or drops, says `Save failed` and
+keeps your text. The IDE sends that save again before the next one, so a save that the runtime had
+written after all is never reported as a conflict with your own save.
 
 **Format document** (in the command palette, `Ctrl+Shift+P`) changes the tab only when you have not
 typed in it or opened another tab while the format was under way. Otherwise your text stays as it is,

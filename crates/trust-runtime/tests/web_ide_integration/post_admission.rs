@@ -12,7 +12,7 @@ const TEXT: (&str, &str) = ("Content-Type", "text/plain");
 const FOREIGN_ORIGIN: (&str, &str) = ("Origin", "http://attacker.example");
 
 /// Every POST route of the Web IDE.
-const ROUTES: [&str; 23] = [
+const ROUTES: [&str; 24] = [
     "/api/ide/session",
     "/api/ide/io/config",
     "/api/ide/project/create",
@@ -31,6 +31,7 @@ const ROUTES: [&str; 23] = [
     "/api/ide/rename",
     "/api/ide/format",
     "/api/ide/runtime-toml/remove-key",
+    "/api/ide/runtime-toml/edit",
     "/api/ide/sync-status",
     "/api/ide/deploy",
     "/api/ide/build",
