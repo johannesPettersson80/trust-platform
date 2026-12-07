@@ -933,8 +933,10 @@ async function bootstrap() {
     await bootstrapSession();
     await loadPresenceModel();
     await bootstrapFiles();
-    await initWasmAnalysis();
-    syncDocumentsToWasm();
+    // The runtime answers diagnostics, hover, completion, highlights, definitions and references
+    // (specification 11, checklist G505); the browser engine serves Rename symbol alone until
+    // G505b, so the IDE does not wait for it.
+    initWasmAnalysis().then(() => syncDocumentsToWasm());
     await pollHealth();
     scheduleHealthPoll();
     scheduleTelemetryFlush();

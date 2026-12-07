@@ -289,19 +289,14 @@ async function gotoDefinitionAtCursor() {
     setStatus("Go to definition is available for .st files.");
     return;
   }
-  syncDocumentsToWasm();
-  if (!wasmClient) {
-    setStatus("WASM analysis not available.");
-    return;
-  }
-  const result = await wasmClient.definition(tab.path, position);
-  if (!result || !result.uri) {
+  const result = await askAnalysis("definition", tab, {position});
+  if (!result || !result.path) {
     setStatus("Definition not found.");
     return;
   }
-  await openFile(result.uri);
+  await openFile(result.path);
   jumpToRange(result.range);
-  setStatus(`Definition: ${result.uri}`);
+  setStatus(`Definition: ${result.path}`);
 }
 
 async function refreshReferencesAtPosition(position, {quiet = false} = {}) {
@@ -311,13 +306,7 @@ async function refreshReferencesAtPosition(position, {quiet = false} = {}) {
     renderReferences(state.references);
     return [];
   }
-  syncDocumentsToWasm();
-  if (!wasmClient) {
-    state.references = [];
-    renderReferences(state.references);
-    return [];
-  }
-  const result = await wasmClient.references(tab.path, position, true);
+  const result = await askAnalysis("references", tab, {position, include_declaration: true});
   state.references = Array.isArray(result) ? result : [];
   renderReferences(state.references);
   if (!quiet) {
@@ -367,7 +356,7 @@ async function renameSymbolAtCursor() {
   }
   syncDocumentsToWasm();
   if (!wasmClient) {
-    setStatus("WASM analysis not available.");
+    setStatus("Rename symbol is not available: the browser analysis did not load.");
     return;
   }
   const edits = await wasmClient.rename(tab.path, position, newName.trim());

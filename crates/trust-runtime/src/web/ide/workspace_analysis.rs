@@ -34,7 +34,7 @@ impl WebIdeState {
         content: Option<String>,
         position: Position,
         include_declaration: bool,
-    ) -> Result<Vec<IdeLocation>, IdeError> {
+    ) -> Result<Vec<IdeReference>, IdeError> {
         let normalized = normalize_source_path(path)?;
         let context = self.analysis_context(session_token, &normalized, content)?;
         let Some(file_id) = context.file_id_by_path.get(&normalized).copied() else {
@@ -334,7 +334,10 @@ impl WebIdeState {
         let entry = guard.analysis_cache.get_mut(session_token).ok_or_else(|| {
             IdeError::new(IdeErrorKind::Internal, "analysis cache missing for session")
         })?;
-        let active_text = entry.docs.get(&normalized).cloned().unwrap_or_default();
+        // The relevance follows the text that the request analysed: its own, or the saved one.
+        let active_text = content
+            .or_else(|| entry.docs.get(&normalized).cloned())
+            .unwrap_or_default();
         let mut result = entry
             .engine
             .completion(CompletionRequest {
@@ -345,5 +348,32 @@ impl WebIdeState {
             .map_err(map_analysis_error)?;
         apply_completion_relevance_contract(&mut result, &active_text, position, limit);
         Ok(result)
+    }
+
+    /// The places of `path` that name the symbol at `position`, its declaration among them, each
+    /// marked as a read or a write, in the order of the text; the session's analysis of the
+    /// project, with `content` as the text of `path` when it is given (specification 11, checklist
+    /// G505).
+    pub fn document_highlight(
+        &self,
+        session_token: &str,
+        path: &str,
+        content: Option<String>,
+        position: Position,
+    ) -> Result<Vec<DocumentHighlightItem>, IdeError> {
+        let normalized = normalize_source_path(path)?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
+        self.ensure_analysis_cache(&mut guard, session_token, &normalized, content.as_deref())?;
+        let uri = format!("memory:///{normalized}");
+        let entry = guard.analysis_cache.get_mut(session_token).ok_or_else(|| {
+            IdeError::new(IdeErrorKind::Internal, "analysis cache missing for session")
+        })?;
+        entry
+            .engine
+            .document_highlight(DocumentHighlightRequest { uri, position })
+            .map_err(map_analysis_error)
     }
 }

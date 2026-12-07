@@ -206,6 +206,13 @@ pub(super) struct IdeHoverRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct IdeDocumentHighlightRequest {
+    pub(super) path: String,
+    pub(super) content: Option<String>,
+    pub(super) position: IdePositionRequest,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct IdeCompletionRequest {
     pub(super) path: String,
     pub(super) content: Option<String>,

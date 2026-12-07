@@ -6727,6 +6727,32 @@ Frontend telemetry updates the same health snapshot; collaborative-presence
 functionality that is not implemented is reported explicitly as out of scope,
 not as an active collaboration session.
 
+The IDE in the browser takes its diagnostics, hover, completion, document
+highlights, go to definition and references from the runtime: `POST
+/api/ide/diagnostics`, `/api/ide/hover`, `/api/ide/completion`,
+`/api/ide/document-highlight`, `/api/ide/definition` and
+`/api/ide/references`. Each takes the open file's `path` and its text as the
+editor holds it, saved or not, as `content`, and, but for diagnostics, a
+`position`; the runtime analyses that text with the other source files of the
+project as they are saved, open in a tab or not, whatever text an earlier
+request carried for them. Such a request writes nothing: the version that the
+file's next save carries stays the one that the editor read. The IDE has one
+of these requests under way at a time, since the runtime answers them one
+after another and admits only four requests with a body at once, saves and
+formats among them (section 6.9.7); a request that still waits when a newer
+one of its kind for the same file comes is not sent, and the newer one's
+answer serves both. A document highlight names a place of the open file that
+names the symbol at the position, and its access, `write` or `read`; a
+reference names its file, its range and `is_write` (specification 14, 6.3.2).
+(7 December 2026, checklist G505: the browser asked an analysis engine of its
+own, compiled to WebAssembly, which no released runtime carried, so a released
+IDE had none of these features; where the engine was present, it knew only the
+files open in tabs. The runtime's routes recorded a request's text as the
+file's, so that the next save was refused as a conflict, and kept it for the
+analysis of the other files; and the IDE sent a completion request for each
+letter typed, so that a format or a save sent meanwhile could be refused as
+busy.)
+
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.

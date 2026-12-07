@@ -69,9 +69,9 @@ impl WebIdeState {
                         }
                         cache.docs.insert(normalized.clone(), text.clone());
                         cache.fingerprints.insert(normalized.clone(), fingerprint);
-                        Self::upsert_tracked_document(guard, session_token, &normalized, text);
+                        Self::track_document(guard, session_token, &normalized, text);
                     } else if let Some(existing) = cache.docs.get(&normalized).cloned() {
-                        Self::upsert_tracked_document(guard, session_token, &normalized, existing);
+                        Self::track_document(guard, session_token, &normalized, existing);
                     }
                 }
 
@@ -95,51 +95,42 @@ impl WebIdeState {
                     now.saturating_add(ANALYSIS_CACHE_REFRESH_INTERVAL_SECS);
             }
 
-            if let Some(override_text) = content_override {
-                if override_text.len() > self.limits.max_file_bytes {
-                    return Err(IdeError::new(
-                        IdeErrorKind::TooLarge,
-                        format!(
-                            "source file exceeds limit ({} > {} bytes)",
-                            override_text.len(),
-                            self.limits.max_file_bytes
-                        ),
-                    ));
-                }
-                let Some(existing) = cache.docs.get_mut(active_path) else {
-                    return Err(IdeError::new(
-                        IdeErrorKind::NotFound,
-                        "analysis file not found in project context",
-                    ));
-                };
-                if existing != override_text {
-                    *existing = override_text.to_string();
-                    docs_changed = true;
-                }
-                Self::upsert_tracked_document(
-                    guard,
-                    session_token,
-                    active_path,
-                    override_text.to_string(),
-                );
-            } else if let Some(existing) = cache.docs.get(active_path).cloned() {
-                Self::upsert_tracked_document(guard, session_token, active_path, existing);
+            if let Some(override_text) = content_override
+                && override_text.len() > self.limits.max_file_bytes
+            {
+                return Err(IdeError::new(
+                    IdeErrorKind::TooLarge,
+                    format!(
+                        "source file exceeds limit ({} > {} bytes)",
+                        override_text.len(),
+                        self.limits.max_file_bytes
+                    ),
+                ));
             }
-
-            if !cache.docs.contains_key(active_path) {
+            let Some(saved) = cache.docs.get(active_path).cloned() else {
                 return Err(IdeError::new(
                     IdeErrorKind::NotFound,
                     "analysis file not found in project context",
                 ));
-            }
+            };
+            Self::track_document(guard, session_token, active_path, saved);
 
-            if docs_changed || !cache.engine_applied {
+            // A request's text is the analysis's text of its own file for that request alone; the
+            // other files are analysed as saved (specification 11, checklist G505).
+            let engine_override =
+                content_override.map(|text| (active_path.to_string(), text.to_string()));
+            if docs_changed || !cache.engine_applied || cache.engine_override != engine_override {
                 let documents = cache
                     .docs
                     .iter()
                     .map(|(path, text)| DocumentInput {
                         uri: format!("memory:///{path}"),
-                        text: text.clone(),
+                        text: match &engine_override {
+                            Some((override_path, override_text)) if override_path == path => {
+                                override_text.clone()
+                            }
+                            _ => text.clone(),
+                        },
                     })
                     .collect::<Vec<_>>();
                 cache
@@ -147,6 +138,7 @@ impl WebIdeState {
                     .replace_documents(documents)
                     .map_err(map_analysis_error)?;
                 cache.engine_applied = true;
+                cache.engine_override = engine_override;
             }
 
             Ok(())
@@ -155,25 +147,22 @@ impl WebIdeState {
         result
     }
 
-    fn upsert_tracked_document(
-        guard: &mut IdeStateInner,
-        session_token: &str,
-        path: &str,
-        content: String,
-    ) {
-        let entry = guard
+    /// Tracks `path` for the session; a file that no session tracks yet starts at version 1 with
+    /// `saved`, its text as read from disk. The analysis never changes the text or the version of a
+    /// tracked file: an open and a write compare it with the disk themselves, and a write moves
+    /// the version (specification 11: "a successful write increments it"; checklist G505: a
+    /// request's unsaved text moved it, so that the tab's next save was refused as a conflict).
+    fn track_document(guard: &mut IdeStateInner, session_token: &str, path: &str, saved: String) {
+        guard
             .documents
             .entry(path.to_string())
             .or_insert_with(|| IdeDocumentEntry {
-                content: content.clone(),
+                content: saved,
                 version: 1,
                 opened_by: BTreeSet::new(),
-            });
-        if entry.content != content {
-            entry.content = content;
-            entry.version = entry.version.saturating_add(1);
-        }
-        entry.opened_by.insert(session_token.to_string());
+            })
+            .opened_by
+            .insert(session_token.to_string());
     }
 
     pub(super) fn analysis_context(
@@ -227,13 +216,14 @@ impl WebIdeState {
         for (index, rel_path) in files.iter().enumerate() {
             let normalized = normalize_source_path(rel_path)?;
             let disk_path = self.resolve_source_path(&normalized)?;
-            let mut text = std::fs::read_to_string(&disk_path)
+            let saved = std::fs::read_to_string(&disk_path)
                 .map_err(|_| IdeError::new(IdeErrorKind::NotFound, "source file not found"))?;
-            if let Some((override_path, override_text)) = content_override
-                && normalized == override_path
-            {
-                text = override_text.to_string();
-            }
+            let text = match content_override {
+                Some((override_path, override_text)) if normalized == override_path => {
+                    override_text.to_string()
+                }
+                _ => saved.clone(),
+            };
             if text.len() > self.limits.max_file_bytes {
                 return Err(IdeError::new(
                     IdeErrorKind::TooLarge,
@@ -248,21 +238,8 @@ impl WebIdeState {
             db.set_source_text(file_id, text.clone());
             file_id_by_path.insert(normalized.clone(), file_id);
             path_by_file_id.insert(file_id, normalized.clone());
-            text_by_file.insert(file_id, text.clone());
-
-            let entry = guard
-                .documents
-                .entry(normalized.clone())
-                .or_insert_with(|| IdeDocumentEntry {
-                    content: text.clone(),
-                    version: 1,
-                    opened_by: BTreeSet::new(),
-                });
-            if entry.content != text {
-                entry.content = text;
-                entry.version = entry.version.saturating_add(1);
-            }
-            entry.opened_by.insert(session_token.to_string());
+            text_by_file.insert(file_id, text);
+            Self::track_document(guard, session_token, &normalized, saved);
         }
 
         Ok(AnalysisContext {

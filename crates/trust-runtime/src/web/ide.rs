@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use text_size::{TextRange, TextSize};
 use trust_hir::db::{FileId, SemanticDatabase, SourceDatabase};
 use trust_wasm_analysis::{
-    BrowserAnalysisEngine, CompletionItem, CompletionRequest, DiagnosticItem, DocumentInput,
-    HoverItem, HoverRequest, Position,
+    BrowserAnalysisEngine, CompletionItem, CompletionRequest, DiagnosticItem,
+    DocumentHighlightItem, DocumentHighlightRequest, DocumentInput, HoverItem, HoverRequest,
+    Position,
 };
 
 mod analysis_cache;
@@ -137,6 +138,15 @@ pub struct IdeRange {
 pub struct IdeLocation {
     pub path: String,
     pub range: IdeRange,
+}
+
+/// A place that names a symbol, and whether the code there writes the symbol (specification 11,
+/// checklist G505).
+#[derive(Debug, Clone, Serialize)]
+pub struct IdeReference {
+    pub path: String,
+    pub range: IdeRange,
+    pub is_write: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -329,6 +339,9 @@ struct IdeAnalysisCacheEntry {
     initialized: bool,
     next_refresh_at_secs: u64,
     engine_applied: bool,
+    /// The file whose text the engine holds as the last request carried it rather than as saved,
+    /// and that text; `docs` holds the saved text alone (specification 11, checklist G505).
+    engine_override: Option<(String, String)>,
 }
 
 impl Default for IdeAnalysisCacheEntry {
@@ -340,6 +353,7 @@ impl Default for IdeAnalysisCacheEntry {
             initialized: false,
             next_refresh_at_secs: 0,
             engine_applied: false,
+            engine_override: None,
         }
     }
 }

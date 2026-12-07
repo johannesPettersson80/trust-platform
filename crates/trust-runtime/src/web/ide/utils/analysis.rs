@@ -15,12 +15,13 @@ pub(in crate::web::ide) fn map_definition_location(
 pub(in crate::web::ide) fn map_reference_location(
     context: &AnalysisContext,
     reference: trust_ide::Reference,
-) -> Option<IdeLocation> {
+) -> Option<IdeReference> {
     let path = context.path_by_file_id.get(&reference.file_id)?.clone();
     let text = context.text_by_file.get(&reference.file_id)?;
-    Some(IdeLocation {
+    Some(IdeReference {
         path,
         range: text_range_to_ide_range(text, reference.range),
+        is_write: reference.is_write(),
     })
 }
 
