@@ -66,6 +66,7 @@ fn web_ide_in_process_apply_budget() {
                 &session.token,
                 "main.st",
                 version,
+                None,
                 format!("PROGRAM Main\nVAR\nA : INT := {index};\nEND_VAR\nEND_PROGRAM\n"),
                 true,
             )

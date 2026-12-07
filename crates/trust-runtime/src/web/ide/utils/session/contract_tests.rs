@@ -52,6 +52,7 @@ fn session_removal_clears_all_session_owned_state() {
             content: String::new(),
             version: 1,
             opened_by: BTreeSet::from(["remove".to_string(), "keep".to_string()]),
+            last_save: None,
         },
     );
 
