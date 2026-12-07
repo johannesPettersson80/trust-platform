@@ -6851,6 +6851,27 @@ message in its tooltip. Below 760 px the three groups stack, each on a row of
 its own. (6 December 2026, checklist G445: with a long path the connection
 pill and the runtime's state broke onto two and three lines.)
 
+###### Unified Web IDE editor save contract
+
+The IDE saves a tab 800 milliseconds after its last change, on Save, and
+before a task starts. A save writes the text that the tab holds when the save
+starts, with the version of the file that the tab last read or wrote, and the
+IDE server refuses it when the file has changed since then. Keys typed while a
+save is under way are not in the file: when the save ends, the tab still shows
+them as unsaved changes, and its next save writes them. A tab's saves run one
+at a time, in the order they are asked for. A save asked for while another is
+under way starts when that one ends, with the version that it wrote, so a tab's
+save is never refused for the tab's own earlier save. While the IDE is offline,
+a save writes nothing.
+
+The browser keeps the text of a tab that holds unsaved changes as a draft in
+its local storage, and removes the draft only when the file holds the tab's
+text. A tab that opens while the draft of its file holds other text than the
+file shows the draft, as unsaved changes. (7 December 2026, checklist G485: a
+save marked the keys typed while it was under way as saved and removed their
+draft, so the file kept the earlier text, and closing the tab or reloading the
+IDE lost the keys.)
+
 ###### Unified Web IDE hardware and settings interaction contract
 
 The `Hardware` and `Settings` tabs are rendered operator surfaces, not

@@ -948,7 +948,15 @@ async function bootstrap() {
     } else {
       setStatus("No runtime connected");
     }
-    updateSaveBadge("ok", state.writeEnabled ? "saved" : "read-only");
+    // The active tab may show its draft, as unsaved changes (specification 11, "Unified Web IDE
+    // editor save contract").
+    if (!state.writeEnabled) {
+      updateSaveBadge("ok", "read-only");
+    } else if (activeTab()?.dirty) {
+      updateSaveBadge("warn", "dirty");
+    } else {
+      updateSaveBadge("ok", "saved");
+    }
     state.ready = true;
   } catch (error) {
     bumpTelemetry("bootstrap_failures");
