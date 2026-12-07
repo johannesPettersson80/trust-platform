@@ -38,6 +38,7 @@ pub fn published_variables(
             children: Vec::new(),
             array: None,
             type_id: None,
+            hidden: false,
         };
         match layout(&program.program_image(), at.type_index) {
             Ok(Layout::Instance(_)) => {

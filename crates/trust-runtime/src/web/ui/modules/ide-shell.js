@@ -89,14 +89,14 @@ function updateConnectionBadge() {
   }
   if (connectionState === "offline") {
     if (el.statusText) {
-      el.statusText.textContent = "No runtime connected";
+      setStatus("No runtime connected");
     }
     if (el.runtimeState) {
       el.runtimeState.textContent = "";
     }
   } else if ((connectionState === "reconnecting" || connectionState === "lost") && el.statusText) {
     const suffix = runtimeTarget || "runtime";
-    el.statusText.textContent = `Connection lost to ${suffix}`;
+    setStatus(`Connection lost to ${suffix}`);
   }
 }
 

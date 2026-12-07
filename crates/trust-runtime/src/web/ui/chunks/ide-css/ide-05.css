@@ -42,6 +42,18 @@
   margin-top: 6px;
 }
 
+/* A start that failed, in the welcome panel's place (specification 11, editor start). */
+.ide-start-failure[hidden] {
+  display: none;
+}
+
+.ide-welcome p.ide-start-failure-text {
+  max-width: 560px;
+  color: var(--text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* ── Tree Icons ────────────────────────────────────── */
 
 .ide-tree-icon {
@@ -269,6 +281,10 @@ body[data-theme="dark"] .ide-tree-icon.file-json {
 
   .ide-status-center {
     text-align: left;
+  }
+
+  #statusText {
+    max-width: 100%;
   }
 
   .ide-status-right {

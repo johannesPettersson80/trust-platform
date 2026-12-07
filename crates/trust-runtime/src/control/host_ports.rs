@@ -552,14 +552,19 @@ impl RecordsPort for ControlState {
         crate::deployment::program_store::check_retained(root, admitted.program)
     }
 
-    /// The bindings of the HMI that this runtime's web server serves which the admitted program
-    /// would break, those that the program the HMI's checks read takes and it does not: the
-    /// running program, and while the resource is Stopped the installed one (specification 39
+    /// The bindings of the HMI that this runtime's web server serves which the program image
+    /// `program` would break, those that the program the HMI's checks read takes and it does not:
+    /// the running program, and while the resource is Stopped the installed one (specification 39
     /// §16.2 item 2, §16.4 item 6), read from the program's image as the web server reads the
-    /// running program's. None while no HMI is served or no program runs.
-    fn broken_hmi_bindings(&self, admitted: &Admitted<'_>) -> Result<Vec<BrokenBinding>, String> {
-        let image = trust_runtime_core::native::image::Image::parse(admitted.program)
-            .map_err(|error| format!("the program image cannot be read: {error}"))?;
+    /// running program's. The image is an installation's, which it admitted, or an online change's
+    /// before it is queued. None while no HMI is served or no program runs.
+    fn broken_hmi_bindings(&self, program: &[u8]) -> Result<Vec<BrokenBinding>, String> {
+        // An image that cannot be read breaks no binding here: an installation admitted its image
+        // before this check, and the scan refuses an online change's image that it cannot read,
+        // with its own reason (specification 11 §6.7.1).
+        let Ok(image) = trust_runtime_core::native::image::Image::parse(program) else {
+            return Ok(Vec::new());
+        };
         let program = crate::hmi::binding_checks::RunningProgram::new(image);
         // While the resource is Stopped, an installation that waits for its start is the program
         // that the new one replaces (specification 39 §16.2 item 2).

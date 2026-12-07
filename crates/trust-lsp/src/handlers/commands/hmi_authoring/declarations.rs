@@ -176,6 +176,7 @@ impl Declarations {
                 children,
                 array: None,
                 type_id: None,
+                hidden: false,
             });
         }
         let globals: Vec<_> = result
@@ -199,17 +200,20 @@ impl Declarations {
                     result.name(symbol.id),
                     symbol.type_id,
                     symbol.is_constant || matches!(symbol.kind, SymbolKind::Constant),
+                    symbol.modifiers.hidden,
                 )
             })
             .collect();
-        for (name, ty, constant) in globals {
-            result.variables.push(result.node(
+        for (name, ty, constant, hidden) in globals {
+            let mut node = result.node(
                 &name,
                 &name,
                 ty,
                 constant.then(|| "is a constant".to_string()),
                 0,
-            ));
+            );
+            node.hidden = hidden;
+            result.variables.push(node);
         }
         result
     }
@@ -349,6 +353,9 @@ impl Declarations {
             depth + 1,
         );
         node.access = access;
+        // A hidden member is in the tree, which the binding checks resolve, and out of the lists
+        // the editor shows (`design_variables::listed_json`), as the runtime's tree leaves it out.
+        node.hidden = member.modifiers.hidden;
         Some(node)
     }
 
@@ -380,6 +387,7 @@ impl Declarations {
             children: vec![],
             array: None,
             type_id: Some(ty),
+            hidden: false,
         };
         if depth > 12 {
             node.writable = false;

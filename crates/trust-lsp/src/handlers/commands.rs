@@ -481,11 +481,13 @@ fn hmi_bindings_value_with_context<C: ServerContext>(
     if authoring {
         let declarations =
             hmi_authoring::declarations::Declarations::read(&inputs.sources, inputs.profile);
-        let variables = match hmi_authoring::design_variables::json(&inputs, declarations.as_ref())
-        {
-            Ok(variables) => variables,
-            Err(error) => return Some(json!({"ok":false,"error":error})),
-        };
+        // What the editor lists: its picker and Tags offer no hidden variable (specification 39 §7
+        // item 1), which its checks still resolve.
+        let variables =
+            match hmi_authoring::design_variables::listed_json(&inputs, declarations.as_ref()) {
+                Ok(variables) => variables,
+                Err(error) => return Some(json!({"ok":false,"error":error})),
+            };
         return Some(
             json!({"ok":true,"sourceMode":"editor-overlay","inspectionMode":"declarations","sourceRevision":source_revision(&inputs.sources),"variables":variables,
             "alarms":[],"alarmsStatus":"Runtime alarm messages are available in Live mode"}),

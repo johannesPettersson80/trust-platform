@@ -394,3 +394,43 @@ fn the_editor_reads_the_declarations_under_the_projects_profile() {
         Declarations::cache_key(&sources, ConversionProfile::Codesys)
     );
 }
+
+/// Specification 39 §7 items 2 and 6 (checklist G410): the runtime's variable tree, which the HMI
+/// agent is offered (specification 43 AT-01), lists the members and the property aliases that the
+/// editor's tree lists, in the same order, with the same types and the same reasons why a binding
+/// cannot write them. Catches the runtime's tree that listed no property while the editor listed
+/// each alias (G415), so that the agent kept none of them.
+#[test]
+fn the_runtime_tree_lists_what_the_editor_lists() {
+    use trust_runtime::hmi::variable_tree::{variable_tree, VariableNode};
+    type Row = (String, String, Option<String>);
+    fn rows(nodes: &[VariableNode], out: &mut Vec<Row>) {
+        for node in nodes {
+            out.push((
+                node.path.clone(),
+                node.type_name.clone(),
+                node.write_block.clone(),
+            ));
+            rows(&node.children, out);
+        }
+    }
+    let main = |tree: &[VariableNode]| {
+        let mut out = Vec::new();
+        for root in tree.iter().filter(|root| root.name == "Main") {
+            rows(&root.children, &mut out);
+        }
+        out
+    };
+    let declarations = CompileSession::from_source(PROPERTIES)
+        .declarations()
+        .expect("the program compiles");
+    let runtime =
+        variable_tree(declarations.metadata(), declarations.storage()).expect("the runtime's tree");
+    let editor = editor(PROPERTIES, ConversionProfile::Iec);
+    let runtime_rows = main(&runtime);
+    assert!(
+        runtime_rows.iter().any(|(path, ..)| path == "Main.V3.Trim"),
+        "the runtime's tree lists the aliases: {runtime_rows:#?}"
+    );
+    assert_eq!(runtime_rows, main(&editor.variables));
+}

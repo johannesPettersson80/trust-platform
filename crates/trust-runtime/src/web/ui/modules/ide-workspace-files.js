@@ -1,3 +1,5 @@
+const OPEN_EDITORS_PREFIX = "trust.ide.openEditors:";
+
 function activeTab() {
   if (!state.activePath) {
     return null;
@@ -215,6 +217,7 @@ function remapOpenTabs(oldPath, newPath, isDirectory) {
     const suffix = state.secondaryPath.slice(oldPath.length);
     state.secondaryPath = `${newPath}${suffix}`;
   }
+  rememberOpenEditors();
 }
 
 function removeTabsForPath(path, isDirectory) {
@@ -230,6 +233,7 @@ function removeTabsForPath(path, isDirectory) {
   if (state.secondaryPath === path || (isDirectory && state.secondaryPath?.startsWith(`${path}/`))) {
     state.secondaryPath = null;
   }
+  rememberOpenEditors();
 }
 async function createPath(kind) {
   const base = selectedDirectory();
@@ -289,8 +293,6 @@ async function renameSelectedPath() {
   await bootstrapFiles();
   if (state.activePath && state.openTabs.has(state.activePath)) {
     await switchTab(state.activePath, {preserveSelection: true});
-  } else if (state.files.length > 0) {
-    await openFile(state.files[0]);
   }
 }
 
@@ -314,35 +316,35 @@ async function deleteSelectedPath() {
   selectPath(null);
   setStatus(`Deleted: ${path}`);
   await bootstrapFiles();
-  if (!state.activePath && state.files.length > 0) {
-    await openFile(state.files[0]);
-  } else {
-    renderTabs();
+  renderTabs();
+}
+
+/** Loads the file into a tab of its own, once. */
+async function loadTab(path) {
+  if (state.openTabs.has(path)) {
+    return;
   }
+  setStatus(`Opening ${path}...`);
+  const snapshot = await apiJson(`/api/ide/file?path=${encodeURIComponent(path)}`, {
+    method: "GET",
+    headers: apiHeaders(),
+  });
+  const draft = loadDraft(path);
+  const content = draft ?? snapshot.content;
+  state.openTabs.set(path, {
+    path,
+    version: Number(snapshot.version),
+    savedContent: snapshot.content,
+    content,
+    dirty: draft !== null && draft !== snapshot.content,
+    readOnly: Boolean(snapshot.read_only),
+  });
+  syncDocumentsToWasm();
 }
 
 async function openFile(path, {targetPane} = {}) {
   const pane = targetPane || state.activePane;
-
-  // Ensure the file is loaded into openTabs
-  if (!state.openTabs.has(path)) {
-    setStatus(`Opening ${path}...`);
-    const snapshot = await apiJson(`/api/ide/file?path=${encodeURIComponent(path)}`, {
-      method: "GET",
-      headers: apiHeaders(),
-    });
-    const draft = loadDraft(path);
-    const content = draft ?? snapshot.content;
-    state.openTabs.set(path, {
-      path,
-      version: Number(snapshot.version),
-      savedContent: snapshot.content,
-      content,
-      dirty: draft !== null && draft !== snapshot.content,
-      readOnly: Boolean(snapshot.read_only),
-    });
-    syncDocumentsToWasm();
-  }
+  await loadTab(path);
 
   // Route to the correct pane
   if (state.splitEnabled && pane === "secondary") {
@@ -360,6 +362,74 @@ function showWelcomeScreen() {
   el.editorGrid.style.display = "none";
 }
 
+/** A start that failed: its reason, in the server's words, takes the welcome panel's place, whose
+ * actions need a session (specification 11, "Unified Web IDE editor start and status bar
+ * contract"). */
+function showStartFailure(reason) {
+  el.editorWelcome.style.display = "none";
+  el.editorGrid.style.display = "none";
+  document.getElementById("editorStartFailureText").textContent = reason;
+  document.getElementById("editorStartFailureRetry").onclick = () => window.location.reload();
+  document.getElementById("editorStartFailure").hidden = false;
+}
+
+/** The browser's key for the editors open in a project: view state, which the server never sees. */
+function openEditorsKey(project) {
+  return `${OPEN_EDITORS_PREFIX}${project}`;
+}
+
+/** Keeps the active project's open editors, their tabs in order and the active one, for its next
+ * start in this browser (specification 11, "Unified Web IDE editor start and status bar
+ * contract"). */
+function rememberOpenEditors() {
+  if (!state.activeProject) {
+    return;
+  }
+  try {
+    localStorage.setItem(openEditorsKey(state.activeProject), JSON.stringify({
+      tabs: [...state.openTabs.keys()],
+      active: state.activePath,
+    }));
+  } catch {
+    // Without storage the next start shows the welcome panel.
+  }
+}
+
+/** The editors kept for the active project, less the files it no longer has. */
+function rememberedOpenEditors() {
+  let kept = null;
+  try {
+    kept = JSON.parse(localStorage.getItem(openEditorsKey(state.activeProject)) || "null");
+  } catch {
+    kept = null;
+  }
+  const files = new Set(state.files);
+  const tabs = Array.isArray(kept?.tabs) ? kept.tabs.filter((path) => files.has(path)) : [];
+  return {tabs, active: tabs.includes(kept?.active) ? kept.active : null};
+}
+
+/** Shows the editors kept for the active project, the one that was active in front, else the last
+ * tab; with none, the welcome panel. The IDE opens no file by itself, so a build's report opens
+ * only when the user opens it (checklist G444). */
+async function restoreOpenEditors() {
+  const {tabs, active} = state.activeProject ? rememberedOpenEditors() : {tabs: [], active: null};
+  for (const path of tabs) {
+    try {
+      await loadTab(path);
+    } catch {
+      // A file that can no longer be read stays closed.
+    }
+  }
+  const front = state.openTabs.has(active) ? active : [...state.openTabs.keys()].pop();
+  if (front) {
+    await switchTab(front);
+    return;
+  }
+  showWelcomeScreen();
+  renderTabs();
+  renderBreadcrumbs(null);
+}
+
 async function switchTab(path, {preserveSelection = false} = {}) {
   const tab = state.openTabs.get(path);
   if (!tab) {
@@ -375,6 +445,7 @@ async function switchTab(path, {preserveSelection = false} = {}) {
 
   state.activePath = path;
   state.selectedPath = path;
+  rememberOpenEditors();
   document.dispatchEvent(new CustomEvent("ide-active-path-change", {
     detail: {
       path,

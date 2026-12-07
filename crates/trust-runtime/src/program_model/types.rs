@@ -155,6 +155,10 @@ pub struct PropertyAlias {
     /// no block derived from this one declares the SET again, as a call of the SET would reach
     /// that block's (specification 44 §5.8).
     pub writable: bool,
+    /// Whether the property is marked `{attribute 'hide'}` in its first line: the lists that offer
+    /// variables leave it out, as they leave out a hidden variable, and a path that names it still
+    /// reads it (specification 10 §4.8, specification 14 §6.1.2).
+    pub hidden: bool,
 }
 
 /// Interface definition (used for metadata and bytecode emission).

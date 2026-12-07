@@ -15,8 +15,9 @@ async function loadEditorModules() {
     return true;
   } catch (error) {
     const message = String(error?.message || error);
-    setStatus(`Editor modules failed to load: ${message}`);
-    setStatus("Monaco assets could not be loaded from /ide/assets. Rebuild frontend bundle and refresh.");
+    const hint = "Monaco assets could not be loaded from /ide/assets. Rebuild frontend bundle and refresh.";
+    setStatus(hint);
+    showStartFailure(`${hint}\nEditor modules failed to load: ${message}`);
     updateSaveBadge("err", "assets");
     return false;
   }

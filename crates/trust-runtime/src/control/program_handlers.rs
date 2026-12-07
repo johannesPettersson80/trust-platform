@@ -3,6 +3,7 @@ use crate::scheduler::{ReloadClaim, ResourceCommand};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 use trust_runtime_services::loading::reload as reload_rules;
+use trust_runtime_services::ports::BrokenBinding;
 
 use super::resource_queue::queue_refusal;
 use super::{ControlResponse, ControlState};
@@ -18,7 +19,8 @@ pub(super) fn handle_shutdown(id: u64, _state: &ControlState) -> ControlResponse
 }
 
 /// Answers `bytecode.reload`. The shared rules (`trust_runtime_services::loading::reload`) decide the
-/// params and the resource; this handler only queues the reload and waits for it.
+/// params, the resource and the bindings of the HMI that the web server serves; this handler only
+/// queues the reload and waits for it.
 pub(super) fn handle_bytecode_reload(
     id: u64,
     params: Option<serde_json::Value>,
@@ -26,11 +28,11 @@ pub(super) fn handle_bytecode_reload(
 ) -> ControlResponse {
     // A computer hashes the image's signed bytes when it admits the change: it has no running scan
     // to spare the time, which a chip does (specification 44 §5.11).
-    let program = match reload_rules::admit(id, params, state) {
-        Ok(program) => program,
+    let change = match reload_rules::admit(id, params, state) {
+        Ok(change) => change,
         Err(refusal) => return refusal,
     };
-    reload_on_resource(id, state, program.bytes, RELOAD_WAIT)
+    reload_on_resource(id, state, change.program.bytes, &change.broken, RELOAD_WAIT)
 }
 
 /// How long a reload request waits for the scan thread to take it, and then for its commit result
@@ -59,11 +61,13 @@ pub(super) enum ReloadOutcome {
     Unknown,
 }
 
-/// Queues one reload for the scan thread and waits for its outcome.
+/// Queues one reload for the scan thread and waits for its outcome. `broken` holds the bindings of
+/// the HMI that the change accepted as broken, which the reply to an applied change lists.
 pub(super) fn reload_on_resource(
     id: u64,
     state: &ControlState,
     bytes: Vec<u8>,
+    broken: &[BrokenBinding],
     wait: ReloadWait,
 ) -> ControlResponse {
     let claim = ReloadClaim::default();
@@ -77,7 +81,7 @@ pub(super) fn reload_on_resource(
         return queue_refusal(id, error, state);
     }
     let outcome = await_reload(&claim, &reply_rx, wait);
-    reload_reply(id, outcome, state)
+    reload_reply(id, outcome, broken, state)
 }
 
 /// Waits for the outcome of one queued reload. A reload the scan thread has not taken within
@@ -109,7 +113,12 @@ pub(super) fn await_reload(
     }
 }
 
-fn reload_reply(id: u64, outcome: ReloadOutcome, state: &ControlState) -> ControlResponse {
+fn reload_reply(
+    id: u64,
+    outcome: ReloadOutcome,
+    broken: &[BrokenBinding],
+    state: &ControlState,
+) -> ControlResponse {
     let outcome = match outcome {
         ReloadOutcome::Applied(result) => match result {
             Ok(()) => reload_rules::ReloadOutcome::Applied(()),
@@ -120,7 +129,7 @@ fn reload_reply(id: u64, outcome: ReloadOutcome, state: &ControlState) -> Contro
         ReloadOutcome::Unknown => reload_rules::ReloadOutcome::Unknown,
     };
     // An applied reload refreshes the ADS server before the reply. The rules own the reply text.
-    reload_rules::reply(id, outcome, |()| {
+    reload_rules::reply(id, outcome, broken, |()| {
         super::ads_handlers::refresh_ads_server_runtime_after_online_change(state)
     })
 }
