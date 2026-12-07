@@ -6887,6 +6887,16 @@ save marked the keys typed while it was under way as saved and removed their
 draft, so the file kept the earlier text, and closing the tab or reloading the
 IDE lost the keys.)
 
+Format document formats the text that the active tab holds when the user asks
+for it, and the IDE puts the formatted text in the tab only when that tab is
+still the active one and still holds that text. When keys are typed while the
+format is under way, or another tab is opened meanwhile, each tab keeps its
+text, and the status line says `Format skipped: <path> changed while it was
+formatted` or `Format skipped: <path> is no longer the active tab`. (7 December
+2026, checklist G487: the formatted text replaced the keys typed meanwhile, and
+after a switch of tabs it replaced the text of the other tab, whose next save
+wrote it to that tab's file.)
+
 ###### Unified Web IDE hardware and settings interaction contract
 
 The `Hardware` and `Settings` tabs are rendered operator surfaces, not
