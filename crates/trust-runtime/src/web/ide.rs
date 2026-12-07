@@ -201,7 +201,6 @@ pub struct IdeProjectSelection {
 pub struct WebIdeFrontendTelemetry {
     pub bootstrap_failures: u64,
     pub analysis_timeouts: u64,
-    pub worker_restarts: u64,
     pub autosave_failures: u64,
 }
 

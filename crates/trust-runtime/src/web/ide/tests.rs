@@ -639,7 +639,6 @@ fn frontend_telemetry_is_aggregated_in_health_snapshot() {
             WebIdeFrontendTelemetry {
                 bootstrap_failures: 1,
                 analysis_timeouts: 2,
-                worker_restarts: 0,
                 autosave_failures: 3,
             },
         )
@@ -650,7 +649,6 @@ fn frontend_telemetry_is_aggregated_in_health_snapshot() {
             WebIdeFrontendTelemetry {
                 bootstrap_failures: 4,
                 analysis_timeouts: 1,
-                worker_restarts: 2,
                 autosave_failures: 0,
             },
         )
@@ -659,7 +657,6 @@ fn frontend_telemetry_is_aggregated_in_health_snapshot() {
     let health = state.health(&s1.token).expect("health");
     assert_eq!(health.frontend_telemetry.bootstrap_failures, 5);
     assert_eq!(health.frontend_telemetry.analysis_timeouts, 3);
-    assert_eq!(health.frontend_telemetry.worker_restarts, 2);
     assert_eq!(health.frontend_telemetry.autosave_failures, 3);
 
     let _ = std::fs::remove_dir_all(project);

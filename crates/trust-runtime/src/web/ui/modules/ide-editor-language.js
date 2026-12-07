@@ -50,31 +50,6 @@ function toMonacoRange(range, model) {
   );
 }
 
-function positionToContentOffset(content, position) {
-  const targetLine = Number(position?.line ?? 0);
-  const targetChar = Number(position?.character ?? 0);
-  let line = 0;
-  let character = 0;
-  for (let i = 0; i < content.length; i++) {
-    if (line === targetLine && character === targetChar) {
-      return i;
-    }
-    if (content[i] === "\n") {
-      if (line === targetLine) {
-        return i;
-      }
-      line++;
-      character = 0;
-    } else {
-      character++;
-    }
-  }
-  if (line === targetLine) {
-    return content.length;
-  }
-  return null;
-}
-
 function monacoCompletionKind(kind) {
   const value = String(kind || "").toLowerCase();
   if (value.includes("function")) return monaco.languages.CompletionItemKind.Function;

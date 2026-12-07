@@ -6753,6 +6753,52 @@ analysis of the other files; and the IDE sent a completion request for each
 letter typed, so that a format or a save sent meanwhile could be refused as
 busy.)
 
+Rename symbol runs on the saved files, as a task does (the task contract
+below). The browser first saves each open tab that holds unsaved changes, and
+sends `POST /api/ide/rename` the open file's `path`, the `position` of the
+symbol, its `new_name`, and, as `unsaved`, the text of each tab that still
+holds unsaved changes, `[{path, content}]`. The IDE server checks the session
+first, and then renames nothing while the text of one of those tabs is not its
+file's text: it answers 409 with the error
+
+`<n> open tab(s) hold(s) changes that are not saved: <path>, ...; Rename symbol runs on the saved files, so save or undo them first`
+
+as a task's request gets it. Otherwise it renames the symbol in every source
+file of the project that names it, open in a tab or not. It checks each
+changed file's new text before it writes the first: a rename that would make a
+file larger than the IDE's file limit answers `too_large` and writes nothing.
+A file whose text the rename leaves as it is, as a rename to the spelling that
+it already has does (IEC 61131-3 Ed.3 6.1.2: the case of letters is not
+significant in identifiers), is not written, and `edit_count` counts the
+places whose text changes. It writes each file that changes, in the order of
+the paths, and only when every write has succeeded does each written file take
+a new version; the answer is `edit_count` and, for each written file, its
+`path` and `version`, sorted by path. A write that fails puts back the files
+written before it, and the failed file if the write changed it, as they were,
+and answers `internal` with the error `rename write failed for <path>:
+<reason>; no file was changed`, or `...; <paths> could not be put back` when a
+file could not be put back. A rename that the analysis refuses writes nothing
+and answers `invalid_input` with the reason that the language service names
+(specification 14, 6.4.1 "Rename Conflict Safety"): no symbol at the position,
+a name that is not an IEC identifier or is reserved, or a name that another
+declaration of the scope already has or that would make a reference name
+another symbol. While the rename is under way the editor takes no keys; then
+each open tab of a written file shows the file's new text and version, so that
+its next save is taken. A tab that holds keys typed meanwhile in another tab
+keeps them, and its next save meets the rename's write as a conflict. The
+browser waits up to 30 seconds for the answer, as the rename reads and may
+write every source file. A rename that gets no answer, because the time ran
+out or the link was lost, may have been carried out: each open tab of a source
+file that holds no unsaved changes then shows its file as the runtime holds
+it, with its version. The status line names a tab whose file could not be read
+again. The browser has no analysis engine of its own. (7 December 2026,
+checklist G505b: the browser renamed with an analysis engine of its own,
+compiled to WebAssembly, which no released runtime carried, and changed only
+the open tabs, so that the files that no tab held kept the old name. The
+runtime's own rename route, which the browser did not use, left the files
+before a failed write renamed, and wrote, with new versions, the files whose
+text it left as it was.)
+
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.

@@ -180,8 +180,6 @@ const IDE_LOGS_JS: &str = include_str!("web/ui/modules/ide-logs.js");
 const IDE_MONACO_BUNDLE_JS: &str = include_str!("web/ui/assets/ide-monaco.20260215.js");
 const IDE_MONACO_BUNDLE_CSS: &str = include_str!("web/ui/assets/ide-monaco.20260215.css");
 const IDE_LOGO_SVG: &str = include_str!("web/ui/assets/logo.svg");
-const IDE_WASM_WORKER_JS: &str = include_str!("web/ui/wasm/worker.js");
-const IDE_WASM_CLIENT_JS: &str = include_str!("web/ui/wasm/analysis-client.js");
 /// The byte limit of a JSON request body (specification 11 §6.9.7).
 const MAX_JSON_REQUEST_BYTES: usize = 1_048_576;
 /// The byte limit of `POST /api/deploy`'s body (specification 11 §6.9.7): a program image of up to
