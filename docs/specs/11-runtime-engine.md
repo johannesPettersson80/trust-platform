@@ -6897,6 +6897,15 @@ formatted` or `Format skipped: <path> is no longer the active tab`. (7 December
 after a switch of tabs it replaced the text of the other tab, whose next save
 wrote it to that tab's file.)
 
+The IDE has a light and a dark theme, which the `Dark mode` and `Light mode`
+button and the command `Toggle dark/light mode` switch. In both, every entry of
+the completion list, the selected one too, reads: its label and the characters
+of it that match the typed text stand at a contrast of at least 4.5:1 against
+the entry's background (WCAG 2.2, success criterion 1.4.3). (7 December 2026,
+checklist G493: in the light theme the selected entry showed white text and
+light-blue matches on a light teal background, and in the dark theme the
+matches stood at 4.1:1 on the list and 2.8:1 on the selection.)
+
 A letter, digit, `_` or `.` typed in a Structured Text editor opens the
 completion list shortly after the key, and only while that editor still has the
 keyboard. The completion never takes the keyboard: keys typed meanwhile in the
