@@ -4637,6 +4637,14 @@ oldest entry, advances toward newer entries, and clears the input after the
 newest entry. Suggestion traversal wraps in both directions, and selecting a
 suggestion records and executes that exact slash-prefixed command.
 
+The prompt panel shows up to three alerts and the console's answer above the
+input line. It takes the rows that this text wraps to at the terminal's width,
+from three to eight rows with the input line (fourteen for a menu), and leaves
+the panels above at least eight rows where the terminal has them. A text that
+does not fit shows its first lines and, in its last row, how many lines it
+leaves out, `… <n> more lines` (`… 1 more line`), so that the console never cuts
+an answer unseen.
+
 Read-only mode accepts only observation and exit interaction. `/` reports
 read-only state without activating a prompt, and `q` exits. It must not issue
 pause, resume, stepping, restart, shutdown, I/O, configuration, or other
@@ -4676,6 +4684,16 @@ write succeeds. A control-backed setting is reported saved only after the
 control response is successful; when both live and durable updates are
 required, either failure is visible and success is not fabricated. Restart
 menus open only for an accepted change that actually requires restart.
+
+`/reload [--accept-broken-bindings]` changes the running program online to the
+project's program image (`bytecode.reload` with the image's bytes, specification
+34, "Online change as a request"), with `accept_broken_bindings: true` when the
+command has `--accept-broken-bindings`; any other argument shows the usage and
+sends nothing. A refusal shows the runtime's text, and a refusal with
+`hmi_bindings_broken` adds the command that accepts the broken bindings. The
+applied change shows `Reloaded.` and then one line for each HMI binding that it
+accepted as broken, `broken <file>:<line>: <message>`, as `ctl install` prints
+them (specification 39 §16.4 item 6).
 
 These unit-level rules prove console parsing and state transitions. They do not
 replace an interactive terminal smoke test for rendering, terminal restoration,

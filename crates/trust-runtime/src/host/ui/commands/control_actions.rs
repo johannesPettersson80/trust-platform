@@ -1,4 +1,6 @@
-use super::control_config::{config_set, set_config_response, set_simple_response};
+use super::control_config::{
+    config_set, control_response_error, set_config_response, set_simple_response,
+};
 use super::menu_nav::open_menu;
 use super::*;
 pub(super) fn handle_control_command(
@@ -410,10 +412,28 @@ pub(super) fn handle_build_command(state: &mut UiState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `/reload [--accept-broken-bindings]` changes the running program online to the project's program
+/// image (`bytecode.reload`, specification 34, "Online change as a request"). With
+/// `--accept-broken-bindings` the request accepts the bindings of the runtime's HMI that the new
+/// program breaks (specification 39 §16.4 item 6), and the console lists them after the change, one
+/// line `broken <file>:<line>: <message>` each, as `ctl install` does (specification 11, "Runtime
+/// control audit and debug projection").
 pub(super) fn handle_reload_command(
+    args: Vec<&str>,
     client: &mut ControlClient,
     state: &mut UiState,
 ) -> anyhow::Result<()> {
+    let accept_broken_bindings = match args.as_slice() {
+        [] => false,
+        ["--accept-broken-bindings"] => true,
+        _ => {
+            state.prompt.set_output(vec![PromptLine::plain(
+                "Usage: /reload [--accept-broken-bindings]",
+                Style::default().fg(COLOR_INFO),
+            )]);
+            return Ok(());
+        }
+    };
     let Some(root) = state.bundle_root.as_ref() else {
         state.prompt.set_output(vec![PromptLine::plain(
             "Project path required.",
@@ -423,12 +443,65 @@ pub(super) fn handle_reload_command(
     };
     let path = root.join(crate::native::PROGRAM_IMAGE_FILE);
     let bytes = fs::read(&path)?;
-    let encoded = BASE64_STANDARD.encode(bytes);
+    let mut params = json!({ "bytes": BASE64_STANDARD.encode(bytes) });
+    if accept_broken_bindings {
+        params["accept_broken_bindings"] = json!(true);
+    }
     let response = client.request(json!({
         "id": 1,
         "type": "bytecode.reload",
-        "params": { "bytes": encoded }
+        "params": params
     }));
-    set_simple_response(state, response, "Reloaded.");
+    set_reload_response(state, &response);
     Ok(())
+}
+
+/// Shows the reply to `/reload`: the runtime's refusal, with the command that accepts the broken
+/// bindings when the refusal names them (`hmi_bindings_broken`); or `Reloaded.` and one line
+/// `broken <file>:<line>: <message>` for each binding of the HMI that the change accepted as broken.
+fn set_reload_response(state: &mut UiState, response: &anyhow::Result<serde_json::Value>) {
+    if let Some(error) = control_response_error(response) {
+        let mut lines = vec![PromptLine::plain(error, Style::default().fg(COLOR_RED))];
+        let code = response
+            .as_ref()
+            .ok()
+            .and_then(|reply| reply.get("error_code"))
+            .and_then(serde_json::Value::as_str);
+        if code == Some("hmi_bindings_broken") {
+            lines.push(PromptLine::plain(
+                "To change the program anyway: /reload --accept-broken-bindings",
+                Style::default().fg(COLOR_INFO),
+            ));
+        }
+        state.prompt.set_output(lines);
+        return;
+    }
+    let mut lines = vec![PromptLine::plain(
+        "Reloaded.",
+        Style::default().fg(COLOR_GREEN),
+    )];
+    let broken = response
+        .as_ref()
+        .ok()
+        .and_then(|reply| reply.pointer("/result/broken"))
+        .and_then(serde_json::Value::as_array);
+    for binding in broken.into_iter().flatten() {
+        let text = |member: &str| {
+            binding.get(member).map_or_else(String::new, |value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string)
+            })
+        };
+        lines.push(PromptLine::plain(
+            format!(
+                "broken {}:{}: {}",
+                text("file"),
+                text("line"),
+                text("message")
+            ),
+            Style::default().fg(COLOR_AMBER),
+        ));
+    }
+    state.prompt.set_output(lines);
 }
