@@ -121,3 +121,41 @@ fn a_path_that_the_ide_would_not_open_is_refused_as_opening_it_is() {
     assert_eq!(refusal.to_string(), opening.to_string());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_tab_whose_file_has_another_size_is_answered_without_reading_the_file() {
+    // The server reads a tab's file only when the file's size is the length of the tab's text, so
+    // a request reads no more of the project's files than the texts that it sends. A named pipe
+    // shows a read, which waits for a writer: its size is 0 and the tab's text 1 byte, so the tab
+    // differs without one. Wrong behaviour: reading each tab's file whole to compare it, which
+    // here waits for a writer that never comes.
+    let (root, state) = project("pipe", &[("src/Main.st", MAIN)]);
+    let pipe = root.join("src/Pipe.st");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo makes the pipe");
+    let (answered, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = state
+            .require_saved_tabs(&tabs(&[("src/Pipe.st", "x")]))
+            .map_err(|error| error.to_string());
+        let _ = answered.send(result);
+    });
+    let Ok(result) = answer.recv_timeout(std::time::Duration::from_secs(10)) else {
+        // The check waits in the pipe's read: a writer that comes and goes lets its thread end.
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+        panic!("the check read the pipe, whose size is not the length of the tab's text");
+    };
+    assert_eq!(
+        result,
+        Err(
+            "1 open tab holds changes that are not saved: src/Pipe.st; the task runs on the \
+             saved files, so save or undo them first"
+                .to_string()
+        )
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -6928,6 +6928,9 @@ not exist. It answers 409 with the error
 with the paths sorted. A tab whose text is its file's text does not stop the
 task. A body over 1 MiB is
 refused with 413, and so is an unsaved text longer than the IDE's file limit.
+The server reads a tab's file only when the file's size is the length of the
+tab's text, so a request reads no more of the project's files than the texts
+that it sends.
 A path that the IDE would not open is refused with the error that opening it
 gives. A request of Build, Validate or Test without a body sends no tabs. The
 browser shows a refusal as a notice that names the task, `<Task> did not

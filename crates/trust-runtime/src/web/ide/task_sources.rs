@@ -49,7 +49,7 @@ impl WebIdeState {
         for tab in unsaved {
             let normalized = normalize_workspace_file_path(&tab.path)?;
             let file = self.resolve_source_path(&normalized)?;
-            if std::fs::read(&file).ok().as_deref() != Some(tab.content.as_bytes()) {
+            if !holds_text(&file, &tab.content) {
                 differing.insert(normalized);
             }
         }
@@ -71,6 +71,14 @@ impl WebIdeState {
             ),
         ))
     }
+}
+
+/// Whether `file` is a file that holds exactly `text`. Its size is compared before it is read, so
+/// a request reads no more of the project's files than the texts that it sends.
+fn holds_text(file: &Path, text: &str) -> bool {
+    std::fs::metadata(file)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == text.len() as u64)
+        && std::fs::read(file).is_ok_and(|saved| saved == text.as_bytes())
 }
 
 #[cfg(test)]
