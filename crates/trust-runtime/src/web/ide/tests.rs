@@ -274,6 +274,7 @@ fn a_write_to_a_file_over_the_limit_changes_nothing() {
             &session.token,
             "main.st",
             1,
+            None,
             "PROGRAM Main\nEND_PROGRAM\n".to_string(),
             true,
         )
@@ -315,7 +316,7 @@ fn a_named_pipe_of_the_project_is_answered_at_once() {
         }),
         ("write", |state, token| {
             state
-                .apply_source(token, "pipe.st", 1, "x".to_string(), true)
+                .apply_source(token, "pipe.st", 1, None, "x".to_string(), true)
                 .map(drop)
         }),
         ("format", |state, token| {
@@ -403,7 +404,7 @@ fn a_request_without_a_session_learns_nothing_of_the_project_files() {
             .expect_err("a request without a session is refused");
         assert_eq!(opening.status_code(), 401, "open {path}");
         let writing = state
-            .apply_source("no-such-session", path, 1, "x".to_string(), true)
+            .apply_source("no-such-session", path, 1, None, "x".to_string(), true)
             .expect_err("a request without a session is refused");
         assert_eq!(writing.status_code(), 401, "write {path}");
     }
