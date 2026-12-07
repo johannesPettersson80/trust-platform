@@ -3962,3 +3962,43 @@ Fourth(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REA
 ASSERT_TRUE(Fourth.Busy);
 ASSERT_FALSE(Fourth.Error);
 END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_buffered_additive_move_stays_inside_the_software_limits
+(* docs/PLCOPEN_DECISIONS.md, 2026-04-11: enabled SWLimitPos and SWLimitNeg clamp the accepted
+   position targets of MC_MoveAdditive as those of the other position commands. A buffered
+   MC_MoveAdditive that starts after MoveFirst reaches 90 adds its 50 to 90 and stops at the
+   positive limit, 100. Catches the additive target that skips the clamp when the move starts from
+   the buffer: the axis reaches 140, past its software limit. *)
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Constants : MC_Constants;
+    WriteLimit : MC_WriteParameter;
+    WriteEnable : MC_WriteBoolParameter;
+    MoveFirst : MC_MoveAbsolute;
+    MoveAdditive : MC_MoveAdditive;
+    ReadActual : MC_ReadActualPosition;
+END_VAR
+
+Constants();
+Axis.AxisId := UDINT#1479;
+Axis.InternalIndex := UINT#23;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+WriteLimit(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#100.0, ExecutionMode := MC_EXECUTION_MODE#mcImmediately);
+WriteLimit(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#100.0, ExecutionMode := MC_EXECUTION_MODE#mcImmediately);
+WriteEnable(Axis := Axis, Execute := TRUE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcImmediately);
+WriteEnable(Axis := Axis, Execute := FALSE, ParameterNumber := Constants.PN_EnableLimitPos, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcImmediately);
+MoveFirst(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#90.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveFirst.Active);
+MoveAdditive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveAdditive.Busy);
+ASSERT_FALSE(MoveAdditive.Active);
+MoveFirst(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#90.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcCurrentDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(MoveFirst.Done);
+MoveAdditive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveAdditive.Active);
+MoveAdditive(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#50.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(MoveAdditive.Done);
+ReadActual(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(ReadActual.Position = REAL#100.0);
+END_TEST_PROGRAM
