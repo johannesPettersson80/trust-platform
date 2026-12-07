@@ -290,17 +290,19 @@ fn cross_file_project_errors_are_listed_per_file_in_a_stable_order() {
     let error = TestHarness::from_sources(&[PROJECT_CONSTANTS, &program, &configuration])
         .err()
         .expect("the project has errors");
-    // Each error at its start, line and column (specification 11 §6.8.1d): `pin` and `spare`
-    // begin their lines' fifth column, the assignment of `Shared` its line. The literal's, the
-    // name's and the VAR_CONFIG entry's errors begin on the space or the line end before their
-    // first token, as the analysis ranges them (checklist G483).
+    // Each error at the line and column of the code that it names (specification 11 §6.8.1d,
+    // specification 14 §6.2): `pin` and `spare` begin their lines' fifth column, the assignment of
+    // `Shared` its line. In `name := 'abcdefgh';` the literal's quote is the ninth column, in
+    // `copied := Missing;` the name the eleventh, and the VAR_CONFIG entry `P1.level` begins the
+    // fifth column of the configuration's eighth line. (Checklist G483: these three began on the
+    // space or the line end before their code.)
     let expected = [
         "file 1:10:5: error[E202]: direct address '%I*' requires VAR_CONFIG mapping",
         "file 1:11:5: error[E202]: direct address '%Q*' requires VAR_CONFIG mapping",
-        "file 1:17:8: error[E304]: STRING literal length 8 exceeds STRING[4] capacity",
-        "file 1:18:10: error[E101]: undefined identifier 'Missing'",
+        "file 1:17:9: error[E304]: STRING literal length 8 exceeds STRING[4] capacity",
+        "file 1:18:11: error[E101]: undefined identifier 'Missing'",
         "file 1:19:1: error[E203]: cannot assign 'DINT' to 'INT'",
-        "file 2:7:11: error[E201]: VAR_CONFIG type 'DINT' does not match target type 'INT'",
+        "file 2:8:5: error[E201]: VAR_CONFIG type 'DINT' does not match target type 'INT'",
     ];
     let message = error.to_string();
     let mut reported = message.lines().collect::<Vec<_>>();
