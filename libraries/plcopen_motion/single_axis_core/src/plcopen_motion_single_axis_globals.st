@@ -59,6 +59,12 @@ VAR_GLOBAL
     g_trust_motion_queue1_command_id : ARRAY[0..31] OF UINT;
     g_trust_motion_queue1_command_kind : ARRAY[0..31] OF TRUST_MOTION_COMMAND_KIND;
     g_trust_motion_queue1_buffer_mode : ARRAY[0..31] OF MC_BUFFER_MODE;
+    (* Each slot's command data, and whether its block has released a queued command (G476). *)
+    g_trust_motion_active_data : ARRAY[0..31] OF TRUST_MOTION_COMMAND_DATA;
+    g_trust_motion_queue0_data : ARRAY[0..31] OF TRUST_MOTION_COMMAND_DATA;
+    g_trust_motion_queue1_data : ARRAY[0..31] OF TRUST_MOTION_COMMAND_DATA;
+    g_trust_motion_queue0_released : ARRAY[0..31] OF BOOL;
+    g_trust_motion_queue1_released : ARRAY[0..31] OF BOOL;
     g_trust_motion_aborted0_command_id : ARRAY[0..31] OF UINT;
     g_trust_motion_aborted1_command_id : ARRAY[0..31] OF UINT;
     g_trust_motion_aborted2_command_id : ARRAY[0..31] OF UINT;

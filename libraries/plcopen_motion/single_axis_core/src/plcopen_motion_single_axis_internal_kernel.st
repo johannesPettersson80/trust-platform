@@ -193,21 +193,37 @@ FUNCTION TRUST_MOTION_PromoteQueuedCommand : BOOL
 VAR_INPUT
     AxisIndex : UINT;
 END_VAR
+VAR
+    Round : INT;
+    Released : BOOL;
+END_VAR
 TRUST_MOTION_PromoteQueuedCommand := FALSE;
-(* A buffered command waits while a stop holds the axis in Stopping (PLCopen Part 1 §3.3, Table 4). *)
-IF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] >= UINT#1) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcStopping) THEN
-    g_trust_motion_active_command_id[AxisIndex] := g_trust_motion_queue0_command_id[AxisIndex];
-    g_trust_motion_active_command_kind[AxisIndex] := g_trust_motion_queue0_command_kind[AxisIndex];
-    g_trust_motion_active_buffer_mode[AxisIndex] := g_trust_motion_queue0_buffer_mode[AxisIndex];
-    g_trust_motion_queue0_command_id[AxisIndex] := g_trust_motion_queue1_command_id[AxisIndex];
-    g_trust_motion_queue0_command_kind[AxisIndex] := g_trust_motion_queue1_command_kind[AxisIndex];
-    g_trust_motion_queue0_buffer_mode[AxisIndex] := g_trust_motion_queue1_buffer_mode[AxisIndex];
-    g_trust_motion_queue1_command_id[AxisIndex] := UINT#0;
-    g_trust_motion_queue1_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
-    g_trust_motion_queue1_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
-    g_trust_motion_queue_depth[AxisIndex] := g_trust_motion_queue_depth[AxisIndex] - UINT#1;
-    TRUST_MOTION_PromoteQueuedCommand := TRUE;
-END_IF;
+(* A buffered command waits while a stop holds the axis in Stopping (PLCopen Part 1 §3.3, Table 4).
+   A command that its block has released runs to its end when it starts, and the next one starts in
+   the same call (G476); the queue holds two commands, so two rounds start them all. *)
+FOR Round := INT#1 TO INT#2 DO
+    IF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] >= UINT#1) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcStopping) THEN
+        g_trust_motion_active_command_id[AxisIndex] := g_trust_motion_queue0_command_id[AxisIndex];
+        g_trust_motion_active_command_kind[AxisIndex] := g_trust_motion_queue0_command_kind[AxisIndex];
+        g_trust_motion_active_buffer_mode[AxisIndex] := g_trust_motion_queue0_buffer_mode[AxisIndex];
+        g_trust_motion_active_data[AxisIndex] := g_trust_motion_queue0_data[AxisIndex];
+        Released := g_trust_motion_queue0_released[AxisIndex];
+        g_trust_motion_queue0_command_id[AxisIndex] := g_trust_motion_queue1_command_id[AxisIndex];
+        g_trust_motion_queue0_command_kind[AxisIndex] := g_trust_motion_queue1_command_kind[AxisIndex];
+        g_trust_motion_queue0_buffer_mode[AxisIndex] := g_trust_motion_queue1_buffer_mode[AxisIndex];
+        g_trust_motion_queue0_data[AxisIndex] := g_trust_motion_queue1_data[AxisIndex];
+        g_trust_motion_queue0_released[AxisIndex] := g_trust_motion_queue1_released[AxisIndex];
+        g_trust_motion_queue1_command_id[AxisIndex] := UINT#0;
+        g_trust_motion_queue1_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
+        g_trust_motion_queue1_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+        g_trust_motion_queue1_released[AxisIndex] := FALSE;
+        g_trust_motion_queue_depth[AxisIndex] := g_trust_motion_queue_depth[AxisIndex] - UINT#1;
+        TRUST_MOTION_PromoteQueuedCommand := TRUE;
+        IF Released THEN
+            TRUST_MOTION_RunReleasedCommand(AxisIndex := AxisIndex);
+        END_IF;
+    END_IF;
+END_FOR;
 END_FUNCTION
 
 FUNCTION TRUST_MOTION_FlushQueuedCommands : BOOL
@@ -221,18 +237,25 @@ IF g_trust_motion_buffer_clears[AxisIndex] = UINT#65535 THEN
 ELSE
     g_trust_motion_buffer_clears[AxisIndex] := g_trust_motion_buffer_clears[AxisIndex] + UINT#1;
 END_IF;
+(* A released command ends without a record: no block reports it (G476). *)
 IF g_trust_motion_queue_depth[AxisIndex] >= UINT#1 THEN
-    TRUST_MOTION_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_motion_queue0_command_id[AxisIndex], ErrorID := ErrorID);
+    IF NOT g_trust_motion_queue0_released[AxisIndex] THEN
+        TRUST_MOTION_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_motion_queue0_command_id[AxisIndex], ErrorID := ErrorID);
+    END_IF;
     g_trust_motion_queue0_command_id[AxisIndex] := UINT#0;
     g_trust_motion_queue0_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
     g_trust_motion_queue0_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+    g_trust_motion_queue0_released[AxisIndex] := FALSE;
     TRUST_MOTION_FlushQueuedCommands := TRUE;
 END_IF;
 IF g_trust_motion_queue_depth[AxisIndex] >= UINT#2 THEN
-    TRUST_MOTION_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_motion_queue1_command_id[AxisIndex], ErrorID := ErrorID);
+    IF NOT g_trust_motion_queue1_released[AxisIndex] THEN
+        TRUST_MOTION_RecordAbortedCommand(AxisIndex := AxisIndex, CommandID := g_trust_motion_queue1_command_id[AxisIndex], ErrorID := ErrorID);
+    END_IF;
     g_trust_motion_queue1_command_id[AxisIndex] := UINT#0;
     g_trust_motion_queue1_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
     g_trust_motion_queue1_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+    g_trust_motion_queue1_released[AxisIndex] := FALSE;
     TRUST_MOTION_FlushQueuedCommands := TRUE;
 END_IF;
 g_trust_motion_queue_depth[AxisIndex] := UINT#0;
@@ -335,6 +358,19 @@ VAR_INPUT
     AxisIndex : UINT;
     Kind : TRUST_MOTION_COMMAND_KIND;
     BufferMode : MC_BUFFER_MODE;
+    (* The command's data, which its slot keeps for the kernel to run it when its block releases it
+       (G476). Each block passes the fields of its kind. *)
+    Position : REAL;
+    Distance : REAL;
+    Velocity : REAL;
+    EndVelocity : REAL;
+    Acceleration : REAL;
+    Deceleration : REAL;
+    Jerk : REAL;
+    Direction : MC_DIRECTION;
+    ParameterNumber : INT;
+    Value : REAL;
+    BoolValue : BOOL;
 END_VAR
 VAR_OUTPUT
     Accepted : BOOL;
@@ -343,6 +379,9 @@ VAR_OUTPUT
     ErrorID : WORD;
     CommandID : UINT;
 END_VAR
+VAR
+    Data : TRUST_MOTION_COMMAND_DATA;
+END_VAR
 (* Each request answers for itself: an error of an earlier request of the same block must not be
    reported for a command this request has accepted. *)
 Accepted := FALSE;
@@ -350,6 +389,17 @@ ActiveNow := FALSE;
 Error := FALSE;
 ErrorID := WORD#16#0000;
 CommandID := UINT#0;
+Data.Position := Position;
+Data.Distance := Distance;
+Data.Velocity := Velocity;
+Data.EndVelocity := EndVelocity;
+Data.Acceleration := Acceleration;
+Data.Deceleration := Deceleration;
+Data.Jerk := Jerk;
+Data.Direction := Direction;
+Data.ParameterNumber := ParameterNumber;
+Data.Value := Value;
+Data.BoolValue := BoolValue;
 IF NOT TRUST_MOTION_SupportsSingleAxisBufferMode(BufferMode := BufferMode) THEN
     Error := TRUE;
     ErrorID := WORD#16#0500;
@@ -365,6 +415,7 @@ ELSIF BufferMode = MC_BUFFER_MODE#mcAborting THEN
     g_trust_motion_active_command_id[AxisIndex] := CommandID;
     g_trust_motion_active_command_kind[AxisIndex] := Kind;
     g_trust_motion_active_buffer_mode[AxisIndex] := BufferMode;
+    g_trust_motion_active_data[AxisIndex] := Data;
     Accepted := TRUE;
     ActiveNow := TRUE;
 ELSIF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion_queue_depth[AxisIndex] = UINT#0) AND (g_trust_motion_state[AxisIndex] <> MC_AXIS_STATUS#mcStopping) THEN
@@ -372,6 +423,7 @@ ELSIF (g_trust_motion_active_command_id[AxisIndex] = UINT#0) AND (g_trust_motion
     g_trust_motion_active_command_id[AxisIndex] := CommandID;
     g_trust_motion_active_command_kind[AxisIndex] := Kind;
     g_trust_motion_active_buffer_mode[AxisIndex] := BufferMode;
+    g_trust_motion_active_data[AxisIndex] := Data;
     Accepted := TRUE;
     ActiveNow := TRUE;
 ELSIF g_trust_motion_queue_depth[AxisIndex] >= UINT#2 THEN
@@ -383,10 +435,14 @@ ELSE
         g_trust_motion_queue0_command_id[AxisIndex] := CommandID;
         g_trust_motion_queue0_command_kind[AxisIndex] := Kind;
         g_trust_motion_queue0_buffer_mode[AxisIndex] := BufferMode;
+        g_trust_motion_queue0_data[AxisIndex] := Data;
+        g_trust_motion_queue0_released[AxisIndex] := FALSE;
     ELSE
         g_trust_motion_queue1_command_id[AxisIndex] := CommandID;
         g_trust_motion_queue1_command_kind[AxisIndex] := Kind;
         g_trust_motion_queue1_buffer_mode[AxisIndex] := BufferMode;
+        g_trust_motion_queue1_data[AxisIndex] := Data;
+        g_trust_motion_queue1_released[AxisIndex] := FALSE;
     END_IF;
     g_trust_motion_queue_depth[AxisIndex] := g_trust_motion_queue_depth[AxisIndex] + UINT#1;
     Accepted := TRUE;
@@ -529,6 +585,8 @@ IF NOT g_trust_motion_axis_initialized[AxisIndex] THEN
     g_trust_motion_queue1_command_id[AxisIndex] := UINT#0;
     g_trust_motion_queue1_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
     g_trust_motion_queue1_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+    g_trust_motion_queue0_released[AxisIndex] := FALSE;
+    g_trust_motion_queue1_released[AxisIndex] := FALSE;
     g_trust_motion_aborted0_command_id[AxisIndex] := UINT#0;
     g_trust_motion_aborted1_command_id[AxisIndex] := UINT#0;
     g_trust_motion_aborted2_command_id[AxisIndex] := UINT#0;

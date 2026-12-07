@@ -2,6 +2,41 @@
 
 This file tracks implementation decisions made where PLCopen profiles or source documents leave room for interpretation.
 
+## 2026-12-06 - A new Execute releases the block's previous command
+
+- Area: PLCopen Motion Part 1 single-axis profile, `MC_Home`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
+  `MC_MoveAdditive`, `MC_MoveVelocity`, `MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`,
+  `MC_WriteParameter`, `MC_WriteBoolParameter`
+- PLCopen context: Part 1 v2.0 §2.4.1 ("If an instance of a FB receives a new execute before it finished (as a
+  series of commands on the same instance), the FB won't return any feedback, like 'Done' or 'CommandAborted', for
+  the previous action"), Figure 21, Note 1 ("the 'CommandAborted' is not visible here, because the new command
+  works on the same instance (see general rules 2.4.1)") and §2.4.2 ("A command in a non-buffered mode acts
+  immediately, even if this interrupts another motion. The buffer is cleared."). Part 1 takes away the feedback
+  for the previous action, not the action. The buffer-mode pages of the ABB and CODESYS SoftMotion help do not
+  describe the case.
+- Decision:
+  - A new `Execute` on a block whose command is still on-going releases that command: the block reports only its
+    new command, and the previous command keeps its place, active or buffered, and runs on without feedback. This
+    holds whether the new `Execute` is accepted or refused, for example for an invalid input or a full buffer
+    (`mcERR_QueueFull`).
+  - The deterministic kernel ends a started command at its block's next call with `Execute` FALSE (the
+    2026-07-26 entry in `docs/PLCOPEN_DEVIATIONS.md`). No call of its block ends a released command, so the
+    kernel runs it from its start to its end when it becomes active: at once when it is active already, and
+    otherwise at the first call of a motion block on the axis after the commands ahead of it have ended. A
+    series of buffered moves on one instance therefore ends where all its moves together take the axis. To run
+    a released command as its block would have, the kernel keeps each command's data (position, distance,
+    velocities, dynamics, direction, parameter number and value) with its place in the buffer.
+  - An aborting new `Execute` aborts the previous command, as it aborts any other on-going command, and the
+    block reports no `CommandAborted` for it (Figure 21, Note 1).
+  - A released command that a cleared buffer ends leaves no abort record, because no block will report it.
+  - The 2026-04-11 entry ignores `ContinuousUpdate` changes to a buffered block that is not yet `Active` "until a
+    new `Execute` edge submits an updated command". That new `Execute` submits a second command, and the first
+    runs on; with `mcAborting` the new command replaces the first.
+  - The homing step blocks of Part 5 do not release their previous command yet.
+- Reason: Part 1 takes away only the previous action's feedback, so the action goes on as the program asked.
+  Forgetting it also kept its place in the buffer: before this decision a series of buffered moves on one
+  instance stopped the axis, and the block stayed `Busy` for ever.
+
 ## 2026-12-06 - Synchronization couples the single-axis kernel's axes
 
 - Area: PLCopen Motion Part 1 synchronization profile, `MC_CamIn`, `MC_CamOut`, `MC_GearIn`, `MC_GearOut`,
