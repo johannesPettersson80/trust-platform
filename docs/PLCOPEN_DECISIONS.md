@@ -2,6 +2,44 @@
 
 This file tracks implementation decisions made where PLCopen profiles or source documents leave room for interpretation.
 
+## 2026-12-06 - Synchronization couples the single-axis kernel's axes
+
+- Area: PLCopen Motion Part 1 synchronization profile, `MC_CamIn`, `MC_CamOut`, `MC_GearIn`, `MC_GearOut`,
+  `MC_GearInPos`
+- PLCopen context: Part 1 v2.0 §2.1 ("The multiple axis Function Blocks, MC_CamIn, MC_GearIn and MC_Phasing,
+  can be looked at, from a state diagram point of view, as multiple single-axes all in specific states. For
+  instance, the CAM-master can be in the state ContinuousMotion. The corresponding slave is in the state
+  SynchronizedMotion. Connecting a slave axis to a master axis has no influence on the master axis"; "A change of
+  state is reflected immediately when issuing the corresponding motion command"; "MC_GearOut, MC_CamOut: Change the
+  state of the slave axis from SynchronizedMotion to ContinuousMotion. Issuing one of these FBs in any other state
+  generates an error"), §2.2.2 (an axis in ErrorStop ends its FB and its buffered commands with `Error`), §2.4.1
+  (output status), §2.4.2 and Table 4 (aborting and buffered modes).
+- Decision:
+  - The synchronization blocks act on the single-axis kernel's axis, the `AXIS_REF` that the single-axis blocks
+    move and the readbacks read, as TwinCAT and CODESYS SoftMotion couple the axes of their single-axis blocks:
+    the master is read at its set or actual position (`MasterValueSource`), and the slave's state and positions
+    are written there. The block instance that started a coupling moves the
+    slave on each of its calls, also after a new `Execute` of that block has ended its feedback (§2.4.1: no
+    feedback for the previous action, which a refused command does not end).
+  - The slave is in SynchronizedMotion from the coupling's start, also while a cam or `MC_GearInPos` waits for
+    its sync position. `MC_GearOut` and `MC_CamOut` take it to ContinuousMotion and end in `Error` (16#0200) when
+    their kind of coupling does not hold the slave.
+  - A coupling is refused on the slave as a single-axis motion command is (Disabled: `mcERR_NotPowered`;
+    ErrorStop, and Stopping unless it is buffered: `mcERR_InvalidState`). The master's state is not checked.
+  - A slave that leaves SynchronizedMotion was taken by another block (`MC_Power` off, `MC_Stop`, a single-axis
+    motion command) or by an axis error, which takes a coupled slave to ErrorStop: its coupling and the coupling
+    buffered behind it end, with `Error` and the axis error in ErrorStop and `CommandAborted` otherwise.
+  - An aborting coupling also aborts the slave's single-axis commands (`CommandAborted`); a buffered one starts
+    once the slave has no single-axis command and no stop holds it. A buffered coupling is in the slave's buffer:
+    an aborting motion command, `MC_Stop` or a power off that clears the buffer before it starts ends it with
+    `CommandAborted` (§2.4.2: 'The buffer is cleared'), as it ends a buffered single-axis command.
+  - The coupled slave's position is clamped to its enabled software limits, as the 2026-04-11 entry clamps the
+    targets of the single-axis moves, so no block takes the axis past them.
+  - `MC_GearIn` sets `InGear` from its first call: the virtual slave takes its coupled position at once, so its
+    set value equals its commanded value (§2.4.1, 'Inxxx'), also while the master stands.
+- Reason: §2.1 describes a coupling as states of the same single axes, so it acts on the axis that the
+  single-axis blocks and readbacks see, and a slave that another block took no longer belongs to its coupling.
+
 ## 2026-11-28 - MC_Stop: holding the axis, its only abort, and buffered commands while stopping
 
 - Area: PLCopen Motion Part 1 single-axis profile, `MC_Stop`

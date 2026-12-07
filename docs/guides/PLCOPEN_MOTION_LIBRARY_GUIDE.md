@@ -36,6 +36,7 @@ PLCopenMotionSingleAxis = { path = "../../libraries/plcopen_motion/single_axis_c
 5. Use the readback blocks continuously when your state machine depends on live status, position, or error state.
 6. The virtual axis has no motion profile yet, so the velocity, accelerations and jerk change no timing. A discrete move (`MC_MoveAbsolute`, `MC_MoveRelative`, `MC_MoveAdditive`) stays `Busy` while `Execute` is TRUE and ends with `Done` at the scan whose call has `Execute` FALSE, at once and with the axis at the target. Take `Execute` back to FALSE once the move has started, as the starter **PLCopen Motion** does, to let it end. A continuous move (`MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`) reports `InEndVelocity` as soon as it is active, before any travel, and at the scan whose call has `Execute` FALSE ends with the axis at its position and at standstill, where PLCopen Part 1 goes on at `EndVelocity`.
 7. Power the axis before you command it. A motion command (`MC_Home`, `MC_Stop`, `MC_Halt`, a move or a homing step block) on a Disabled axis ends in `Error` with `mcERR_NotPowered`, and on an axis in ErrorStop with `mcERR_InvalidState` until `MC_Reset` clears the error; neither moves the axis. `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` may home a Disabled axis, as PLCopen Part 5 allows: the axis stays Disabled, and `MC_FinishHoming` finishes only with a `Distance` of 0 (a relative move needs power). In ErrorStop they are refused until `MC_Reset`.
+8. The synchronization blocks act on the same axes as the single-axis blocks. `MC_GearIn`, `MC_CamIn` and `MC_GearInPos` read the master's position where `MC_MoveAbsolute` and the other moves put it (`MasterValueSource`: `mcSetValue` the set position, `mcActualValue` the actual one) and put the slave where `MC_ReadActualPosition` and `MC_ReadStatus` read it. Call the coupling block every scan: each call moves the slave, also on a coupling whose feedback a new `Execute` of the block ended. From the coupling's start the slave is in `SynchronizedMotion`, also while a cam or `MC_GearInPos` waits for its sync position; `MC_GearOut` and `MC_CamOut` take it to `ContinuousMotion`. A coupling is refused on a slave that a motion command would be refused on (rule 7, and `mcERR_InvalidState` while a stop holds it, unless the coupling is buffered). `MC_Power` with `Enable` FALSE, `MC_Stop`, an axis error and a single-axis motion command on the slave end the coupling and the one buffered behind it, with `CommandAborted`, or with `Error` and the axis error when the slave is in ErrorStop. A coupling started `mcAborting` aborts the slave's motion; one started `mcBuffered` waits until the slave's move is `Done` and a stop that holds it is released, and ends with `CommandAborted`, as a buffered move does, when an aborting motion command, `MC_Stop` or a power off clears the slave's buffer before it starts. The slave stays inside its enabled software limits, as a move's target does. The virtual axis has no motion profile, so the slave takes its coupled position at once and `MC_GearIn` shows `InGear` from its first call. Not yet: the slave's velocity, a buffered single-axis command issued while the slave is coupled (it starts at once and ends the coupling), and the details of cams and start conditions that the coverage note lists.
 
 ## How To Read The Function Block Interfaces
 
@@ -178,7 +179,8 @@ the only abort of a stop: it then reports `CommandAborted`, and the axis does no
 the power comes back. An axis error while the stop holds the axis takes it to ErrorStop; `MC_Reset`
 returns it to `Stopping` while the stop still holds it. Releasing the last stop takes the axis to
 `Standstill` only from `Stopping`: an axis that went to Disabled (the power off) or to ErrorStop meanwhile
-stays there. The synchronization blocks are not stopped by `MC_Stop` yet.
+stays there. It ends a coupling of `MC_CamIn`, `MC_GearIn` or `MC_GearInPos` on the axis as well
+(`CommandAborted`), and a buffered coupling waits for the release as a buffered move does.
 
 ### `MC_Halt`
 Request a halt while preserving buffered-motion semantics.
@@ -680,7 +682,8 @@ Usage notes: Call once during initialization and then reuse the published `PN_*`
 
 ## Synchronization
 
-Master/slave cam and gear blocks built on top of the single-axis handle types.
+Master/slave cam and gear blocks. They couple the axes that the single-axis blocks move and read: see rule 8 of the
+library usage rules.
 
 ### Public Data Types
 
@@ -784,7 +787,10 @@ Type: `FUNCTION_BLOCK`
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 - `EndOfProfile : BOOL`: TRUE when the selected cam profile reached its end.
-Usage notes: A typical flow is `MC_CamTableSelect` -> `MC_CamIn` -> wait for `InSync`.
+Usage notes: A typical flow is `MC_CamTableSelect` -> `MC_CamIn` -> wait for `InSync`. Call the block every
+scan while it is `Busy`: each call puts the slave at the cam's position for the master's position (with
+`mcRelative`, for the master's distance from where the cam started) once the master has reached
+`MasterSyncPosition`; until then the slave stays where it was, already in `SynchronizedMotion`.
 
 ### `MC_CamOut`
 Leave cam synchronization.
@@ -801,6 +807,9 @@ Type: `FUNCTION_BLOCK`
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
+Usage notes: Ends the cam of `MC_CamIn` at once: the slave goes from `SynchronizedMotion` to `ContinuousMotion` and
+stops following the master, and `MC_CamIn` reports `CommandAborted`. On a slave that is not in a cam it ends in
+`Error` with `ErrorID` 16#0200.
 
 ### `MC_GearIn`
 Start geared motion between master and slave.
@@ -828,7 +837,11 @@ Type: `FUNCTION_BLOCK`
 - `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command or stop condition.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
-Usage notes: Use with one master and one slave that already share valid axis handles.
+Usage notes: Power both axes first. Call the block every scan while it is `Busy`: each call puts the slave at
+its position at the start plus the master's travel since then times `RatioNumerator` / `RatioDenominator`.
+`InGear` is TRUE from the first call: the virtual slave takes its coupled position at once. A new rising edge of `Execute` starts a new gearing from where
+the axes are, with the new ratio, and reports nothing more for the old one. If the new command is refused, the old
+gearing goes on moving the slave, without feedback.
 
 ### `MC_GearOut`
 Leave geared motion.
@@ -845,6 +858,9 @@ Type: `FUNCTION_BLOCK`
 - `Busy : BOOL`: TRUE while the command is accepted and still in progress.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
+Usage notes: Ends the gearing of `MC_GearIn` or `MC_GearInPos` at once: the slave goes from `SynchronizedMotion`
+to `ContinuousMotion` and stops following the master, and the gearing block reports `CommandAborted`. On a slave
+that is not geared it ends in `Error` with `ErrorID` 16#0200.
 
 ### `MC_GearInPos`
 Synchronize a slave to a master at specified sync positions.
@@ -878,6 +894,10 @@ Type: `FUNCTION_BLOCK`
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
 Usage notes: Use when synchronization must happen at explicit master/slave positions rather than immediately.
+Call the block every scan while it is `Busy`. `StartSync` is TRUE for one call when the master reaches
+`MasterSyncPosition` - `MasterStartDistance`; at `MasterSyncPosition` the slave is put at `SlaveSyncPosition`,
+`InSync` turns TRUE, and the slave then follows the master at the ratio. Until then the slave stays where it
+was, already in `SynchronizedMotion`.
 
 ## Coordinated motion
 

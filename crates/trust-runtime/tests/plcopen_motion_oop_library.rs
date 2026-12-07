@@ -155,7 +155,7 @@ fn plcopen_motion_coordinated_motion_st_unit_tests_pass() {
 #[test]
 fn plcopen_motion_synchronization_st_unit_tests_pass() {
     // The camming and gearing subset of PLCopen Part 1.
-    assert_trust_dev_test_passes(fixture_path("synchronization"), 14);
+    assert_trust_dev_test_passes(fixture_path("synchronization"), 28);
 }
 
 #[test]

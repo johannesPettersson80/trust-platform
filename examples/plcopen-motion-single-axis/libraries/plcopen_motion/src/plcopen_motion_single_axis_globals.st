@@ -50,6 +50,9 @@ VAR_GLOBAL
     g_trust_motion_active_command_kind : ARRAY[0..31] OF TRUST_MOTION_COMMAND_KIND;
     g_trust_motion_active_buffer_mode : ARRAY[0..31] OF MC_BUFFER_MODE;
     g_trust_motion_queue_depth : ARRAY[0..31] OF UINT;
+    (* How often each axis's buffer was cleared (PLCopen Part 1 §2.4.2: 'The buffer is cleared'),
+       counting round after 65535: a coupling buffered on the axis ends when the count changes. *)
+    g_trust_motion_buffer_clears : ARRAY[0..31] OF UINT;
     g_trust_motion_queue0_command_id : ARRAY[0..31] OF UINT;
     g_trust_motion_queue0_command_kind : ARRAY[0..31] OF TRUST_MOTION_COMMAND_KIND;
     g_trust_motion_queue0_buffer_mode : ARRAY[0..31] OF MC_BUFFER_MODE;
