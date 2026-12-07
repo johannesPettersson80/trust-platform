@@ -5,8 +5,10 @@
 
 use text_size::TextRange;
 
+mod code_range;
 mod syntax;
 
+pub(crate) use code_range::range_to_the_code;
 pub use syntax::syntax_diagnostics;
 
 /// Severity level of a diagnostic.
