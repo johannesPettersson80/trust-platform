@@ -18,7 +18,7 @@ pub(super) fn load_workspace_model(
     let mut runtimes = Vec::new();
     let mut seen_ids = BTreeSet::new();
     for runtime_root in runtime_roots {
-        let runtime = RuntimeConfig::load(runtime_root.join("runtime.toml"))?;
+        let runtime = RuntimeConfig::from_text(&read_runtime_toml(&runtime_root)?)?;
         let runtime_id = runtime.resource_name.to_string();
         if !seen_ids.insert(runtime_id.clone()) {
             return Err(RuntimeError::InvalidConfig(
@@ -331,23 +331,42 @@ pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeEr
     })
 }
 
+/// The text of the runtime project's `runtime.toml` at `runtime_root`, read by the web interface's
+/// rules (specification 11, 6.9.7).
+pub(super) fn read_runtime_toml(runtime_root: &Path) -> Result<String, RuntimeError> {
+    project_files::read_project_text(runtime_root, "runtime.toml")?
+        .ok_or_else(|| RuntimeError::InvalidConfig("runtime.toml does not exist".into()))
+}
+
+/// Writes `text` as the runtime project's `io.toml`, with the stored secrets that it names by the
+/// marker restored (specification 11, 6.9.7).
 pub(super) fn write_io_config_file(
-    path: &Path,
+    runtime_root: &Path,
     text: &str,
     expected_revision: Option<&str>,
 ) -> Result<String, RuntimeError> {
-    let stored = fs::read_to_string(path).unwrap_or_default();
+    let stored = project_files::read_project_text(runtime_root, "io.toml")?.unwrap_or_default();
     let restored = io_secrets::restore(text, &stored)?;
-    write_config_file(path, &restored, expected_revision, |_| Ok(()))
+    write_config_file(
+        runtime_root,
+        "io.toml",
+        &restored,
+        expected_revision,
+        |_| Ok(()),
+    )
 }
 
+/// Writes `text` as the runtime project's file `name` when its current text, read by the web
+/// interface's rules, has the expected revision, and `text` is within the file limit and valid
+/// (specification 11, 6.9.7). A file that a read refuses is not written.
 pub(super) fn write_config_file(
-    path: &Path,
+    runtime_root: &Path,
+    name: &str,
     text: &str,
     expected_revision: Option<&str>,
     validator: fn(&str) -> Result<(), RuntimeError>,
 ) -> Result<String, RuntimeError> {
-    let current_text = fs::read_to_string(path).unwrap_or_default();
+    let current_text = project_files::read_project_text(runtime_root, name)?.unwrap_or_default();
     let current_revision = text_revision(current_text.as_str());
     if let Some(expected) = expected_revision
         .map(str::trim)
@@ -358,8 +377,9 @@ pub(super) fn write_config_file(
             format!("conflict: {current_revision}").into(),
         ));
     }
+    project_files::check_written_size(name, text)?;
     validator(text)?;
-    atomic_write_text(path, text)?;
+    atomic_write_text(&runtime_root.join(name), text)?;
     Ok(text_revision(text))
 }
 
@@ -400,9 +420,8 @@ pub(super) fn normalize_st_relative_path(path: &str) -> Result<PathBuf, RuntimeE
 pub(super) fn load_project_io_config_response(
     runtime_root: &Path,
 ) -> Result<IoConfigResponse, RuntimeError> {
-    let io_path = runtime_root.join("io.toml");
-    if io_path.is_file() {
-        let config = IoConfig::load(&io_path).map_err(|_| io_secrets::invalid_io_config())?;
+    if let Some(text) = project_files::read_project_text(runtime_root, "io.toml")? {
+        let config = IoConfig::from_text(&text).map_err(|_| io_secrets::invalid_io_config())?;
         return Ok(io_config_to_response(config, "project", false));
     }
     Ok(IoConfigResponse {
@@ -423,12 +442,9 @@ pub(super) fn config_project_state(
     let mut runtimes = Vec::new();
 
     for runtime in workspace.runtimes {
-        let runtime_toml_path = runtime.root.join("runtime.toml");
-        let io_toml_path = runtime.root.join("io.toml");
-        let runtime_text = fs::read_to_string(&runtime_toml_path).map_err(|error| {
-            RuntimeError::InvalidConfig(format!("failed to read runtime.toml: {error}").into())
-        })?;
-        let io_text = fs::read_to_string(&io_toml_path).unwrap_or_default();
+        let runtime_text = read_runtime_toml(&runtime.root)?;
+        let io_text =
+            project_files::read_project_text(&runtime.root, "io.toml")?.unwrap_or_default();
         let st_files = list_sources(runtime.root.as_path());
 
         hasher.update(runtime.runtime_id.as_bytes());

@@ -32,7 +32,7 @@ use utils::*;
 
 const SESSION_TTL_SECS: u64 = 15 * 60;
 const MAX_SESSIONS: usize = 16;
-const MAX_FILE_BYTES: usize = 256 * 1024;
+const MAX_FILE_BYTES: usize = super::project_files::MAX_PROJECT_FILE_BYTES;
 const MAX_FS_AUDIT_EVENTS: usize = 1024;
 const ANALYSIS_CACHE_REFRESH_INTERVAL_SECS: u64 = 2;
 
@@ -453,26 +453,20 @@ impl WebIdeState {
     }
 
     /// The file `normalized` of the project at `root`, refused when it is a symbolic link or when
-    /// its folder lies outside the project.
+    /// its folder lies outside the project (`web::project_files::path_within`).
     fn resolve_project_path(root: &Path, normalized: &str) -> Result<PathBuf, IdeError> {
-        let joined = root.join(normalized);
-        if std::fs::symlink_metadata(&joined)
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        {
-            return Err(IdeError::new(
+        use super::project_files::{path_within, ProjectFileError};
+        path_within(root, Path::new(normalized)).map_err(|error| match error {
+            ProjectFileError::SymbolicLink => IdeError::new(
                 IdeErrorKind::Forbidden,
                 "symbolic-link workspace files are not allowed",
-            ));
-        }
-        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-        let canonical_parent = closest_existing_parent(joined.parent(), &canonical_root)?;
-        if !canonical_parent.starts_with(&canonical_root) {
-            return Err(IdeError::new(
+            ),
+            ProjectFileError::OutsideProject => IdeError::new(
                 IdeErrorKind::Forbidden,
                 "workspace path escapes project root",
-            ));
-        }
-        Ok(joined)
+            ),
+            _ => IdeError::new(IdeErrorKind::NotFound, "workspace folder not found"),
+        })
     }
 
     fn workspace_root(&self) -> Result<PathBuf, IdeError> {

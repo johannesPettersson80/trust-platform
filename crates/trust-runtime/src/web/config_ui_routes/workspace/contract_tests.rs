@@ -274,7 +274,14 @@ fn matching_revision_allows_validated_replacement() {
     std::fs::write(&path, "old").expect("write old");
     let expected = text_revision("old");
 
-    let revision = write_config_file(&path, "new", Some(&expected), accept_text).expect("replace");
+    let revision = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "new",
+        Some(&expected),
+        accept_text,
+    )
+    .expect("replace");
     assert_eq!(revision, text_revision("new"));
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
 }
@@ -285,8 +292,14 @@ fn stale_revision_rejects_without_changing_the_file() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "current").expect("write current");
 
-    let error = write_config_file(&path, "candidate", Some("stale"), accept_text)
-        .expect_err("revision conflict");
+    let error = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "candidate",
+        Some("stale"),
+        accept_text,
+    )
+    .expect_err("revision conflict");
     assert!(error
         .to_string()
         .contains(&format!("conflict: {}", text_revision("current"))));
@@ -302,8 +315,14 @@ fn validation_failure_rejects_without_changing_the_file() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "current").expect("write current");
 
-    let error =
-        write_config_file(&path, "candidate", None, reject_text).expect_err("invalid candidate");
+    let error = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "candidate",
+        None,
+        reject_text,
+    )
+    .expect_err("invalid candidate");
     assert!(error.to_string().contains("candidate rejected"));
     assert_eq!(
         std::fs::read_to_string(&path).expect("read current"),
@@ -317,7 +336,14 @@ fn blank_expected_revision_means_no_precondition() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "old").expect("write old");
 
-    write_config_file(&path, "new", Some(" \t"), accept_text).expect("no precondition");
+    write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "new",
+        Some(" \t"),
+        accept_text,
+    )
+    .expect("no precondition");
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
 }
 
@@ -461,14 +487,14 @@ fn io_text_write_restores_secrets_and_uses_raw_disk_revision() {
     let edited = io_secrets::redact(original)
         .unwrap()
         .replace("before", "after");
-    write_io_config_file(&path, &edited, Some(&revision)).unwrap();
+    write_io_config_file(&fixture.root, &edited, Some(&revision)).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("secret-value"));
     assert!(saved.contains("# retained"));
     assert!(saved.contains("after"));
     let revision = text_revision(&saved);
     std::fs::write(&path, saved.replace("secret-value", "rotated-secret")).unwrap();
-    let error = write_io_config_file(&path, &edited, Some(&revision)).unwrap_err();
+    let error = write_io_config_file(&fixture.root, &edited, Some(&revision)).unwrap_err();
     assert!(error.to_string().contains("conflict:"));
     assert!(!error.to_string().contains("rotated-secret"));
 }

@@ -8285,6 +8285,38 @@ files. (7 December 2026, checklist G482: opening and writing a file read it
 before they checked the session, so a request with any session token learned
 whether the file existed and whether it was over the limit.)
 
+The routes that read the project's sources and configuration outside the Web
+IDE's own file routes read a project file by the IDE's rules (section 6.8.1e):
+`GET /api/source`, `GET /api/setup/defaults`, the reads of the I/O
+configuration (`/api/io/config`, `/api/ide/io/config` and
+`/api/runtime-cloud/io/config`), and the standalone IDE's workspace routes,
+`/api/config-ui/project/state`, `runtime/config`, `io/config`, `st/files`,
+`st/file` and `st/validate`, which load every runtime's `runtime.toml` of the
+workspace. Such a route reads a file only when it is a regular file of at most
+262,144 bytes, the IDE's file limit. It checks the file before it opens it,
+opens it without waiting, checks the open file again and reads at most one byte
+more than the limit, so that no request waits in the read of a named pipe or a
+device. It refuses a file that is a symbolic link, a path with a `..` component,
+and a file whose closest existing folder lies outside the project, as through a
+folder link. A refused read is the route's error, and its text names the file
+and the reason: `<file> is a symbolic link`, `<file> lies outside the project`,
+`<file> is not a regular file`, `<file> exceeds the file limit (<size> >
+262144 bytes)` or `<file> cannot be read: <cause>`. `GET /api/setup/defaults`
+answers the defaults instead, as for a file that does not parse. The writes of
+`runtime/config`, `io/config` and `st/file`, and of the I/O configuration
+(`POST /api/io/config` and `POST /api/runtime-cloud/io/config`), read the
+file's current text in the same way first, so a write to a file that a read
+refuses changes nothing, while an `io.toml` that does not parse is replaced; a
+text over the limit is refused unwritten (`<file> would exceed the file limit
+(<size> > 262144 bytes)`); and a source write creates missing folders only
+inside the project. `st/files` lists a source that a read refuses with a null
+`revision` and `bytes` and an `error` that gives the reason, and `st/validate`
+refuses a project that holds one. (7 December 2026, checklist G489: these
+routes read a file whole with no limit, a named pipe held such a request until
+a writer came, `runtime/config` and `io/config` read their files through a
+symbolic link, and a source save through a folder link under `src` wrote
+outside the project.)
+
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a
 credential retrieval surface: every driver parameter whose key is secret-valued
