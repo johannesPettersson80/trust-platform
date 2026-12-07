@@ -108,6 +108,10 @@ A save that gets no answer, because the link to the runtime is slow or drops, sa
 keeps your text. The IDE sends that save again before the next one, so a save that the runtime had
 written after all is never reported as a conflict with your own save.
 
+**Format document** (in the command palette, `Ctrl+Shift+P`) changes the tab only when you have not
+typed in it or opened another tab while the format was under way. Otherwise your text stays as it is,
+and the status line says that the format was skipped: run it again.
+
 ## Deploy
 
 With the Online panel connected to a runtime, **Deploy** puts the project on that runtime

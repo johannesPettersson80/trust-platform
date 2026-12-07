@@ -77,9 +77,9 @@ END_FUNCTION
 FUNCTION TRUST_HOME_ReferenceSignalCurrent : BOOL
 VAR_INPUT
     AxisIndex : UINT;
-    ReferenceSignal : MC_REF_SIGNAL_REF;
+    Signal : BOOL; (* the Signal of a block's ReferenceSignal input *)
 END_VAR
-TRUST_HOME_ReferenceSignalCurrent := ReferenceSignal.Signal OR g_trust_motion_ref_signal_active[AxisIndex];
+TRUST_HOME_ReferenceSignalCurrent := Signal OR g_trust_motion_ref_signal_active[AxisIndex];
 END_FUNCTION
 
 FUNCTION TRUST_HOME_StartHoming : BOOL
