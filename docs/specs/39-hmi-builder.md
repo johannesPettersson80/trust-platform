@@ -1401,7 +1401,11 @@ dependencies = { LevelInstrument = "Main.LT101" }
 
 It holds no generated code, no numeric identities and no copy of the PLC source. Hardware
 signals are chosen in Devices & Connections (§21.3); settings and dependencies in the
-inspector. Once an instance is declared, its declaration is the truth: the inspector shows the
+inspector. A dependency offers the instances of the equipment's program that implement its
+interface and, for a dependency that drives an input, have that input. An instance hidden by
+`{attribute 'hide'}` or by its program's `{attribute 'hide_all_locals'}` is not offered, as the
+variable picker leaves it out (§7 item 1, specification 10 §4.8); a dependency that names one
+still holds. Once an instance is declared, its declaration is the truth: the inspector shows the
 declaration's real values.
 
 ## 11. Live mode

@@ -112,9 +112,19 @@ pub(in crate::handlers::commands) fn listed_json(
     inputs: &ProjectInputs,
     index: &Declarations,
 ) -> Result<serde_json::Value, String> {
+    marked(listed(inputs, index)?, index)
+}
+
+/// The tree without the hidden variables (specification 10 §4.8), from which the editor's lists
+/// offer variables: the variable picker and Tags, and an equipment's dependency choices
+/// (specification 39 §7 item 1 and §10.4).
+pub(in crate::handlers::commands) fn listed(
+    inputs: &ProjectInputs,
+    index: &Declarations,
+) -> Result<Vec<VariableNode>, String> {
     let mut nodes = variables(inputs, index)?;
     leave_out_hidden(&mut nodes);
-    marked(nodes, index)
+    Ok(nodes)
 }
 
 /// Leaves the hidden nodes out of `nodes`, with what they hold, at every depth.
