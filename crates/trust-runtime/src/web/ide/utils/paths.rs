@@ -137,26 +137,29 @@ pub(in crate::web::ide) fn source_fingerprint(path: &Path) -> Result<SourceFinge
 /// The text of the project file at `path`, read only when it is a regular file of at most
 /// `max_file_bytes` bytes (specification 11, 6.8.1e). Its metadata is checked before the file is
 /// opened: a larger file is refused without being read, and a folder, a named pipe or a device
-/// without being opened, so that no request waits for a pipe's writer. The read takes at most one
-/// byte more than the limit, which refuses a file that grew after the check.
+/// without being opened, so that no request waits for a pipe's writer.
 pub(in crate::web::ide) fn read_source_with_limit(
     path: &Path,
     max_file_bytes: usize,
 ) -> Result<String, IdeError> {
-    let not_found = || IdeError::new(IdeErrorKind::NotFound, "source file not found");
-    let metadata = std::fs::metadata(path).map_err(|_| not_found())?;
-    if !metadata.is_file() {
-        return Err(not_found());
-    }
-    if metadata.len() > max_file_bytes as u64 {
-        return Err(source_too_large(metadata.len(), max_file_bytes));
-    }
-    let file = std::fs::File::open(path).map_err(|_| not_found())?;
+    let metadata = std::fs::metadata(path).map_err(|_| source_not_found())?;
+    check_source_metadata(&metadata, max_file_bytes)?;
+    read_checked_source(path, max_file_bytes)
+}
+
+/// Reads the file at `path`, whose metadata was checked. The path may name another file by now,
+/// so the file opens without waiting, as a named pipe that took its place would wait for a writer,
+/// and the open file's own metadata is checked before it is read. The read takes at most one byte
+/// more than the limit, which refuses a file that grew after the check.
+fn read_checked_source(path: &Path, max_file_bytes: usize) -> Result<String, IdeError> {
+    let file = open_without_waiting(path).map_err(|_| source_not_found())?;
+    let metadata = file.metadata().map_err(|_| source_not_found())?;
+    check_source_metadata(&metadata, max_file_bytes)?;
     let mut bytes = Vec::new();
     (&file)
         .take((max_file_bytes as u64).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|_| not_found())?;
+        .map_err(|_| source_not_found())?;
     if bytes.len() > max_file_bytes {
         let size = file.metadata().map_or(0, |grown| grown.len());
         return Err(source_too_large(
@@ -164,7 +167,44 @@ pub(in crate::web::ide) fn read_source_with_limit(
             max_file_bytes,
         ));
     }
-    String::from_utf8(bytes).map_err(|_| not_found())
+    String::from_utf8(bytes).map_err(|_| source_not_found())
+}
+
+/// Refuses a file whose `metadata` is not that of a regular file of at most `max_file_bytes` bytes.
+fn check_source_metadata(
+    metadata: &std::fs::Metadata,
+    max_file_bytes: usize,
+) -> Result<(), IdeError> {
+    if !metadata.is_file() {
+        return Err(source_not_found());
+    }
+    if metadata.len() > max_file_bytes as u64 {
+        return Err(source_too_large(metadata.len(), max_file_bytes));
+    }
+    Ok(())
+}
+
+/// Opens `path` to read it without waiting: a named pipe opens at once, where a plain open waits
+/// for a writer.
+#[cfg(unix)]
+fn open_without_waiting(path: &Path) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    let file = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(std::fs::File::from(file))
+}
+
+/// Opens `path` to read it. Outside Unix a folder holds no named pipe, so a plain open serves.
+#[cfg(not(unix))]
+fn open_without_waiting(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+fn source_not_found() -> IdeError {
+    IdeError::new(IdeErrorKind::NotFound, "source file not found")
 }
 
 fn source_too_large(size: u64, max_file_bytes: usize) -> IdeError {

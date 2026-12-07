@@ -328,6 +328,84 @@ fn a_named_pipe_of_the_project_is_answered_at_once() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+/// Specification 11, 6.8.1e: "a file over the limit returns `too_large` without being read", and
+/// analysing a file reads it in this way. The IDE lists only a project's regular files for its
+/// analyses, so their reads meet a file over the limit, not a pipe. Diagnostics, from the analysis
+/// that the IDE keeps for a session, and go to definition, from the analysis of the whole project,
+/// each answer 413 for a file one byte over the limit that only root may open: the file was not
+/// opened. Catches an analysis that reads the file whole first: it answers 404 for the file that
+/// it may not open, and diagnostics run over the large file when root may read it; for root, go to
+/// definition answers 413 either way.
+#[cfg(unix)]
+#[test]
+fn analysing_a_file_over_the_limit_answers_too_large_without_opening_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project_dir("analysis-over-limit");
+    write_source(&project, "main.st", "PROGRAM Main\nEND_PROGRAM\n");
+    let large = format!("(*{}*)", "x".repeat(MAX_FILE_BYTES - 3));
+    assert_eq!(large.len(), MAX_FILE_BYTES + 1);
+    write_source(&project, "large.st", &large);
+    std::fs::set_permissions(
+        project.join("large.st"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .expect("make the file unreadable");
+
+    let state = WebIdeState::new(Some(project.clone()));
+    let session = state
+        .create_session(IdeRole::Editor)
+        .expect("create editor session");
+    let diagnostics = state
+        .diagnostics(&session.token, "large.st", None)
+        .expect_err("the analysis refuses the file");
+    assert_eq!(diagnostics.status_code(), 413, "diagnostics: {diagnostics}");
+    let start = Position {
+        line: 0,
+        character: 0,
+    };
+    let definition = state
+        .definition(&session.token, "large.st", None, start)
+        .expect_err("the analysis refuses the file");
+    assert_eq!(definition.status_code(), 413, "definition: {definition}");
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// Specification 11, 6.9.7: "The Web IDE's routes require the per-session token", and a request
+/// whose session is unknown or expired is refused before the IDE looks at a project file. With a
+/// token that no session holds, opening and writing a file that exists, a file over the limit and
+/// a file that does not exist each answer `unauthorized` (401), and the file stays as it was.
+/// Catches a request that reads the file before it checks the session, which answers `not_found`
+/// (404) for the missing file and `too_large` (413) for the large one, and so tells a client
+/// without a session which files the project holds.
+#[test]
+fn a_request_without_a_session_learns_nothing_of_the_project_files() {
+    let project = project_dir("no-session");
+    let main = "PROGRAM Main\nEND_PROGRAM\n";
+    write_source(&project, "main.st", main);
+    write_source(&project, "large.st", &"x".repeat(MAX_FILE_BYTES + 1));
+
+    let state = WebIdeState::new(Some(project.clone()));
+    for path in ["main.st", "large.st", "missing.st"] {
+        let opening = state
+            .open_source("no-such-session", path)
+            .expect_err("a request without a session is refused");
+        assert_eq!(opening.status_code(), 401, "open {path}");
+        let writing = state
+            .apply_source("no-such-session", path, 1, "x".to_string(), true)
+            .expect_err("a request without a session is refused");
+        assert_eq!(writing.status_code(), 401, "write {path}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.join("main.st")).expect("read the source"),
+        main,
+        "the file is unchanged"
+    );
+    assert!(!project.join("missing.st").exists(), "no file is created");
+
+    let _ = std::fs::remove_dir_all(project);
+}
+
 #[test]
 fn diagnostics_hover_and_completion_contracts_are_exposed() {
     let project = project_dir("analysis");

@@ -194,13 +194,15 @@ fn source_read_missing_file_is_not_found() {
 #[test]
 fn source_read_refuses_a_folder_as_not_found() {
     // Specification 11, 6.8.1e: "a path that is not a regular file, such as a folder, a named pipe
-    // or a device, returns `not_found` without being opened". Wrong behaviour: a folder answered
-    // with another kind of error.
+    // or a device, returns `not_found`". The folder holds a file, so its size is above the limit of
+    // 0 on the filesystems of Linux and macOS (ext4, tmpfs, btrfs, APFS). Wrong behaviour: a folder
+    // compared with the limit before its kind is checked, which answers `too_large`.
     let fixture = TempPath::new("read-folder");
     let folder = fixture.root.join("folder.st");
     std::fs::create_dir_all(&folder).expect("create the folder");
+    std::fs::write(folder.join("inner.st"), "x").expect("write a file into the folder");
     assert_eq!(
-        read_source_with_limit(&folder, 100).unwrap_err().kind(),
+        read_source_with_limit(&folder, 0).unwrap_err().kind(),
         IdeErrorKind::NotFound
     );
 }
@@ -208,11 +210,60 @@ fn source_read_refuses_a_folder_as_not_found() {
 #[cfg(unix)]
 #[test]
 fn source_read_answers_a_named_pipe_at_once_as_not_found() {
-    // Specification 11, 6.8.1e: a named pipe returns `not_found` without being opened, "so that no
-    // request waits in the read of a pipe". Wrong behaviour: opening the pipe, which waits for a
-    // writer that never comes.
+    // Specification 11, 6.8.1e: a named pipe returns `not_found` "without being opened, so that no
+    // request waits in the read of a pipe". A writer that opens the pipe waits until a reader opens
+    // it, so the writer still waits after the read. Wrong behaviour: opening the pipe, which waits
+    // for a writer, or, opened without waiting, lets the waiting writer go on.
     let fixture = TempPath::new("read-pipe");
     let pipe = fixture.root.join("pipe.st");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo makes the pipe");
+    let (writer_opened, writer_open) = std::sync::mpsc::channel();
+    let writer_path = pipe.clone();
+    std::thread::spawn(move || {
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&writer_path)
+            .is_ok();
+        let _ = writer_opened.send(opened);
+    });
+    // The writer has time to reach its open of the pipe, where it waits for a reader.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let (answered, answer) = std::sync::mpsc::channel();
+    let read_path = pipe.clone();
+    std::thread::spawn(move || {
+        let _ =
+            answered.send(read_source_with_limit(&read_path, 100).map_err(|error| error.kind()));
+    });
+    let result = answer.recv_timeout(std::time::Duration::from_secs(10));
+    let writer_went_on = writer_open
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .is_ok();
+    // A reader that comes and goes lets the waiting writer's thread end.
+    drop(open_without_waiting(&pipe));
+    assert!(
+        !writer_went_on,
+        "the read opened the pipe, and the waiting writer went on"
+    );
+    assert_eq!(
+        result.expect("the read answers at once"),
+        Err(IdeErrorKind::NotFound)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn source_read_of_a_path_that_became_a_named_pipe_after_its_check_answers_at_once() {
+    // Specification 11, 6.8.1e: no request waits in the read of a pipe, and "the open file is
+    // checked in the same way before it is read". A path checked as a regular file may become a
+    // named pipe before it is opened: the read of the checked path, given the pipe, answers
+    // `not_found` at once. Wrong behaviour: a plain open, which waits for a writer that never
+    // comes, or a read without the second check, which returns the pipe's empty text.
+    let fixture = TempPath::new("read-pipe-after-check");
+    let pipe = fixture.root.join("main.st");
     let made = std::process::Command::new("mkfifo")
         .arg(&pipe)
         .status()
@@ -221,13 +272,12 @@ fn source_read_answers_a_named_pipe_at_once_as_not_found() {
     let (answered, answer) = std::sync::mpsc::channel();
     let read_path = pipe.clone();
     std::thread::spawn(move || {
-        let _ =
-            answered.send(read_source_with_limit(&read_path, 100).map_err(|error| error.kind()));
+        let _ = answered.send(read_checked_source(&read_path, 100).map_err(|error| error.kind()));
     });
     let Ok(result) = answer.recv_timeout(std::time::Duration::from_secs(10)) else {
         // The read waits in the pipe: a writer that comes and goes lets its thread end.
         drop(std::fs::OpenOptions::new().write(true).open(&pipe));
-        panic!("the read opened the pipe");
+        panic!("the read of the checked path waited in the pipe");
     };
     assert_eq!(result, Err(IdeErrorKind::NotFound));
 }

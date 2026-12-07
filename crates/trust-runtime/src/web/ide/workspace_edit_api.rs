@@ -1,11 +1,25 @@
 use super::*;
 
 impl WebIdeState {
+    /// Refuses a request whose session is unknown or expired before the request looks at a project
+    /// file, so that its answer says nothing about the project's files (specification 11, 6.9.7).
+    /// The request checks the session again when it takes the state's lock.
+    fn check_session_before_files(&self, session_token: &str) -> Result<(), IdeError> {
+        let now = (self.now)();
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
+        self.ensure_session(&mut guard, session_token, now)
+            .map(|_| ())
+    }
+
     pub fn open_source(
         &self,
         session_token: &str,
         path: &str,
     ) -> Result<IdeFileSnapshot, IdeError> {
+        self.check_session_before_files(session_token)?;
         let normalized = normalize_workspace_file_path(path)?;
         let source_path = self.resolve_source_path(&normalized)?;
         let disk_content = read_source_with_limit(&source_path, self.limits.max_file_bytes)?;
@@ -75,6 +89,7 @@ impl WebIdeState {
             ));
         }
 
+        self.check_session_before_files(session_token)?;
         let normalized = normalize_workspace_file_path(path)?;
         let source_path = self.resolve_source_path(&normalized)?;
         // A write reads the file's current text as the IDE opens it, so it changes nothing in a
