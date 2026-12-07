@@ -1,8 +1,10 @@
 //! The versions that every lock of the repository must hold (specification 24, "Dependency
 //! Exceptions"): the `curve25519-dalek` under the signature check's `ed25519-dalek` (advisory
 //! RUSTSEC-2026-0620) holds 5.1.0 or later, which fixes the scalar multiplication of the AVX-512
-//! backend; and every `pin-project-lite` is a release that crates.io has not yanked. The pins share
-//! this module, which reads every lock that the supply-chain gate audits.
+//! backend; every `pin-project-lite` is a release that crates.io has not yanked; and every
+//! `serde_json` holds 1.0.157 or later, which fixes its raw values (RUSTSEC-2026-0649 and
+//! RUSTSEC-2026-0650). The pins share this module, which reads every lock that the supply-chain gate
+//! audits.
 
 use alloc::vec::Vec;
 
@@ -97,6 +99,29 @@ fn every_lock_holds_a_pin_project_lite_that_crates_io_has_not_yanked() {
             assert!(
                 numbers("pin-project-lite", version) >= (0, 2, 19),
                 "{path}: crates.io yanked pin-project-lite {version}"
+            );
+        }
+    }
+}
+
+// Worked by hand from RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (7 December 2026): with serde_json's
+// `raw_value` feature, which trust-runtime-services enables in the runtime's build, a crafted input
+// with the key "$serde_json::private::RawValue" overflowed the stack of serde_json 1.0.152 and
+// earlier while it parsed a `Value`, past its nesting limit of 128, and a `RawValue` deserialized
+// from a `Map` could hold more than one JSON value. 1.0.157 is the first fixed version, and every
+// lock held 1.0.152 until 7 December 2026. Catches a dependency update or a merged lock that brings
+// an affected version back.
+#[test]
+fn every_lock_holds_a_serde_json_with_the_raw_value_fixes() {
+    assert!(
+        !versions(LOCKS[0].1, "serde_json").is_empty(),
+        "Cargo.lock locks no serde_json, which the runtime's web server needs"
+    );
+    for (path, lock) in LOCKS {
+        for version in versions(lock, "serde_json") {
+            assert!(
+                numbers("serde_json", version) >= (1, 0, 157),
+                "{path}: serde_json {version} is affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650"
             );
         }
     }
