@@ -6907,10 +6907,12 @@ collapsing the driver region updates both the visible region and the
 controlling button's `aria-expanded` value.
 
 Hardware's inspector starts closed, so the communication graph takes the
-tab's width. Double-clicking a runtime or an endpoint in the graph opens the
-inspector with that node's details. While the inspector is open, a click on
-the graph's background lists the modules, and choosing one shows that
-module's editor.
+tab's width. Double-clicking a node in the graph opens the inspector with that
+node's details. While the graph shows runtimes and their endpoints it does not
+draw the modules: while the inspector is open, a click on the graph's
+background lists them, and choosing one shows that module's editor. (7 December
+2026, checklist G497: nothing opened the inspector, since its toggle button
+had left the page, so no node's details and no module's editor could be shown.)
 
 Hardware-tab activation and route changes remain browser-responsive while the
 communication graph is laid out. Canvas relayout requests made before the next

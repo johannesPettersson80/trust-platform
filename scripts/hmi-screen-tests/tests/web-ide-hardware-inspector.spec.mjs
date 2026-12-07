@@ -71,6 +71,8 @@ test("with the inspector open, a module is chosen from its list and its editor s
     return { x: box.left + 24, y: box.top + 24 };
   });
   await page.mouse.click(corner.x, corner.y);
+  // The graph shows the runtimes and their endpoints, not the modules, so the tip names any node.
+  await expect(inspector.locator(".hw-inspector-note")).toHaveText("Tip: double-click a node in the graph to show its details here.");
   const module = inspector.locator("[data-hw-select]").first();
   await expect(module).toBeVisible();
   await module.click();

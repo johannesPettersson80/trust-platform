@@ -2281,9 +2281,9 @@ function hwInitCanvas() {
   });
 
   hwState.cy.on("dbltap", "node", (evt) => {
-    // A double-click opens the inspector with the node's editor, as the inspector's tip says. Opening
-    // it renders the selected module's panel, so the node's editor is rendered after it (checklist
-    // G497).
+    // A double-click opens the inspector with the node's details, as the inspector's tip says.
+    // Opening it renders the selected module's panel, so the node's details are rendered after it
+    // (checklist G497).
     const nodeId = evt.target.id();
     hwSetInspectorCollapsed(false);
     const runtimeMeta = hwState.fabricNodeMeta.get(nodeId);
@@ -4909,7 +4909,7 @@ function hwRenderPropertyPanel(mod) {
       }
       html += `</div>`;
     }
-    html += `<div class="hw-inspector-note">Tip: double-click a module node to pin its property editor.</div>`;
+    html += `<div class="hw-inspector-note">Tip: double-click a node in the graph to show its details here.</div>`;
     panel.innerHTML = html;
     panel.querySelectorAll("[data-hw-select]").forEach((btn) => {
       btn.addEventListener("click", () => {
