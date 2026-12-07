@@ -650,31 +650,12 @@ async function onlineDeployFlow() {
   };
   state.lastDeploy = { request, projectName, runtimeName };
   setStatus("Deploying...");
-  try {
-    await startTask("deploy", request);
-  } catch (err) {
-    const message = String(err?.message || err);
-    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${message}`, "error");
-    setStatus(`Deploy failed: ${message}`);
-  }
+  await startTask("deploy", request);
 }
 
 // ── Sync Status (specification 11, "Unified Web IDE program sync contract") ──
 // The IDE server decides the status. This module asks the runtime for the sources of its program,
 // forwards the answer with the open tabs' unsaved texts, and renders the server's answer.
-
-function onlineUnsavedSources() {
-  const unsaved = [];
-  if (typeof state !== "object" || !state || !(state.openTabs instanceof Map)) {
-    return unsaved;
-  }
-  for (const [path, tab] of state.openTabs.entries()) {
-    if (path && tab?.dirty) {
-      unsaved.push({ path, content: String(tab.content ?? "") });
-    }
-  }
-  return unsaved;
-}
 
 async function onlineUpdateSyncStatus() {
   const sequence = ++onlineState.syncSequence;
@@ -702,7 +683,7 @@ async function onlineUpdateSyncStatus() {
     sync = await apiJson("/api/ide/sync-status", {
       method: "POST",
       headers: apiHeaders(),
-      body: JSON.stringify({ program_sources: programSources, unsaved: onlineUnsavedSources() }),
+      body: JSON.stringify({ program_sources: programSources, unsaved: unsavedTabs() }),
       timeoutMs: 5000,
     });
   } catch (err) {

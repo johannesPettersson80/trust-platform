@@ -69,16 +69,23 @@ Settings:
 
 Build/test/validation:
 
-- `POST /api/ide/build`
-- `POST /api/ide/test`
-- `POST /api/ide/validate`
+- `POST /api/ide/build`, `POST /api/ide/test` and `POST /api/ide/validate` start the task on the
+  saved files. Their body is optional. Its `unsaved`, `[{path, content}]`, lists the open tabs
+  that still hold unsaved changes after the IDE saved them. The server starts no task while one
+  of those tabs holds other text than the IDE shows of its file. It answers 409, naming the
+  files (specification 11, "Unified Web IDE task contract").
 - `GET /api/ide/task`
+
+Before a task starts, the IDE saves the open tabs. A save can fail: another session saved the
+file first, the file is read-only, or the IDE is offline. Then the task does not start, and the
+notice `Build did not start: …` names the files. Save or undo their changes, then use Retry.
+Errors in the editor do not stop a Build: the build reports them itself, with their files.
 
 Deploy:
 
-- `POST /api/ide/deploy` starts the deploy task (below). `GET /api/ide/task` reports it, with
-  `accept_broken_bindings_offered` when the runtime refused the program only for the HMI
-  bindings that it breaks.
+- `POST /api/ide/deploy` starts the deploy task (below). It takes `unsaved` as the tasks do.
+  `GET /api/ide/task` reports it, with `accept_broken_bindings_offered` when the runtime refused
+  the program only for the HMI bindings that it breaks.
 
 Health/telemetry:
 

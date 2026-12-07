@@ -117,7 +117,10 @@ use http_post_policy::{
     api_post_policy_check, json_body_error_response, post_to_runtime, read_json_body,
     read_optional_json_body,
 };
-use ide::{IdeError, IdeRole, IdeSyncRequest, WebIdeFrontendTelemetry, WebIdeState};
+use ide::{
+    IdeError, IdeRole, IdeSyncRequest, IdeTaskRequest, UnsavedTab, WebIdeFrontendTelemetry,
+    WebIdeState,
+};
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
 use ide_tasks::*;
 use models::*;
