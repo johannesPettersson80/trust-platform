@@ -151,7 +151,8 @@ fn sample_state() -> UiState {
     }
 }
 
-fn render_snapshot(state: &UiState, no_input: bool, width: u16, height: u16) -> String {
+/// The console as a terminal of `width` by `height` shows it, one text line for each row.
+pub(super) fn render_snapshot(state: &UiState, no_input: bool, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("create test terminal");
     terminal
@@ -385,6 +386,41 @@ fn render_dashboard_snapshot_matches_layout() {
 |▄███                                                                          |\n\
 |████                                                                          |\n\
 |min 0.2ms  avg 0.4ms  max 0.9ms  last 0.5ms                                   |"
+    );
+}
+
+#[test]
+fn prompt_panel_counts_one_line_that_it_leaves_out() {
+    // Specification 11, the terminal console contract: a text that does not fit the prompt panel
+    // shows its first lines and, in its last row, how many lines it leaves out, `… 1 more line` for
+    // one. Six lines of one row, and a seventh that wraps to two rows at 40 columns ("the seventh
+    // line is longer than forty" and "columns"), take eight rows; the panel has seven above its
+    // input line, so it shows the six and the count. Wrong behaviour: the panel cuts the seventh
+    // line's second row unseen, or counts the line it leaves out wrongly.
+    let mut state = sample_state();
+    let mut lines: Vec<PromptLine> = (1..=6)
+        .map(|n| PromptLine::plain(format!("line {n}"), Style::default()))
+        .collect();
+    lines.push(PromptLine::plain(
+        "the seventh line is longer than forty columns",
+        Style::default(),
+    ));
+    state.prompt.set_output(lines);
+
+    let snapshot = render_snapshot(&state, true, 40, 24);
+    let rows: Vec<&str> = snapshot.lines().collect();
+    assert_eq!(
+        rows[rows.len() - 8..],
+        [
+            "line 1",
+            "line 2",
+            "line 3",
+            "line 4",
+            "line 5",
+            "line 6",
+            "… 1 more line",
+            "Read-only mode",
+        ]
     );
 }
 

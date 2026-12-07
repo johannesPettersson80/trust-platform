@@ -1,6 +1,7 @@
 use super::*;
 use std::io::{BufRead, Write};
 
+use super::super::tests::render_snapshot;
 use super::control_config::{
     config_set, is_bool_value, parse_bool_value, parse_toml_value, set_simple_response,
     set_toml_value,
@@ -467,6 +468,24 @@ fn reload_broken_level() -> serde_json::Value {
     }])
 }
 
+/// The refusal of an online change that breaks `reload_broken_level`, as specification 39 §16.4
+/// item 6 writes it: 217 characters.
+const RELOAD_REFUSAL: &str = "the online change would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; accept the broken bindings to change the program, then deploy the HMI updated for it";
+
+/// A project folder, new for the test `label`, whose program image is the five bytes `image`.
+fn reload_project(label: &str) -> std::path::PathBuf {
+    let root = trust_test_support::unique_temp_path(label);
+    std::fs::create_dir_all(&root).expect("a project folder");
+    std::fs::write(root.join(crate::native::PROGRAM_IMAGE_FILE), b"image").expect("an image");
+    root
+}
+
+/// The last `count` rows of the console as `render_snapshot` shows it.
+fn bottom_rows(shown: &str, count: usize) -> Vec<&str> {
+    let rows: Vec<&str> = shown.lines().collect();
+    rows[rows.len().saturating_sub(count)..].to_vec()
+}
+
 #[test]
 fn reload_accepting_broken_bindings_sends_it_and_lists_each_binding() {
     // Specification 34 ("Online change as a request") and specification 39 §16.4 item 6: `/reload`
@@ -476,29 +495,29 @@ fn reload_accepting_broken_bindings_sends_it_and_lists_each_binding() {
     // `broken <file>:<line>: <message>` for each binding that the reply lists, as `ctl install`
     // prints them. Another argument sends nothing. Wrong behaviour: the flag is not sent, so the
     // runtime refuses the change again; the console hides which bindings broke; or a mistyped
-    // flag changes the program without the acceptance.
-    let root = trust_test_support::unique_temp_path("trust-console-reload");
-    std::fs::create_dir_all(&root).expect("a project folder");
-    std::fs::write(root.join(crate::native::PROGRAM_IMAGE_FILE), b"image").expect("an image");
-    let refusal = "the online change would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program; accept the broken bindings to change the program, then deploy the HMI updated for it";
+    // flag, or the flag with more after it, changes the program without the acceptance.
+    let root = reload_project("trust-console-reload");
     let (mut client, requests, server) = scripted_client(vec![
-        json!({"ok": false, "error": refusal, "error_code": "hmi_bindings_broken", "result": {"broken": reload_broken_level()}}),
+        json!({"ok": false, "error": RELOAD_REFUSAL, "error_code": "hmi_bindings_broken", "result": {"broken": reload_broken_level()}}),
         json!({"ok": true, "result": {"status": "reloaded", "broken": reload_broken_level()}}),
     ]);
     let mut state = state();
-    state.bundle_root = Some(root);
+    state.bundle_root = Some(root.clone());
 
-    execute_command("/reload --accept", &mut client, &mut state).expect("a mistyped flag");
-    assert_eq!(
-        output_text(&state),
-        "Usage: /reload [--accept-broken-bindings]"
-    );
+    for mistyped in ["/reload --accept", "/reload --accept-broken-bindings now"] {
+        execute_command(mistyped, &mut client, &mut state).expect("a mistyped command");
+        assert_eq!(
+            output_text(&state),
+            "Usage: /reload [--accept-broken-bindings]",
+            "{mistyped}"
+        );
+    }
     assert!(requests.lock().expect("lock request log").is_empty());
 
     execute_command("/reload", &mut client, &mut state).expect("the refused change");
     assert_eq!(
         output_text(&state),
-        format!("{refusal}\nTo change the program anyway: /reload --accept-broken-bindings")
+        format!("{RELOAD_REFUSAL}\nTo change the program anyway: /reload --accept-broken-bindings")
     );
     execute_command("/reload --accept-broken-bindings", &mut client, &mut state)
         .expect("the accepted change");
@@ -522,4 +541,105 @@ fn reload_accepting_broken_bindings_sends_it_and_lists_each_binding() {
         ]
     );
     finish_client(client, server);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reload_refusal_shows_in_full_and_offers_the_acceptance_only_for_broken_bindings() {
+    // Specification 11, the terminal console contract: the prompt panel takes the rows that its
+    // text wraps to, so the whole refusal and the command that accepts show. Wrapped word by word,
+    // the refusal's 217 characters take two rows at 120 columns (119 and 97 characters) and four
+    // at 80 (57, 74, 77 and 6); the command takes one row more, and the input line the last.
+    // Specification 39 §16.4 item 6: only a refusal for broken bindings (`hmi_bindings_broken`)
+    // offers that command. Wrong behaviour: the panel is sized by its count of lines, so the
+    // wrapped refusal pushes the command out of sight; or the console offers to accept broken
+    // bindings for a refusal about something else, here a resource that stopped.
+    let root = reload_project("trust-console-reload-refusal");
+    let (mut client, requests, server) = scripted_client(vec![
+        json!({"ok": false, "error": RELOAD_REFUSAL, "error_code": "hmi_bindings_broken", "result": {"broken": reload_broken_level()}}),
+        json!({"ok": false, "error": "resource stopped before the reload was applied", "error_code": "resource_not_running"}),
+    ]);
+    let mut state = state();
+    state.bundle_root = Some(root.clone());
+    let accepting = "To change the program anyway: /reload --accept-broken-bindings";
+
+    execute_command("/reload", &mut client, &mut state).expect("the refused change");
+    assert_eq!(
+        bottom_rows(&render_snapshot(&state, false, 120, 30), 4),
+        [
+            "the online change would break bindings of the active HMI: hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of",
+            "the program; accept the broken bindings to change the program, then deploy the HMI updated for it",
+            accepting,
+            "Press / to type command",
+        ]
+    );
+    assert_eq!(
+        bottom_rows(&render_snapshot(&state, false, 80, 30), 6),
+        [
+            "the online change would break bindings of the active HMI:",
+            "hmi/pages/overview.toml:11: \"Main.Level\" is not a variable of the program;",
+            "accept the broken bindings to change the program, then deploy the HMI updated",
+            "for it",
+            accepting,
+            "Press / to type command",
+        ]
+    );
+
+    execute_command("/reload", &mut client, &mut state).expect("the stopped resource");
+    assert_eq!(
+        output_text(&state),
+        "resource stopped before the reload was applied"
+    );
+    assert_eq!(requests.lock().expect("lock request log").len(), 2);
+    finish_client(client, server);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn reload_lists_every_broken_binding_and_the_panel_counts_those_it_leaves_out() {
+    // Specification 39 §16.4 item 6 and specification 11: `/reload --accept-broken-bindings` shows
+    // `Reloaded.` and one line for each binding that the reply lists, in the reply's order. Here
+    // thirteen lines of one row each do not fit the seven rows that the prompt panel has above its
+    // input line (eight rows at most), so it shows the first six and `… 7 more lines` in the
+    // seventh. Wrong behaviour: the console drops or reorders a binding, or the panel cuts the
+    // list without saying so.
+    let root = reload_project("trust-console-reload-many");
+    let broken: Vec<serde_json::Value> = (1..=12)
+        .map(|n| {
+            json!({
+                "file": "hmi/pages/tank.toml",
+                "line": n + 2,
+                "message": format!("\"Main.V{n}\" is not a variable of the program"),
+            })
+        })
+        .collect();
+    let (mut client, _requests, server) = scripted_client(vec![
+        json!({"ok": true, "result": {"status": "reloaded", "broken": broken}}),
+    ]);
+    let mut state = state();
+    state.bundle_root = Some(root.clone());
+
+    execute_command("/reload --accept-broken-bindings", &mut client, &mut state)
+        .expect("the accepted change");
+    let listed: Vec<String> = (1..=12)
+        .map(|n| {
+            format!(
+                "broken hmi/pages/tank.toml:{}: \"Main.V{n}\" is not a variable of the program",
+                n + 2
+            )
+        })
+        .collect();
+    assert_eq!(
+        output_text(&state),
+        format!("Reloaded.\n{}", listed.join("\n"))
+    );
+    let mut shown = vec!["Reloaded."];
+    shown.extend(listed[..5].iter().map(String::as_str));
+    shown.extend(["… 7 more lines", "Press / to type command"]);
+    assert_eq!(
+        bottom_rows(&render_snapshot(&state, false, 80, 24), 8),
+        shown
+    );
+    finish_client(client, server);
+    let _ = std::fs::remove_dir_all(&root);
 }

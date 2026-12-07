@@ -79,16 +79,18 @@ fn call(agent: &mut AgentServer, id: u64, method: &str, params: Value) -> Value 
 #[test]
 fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_them() {
     // Specification 34 and 39 §16.4 item 6: without `accept_broken_bindings` the agent sends the
-    // program alone, and the runtime's refusal, which names the binding, is the method's error;
-    // with `accept_broken_bindings: true` both `runtime.reload` and `runtime.compile_reload` send
-    // it, and the reload's result lists the bindings that the change broke. Wrong behaviour: the
-    // param is dropped on the way, so the runtime refuses the change again, or the agent hides
-    // which bindings broke.
+    // program alone, and the runtime's refusal, which names the binding, is the method's error, or
+    // for `runtime.compile_reload` its reload's failure; with `accept_broken_bindings: true` both
+    // `runtime.reload` and `runtime.compile_reload` send it, and the reload's result lists the
+    // bindings that the change broke. Wrong behaviour: the param is dropped on the way, so the
+    // runtime refuses the change again; either method accepts without being asked, so a program
+    // that breaks the HMI changes unseen; or the agent hides which bindings broke.
     let root = project("accept");
     let (endpoint, requests, server) = scripted_endpoint(vec![
         json!({"ok": false, "error": REFUSAL, "error_code": "hmi_bindings_broken", "result": {"broken": broken_level()}}),
         json!({"ok": true, "result": {"status": "reloaded", "broken": broken_level()}}),
         json!({"ok": true, "result": {"status": "reloaded", "broken": broken_level()}}),
+        json!({"ok": false, "error": REFUSAL, "error_code": "hmi_bindings_broken", "result": {"broken": broken_level()}}),
     ]);
     let mut agent = AgentServer::new(root.clone());
     let target = json!({"endpoint": endpoint, "token": "agent-reload-token"});
@@ -134,7 +136,24 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
         broken_level()
     );
 
-    server.join().expect("the endpoint answered three requests");
+    // Without the param, `runtime.compile_reload` reports the refusal as its reload's failure.
+    let refused_loop = call(&mut agent, 4, "runtime.compile_reload", target.clone());
+    built.push(image_on_disk());
+    assert_eq!(
+        refused_loop["result"]["runtimeStatus"],
+        json!("error"),
+        "{refused_loop:#}"
+    );
+    assert!(
+        refused_loop["result"]["runtimeMessage"]
+            .as_str()
+            .is_some_and(
+                |message| message.starts_with("Reload failed: ") && message.contains(REFUSAL)
+            ),
+        "{refused_loop:#}"
+    );
+
+    server.join().expect("the endpoint answered four requests");
     let sent: Vec<(Value, Value)> = requests
         .lock()
         .expect("the request log")
@@ -152,6 +171,7 @@ fn reload_sends_the_acceptance_of_broken_bindings_only_when_asked_and_returns_th
             (json!("bytecode.reload"), Value::Null),
             (json!("bytecode.reload"), json!(true)),
             (json!("bytecode.reload"), json!(true)),
+            (json!("bytecode.reload"), Value::Null),
         ]
     );
     let carried: Vec<Value> = requests
