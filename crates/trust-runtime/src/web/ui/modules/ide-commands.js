@@ -116,11 +116,7 @@ async function offerDeployAnyway() {
   }
   state.lastDeploy = { ...last, request: { ...last.request, accept_broken_bindings: true } };
   setStatus("Deploying...");
-  try {
-    await startTask("deploy", state.lastDeploy.request);
-  } catch (err) {
-    setStatus(`Deploy did not start: ${String(err?.message || err)}`);
-  }
+  await startTask("deploy", state.lastDeploy.request);
 }
 
 async function pollActiveTask() {
@@ -246,7 +242,7 @@ async function pollActiveTask() {
 // Starts the task `kind` on the IDE server after saving the open tabs, and sends the tabs that
 // still hold unsaved changes: the server starts no task while one of them holds other text than its
 // file (specification 11, "Unified Web IDE task contract"). A task that did not start shows as a
-// notice, and Retry starts it again.
+// notice, in the status line too, and Retry starts it again; the caller is not told twice.
 async function startTask(kind, body = {}) {
   let task;
   try {
@@ -265,12 +261,12 @@ async function startTask(kind, body = {}) {
       timeoutMs: 3000,
     });
   } catch (error) {
-    const message = String(error?.message || error);
-    setRetryAction({kind}, `Task ${kind} failed to start: ${message}`);
+    const notice = `${kind.charAt(0).toUpperCase()}${kind.slice(1)} did not start: ${String(error?.message || error)}`;
+    setRetryAction({kind}, notice);
     if (typeof showIdeToast === "function") {
-      showIdeToast(`${kind.charAt(0).toUpperCase()}${kind.slice(1)} did not start: ${message}`, "error");
+      showIdeToast(notice, "error");
     }
-    throw error;
+    return;
   }
   state.activeTaskId = task.job_id;
   renderTaskOutput(task);

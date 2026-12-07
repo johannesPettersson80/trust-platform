@@ -50,6 +50,16 @@ test("a task does not start while a tab holds changes that its save did not keep
     const other = "(* Saved by another session. *)\n";
     await api(page, "/api/ide/file", { path: "task-probe.st", expected_version: version, content: other });
     await type(page, "PROGRAM Probe\nEND_PROGRAM\n");
+    // Each text that the status line shows from here on, in order: the runtime's status writes
+    // there too, every few seconds, so the line's text at one moment proves nothing.
+    await page.evaluate(() => {
+      window.statusTexts = [];
+      const show = setStatus;
+      setStatus = (text) => {
+        window.statusTexts.push(text);
+        show(text);
+      };
+    });
 
     const answer = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/ide/build", {
       timeout: 30_000,
@@ -57,11 +67,18 @@ test("a task does not start while a tab holds changes that its save did not keep
     await page.locator("#buildBtn").click();
     // Until 7 December 2026 (checklist G420b) the build started on the file the other session saved.
     expect((await answer).status()).toBe(409);
+    const notice =
+      "Build did not start: 1 open tab holds changes that are not saved: task-probe.st; the task runs on the saved files, so save or undo them first";
     const toast = page.locator("#ideToast");
-    await expect(toast).toHaveText(
-      "Build did not start: 1 open tab holds changes that are not saved: task-probe.st; the task runs on the saved files, so save or undo them first",
-    );
+    await expect(toast).toHaveText(notice);
     await expect(toast).toHaveClass(/visible/);
+    // The status line said the same and never "Build failed" (the review of 7 December 2026), and
+    // Retry offers the build again.
+    const statusTexts = await page.evaluate(() => window.statusTexts);
+    expect(statusTexts).toContain(notice);
+    expect(statusTexts.filter((text) => /failed/i.test(text))).toEqual([]);
+    await expect(page.locator("#retryActionBtn")).toBeEnabled();
+    expect(await page.evaluate(() => state.lastFailedAction?.kind)).toBe("build");
     await page.screenshot({ path: test.info().outputPath("build-refused.png") });
     expect(await page.evaluate(() => state.activeTaskId ?? null)).toBeNull();
     // The tab keeps its edit, and the file the other session's text.

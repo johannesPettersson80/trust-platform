@@ -1,7 +1,8 @@
 //! The web IDE's tasks run on the saved files (specification 11, "Unified Web IDE task contract"):
 //! Build, Validate, Test and Deploy start no task while an open tab that the browser sends as
 //! unsaved holds other text than its file. The comparison itself is tested beside it, in
-//! `web/ide/task_sources/tests.rs`; these tests prove that each route takes the tabs.
+//! `web/ide/task_sources/tests.rs`; these tests prove that each route takes the tabs, and the
+//! request's limits.
 
 use super::*;
 
@@ -96,5 +97,78 @@ fn a_deployment_starts_while_its_tab_holds_the_files_text() {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["result"]["kind"], json!("deploy"), "{answer}");
     assert_eq!(answer["result"]["job_id"], json!(1), "{answer}");
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[test]
+fn a_task_starts_without_a_body_and_with_a_tab_that_holds_its_files_text() {
+    // A request of Validate without a body sends no tabs, and a Build whose tab the file holds is
+    // not stopped: each starts its task, numbered from 1. Each task runs this test's own program,
+    // which knows no such command, and ends. Wrong behaviour: refusing a request without a body as
+    // one whose JSON is invalid, or refusing every tab sent as unsaved.
+    let project = make_project("task-started");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let editor = editor_session(&base);
+    let headers = [("X-Trust-Ide-Session", editor.as_str())];
+
+    let (status, validate) = post_raw_json(&format!("{base}/api/ide/validate"), "", &headers);
+    assert_eq!(status, 200, "{validate}");
+    assert_eq!(validate["result"]["kind"], json!("validate"), "{validate}");
+    assert_eq!(validate["result"]["job_id"], json!(1), "{validate}");
+    let (status, build) = request_json(
+        "POST",
+        &format!("{base}/api/ide/build"),
+        Some(json!({ "unsaved": [{ "path": "main.st", "content": MAIN }] })),
+        &headers,
+    );
+    assert_eq!(status, 200, "{build}");
+    assert_eq!(build["result"]["kind"], json!("build"), "{build}");
+    assert_eq!(build["result"]["job_id"], json!(2), "{build}");
+    // Each task ends before the project's folder goes.
+    for id in [1, 2] {
+        let ended = (0..200).any(|_| {
+            let (_, task) = request_json(
+                "GET",
+                &format!("{base}/api/ide/task?id={id}"),
+                None,
+                &headers,
+            );
+            let done = task["result"]["status"] == json!("completed");
+            if !done {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done
+        });
+        assert!(ended, "task {id} did not end");
+    }
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[test]
+fn a_task_request_over_1_mib_is_refused_as_too_large() {
+    // Five tabs of 220,000 bytes each, within the IDE's file limit of 262,144 bytes, make a body
+    // over 1 MiB (1,048,576 bytes): Build, Validate and Test each refuse it with 413, and start no
+    // task. Wrong behaviour: reading a body of any size, which here compares the tabs and answers
+    // 409 for files that do not exist.
+    let project = make_project("task-body-limit");
+    let state = control_state(source_fixture(), ControlMode::Debug, None);
+    let base = start_test_server(state, project.clone(), WebAuthMode::Local);
+    let editor = editor_session(&base);
+    let headers = [("X-Trust-Ide-Session", editor.as_str())];
+    let text = "x".repeat(220_000);
+    let unsaved: Vec<_> = (1..=5)
+        .map(|n| json!({ "path": format!("tab{n}.st"), "content": text }))
+        .collect();
+    let body = json!({ "unsaved": unsaved }).to_string();
+    assert!(body.len() > 1_048_576, "the body is over 1 MiB");
+
+    for route in ["build", "validate", "test"] {
+        let (status, answer) = post_raw_json(&format!("{base}/api/ide/{route}"), &body, &headers);
+        assert_eq!(status, 413, "{route}: {answer}");
+    }
+    let (status, answer) =
+        request_json("GET", &format!("{base}/api/ide/task?id=1"), None, &headers);
+    assert_eq!(status, 404, "{answer}");
     let _ = std::fs::remove_dir_all(project);
 }

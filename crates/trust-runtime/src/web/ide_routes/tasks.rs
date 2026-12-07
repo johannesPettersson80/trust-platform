@@ -55,7 +55,7 @@ pub(super) fn handle_task_route(
                     return IdeRouteOutcome::Handled;
                 }
             };
-        if let Err(error) = ide_state.require_saved_tabs(&payload.unsaved) {
+        if let Err(error) = ide_state.require_saved_tabs(&project_root, &payload.unsaved) {
             let _ = request.respond(ide_error_response(error));
             return IdeRouteOutcome::Handled;
         }

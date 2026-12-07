@@ -650,11 +650,7 @@ async function onlineDeployFlow() {
   };
   state.lastDeploy = { request, projectName, runtimeName };
   setStatus("Deploying...");
-  try {
-    await startTask("deploy", request);
-  } catch (err) {
-    setStatus(`Deploy did not start: ${String(err?.message || err)}`);
-  }
+  await startTask("deploy", request);
 }
 
 // ── Sync Status (specification 11, "Unified Web IDE program sync contract") ──

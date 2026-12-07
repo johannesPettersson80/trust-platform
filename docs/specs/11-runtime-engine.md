@@ -6920,21 +6920,28 @@ can fail:
 So the browser sends, with the task's request, the text of each tab that
 still holds unsaved changes as `unsaved`: `[{path, content}]`, as
 `POST /api/ide/sync-status` takes it (below). The IDE server starts no task
-while the text of one of those tabs is not its file's text, or its file does
-not exist. It answers 409 with the error
+while the text of one of those tabs is not the text that the IDE shows of its
+file in the task's project, or its file does not exist. It answers 409 with
+the error
 
 `<n> open tab(s) hold(s) changes that are not saved: <path>, ...; the task runs on the saved files, so save or undo them first`
 
-with the paths sorted. A tab whose text is its file's text does not stop the
-task. A body over 1 MiB is
-refused with 413, and so is an unsaved text longer than the IDE's file limit.
-The server reads a tab's file only when the file's size is the length of the
-tab's text, so a request reads no more of the project's files than the texts
-that it sends.
-A path that the IDE would not open is refused with the error that opening it
-gives. A request of Build, Validate or Test without a body sends no tabs. The
-browser shows a refusal as a notice that names the task, `<Task> did not
-start: <error>`, and keeps the task for Retry.
+naming each such file once, by its path in the project, the paths sorted. A
+tab whose text is its file's text does not stop the task. The IDE shows
+`io.toml` with each stored secret replaced (section 6.9.7), so its tab is
+compared with that text and never with the secrets: a tab that holds a
+secret, or a guess of one, is refused as any other text that is not the
+file's, and a request cannot test whether a guess is right. A body over
+1 MiB is refused with 413, and so is an unsaved text longer than the IDE's
+file limit. The server reads a tab's file only when it is a regular file
+whose size is the length of the tab's text, and `io.toml` only when it is a
+regular file within the IDE's file limit, so a request reads no more of the
+project's files than the texts that it sends, and never waits in the read of
+a named pipe or a device. A path that the IDE would not open, a symbolic link
+among them, is refused with the error that opening it gives. A request of
+Build, Validate or Test without a body sends no tabs. The browser shows a
+refusal as a notice that names the task, `<Task> did not start: <error>`, in
+its status line too, and keeps the task for Retry.
 (7 December 2026, checklist G420b: the browser started the task whatever its
 saves' outcomes were, so a task could run on older sources than the tabs
 showed. It also refused a Build itself while the active tab had error

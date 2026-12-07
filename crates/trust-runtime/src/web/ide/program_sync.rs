@@ -15,7 +15,7 @@ pub(crate) struct IdeSyncRequest {
     program_sources: Option<ProgramSources>,
     /// The text of each open tab with unsaved changes.
     #[serde(default)]
-    unsaved: Vec<UnsavedSource>,
+    unsaved: Vec<UnsavedTab>,
 }
 
 /// The result of `program.sources`: `program` is `None` while the runtime holds no program.
@@ -38,13 +38,6 @@ struct ProgramFiles {
 struct ProgramFile {
     label: String,
     sha256: Option<String>,
-}
-
-/// The unsaved text of an open tab, by the tab's path in the project.
-#[derive(Debug, Deserialize)]
-struct UnsavedSource {
-    path: String,
-    content: String,
 }
 
 /// The answer of `POST /api/ide/sync-status`.
@@ -124,21 +117,7 @@ impl WebIdeState {
         self.ensure_session(&mut guard, session_token, now)?;
         drop(guard);
 
-        if let Some(unsaved) = request
-            .unsaved
-            .iter()
-            .find(|unsaved| unsaved.content.len() > self.limits.max_file_bytes)
-        {
-            return Err(IdeError::new(
-                IdeErrorKind::TooLarge,
-                format!(
-                    "unsaved text of {} exceeds limit ({} > {} bytes)",
-                    unsaved.path,
-                    unsaved.content.len(),
-                    self.limits.max_file_bytes
-                ),
-            ));
-        }
+        self.require_texts_within_limit(&request.unsaved)?;
         let Some(program_sources) = request.program_sources else {
             return Ok(IdeSyncStatus::without_files(SyncState::Unknown));
         };

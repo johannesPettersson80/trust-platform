@@ -96,7 +96,10 @@ pub(super) fn handle_deploy_route(
     };
     // The deployment builds the saved files: none starts while an open tab holds other text
     // (specification 11, "Unified Web IDE task contract").
-    if let Err(error) = ctx.ide_state.require_saved_tabs(&payload.unsaved) {
+    if let Err(error) = ctx
+        .ide_state
+        .require_saved_tabs(&project_root, &payload.unsaved)
+    {
         let _ = request.respond(ide_error_response(error));
         return IdeRouteOutcome::Handled;
     }

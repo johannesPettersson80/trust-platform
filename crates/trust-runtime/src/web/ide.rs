@@ -446,7 +446,12 @@ impl WebIdeState {
     }
 
     fn resolve_workspace_path(&self, normalized: &str) -> Result<PathBuf, IdeError> {
-        let root = self.workspace_root()?;
+        Self::resolve_project_path(&self.workspace_root()?, normalized)
+    }
+
+    /// The file `normalized` of the project at `root`, refused when it is a symbolic link or when
+    /// its folder lies outside the project.
+    fn resolve_project_path(root: &Path, normalized: &str) -> Result<PathBuf, IdeError> {
         let joined = root.join(normalized);
         if std::fs::symlink_metadata(&joined)
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -456,7 +461,7 @@ impl WebIdeState {
                 "symbolic-link workspace files are not allowed",
             ));
         }
-        let canonical_root = root.canonicalize().unwrap_or(root.clone());
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         let canonical_parent = closest_existing_parent(joined.parent(), &canonical_root)?;
         if !canonical_parent.starts_with(&canonical_root) {
             return Err(IdeError::new(
