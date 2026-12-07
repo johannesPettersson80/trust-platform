@@ -6959,6 +6959,26 @@ runtime- or I/O-config-updated event only after a successful write. A parse,
 authorization, conflict, transport, or backend failure is shown as a failure
 and must not be reported as saved.
 
+A communication link's **Edit Link** action opens the inspector with that
+link's editor. The editor's **Save** and **Delete Link**, and the creation of a
+link between two runtimes, change keys of `runtime.toml`, not its text. `POST
+/api/ide/runtime-toml/edit` needs an Editor session and takes `text`, `set`, a
+list of `{section, key, value}` with a JSON value, and `remove`, a list of
+`{section, key}`. It answers the text with each value written at its key and
+each removed key gone, and writes nothing. Every other line and comment stays,
+and a replaced value keeps the comment after it. A missing table is created in
+the form of the table around it: inline inside an inline table, as dotted keys
+inside dotted keys, otherwise with a header of its own. An inline table that
+gains or loses a key is laid out again as `{ a = 1, b = 2 }`. The route refuses
+with `400` a text that is not TOML, a `null` value, an integer beyond 64 bits,
+a key that holds a table with a header of its own, and a result that is not a
+valid `runtime.toml`. Hardware then writes the answered text back where it
+read the file, with the precondition that it read: in the standalone IDE
+through `/api/config-ui/runtime/config` with the revision, in a runtime's IDE
+through `/api/ide/file` with the version. With neither, the save is refused
+before it is sent. A file changed since it was read is refused as a conflict
+and shown as a failure.
+
 Automated acceptance must exercise these behaviors in the shipped browser
 surface. Module-source string checks may lock packaging details but do not
 prove rendering, interaction, routing, focus, accessibility state, or

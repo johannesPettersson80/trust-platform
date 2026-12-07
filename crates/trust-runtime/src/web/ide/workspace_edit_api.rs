@@ -211,6 +211,37 @@ impl WebIdeState {
         section: &str,
         key: &str,
     ) -> Result<String, IdeError> {
+        self.check_runtime_toml_edit(session_token, text)?;
+        crate::config::remove_runtime_toml_key(text, section, key)
+            .map_err(|error| IdeError::new(IdeErrorKind::InvalidInput, error.to_string()))
+    }
+
+    /// `text` with the values of `set` written at their keys and the keys of `remove` removed, for
+    /// a valid session, when the result is a valid `runtime.toml`; every other line and comment is
+    /// kept. The Hardware tab saves a communication link's fields this way (specification 11,
+    /// "Unified Web IDE hardware and settings interaction contract"). Nothing is written; the tab
+    /// saves the text through its usual path, with the revision or version that it read.
+    pub fn edit_runtime_toml_keys(
+        &self,
+        session_token: &str,
+        text: &str,
+        set: &[crate::config::RuntimeTomlValue],
+        remove: &[crate::config::RuntimeTomlKey],
+    ) -> Result<String, IdeError> {
+        self.check_runtime_toml_edit(session_token, text)?;
+        let edited = crate::config::edit_runtime_toml_keys(text, set, remove)
+            .map_err(|error| IdeError::new(IdeErrorKind::InvalidInput, error.to_string()))?;
+        crate::config::validate_runtime_toml_text(&edited).map_err(|error| {
+            IdeError::new(
+                IdeErrorKind::InvalidInput,
+                format!("the edited runtime.toml is not valid: {error}"),
+            )
+        })?;
+        Ok(edited)
+    }
+
+    /// Refuses a `runtime.toml` edit without a valid session, or of a text over the file limit.
+    fn check_runtime_toml_edit(&self, session_token: &str, text: &str) -> Result<(), IdeError> {
         let now = (self.now)();
         let mut guard = self
             .inner
@@ -228,7 +259,6 @@ impl WebIdeState {
                 ),
             ));
         }
-        crate::config::remove_runtime_toml_key(text, section, key)
-            .map_err(|error| IdeError::new(IdeErrorKind::InvalidInput, error.to_string()))
+        Ok(())
     }
 }
