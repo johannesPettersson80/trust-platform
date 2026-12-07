@@ -3814,6 +3814,7 @@ async function hwFetchRuntimeTomlSnapshotForRuntime(runtimeId) {
       return {
         text: typeof result?.text === "string" ? result.text : "",
         revision: typeof result?.revision === "string" ? result.revision : null,
+        fileVersion: null,
       };
     } catch {
       // Fall through to local single-runtime snapshot.
@@ -3825,12 +3826,14 @@ async function hwFetchRuntimeTomlSnapshotForRuntime(runtimeId) {
       headers: apiHeaders(),
       timeoutMs: 3000,
     });
+    // The version that a save of the text writes against (checklist G491).
     return {
       text: typeof snapshot?.content === "string" ? snapshot.content : "",
       revision: null,
+      fileVersion: Number.isFinite(snapshot?.version) ? snapshot.version : null,
     };
   } catch {
-    return { text: "", revision: null };
+    return { text: "", revision: null, fileVersion: null };
   }
 }
 
@@ -4157,6 +4160,7 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       hostGroup: "",
       runtimeTomlText: runtimeSnapshot.text || "",
       runtimeRevision: runtimeSnapshot.revision || null,
+      runtimeFileVersion: runtimeSnapshot.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeSnapshot.text || ""),
       ioTomlText: ioSnapshot.text || "",
       ioRevision: ioSnapshot.revision || null,
@@ -4182,6 +4186,7 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       hostGroup: String(item.hostGroup || ""),
       runtimeTomlText,
       runtimeRevision: runtimeSnapshot?.revision || null,
+      runtimeFileVersion: runtimeSnapshot?.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeTomlText),
       ioTomlText,
       ioRevision: ioSnapshot?.revision || null,
@@ -4225,92 +4230,77 @@ async function hwHydrateFromProjectConfig(force) {
   }
 }
 
-function hwEscapeRegex(text) {
-  return String(text || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function hwTomlUpsert(text, section, key, formattedValue) {
-  const rawText = String(text || "");
-  const newline = rawText.includes("\r\n") ? "\r\n" : "\n";
-  const lines = rawText.length > 0 ? rawText.replace(/\r\n/g, "\n").split("\n") : [];
-
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let i = 0; i < lines.length; i += 1) {
-    const header = lines[i].match(/^\s*\[([^\]]+)\]\s*$/);
-    if (!header) continue;
-    if (header[1].trim() === section) {
-      sectionStart = i;
-      for (let j = i + 1; j < lines.length; j += 1) {
-        if (/^\s*\[[^\]]+\]\s*$/.test(lines[j])) {
-          sectionEnd = j;
-          break;
-        }
-      }
-      break;
-    }
-  }
-
-  const assignment = `${key} = ${formattedValue}`;
-  if (sectionStart < 0) {
-    if (lines.length > 0 && lines[lines.length - 1].trim() !== "") lines.push("");
-    lines.push(`[${section}]`);
-    lines.push(assignment);
-    return `${lines.join(newline)}${newline}`;
-  }
-
-  const keyRegex = new RegExp(`^\\s*${hwEscapeRegex(key)}\\s*=\\s*(.*)$`);
-  for (let i = sectionStart + 1; i < sectionEnd; i += 1) {
-    const match = lines[i].match(keyRegex);
-    if (!match) continue;
-    let valueEnd = i;
-    let rawValue = hwTomlStripComment(match[1]);
-    while (hwTomlNeedsContinuation(rawValue) && valueEnd + 1 < sectionEnd) {
-      valueEnd += 1;
-      const continuation = hwTomlStripComment(lines[valueEnd]);
-      if (!continuation) continue;
-      rawValue = `${rawValue}\n${continuation}`;
-    }
-    lines.splice(i, valueEnd - i + 1, assignment);
-    return `${lines.join(newline)}${newline}`;
-  }
-
-  lines.splice(sectionEnd, 0, assignment);
-  return `${lines.join(newline)}${newline}`;
-}
-
-function hwFormatCloudLinkRulesToml(rules) {
-  const entries = Array.isArray(rules) ? rules : [];
-  if (entries.length === 0) return "[]";
-  return `[${entries.map((entry) => (
-    `{ source = ${hwFormatTomlString(String(entry.source || "").trim())}, target = ${hwFormatTomlString(String(entry.target || "").trim())}, transport = ${hwFormatTomlString(String(entry.transport || "realtime").trim())} }`
-  )).join(", ")}]`;
-}
-
-async function hwWriteRuntimeTomlText(runtimeId, text, expectedRevision) {
+// Writes `text` back where Hardware read it, with the precondition that it read, as the Settings tab
+// does: a runtime's file in the standalone IDE through the configuration route with its revision, the
+// project's file in a runtime's IDE as the editor saves it, with its version. A file changed since is
+// refused as a conflict (specification 11, "Unified Web IDE hardware and settings interaction
+// contract").
+async function hwWriteRuntimeTomlText(runtimeId, text, expectedRevision, expectedFileVersion) {
   const runtime = String(runtimeId || "").trim();
-  if (runtime && typeof state === "object" && state && state.standaloneMode) {
-    const payload = { runtime_id: runtime, text: String(text || "") };
-    if (expectedRevision) payload.expected_revision = expectedRevision;
+  if (runtime && expectedRevision && typeof state === "object" && state && state.standaloneMode) {
     const result = await apiJson("/api/config-ui/runtime/config", {
       method: "POST",
       headers: apiHeaders(),
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        runtime_id: runtime,
+        text: String(text || ""),
+        expected_revision: expectedRevision,
+      }),
       timeoutMs: 6000,
     });
-    return { revision: result?.revision ? String(result.revision) : null };
+    return { revision: result?.revision ? String(result.revision) : null, fileVersion: null };
   }
+  if (Number.isFinite(expectedFileVersion)) {
+    const result = await apiJson("/api/ide/file", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        path: "runtime.toml",
+        expected_version: expectedFileVersion,
+        content: String(text || ""),
+      }),
+      timeoutMs: 6000,
+    });
+    return { revision: null, fileVersion: Number.isFinite(result?.version) ? result.version : null };
+  }
+  throw new Error("runtime.toml was not read; reload the Hardware tab");
+}
 
-  await apiJson("/api/ide/file", {
+// Saves the runtime.toml keys `set` and `remove` of the runtime `model`: the runtime edits the text
+// that Hardware read, keeping every other line and comment, and refuses a result that is not a valid
+// runtime.toml; the text is then written with the revision or version that Hardware read.
+async function hwSaveRuntimeTomlKeys(model, set, remove = []) {
+  const edited = await apiJson("/api/ide/runtime-toml/edit", {
     method: "POST",
     headers: apiHeaders(),
-    body: JSON.stringify({
-      path: "runtime.toml",
-      content: String(text || ""),
-    }),
+    body: JSON.stringify({ text: String(model.runtimeTomlText || ""), set, remove }),
     timeoutMs: 6000,
   });
-  return { revision: null };
+  if (!edited || typeof edited.text !== "string") {
+    throw new Error("runtime.toml edit returned no text");
+  }
+  const saved = await hwWriteRuntimeTomlText(
+    model.runtimeId,
+    edited.text,
+    model.runtimeRevision,
+    model.runtimeFileVersion,
+  );
+  model.runtimeTomlText = edited.text;
+  model.runtimeRevision = saved.revision;
+  model.runtimeFileVersion = saved.fileVersion;
+}
+
+// The runtime.toml key that holds a runtime's links, `[runtime.cloud.links] transports`.
+function hwCloudLinkRulesKey(rules) {
+  return {
+    section: "runtime.cloud.links",
+    key: "transports",
+    value: rules.map((rule) => ({
+      source: String(rule.source || "").trim(),
+      target: String(rule.target || "").trim(),
+      transport: String(rule.transport || "realtime").trim(),
+    })),
+  };
 }
 
 async function hwWriteIoTomlText(runtimeId, text, expectedRevision) {
@@ -4372,15 +4362,7 @@ async function hwSaveFabricEdge(meta) {
         ...rules[meta.ruleIndex],
         transport,
       };
-      const nextText = hwTomlUpsert(
-        model.runtimeTomlText,
-        "runtime.cloud.links",
-        "transports",
-        hwFormatCloudLinkRulesToml(rules),
-      );
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [hwCloudLinkRulesKey(rules)]);
       model.runtimeCloudLinks = rules;
     } else if (kind === "mqtt" || kind === "modbus" || kind === "ethercat") {
       const drivers = Array.isArray(model.ioConfig?.drivers) ? model.ioConfig.drivers : [];
@@ -4415,12 +4397,10 @@ async function hwSaveFabricEdge(meta) {
     } else if (kind === "opcua") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
       const securityMode = String(hwInputValue('[data-hw-link-field="securityMode"]') || meta.securityMode || "none").trim();
-      let nextText = model.runtimeTomlText;
-      nextText = hwTomlUpsert(nextText, "runtime.opcua", "listen", hwFormatTomlString(listen));
-      nextText = hwTomlUpsert(nextText, "runtime.opcua", "security_mode", hwFormatTomlString(securityMode));
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [
+        { section: "runtime.opcua", key: "listen", value: listen },
+        { section: "runtime.opcua", key: "security_mode", value: securityMode },
+      ]);
     } else if (kind === "mesh") {
       const peer = String(hwInputValue('[data-hw-link-field="peer"]') || meta.peer || "").trim();
       if (!peer) throw new Error("Peer URL is required");
@@ -4431,30 +4411,24 @@ async function hwSaveFabricEdge(meta) {
         throw new Error("Mesh link index out of date, reload and retry");
       }
       connect[meta.connectIndex] = peer;
-      let nextText = model.runtimeTomlText;
-      nextText = hwTomlUpsert(nextText, "runtime.mesh", "connect", hwFormatTomlValue(connect));
-      nextText = hwTomlUpsert(nextText, "runtime.mesh", "tls", hwFormatTomlValue(tls));
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [
+        { section: "runtime.mesh", key: "connect", value: connect },
+        { section: "runtime.mesh", key: "tls", value: tls },
+      ]);
     } else if (kind === "discovery") {
       const serviceName = String(hwInputValue('[data-hw-link-field="serviceName"]') || meta.serviceName || "").trim();
-      let nextText = model.runtimeTomlText;
-      nextText = hwTomlUpsert(nextText, "runtime.discovery", "service_name", hwFormatTomlString(serviceName));
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [
+        { section: "runtime.discovery", key: "service_name", value: serviceName },
+      ]);
     } else if (kind === "web") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
       const auth = String(hwInputValue('[data-hw-link-field="auth"]') || meta.auth || "local").trim();
       const tls = !!hwInputValue('[data-hw-link-field="tls"]');
-      let nextText = model.runtimeTomlText;
-      nextText = hwTomlUpsert(nextText, "runtime.web", "listen", hwFormatTomlString(listen));
-      nextText = hwTomlUpsert(nextText, "runtime.web", "auth", hwFormatTomlString(auth));
-      nextText = hwTomlUpsert(nextText, "runtime.web", "tls", hwFormatTomlValue(tls));
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [
+        { section: "runtime.web", key: "listen", value: listen },
+        { section: "runtime.web", key: "auth", value: auth },
+        { section: "runtime.web", key: "tls", value: tls },
+      ]);
     }
 
     if (typeof showIdeToast === "function") {
@@ -4480,15 +4454,7 @@ async function hwDeleteFabricEdge(meta) {
         throw new Error("Link index out of date, reload and retry");
       }
       rules.splice(meta.ruleIndex, 1);
-      const nextText = hwTomlUpsert(
-        model.runtimeTomlText,
-        "runtime.cloud.links",
-        "transports",
-        hwFormatCloudLinkRulesToml(rules),
-      );
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [hwCloudLinkRulesKey(rules)]);
       model.runtimeCloudLinks = rules;
     } else if (kind === "mesh") {
       const meshSection = model.runtimeSections["runtime.mesh"] || {};
@@ -4497,15 +4463,7 @@ async function hwDeleteFabricEdge(meta) {
         throw new Error("Mesh link index out of date, reload and retry");
       }
       connect.splice(meta.connectIndex, 1);
-      const nextText = hwTomlUpsert(
-        model.runtimeTomlText,
-        "runtime.mesh",
-        "connect",
-        hwFormatTomlValue(connect),
-      );
-      const saveResult = await hwWriteRuntimeTomlText(runtimeId, nextText, model.runtimeRevision);
-      model.runtimeTomlText = nextText;
-      model.runtimeRevision = saveResult.revision;
+      await hwSaveRuntimeTomlKeys(model, [{ section: "runtime.mesh", key: "connect", value: connect }]);
     } else {
       return;
     }
@@ -4696,15 +4654,7 @@ async function hwCreateRuntimeCloudLink(sourceRuntimeId, targetRuntimeId, prefer
       return;
     }
     rules.push({ source, target, transport });
-    const nextText = hwTomlUpsert(
-      owner.runtimeTomlText,
-      "runtime.cloud.links",
-      "transports",
-      hwFormatCloudLinkRulesToml(rules),
-    );
-    const saveResult = await hwWriteRuntimeTomlText(owner.runtimeId, nextText, owner.runtimeRevision);
-    owner.runtimeTomlText = nextText;
-    owner.runtimeRevision = saveResult.revision;
+    await hwSaveRuntimeTomlKeys(owner, [hwCloudLinkRulesKey(rules)]);
     owner.runtimeCloudLinks = rules;
     hwState.lastRuntimeLinkTransport = transport;
     hwRenderTransportPills();
@@ -5760,8 +5710,10 @@ function hwInit() {
       const meta = hwState.contextEdgeMeta;
       hwHideEdgeContextMenu();
       if (!meta) return;
-      hwRenderFabricEdgePanel(meta);
+      // Opening the inspector renders the selected module's panel, so the link's editor is
+      // rendered after it (checklist G491).
       hwSetInspectorCollapsed(false);
+      hwRenderFabricEdgePanel(meta);
     });
   }
   if (el.hwCtxDeleteLinkBtn) {

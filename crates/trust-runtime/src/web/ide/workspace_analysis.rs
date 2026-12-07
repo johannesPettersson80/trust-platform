@@ -152,6 +152,7 @@ impl WebIdeState {
                             content: updated.clone(),
                             version: 1,
                             opened_by: BTreeSet::new(),
+                            last_save: None,
                         });
                 entry.content = updated;
                 entry.version = entry.version.saturating_add(1);
@@ -220,7 +221,9 @@ impl WebIdeState {
             {
                 continue;
             }
-            let source = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
+            // Search passes over a file that the IDE does not open (specification 11, 6.8.1e).
+            let source = read_source_with_limit(&root.join(&path), self.limits.max_file_bytes)
+                .unwrap_or_default();
             for (line_idx, line) in source.lines().enumerate() {
                 if line.to_ascii_lowercase().contains(&needle) {
                     let byte_idx = line.to_ascii_lowercase().find(&needle).unwrap_or(0);

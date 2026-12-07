@@ -137,6 +137,7 @@ impl WebIdeState {
                     content: payload.clone(),
                     version: 1,
                     opened_by: BTreeSet::new(),
+                    last_save: None,
                 });
             entry.content = payload;
             entry.version = entry.version.max(1);
