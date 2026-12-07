@@ -94,6 +94,12 @@ pub(super) fn handle_deploy_route(
             request_token,
         }),
     };
+    // The deployment builds the saved files: none starts while an open tab holds other text
+    // (specification 11, "Unified Web IDE task contract").
+    if let Err(error) = ctx.ide_state.require_saved_tabs(&payload.unsaved) {
+        let _ = request.respond(ide_error_response(error));
+        return IdeRouteOutcome::Handled;
+    }
     // One deployment at a time: a request while one runs starts nothing.
     let answer = match start_ide_deploy_job(
         project_root,

@@ -36,6 +36,10 @@ pub(super) struct IdeDeployRequest {
     /// breaks (specification 39 §16.4 item 6).
     #[serde(default)]
     pub accept_broken_bindings: bool,
+    /// The text of each open tab that still holds unsaved changes (specification 11, "Unified Web
+    /// IDE task contract").
+    #[serde(default)]
+    pub unsaved: Vec<UnsavedTab>,
 }
 
 /// The runtime that a deployment goes to, as the task reaches it.

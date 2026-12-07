@@ -18,6 +18,7 @@ use trust_wasm_analysis::{
 
 mod analysis_cache;
 mod program_sync;
+mod task_sources;
 mod utils;
 mod workspace_analysis;
 mod workspace_api;
@@ -26,6 +27,7 @@ mod workspace_health_api;
 mod workspace_session_api;
 
 pub(crate) use program_sync::IdeSyncRequest;
+pub(crate) use task_sources::{IdeTaskRequest, UnsavedTab};
 use utils::*;
 
 const SESSION_TTL_SECS: u64 = 15 * 60;

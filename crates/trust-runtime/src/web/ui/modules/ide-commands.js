@@ -119,9 +119,7 @@ async function offerDeployAnyway() {
   try {
     await startTask("deploy", state.lastDeploy.request);
   } catch (err) {
-    const message = String(err?.message || err);
-    if (typeof showIdeToast === "function") showIdeToast(`Deploy failed: ${message}`, "error");
-    setStatus(`Deploy failed: ${message}`);
+    setStatus(`Deploy did not start: ${String(err?.message || err)}`);
   }
 }
 
@@ -245,24 +243,14 @@ async function pollActiveTask() {
   }
 }
 
+// Starts the task `kind` on the IDE server after saving the open tabs, and sends the tabs that
+// still hold unsaved changes: the server starts no task while one of them holds other text than its
+// file (specification 11, "Unified Web IDE task contract"). A task that did not start shows as a
+// notice, and Retry starts it again.
 async function startTask(kind, body = {}) {
+  let task;
   try {
     await flushDirtyTabs();
-    // US-3.3: Build gating – abort if diagnostics contain errors
-    if (kind === "build") {
-      const errorCount = (state.diagnostics || []).filter((d) =>
-        String(d.severity || "").toLowerCase().includes("error")
-      ).length;
-      if (errorCount > 0) {
-        const msg = `Fix ${errorCount} error${errorCount !== 1 ? "s" : ""} first`;
-        setStatus(msg);
-        if (typeof showIdeToast === "function") {
-          showIdeToast(msg, "error");
-        }
-        setRetryAction({kind}, msg);
-        return;
-      }
-    }
     const endpoint = kind === "build"
       ? "/api/ide/build"
       : kind === "validate"
@@ -270,31 +258,34 @@ async function startTask(kind, body = {}) {
         : kind === "deploy"
           ? "/api/ide/deploy"
           : "/api/ide/test";
-    const task = await apiJson(endpoint, {
+    task = await apiJson(endpoint, {
       method: "POST",
       headers: apiHeaders(),
-      body: JSON.stringify(body),
+      body: JSON.stringify({...body, unsaved: unsavedTabs()}),
       timeoutMs: 3000,
     });
-    state.activeTaskId = task.job_id;
-    renderTaskOutput(task);
-    stopTaskPolling();
-    state.taskPollTimer = setInterval(() => {
-      pollActiveTask().catch(() => {});
-    }, 700);
-    setRetryAction(null, `Task started: ${kind} #${task.job_id}`);
-    if (typeof document === "object") {
-      document.dispatchEvent(new CustomEvent("ide-build-log", {
-        detail: {
-          message: `${kind} started (#${task.job_id})`,
-          level: "info",
-        },
-      }));
-    }
   } catch (error) {
     const message = String(error?.message || error);
     setRetryAction({kind}, `Task ${kind} failed to start: ${message}`);
+    if (typeof showIdeToast === "function") {
+      showIdeToast(`${kind.charAt(0).toUpperCase()}${kind.slice(1)} did not start: ${message}`, "error");
+    }
     throw error;
+  }
+  state.activeTaskId = task.job_id;
+  renderTaskOutput(task);
+  stopTaskPolling();
+  state.taskPollTimer = setInterval(() => {
+    pollActiveTask().catch(() => {});
+  }, 700);
+  setRetryAction(null, `Task started: ${kind} #${task.job_id}`);
+  if (typeof document === "object") {
+    document.dispatchEvent(new CustomEvent("ide-build-log", {
+      detail: {
+        message: `${kind} started (#${task.job_id})`,
+        level: "info",
+      },
+    }));
   }
 }
 
