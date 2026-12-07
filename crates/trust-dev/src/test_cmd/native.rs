@@ -115,7 +115,9 @@ fn build_test_image(
         &work,
     );
     let _ = std::fs::remove_dir_all(&work);
-    built.map_err(|error| anyhow::anyhow!("the project does not compile: {error}"))
+    // Each error of the sources begins a line of its own, `<file>:<line>:<column>: …`, where the
+    // Web IDE's task view and an editor find it (specification 11 §6.8.1d).
+    built.map_err(|error| anyhow::anyhow!("the project does not compile:\n{error}"))
 }
 
 /// Compiles the project at `project_root` for this computer as a run of its tests compiles it, for a

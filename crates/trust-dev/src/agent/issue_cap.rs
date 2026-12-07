@@ -37,7 +37,7 @@ pub(crate) fn apply_issue_cap(payload: &mut Value, limit: u64) {
 }
 
 /// Bounds a raw multi-line diagnostic dump — a failed build projects the
-/// compiler's `file: error[E…]: …` lines as one text — at the applied
+/// compiler's `file:line:column: error[E…]: …` lines as one text — at the applied
 /// `issues_limit`: the dump's first `limit` lines stand and one closing line
 /// names the omitted remainder and the dump's true total. No limit, or a dump
 /// no longer than the limit, returns the text unchanged.

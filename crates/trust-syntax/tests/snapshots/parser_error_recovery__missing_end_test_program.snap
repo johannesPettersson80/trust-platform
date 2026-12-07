@@ -18,4 +18,4 @@ SourceFile@0..35
 
 ---
 Errors:
-  - expected END_TEST_PROGRAM at 0..0
+  - expected END_TEST_PROGRAM at 35..35

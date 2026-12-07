@@ -18,4 +18,4 @@ SourceFile@0..25
 
 ---
 Errors:
-  - expected END_PROGRAM at 0..0
+  - expected END_PROGRAM at 25..25

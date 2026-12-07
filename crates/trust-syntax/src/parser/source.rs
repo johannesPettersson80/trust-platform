@@ -8,8 +8,6 @@ use crate::lexer::{Token, TokenKind};
 /// A token source that provides tokens to the parser.
 pub struct Source<'t, 'src> {
     tokens: &'t [Token],
-    // Reserved for error reporting and debug helpers.
-    #[allow(dead_code)]
     source: &'src str,
     cursor: usize,
 }
@@ -32,6 +30,12 @@ impl<'t, 'src> Source<'t, 'src> {
     /// Returns the current token, or `None` if at end.
     pub fn current_token(&self) -> Option<&Token> {
         self.peek_token_n(0)
+    }
+
+    /// The end of the source text, where an error lies that is found with no token left
+    /// (specification 14 §6.2.1).
+    pub fn end(&self) -> text_size::TextSize {
+        text_size::TextSize::of(self.source)
     }
 
     /// Returns true when the current non-trivia token is an identifier

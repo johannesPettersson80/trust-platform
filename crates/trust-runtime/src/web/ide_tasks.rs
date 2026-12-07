@@ -18,12 +18,17 @@ pub(super) fn ide_task_to_snapshot(job: &IdeTaskJob) -> IdeTaskSnapshot {
     }
 }
 
+/// The source locations of a task's output (specification 11, the Web IDE's build, test and
+/// validate endpoints): each line that begins with `<path>.st:<line>[:<column>]` once the
+/// `[stderr] ` of the error stream and the `Error: ` with which the command reports its error
+/// (section 6.8.1d) are taken off, each place once, at most 80.
 pub(super) fn parse_task_locations(output: &str) -> Vec<IdeTaskLocation> {
     let mut seen = std::collections::BTreeSet::new();
     let mut locations = Vec::new();
     for raw in output.lines() {
         let line = raw.trim();
         let line = line.strip_prefix("[stderr] ").unwrap_or(line);
+        let line = line.strip_prefix("Error: ").unwrap_or(line);
         let Some(location) = parse_task_location_line(line) else {
             continue;
         };
@@ -41,7 +46,11 @@ pub(super) fn parse_task_locations(output: &str) -> Vec<IdeTaskLocation> {
 pub(super) fn parse_task_location_line(line: &str) -> Option<IdeTaskLocation> {
     let marker = ".st:";
     let marker_pos = line.find(marker)?;
-    let path = line[..marker_pos + marker.len() - 1].trim().to_string();
+    // The project's path of the file, with `/` between its parts (specification 11).
+    let path = line[..marker_pos + marker.len() - 1]
+        .trim()
+        .replace('\\', "/");
+    let path = path.strip_prefix("./").unwrap_or(&path).to_string();
     if path.is_empty() {
         return None;
     }
@@ -319,6 +328,46 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].path, "main.st");
         assert_eq!(parsed[1].path, "folder/aux.st");
+    }
+
+    /// Specification 11, the Web IDE's build, test and validate endpoints, and §6.8.1d: a failed
+    /// build's errors, and a test run's after its line `the project does not compile:`, as the task
+    /// keeps them, each name its file, line and column, the path with `/` between its parts.
+    /// Catches the first error's path read as `Error: src/task-error.st`, a Windows path
+    /// `.\src\pump.st` kept as it is, neither of which the IDE can open, and a place made of the
+    /// line that names no file.
+    #[test]
+    fn a_failed_builds_errors_are_the_tasks_source_locations() {
+        let output = "\
+[stderr] Error: src/task-error.st:2:1: error[E101]: undefined identifier 'Undeclared'\n\
+[stderr] .\\src\\pump.st:7:12: error[E203]: cannot assign 'DINT' to 'INT'\n\
+[stderr] Error: the project does not compile:\n\
+[stderr] src/tests.st:4:9: error[E002]: expected expression\n\
+\n\
+[failed] task exited with code 1\n";
+        let parsed = parse_task_locations(output);
+        let found: Vec<_> = parsed
+            .iter()
+            .map(|at| (at.path.as_str(), at.line, at.column, at.message.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "src/task-error.st",
+                    2,
+                    1,
+                    "error[E101]: undefined identifier 'Undeclared'"
+                ),
+                (
+                    "src/pump.st",
+                    7,
+                    12,
+                    "error[E203]: cannot assign 'DINT' to 'INT'"
+                ),
+                ("src/tests.st", 4, 9, "error[E002]: expected expression"),
+            ]
+        );
     }
 
     #[test]
