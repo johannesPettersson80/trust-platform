@@ -6906,6 +6906,12 @@ runtime communication drivers appear as labeled cards. Expanding and
 collapsing the driver region updates both the visible region and the
 controlling button's `aria-expanded` value.
 
+Hardware's inspector starts closed, so the communication graph takes the
+tab's width. Double-clicking a runtime or an endpoint in the graph opens the
+inspector with that node's details. While the inspector is open, a click on
+the graph's background lists the modules, and choosing one shows that
+module's editor.
+
 Hardware-tab activation and route changes remain browser-responsive while the
 communication graph is laid out. Canvas relayout requests made before the next
 animation frame coalesce into one pending frame. Replacing or deactivating that
