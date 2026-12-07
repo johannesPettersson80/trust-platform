@@ -243,30 +243,38 @@ fn version_of(base: &str, token: &str, path: &str) -> Value {
 }
 
 /// IEC 61131-3 Ed.3 6.1.2: "The case of letters shall not be significant in identifiers", so
-/// `zz_upper.st` names the function block `Pump` as `PUMP`. Renaming it to `PUMP` changes two
-/// places, the declaration in `lib.st` and the use in `main.st`, and writes those two files; the
-/// place in `zz_upper.st` already reads `PUMP`, so that file is not written and keeps its version.
-/// Renaming it to `PUMP` once more changes no place and writes no file, and no version moves.
-/// Catches a rename that wrote the files whose text it left as it was, which moved their versions so
-/// that their open tabs' next saves were refused as conflicts, and a count of the places that did
-/// not change.
+/// `zz_upper.st` names the function block `Pump` as `PUMP`, and `zz_mixed.st` names it once as
+/// `PUMP` and once as `Pump`. Renaming it to `PUMP` changes three places: the declaration in
+/// `lib.st`, the use in `main.st` and the `Pump` in `zz_mixed.st`, and writes those three files. The
+/// places that already read `PUMP` stay as they are and do not count, and `zz_upper.st`, which holds
+/// no other, is not written and keeps its version. Renaming it to `PUMP` once more changes no place
+/// and writes no file, and no version moves. Catches a rename that wrote the files whose text it
+/// left as it was, which moved their versions so that their open tabs' next saves were refused as
+/// conflicts, and a count of the places that did not change, four instead of three.
 #[test]
 fn a_rename_writes_only_the_files_whose_text_changes() {
     let (base, project, token) = pump_project("rename-unchanged-files");
     let upper = "PROGRAM Upper\nVAR\n  spare : PUMP;\nEND_VAR\nEND_PROGRAM\n";
+    let mixed = "PROGRAM Mixed\nVAR\n  first : PUMP;\n  second : Pump;\nEND_VAR\nEND_PROGRAM\n";
     std::fs::write(project.join("zz_upper.st"), upper).expect("write zz_upper.st");
+    std::fs::write(project.join("zz_mixed.st"), mixed).expect("write zz_mixed.st");
 
     let (status, answer) = rename(&base, &token, "PUMP", json!([]));
     assert_eq!(status, 200, "{answer}");
     assert_eq!(
         answer["result"],
         json!({
-            "edit_count": 2,
+            "edit_count": 3,
             "changed_files": [
                 { "path": "lib.st", "version": 2 },
                 { "path": "main.st", "version": 2 },
+                { "path": "zz_mixed.st", "version": 2 },
             ],
         })
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("zz_mixed.st")).expect("read zz_mixed.st"),
+        mixed.replace("Pump", "PUMP")
     );
     assert_eq!(
         std::fs::read_to_string(project.join("zz_upper.st")).expect("read zz_upper.st"),
