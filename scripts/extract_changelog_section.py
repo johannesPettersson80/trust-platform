@@ -35,8 +35,14 @@ def extract_section(text: str, section: str) -> str:
     return body
 
 
+def release_body(text: str, section: str, title: str) -> str:
+    """A release's text: its title, then its version's section of the changelog `text`."""
+    return f"# {title}\n\n{extract_section(text, section)}\n"
+
+
 def release_text(text: str, section: str, title: str) -> str:
-    release = f"# {title}\n\n{extract_section(text, section)}\n"
+    """`release_body`, refused where GitHub would not keep it whole."""
+    release = release_body(text, section, title)
     if len(release) > RELEASE_TEXT_LIMIT:
         raise ValueError(
             f"the release text from changelog section [{section}] has {len(release)} characters; "
