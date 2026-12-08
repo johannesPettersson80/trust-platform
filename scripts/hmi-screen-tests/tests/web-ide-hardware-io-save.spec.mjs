@@ -6,6 +6,7 @@
 // which wrote it whatever io.toml held: where Hardware could not read the configuration, its canvas
 // replaced the drivers and the safe state.
 import { expect, test } from "@playwright/test";
+import { settledCornerPoint, settledNodePoint } from "./hardware-graph.mjs";
 
 const PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -90,41 +91,17 @@ async function showHardware(page) {
   );
 }
 
-/** Where the graph draws the runtime on the page, once the graph has settled. The graph fits itself
- * to its tab 260 ms after each change (ide-hardware.js, hwScheduleCanvasRelayout), so the point is
- * read until two reads 400 ms apart agree (checklist G521). */
-async function settledRuntimePoint(page) {
-  const read = () =>
-    page.evaluate(() => {
-      const [id] = [...hwState.fabricNodeMeta.entries()].find(([, meta]) => meta.type === "runtime");
-      const position = hwState.cy.getElementById(id).renderedPosition();
-      const box = hwState.cy.container().getBoundingClientRect();
-      return { x: box.left + position.x, y: box.top + position.y };
-    });
-  let point = await read();
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    await page.waitForTimeout(400);
-    const next = await read();
-    if (Math.abs(next.x - point.x) < 0.5 && Math.abs(next.y - point.y) < 0.5) return next;
-    point = next;
-  }
-  throw new Error("the graph did not settle within 10 s");
-}
-
 /** Opens the inspector with the editor of the module whose driver is `driver`, as a user does: a
  * double-click on the runtime opens the inspector, a click on the graph's empty corner lists the
  * modules, and a click chooses one. */
 async function openModuleEditor(page, driver) {
   const inspector = page.locator("#hwPropertyPanel");
   if (!(await inspector.isVisible())) {
-    const runtime = await settledRuntimePoint(page);
+    const runtime = await settledNodePoint(page, "runtime");
     await page.mouse.dblclick(runtime.x, runtime.y);
     await expect(inspector).toBeVisible();
   }
-  const corner = await page.evaluate(() => {
-    const box = hwState.cy.container().getBoundingClientRect();
-    return { x: box.left + 24, y: box.top + 24 };
-  });
+  const corner = await settledCornerPoint(page);
   await page.mouse.click(corner.x, corner.y);
   await inspector.locator("[data-hw-select]", { hasText: `${driver} •` }).click();
   return inspector;
