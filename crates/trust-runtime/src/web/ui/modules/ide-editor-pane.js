@@ -1,21 +1,3 @@
-function syncDocumentsToWasm() {
-  if (!wasmClient) {
-    return;
-  }
-  const documents = [];
-  for (const [path, tab] of state.openTabs) {
-    if (isStructuredTextPath(path)) {
-      documents.push({ uri: path, text: tab.content });
-    }
-  }
-  if (documents.length === 0) {
-    return;
-  }
-  wasmClient.applyDocuments(documents).catch((error) => {
-    console.warn("[IDE] WASM document sync failed:", error);
-  });
-}
-
 function editorText() {
   return state.editorView ? state.editorView.getValue() : "";
 }
@@ -262,7 +244,6 @@ function createEditor(initialContent, path) {
     }
     syncSecondaryEditor();
     updateCursorLabel();
-    syncDocumentsToWasm();
     scheduleDiagnostics();
     maybeTriggerCompletionOnEdit(event);
   }));

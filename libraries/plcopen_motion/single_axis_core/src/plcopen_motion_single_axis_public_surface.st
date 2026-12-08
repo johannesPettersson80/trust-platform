@@ -131,13 +131,15 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedPosition : REAL;
     WasActive : BOOL;
     Request : TRUST_MOTION_RequestBufferedCommand;
 END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Busy := FALSE;
@@ -146,11 +148,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -168,6 +175,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -176,19 +184,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
             Busy := TRUE;
@@ -197,16 +205,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            AcceptedPosition := TRUST_MOTION_StartHome(AxisIndex := AxisIndex, Position := AcceptedPosition);
+            AcceptedPosition := TRUST_MOTION_StartHome(AxisIndex := CommandAxisIndex, Position := AcceptedPosition);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             Done := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
@@ -214,14 +222,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            TRUST_MOTION_FinishHome(AxisIndex := AxisIndex, Position := AcceptedPosition);
+            TRUST_MOTION_FinishHome(AxisIndex := CommandAxisIndex, Position := AcceptedPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
             Busy := TRUE;
             Active := TRUE;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
     ELSE
@@ -231,7 +239,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -268,12 +276,13 @@ VAR
     LastExecute : BOOL;
     Holding : BOOL;
     HoldEpoch : UINT;
+    HoldAxisIndex : UINT; (* the axis that the stop holds, that of its Execute *)
 END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 (* PLCopen Part 1 §3.3: switching the power off is the only abort of a stop. A power off ends every
    stop's hold (TRUST_MOTION_EndStopHolds), and this stop reports CommandAborted. *)
-IF Holding AND (HoldEpoch <> g_trust_motion_stop_epoch[AxisIndex]) THEN
+IF Holding AND (HoldEpoch <> g_trust_motion_stop_epoch[HoldAxisIndex]) THEN
     Holding := FALSE;
     Busy := FALSE;
     Done := FALSE;
@@ -311,10 +320,11 @@ IF Execute THEN
             (* Note 2: as long as Execute is high the axis remains in Stopping, whichever stop holds
                it, so it leaves Stopping when the last held stop is released. *)
             IF NOT Holding THEN
-                g_trust_motion_stop_holds[AxisIndex] := g_trust_motion_stop_holds[AxisIndex] + UINT#1;
+                HoldAxisIndex := AxisIndex;
+                g_trust_motion_stop_holds[HoldAxisIndex] := g_trust_motion_stop_holds[HoldAxisIndex] + UINT#1;
                 Holding := TRUE;
             END_IF;
-            HoldEpoch := g_trust_motion_stop_epoch[AxisIndex];
+            HoldEpoch := g_trust_motion_stop_epoch[HoldAxisIndex];
         END_IF;
     ELSIF (NOT Error) AND (NOT CommandAborted) THEN
         Busy := FALSE;
@@ -323,19 +333,19 @@ IF Execute THEN
 ELSIF LastExecute THEN
     IF Holding THEN
         Holding := FALSE;
-        IF g_trust_motion_stop_holds[AxisIndex] > UINT#0 THEN
-            g_trust_motion_stop_holds[AxisIndex] := g_trust_motion_stop_holds[AxisIndex] - UINT#1;
+        IF g_trust_motion_stop_holds[HoldAxisIndex] > UINT#0 THEN
+            g_trust_motion_stop_holds[HoldAxisIndex] := g_trust_motion_stop_holds[HoldAxisIndex] - UINT#1;
         END_IF;
         (* The axis leaves Stopping for Standstill when the last held stop is released (§3.3); an axis
            that an axis error took to ErrorStop in the meantime stays there (§2.1). *)
-        IF (g_trust_motion_stop_holds[AxisIndex] = UINT#0) AND (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcStopping) THEN
-            IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
-                TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+        IF (g_trust_motion_stop_holds[HoldAxisIndex] = UINT#0) AND (g_trust_motion_state[HoldAxisIndex] = MC_AXIS_STATUS#mcStopping) THEN
+            IF g_trust_motion_axis_error[HoldAxisIndex] <> WORD#16#0000 THEN
+                TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := HoldAxisIndex);
             ELSE
-                g_trust_motion_state[AxisIndex] := MC_AXIS_STATUS#mcStandstill;
+                g_trust_motion_state[HoldAxisIndex] := MC_AXIS_STATUS#mcStandstill;
             END_IF;
         END_IF;
-        g_trust_motion_decelerating[AxisIndex] := FALSE;
+        g_trust_motion_decelerating[HoldAxisIndex] := FALSE;
         Busy := FALSE;
         Done := TRUE;
     ELSIF Error THEN
@@ -351,8 +361,8 @@ ELSE
 END_IF;
 (* An axis error while a stop holds the axis takes it to ErrorStop (§2.1), as an active motion block
    would. *)
-IF Holding AND (g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcStopping) AND (g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000) THEN
-    TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+IF Holding AND (g_trust_motion_state[HoldAxisIndex] = MC_AXIS_STATUS#mcStopping) AND (g_trust_motion_axis_error[HoldAxisIndex] <> WORD#16#0000) THEN
+    TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := HoldAxisIndex);
 END_IF;
 LastExecute := Execute;
 END_FUNCTION_BLOCK
@@ -381,6 +391,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedDeceleration : REAL;
     AcceptedJerk : REAL;
     WasActive : BOOL;
@@ -388,7 +400,7 @@ VAR
 END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Busy := FALSE;
@@ -397,11 +409,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -423,6 +440,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -431,19 +449,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
             Busy := TRUE;
@@ -452,16 +470,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            TRUST_MOTION_StartHalt(AxisIndex := AxisIndex, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            TRUST_MOTION_StartHalt(AxisIndex := CommandAxisIndex, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             Done := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
@@ -469,14 +487,14 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            TRUST_MOTION_FinishHalt(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishHalt(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
             Busy := TRUE;
             Active := TRUE;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
     ELSE
@@ -486,7 +504,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -530,6 +548,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedPosition : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -544,7 +564,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Busy := FALSE;
@@ -553,11 +573,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -580,6 +605,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -588,19 +614,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             ActivatedThisScan := TRUE;
             WasActive := TRUE;
@@ -610,16 +636,16 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := CommandAxisIndex, RequestedPosition := AcceptedPosition, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             Done := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
@@ -627,7 +653,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := CommandAxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -635,12 +661,12 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := TRUE;
             IF ContinuousUpdate AND (NOT ActivatedThisScan) THEN
                 AcceptedPosition := Position;
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
+                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := CommandAxisIndex, RequestedPosition := AcceptedPosition);
+                g_trust_motion_commanded_position[CommandAxisIndex] := TargetPosition;
+                g_trust_motion_set_position[CommandAxisIndex] := TargetPosition;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
     ELSE
@@ -650,7 +676,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -693,6 +719,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedDistance : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -707,7 +735,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Busy := FALSE;
@@ -716,11 +744,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -742,6 +775,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -751,19 +785,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             WasActive := TRUE;
             Busy := TRUE;
@@ -772,17 +806,17 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
-            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := CommandAxisIndex);
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             Done := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
@@ -790,7 +824,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := CommandAxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -798,12 +832,12 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := TRUE;
             IF ContinuousUpdate AND (NOT ActivatedThisScan) THEN
                 AcceptedDistance := Distance;
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
+                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
+                g_trust_motion_commanded_position[CommandAxisIndex] := TargetPosition;
+                g_trust_motion_set_position[CommandAxisIndex] := TargetPosition;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
     ELSE
@@ -813,7 +847,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -856,6 +890,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedDistance : REAL;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
@@ -870,7 +906,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Done := FALSE;
     Busy := FALSE;
@@ -879,11 +915,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -908,6 +949,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -917,19 +959,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             ActivatedThisScan := TRUE;
             WasActive := TRUE;
@@ -939,17 +981,17 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := TRUST_MOTION_AdditiveMoveReference(AxisIndex := AxisIndex);
-            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            ReferencePosition := TRUST_MOTION_AdditiveMoveReference(AxisIndex := CommandAxisIndex);
+            TargetPosition := TRUST_MOTION_StartDiscreteMove(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, Velocity := AcceptedVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             Done := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
@@ -957,7 +999,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := FALSE;
             Done := TRUE;
             CommandAborted := FALSE;
-            TRUST_MOTION_FinishDiscreteMove(AxisIndex := AxisIndex, Position := TargetPosition);
+            TRUST_MOTION_FinishDiscreteMove(AxisIndex := CommandAxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -965,12 +1007,12 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Active := TRUE;
             IF ContinuousUpdate AND (NOT ActivatedThisScan) THEN
                 AcceptedDistance := Distance;
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
+                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
+                g_trust_motion_commanded_position[CommandAxisIndex] := TargetPosition;
+                g_trust_motion_set_position[CommandAxisIndex] := TargetPosition;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
     ELSE
@@ -980,7 +1022,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         Done := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -1023,6 +1065,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedVelocity : REAL;
     AcceptedAcceleration : REAL;
     AcceptedDeceleration : REAL;
@@ -1036,7 +1080,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Busy := FALSE;
     Active := FALSE;
@@ -1045,11 +1089,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -1074,6 +1123,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -1083,19 +1133,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         InVelocity := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             ActivatedThisScan := TRUE;
             WasActive := TRUE;
@@ -1105,23 +1155,23 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            TRUST_MOTION_StartVelocityMove(AxisIndex := AxisIndex, Velocity := AcceptedVelocity, Direction := AcceptedDirection, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            TRUST_MOTION_StartVelocityMove(AxisIndex := CommandAxisIndex, Velocity := AcceptedVelocity, Direction := AcceptedDirection, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             InVelocity := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
             Busy := FALSE;
             Active := FALSE;
             InVelocity := FALSE;
-            TRUST_MOTION_FinishVelocityMove(AxisIndex := AxisIndex);
+            TRUST_MOTION_FinishVelocityMove(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1135,12 +1185,12 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
                 IF AcceptedDirection = MC_DIRECTION#mcNegativeDirection THEN
                     RequestedVelocity := -AcceptedVelocity;
                 END_IF;
-                g_trust_motion_set_velocity[AxisIndex] := RequestedVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := RequestedVelocity;
-                g_trust_motion_actual_velocity[AxisIndex] := RequestedVelocity;
+                g_trust_motion_set_velocity[CommandAxisIndex] := RequestedVelocity;
+                g_trust_motion_commanded_velocity[CommandAxisIndex] := RequestedVelocity;
+                g_trust_motion_actual_velocity[CommandAxisIndex] := RequestedVelocity;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
         InVelocity := FALSE;
@@ -1151,7 +1201,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         InVelocity := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -1196,6 +1246,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedPosition : REAL;
     AcceptedEndVelocity : REAL;
     AcceptedVelocity : REAL;
@@ -1210,7 +1262,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Busy := FALSE;
     Active := FALSE;
@@ -1219,11 +1271,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -1250,6 +1307,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -1259,19 +1317,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             ActivatedThisScan := TRUE;
             WasActive := TRUE;
@@ -1281,23 +1339,23 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            AcceptedPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            AcceptedPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := CommandAxisIndex, RequestedPosition := AcceptedPosition, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
-            TRUST_MOTION_FinishContinuousMove(AxisIndex := AxisIndex, Position := AcceptedPosition);
+            TRUST_MOTION_FinishContinuousMove(AxisIndex := CommandAxisIndex, Position := AcceptedPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1307,15 +1365,15 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             IF ContinuousUpdate AND (NOT ActivatedThisScan) THEN
                 AcceptedPosition := Position;
                 AcceptedEndVelocity := EndVelocity;
-                AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := AcceptedPosition);
-                g_trust_motion_commanded_position[AxisIndex] := AcceptedPosition;
-                g_trust_motion_set_position[AxisIndex] := AcceptedPosition;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
+                AcceptedPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := CommandAxisIndex, RequestedPosition := AcceptedPosition);
+                g_trust_motion_commanded_position[CommandAxisIndex] := AcceptedPosition;
+                g_trust_motion_set_position[CommandAxisIndex] := AcceptedPosition;
+                g_trust_motion_actual_velocity[CommandAxisIndex] := AcceptedEndVelocity;
+                g_trust_motion_set_velocity[CommandAxisIndex] := AcceptedEndVelocity;
+                g_trust_motion_commanded_velocity[CommandAxisIndex] := AcceptedEndVelocity;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
         InEndVelocity := FALSE;
@@ -1326,7 +1384,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -1370,6 +1428,8 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedDistance : REAL;
     AcceptedEndVelocity : REAL;
     AcceptedVelocity : REAL;
@@ -1385,7 +1445,7 @@ END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
 ActivatedThisScan := FALSE;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Busy := FALSE;
     Active := FALSE;
@@ -1394,11 +1454,16 @@ IF Execute AND (NOT LastExecute) THEN
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
     WasActive := FALSE;
-    IF g_trust_motion_grouped[AxisIndex] THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF g_trust_motion_grouped[AxisIndex] THEN
         Error := TRUE;
         ErrorID := WORD#16#0101;
     ELSIF TRUST_MOTION_RefusedByAxisState(AxisIndex := AxisIndex, BufferMode := BufferMode) <> WORD#16#0000 THEN
@@ -1424,6 +1489,7 @@ IF Execute AND (NOT LastExecute) THEN
             ErrorID := Request.ErrorID;
         ELSE
             AcceptedCommandID := Request.CommandID;
+            CommandAxisIndex := AxisIndex;
             Busy := TRUE;
             Active := Request.ActiveNow;
             IF Request.ActiveNow THEN
@@ -1434,19 +1500,19 @@ IF Execute AND (NOT LastExecute) THEN
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
         WasActive := FALSE;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         IF NOT WasActive THEN
             ActivatedThisScan := TRUE;
             WasActive := TRUE;
@@ -1456,24 +1522,24 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             CommandAborted := FALSE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
-            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
-            TargetPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
+            ReferencePosition := TRUST_MOTION_RelativeMoveReference(AxisIndex := CommandAxisIndex);
+            TargetPosition := TRUST_MOTION_StartContinuousMove(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance, EndVelocity := AcceptedEndVelocity, Acceleration := AcceptedAcceleration, Deceleration := AcceptedDeceleration, Jerk := AcceptedJerk);
         END_IF;
-        IF g_trust_motion_axis_error[AxisIndex] <> WORD#16#0000 THEN
+        IF g_trust_motion_axis_error[CommandAxisIndex] <> WORD#16#0000 THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
             CommandAborted := FALSE;
             Error := TRUE;
-            ErrorID := g_trust_motion_axis_error[AxisIndex];
-            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := AxisIndex);
+            ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
+            TRUST_MOTION_EnterErrorStopAndFlushQueue(AxisIndex := CommandAxisIndex);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSIF NOT Execute THEN
             Busy := FALSE;
             Active := FALSE;
             InEndVelocity := FALSE;
-            TRUST_MOTION_FinishContinuousMove(AxisIndex := AxisIndex, Position := TargetPosition);
+            TRUST_MOTION_FinishContinuousMove(AxisIndex := CommandAxisIndex, Position := TargetPosition);
             AcceptedCommandID := UINT#0;
             WasActive := FALSE;
         ELSE
@@ -1483,15 +1549,15 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             IF ContinuousUpdate AND (NOT ActivatedThisScan) THEN
                 AcceptedDistance := Distance;
                 AcceptedEndVelocity := EndVelocity;
-                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := AxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
-                g_trust_motion_commanded_position[AxisIndex] := TargetPosition;
-                g_trust_motion_set_position[AxisIndex] := TargetPosition;
-                g_trust_motion_actual_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_set_velocity[AxisIndex] := AcceptedEndVelocity;
-                g_trust_motion_commanded_velocity[AxisIndex] := AcceptedEndVelocity;
+                TargetPosition := TRUST_MOTION_ClampPositionToSoftwareLimits(AxisIndex := CommandAxisIndex, RequestedPosition := ReferencePosition + AcceptedDistance);
+                g_trust_motion_commanded_position[CommandAxisIndex] := TargetPosition;
+                g_trust_motion_set_position[CommandAxisIndex] := TargetPosition;
+                g_trust_motion_actual_velocity[CommandAxisIndex] := AcceptedEndVelocity;
+                g_trust_motion_set_velocity[CommandAxisIndex] := AcceptedEndVelocity;
+                g_trust_motion_commanded_velocity[CommandAxisIndex] := AcceptedEndVelocity;
             END_IF;
         END_IF;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Active := FALSE;
         InEndVelocity := FALSE;
@@ -1502,7 +1568,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Active := FALSE;
         InEndVelocity := FALSE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         Error := ErrorID <> WORD#16#0000;
         CommandAborted := NOT Error;
         AcceptedCommandID := UINT#0;
@@ -2100,23 +2166,30 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedParameterNumber : INT;
     AcceptedValue : REAL;
     Request : TRUST_MOTION_RequestBufferedCommand;
 END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Busy := FALSE;
     Done := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
-    IF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
     ELSIF NOT TRUST_MOTION_IsNumericParameter(ParameterNumber := ParameterNumber) THEN
@@ -2158,25 +2231,26 @@ IF Execute AND (NOT LastExecute) THEN
                 AcceptedCommandID := UINT#0;
             ELSE
                 AcceptedCommandID := Request.CommandID;
+                CommandAxisIndex := AxisIndex;
                 Busy := TRUE;
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         IF ErrorID = WORD#16#0000 THEN
             ErrorID := WORD#16#0100;
         END_IF;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         Busy := FALSE;
-        IF TRUST_MOTION_ApplyNumericParameterWrite(AxisIndex := AxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
+        IF TRUST_MOTION_ApplyNumericParameterWrite(AxisIndex := CommandAxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
             Done := TRUE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
@@ -2185,11 +2259,11 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Error := TRUE;
             ErrorID := WORD#16#0001;
         END_IF;
-        g_trust_motion_active_command_id[AxisIndex] := UINT#0;
-        g_trust_motion_active_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
-        g_trust_motion_active_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+        g_trust_motion_active_command_id[CommandAxisIndex] := UINT#0;
+        g_trust_motion_active_command_kind[CommandAxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
+        g_trust_motion_active_buffer_mode[CommandAxisIndex] := MC_BUFFER_MODE#mcAborting;
         AcceptedCommandID := UINT#0;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Done := FALSE;
         Error := FALSE;
@@ -2201,7 +2275,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         IF ErrorID = WORD#16#0000 THEN
             ErrorID := WORD#16#0100;
         END_IF;
@@ -2240,23 +2314,30 @@ VAR
     LastExecute : BOOL;
     AcceptedCommandID : UINT;
     PreviousCommandID : UINT;
+    CommandAxisIndex : UINT; (* the axis of AcceptedCommandID, that of its Execute *)
+    PreviousAxisIndex : UINT;
     AcceptedParameterNumber : INT;
     AcceptedValue : BOOL;
     Request : TRUST_MOTION_RequestBufferedCommand;
 END_VAR
 Context(Axis := Axis);
 AxisIndex := Context.AxisIndex;
-TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+TRUST_MOTION_PromoteBlockAxes(AxisIndex := AxisIndex, CommandAxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
 IF Execute AND (NOT LastExecute) THEN
     Busy := FALSE;
     Done := FALSE;
     Error := FALSE;
     ErrorID := WORD#16#0000;
     (* PLCopen Part 1 v2.0 §2.4.1: a new Execute ends the feedback for the previous command, which
-       runs on: the block releases it to the kernel at the end of this branch (G476). *)
+       runs on: the block releases it to the kernel at the end of this branch (G476), on the axis of
+       its Execute. While it still runs there, a new Execute on another axis is refused (G479). *)
     PreviousCommandID := AcceptedCommandID;
+    PreviousAxisIndex := CommandAxisIndex;
     AcceptedCommandID := UINT#0;
-    IF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
+    IF TRUST_MOTION_FollowsOtherAxis(AxisIndex := AxisIndex, CommandAxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID) THEN
+        Error := TRUE;
+        ErrorID := WORD#16#0106;
+    ELSIF ExecutionMode = MC_EXECUTION_MODE#mcDelayed THEN
         Error := TRUE;
         ErrorID := WORD#16#0500;
     ELSIF NOT TRUST_MOTION_IsBoolParameter(ParameterNumber := ParameterNumber) THEN
@@ -2291,25 +2372,26 @@ IF Execute AND (NOT LastExecute) THEN
                 AcceptedCommandID := UINT#0;
             ELSE
                 AcceptedCommandID := Request.CommandID;
+                CommandAxisIndex := AxisIndex;
                 Busy := TRUE;
             END_IF;
         END_IF;
     END_IF;
-    TRUST_MOTION_ReleaseCommand(AxisIndex := AxisIndex, CommandID := PreviousCommandID);
+    TRUST_MOTION_ReleaseCommand(AxisIndex := PreviousAxisIndex, CommandID := PreviousCommandID);
 ELSIF AcceptedCommandID <> UINT#0 THEN
-    IF TRUST_MOTION_CommandWasAborted(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    IF TRUST_MOTION_CommandWasAborted(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        ErrorID := TRUST_MOTION_AbortedCommandErrorID(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         IF ErrorID = WORD#16#0000 THEN
             ErrorID := WORD#16#0100;
         END_IF;
-        TRUST_MOTION_ClearAbortedCommand(AxisIndex := AxisIndex, CommandID := AcceptedCommandID);
+        TRUST_MOTION_ClearAbortedCommand(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID);
         AcceptedCommandID := UINT#0;
-    ELSIF g_trust_motion_active_command_id[AxisIndex] = AcceptedCommandID THEN
+    ELSIF g_trust_motion_active_command_id[CommandAxisIndex] = AcceptedCommandID THEN
         Busy := FALSE;
-        IF TRUST_MOTION_ApplyBoolParameterWrite(AxisIndex := AxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
+        IF TRUST_MOTION_ApplyBoolParameterWrite(AxisIndex := CommandAxisIndex, ParameterNumber := AcceptedParameterNumber, Value := AcceptedValue) THEN
             Done := TRUE;
             Error := FALSE;
             ErrorID := WORD#16#0000;
@@ -2318,11 +2400,11 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
             Error := TRUE;
             ErrorID := WORD#16#0001;
         END_IF;
-        g_trust_motion_active_command_id[AxisIndex] := UINT#0;
-        g_trust_motion_active_command_kind[AxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
-        g_trust_motion_active_buffer_mode[AxisIndex] := MC_BUFFER_MODE#mcAborting;
+        g_trust_motion_active_command_id[CommandAxisIndex] := UINT#0;
+        g_trust_motion_active_command_kind[CommandAxisIndex] := TRUST_MOTION_COMMAND_KIND#trustMotionNone;
+        g_trust_motion_active_buffer_mode[CommandAxisIndex] := MC_BUFFER_MODE#mcAborting;
         AcceptedCommandID := UINT#0;
-    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := AxisIndex, CommandID := AcceptedCommandID) THEN
+    ELSIF TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := AcceptedCommandID) THEN
         Busy := TRUE;
         Done := FALSE;
         Error := FALSE;
@@ -2334,7 +2416,7 @@ ELSIF AcceptedCommandID <> UINT#0 THEN
         Busy := FALSE;
         Done := FALSE;
         Error := TRUE;
-        ErrorID := g_trust_motion_axis_error[AxisIndex];
+        ErrorID := g_trust_motion_axis_error[CommandAxisIndex];
         IF ErrorID = WORD#16#0000 THEN
             ErrorID := WORD#16#0100;
         END_IF;

@@ -2,6 +2,46 @@
 
 This file tracks implementation decisions made where PLCopen profiles or source documents leave room for interpretation.
 
+## 2026-12-07 - The positions from which the relative moves count
+
+- Area: PLCopen Motion Part 1 single-axis profile, `MC_MoveRelative`, `MC_MoveAdditive`, `MC_MoveContinuousRelative`
+- PLCopen context: Part 1 v2.0 §3.6: `MC_MoveRelative` "commands a controlled motion of a specified distance
+  relative to the set position at the time of the execution", and in its example an aborting second move "adds on
+  the actual position of 3250 the distance 4000 and moves the axis to the resulting position of 7250". §3.7:
+  `MC_MoveAdditive` "commands a controlled motion of a specified relative distance additional to the most recent
+  commanded position in the axis state 'DiscreteMotion'. The most recent commanded position may be the result of a
+  previous MC_MoveAdditive motion which was aborted. If the FB is activated in the axis state 'ContinuousMotion', the
+  specified relative distance is added to the set position at the time of the execution"; in its example the
+  aborting second move "adds on the previous commanded position of 6000 the distance 4000". §3.12 names no position
+  for `MC_MoveContinuousRelative`. Beckhoff's Tc2_MC2 `MC_MoveRelative` counts "based on the current set position",
+  and its `MC_MoveAdditive` "based on the last target position instruction, irrespective of whether this was
+  reached", and from the current set position when the axis is moving continuously. CODESYS SoftMotion's
+  `MC_MoveAdditive` adds "the specified distance to the last specified target position", and in continuous motion
+  "to the current position".
+- Decision:
+  - The single-axis kernel's virtual axis has no following error and moves at a move's end: a move ends at its
+    block's call with `Execute` FALSE (the 2026-07-26 entry in `docs/PLCOPEN_DEVIATIONS.md`), so while a move is
+    under way the axis still stands where that move began. The set position that the kernel reports holds the
+    move's target from the move's start, and a coupling to a master's set value (`mcSetValue`, the 2026-12-06
+    entry) follows it there. PLCopen's set position at the time of the execution, where the axis's set point
+    stands, is therefore the axis's actual position.
+  - `MC_MoveRelative` and `MC_MoveContinuousRelative` count their distance from the actual position at the time of
+    the execution. An aborting `MC_MoveRelative` by 5 over an `MC_MoveAbsolute` from 0 to 10 that has not ended
+    takes the axis to 5, as §3.6's example adds the distance to where the axis is and not to the aborted target, and
+    so does a move by 5 after an `MC_Halt` has stopped that move.
+  - `MC_MoveAdditive` counts from the most recent commanded position, the last target whether the axis reached it
+    or not, in `DiscreteMotion` and in `Standstill`, so after a halt too. In `ContinuousMotion` it counts from where
+    `MC_MoveRelative` counts. An aborting `MC_MoveAdditive` by 5 over that `MC_MoveAbsolute` takes the axis to 15
+    (§3.7's example), and over an `MC_MoveContinuousAbsolute` from 0 to 10 that has not ended, to 5.
+  - The blocks and the kernel's released commands take both positions from one function each,
+    `TRUST_MOTION_RelativeMoveReference` and `TRUST_MOTION_AdditiveMoveReference`. A motion profile, which the
+    kernel does not have yet, puts the set position on the path between a move's start and its target, and the
+    relative moves then count from that set position.
+- Reason: counted from the set position that the kernel reports, an aborting `MC_MoveRelative` would add its
+  distance to the aborted move's target, as `MC_MoveAdditive` does, and after a halted move the axis would travel
+  the halted move's whole distance too. `MC_MoveAdditive` in `ContinuousMotion` counted from the commanded position,
+  the target of the continuous move or of a discrete move that a velocity move had aborted.
+
 ## 2026-12-07 - The homing blocks release their previous command
 
 - Area: PLCopen Motion Part 5 homing profile, `MC_StepAbsoluteSwitch`, `MC_StepLimitSwitch`, `MC_StepBlock`,
@@ -50,6 +90,34 @@ This file tracks implementation decisions made where PLCopen profiles or source 
   in Homing for ever while the block stayed `Busy`, and a step read its inputs of the moment while it ran.
   Refusing a changed axis, as CODESYS and Beckhoff do, keeps every command that a block follows on one axis, so the
   block never has to drop one.
+
+## 2026-12-08 - A single-axis command keeps the axis of its Execute
+
+- Area: PLCopen Motion Part 1 single-axis blocks `MC_Home`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
+  `MC_MoveAdditive`, `MC_MoveVelocity`, `MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`,
+  `MC_WriteParameter`, `MC_WriteBoolParameter` and `MC_Stop`
+- PLCopen context: Part 1 v2.0 §2.4.1: "With 'Execute' without 'ContinuousUpdate': The parameters are used with the
+  rising edge of the 'Execute' input." The axis is each block's `VAR_IN_OUT`, and Part 1 does not say what a block
+  does when a call gives it another axis while its command is on-going. CODESYS SoftMotion reports that with
+  `SMC_AXIS_REF_CHANGED_DURING_OPERATION` ("AXIS_REF variable has been exchanged while the module was active"), and
+  Beckhoff's TwinCAT CNC (TF5200) diagnosis 44001 ("FB error: axis reference changed, but former order isn't
+  acknowledged") discards the new job while the job of the first axis stays active.
+- Decision:
+  - A single-axis command keeps the axis of its `Execute`, as a homing command does (2026-12-07): its block follows
+    it there, starts it there when it leaves the buffer and frees its abort record there, also when the block's
+    `Axis` input changes while the command waits or runs. A block called with another axis starts the commands
+    buffered on both axes.
+  - A block refuses a new `Execute` on another axis with `mcERR_AxisChanged` (16#0106) while its previous command is
+    still active or buffered on its first axis, and releases that command as at any refused `Execute`
+    (2026-12-06): it runs on there without feedback, and the block takes a command on the new axis at its next
+    `Execute`. A command that has ended, or that an abort has ended, holds no block.
+  - `MC_Stop` holds the axis of its `Execute` in Stopping, and the call at which its `Execute` falls releases that
+    axis, whatever its `Axis` input is then. A stop refuses no `Execute`: its `Execute` falls, and its hold ends,
+    before it can rise again.
+  - Command numbers count per axis, so a block that followed its command on the axis of its call could take another
+    block's command of the same number there for its own.
+- Reason: the commands of an instance stay where the program sent them, as in CODESYS and TwinCAT, and a changed axis
+  reference is reported instead of being followed silently. A program gives each axis its own instances.
 
 ## 2026-12-06 - A new Execute releases the block's previous command
 

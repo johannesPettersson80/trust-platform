@@ -3,6 +3,7 @@
 // itself. The inspector starts closed; a node's double-click opens it with that node's details, as a user
 // does it. The tests change no file.
 import { expect, test } from "@playwright/test";
+import { settledCornerPoint, settledNodePoint } from "./hardware-graph.mjs";
 
 const PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -21,14 +22,13 @@ async function openHardware(page) {
   );
 }
 
-/** Where the first graph node whose details have the type `type` is drawn on the page. */
-function nodePoint(page, type) {
-  return page.evaluate((type) => {
-    const [id] = [...hwState.fabricNodeMeta.entries()].find(([, meta]) => meta.type === type);
-    const position = hwState.cy.getElementById(id).renderedPosition();
-    const box = hwState.cy.container().getBoundingClientRect();
-    return { x: box.left + position.x, y: box.top + position.y };
-  }, type);
+/** Waits until the inspector has opened to its full width: it slides open (ide-07.css), and a
+ * picture taken before shows the graph alone. */
+async function expectInspectorOpen(inspector) {
+  await expect(inspector).toBeVisible();
+  await expect
+    .poll(() => inspector.evaluate((panel) => panel.getBoundingClientRect().width))
+    .toBeGreaterThanOrEqual(320);
 }
 
 test("a runtime's double-click opens the inspector with the runtime's details", async ({ page }) => {
@@ -36,12 +36,12 @@ test("a runtime's double-click opens the inspector with the runtime's details", 
   const inspector = page.locator("#hwPropertyPanel");
   await expect(inspector).toBeHidden();
 
-  const runtime = await nodePoint(page, "runtime");
+  const runtime = await settledNodePoint(page, "runtime");
   await page.mouse.dblclick(runtime.x, runtime.y);
 
   // Until 7 December 2026 (checklist G497) the double-click left the inspector closed: nothing on
   // the page opened it.
-  await expect(inspector).toBeVisible();
+  await expectInspectorOpen(inspector);
   await expect(inspector.locator(".hw-prop-header")).toContainText("Runtime");
   await expect(inspector).toContainText("Cpu");
   await page.screenshot({ path: test.info().outputPath("inspector-runtime.png") });
@@ -49,7 +49,7 @@ test("a runtime's double-click opens the inspector with the runtime's details", 
 
 test("an endpoint's double-click opens the inspector with the endpoint's details", async ({ page }) => {
   await openHardware(page);
-  const endpoint = await nodePoint(page, "endpoint");
+  const endpoint = await settledNodePoint(page, "endpoint");
   await page.mouse.dblclick(endpoint.x, endpoint.y);
 
   const inspector = page.locator("#hwPropertyPanel");
@@ -60,16 +60,13 @@ test("an endpoint's double-click opens the inspector with the endpoint's details
 
 test("with the inspector open, a module is chosen from its list and its editor shows", async ({ page }) => {
   await openHardware(page);
-  const runtime = await nodePoint(page, "runtime");
+  const runtime = await settledNodePoint(page, "runtime");
   await page.mouse.dblclick(runtime.x, runtime.y);
   const inspector = page.locator("#hwPropertyPanel");
   await expect(inspector).toBeVisible();
 
   // A click on the graph's empty corner clears the selection, and the inspector lists the modules.
-  const corner = await page.evaluate(() => {
-    const box = hwState.cy.container().getBoundingClientRect();
-    return { x: box.left + 24, y: box.top + 24 };
-  });
+  const corner = await settledCornerPoint(page);
   await page.mouse.click(corner.x, corner.y);
   // The graph shows the runtimes and their endpoints, not the modules, so the tip names any node.
   await expect(inspector.locator(".hw-inspector-note")).toHaveText("Tip: double-click a node in the graph to show its details here.");
