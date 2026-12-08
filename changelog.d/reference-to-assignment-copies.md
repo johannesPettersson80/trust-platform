@@ -1,18 +1,14 @@
 ### Changed
 
-- Under the CODESYS profile `:=` into a `REFERENCE TO` copies a value into the variable the
-  reference names, as CODESYS does, also when the value is another reference or a function block
-  instance: `ra := rb` and `ra := REF(x)` write the value they name into the variable `ra` names,
-  where they rebound `ra`, and `rFb := fbInstance` copies the instance, where it bound the
-  reference to it. Use `REF=` to rebind a reference. The two references must name values of one
-  type, as CODESYS checks that their base types match: a reference to a subrange and one to its
-  base type, a reference to a derived block, class or structure given to a reference to its base,
-  and a reference to a block given to a reference to an interface are now errors where they
-  rebound; `REF=` binds them. A `REF_TO`, a `REFERENCE TO` an array of variable length, and every
-  reference under the IEC rules still rebind (specification 06 §2, rule 5).
+- Under the CODESYS profile `:=` into a `REFERENCE TO` copies a value into the referenced variable, as CODESYS
+  does, also from another reference or a function block instance: `ra := rb` and `ra := REF(x)` now write the
+  value they name into the variable `ra` names, where they rebound `ra`, and `rFb := fbInstance` copies the
+  instance. Use `REF=` to rebind. A `:=` between references to different types, such as a subrange and its
+  base type, a derived block, class or structure and its base, or a block and an interface, is now an error
+  where it rebound; `REF=` binds them. Every reference under the IEC rules, a `REF_TO` and a reference to a
+  variable-length array still rebind.
 
 ### Fixed
 
-- Under the CODESYS profile a function block or class instance given to a function's or a method's
-  `REFERENCE TO` input binds the input to that instance, as it binds a function block's input; the
-  native build refused it (specification 06 §3.1).
+- Under the CODESYS profile a function block or class instance given to a function's or method's `REFERENCE
+  TO` input binds it; the native build refused it.

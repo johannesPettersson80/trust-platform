@@ -1,4 +1,4 @@
 ### Fixed
 
-- The guide page "Start From An Example" lists every bundled starter, 18 of them where it named 6, each with
-  the title and the hardware badge its card shows. A test keeps the page equal to the gallery.
+- The guide "Start From An Example" lists all 18 bundled starters with their titles and hardware badges, where
+  it named 6; a test keeps it equal to the gallery.

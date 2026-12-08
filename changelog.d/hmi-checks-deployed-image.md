@@ -1,15 +1,11 @@
 ### Fixed
 
-- A program deployment through the runtime's `POST /api/deploy` checks the active HMI's bindings
-  against the program image it brings, which is the program that will run. Before, it compiled
-  only the source files that came with it: a deployment of an image alone was not checked, so the
-  bindings it broke showed as "not in running program" only afterwards, and a deployment whose
-  sources use a library was refused because they did not compile alone. An updated HMI bundle
-  that comes without a new image is checked against the running program; before, it was checked
-  against the sources that came with it or, without sources, not at all.
-- A program deployment through `POST /api/deploy` is refused only for the HMI bindings that the
-  new program breaks, those that the running program takes. A problem the active HMI has
-  already, such as a binding of a variable the running program lacks or a remote value whose
-  owning runtime has not declared it lately, no longer refuses it, and the refusal lists only
-  the bindings the program breaks. An active HMI that cannot be read refuses the deployment,
-  since its bindings cannot be checked.
+- HMI binding checks read the program that will run. A program deployment through `POST /api/deploy` checks
+  the HMI against the image it brings, where it compiled only the sources that came with it, so an image alone
+  was not checked and sources using a library were refused. An HMI deployment checks against the running
+  program's image, not the project folder's sources. While the program is stopped, HMI deployments, program
+  deployments and `ctl install` check against the installed program that the next start runs.
+- A program deployment is refused only for the bindings that the new program breaks, not for problems that the
+  HMI already has, and an HMI that cannot be read refuses it.
+- The HMI Builder's binding check and `trust-runtime hmi check` take a configuration's program instance,
+  `PROGRAM Plant WITH Fast : Main;`, as an instance of `Main`, as the runtime does.

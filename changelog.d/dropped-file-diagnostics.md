@@ -1,5 +1,6 @@
 ### Fixed
 
-- The Problems view in VS Code no longer keeps the errors of a closed file that left the language server's analysis
-  until VS Code restarts: a closed file deleted on disk, a closed library file that the configuration stops naming,
-  and the closed files of a removed workspace folder. The server's workspace diagnostics now clear such a file once.
+- The Problems view no longer keeps, until VS Code restarts, the errors of a file that left the analysis: a
+  deleted file, a library that the configuration stopped naming, a removed workspace folder's files, a closed
+  file from outside every project folder, and an open file's old name after a rename or delete in the
+  explorer.

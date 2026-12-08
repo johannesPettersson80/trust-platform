@@ -1,8 +1,6 @@
 ### Fixed
 
-- A deployment and a rollback through the runtime's web interface (`POST /api/deploy`, `POST /api/rollback`), which the
-  browser IDE's **Deploy** uses, left no audit record, and the HMI pages that a deployment brought were activated
-  without the HMI's record. Both now go to the audit log, refused or done, as `deploy` and `rollback` records with who
-  made them, the outcome, the reason of a refusal and what they changed, and the pages as an `hmi.deploy` record. A
-  deployment or an installation (`trust-runtime ctl install --accept-broken-bindings`) that accepts broken HMI bindings
-  lists them in its record (`accepted_broken_bindings`).
+- A deployment or rollback through the web interface (`POST /api/deploy`, `POST /api/rollback`), which the
+  browser IDE's Deploy uses, now leaves `deploy` and `rollback` audit records, refused or done, and the HMI
+  pages it brings an `hmi.deploy` record. A deployment or installation that accepts broken HMI bindings lists
+  them (`accepted_broken_bindings`).

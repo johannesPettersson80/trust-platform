@@ -1,6 +1,5 @@
 ### Added
 
-- The `trust-runtime` reference documents every command of its table: `run` and `play`, `ui`, `wizard`,
-  `completions`, `deploy` and `rollback`, `setup`, `hmi-password`, `discover`, `conformance`, `fleet`, `registry`,
-  `plant`, `bench` and `firmware` gain sections with their options and examples, linking the guides that walk
-  through them.
+- The `trust-runtime` reference documents every command of its table with options and examples, the
+  `trust-dev` reference gains its `rust` section, and both tables link each command to its section, which a
+  test keeps.
