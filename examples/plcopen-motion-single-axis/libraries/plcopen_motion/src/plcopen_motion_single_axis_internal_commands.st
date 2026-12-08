@@ -337,3 +337,37 @@ IF CommandID <> UINT#0 THEN
     END_IF;
 END_IF;
 END_FUNCTION
+
+FUNCTION TRUST_MOTION_PromoteBlockAxes : BOOL
+VAR_INPUT
+    AxisIndex : UINT; (* the axis of the block's call *)
+    CommandAxisIndex : UINT; (* the axis of the command that the block reports *)
+    CommandID : UINT; (* that command, UINT#0 for none *)
+END_VAR
+(* A block starts the commands buffered on the axis of its call, and on the axis of the command that
+   it reports: a command keeps the axis of its Execute, also when the block's Axis input changes while
+   the command waits or runs (docs/PLCOPEN_DECISIONS.md, G479). *)
+TRUST_MOTION_PromoteBlockAxes := TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+IF (CommandID <> UINT#0) AND (CommandAxisIndex <> AxisIndex) THEN
+    TRUST_MOTION_PromoteQueuedCommand(AxisIndex := CommandAxisIndex);
+END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_MOTION_FollowsOtherAxis : BOOL
+VAR_INPUT
+    AxisIndex : UINT; (* the axis of the block's new Execute *)
+    CommandAxisIndex : UINT; (* the axis of the block's previous command *)
+    CommandID : UINT; (* the block's previous command, UINT#0 for none *)
+END_VAR
+(* Whether a block that gets a new Execute on the axis AxisIndex still follows a command on another
+   axis: its previous command, active or buffered there. The block refuses that Execute with
+   mcERR_AxisChanged (16#0106, docs/PLCOPEN_DECISIONS.md, G479), as CODESYS SoftMotion refuses it with
+   SMC_AXIS_REF_CHANGED_DURING_OPERATION ("AXIS_REF variable has been exchanged while the module was
+   active") and Beckhoff with its diagnosis 44001, and it releases that command, which runs on there,
+   as at any refused Execute. A command that has ended, or that an abort has ended, holds no block. *)
+TRUST_MOTION_FollowsOtherAxis := FALSE;
+IF (CommandID <> UINT#0) AND (CommandAxisIndex <> AxisIndex) THEN
+    TRUST_MOTION_FollowsOtherAxis := (g_trust_motion_active_command_id[CommandAxisIndex] = CommandID) OR
+        TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := CommandID);
+END_IF;
+END_FUNCTION
