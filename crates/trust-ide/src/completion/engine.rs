@@ -14,14 +14,19 @@ pub fn complete_with_filter(
     position: TextSize,
     stdlib_filter: &StdlibFilter,
 ) -> Vec<CompletionItem> {
-    let mut items = Vec::new();
+    let context = IdeContext::new(db, file_id);
+    let root = &context.root;
+    // A comment or a string literal holds no code to complete, and a pragma written in a comment is
+    // comment text (specification 14 §6.1.3).
+    if in_comment(root, position) || in_string_literal(root, position) {
+        return Vec::new();
+    }
 
     if let Some(openot_items) = openot_attribute_completions(db, file_id, position) {
         return dedupe_items(openot_items);
     }
 
-    let context = IdeContext::new(db, file_id);
-    let root = &context.root;
+    let mut items = Vec::new();
     let symbols = &context.symbols;
     let detect = detect_context(root, position);
     // The names in scope are every declaration the position reaches, whether the file names it yet

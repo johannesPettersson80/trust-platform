@@ -1080,6 +1080,9 @@ const hwState = {
   hydratedProject: null,
   hydrating: false,
   lastIoConfig: null,
+  // The revision of io.toml that the canvas's configuration was read at or last saved as. The link
+  // editor edits the runtime model's own copy, which keeps the revision it was read at.
+  ioRevision: null,
   runtimeCommEntries: [],
   persistTimer: null,
   persistInFlight: false,
@@ -3760,14 +3763,7 @@ async function hwFetchWorkspaceIoConfig() {
       timeoutMs: 3000,
     });
   } catch {
-    try {
-      return await apiJson("/api/io/config", {
-        method: "GET",
-        timeoutMs: 3000,
-      });
-    } catch {
-      return null;
-    }
+    return null;
   }
 }
 
@@ -3873,7 +3869,9 @@ async function hwFetchIoTomlSnapshotForRuntime(runtimeId) {
       };
       return {
         text: hwRenderIoTomlText(ioConfig),
-        revision: null,
+        // The revision that a save of this configuration names (specification 11, I/O
+        // configuration routes).
+        revision: typeof fallback.revision === "string" ? fallback.revision : null,
       };
     }
   } catch {
@@ -4204,6 +4202,7 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
 function hwApplyWorkspaceRuntimeModels(projectPath) {
   const models = Array.isArray(hwState.workspaceRuntimes) ? hwState.workspaceRuntimes : [];
   if (models.length === 0) {
+    hwState.ioRevision = null;
     if (hwState.modules.length === 0) hwUpdateEmptyState();
     hwRenderTransportPills();
     return;
@@ -4212,6 +4211,7 @@ function hwApplyWorkspaceRuntimeModels(projectPath) {
   hwState.activeRuntimeId = active.runtimeId;
   hwRenderRuntimeSelector();
   hwApplyIoConfigToCanvas(active.ioConfig, projectPath, active.runtimeTomlText);
+  hwState.ioRevision = active.ioRevision || null;
   hwApplyCommunicationFabric();
   hwRenderTransportPills();
 }
@@ -4443,6 +4443,9 @@ async function hwSaveFabricEdge(meta) {
     if (typeof showIdeToast === "function") {
       showIdeToast(`Save failed: ${err.message || err}`, "error");
     }
+    // The graph shows what is stored, and the next save names its revision (specification 11, I/O
+    // configuration routes).
+    void hwHydrateFromProjectConfig(true);
   }
 }
 
@@ -4479,6 +4482,7 @@ async function hwDeleteFabricEdge(meta) {
     if (typeof showIdeToast === "function") {
       showIdeToast(`Delete failed: ${err.message || err}`, "error");
     }
+    void hwHydrateFromProjectConfig(true);
   }
 }
 
@@ -4670,6 +4674,7 @@ async function hwCreateRuntimeCloudLink(sourceRuntimeId, targetRuntimeId, prefer
     if (typeof showIdeToast === "function") {
       showIdeToast(`Link creation failed: ${err.message || err}`, "error");
     }
+    void hwHydrateFromProjectConfig(true);
   }
 }
 
@@ -4757,22 +4762,15 @@ function hwBuildIoConfigPayload() {
   };
 }
 
-async function hwSaveWorkspaceIoConfig(payload) {
-  try {
-    return await apiJson("/api/ide/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 4000,
-    });
-  } catch {
-    return await apiJson("/api/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 4000,
-    });
-  }
+// Saves the canvas's I/O configuration with the revision of io.toml that Hardware read; the runtime
+// refuses a save that names none or a stale one (specification 11, I/O configuration routes).
+async function hwSaveWorkspaceIoConfig(payload, expectedRevision) {
+  return await apiJson("/api/ide/io/config", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ ...payload, expected_revision: expectedRevision ?? null }),
+    timeoutMs: 4000,
+  });
 }
 
 function hwQueuePersistIoConfig() {
@@ -4806,7 +4804,12 @@ async function hwPersistIoConfigNow() {
   hwState.persistInFlight = true;
   hwState.persistQueued = false;
   try {
-    await hwSaveWorkspaceIoConfig(payload);
+    // The canvas names the revision of the configuration that it shows, and keeps the one that its
+    // save gives. The link editor's copy keeps its own: it does not hold this change, so a save of
+    // it is refused as a conflict rather than writing the older copy over the change (specification
+    // 11, I/O configuration routes).
+    const result = await hwSaveWorkspaceIoConfig(payload, hwState.ioRevision);
+    hwState.ioRevision = result?.revision ? String(result.revision) : null;
     hwState.lastPersistFingerprint = fingerprint;
     hwState.lastIoConfig = {
       ...(hwState.lastIoConfig || {}),
@@ -4825,6 +4828,10 @@ async function hwPersistIoConfigNow() {
     if (typeof showIdeToast === "function") {
       showIdeToast(`Failed to save io.toml: ${err.message || err}`, "error");
     }
+    // After a save that failed or got no answer, Hardware reads the configuration again: the
+    // canvas shows what is stored, and the next save names its revision (specification 11, I/O
+    // configuration routes).
+    void hwHydrateFromProjectConfig(true);
   } finally {
     hwState.persistInFlight = false;
     if (hwState.persistQueued) {

@@ -25,6 +25,12 @@ Rationale:
 - Presence model endpoint advertises out-of-scope status:
   - `GET /api/ide/presence-model`
   - response mode: `out_of_scope_phase_1`
+- A save of the I/O configuration names the revision of `io.toml` that it read
+  (`expected_revision`, the SHA-256 of the stored text, which `GET /api/ide/io/config` gives as
+  `revision`). A save that names none or a stale one is refused, so a Settings or Hardware tab that
+  could not read `io.toml` never replaces it. After a save that failed or got no answer, Settings
+  reads `io.toml` again before its next save, and Hardware shows what is stored. After Hardware
+  saves `io.toml`, Settings reads it again before it is next shown.
 
 ## Phase 2 Target (Planned)
 

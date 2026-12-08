@@ -168,6 +168,24 @@ it checked historical records and tooling, much of it of the deleted bytecode
 engine, and had been red since October, which carried no signal. The full
 report stays a maintenance command run by hand.
 
+## Runtime command routes in the architecture map
+
+`architecture-doctor --full-map`, which the Architecture Safety job runs
+(`scripts/architecture_safety_gate.sh`), maps each variant of the runtime
+binary's `Command` enum (`crates/trust-runtime/src/bin/trust-runtime/cli/commands.rs`)
+to the code that runs it (FULLMAP-CHECK-06). A command is mapped by a bin module
+whose name is the command's in snake case, or by an entry of
+`runtime_command_module_routes` in `xtask/config/full_map_policy.json`, which
+names the command, its module, the handler function that the binary's dispatch
+calls, the kind of route, an owner, a rationale and a review date. The check
+names a routed command's handler with its file and line. It fails a route whose
+module is neither a bin module, nor a top-level runtime module, nor a path, and a
+route whose handler it cannot find in the source. It reports a command with
+neither a module nor a route as a finding, which blocks no change. (7 December
+2026, checklist G486: `ControlSearchWorker`, `Simulate` and `Hmi` had neither,
+so every run reported them and a new command without a route did not stand
+out.)
+
 ## Fuzz-target proof contract
 
 Every live `fuzz_target` scanner fact in the root fuzz program must join exactly

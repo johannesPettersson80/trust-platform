@@ -17,6 +17,8 @@ use crate::software_map::{
 };
 
 #[cfg(test)]
+mod command_routes_tests;
+#[cfg(test)]
 mod dependency_hygiene_tests;
 mod external_safety;
 mod unbuilt_sources;

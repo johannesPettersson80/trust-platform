@@ -1590,6 +1590,33 @@
       "owner": "runtime/deploy",
       "rationale": "Command::Rollback dispatches to deploy::run_rollback from the deployment module",
       "review_date": "2026-04-28"
+    },
+    {
+      "command": "ControlSearchWorker",
+      "module": "trust_runtime::control::search",
+      "handler": "trust_runtime::control::search::worker_stdio",
+      "route_kind": "library_surface",
+      "owner": "runtime/control",
+      "rationale": "Command::ControlSearchWorker, the hidden entry of a finite search's worker process, dispatches to trust_runtime::control::search::worker_stdio from the control library surface",
+      "review_date": "2026-12-07"
+    },
+    {
+      "command": "Simulate",
+      "module": "run",
+      "handler": "run::run_simulator",
+      "route_kind": "shared_handler",
+      "owner": "runtime CLI",
+      "rationale": "Command::Simulate dispatches to run::run_simulator (run/runtime/simulate.rs) from the shared runtime launcher module",
+      "review_date": "2026-12-07"
+    },
+    {
+      "command": "Hmi",
+      "module": "hmi_check",
+      "handler": "hmi_check::run_hmi_check",
+      "route_kind": "subcommand_modules",
+      "owner": "runtime/HMI",
+      "rationale": "Command::Hmi dispatches each subcommand to its own bin module: hmi check to hmi_check::run_hmi_check and hmi test to hmi_test::run_hmi_test",
+      "review_date": "2026-12-07"
     }
   ],
   "runtime_artifact_profiles": [

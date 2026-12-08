@@ -266,11 +266,21 @@ pub(super) fn parse_settings(response: &serde_json::Value) -> Option<SettingsSna
         retain_save_interval_ms: result
             .get("retain.save_interval_ms")
             .and_then(|v| v.as_i64()),
+        // A runtime without a web interface, such as a device without an operating system, has no
+        // `web.*` keys (specification 34 TARGET-07).
+        web_enabled: result
+            .get("web.enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         web_listen: result
             .get("web.listen")
             .and_then(|v| v.as_str())
             .unwrap_or("127.0.0.1:8080")
             .to_string(),
+        web_url: result
+            .get("web.url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         web_auth: result
             .get("web.auth")
             .and_then(|v| v.as_str())

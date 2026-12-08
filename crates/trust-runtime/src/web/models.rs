@@ -41,6 +41,18 @@ pub(super) struct IoConfigRequest {
     pub(super) use_system_io: Option<bool>,
 }
 
+/// A save of the I/O configuration through the Web IDE's route: the configuration and the revision
+/// of `io.toml` that the caller read (specification 11, I/O configuration routes).
+#[derive(Debug, Deserialize)]
+pub(super) struct IdeIoConfigWriteRequest {
+    /// The revision that the caller read; a request without one is refused, so that a client that
+    /// could not read the configuration never saves one over it.
+    #[serde(default)]
+    pub(super) expected_revision: Option<String>,
+    #[serde(flatten)]
+    pub(super) config: IoConfigRequest,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct IoDriverConfigRequest {
     pub(super) name: String,
@@ -235,19 +247,22 @@ pub(super) struct IdeReferencesRequest {
     pub(super) include_declaration: Option<bool>,
 }
 
+/// The body of `POST /api/ide/rename`: Rename symbol runs on the saved files, so it carries the
+/// open tabs that still hold unsaved changes instead of a text of its own (specification 11,
+/// 6.8.1e).
 #[derive(Debug, Deserialize)]
 pub(super) struct IdeRenameRequest {
     pub(super) path: String,
-    pub(super) content: Option<String>,
     pub(super) position: IdePositionRequest,
     pub(super) new_name: String,
+    #[serde(default)]
+    pub(super) unsaved: Vec<super::ide::UnsavedTab>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct IdeFrontendTelemetryRequest {
     pub(super) bootstrap_failures: Option<u64>,
     pub(super) analysis_timeouts: Option<u64>,
-    pub(super) worker_restarts: Option<u64>,
     pub(super) autosave_failures: Option<u64>,
 }
 

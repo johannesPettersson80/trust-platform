@@ -4790,6 +4790,1067 @@ ASSERT_EQUAL(WORD#16#0001, Series.ErrorID);
 ASSERT_FALSE(Series.Busy);
 END_TEST_PROGRAM
 
+TEST_PROGRAM plcopen_motion_single_axis_an_absolute_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's move to 20 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveAbsolute;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+END_VAR
+
+AxisA.AxisId := UDINT#1601;
+AxisA.InternalIndex := UINT#2;
+AxisB.AxisId := UDINT#1602;
+AxisB.InternalIndex := UINT#3;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#20.0);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Position := REAL#40.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Position := REAL#50.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#50.0);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_relative_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's move by 20 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveRelative;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+END_VAR
+
+AxisA.AxisId := UDINT#1603;
+AxisA.InternalIndex := UINT#4;
+AxisB.AxisId := UDINT#1604;
+AxisB.InternalIndex := UINT#5;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#30.0);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#35.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Distance := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Distance := REAL#50.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#50.0);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_an_additive_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's additive move by 20 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveAdditive;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+END_VAR
+
+AxisA.AxisId := UDINT#1605;
+AxisA.InternalIndex := UINT#6;
+AxisB.AxisId := UDINT#1606;
+AxisB.InternalIndex := UINT#7;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#30.0);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#35.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Distance := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Distance := REAL#50.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#50.0);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_velocity_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's velocity move at 7 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveVelocity;
+    VelA : MC_ReadActualVelocity;
+    VelB : MC_ReadActualVelocity;
+    ProbeA : TRUST_MOTION_TestAxisProbe;
+    StatusA : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1607;
+AxisA.InternalIndex := UINT#8;
+AxisB.AxisId := UDINT#1608;
+AxisB.InternalIndex := UINT#9;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#7.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InVelocity);
+VelA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(VelA.Velocity = REAL#7.0);
+VelB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(VelB.Velocity = REAL#0.0);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.InVelocity);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Velocity := REAL#8.0, Acceleration := REAL#6.0, Deceleration := REAL#7.0, Jerk := REAL#8.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Velocity := REAL#9.0, Acceleration := REAL#3.0, Deceleration := REAL#4.0, Jerk := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ProbeA(Axis := AxisA);
+ASSERT_TRUE(ProbeA.ResolvedAcceleration = REAL#6.0);
+ASSERT_TRUE(ProbeA.ResolvedDeceleration = REAL#7.0);
+ASSERT_TRUE(ProbeA.ResolvedJerk = REAL#8.0);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InVelocity);
+VelB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(VelB.Velocity = REAL#9.0);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.InVelocity);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_continuous_absolute_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's continuous move to 20 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveContinuousAbsolute;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+    StatusA : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1609;
+AxisA.InternalIndex := UINT#10;
+AxisB.AxisId := UDINT#1610;
+AxisB.InternalIndex := UINT#11;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InEndVelocity);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#20.0);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Position := REAL#40.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Position := REAL#50.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InEndVelocity);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#50.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_continuous_relative_move_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's continuous move by 20 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_MoveContinuousRelative;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+    StatusA : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1611;
+AxisA.InternalIndex := UINT#12;
+AxisB.AxisId := UDINT#1612;
+AxisB.InternalIndex := UINT#13;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#20.0, EndVelocity := REAL#4.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InEndVelocity);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#30.0);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#35.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Distance := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Distance := REAL#50.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#40.0);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ASSERT_TRUE(Series.InEndVelocity);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#50.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_halt_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's halt (deceleration 6) waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_Halt;
+    ProbeA : TRUST_MOTION_TestAxisProbe;
+    ProbeB : TRUST_MOTION_TestAxisProbe;
+    StatusA : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1613;
+AxisA.InternalIndex := UINT#14;
+AxisB.AxisId := UDINT#1614;
+AxisB.InternalIndex := UINT#15;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Deceleration := REAL#6.0, Jerk := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ProbeA(Axis := AxisA);
+ASSERT_TRUE(ProbeA.ResolvedDeceleration = REAL#6.0);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+ProbeB(Axis := AxisB);
+ASSERT_TRUE(ProbeB.ResolvedDeceleration = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Deceleration := REAL#8.0, Jerk := REAL#9.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Deceleration := REAL#3.0, Jerk := REAL#4.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ProbeA(Axis := AxisA);
+ASSERT_TRUE(ProbeA.ResolvedDeceleration = REAL#8.0);
+ASSERT_TRUE(ProbeA.ResolvedJerk = REAL#9.0);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+ProbeB(Axis := AxisB);
+ASSERT_TRUE(ProbeB.ResolvedDeceleration = REAL#3.0);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_homing_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's homing to 5 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_Home;
+    ReadA : MC_ReadActualPosition;
+    ReadB : MC_ReadActualPosition;
+    InfoA : MC_ReadAxisInfo;
+    InfoB : MC_ReadAxisInfo;
+END_VAR
+
+AxisA.AxisId := UDINT#1615;
+AxisA.InternalIndex := UINT#16;
+AxisB.AxisId := UDINT#1616;
+AxisB.InternalIndex := UINT#17;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Position := REAL#5.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+ASSERT_FALSE(Series.CommandAborted);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#5.0);
+InfoA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(InfoA.IsHomed);
+InfoB(Axis := AxisB, Enable := TRUE);
+ASSERT_FALSE(InfoB.IsHomed);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#0.0);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Position := REAL#7.0, BufferMode := MC_BUFFER_MODE#mcBuffered);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+Series(Axis := AxisB, Execute := TRUE, Position := REAL#9.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Active);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(ReadA.Position = REAL#7.0);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Error);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Active);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(ReadB.Position = REAL#9.0);
+InfoB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(InfoB.IsHomed);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_parameter_write_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's queued write of SWLimitPos 50 waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_WriteParameter;
+    ReadParamA : MC_ReadParameter;
+    ReadParamB : MC_ReadParameter;
+    Constants : MC_Constants;
+    LimitB : REAL;
+END_VAR
+
+AxisA.AxisId := UDINT#1617;
+AxisA.InternalIndex := UINT#18;
+AxisB.AxisId := UDINT#1618;
+AxisB.InternalIndex := UINT#19;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+Constants();
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+LimitB := ReadParamB.Value;
+ASSERT_TRUE(LimitB <> REAL#50.0);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ParameterNumber := Constants.PN_SWLimitPos, Value := REAL#50.0, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParamA.Value = REAL#50.0);
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParamB.Value = LimitB);
+Series(Axis := AxisB, Execute := FALSE);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Value := REAL#60.0);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE, Value := REAL#70.0);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParamA.Value = REAL#60.0);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Error);
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParamB.Value = REAL#70.0);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_SWLimitPos);
+ASSERT_TRUE(ReadParamA.Value = REAL#60.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_bool_parameter_write_keeps_the_axis_of_its_execute
+(* A single-axis command keeps the axis of its Execute, and its block refuses a new Execute on another
+   axis with mcERR_AxisChanged (16#0106) while that command still runs on its first axis; the refusal
+   releases the command, which runs on there (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Series's queued write of EnablePosLagMonitoring TRUE waits on AxisA behind First's move to 10 when Series's Axis input changes to AxisB: the block follows it there, Busy, and starts and ends it on AxisA once First's
+   move has ended, while AxisB never gets a command. A second command of Series waits on AxisA behind
+   First's next move; a new Execute on AxisB is then refused with 16#0106, and the released command
+   runs on AxisA when First's move has ended. A new Execute on AxisB is taken after that.
+   Catches a block that follows its command on the axis of its call (it would report the command
+   aborted, or take another block's command of the same number there, since numbers count per
+   axis), one that starts buffered commands only on that axis (Series would wait for ever), one that
+   takes the new Execute on AxisB, one that releases on AxisB (the command would hold AxisA for
+   ever), and one that stays refused. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    QueueA : TRUST_MOTION_TestAxisQueueProbe;
+    QueueB : TRUST_MOTION_TestAxisQueueProbe;
+    First : MC_MoveAbsolute;
+    Series : MC_WriteBoolParameter;
+    ReadParamA : MC_ReadBoolParameter;
+    ReadParamB : MC_ReadBoolParameter;
+    Constants : MC_Constants;
+END_VAR
+
+AxisA.AxisId := UDINT#1619;
+AxisA.InternalIndex := UINT#20;
+AxisB.AxisId := UDINT#1620;
+AxisB.InternalIndex := UINT#21;
+SeedA(Axis := AxisA, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+SeedB(Axis := AxisB, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+Constants();
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_FALSE(ReadParamB.Value);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring, Value := TRUE, ExecutionMode := MC_EXECUTION_MODE#mcQueued);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+ASSERT_FALSE(Series.Error);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Busy);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_TRUE(ReadParamA.Value);
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_FALSE(ReadParamB.Value);
+Series(Axis := AxisB, Execute := FALSE);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Series(Axis := AxisA, Execute := TRUE, Value := FALSE);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE, Value := TRUE);
+ASSERT_TRUE(Series.Error);
+ASSERT_EQUAL(WORD#16#0106, Series.ErrorID);
+ASSERT_FALSE(Series.Busy);
+ASSERT_FALSE(Series.Done);
+QueueB(Axis := AxisB);
+ASSERT_EQUAL(UINT#0, QueueB.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueB.QueueDepth);
+First(Axis := AxisA, Execute := FALSE);
+ASSERT_TRUE(First.Done);
+First(Axis := AxisA, Execute := FALSE);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_FALSE(ReadParamA.Value);
+QueueA(Axis := AxisA);
+ASSERT_EQUAL(UINT#0, QueueA.ActiveCommandID);
+ASSERT_EQUAL(UINT#0, QueueA.QueueDepth);
+Series(Axis := AxisB, Execute := FALSE);
+ASSERT_FALSE(Series.Busy);
+Series(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Series.Done);
+ASSERT_FALSE(Series.Error);
+ReadParamB(Axis := AxisB, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_TRUE(ReadParamB.Value);
+ReadParamA(Axis := AxisA, Enable := TRUE, ParameterNumber := Constants.PN_EnablePosLagMonitoring);
+ASSERT_FALSE(ReadParamA.Value);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_stop_releases_the_axis_that_it_holds
+(* MC_Stop holds the axis of its Execute in Stopping until Execute falls (PLCopen Part 1 v2.0 §3.3,
+   Note 2), also when its Axis input changes meanwhile (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479).
+   Stop holds AxisA, and Other holds AxisB. Stop's Axis input then changes to AxisB while its Execute
+   stays TRUE, and its Execute then falls: that call ends Stop's hold of AxisA, which goes to
+   Standstill, while AxisB stays in Stopping until Other's Execute falls.
+   Catches a stop that releases the axis of its call: AxisB would leave Stopping while Other still
+   holds it, and AxisA would stay in Stopping until a power off. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    PowerA : MC_Power;
+    PowerB : MC_Power;
+    Stop : MC_Stop;
+    Other : MC_Stop;
+    StatusA : MC_ReadStatus;
+    StatusB : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1640;
+AxisA.InternalIndex := UINT#24;
+AxisB.AxisId := UDINT#1641;
+AxisB.InternalIndex := UINT#25;
+SeedA(Axis := AxisA, ResetDefaults := TRUE);
+SeedB(Axis := AxisB, ResetDefaults := TRUE);
+PowerA(Axis := AxisA, Enable := TRUE);
+PowerB(Axis := AxisB, Enable := TRUE);
+Stop(Axis := AxisA, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+Other(Axis := AxisB, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Other.Done);
+Stop(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Stop.Done);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Stopping);
+Stop(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Stop.Done);
+ASSERT_FALSE(Stop.CommandAborted);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.Standstill);
+StatusB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(StatusB.Stopping);
+Other(Axis := AxisB, Execute := FALSE);
+ASSERT_TRUE(Other.Done);
+StatusB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(StatusB.Standstill);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_a_stop_follows_the_axis_that_it_holds
+(* A stop's hold stays on the axis of its Execute (docs/PLCOPEN_DECISIONS.md, 2026-12-08, G479): an
+   axis error there takes that axis from Stopping to ErrorStop (PLCopen Part 1 v2.0 §2.1), and a power
+   off there, the only abort of a stop (§3.3), ends the stop with CommandAborted, also when the stop's
+   Axis input has changed meanwhile. Stop holds AxisA; its Axis input changes to AxisB while its Execute
+   stays TRUE; an axis error comes on AxisA, and AxisA goes to ErrorStop at Stop's next call while AxisB
+   stays in Standstill; AxisA's power then goes off, and Stop reports CommandAborted.
+   Catches a stop that checks the axis of its call for the axis error (AxisA would stay in Stopping
+   with the error pending) or for the power off: then it reports an abort for a change of axis when
+   the two axes' stop counts differ, and misses the power off of AxisA when they are equal. *)
+VAR
+    AxisA : AXIS_REF;
+    AxisB : AXIS_REF;
+    SeedA : TRUST_MOTION_TestAxisSeed;
+    SeedB : TRUST_MOTION_TestAxisSeed;
+    PowerA : MC_Power;
+    PowerB : MC_Power;
+    Stop : MC_Stop;
+    StatusA : MC_ReadStatus;
+    StatusB : MC_ReadStatus;
+END_VAR
+
+AxisA.AxisId := UDINT#1642;
+AxisA.InternalIndex := UINT#26;
+AxisB.AxisId := UDINT#1643;
+AxisB.InternalIndex := UINT#27;
+SeedA(Axis := AxisA, ResetDefaults := TRUE);
+SeedB(Axis := AxisB, ResetDefaults := TRUE);
+PowerA(Axis := AxisA, Enable := TRUE);
+PowerB(Axis := AxisB, Enable := TRUE);
+Stop(Axis := AxisA, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0);
+ASSERT_TRUE(Stop.Done);
+Stop(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Stop.Done);
+ASSERT_FALSE(Stop.CommandAborted);
+SeedA(Axis := AxisA, ResetDefaults := FALSE, ApplyAxisError := TRUE, AxisErrorID := WORD#16#0200);
+Stop(Axis := AxisB, Execute := TRUE);
+StatusA(Axis := AxisA, Enable := TRUE);
+ASSERT_TRUE(StatusA.ErrorStop);
+StatusB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(StatusB.Standstill);
+PowerA(Axis := AxisA, Enable := FALSE);
+Stop(Axis := AxisB, Execute := TRUE);
+ASSERT_TRUE(Stop.CommandAborted);
+ASSERT_FALSE(Stop.Done);
+StatusB(Axis := AxisB, Enable := TRUE);
+ASSERT_TRUE(StatusB.Standstill);
+END_TEST_PROGRAM
+
 TEST_PROGRAM plcopen_motion_single_axis_relative_and_additive_moves_over_a_velocity_move_report_accelerating_only
 (* PLCopen Part 1 v2.0, MC_ReadMotionState: ConstantVelocity "Velocity is constant", Accelerating
    "Increasing the absolute value of the velocity". A discrete move starts accelerating, as

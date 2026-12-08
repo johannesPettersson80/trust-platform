@@ -79,6 +79,7 @@ export function run(): Promise<void> {
   require("./check-program.integration.test");
   require("./toolchain.test");
   require("./debug-io.integration.test");
+  require("./simulator-first-start.integration.test");
   require("./legacy-hmi-removed.test");
   require("./hmi-drawing.test");
   require("./hmi-drawing-ranges.test");
@@ -295,6 +296,7 @@ export function run(): Promise<void> {
   require("./plant-rendered-full-preservation.integration.test");
   require("./examples-retained-project.integration.test");
   require("./examples-open-retry.integration.test");
+  require("./examples-open-one-click.integration.test");
   require("./examples-execution-badges.integration.test");
   require("./examples-keyboard.integration.test");
   require("./plant-rendered-multiport.integration.test");

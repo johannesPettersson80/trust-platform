@@ -257,13 +257,9 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             let runtime =
                 resolve_runtime_target(&workspace, runtime_id.as_deref(), ctx.control_state)?;
             let path = runtime.root.join("io.toml");
-            let text = if path.is_file() {
-                fs::read_to_string(&path).map_err(|error| {
-                    RuntimeError::InvalidConfig(format!("failed to read io.toml: {error}").into())
-                })?
-            } else {
-                String::new()
-            };
+            // The empty text where the runtime has no io.toml; a file that is there but cannot be
+            // read has no revision (specification 11, I/O configuration routes).
+            let text = read_stored_text(&path)?;
             Ok(json!({
                 "ok": true,
                 "runtime_id": runtime.runtime_id,
@@ -311,6 +307,28 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                     return ConfigUiRouteOutcome::Handled;
                 }
             };
+        // A save names the revision of `io.toml` that its caller read, so that a client that could
+        // not read the configuration never saves one over it (specification 11, I/O
+        // configuration routes).
+        let Some(expected_revision) = payload
+            .expected_revision
+            .as_deref()
+            .map(str::trim)
+            .filter(|revision| !revision.is_empty())
+        else {
+            let response = structured_error_response(
+                400,
+                "io_write_failed",
+                "expected_revision is required: read the I/O configuration before saving it",
+                vec![FieldErrorItem {
+                    path: "expected_revision".to_string(),
+                    hint: "read io.toml and send its revision".to_string(),
+                }],
+                None,
+            );
+            let _ = request.respond(response);
+            return ConfigUiRouteOutcome::Handled;
+        };
         let response = match load_workspace_model(ctx.bundle_root).and_then(|workspace| {
             let runtime = resolve_runtime_target(
                 &workspace,
@@ -320,7 +338,7 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             write_io_config_file(
                 runtime.root.join("io.toml").as_path(),
                 payload.text.as_str(),
-                payload.expected_revision.as_deref(),
+                expected_revision,
             )
             .map(|revision| {
                 json!({

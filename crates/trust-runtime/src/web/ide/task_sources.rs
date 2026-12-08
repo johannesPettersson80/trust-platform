@@ -55,12 +55,29 @@ impl WebIdeState {
     ///
     /// # Errors
     ///
-    /// `Conflict` naming each such file once, sorted; `TooLarge` for a text longer than a file may
-    /// be; for a path that the IDE would not open, the error that opening it gives.
+    /// As [`Self::require_saved_tabs_for`], for "the task".
     pub(crate) fn require_saved_tabs(
         &self,
         root: &Path,
         unsaved: &[UnsavedTab],
+    ) -> Result<(), IdeError> {
+        self.require_saved_tabs_for(root, unsaved, "the task")
+    }
+
+    /// Refuses `action`, which runs on the saved files of the project at `root` (a task, or Rename
+    /// symbol), while the text of one of the `unsaved` tabs is not what the IDE shows of its file
+    /// there, or its file does not exist (specification 11, "Unified Web IDE task contract" and
+    /// 6.8.1e).
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` naming each such file once, sorted, and `action`; `TooLarge` for a text longer
+    /// than a file may be; for a path that the IDE would not open, the error that opening it gives.
+    pub(crate) fn require_saved_tabs_for(
+        &self,
+        root: &Path,
+        unsaved: &[UnsavedTab],
+        action: &str,
     ) -> Result<(), IdeError> {
         self.require_texts_within_limit(unsaved)?;
         let mut differing = BTreeSet::new();
@@ -82,7 +99,7 @@ impl WebIdeState {
         Err(IdeError::new(
             IdeErrorKind::Conflict,
             format!(
-                "{} open {tabs} {hold} changes that are not saved: {}; the task runs on the saved \
+                "{} open {tabs} {hold} changes that are not saved: {}; {action} runs on the saved \
                  files, so save or undo them first",
                 differing.len(),
                 differing.into_iter().collect::<Vec<_>>().join(", ")

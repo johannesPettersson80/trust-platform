@@ -19,8 +19,8 @@ high-level alarm that it brings. It teaches an operator screen with alarms over 
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **HMI tank level**. Pick a folder under
-   **Select destination folder** and keep the name: VS Code opens the copy. In a terminal in that folder, run
+1. In the truST side panel, choose **Start from example**, then **Open example** on **HMI tank level**:
+   VS Code opens your copy of it. In a terminal in that folder, run
    `trust-runtime build --project .` and then `trust-runtime run --project .`, and leave it running. The first
    build needs the truST toolchain: if `build` says it is not installed, run `trust-runtime toolchain install`
    once (pressing **Start** in VS Code installs it too).

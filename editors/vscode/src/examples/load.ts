@@ -11,7 +11,8 @@ import type { ExampleEntry } from "./model";
 
 // The gallery's entries come from the language server (`trust-lsp.examplesCatalog`, specification 25 §3.1): it reads
 // the packaged manifest and every lesson's lesson.json, decides each lesson's availability and which entries can be
-// copied, and which stored lesson ids the learner's progress keeps. This module asks and maps the answer.
+// copied, and which lesson ids the learner's progress holds: the stored ids it keeps, then every lesson whose own copy is
+// in the examples folder. This module asks and maps the answer.
 
 interface CatalogEntry {
   readonly id: string;
@@ -48,6 +49,8 @@ export async function loadExampleCatalog(
   const answer = await projectRequest<CatalogAnswer>("trust-lsp.examplesCatalog", {
     root: vscode.Uri.joinPath(context.extensionUri, "media", "examples").fsPath,
     created,
+    // Acceptance automation alone names the examples folder, whose copies count as opened lessons (§3.1).
+    examples: process.env.TRUST_UX_EXAMPLE_HOME || undefined,
   });
   if (!answer.ok) {
     throw new Error(answer.error);

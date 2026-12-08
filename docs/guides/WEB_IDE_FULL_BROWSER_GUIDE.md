@@ -29,6 +29,26 @@ Notes:
 - `trust-runtime config-ui serve ...` is still accepted as a deprecated alias for `ide serve`.
 - If startup has no active project, use the IDE "Open Folder" flow to select a workspace root.
 
+## Rename a symbol
+
+Put the cursor on a name and press `F2`, or run **Rename symbol** from the command palette
+(`Ctrl+Shift+P`), then type the new name.
+
+- The IDE saves the open tabs first: like a build, the rename runs on the saved files.
+- The runtime renames the symbol in every `.st` file of the project, also in files that no tab
+  holds, and writes each file that changes. The status line says how many places in how many
+  files changed, and each open tab of a changed file shows its new text.
+- The editor takes no keys until the rename is done.
+- A rename that cannot be done changes no file, and the status line names the reason, for example
+  ``Rename failed: `END_IF` is a reserved IEC keyword``, or a tab whose changes could not be saved.
+  When the runtime cannot write one of the files, it puts back the files it wrote before, so the
+  project is as it was.
+- Names do not depend on case in Structured Text, so a rename to another spelling, such as `Pump`
+  to `PUMP`, changes only the places spelled otherwise and writes only their files.
+- When the runtime's answer does not arrive, for example because the network dropped, the status
+  line says `Rename got no answer` and each open tab shows its file as the runtime holds it, renamed
+  or not.
+
 ## Core API Surface
 
 Session/capability:

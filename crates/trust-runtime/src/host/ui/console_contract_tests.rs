@@ -323,6 +323,47 @@ fn settings_projection_requires_object_result_and_rejects_invalid_ranges() {
     assert_eq!(settings.control_mode, "ro");
 }
 
+/// Specification 11, terminal console: the Web line shows the `web.url` that `config.get` reports;
+/// without one, `disabled` when `web.enabled` is false or absent and otherwise the configured
+/// `web.listen` marked as configured. Wrong behaviour caught: `http://` before the configured
+/// address in every case, so a runtime with port 0 shows port 0, a TLS listener shows `http`, a
+/// runtime or a device that serves no web interface shows an address, and an address no listener
+/// serves yet passes for its URL.
+#[test]
+fn web_line_shows_the_served_url_or_says_that_none_is_served() {
+    let web_text = |result: serde_json::Value| {
+        parse_settings(&json!({ "result": result }))
+            .expect("settings object")
+            .web_text()
+    };
+
+    assert_eq!(
+        web_text(json!({
+            "web.enabled": true,
+            "web.listen": "127.0.0.1:0",
+            "web.tls": true,
+            "web.url": "https://127.0.0.1:45123"
+        })),
+        "https://127.0.0.1:45123"
+    );
+    // `config.set` turned the web interface off for the next start; the listener still serves.
+    assert_eq!(
+        web_text(json!({"web.enabled": false, "web.url": "http://localhost:8080"})),
+        "http://localhost:8080"
+    );
+    assert_eq!(
+        web_text(json!({"web.enabled": false, "web.listen": "0.0.0.0:8080", "web.url": null})),
+        "disabled"
+    );
+    assert_eq!(
+        web_text(json!({"web.enabled": true, "web.listen": "0.0.0.0:8080", "web.url": null})),
+        "0.0.0.0:8080 (configured)"
+    );
+    // A device without an operating system has no web interface and reports no `web.*` key
+    // (specification 34 TARGET-07).
+    assert_eq!(web_text(json!({"log.level": "info"})), "disabled");
+}
+
 #[test]
 fn console_config_preserves_recognized_layout_order_and_positive_refresh() {
     let root = unique_console_root("valid");

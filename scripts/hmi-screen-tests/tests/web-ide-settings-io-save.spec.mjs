@@ -1,0 +1,281 @@
+// The Web IDE's Settings tab saves the I/O configuration to io.toml with the revision that it read
+// (specification 11, I/O configuration routes), on a tank-level runtime of its own (serve-example.mjs,
+// fixture web-ide) that serves the IDE itself. Each test gives io.toml two drivers and a safe state,
+// changes the MQTT broker in Settings as a user does, and puts io.toml back as it found it. Until
+// 8 December 2026 (checklist G519) Settings, where it could not read the configuration, saved a
+// default with the one value over io.toml, and wrote over a configuration changed since it read it.
+import { expect, test } from "@playwright/test";
+
+const BASE = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488)}`;
+
+/** Line 2's I/O configuration: an MQTT broker, a Modbus/TCP drive and the drive's safe state. */
+const STORED = `# Line 2's supervisory broker and drive.
+[[io.drivers]]
+name = "mqtt"
+
+[io.drivers.params]
+broker = "127.0.0.1:1883"
+topic_in = "line2/in"
+topic_out = "line2/out"
+
+[[io.drivers]]
+name = "modbus-tcp"
+
+[io.drivers.params]
+address = "127.0.0.1:1502"
+unit_id = 1
+timeout_ms = 500
+on_error = "fault"
+
+[[io.safe_state]]
+address = "%QX0.0"
+value = "FALSE"
+`;
+
+/** Opens the IDE on `tab` and waits until it has started. */
+async function openIde(page, tab) {
+  await page.goto(`${BASE}/ide/${tab}`, { waitUntil: "load" });
+  await page.waitForFunction(() => typeof state === "object" && state.ready === true, null, { timeout: 60_000 });
+}
+
+/** Waits until Settings has loaded the project's configuration, then shows its Communication
+ * category, which holds the MQTT fields. */
+async function showMqttSettings(page) {
+  await page.waitForFunction(() => typeof settingsState === "object" && settingsState.loaded === true, null, {
+    timeout: 60_000,
+  });
+  await page.locator('.settings-category-btn[data-category="communication"]').click({ timeout: 10_000 });
+  await expect(page.locator('[data-settings-key="io.mqtt.broker"]')).toBeVisible();
+}
+
+/** Shows Settings' MQTT fields once the IDE is connected to its runtime. The IDE connects as it
+ * starts, and Settings loads again on that connection while it is shown: opening Settings after it
+ * makes Settings read io.toml once, so that only a save reads it again. */
+async function openSettingsOnceConnected(page) {
+  await page.waitForFunction(() => typeof onlineState === "object" && onlineState.connected === true, null, {
+    timeout: 60_000,
+  });
+  await page.locator("#ideTabBtn_settings").click();
+  await showMqttSettings(page);
+}
+
+/** Types `value` into the MQTT Broker field and leaves it, as a user does: Settings saves it. */
+async function setBroker(page, value) {
+  const field = page.locator('[data-settings-key="io.mqtt.broker"]');
+  await field.fill(value);
+  await field.blur();
+}
+
+/** Calls the IDE server's `path` with the page's own session. */
+function api(page, path, body) {
+  return page.evaluate(
+    ([path, body]) =>
+      apiJson(path, body === undefined ? { headers: apiHeaders() } : { method: "POST", headers: apiHeaders(), body: JSON.stringify(body) }),
+    [path, body],
+  );
+}
+
+/** io.toml as the IDE server has it, `{ content, version }`. */
+function ioToml(page) {
+  return api(page, "/api/ide/file?path=io.toml");
+}
+
+/** Writes `content` to io.toml as another writer does: with the page's session, past the page's
+ * routes, over the version that the server has now. */
+async function anotherWriterWrites(page, content) {
+  const current = await ioToml(page);
+  const headers = await page.evaluate(() => apiHeaders());
+  const response = await page.request.post(`${BASE}/api/ide/file`, {
+    headers,
+    data: { path: "io.toml", expected_version: current.version, content },
+  });
+  expect(response.status()).toBe(200);
+}
+
+/** Puts `content` back into io.toml over the version that the server has now. */
+async function restoreIoToml(page, content) {
+  const current = await ioToml(page);
+  if (current.content !== content) {
+    await api(page, "/api/ide/file", { path: "io.toml", expected_version: current.version, content });
+  }
+}
+
+/** Records each message that the IDE's toast shows from now on, in `window.toasts`. */
+async function recordToasts(page) {
+  await page.evaluate(() => {
+    window.toasts = [];
+    const toast = document.querySelector("#ideToast");
+    new MutationObserver(() => window.toasts.push(toast.textContent)).observe(toast, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+}
+
+/** Waits until the toast has shown a message that matches `expected`, and gives the messages shown. */
+async function expectToast(page, expected) {
+  await expect
+    .poll(() => page.evaluate(() => window.toasts), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(expected));
+  return page.evaluate(() => window.toasts);
+}
+
+/** Expects io.toml to keep both drivers and the safe state, with the broker `broker` and the MQTT
+ * topic in `topicIn`. */
+async function expectBothDriversAndTheSafeState(page, broker, topicIn) {
+  const { content } = await ioToml(page);
+  expect(content).toContain(`broker = "${broker}"`);
+  expect(content).toContain(`topic_in = "${topicIn}"`);
+  expect(content).toContain('name = "modbus-tcp"');
+  expect(content).toContain('address = "127.0.0.1:1502"');
+  expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);
+}
+
+test("Settings saves nothing over an io.toml that it could not read", async ({ page }) => {
+  await openIde(page, "code");
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  let busy = true;
+  try {
+    // Every read of the I/O configuration finds the runtime busy (specification 11, 6.9.7: 503
+    // `server_busy`) until the test lets them through, however often Settings loads.
+    await page.route(
+      (url) => url.pathname === "/api/ide/io/config",
+      async (route) => {
+        if (!busy || route.request().method() !== "GET") {
+          await route.continue();
+          return;
+        }
+        await route.fulfill({
+          status: 503,
+          headers: { "Content-Type": "application/json", "Retry-After": "1" },
+          body: JSON.stringify({ ok: false, error: "server_busy" }),
+        });
+      },
+    );
+    await recordToasts(page);
+    await page.locator("#ideTabBtn_settings").click();
+    await showMqttSettings(page);
+    await setBroker(page, "10.0.0.9:1883");
+
+    // Settings sends nothing and says so; io.toml keeps its text. Before checklist G519 Settings
+    // saved {simulated driver + this broker} over the whole file, the drive and the safe state lost,
+    // and said "Saved MQTT Broker".
+    const toasts = await expectToast(page, /^(Saved|Failed to save) MQTT Broker/);
+    await page.screenshot({ path: test.info().outputPath("refused-over-an-unread-io-toml.png") });
+    expect((await ioToml(page)).content).toBe(STORED);
+    expect(toasts).toContainEqual(
+      expect.stringMatching(/^Failed to save MQTT Broker: the I\/O configuration could not be read/),
+    );
+    expect(toasts.filter((message) => message.startsWith("Saved"))).toEqual([]);
+
+    // Once the runtime answers, the next save reads the configuration and keeps the rest of it.
+    busy = false;
+    await setBroker(page, "10.0.0.10:1883");
+    await expectToast(page, /^Saved MQTT Broker$/);
+    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await restoreIoToml(page, original);
+  }
+});
+
+test("a save over an io.toml changed since Settings read it is refused, and the next keeps the change", async ({ page }) => {
+  await openIde(page, "code");
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  try {
+    await recordToasts(page);
+    await openSettingsOnceConnected(page);
+
+    // Another writer changes the MQTT topic after Settings read the configuration.
+    const changed = STORED.replace('topic_in = "line2/in"', 'topic_in = "line2/in-b"');
+    await anotherWriterWrites(page, changed);
+    await setBroker(page, "10.0.0.9:1883");
+
+    // The runtime refuses the save as a conflict, and the other writer's change stays. Before
+    // checklist G519 the save was written and the topic went back to line2/in.
+    await expectToast(page, /^Failed to save MQTT Broker: stale write conflict/);
+    await page.screenshot({ path: test.info().outputPath("refused-over-a-changed-io-toml.png") });
+    expect((await ioToml(page)).content).toBe(changed);
+
+    // The next save reads the configuration again: it keeps the other writer's topic.
+    await setBroker(page, "10.0.0.10:1883");
+    await expectToast(page, /^Saved MQTT Broker$/);
+    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in-b");
+
+    // A save after a save names the revision that the first one wrote: it is no conflict.
+    await page.evaluate(() => {
+      window.toasts = [];
+    });
+    await setBroker(page, "10.0.0.11:1883");
+    const toasts = await expectToast(page, /^(Saved|Failed to save) MQTT Broker/);
+    expect(toasts.filter((message) => message.startsWith("Failed"))).toEqual([]);
+    await expectBothDriversAndTheSafeState(page, "10.0.0.11:1883", "line2/in-b");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await restoreIoToml(page, original);
+  }
+});
+
+test("after a save whose answer was lost, the next save reads io.toml again and is written", async ({ page }) => {
+  await openIde(page, "code");
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  let letGo;
+  const released = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  try {
+    await recordToasts(page);
+    await openSettingsOnceConnected(page);
+
+    // The server writes the first save at once, and its answer comes after the browser's 5 s
+    // limit, as on a slow link to a remote runtime. `requests` lists the body of each save.
+    const requests = [];
+    let lost;
+    const written = new Promise((resolve) => {
+      lost = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === "/api/ide/io/config",
+      async (route) => {
+        const request = route.request();
+        if (request.method() !== "POST") {
+          await route.continue();
+          return;
+        }
+        requests.push(request.postDataJSON());
+        if (requests.length > 1) {
+          await route.continue();
+          return;
+        }
+        const response = await route.fetch();
+        lost((await response.json()).result.revision);
+        await released;
+        // The browser has given the request up: the answer reaches nobody.
+        await route.fulfill({ response }).catch(() => {});
+      },
+    );
+    await setBroker(page, "10.0.0.9:1883");
+    const revision = await written;
+    expect(revision).toMatch(/^[0-9a-f]{64}$/);
+    await expectToast(page, /^Failed to save MQTT Broker: request timeout/);
+    await expectBothDriversAndTheSafeState(page, "10.0.0.9:1883", "line2/in");
+
+    // The next save reads the configuration again, so it names the revision that the lost save
+    // wrote and is no conflict with it. A save that named the revision read before would be
+    // refused, as every later one would.
+    await setBroker(page, "10.0.0.10:1883");
+    const toasts = await expectToast(page, /^Saved MQTT Broker$/);
+    await page.screenshot({ path: test.info().outputPath("saved-after-a-lost-answer.png") });
+    expect(toasts.filter((message) => message.includes("conflict"))).toEqual([]);
+    expect(requests[1].expected_revision).toBe(revision);
+    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in");
+  } finally {
+    letGo();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await restoreIoToml(page, original);
+  }
+});

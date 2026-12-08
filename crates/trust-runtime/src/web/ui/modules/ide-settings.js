@@ -2547,28 +2547,26 @@ async function settingsLoadIoConfig() {
   }
 
   try {
-    return await apiJson("/api/ide/io/config", {
+    const config = await apiJson("/api/ide/io/config", {
       method: "GET",
       headers: apiHeaders(),
       timeoutMs: 3000,
     });
-  } catch (err) {
-    const message = String(err?.message || err || "").toLowerCase();
-    if (!message.includes("request failed (404)")) {
-      return null;
-    }
-    try {
-      return await apiJson("/api/io/config", {
-        method: "GET",
-        timeoutMs: 3000,
-      });
-    } catch {
-      return null;
-    }
+    // A save of this configuration names the revision that it was read at (specification 11, I/O
+    // configuration routes).
+    return {
+      ...config,
+      _source: "ide",
+      _revision: config?.revision ? String(config.revision) : null,
+    };
+  } catch {
+    return null;
   }
 }
 
-async function settingsSaveIoConfig(payload) {
+// Saves `payload` with the revision of io.toml that it was read at; the runtime refuses a save
+// that names none or a stale one (specification 11, I/O configuration routes).
+async function settingsSaveIoConfig(payload, expectedRevision) {
   if (settingsIsStandaloneIdeMode()) {
     const runtime = settingsResolveRuntimeScope();
     if (runtime) {
@@ -2576,10 +2574,8 @@ async function settingsSaveIoConfig(payload) {
       const body = {
         runtime_id: runtime,
         text,
+        expected_revision: expectedRevision ?? null,
       };
-      if (settingsState.ioRevision) {
-        body.expected_revision = settingsState.ioRevision;
-      }
       const result = await apiJson("/api/config-ui/io/config", {
         method: "POST",
         headers: apiHeaders(),
@@ -2600,23 +2596,16 @@ async function settingsSaveIoConfig(payload) {
     }
   }
 
-  try {
-    return await apiJson("/api/ide/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 5000,
-    });
-  } catch (err) {
-    const message = String(err?.message || err || "").toLowerCase();
-    if (!message.includes("request failed (404)")) throw err;
-    return await apiJson("/api/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 5000,
-    });
-  }
+  const result = await apiJson("/api/ide/io/config", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ ...payload, expected_revision: expectedRevision ?? null }),
+    timeoutMs: 5000,
+  });
+  return {
+    _source: "ide",
+    _revision: result?.revision ? String(result.revision) : null,
+  };
 }
 
 function settingsBuildEditableIoDrivers(ioConfig, fallbackDriver) {
@@ -2646,14 +2635,9 @@ async function settingsApplyIoValue(key, value) {
     ioConfig = await settingsLoadIoConfig();
   }
   if (!ioConfig || typeof ioConfig !== "object") {
-    const fallbackDriver = binding?.driver || "simulated";
-    ioConfig = {
-      driver: fallbackDriver,
-      params: {},
-      drivers: [{ name: fallbackDriver, params: {} }],
-      safe_state: [],
-      use_system_io: false,
-    };
+    // Nothing is saved over a configuration that could not be read (specification 11, I/O
+    // configuration routes).
+    throw new Error("the I/O configuration could not be read, so nothing was saved; try again");
   }
 
   const drivers = settingsBuildEditableIoDrivers(ioConfig, binding?.driver || "simulated");
@@ -2701,24 +2685,16 @@ async function settingsApplyIoValue(key, value) {
     use_system_io: useSystemIo,
   };
 
-  let savedResult = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      savedResult = await settingsSaveIoConfig(payload);
-      break;
-    } catch (err) {
-      if (attempt === 0 && settingsIsConflictError(err)) {
-        const freshIo = await settingsLoadIoConfig();
-        if (freshIo && typeof freshIo === "object") {
-          settingsState.ioConfig = freshIo;
-          settingsState.ioConfigText = String(freshIo._text || "");
-          settingsState.ioRevision = freshIo._revision || null;
-          settingsState.ioRuntimeId = freshIo._runtime_id || null;
-        }
-        continue;
-      }
-      throw err;
-    }
+  let savedResult;
+  try {
+    savedResult = await settingsSaveIoConfig(payload, ioConfig._revision ?? null);
+  } catch (err) {
+    // After a save that failed or got no answer, the next save reads the configuration again
+    // (specification 11, I/O configuration routes).
+    settingsState.ioConfig = null;
+    settingsState.ioConfigText = "";
+    settingsState.ioRevision = null;
+    throw err;
   }
 
   const mergedIoConfig = {
@@ -2729,20 +2705,16 @@ async function settingsApplyIoValue(key, value) {
     safe_state: payload.safe_state,
     use_system_io: useSystemIo,
   };
-  if (savedResult && typeof savedResult === "object") {
-    settingsState.ioConfigText = String(savedResult._text || "");
-    settingsState.ioRevision = savedResult._revision || null;
-    settingsState.ioRuntimeId = savedResult._runtime_id || settingsResolveRuntimeScope() || null;
-    settingsState.ioConfig = {
-      ...mergedIoConfig,
-      _source: savedResult._source || mergedIoConfig._source || null,
-      _revision: settingsState.ioRevision,
-      _runtime_id: settingsState.ioRuntimeId,
-      _text: settingsState.ioConfigText,
-    };
-  } else {
-    settingsState.ioConfig = mergedIoConfig;
-  }
+  settingsState.ioConfigText = String(savedResult._text || "");
+  settingsState.ioRevision = savedResult._revision || null;
+  settingsState.ioRuntimeId = savedResult._runtime_id || settingsResolveRuntimeScope() || null;
+  settingsState.ioConfig = {
+    ...mergedIoConfig,
+    _source: savedResult._source || mergedIoConfig._source || null,
+    _revision: settingsState.ioRevision,
+    _runtime_id: settingsState.ioRuntimeId,
+    _text: settingsState.ioConfigText,
+  };
 
   if (settingsFieldByKey("io.safe_state_json")) {
     settingsState.values["io.safe_state_json"] = settingsNormalizeValue(
@@ -3331,6 +3303,23 @@ document.addEventListener("ide-project-changed", () => {
   settingsState.tomlOpenedFromSettings = false;
   settingsSyncBackToFormButton();
   settingsState.loaded = false;
+  const active = typeof ideGetActiveTab === "function"
+    ? ideGetActiveTab()
+    : document.querySelector(".ide-tab-btn.active")?.dataset?.tab;
+  if (active === "settings") {
+    void settingsLoad();
+  }
+});
+
+// Another tab, such as Hardware, saved the I/O configuration: Settings reads it again before it is
+// next shown and before its next save, so that it shows what is stored and names the stored revision
+// (specification 11, I/O configuration routes).
+document.addEventListener("ide-io-config-updated", (event) => {
+  if (event?.detail?.source === "settings") return;
+  settingsState.loaded = false;
+  settingsState.ioConfig = null;
+  settingsState.ioConfigText = "";
+  settingsState.ioRevision = null;
   const active = typeof ideGetActiveTab === "function"
     ? ideGetActiveTab()
     : document.querySelector(".ide-tab-btn.active")?.dataset?.tab;
