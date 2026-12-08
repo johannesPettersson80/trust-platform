@@ -8,8 +8,9 @@ import { pollValue, requiredEnvironment } from "./plant-rendered-harness";
 
 // One click opens a lesson or an example (specification 25 §3.1): no folder or name prompt. The first Open copies the
 // entry into the examples folder and the window opens that copy, landing on the lesson's README or the example's
-// program (§3.2); a later Open reopens the same copy with the learner's work. Until 8 December 2026 every card's only
-// action was Create project, which asked for a folder and a name before showing anything (checklist G531).
+// program (§3.2); a later Open reopens the same copy with the learner's work, and lands at once when the copy is the
+// window's folder already. A refused Open shows its reason and offers Copy to folder…. Until 8 December 2026 every
+// card's only action was Create project, which asked for a folder and a name before showing anything (checklist G531).
 if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
   suite("Rendered one-click example open", function () {
     this.timeout(90_000);
@@ -25,14 +26,27 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
       process.env.TRUST_UX_EXAMPLE_HOME = examples;
       delete process.env.TRUST_UX_EXAMPLE_OPEN_FOLDER;
       delete process.env.TRUST_UX_EXAMPLE_DESTINATION;
-      const window = vscode.window as { showOpenDialog: typeof vscode.window.showOpenDialog; showInputBox: typeof vscode.window.showInputBox };
+      const window = vscode.window as {
+        showOpenDialog: typeof vscode.window.showOpenDialog;
+        showInputBox: typeof vscode.window.showInputBox;
+        showErrorMessage: (message: string, ...items: string[]) => Thenable<string | undefined>;
+      };
+      const workspace = vscode.workspace as { getWorkspaceFolder: typeof vscode.workspace.getWorkspaceFolder };
       const originalOpenDialog = window.showOpenDialog;
       const originalInputBox = window.showInputBox;
+      const originalErrorMessage = window.showErrorMessage;
+      const originalWorkspaceFolder = workspace.getWorkspaceFolder;
       const originalExecute = vscode.commands.executeCommand;
       const prompts: string[] = [];
       const opened: string[] = [];
+      const errors: string[] = [];
       window.showOpenDialog = async () => { prompts.push("folder"); return undefined; };
       window.showInputBox = async () => { prompts.push("name"); return undefined; };
+      // A refused Open: the learner takes the offered Copy to folder…, whose folder prompt then comes up.
+      window.showErrorMessage = async (message: string) => {
+        errors.push(message);
+        return message.startsWith("Could not open ") ? "Copy to folder…" : undefined;
+      };
       vscode.commands.executeCommand = (async (command: string, ...args: unknown[]) => {
         if (command === "vscode.openFolder") {
           opened.push((args[0] as vscode.Uri).fsPath);
@@ -87,6 +101,26 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         assert.strictEqual(opened[1], lesson);
         assert.strictEqual(await fs.readFile(readme, "utf8"), learners, "a later Open keeps the learner's work");
 
+        // A copy that is the window's folder already: the window stays and lands on the README at once.
+        const lessonFolder: vscode.WorkspaceFolder = { uri: vscode.Uri.file(lesson), name: "control-lesson-01", index: 0 };
+        workspace.getWorkspaceFolder = (uri: vscode.Uri) =>
+          uri.fsPath === lesson || uri.fsPath.startsWith(lesson + path.sep) ? lessonFolder : originalWorkspaceFolder(uri);
+        await click("openExample", "control-lesson-01");
+        const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs.map((tab) => tab.label));
+        await pollValue("the README landed", async () => tabs().join(" | "), (labels) => /README\.md/.test(labels), 20_000);
+        assert.strictEqual(opened.length, 2, "a copy that is the window's folder does not open it again");
+        await assert.rejects(fs.access(landingFile), "the landing was taken at once");
+        workspace.getWorkspaceFolder = originalWorkspaceFolder;
+
+        // A refused Open shows its reason and offers Copy to folder…: here a file stands in lesson 2's copy's place.
+        await fs.writeFile(path.join(examples, "control-lesson-02"), "a note\n");
+        await click("openExample", "control-lesson-02");
+        await pollValue("the refusal", async () => String(errors.length), (value) => value === "1", 20_000);
+        assert.match(errors[0], /^Could not open .+: .*control-lesson-02 is a file, so the example cannot be opened there; move the file to open it\.$/);
+        await pollValue("Copy to folder… asks for a folder", async () => prompts.join(","), (value) => value === "folder", 20_000);
+        assert.strictEqual(opened.length, 2, "a refused Open opens nothing");
+        prompts.length = 0;
+
         // An example opens the same way, on its program: Back to the course, Back to the start page, Browse examples.
         const back = () => pollValue("Back", () => inner("var b=d.getElementById('back');if(!b||b.hidden)return 'WAIT';b.click();return 'CLICKED';"),
           (value) => value === "CLICKED", 10_000);
@@ -108,6 +142,8 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         vscode.commands.executeCommand = originalExecute;
         window.showOpenDialog = originalOpenDialog;
         window.showInputBox = originalInputBox;
+        window.showErrorMessage = originalErrorMessage;
+        workspace.getWorkspaceFolder = originalWorkspaceFolder;
         if (previousHome === undefined) delete process.env.TRUST_UX_EXAMPLE_HOME; else process.env.TRUST_UX_EXAMPLE_HOME = previousHome;
         if (previousOpen === undefined) delete process.env.TRUST_UX_EXAMPLE_OPEN_FOLDER; else process.env.TRUST_UX_EXAMPLE_OPEN_FOLDER = previousOpen;
         if (previousDestination !== undefined) process.env.TRUST_UX_EXAMPLE_DESTINATION = previousDestination;

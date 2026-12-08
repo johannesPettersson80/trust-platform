@@ -542,25 +542,33 @@ Cargo and rustup from `PATH` and fails when a Rust compiler is still found.
 When a session's journey ends, passed or failed, it closes the window's
 editors and webviews and then detaches and closes the DevTools sessions it
 opened, before VS Code exits, so that no webview is torn down and no DevTools
-client is attached while VS Code shuts down.
+client is attached while VS Code shuts down. A session's VS Code that still
+runs after the session's time limit (its journey's limit and five minutes, or
+ten minutes for the two sessions of `start-from-example`) is closed, and the
+session fails with that reason while the later sessions run.
 Before it removes them, a run that includes `rust-service` builds the price
 service and the stand-in price source of `rust_service` from the checkout's
 workspace with the computer's own Rust, as that README's `cargo run` does with
 the user's own Rust (specification 48, RU-61), and fails when it cannot.
-Each session but `start-from-example`, which starts in a window without a
-project, copies its project from the checkout's `examples/`, and every session
+Each session but the two of `start-from-example`, which start from the
+gallery, copies its project from the checkout's `examples/`, and every session
 runs at 1×. A session that starts its runtime from the command line builds with
 the toolchain that an earlier session's Start installed in the run's truST data
 folder, so it runs after such a session, as in the list's order:
 
-- `start-from-example`: a new user's first lesson, in a window without a
-  project: the truST side panel's Start from example, Open learning path, the
-  first module's Open module and lesson 1's Open lesson open the lesson with no
-  folder or name asked (specification 25 §3.1); the window turns to the
-  lesson's own copy in the run's examples folder (`TRUST_UX_EXAMPLE_HOME`) and
-  shows its README. Opening the folder reloads the window, and VS Code runs the
-  journey again in it: the first run walks the gallery, the second checks what
-  the reloaded window shows;
+- `start-from-example` and `start-from-example-lesson`: a new user's first
+  lesson (specification 25 §3.1). In a window without a project, the truST
+  side panel's Start from example, Open learning path, the first module's Open
+  module and lesson 1's Open lesson open the lesson with no folder or name
+  asked: its own copy appears whole in the run's examples folder
+  (`TRUST_UX_EXAMPLE_HOME`), nothing asks a question or reports a failure, and
+  the gallery counts the lesson as opened. Opening the copy's folder reloads
+  the window, which ends a test run, so the first session answers not to open
+  it (`TRUST_UX_EXAMPLE_OPEN_FOLDER=0`), and the second opens the copy in a
+  window with the first one's profile, as the reload does: the window lands on
+  the lesson's README, the gallery counts the lesson as opened, and Open lesson
+  there keeps the window, whose folder the copy is, and lands on the README
+  again;
 - `pid-commissioning`: the walkthrough of `control-pid-commissioning` on the
   unmodified example: Start, Identify plant, Tune PI to the README's
   requirements, Validate, Apply with the response read from Live Values, and

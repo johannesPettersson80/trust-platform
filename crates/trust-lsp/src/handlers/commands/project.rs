@@ -19,10 +19,10 @@
 //! - `trust-lsp.projectRoot` `{ path?, folders, runtimeFolder? }`: the project that Compile checks
 //!   (§6.2) and a workspace folder's runtime project.
 //! - `trust-lsp.manifestCheck` `{ text }`: whether a trust-lsp.toml can be read (§6.2).
-//! - `trust-lsp.examplesCatalog` `{ root, created? }` or `{ root, manifest, check: true }`: the
-//!   examples gallery and its lessons, and the packaging check of its catalog (§3.1).
-//! - `trust-lsp.copyExample` `{ action: "readme" | "name", … }`: a copied lesson's README links and a
-//!   copy's folder name (§3.1).
+//! - `trust-lsp.examplesCatalog` `{ root, created?, examples? }` or `{ root, manifest, check: true }`:
+//!   the examples gallery and its lessons, and the packaging check of its catalog (§3.1).
+//! - `trust-lsp.copyExample` `{ action: "readme" | "name" | "open", … }`: a copied lesson's README
+//!   links, a copy's folder name, and an entry opened in one click (§3.1).
 //! - `trust-lsp.simulatorControl` `{ action: "create" | "check", … }`: the control endpoint and token
 //!   of a launched simulator, and whether a launch may bind its endpoint (§6.8).
 //!

@@ -29,8 +29,15 @@ impl Gallery {
         std::fs::write(path, text).expect("file");
     }
 
-    fn catalog(&self, created: &[&str]) -> Result<Value, String> {
-        catalog_answer(json!({ "root": self.0, "created": created }))
+    /// The gallery's catalog for the stored lesson ids `created`, with the examples folder of the
+    /// gallery's own (`examples`), so that no test reads the user's.
+    pub(super) fn catalog(&self, created: &[&str]) -> Result<Value, String> {
+        catalog_answer(json!({ "root": self.0, "created": created, "examples": self.examples() }))
+    }
+
+    /// The gallery's own examples folder, empty until a test fills it.
+    pub(super) fn examples(&self) -> PathBuf {
+        self.0.join("Documents").join("truST").join("Examples")
     }
 }
 
@@ -223,11 +230,51 @@ fn progress_keeps_every_listed_lesson_and_drops_ids_the_gallery_no_longer_lists(
 }
 
 #[test]
+fn a_lesson_whose_own_copy_is_in_the_examples_folder_counts_as_opened() {
+    // Specification 25 §3.1: a lesson counts as opened while its own copy is in the examples
+    // folder, after the stored ids the progress keeps; a starter's copy, a file in a lesson's place
+    // and a lesson's id already stored add nothing. Catches: progress lost when the window turns
+    // to the copy before the stored ids are saved, a starter counted as a lesson, a file taken for
+    // a copy, and a lesson counted twice.
+    let gallery = Gallery::new(
+        r#"[
+            {"id": "starter", "title": "S", "description": "d", "path": "starter", "hardware": "none"},
+            {"id": "control-lesson-01", "title": "1", "description": "d", "path": "control/m/01", "hardware": "none", "tags": ["control"]},
+            {"id": "control-lesson-02", "title": "2", "description": "d", "path": "control/m/02", "hardware": "none", "tags": ["control"]},
+            {"id": "control-lesson-03", "title": "3", "description": "d", "path": "control/m/03", "hardware": "none", "tags": ["control"]},
+            {"id": "control-lesson-04", "title": "4", "description": "d", "path": "control/m/04", "hardware": "none", "tags": ["control"]}
+        ]"#,
+    );
+    for sequence in 1..=4 {
+        gallery.write(
+            &format!("control/m/0{sequence}/lesson.json"),
+            &format!(
+                r#"{{"schemaVersion": 2, "sequence": {sequence}, "level": "Foundation", "equipment": "Room", "principalTechnique": "P", "prerequisites": []}}"#
+            ),
+        );
+    }
+    let examples = gallery.examples();
+    for copy in ["starter", "control-lesson-03", "control-lesson-02"] {
+        std::fs::create_dir_all(examples.join(copy)).expect("a copy");
+    }
+    std::fs::write(examples.join("control-lesson-04"), "a note\n").expect("a file");
+
+    let answer = gallery
+        .catalog(&["control-lesson-02"])
+        .expect("the gallery loads");
+
+    assert_eq!(
+        answer["createdLessonIds"],
+        json!(["control-lesson-02", "control-lesson-03"])
+    );
+}
+
+#[test]
 fn every_lesson_of_the_packaged_gallery_can_be_copied() {
     // The VS Code extension's packaged gallery: 101 entries, of which the 89 course lessons hold
     // their complete contracts. Catches: a shipped lesson the gallery would show as unavailable.
     let gallery = packaged_gallery();
-    let answer = catalog_answer(json!({ "root": gallery.0 })).expect("the gallery loads");
+    let answer = gallery.catalog(&[]).expect("the gallery loads");
     let entries = answer["entries"].as_array().expect("entries");
     let lessons: Vec<&Value> = entries
         .iter()
@@ -339,7 +386,7 @@ fn every_example_of_the_packaged_gallery_holds_the_program_it_opens() {
     // `src/lib.rs`. Catches an example packaged without its program, and a Rust-first example sent
     // to a `src/Main.st` it does not have.
     let gallery = packaged_gallery();
-    let answer = catalog_answer(json!({ "root": gallery.0 })).expect("the gallery loads");
+    let answer = gallery.catalog(&[]).expect("the gallery loads");
     let entries = answer["entries"].as_array().expect("entries");
     let missing: Vec<String> = entries
         .iter()
@@ -367,7 +414,7 @@ fn every_example_of_the_packaged_gallery_says_it_runs_in_the_simulator() {
     // hardware optional, the others need none (specification 25 §3.1). Catches: an example that
     // runs in the simulator without its badge, as rust-function-block had.
     let gallery = packaged_gallery();
-    let answer = catalog_answer(json!({ "root": gallery.0 })).expect("the gallery loads");
+    let answer = gallery.catalog(&[]).expect("the gallery loads");
     let examples: Vec<&Value> = answer["entries"]
         .as_array()
         .expect("entries")
@@ -422,7 +469,7 @@ fn the_start_from_example_page_names_every_starter_with_its_cards_badge() {
     // a starter added to the catalog without its row, a renamed or removed one that stays, and a
     // badge that the page states otherwise than the card.
     let gallery = packaged_gallery();
-    let answer = catalog_answer(json!({ "root": gallery.0 })).expect("the gallery loads");
+    let answer = gallery.catalog(&[]).expect("the gallery loads");
     let cards: BTreeMap<String, String> = answer["entries"]
         .as_array()
         .expect("entries")

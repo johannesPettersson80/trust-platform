@@ -25,8 +25,9 @@ folder or name to choose: an example on its program, a lesson on its instruction
 The first time, truST puts your **editable** copy in `truST/Examples` in your Documents folder, in a folder
 named after the example, for example `Documents/truST/Examples/control-lesson-01`. Where your system has no
 Documents folder, it uses `truST/Examples` in your home folder. Opening the same example or lesson again
-reopens your copy, with your changes; truST never copies over it. To start a lesson again from the
-beginning, delete or rename its folder there, and the next **Open** makes a fresh copy.
+reopens your copy, with your changes; truST never copies over it. A lesson whose copy is there shows
+**Opened** in its learning path. To start a lesson again from the beginning, delete or rename its folder
+there, and the next **Open** makes a fresh copy.
 
 **Copy to folder…** makes a further copy in a folder you choose, under a name you choose.
 

@@ -194,39 +194,62 @@ class ExamplesGalleryPanel {
         return;
         }
       case "openExample": {
-        // One click opens the entry (specification 25 §3.1); the lesson counts as opened before the
-        // window turns to its folder.
+        // One click opens the entry (specification 25 §3.1). The language server counts a lesson as opened while its
+        // copy is in the examples folder, so the gallery asks it again whenever the window stays.
         const entry = this.entries.find((candidate) => candidate.id === msg.id);
-        if (entry?.copyable) {
-          await openExample(this.context, entry, () => this.recordLessonProject(entry));
+        if (!entry?.copyable) {
+          return;
+        }
+        const opened = await openExample(this.context, entry);
+        if (opened === "opened") {
+          await this.reloadCatalog();
+        } else if (opened === "copy") {
+          await this.copyToFolder(entry);
         }
         return;
       }
       case "useExample": {
         const entry = this.entries.find((candidate) => candidate.id === msg.id);
-        if (entry?.copyable && await copyExample(this.context, entry)) {
-          await this.recordLessonProject(entry);
+        if (entry?.copyable) {
+          await this.copyToFolder(entry);
         }
         return;
       }
     }
   }
 
-  /** Records in the learner's progress that the lesson `entry` has a project now; any other entry has none. */
-  private async recordLessonProject(entry: ExampleEntry): Promise<void> {
-    if (!entry.lesson) {
+  /** Copy to folder… of `entry` (specification 25 §3.1). */
+  private async copyToFolder(entry: ExampleEntry): Promise<void> {
+    const copied = await copyExample(this.context, entry);
+    if (copied && entry.lesson) {
+      // Retained signal: a project folder now exists for this lesson. This is real, but
+      // it is not evidence of a finished Monitor -> Test run — see controlLessonProgressState
+      // (W-05), which is what turns this id list into the honest per-lesson label.
+      const created = new Set(this.completedLessonIds());
+      created.add(entry.id);
+      this.createdLessonIds = Array.from(created).sort();
+      await this.context.globalState.update(
+        COMPLETED_CONTROL_LESSONS_KEY,
+        this.createdLessonIds
+      );
+      await this.postState();
+    }
+  }
+
+  /** Asks the language server for the gallery again and shows its answer in the current view. */
+  private async reloadCatalog(): Promise<void> {
+    let catalog: ExampleCatalog;
+    try {
+      catalog = await loadExampleCatalog(
+        this.context,
+        this.context.globalState.get<string[]>(COMPLETED_CONTROL_LESSONS_KEY, [])
+      );
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Could not load the examples list: ${String(error)}`);
       return;
     }
-    // Retained signal: a project folder now exists for this lesson. This is real, but
-    // it is not evidence of a finished Monitor -> Test run — see controlLessonProgressState
-    // (W-05), which is what turns this id list into the honest per-lesson label.
-    const created = new Set(this.completedLessonIds());
-    created.add(entry.id);
-    this.createdLessonIds = Array.from(created).sort();
-    await this.context.globalState.update(
-      COMPLETED_CONTROL_LESSONS_KEY,
-      this.createdLessonIds
-    );
+    this.entries = catalog.entries;
+    this.createdLessonIds = catalog.createdLessonIds;
     await this.postState();
   }
 

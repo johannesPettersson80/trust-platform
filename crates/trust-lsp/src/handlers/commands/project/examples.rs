@@ -1,10 +1,11 @@
 //! The examples gallery (specification 25 §3.1; specification 38).
 //!
-//! - `trust-lsp.examplesCatalog` `{ root, created? }`: the gallery's entries from the packaged
-//!   `manifest.json` in `root`, each control lesson with its availability, whether each entry can be
-//!   copied, what each card says of its packaged default (`execution`, `hardwareLabel` and
-//!   `hardwareRequired`, specification 25 §3.1), each entry's program file, which a copied starter
-//!   opens (`program`, §3.2), and which of the `created` lesson ids the learner's progress keeps. A manifest that
+//! - `trust-lsp.examplesCatalog` `{ root, created?, examples? }`: the gallery's entries from the
+//!   packaged `manifest.json` in `root`, each control lesson with its availability, whether each
+//!   entry can be copied, what each card says of its packaged default (`execution`, `hardwareLabel`
+//!   and `hardwareRequired`, specification 25 §3.1), each entry's program file, which a copied
+//!   starter opens (`program`, §3.2), and the lessons the learner's progress holds: the `created`
+//!   lesson ids it keeps, then every lesson whose own copy is in the examples folder. A manifest that
 //!   cannot be read, or whose entries miss their fields, fails the gallery; one lesson whose
 //!   `lesson.json` is missing, unreadable or invalid only makes that lesson unavailable. The
 //!   repository's catalog, which the extension's build copies, passes the stricter packaging check
@@ -16,7 +17,8 @@
 //!   folder name on every platform, by the rule of a new project's name
 //!   (`trust_runtime::new_project::folder_name_problem`).
 //! - `trust-lsp.copyExample` `{ action: "open", root, id, examples? }`: opening an entry in one
-//!   click, its own copy in the examples folder (`open`), copied whole the first time.
+//!   click, its own copy in the examples folder (`open`), copied whole the first time, and the file
+//!   the Open lands on.
 
 #[cfg(test)]
 mod catalog_check;
@@ -40,6 +42,8 @@ struct CatalogArgs {
     /// The lesson ids the learner created projects for, as the extension stored them.
     #[serde(default)]
     created: Vec<String>,
+    /// The examples folder, which acceptance automation alone names; by default the user's.
+    examples: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -84,26 +88,39 @@ impl ManifestEntry {
 
 /// `{ ok, entries, createdLessonIds }`.
 pub(super) fn catalog_answer(argument: Value) -> Result<Value, String> {
-    let args: CatalogArgs = decode(argument)?;
-    let manifest = read_manifest(&args.root)?;
+    let CatalogArgs {
+        root,
+        created,
+        examples,
+    } = decode(argument)?;
+    let manifest = read_manifest(&root)?;
     let mut entries = Vec::with_capacity(manifest.len());
     let mut lesson_ids = Vec::new();
     for entry in &manifest {
-        let answer = entry_answer(&args.root, entry);
+        let answer = entry_answer(&root, entry);
         if answer.contains_key("lesson") {
             lesson_ids.push(entry.id.as_str());
         }
         entries.push(Value::Object(answer));
     }
+    let mut progress = retained_progress(&created, &lesson_ids);
+    // A lesson counts as opened while its own copy is in the examples folder (§3.1).
+    if let Some(examples) = examples.or_else(open::user_examples_folder) {
+        for id in &lesson_ids {
+            if !progress.contains(id) && examples.join(id).is_dir() {
+                progress.push(id);
+            }
+        }
+    }
     Ok(json!({
         "ok": true,
         "entries": entries,
-        "createdLessonIds": retained_progress(&args.created, &lesson_ids),
+        "createdLessonIds": progress,
     }))
 }
 
 /// `readme`: `{ ok, changed }`. `name`: `{ ok, problem, name }`, the problem as a sentence or `null`,
-/// and the trimmed name the copy takes. `open`: `{ ok, folder, created }`.
+/// and the trimmed name the copy takes. `open`: `{ ok, folder, created, landing }`.
 pub(super) fn copy_answer(argument: Value) -> Result<Value, String> {
     match decode::<CopyArgs>(argument)? {
         CopyArgs::Readme {

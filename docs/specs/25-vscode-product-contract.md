@@ -389,10 +389,10 @@ package, or end-to-end evidence.
   in the course but is not runnable; schemas 3 and 4 must hold their complete
   contract), and answers each entry's availability with its reason, whether
   the entry can be copied (a starter always, a lesson only while available),
-  each entry's program (§3.2), and which stored lesson ids the learner's
-  progress keeps (every id the
-  gallery still lists with a lesson; ids it no longer lists are dropped). The
-  gallery shows that answer.
+  each entry's program (§3.2), and which lesson ids the learner's progress
+  holds: the stored ids it keeps (every id the gallery still lists with a
+  lesson; ids it no longer lists are dropped), then every other lesson whose
+  own copy is in the examples folder (below). The gallery shows that answer.
 - Copying a control lesson adapts the copy's README through the language
   server (`trust-lsp.copyExample`): a link whose relative target resolves to a
   lesson of the manifest keeps its text and is followed by
@@ -442,14 +442,23 @@ package, or end-to-end evidence.
   the home folder where the system names no Documents folder. The first Open
   copies the packaged entry there whole, a lesson's README adapted as below,
   into a staging folder beside it that moves into place only once complete,
-  so the examples folder never holds a partial copy. Every later Open reopens
-  that copy as the learner left it and never copies over it. An unknown entry,
-  an unavailable lesson and a file in the copy's place are refused with their
-  reason, which the extension shows. The extension then opens the copy's
-  folder, landing on the lesson's README or the example's program (§3.2).
-  Opening a lesson counts as that lesson opened in the learner's progress.
+  so the examples folder never holds a partial copy. A move into place that
+  the system refuses for a moment, as Windows does while a virus scanner still
+  reads a copied file, is tried again for about five seconds. Every later Open
+  reopens that copy as the learner left it and never copies over it. An
+  unknown entry, an unavailable lesson, a file in the copy's place and an
+  examples folder whose path VS Code cannot open are refused with their
+  reason, before anything is copied; the extension shows the reason and offers
+  Copy to folder…. The answer also names the file to land on (§3.2): the
+  copy's README for a lesson and its program for every other entry, while the
+  copy holds that file; a copy without it opens with no landing. The extension
+  then opens the copy's folder and lands on that file; when the copy is
+  already the window's folder, the window stays and lands at once. A lesson
+  counts as opened in the learner's progress while its own copy is in the
+  examples folder, whatever the window does next.
 - **Copy to folder…**, a secondary action of every entry that can be copied,
-  makes a copy in a folder of the learner's choice: it uses native VS Code
+  on its card in Browse all examples and in a lesson's detail, makes a copy in
+  a folder of the learner's choice: it uses native VS Code
   folder and name prompts. Only acceptance automation may override the
   examples folder (`TRUST_UX_EXAMPLE_HOME`) and the copy's destination, name
   and open-folder answers (`TRUST_UX_EXAMPLE_*`).
