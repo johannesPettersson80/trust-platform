@@ -27,7 +27,6 @@ impl WebIdeState {
                     .saturating_add(item.bootstrap_failures);
                 agg.analysis_timeouts =
                     agg.analysis_timeouts.saturating_add(item.analysis_timeouts);
-                agg.worker_restarts = agg.worker_restarts.saturating_add(item.worker_restarts);
                 agg.autosave_failures =
                     agg.autosave_failures.saturating_add(item.autosave_failures);
                 agg
@@ -210,7 +209,6 @@ impl WebIdeState {
                     .saturating_add(item.bootstrap_failures);
                 agg.analysis_timeouts =
                     agg.analysis_timeouts.saturating_add(item.analysis_timeouts);
-                agg.worker_restarts = agg.worker_restarts.saturating_add(item.worker_restarts);
                 agg.autosave_failures =
                     agg.autosave_failures.saturating_add(item.autosave_failures);
                 agg
