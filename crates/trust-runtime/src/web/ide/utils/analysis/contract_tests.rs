@@ -22,7 +22,7 @@ fn completion(label: &str, kind: &str, priority: u32) -> CompletionItem {
 }
 
 #[test]
-fn position_to_offset_counts_unicode_scalars_not_bytes() {
+fn position_to_offset_counts_utf16_code_units_not_bytes() {
     let text = "åb\n日本";
     assert_eq!(
         position_to_text_size(
@@ -89,11 +89,45 @@ fn line_beyond_document_clamps_to_document_end() {
 }
 
 #[test]
-fn offset_to_position_counts_lines_and_unicode_scalars() {
+fn offset_to_position_counts_lines_and_utf16_code_units() {
     let first = text_offset_to_position("åb\n日本", TextSize::from(2));
     assert_eq!((first.line, first.character), (0, 1));
     let second = text_offset_to_position("åb\n日本", TextSize::from(7));
     assert_eq!((second.line, second.character), (1, 1));
+}
+
+/// `🚀` (U+1F680) lies outside the Basic Multilingual Plane: four bytes in UTF-8 and two UTF-16
+/// code units, so `x` after it is at offset 4 and character 2, as the editor counts it
+/// (specification 14, 7.6.2), and a position between the two units is the rocket's start. Catches
+/// a position counted in Unicode scalars (checklist G505): it put every column after such a
+/// character one too far, so a request named the character to the right of the cursor.
+#[test]
+fn a_character_outside_the_basic_plane_counts_two_units() {
+    let text = "🚀x\ny";
+    assert_eq!(
+        position_to_text_size(
+            text,
+            &Position {
+                line: 0,
+                character: 2,
+            }
+        ),
+        TextSize::from(4)
+    );
+    assert_eq!(
+        position_to_text_size(
+            text,
+            &Position {
+                line: 0,
+                character: 1,
+            }
+        ),
+        TextSize::from(0)
+    );
+    let after = text_offset_to_position(text, TextSize::from(4));
+    assert_eq!((after.line, after.character), (0, 2));
+    let end = text_offset_to_position(text, TextSize::from(5));
+    assert_eq!((end.line, end.character), (0, 3));
 }
 
 #[test]
