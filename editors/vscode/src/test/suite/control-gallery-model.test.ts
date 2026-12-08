@@ -511,7 +511,7 @@ suite("Control gallery model", () => {
     test("reports project_created, never a completion claim, once the project folder exists", () => {
       const state = controlLessonProgressState("control-a", ["control-a"]);
       assert.strictEqual(state, "project_created");
-      assert.strictEqual(controlLessonProgressLabel(state), "Project created");
+      assert.strictEqual(controlLessonProgressLabel(state), "Opened");
       assert.notStrictEqual(
         controlLessonProgressLabel(state),
         "Completed",
@@ -527,7 +527,7 @@ suite("Control gallery model", () => {
       for (const state of ["not_started", "project_created"] as const) {
         const label = controlLessonProgressLabel(state);
         assert.ok(
-          label === "Not started" || label === "Project created",
+          label === "Not started" || label === "Opened",
           `unexpected progress label '${label}' for state '${state}'`
         );
       }

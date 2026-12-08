@@ -21,7 +21,8 @@ the four steps every new control loop goes through, and why the controller's num
 The values below are those of a run of the packaged extension; yours match them to the digits shown or come very
 close.
 
-1. In the truST view, choose **Start from example**, pick **Control Studio: PID loop** and open the copy.
+1. In the truST view, choose **Start from example**, then **Open example** on **Control Studio: PID
+   loop**.
 2. Press **Start**. The status bar shows `truST: Simulator running`, and **Live Values** opens beside the editor. The
    heater is at 20 °C, in Manual, with 0 % output: nothing heats yet.
 3. Press **Control Studio**. It opens the loop **Temperature control** on the **Identify** page.

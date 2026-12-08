@@ -20,9 +20,8 @@ from the values the last one left.
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **Conveyor demo**. Pick a folder under
-   **Select destination folder** and keep the name `conveyor` under **New project folder name**: VS Code opens
-   the copy. Press **Start** in the side panel. The status bar says `truST: Simulator running`, and **Live
+1. In the truST side panel, choose **Start from example**, then **Open example** on **Conveyor demo**:
+   VS Code opens your copy of it. Press **Start** in the side panel. The status bar says `truST: Simulator running`, and **Live
    Values** opens.
 2. Live Values lists the program's four variables under **I/O**: under **Inputs** `P1.e_stop` (`%IX0.0`),
    under **Outputs** `P1.running` (`%QX2.0`) and `P1.conveyor_speed` (`%QW0`), and under **Memory**

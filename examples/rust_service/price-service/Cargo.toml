@@ -11,5 +11,5 @@ description = "The price service of the truST example rust_service: it writes th
 # X25519MLKEM768 first. The fetch gives it to ureq, so ureq's own provider, ring, is left out.
 rustls = "0.23.46"
 serde_json = "1"
-trust-service = "=0.44.1"
+trust-service = "=0.45.0"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }

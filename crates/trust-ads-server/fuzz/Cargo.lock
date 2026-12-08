@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-core"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-server"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "trust-ads-core",
 ]
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "trust-hir"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "boxcar",
  "parking_lot",
@@ -998,11 +998,11 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-abi"
-version = "0.44.1"
+version = "0.45.0"
 
 [[package]]
 name = "trust-runtime-core"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "crc32fast",
  "critical-section",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "trust-syntax"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "drop_bomb",
  "logos",

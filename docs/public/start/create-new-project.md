@@ -8,7 +8,7 @@ Click the **truST** icon in the Activity Bar (left edge). With no project open, 
 **No project**, *"Start with a runnable example, create a blank project, or open an existing folder."*,
 and offers three buttons:
 
-- **Start from example**: copy a ready-made starter.
+- **Start from example**: open a ready-made example or lesson.
 - **+ Create project**: create a new, runnable project.
 - **Open project**: open an existing truST folder.
 
