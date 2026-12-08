@@ -203,6 +203,10 @@ async function main(): Promise<void> {
     "Control Studio actual PID heater lesson records the published proportional-integral warming and load experiment through ordinary I/O":
       { fixture: path.join(repoRoot, "examples", "control", "01-feedback-foundations-and-temperature-control", "05-water-heater-pi"),
         env: { TRUST_CONTROL_STUDIO_HEATER_PID_LESSON: "1" } },
+    // A new user's first Start, whose launch installs the toolchain for longer than the Start's wait (specification 25 §5.10):
+    // its own window, so that the launch takes the example's only configuration.
+    "Simulator first Start waits for the toolchain install that its launch runs before the session":
+      { fixture: path.join(repoRoot, "examples", "empty-simulator"), env: { TRUST_FIRST_START_SLOW_INSTALL: "1" } },
     // The room heating acceptance takes hours, so it is listed only when the runner itself is asked for it.
     ...(process.env.TRUST_CONTROL_STUDIO_ROOM_HEATING === "1"
       ? {

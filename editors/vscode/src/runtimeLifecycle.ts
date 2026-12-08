@@ -15,6 +15,7 @@ import {
 import { runtimeStatusPayload } from "./io-panel/status";
 import type { IoState, RuntimeStatusPayload } from "./io-panel/types";
 import { projectRequest } from "./projectRequest";
+import { runningToolchainCheck } from "./toolchain";
 import { toModelSnapshot } from "./trustHomeModel";
 
 const SESSION_WAIT_TIMEOUT_MS = 8000;
@@ -624,7 +625,7 @@ class RuntimeLifecycleService {
       }
     );
 
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
       const session = this.getStructuredTextSession();
       if (session) {
@@ -636,6 +637,15 @@ class RuntimeLifecycleService {
       }
       if (outcome.status === "resolved" && !outcome.started) {
         throw new Error("Start debugging did not launch a Simulator session.");
+      }
+      // A launch checks the toolchain, and installs it on the first build, before its session
+      // starts (specification 44 §4.6); the wait counts from the end of that, so that an install
+      // longer than the wait fails no Start (specification 25 §5.10).
+      const toolchainCheck = runningToolchainCheck();
+      if (toolchainCheck) {
+        await toolchainCheck.catch(() => false);
+        startedAt = Date.now();
+        continue;
       }
       await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_POLL_MS));
     }
