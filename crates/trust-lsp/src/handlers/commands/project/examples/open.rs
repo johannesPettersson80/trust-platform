@@ -103,12 +103,17 @@ fn file_in_place(shown: &str) -> String {
 }
 
 /// The file an Open of `entry` lands on in its copy `folder` (§3.2): a lesson's README, the
-/// program of every other entry, while the copy holds it.
+/// program of every other entry, while the copy holds it. The program's parts are joined as this
+/// computer joins them, as `trust-runtime new` answers its focus: `src\Main.st` on Windows, where
+/// joining `src/Main.st` whole would answer a path of mixed separators.
 fn landing(entry: &ManifestEntry, folder: &Path) -> Value {
     let (kind, file) = if entry.is_control_lesson() {
         ("lesson", folder.join("README.md"))
     } else {
-        ("starter", folder.join(program_file(folder)))
+        let program = program_file(folder)
+            .split('/')
+            .fold(folder.to_path_buf(), |path, part| path.join(part));
+        ("starter", program)
     };
     match file.to_str() {
         Some(shown) if file.is_file() => json!({ "kind": kind, "file": shown }),

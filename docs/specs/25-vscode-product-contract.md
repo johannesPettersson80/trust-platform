@@ -449,9 +449,10 @@ package, or end-to-end evidence.
   unknown entry, an unavailable lesson, a file in the copy's place and an
   examples folder whose path VS Code cannot open are refused with their
   reason, before anything is copied; the extension shows the reason and offers
-  Copy to folder…. The answer also names the file to land on (§3.2): the
-  copy's README for a lesson and its program for every other entry, while the
-  copy holds that file; a copy without it opens with no landing. The extension
+  Copy to folder…. The answer also names the file to land on (§3.2), by its
+  absolute path written with the computer's own separators: the copy's README
+  for a lesson and its program for every other entry, while the copy holds that
+  file; a copy without it opens with no landing. The extension
   then opens the copy's folder and lands on that file; when the copy is
   already the window's folder, the window stays and lands at once. A lesson
   counts as opened in the learner's progress while its own copy is in the

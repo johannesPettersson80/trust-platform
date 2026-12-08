@@ -89,15 +89,17 @@ fn the_first_open_copies_a_lesson_whole_with_its_readme_adapted() {
 #[test]
 fn a_later_open_reopens_the_learners_copy_and_never_copies_over_it() {
     // Specification 25 §3.1: every later Open reopens the copy as the learner left it and never
-    // copies over it, even when the packaged example changed since. Catches: a second click that
-    // resets the learner's program to the packaged one, or makes a second copy beside it.
+    // copies over it, even when the packaged example changed since. The landing is the program's
+    // absolute path in this computer's separators. Catches: a second click that resets the
+    // learner's program to the packaged one, or makes a second copy beside it, and on Windows a
+    // landing of mixed separators, `…\conveyor\src/Main.st` (#1110's first Windows run).
     let gallery = Gallery::new(
         r#"[{"id": "conveyor", "title": "Conveyor demo", "description": "D", "path": "conveyor", "hardware": "none"}]"#,
     );
     gallery.write("conveyor/src/Main.st", PROGRAM);
     let examples = gallery.examples();
     open(&gallery, "conveyor", &examples).expect("the first open");
-    let program = examples.join("conveyor/src/Main.st");
+    let program = examples.join("conveyor").join("src").join("Main.st");
     let learners = "PROGRAM Main\n(* the learner's work *)\nEND_PROGRAM\n";
     std::fs::write(&program, learners).expect("the learner's edit");
     gallery.write(
@@ -416,10 +418,10 @@ fn every_packaged_entry_opens_on_a_file_its_copy_holds() {
         |id: &str| open(&gallery, id, &examples).expect("a later open")["landing"]["file"].clone();
     assert_eq!(
         lands("control-lesson-01"),
-        json!(examples.join("control-lesson-01/README.md"))
+        json!(examples.join("control-lesson-01").join("README.md"))
     );
     assert_eq!(
         lands("rust-first-cell"),
-        json!(examples.join("rust-first-cell/src/lib.rs"))
+        json!(examples.join("rust-first-cell").join("src").join("lib.rs"))
     );
 }
