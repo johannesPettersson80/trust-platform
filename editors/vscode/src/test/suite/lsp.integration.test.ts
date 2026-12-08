@@ -248,6 +248,52 @@ suite("LSP integration (VS Code)", function () {
     );
   });
 
+  // Specification 14 §6.1.3: the language server offers nothing in a comment or a string literal. VS Code asks it on the
+  // trigger character ':' typed in a comment, and on Ctrl+Space anywhere. Catches the statement list (the program's
+  // names, the standard functions, the keywords) offered there (G504). When the server offers nothing, VS Code adds the
+  // document's words and the extension's snippets, so the test looks for the kinds that only the server sends.
+  test("completion offers nothing from the server in a comment or a string", async () => {
+    const lines = [
+      "PROGRAM CommentCompletion",
+      "VAR",
+      "    counter : INT;",
+      "    message : STRING;",
+      "END_VAR",
+      "    counter := counter + 1; (* note: *)",
+      "    message := 'time: ';",
+      "END_PROGRAM",
+      "",
+    ];
+    const doc = await createDocument("comment-completion.st", lines.join("\n"));
+    const serverKinds = new Set([
+      vscode.CompletionItemKind.Variable,
+      vscode.CompletionItemKind.Function,
+      vscode.CompletionItemKind.Keyword,
+    ]);
+    // The control: at the start of a statement the server offers the program's names, so it has analysed the file.
+    await waitForCompletions(doc.uri, new vscode.Position(6, 4), (items) =>
+      items.some(
+        (item) => completionLabel(item) === "counter" && item.kind === vscode.CompletionItemKind.Variable
+      )
+    );
+    const places: [string, vscode.Position, string | undefined][] = [
+      ["comment", new vscode.Position(5, lines[5].indexOf("note:") + "note:".length), ":"],
+      ["string", new vscode.Position(6, lines[6].indexOf("time:") + "time:".length), undefined],
+    ];
+    for (const [where, position, trigger] of places) {
+      const result = (await vscode.commands.executeCommand(
+        "vscode.executeCompletionItemProvider",
+        doc.uri,
+        position,
+        trigger
+      )) as vscode.CompletionList | vscode.CompletionItem[] | undefined;
+      const offered = completionItems(result).filter(
+        (item) => item.kind !== undefined && serverKinds.has(item.kind)
+      );
+      assert.deepStrictEqual(offered.map(completionLabel), [], `the server's items in the ${where}`);
+    }
+  });
+
   test("method calls surface VAR_INPUT completions and signature help", async () => {
     const source = [
       "FUNCTION_BLOCK Motor",
