@@ -233,7 +233,10 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Keep calling the block every scan after the rising edge; monitor `Busy`, `Active`, and `Done`.
 
 ### `MC_MoveRelative`
-Move one axis by a relative distance.
+Move one axis by a relative distance, counted from where the axis stands when the move starts: its actual
+position, which is PLCopen's set position for the virtual axis (it has no following error). An aborting move
+over a move that has not ended counts from where that move began, and a move after `MC_Halt` from where the halt
+left the axis (`docs/PLCOPEN_DECISIONS.md`, 7 December 2026).
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 
@@ -259,7 +262,9 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Use buffered mode when you want this command to queue behind another motion command.
 
 ### `MC_MoveAdditive`
-Add a relative distance onto the current commanded target.
+Add a relative distance onto the last commanded target, whether the axis reached it or not, also after
+`MC_Halt`. While the axis is in ContinuousMotion the distance counts from where the axis stands, as for
+`MC_MoveRelative` (`docs/PLCOPEN_DECISIONS.md`, 7 December 2026).
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 
@@ -282,7 +287,7 @@ Type: `FUNCTION_BLOCK`
 - `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
-Usage notes: Use when the next target should be relative to the current commanded path rather than the actual position.
+Usage notes: Use when the next target should follow on from the previous command's target rather than from where the axis stands.
 
 ### `MC_MoveVelocity`
 Run one axis in velocity mode.
@@ -339,7 +344,8 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Use when segment-to-segment transitions need a non-zero end velocity.
 
 ### `MC_MoveContinuousRelative`
-Run a relative move that aims to leave the segment with a requested end velocity.
+Run a relative move that aims to leave the segment with a requested end velocity. The distance counts from
+where the axis stands, as for `MC_MoveRelative`.
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 

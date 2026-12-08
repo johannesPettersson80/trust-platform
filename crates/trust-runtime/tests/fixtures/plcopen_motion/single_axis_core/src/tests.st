@@ -4830,3 +4830,152 @@ Motion(Axis := Axis, Enable := TRUE, Source := MC_SOURCE#mcSetValue);
 ASSERT_TRUE(Motion.Accelerating);
 ASSERT_FALSE(Motion.ConstantVelocity);
 END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_an_aborting_relative_move_counts_from_where_the_axis_stands
+(* PLCopen Part 1 v2.0 §3.6: MC_MoveRelative moves "relative to the set position at the time of the
+   execution", and in its example an aborting second move "adds on the actual position of 3250 the
+   distance 4000": where the axis is, not the first move's target. The virtual axis moves at a move's
+   end, so while First's move from 0 to 10 has not ended the axis and its set point stand at 0
+   (docs/PLCOPEN_DECISIONS.md, 2026-12-07): the aborting move by 5 ends at 5. An aborting
+   MC_MoveContinuousRelative by 5 over Second's move from 5 to 20, which has not ended, ends at 10.
+   Catches a relative move counted from the set position that the kernel reports, which holds a
+   move's target from its start: 15 and 25. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    First : MC_MoveAbsolute;
+    Second : MC_MoveAbsolute;
+    Relative : MC_MoveRelative;
+    ContinuousRelative : MC_MoveContinuousRelative;
+    Read : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1497;
+Axis.InternalIndex := UINT#25;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+First(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.Active);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#0.0);
+Relative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Active);
+First(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(First.CommandAborted);
+Relative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#5.0);
+Second(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Second.Active);
+ContinuousRelative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(ContinuousRelative.Active);
+ContinuousRelative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_FALSE(ContinuousRelative.Busy);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#10.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_after_a_halt_a_relative_move_counts_from_the_axis_and_an_additive_one_from_the_halted_target
+(* PLCopen Part 1 v2.0 §3.6: MC_MoveRelative counts from the set position at the time of the
+   execution; §3.7: MC_MoveAdditive from "the most recent commanded position", which "may be the
+   result of a previous MC_MoveAdditive motion which was aborted"; Beckhoff's MC_MoveAdditive counts
+   from "the last target position instruction, irrespective of whether this was reached". Halt stops
+   Move's move from 0 to 10 before its end, so the axis stands at 0, and the move by 5 ends at 5.
+   HaltAgain stops Again's move from 5 to 30 before its end, the axis stands at 5, and the additive
+   move by 5 ends at 35. Catches a relative move counted from the halted move's target (15) and an
+   additive move counted from where the axis stands (10). *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Move : MC_MoveAbsolute;
+    Again : MC_MoveAbsolute;
+    Halt : MC_Halt;
+    HaltAgain : MC_Halt;
+    Relative : MC_MoveRelative;
+    Additive : MC_MoveAdditive;
+    Read : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1498;
+Axis.InternalIndex := UINT#26;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+Halt(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Active);
+Halt(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Halt.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#0.0);
+Relative(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Active);
+Relative(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Relative.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#5.0);
+Again(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#30.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Again.Active);
+HaltAgain(Axis := Axis, Execute := TRUE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HaltAgain.Active);
+HaltAgain(Axis := Axis, Execute := FALSE, Deceleration := REAL#1.0, Jerk := REAL#1.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(HaltAgain.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#5.0);
+Additive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Additive.Active);
+Additive(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Additive.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#35.0);
+END_TEST_PROGRAM
+
+TEST_PROGRAM plcopen_motion_single_axis_an_additive_move_in_continuous_motion_counts_from_where_the_axis_stands
+(* PLCopen Part 1 v2.0 §3.7: "If the FB is activated in the axis state 'ContinuousMotion', the
+   specified relative distance is added to the set position at the time of the execution", where the
+   axis's set point stands (docs/PLCOPEN_DECISIONS.md, 2026-12-07); CODESYS adds it "to the current
+   position". Continuous's move from 0 to 10 has not ended, so the axis stands at 0 in
+   ContinuousMotion, and the aborting additive move by 5 ends at 5. Run's velocity move aborts Move's
+   move from 5 to 20 before its end, and the additive move by 5 that aborts Run ends at 10. Catches
+   the distance added to the commanded position, the target of the move that has not ended: 15 and
+   25. *)
+
+VAR
+    Axis : AXIS_REF;
+    Seed : TRUST_MOTION_TestAxisSeed;
+    Continuous : MC_MoveContinuousAbsolute;
+    Move : MC_MoveAbsolute;
+    Run : MC_MoveVelocity;
+    Additive : MC_MoveAdditive;
+    AdditiveAgain : MC_MoveAdditive;
+    Status : MC_ReadStatus;
+    Read : MC_ReadActualPosition;
+END_VAR
+
+Axis.AxisId := UDINT#1499;
+Axis.InternalIndex := UINT#27;
+Seed(Axis := Axis, ResetDefaults := TRUE, ApplyState := TRUE, State := MC_AXIS_STATUS#mcStandstill);
+Continuous(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#10.0, EndVelocity := REAL#1.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Continuous.Active);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.ContinuousMotion);
+Additive(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Additive.Active);
+Additive(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Additive.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#5.0);
+Move(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Position := REAL#20.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Move.Active);
+Run(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, Direction := MC_DIRECTION#mcPositiveDirection, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(Run.Active);
+Status(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Status.ContinuousMotion);
+AdditiveAgain(Axis := Axis, Execute := TRUE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(AdditiveAgain.Active);
+AdditiveAgain(Axis := Axis, Execute := FALSE, ContinuousUpdate := FALSE, Distance := REAL#5.0, Velocity := REAL#5.0, Acceleration := REAL#0.0, Deceleration := REAL#0.0, Jerk := REAL#0.0, BufferMode := MC_BUFFER_MODE#mcAborting);
+ASSERT_TRUE(AdditiveAgain.Done);
+Read(Axis := Axis, Enable := TRUE);
+ASSERT_TRUE(Read.Position = REAL#10.0);
+END_TEST_PROGRAM
