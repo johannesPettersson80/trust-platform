@@ -353,7 +353,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
     // exists, but it is not evidence of a finished Monitor -> Test run, so it is never "Completed".
     function progressLabel(example) {
       return example.lesson && example.lesson.progressState === "project_created"
-        ? "Project created"
+        ? "Opened"
         : "Not started";
     }
 
@@ -366,7 +366,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
       const status = document.createElement("p");
       status.className = "meta";
       if (lessonIsAvailable(example)) {
-        status.textContent = "Ready to create";
+        status.textContent = "Ready to open";
       } else {
         const reason = example.lessonAvailability && example.lessonAvailability.reason;
         status.textContent = "Not yet available" + (reason ? ": " + reason : ".");
@@ -538,7 +538,8 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
       const actions = document.createElement("div");
       actions.className = "actions";
       if (!example.lessonAvailability || lessonIsAvailable(example)) {
-        actions.appendChild(actionButton("Create project", true, "useExample", example.id));
+        actions.appendChild(actionButton(example.lesson ? "Open lesson" : "Open example", true, "openExample", example.id));
+        actions.appendChild(actionButton("Copy to folder…", false, "useExample", example.id));
       }
       card.appendChild(actions);
       return card;
@@ -638,7 +639,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
       row.className = "progress-row";
       const label = document.createElement("span");
       label.className = "meta";
-      label.textContent = created + " of " + lessons.length + " projects created";
+      label.textContent = created + " of " + lessons.length + " lessons opened";
       const progress = document.createElement("progress");
       progress.max = lessons.length;
       progress.value = created;
@@ -677,7 +678,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
         meta.textContent = course.range + " · " + courseLessons.length + " lessons";
         card.appendChild(meta);
         const status = document.createElement("p");
-        status.textContent = done + " of " + courseLessons.length + " projects created";
+        status.textContent = done + " of " + courseLessons.length + " lessons opened";
         card.appendChild(status);
         const cardActions = document.createElement("div");
         cardActions.className = "actions";
@@ -730,12 +731,12 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
         cardActions.className = "actions";
         cardActions.appendChild(actionButton("View lesson", false, "openControlLesson", example.id));
         if (lessonIsAvailable(example)) {
-          cardActions.appendChild(actionButton("Create project", true, "useExample", example.id));
+          cardActions.appendChild(actionButton("Open lesson", true, "openExample", example.id));
         }
         if (example.lesson.progressState === "project_created") {
           const done = document.createElement("span");
           done.className = "badge ok";
-          done.textContent = "Project created";
+          done.textContent = "Opened";
           cardActions.appendChild(done);
         }
         if (example.lesson.retainedProjectPaths?.length) {
@@ -772,7 +773,8 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
       const useActions = document.createElement("div");
       useActions.className = "actions";
       if (lessonIsAvailable(example)) {
-        useActions.appendChild(actionButton("Create project", true, "useExample", example.id));
+        useActions.appendChild(actionButton("Open lesson", true, "openExample", example.id));
+        useActions.appendChild(actionButton("Copy to folder…", false, "useExample", example.id));
       }
       if (example.lesson.retainedProjectPaths?.length) {
         useActions.appendChild(actionButton("Open existing project", false, "openRetainedProject", example.id));
@@ -857,7 +859,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
 
     function renderBrowse() {
       resetSurface();
-      setHeader("Examples", "Browse all bundled projects", "Search all copyable projects by hardware requirement or category.");
+      setHeader("Examples", "Browse all examples", "Search every example by hardware requirement or category.");
       content.hidden = true;
       toolbar.hidden = false;
       grid.hidden = false;

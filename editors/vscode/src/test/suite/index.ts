@@ -296,6 +296,7 @@ export function run(): Promise<void> {
   require("./plant-rendered-full-preservation.integration.test");
   require("./examples-retained-project.integration.test");
   require("./examples-open-retry.integration.test");
+  require("./examples-open-one-click.integration.test");
   require("./examples-execution-badges.integration.test");
   require("./examples-keyboard.integration.test");
   require("./plant-rendered-multiport.integration.test");

@@ -77,8 +77,8 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
           "the lesson context must identify its position");
         assert.ok((await inner("return d.querySelector('#lead').textContent;")).includes(lesson.equipment),
           "the lesson context must identify its equipment");
-        const actionLayout = JSON.parse(await inner("var b=d.querySelector('.lesson-detail button[data-action-type=useExample]');var r=b&&b.getBoundingClientRect();return JSON.stringify({present:Boolean(b),bottom:r&&r.bottom,viewport:d.defaultView.innerHeight});")) as { present: boolean; bottom?: number; viewport: number };
-        assert.ok(actionLayout.present, "the lesson must expose its primary project action");
+        const actionLayout = JSON.parse(await inner("var b=d.querySelector('.lesson-detail button[data-action-type=openExample]');var r=b&&b.getBoundingClientRect();return JSON.stringify({present:Boolean(b),bottom:r&&r.bottom,viewport:d.defaultView.innerHeight});")) as { present: boolean; bottom?: number; viewport: number };
+        assert.ok(actionLayout.present, "the lesson must expose its primary action, Open lesson");
         assert.ok((actionLayout.bottom ?? Infinity) <= actionLayout.viewport,
           `the primary project action must be visible in the initial viewport: ${JSON.stringify(actionLayout)}`);
         const technical = JSON.parse(await inner("var dsc=d.querySelector('details.lesson-technical');return JSON.stringify({present:Boolean(dsc),open:Boolean(dsc&&dsc.open),summary:dsc&&dsc.querySelector('summary')?.textContent,detail:dsc&&dsc.textContent});")) as { present: boolean; open: boolean; summary?: string; detail?: string };
@@ -133,7 +133,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         assert.strictEqual(await inner("return String(d.querySelector('details.lesson-technical').open);"), "false", "pointer activation closes the same native disclosure");
         assert.ok((rendered.detail + rendered.paragraphs.join("\n")).includes(lesson.physicalPurpose),
           "the selected page must retain this lesson's explanation, not empty headings");
-        const redundancy = JSON.parse(await inner("var intro=d.querySelector('.lesson-detail > .lesson-markup')?.textContent.trim()??d.querySelector('.lesson-detail > p')?.textContent;return JSON.stringify({repeatedIntro:[...d.querySelectorAll('.lesson-flow p')].some(p=>p.textContent.trim()===intro),readyCaption:[...d.querySelectorAll('.lesson-detail > p')].some(p=>p.textContent==='Ready to create'),incorrectPidCase:/\\b[Pp]id\\b/.test(d.querySelector('#crumb').textContent)});"));
+        const redundancy = JSON.parse(await inner("var intro=d.querySelector('.lesson-detail > .lesson-markup')?.textContent.trim()??d.querySelector('.lesson-detail > p')?.textContent;return JSON.stringify({repeatedIntro:[...d.querySelectorAll('.lesson-flow p')].some(p=>p.textContent.trim()===intro),readyCaption:[...d.querySelectorAll('.lesson-detail > p')].some(p=>p.textContent==='Ready to open'),incorrectPidCase:/\\b[Pp]id\\b/.test(d.querySelector('#crumb').textContent)});"));
         assert.deepStrictEqual(redundancy, { repeatedIntro: false, readyCaption: false, incorrectPidCase: false },
           "the selected lesson should not repeat its introduction or obvious action status, and must preserve PID's name");
         const layout = JSON.parse(await inner("return JSON.stringify({width:d.documentElement.clientWidth,content:d.documentElement.scrollWidth});")) as { width: number; content: number };

@@ -17,8 +17,8 @@ teaches the loop you will use for every program: edit, save, Start, and watch th
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **Empty simulator**. Pick a folder under
-   **Select destination folder** and keep the name: VS Code opens the copy, with no hardware to set up.
+1. In the truST side panel, choose **Start from example**, then **Open example** on **Empty simulator**:
+   VS Code opens your copy of it, with no hardware to set up.
 2. Open `src/Main.st`. It holds an empty program, `PROGRAM Main` and `END_PROGRAM`. Replace it with:
 
     ```
