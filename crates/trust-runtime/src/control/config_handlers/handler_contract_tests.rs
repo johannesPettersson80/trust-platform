@@ -573,6 +573,43 @@ fn config_handler_contract_config_get_absent_credentials_report_presence_only() 
     assert_eq!(result["mesh.auth_token_set"], false);
 }
 
+/// Specification 11, `config.get`: `web.url` is the URL that the web listener serves, recorded when
+/// it bound, and null before. A `config.set` of the `web.*` keys takes effect at a restart, so it
+/// leaves `web.url` as it was, and `web.url` itself is no setting. Wrong behaviour caught: a URL
+/// before the listener is bound; a URL formed from the settings, which `config.set` has already
+/// changed for the next start, so that it names `https` and port 9443 while the listener still
+/// serves `http` on port 45123; a `config.set` that changes the reported URL.
+#[test]
+fn config_handler_contract_config_get_reports_the_url_the_listener_serves() {
+    let state = state();
+    assert_eq!(
+        success_result(handle_config_get(2, &state))["web.url"],
+        Value::Null
+    );
+
+    state.record_web_listener_bound("127.0.0.1:45123", "http://127.0.0.1:45123");
+    assert_eq!(
+        success_result(handle_config_get(2, &state))["web.url"],
+        "http://127.0.0.1:45123"
+    );
+
+    success_result(set(
+        &state,
+        json!({"web.listen": "127.0.0.1:9443", "web.tls": true}),
+    ));
+    let result = success_result(handle_config_get(2, &state));
+    assert_eq!(result["web.listen"], "127.0.0.1:9443");
+    assert_eq!(result["web.tls"], true);
+    assert_eq!(result["web.url"], "http://127.0.0.1:45123");
+
+    let message = rejected_error(set(&state, json!({"web.url": "https://127.0.0.1:9443"})));
+    assert_eq!(message, "unknown config key 'web.url'");
+    assert_eq!(
+        success_result(handle_config_get(2, &state))["web.url"],
+        "http://127.0.0.1:45123"
+    );
+}
+
 #[test]
 fn config_handler_contract_config_get_uses_canonical_enum_spellings() {
     let state = state();
@@ -754,6 +791,7 @@ fn config_handler_contract_config_get_contains_complete_stable_key_set() {
             "web.enabled",
             "web.listen",
             "web.tls",
+            "web.url",
         ]
     );
 }

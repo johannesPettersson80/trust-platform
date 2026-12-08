@@ -207,12 +207,12 @@ pub(super) fn render_status_panel(
             ));
         }
     }
-    let web = if settings.web_listen.is_empty() {
-        "disabled".to_string()
-    } else {
-        format!("http://{}", settings.web_listen)
-    };
-    lines.push(label_value_line("Web", &web, 12, value_style()));
+    lines.push(label_value_line(
+        "Web",
+        &settings.web_text(),
+        12,
+        value_style(),
+    ));
     if !status.fault.is_empty() && status.fault != "none" {
         lines.push(label_value_line(
             "Fault",

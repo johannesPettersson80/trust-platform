@@ -89,7 +89,10 @@ pub(super) struct SettingsSnapshot {
     pub(super) fault_policy: String,
     pub(super) retain_mode: String,
     pub(super) retain_save_interval_ms: Option<i64>,
+    pub(super) web_enabled: bool,
     pub(super) web_listen: String,
+    /// The URL at which the runtime serves its web interface, once its listener is bound.
+    pub(super) web_url: Option<String>,
     pub(super) web_auth: String,
     pub(super) discovery_enabled: bool,
     pub(super) mesh_enabled: bool,
@@ -100,6 +103,20 @@ pub(super) struct SettingsSnapshot {
     pub(super) simulation_time_scale: u32,
     pub(super) simulation_mode: String,
     pub(super) simulation_warning: String,
+}
+
+impl SettingsSnapshot {
+    /// The runtime's web interface as the console shows it (specification 11, terminal console):
+    /// the URL that the runtime serves; `disabled` when the web interface is off or absent and
+    /// nothing is served; otherwise the configured address, marked as configured, as before the
+    /// listener is bound.
+    pub(super) fn web_text(&self) -> String {
+        match &self.web_url {
+            Some(url) => url.clone(),
+            None if !self.web_enabled => "disabled".to_string(),
+            None => format!("{} (configured)", self.web_listen),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

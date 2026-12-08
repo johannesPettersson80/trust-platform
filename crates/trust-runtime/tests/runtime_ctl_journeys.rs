@@ -236,6 +236,33 @@ fn status_health_tasks_and_config_render_the_documented_summaries() {
 }
 
 #[test]
+fn config_get_and_the_banner_name_the_url_that_the_web_interface_serves() {
+    // Spec 11, `config.get` and fleet topology: a runtime whose web interface listens on port 0
+    // reports as `web.url` the URL of the port the system chose, the one the fleet topology names,
+    // while `web.listen` keeps the configured port 0; the `Open:` line of the start-up banner names
+    // the same URL. Wrong behaviour: no `web.url`, or one with port 0, or a banner with another URL.
+    let runtime = ExampleRuntime::new("memory_marker_counter").web().start();
+    let served = runtime.web_base();
+    let config = runtime.ctl_result(&["config-get"]);
+    assert_eq!(config["web.url"], served.as_str(), "{config}");
+    let listen = config["web.listen"].as_str().expect("web.listen");
+    assert!(listen.ends_with(":0"), "the configured port is 0: {config}");
+
+    runtime.wait_until(WAIT, "the banner's Open line", || {
+        runtime
+            .diagnostics()
+            .lines()
+            .any(|line| line.starts_with("Open: "))
+    });
+    let printed = runtime.diagnostics();
+    let open = printed
+        .lines()
+        .find_map(|line| line.strip_prefix("Open: "))
+        .expect("the banner's Open line");
+    assert_eq!(open, served, "{printed}");
+}
+
+#[test]
 fn cold_restart_keeps_the_runtime_serving() {
     // The operator guide's command, `restart cold`. A cold restart resets the scan counter to zero
     // (installed_lifecycle.rs, finish_restart), so the restart shows as a drop below the old count,

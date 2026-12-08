@@ -202,7 +202,7 @@ fn driver_rules(
     refusals: fn(&str) -> Vec<ParamsError>,
 ) -> Vec<CommFieldError> {
     let mut applied = params.clone();
-    super::strip_empty_optional_values(&mut applied);
+    super::strip_empty_optional_values(&mut applied, None);
     shared_refusals(&applied, refusals)
 }
 

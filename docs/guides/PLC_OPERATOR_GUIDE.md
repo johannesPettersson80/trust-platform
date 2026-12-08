@@ -63,6 +63,14 @@ Use the browser UI (if enabled):
 http://<device-ip>:8080
 ```
 
+The runtime reports the address it serves as `web.url` in `config-get`, and the terminal console
+(`trust-runtime ui`) shows it on its `Web` line. With `listen = "127.0.0.1:0"` under
+`[runtime.web]`, the operating system chooses the port, and `web.url` names it:
+
+```
+trust-runtime ctl --project <project-folder> config-get
+```
+
 In the Web UI:
 
 - **I/O → Inputs/Outputs** shows live values.

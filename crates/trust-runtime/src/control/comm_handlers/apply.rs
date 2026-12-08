@@ -377,7 +377,7 @@ fn normalized_request_params(params: &serde_json::Value) -> Option<toml::Value> 
         serde_json::Value::Null => Some(toml::Value::Table(Default::default())),
         serde_json::Value::Object(_) => {
             let mut value = json_to_toml(params);
-            strip_empty_optional_values(&mut value);
+            strip_empty_optional_values(&mut value, None);
             Some(value)
         }
         _ => None,
@@ -557,7 +557,7 @@ fn build_driver_config(
         _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
     };
     let mut params_toml = json_to_toml(&params);
-    strip_empty_optional_values(&mut params_toml);
+    strip_empty_optional_values(&mut params_toml, None);
     if !params_toml.is_table() {
         return Err(vec![field_error(
             "params",

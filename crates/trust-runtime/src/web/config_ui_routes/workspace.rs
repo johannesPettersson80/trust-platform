@@ -339,7 +339,7 @@ pub(super) fn write_io_config_file(
     let stored = read_stored_text(path)?;
     check_revision(&stored, Some(expected_revision))?;
     let restored = io_secrets::restore(text, &stored)?;
-    let applied = io_form_save::apply_text(&restored)?;
+    let applied = io_form_save::apply_text(&restored, &stored)?;
     write_config_file(path, &applied, Some(expected_revision), |_| Ok(()))
 }
 

@@ -4283,9 +4283,20 @@ exposes length when present and null length when absent. Enum-like values use
 the same canonical lowercase or snake-case spelling accepted by configuration:
 watchdog actions, fault policy, retain mode, control mode, mesh role,
 runtime-cloud profile/transport, realtime scheduler, and execution backend.
-Derived startup/backend-source, simulation, observability, and credential
-presence fields are read-only observations rather than implicit authorization
-for `config.set`.
+Derived startup/backend-source, simulation, observability, served web address,
+and credential presence fields are read-only observations rather than implicit
+authorization for `config.set`.
+
+`web.url` is the URL at which the runtime serves its web interface, recorded
+when the web listener binds: the bound address (with a configured port 0, the
+port the operating system chose) after `https://` when the listener uses TLS and
+`http://` otherwise, with `localhost` for the unspecified IPv4 address `0.0.0.0`
+and an IPv6 address in brackets. It is null while no web listener is bound. A
+`config.set` of the `web.*` keys takes effect at the next start, so it does not
+change `web.url`, and `config.set` rejects `web.url` as an unknown key.
+(7 December 2026, checklist G484: the terminal console showed the configured
+`web.listen` as the web address, which names port 0 and `http` for a listener
+that serves another port or `https`.)
 
 `log.level` takes the level names of the configuration, `error`, `warn` or
 `warning`, `info`, `debug` and `trace`, trimmed and in any ASCII case, and
@@ -4624,6 +4635,15 @@ Response projection has closed fallback behavior:
 - settings require a result object and use the documented runtime defaults.
   Negative or unrepresentable cycle intervals and simulation scales are
   rejected as absent and defaulted rather than narrowed.
+
+The status panel's `Web` line and the `/status` answer show the `web.url` that
+`config.get` reports, the address that the runtime serves. Without one they show
+`disabled` when `web.enabled` is false or absent, as for a device without an
+operating system, which has no `web.*` keys (specification 34 TARGET-07), and
+otherwise the configured `web.listen` followed by `(configured)`, so that an
+address that no listener serves never passes for the web interface's URL. The
+settings menu's `Web listen` entry keeps the configured value, which is the one
+it changes.
 
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
@@ -5471,8 +5491,9 @@ configured value. Before the listener is bound, `address` is the configured
 `listen`. One answer never mixes the two: an answer that reports the endpoint
 `connected` names the bound address, even when the listener binds while the
 answer is being built. The `Open:` line of the start-up banner that
-`trust-runtime play` prints names the same bound address. A client that
-configured port 0 finds the web interface through the `fleet.topology` request.
+`trust-runtime play` prints names the same bound address, as the URL that
+`config.get` reports as `web.url`. A client that configured port 0 finds the web
+interface through the `fleet.topology` request or `config.get`.
 
 ###### Service clients
 
@@ -8471,11 +8492,20 @@ does. A driver's empty optional values are left out: `client_id`, `username`,
 `auth_token`, `host_group`, `note`, `vendor_name`, `product_code` and
 `revision`, each where its value is a blank string, but a `password` only where
 no `username` is given: beside a username the empty password is the password
-(specification 32 §3). The empty fields of the Hardware and Settings forms
-therefore write nothing. Each enabled driver's parameters are then checked by the driver's own
+(specification 32 §3). An empty `client_id` stays where the stored driver that
+the save replaces, the one at the same position with the same name, holds
+`client_id = ""`: that value asks the broker for an identifier (specification
+32 §3), and a form cannot show it apart from a field left empty, so a save
+keeps it. The empty fields of the Hardware and Settings forms therefore write
+nothing new. An MQTT driver's authentication context is compared as the save
+writes it: a form's empty value, or one that an older save stored, is no
+change. Each enabled driver's parameters are then checked by the driver's own
 rules (section 6.5; specification 32 §2 for MQTT). A save that a rule refuses
-writes nothing and is refused as invalid (400) with the first refusal,
-`<driver>: <key>: <reason>`. The check reads the parameters as a chip does and
+writes nothing and is refused as invalid (400) with the first refusal, which
+names the driver first, `<driver>: <reason>`, as `mqtt: keep_alive_s: must be
+at most 65535`. A proxy takes a remote runtime's refusal of the configuration,
+answered 400, or 200 by a runtime from before this rule, as a rejected
+configuration. The check reads the parameters as a chip does and
 opens no file that they name. The runtime reads an MQTT driver's TLS files where
 it runs, so `trust-runtime validate` and the driver's start report a file that
 cannot be read. A marker that stands for an empty stored secret keeps no
@@ -8484,7 +8514,12 @@ value that it restores is then left out with the other empty values. (8 December
 2026, checklist G527: Hardware wrote an MQTT driver's empty `username` and
 `password`, which the driver's rules refuse, so `trust-runtime validate` refused
 the project, and every later save that kept the redacted password was refused as
-a changed authentication context.)
+a changed authentication context. Its review found that Hardware's empty
+`client_id` then counted as a changed client identifier, so a driver with
+credentials could not be saved, that leaving out every empty `client_id` turned
+a broker's identifier into the runtime's own, that `POST /api/io/config`
+answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
+name their driver.)
 
 A save through the routes that take the configuration as structured drivers
 (`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
