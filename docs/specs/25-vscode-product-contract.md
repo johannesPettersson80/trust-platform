@@ -1356,6 +1356,13 @@ README that passes fails the check until it is taken off the list.
   workspace permission, stale runtime/timeout, and other spawn failure as
   `missing_binary`, `port_conflict`, `workspace_permission`,
   `stale_runtime`, and `failed_spawn` respectively.
+- The time limit of a simulator Start's wait for its debug session does not
+  count the toolchain check and install that the launch runs before the
+  session exists (specification 44 §4.6). It counts from their end. So a first
+  Start whose install takes longer than the limit starts the simulator,
+  reports it running and opens Live Values. Before this rule (G515, 8 December
+  2026), such a Start reported `A stale runtime or debug session blocked
+  startup.` while the simulator came up.
 - A Start of the simulator whose debug session ends while the extension
   watches it settle (within 2.5 s after the first I/O state request answered)
   is a failed start, `failed_spawn`: `Simulator stopped during startup. Check

@@ -388,7 +388,8 @@ the standard error; a build whose install fails fails with its reason. The exten
 debug launch, asks `trust-runtime toolchain status` and, when no toolchain is installed, runs
 `trust-runtime toolchain install --json` with its progress shown; when the install fails, the
 launch goes on, its build fails with the reason (NX-16), and the extension offers "Install
-toolchain from file". A Compile installs it the same way when its check names the toolchain
+toolchain from file". A simulator Start's time limit for its launch counts from the end of this
+check and install, so that a long install never fails a Start (specification 25 §5.10). A Compile installs it the same way when its check names the toolchain
 missing, with the issue code `toolchain` (a project's Rust crate is checked with the
 toolchain's cargo, specification 11 §6.8.1c), and then checks again: the Start that a failed
 Compile holds back would otherwise never reach its launch's install. The commands "truST: Install Toolchain" and "truST: Install
