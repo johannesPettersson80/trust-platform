@@ -39,7 +39,7 @@ const EMPTY_TEXT_REVISION: &str =
 
 /// A standalone IDE over a project of one runtime, `runtime-a`, whose `io.toml` is `io` (none where
 /// `io` is `None`), and the project's folder.
-fn serve_runtime_a(name: &str, io: Option<&str>) -> (String, std::path::PathBuf) {
+pub(super) fn serve_runtime_a(name: &str, io: Option<&str>) -> (String, std::path::PathBuf) {
     let project = make_project(name);
     std::fs::write(
         project.join("runtime.toml"),
@@ -57,7 +57,7 @@ fn serve_runtime_a(name: &str, io: Option<&str>) -> (String, std::path::PathBuf)
 }
 
 /// The status and JSON answer of a read of runtime-a's `io.toml` through the configuration route.
-fn read(base: &str) -> (u16, Value) {
+pub(super) fn read(base: &str) -> (u16, Value) {
     let mut response = ureq::get(&format!(
         "{base}/api/config-ui/io/config?runtime_id=runtime-a"
     ))
@@ -72,7 +72,7 @@ fn read(base: &str) -> (u16, Value) {
 }
 
 /// The status and JSON answer of a save of `body` through the configuration route.
-fn save(base: &str, body: Value) -> (u16, Value) {
+pub(super) fn save(base: &str, body: Value) -> (u16, Value) {
     let mut response = ureq::post(&format!("{base}/api/config-ui/io/config"))
         .config()
         .http_status_as_error(false)

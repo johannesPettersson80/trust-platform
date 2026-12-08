@@ -157,7 +157,7 @@ test("Settings saves nothing over an io.toml that it could not read", async ({ p
     await recordToasts(page);
     await page.locator("#ideTabBtn_settings").click();
     await showMqttSettings(page);
-    await setBroker(page, "10.0.0.9:1883");
+    await setBroker(page, "127.0.0.1:1889");
 
     // Settings sends nothing and says so; io.toml keeps its text. Before checklist G519 Settings
     // saved {simulated driver + this broker} over the whole file, the drive and the safe state lost,
@@ -172,9 +172,9 @@ test("Settings saves nothing over an io.toml that it could not read", async ({ p
 
     // Once the runtime answers, the next save reads the configuration and keeps the rest of it.
     busy = false;
-    await setBroker(page, "10.0.0.10:1883");
+    await setBroker(page, "127.0.0.1:1890");
     await expectToast(page, /^Saved MQTT Broker$/);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1890", "line2/in");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await restoreIoToml(page, original);
@@ -192,7 +192,7 @@ test("a save over an io.toml changed since Settings read it is refused, and the 
     // Another writer changes the MQTT topic after Settings read the configuration.
     const changed = STORED.replace('topic_in = "line2/in"', 'topic_in = "line2/in-b"');
     await anotherWriterWrites(page, changed);
-    await setBroker(page, "10.0.0.9:1883");
+    await setBroker(page, "127.0.0.1:1889");
 
     // The runtime refuses the save as a conflict, and the other writer's change stays. Before
     // checklist G519 the save was written and the topic went back to line2/in.
@@ -201,18 +201,18 @@ test("a save over an io.toml changed since Settings read it is refused, and the 
     expect((await ioToml(page)).content).toBe(changed);
 
     // The next save reads the configuration again: it keeps the other writer's topic.
-    await setBroker(page, "10.0.0.10:1883");
+    await setBroker(page, "127.0.0.1:1890");
     await expectToast(page, /^Saved MQTT Broker$/);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in-b");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1890", "line2/in-b");
 
     // A save after a save names the revision that the first one wrote: it is no conflict.
     await page.evaluate(() => {
       window.toasts = [];
     });
-    await setBroker(page, "10.0.0.11:1883");
+    await setBroker(page, "127.0.0.1:1891");
     const toasts = await expectToast(page, /^(Saved|Failed to save) MQTT Broker/);
     expect(toasts.filter((message) => message.startsWith("Failed"))).toEqual([]);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.11:1883", "line2/in-b");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1891", "line2/in-b");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await restoreIoToml(page, original);
@@ -258,21 +258,21 @@ test("after a save whose answer was lost, the next save reads io.toml again and 
         await route.fulfill({ response }).catch(() => {});
       },
     );
-    await setBroker(page, "10.0.0.9:1883");
+    await setBroker(page, "127.0.0.1:1889");
     const revision = await written;
     expect(revision).toMatch(/^[0-9a-f]{64}$/);
     await expectToast(page, /^Failed to save MQTT Broker: request timeout/);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.9:1883", "line2/in");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1889", "line2/in");
 
     // The next save reads the configuration again, so it names the revision that the lost save
     // wrote and is no conflict with it. A save that named the revision read before would be
     // refused, as every later one would.
-    await setBroker(page, "10.0.0.10:1883");
+    await setBroker(page, "127.0.0.1:1890");
     const toasts = await expectToast(page, /^Saved MQTT Broker$/);
     await page.screenshot({ path: test.info().outputPath("saved-after-a-lost-answer.png") });
     expect(toasts.filter((message) => message.includes("conflict"))).toEqual([]);
     expect(requests[1].expected_revision).toBe(revision);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1890", "line2/in");
   } finally {
     letGo();
     await page.unrouteAll({ behavior: "ignoreErrors" });

@@ -135,7 +135,7 @@ fn unified_shell_ide_io_config_post_writes_active_workspace_io_file() {
                 {
                     "name": "mqtt",
                     "params": {
-                        "broker": "10.0.0.10:1883",
+                        "broker": "127.0.0.1:1890",
                         "topic_in": "factory/in",
                         "topic_out": "factory/out"
                     }
@@ -163,7 +163,7 @@ fn unified_shell_ide_io_config_post_writes_active_workspace_io_file() {
         "saved io.toml should contain mqtt driver: {io_text}"
     );
     assert!(
-        io_text.contains("broker = \"10.0.0.10:1883\""),
+        io_text.contains("broker = \"127.0.0.1:1890\""),
         "saved io.toml should contain updated broker: {io_text}"
     );
     assert!(

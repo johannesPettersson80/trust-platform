@@ -33,6 +33,8 @@ mod web_io_config_integration_support_01;
 mod web_io_config_integration_support_02;
 use web_io_config_integration_support_01::*;
 use web_io_config_integration_support_02::*;
+#[path = "web_io_config_integration/config_ui_io_saves_apply_each_driver.rs"]
+mod config_ui_io_saves_apply_each_driver;
 #[path = "web_io_config_integration/config_ui_io_saves_name_the_revision.rs"]
 mod config_ui_io_saves_name_the_revision;
 #[path = "web_io_config_integration/web_io_config_integration_part_01.rs"]

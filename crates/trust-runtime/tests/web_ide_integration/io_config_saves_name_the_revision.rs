@@ -67,7 +67,7 @@ fn revision_of(text: &[u8]) -> String {
 }
 
 /// A Web IDE served from `project`, and an editor session of it.
-fn editor(project: &std::path::Path) -> (String, String) {
+pub(super) fn editor(project: &std::path::Path) -> (String, String) {
     let state = control_state(source_fixture(), ControlMode::Debug, None);
     let base = start_test_server(state, project.to_path_buf(), WebAuthMode::Local);
     let (status, session) = request_json(
@@ -84,7 +84,7 @@ fn editor(project: &std::path::Path) -> (String, String) {
     (base, token)
 }
 
-fn read_io_config(base: &str, session: &str) -> (u16, Value) {
+pub(super) fn read_io_config(base: &str, session: &str) -> (u16, Value) {
     request_json(
         "GET",
         &format!("{base}/api/ide/io/config"),
@@ -93,7 +93,7 @@ fn read_io_config(base: &str, session: &str) -> (u16, Value) {
     )
 }
 
-fn save_io_config(base: &str, session: &str, body: Value) -> (u16, Value) {
+pub(super) fn save_io_config(base: &str, session: &str, body: Value) -> (u16, Value) {
     request_json(
         "POST",
         &format!("{base}/api/ide/io/config"),
@@ -169,7 +169,7 @@ fn a_save_that_names_no_revision_is_refused_and_writes_nothing() {
     std::fs::write(project.join("io.toml"), STORED).expect("write io.toml");
     let (base, session) = editor(&project);
     let default_with_one_value = json!({
-        "drivers": [{ "name": "mqtt", "params": { "broker": "10.0.0.9:1883" } }],
+        "drivers": [{ "name": "mqtt", "params": { "broker": "127.0.0.1:1889" } }],
         "safe_state": [],
         "use_system_io": false,
     });
@@ -200,7 +200,7 @@ fn a_save_at_a_stale_revision_is_a_conflict_that_names_the_current_one() {
     let (_, read) = read_io_config(&base, &session);
     let changed = STORED.replace("on_error = \"warn\"", "on_error = \"fault\"");
     std::fs::write(project.join("io.toml"), &changed).expect("another writer");
-    let (status, answer) = save_io_config(&base, &session, with_broker(&read, "10.0.0.9:1883"));
+    let (status, answer) = save_io_config(&base, &session, with_broker(&read, "127.0.0.1:1889"));
     assert_eq!(status, 409, "{answer}");
     assert_eq!(
         answer["current_revision"],
@@ -224,11 +224,11 @@ fn a_save_at_the_current_revision_writes_and_gives_the_new_revision() {
     std::fs::write(project.join("io.toml"), STORED).expect("write io.toml");
     let (base, session) = editor(&project);
     let (_, read) = read_io_config(&base, &session);
-    let (status, answer) = save_io_config(&base, &session, with_broker(&read, "10.0.0.9:1883"));
+    let (status, answer) = save_io_config(&base, &session, with_broker(&read, "127.0.0.1:1889"));
     assert_eq!(status, 200, "{answer}");
     let written = std::fs::read(project.join("io.toml")).expect("read io.toml");
     let text = String::from_utf8(written.clone()).expect("UTF-8");
-    assert!(text.contains("broker = \"10.0.0.9:1883\""), "{text}");
+    assert!(text.contains("broker = \"127.0.0.1:1889\""), "{text}");
     assert_eq!(
         drivers_and_safe_state(&text),
         (
@@ -239,7 +239,7 @@ fn a_save_at_the_current_revision_writes_and_gives_the_new_revision() {
     assert_eq!(answer["result"]["revision"], json!(revision_of(&written)));
     let (_, reread) = read_io_config(&base, &session);
     assert_eq!(reread["result"]["revision"], answer["result"]["revision"]);
-    let (status, stale) = save_io_config(&base, &session, with_broker(&read, "10.0.0.10:1883"));
+    let (status, stale) = save_io_config(&base, &session, with_broker(&read, "127.0.0.1:1890"));
     assert_eq!(status, 409, "{stale}");
     assert_eq!(
         std::fs::read(project.join("io.toml")).expect("read io.toml"),
