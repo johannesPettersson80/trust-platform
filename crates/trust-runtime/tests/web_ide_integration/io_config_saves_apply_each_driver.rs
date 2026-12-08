@@ -77,10 +77,12 @@ fn with_mqtt(read: &Value, key: &str, value: Value) -> Value {
 }
 
 /// The file that Hardware wrote is saved with a changed topic, as Settings saves one: the save
-/// keeps the redacted empty password, which stands for no credential, leaves out the empty client
-/// identifier, user name and password, and writes a file that the runtime accepts. Wrong
-/// behaviour caught: the save refused as a changed authentication context (until G527), the empty
-/// values written again, and a file that the runtime refuses.
+/// keeps the redacted empty password, which stands for no credential, leaves out the empty user
+/// name and password, keeps the stored empty client identifier, which asks the broker for one
+/// (specification 32 §3) and which the form cannot show apart from an empty field, and writes a
+/// file that the runtime accepts. Wrong behaviour caught: the save refused as a changed
+/// authentication context (until G527), the empty credentials written again, the broker's
+/// identifier turned into the runtime's own, and a file that the runtime refuses.
 #[test]
 fn hardwares_mqtt_file_is_saved_without_its_empty_values_and_the_runtime_accepts_it() {
     let project = make_project("io-form-save-hardware-mqtt");
@@ -100,9 +102,55 @@ fn hardwares_mqtt_file_is_saved_without_its_empty_values_and_the_runtime_accepts
     let (status, answer) = save_io_config(&base, &session, body);
     assert_eq!(status, 200, "{answer}");
     let params = mqtt_params(&path);
-    for key in ["client_id", "username", "password"] {
+    for key in ["username", "password"] {
         assert!(params.get(key).is_none(), "{key} is left out: {params}");
     }
+    assert_eq!(
+        params.get("client_id").and_then(toml::Value::as_str),
+        Some("")
+    );
+    assert_eq!(
+        params.get("topic_in").and_then(toml::Value::as_str),
+        Some("trust/examples/mqtt/in-b")
+    );
+    assert_eq!(runtime_accepts(&path), Ok(()));
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// An MQTT driver with a user name and password and no client identifier, as the example ships
+/// with credentials added. Hardware saves a changed topic with the client identifier empty, as its
+/// defaults give it, and the redacted password: the save keeps the stored password, writes no
+/// client identifier, and the runtime accepts the file. Wrong behaviour caught: the empty field
+/// compared as a changed client identifier, so the save was refused as a changed authentication
+/// context (the review of checklist G527), and the empty identifier written, which would have
+/// turned the runtime's own identifier into the broker's.
+#[test]
+fn hardwares_empty_client_id_keeps_the_stored_credentials() {
+    let project = make_project("io-form-save-credentials-no-client-id");
+    let path = project.join("io.toml");
+    let stored = HARDWARE_WROTE
+        .replace("client_id = \"\"\n", "")
+        .replace("username = \"\"", "username = \"plant\"")
+        .replace("password = \"\"", "password = \"secret-7\"");
+    std::fs::write(&path, &stored).expect("write io.toml");
+    assert_eq!(runtime_accepts(&path), Ok(()));
+    let (base, session) = editor(&project);
+    let (status, read) = read_io_config(&base, &session);
+    assert_eq!(status, 200, "{read}");
+    assert!(read["result"]["drivers"][0]["params"]
+        .get("client_id")
+        .is_none());
+
+    let mut body = with_mqtt(&read, "topic_in", json!("trust/examples/mqtt/in-b"));
+    body["drivers"][0]["params"]["client_id"] = json!("");
+    let (status, answer) = save_io_config(&base, &session, body);
+    assert_eq!(status, 200, "{answer}");
+    let params = mqtt_params(&path);
+    assert!(params.get("client_id").is_none(), "{params}");
+    assert_eq!(
+        params.get("password").and_then(toml::Value::as_str),
+        Some("secret-7")
+    );
     assert_eq!(
         params.get("topic_in").and_then(toml::Value::as_str),
         Some("trust/examples/mqtt/in-b")

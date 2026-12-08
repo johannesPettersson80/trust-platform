@@ -162,7 +162,8 @@ impl IoDriverRegistry {
     ///
     /// # Errors
     ///
-    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`.
+    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`, which names the
+    /// driver first ([`named_refusal`]).
     pub(crate) fn validate_text(
         &self,
         driver: &str,
@@ -177,10 +178,12 @@ impl IoDriverRegistry {
             .ok_or_else(|| {
                 RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
             })?;
-        if entry.canonical == "mqtt" {
-            return MqttIoDriver::read_params(params).map(drop);
-        }
-        (entry.validate)(params)
+        let checked = if entry.canonical == "mqtt" {
+            MqttIoDriver::read_params(params).map(drop)
+        } else {
+            (entry.validate)(params)
+        };
+        checked.map_err(|error| named_refusal(&entry.canonical, error))
     }
 
     pub fn build(
@@ -525,6 +528,19 @@ fn params_json(value: &toml::Value, key: &str) -> Result<serde_json::Value, Stri
 /// The refusal of the parameters of the driver `driver`: its name and `reason`.
 fn params_refused(driver: &str, reason: &dyn Display) -> RuntimeError {
     RuntimeError::InvalidConfig(format!("{driver}: {reason}").into())
+}
+
+/// `error`, a refusal of the parameters of the driver `canonical`, as `<driver>: <reason>`
+/// ([`params_refused`]): a refusal that does not name its driver first gets the driver's name in
+/// front, so that a save of several drivers says which one is refused (specification 11, I/O
+/// configuration routes).
+fn named_refusal(canonical: &str, error: RuntimeError) -> RuntimeError {
+    match error {
+        RuntimeError::InvalidConfig(text) if !text.starts_with(&format!("{canonical}: ")) => {
+            params_refused(canonical, &text)
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]

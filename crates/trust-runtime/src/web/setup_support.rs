@@ -368,11 +368,12 @@ fn write_io_config(
     }
 
     let mut payload = payload.clone();
-    keep_stored_secrets(&mut payload, load_io_config(bundle_root).ok().as_ref())?;
+    let stored = load_io_config(bundle_root).ok();
+    keep_stored_secrets(&mut payload, stored.as_ref())?;
     let mut drivers = driver_configs_from_payload(&payload)?;
     // A form's empty optional values are left out and each driver is checked by its own rules, so
     // that nothing the runtime refuses is written (specification 11, I/O configuration routes).
-    io_form_save::apply_drivers(&mut drivers)?;
+    io_form_save::apply_drivers(&mut drivers, &stored_drivers(stored.as_ref()))?;
     let safe_state = payload.safe_state.clone().unwrap_or_default();
     let io_text = render_io_toml(drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;
@@ -383,6 +384,21 @@ fn write_io_config(
         "✓ I/O config saved. Restart the runtime to apply.".to_string(),
         io_text,
     ))
+}
+
+/// The drivers of the stored configuration `stored`, which a save replaces.
+fn stored_drivers(stored: Option<&IoConfigResponse>) -> Vec<IoDriverConfig> {
+    stored.map_or_else(Vec::new, |config| {
+        config
+            .drivers
+            .iter()
+            .map(|driver| IoDriverConfig {
+                name: SmolStr::new(&driver.name),
+                params: json_to_toml(&driver.params),
+                enabled: true,
+            })
+            .collect()
+    })
 }
 
 pub(super) fn render_io_toml(

@@ -135,8 +135,12 @@ is not empty, of at most 65,535 bytes and without U+0000; a password is a string
 of at most 65,535 bytes, which may be empty. A connection form's empty username
 field gives no username, and its empty password field gives no password where no
 username is given; beside a username the empty password stays, so a broker that
-takes a username alone is configured with `password = ""` (§2). Secrets must not
-appear in connector reports, audit details, discovery results, or diagnostics.
+takes a username alone is configured with `password = ""` (§2). Its empty
+client ID field gives no `client_id`, except where the driver it replaces holds
+`client_id = ""`, which asks the broker to assign one (§8): a form cannot show
+that value apart from an empty field, so a save keeps it (specification 11, I/O
+configuration routes). Secrets must not appear in connector reports, audit
+details, discovery results, or diagnostics.
 
 A redacted web or IDE configuration edit may retain a stored MQTT password only
 when its authentication context is unchanged. The same MQTT parser used for

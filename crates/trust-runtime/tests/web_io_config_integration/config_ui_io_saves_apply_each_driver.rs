@@ -32,18 +32,21 @@ value = "FALSE"
 "#;
 
 /// The text that the save is expected to write for `HARDWARE_WROTE` with the topic `topic_in`:
-/// the same text without the three empty values.
+/// the same text without the empty user name and password. The stored empty client identifier
+/// stays: it asks the broker for one (specification 32 §3), and the form cannot show it apart from
+/// an empty field.
 fn without_empty_values(topic_in: &str) -> String {
     HARDWARE_WROTE
-        .replace("client_id = \"\"\nusername = \"\"\npassword = \"\"\n", "")
+        .replace("username = \"\"\npassword = \"\"\n", "")
         .replace("trust/examples/mqtt/in\"", &format!("{topic_in}\""))
 }
 
 /// The file that Hardware wrote, saved with a changed topic as standalone Settings saves a text:
-/// the redacted empty password stands for no credential, the empty client identifier, user name
-/// and password are left out, and the comment and every other line stay. Wrong behaviour caught:
-/// the save refused as a changed authentication context (until G527), the empty values written
-/// again, and the comment or another line lost.
+/// the redacted empty password stands for no credential, the empty user name and password are left
+/// out, the stored empty client identifier stays, and the comment and every other line stay. Wrong
+/// behaviour caught: the save refused as a changed authentication context (until G527), the empty
+/// credentials written again, the broker's identifier turned into the runtime's own, and the
+/// comment or another line lost.
 #[test]
 fn the_configuration_route_saves_hardwares_mqtt_file_without_its_empty_values() {
     let (base, project) = serve_runtime_a("config-ui-io-form-save", Some(HARDWARE_WROTE));
