@@ -228,7 +228,11 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 (* The position from which MC_MoveRelative and MC_MoveContinuousRelative count their distance, both
-   when their block starts them and when the kernel runs them released: the actual position. *)
+   when their block starts them and when the kernel runs them released: PLCopen's set position at the
+   time of the execution (Part 1 v2.0 §3.6), which for the virtual axis is its actual position. The
+   virtual axis has no following error and moves at a move's end, so while a move is under way it
+   stands where that move began; the set position that the kernel reports holds the move's target
+   from the move's start (docs/PLCOPEN_DECISIONS.md, 2026-12-07). *)
 TRUST_MOTION_RelativeMoveReference := g_trust_motion_actual_position[AxisIndex];
 END_FUNCTION
 
@@ -237,8 +241,14 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 (* The position from which MC_MoveAdditive counts its distance, both when its block starts it and
-   when the kernel runs it released: the commanded position. *)
-TRUST_MOTION_AdditiveMoveReference := g_trust_motion_commanded_position[AxisIndex];
+   when the kernel runs it released: the most recent commanded position, the last target whether the
+   axis reached it or not, and in ContinuousMotion the position from which MC_MoveRelative counts
+   (PLCopen Part 1 v2.0 §3.7; docs/PLCOPEN_DECISIONS.md, 2026-12-07). *)
+IF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcContinuousMotion THEN
+    TRUST_MOTION_AdditiveMoveReference := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+ELSE
+    TRUST_MOTION_AdditiveMoveReference := g_trust_motion_commanded_position[AxisIndex];
+END_IF;
 END_FUNCTION
 
 FUNCTION TRUST_MOTION_RunReleasedCommand : BOOL

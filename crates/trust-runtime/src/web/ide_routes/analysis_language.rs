@@ -161,6 +161,9 @@ pub(super) fn handle_language_route(
         }
         return IdeRouteOutcome::Handled;
     }
+    if *method == Method::Post && url == "/api/ide/document-highlight" {
+        return handle_document_highlight(request, ide_state);
+    }
     if *method == Method::Post && url == "/api/ide/definition" {
         let Some(session_token) = ide_session_token(&request) else {
             let response = Response::from_string(
@@ -435,4 +438,50 @@ pub(super) fn handle_language_route(
     }
 
     IdeRouteOutcome::NotHandled(request)
+}
+
+/// `POST /api/ide/document-highlight`: the places of the open file that name the symbol at the
+/// cursor, each a read or a write (specification 11, 6.8.1e; checklist G505).
+fn handle_document_highlight(
+    mut request: tiny_http::Request,
+    ide_state: &WebIdeState,
+) -> IdeRouteOutcome {
+    let Some(session_token) = ide_session_token(&request) else {
+        let response = Response::from_string(
+            json!({ "ok": false, "error": "missing X-Trust-Ide-Session" }).to_string(),
+        )
+        .with_status_code(StatusCode(401));
+        let _ = request.respond(response);
+        return IdeRouteOutcome::Handled;
+    };
+    // The body is read up to the 1 MiB of a JSON request (specification 11, 6.9.7).
+    let payload: IdeDocumentHighlightRequest =
+        match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
+                return IdeRouteOutcome::Handled;
+            }
+        };
+    let position = trust_wasm_analysis::Position {
+        line: payload.position.line,
+        character: payload.position.character,
+    };
+    match ide_state.document_highlight(
+        session_token.as_str(),
+        payload.path.as_str(),
+        payload.content,
+        position,
+    ) {
+        Ok(result) => {
+            let response =
+                Response::from_string(json!({ "ok": true, "result": result }).to_string())
+                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = request.respond(response);
+        }
+        Err(error) => {
+            let _ = request.respond(ide_error_response(error));
+        }
+    }
+    IdeRouteOutcome::Handled
 }

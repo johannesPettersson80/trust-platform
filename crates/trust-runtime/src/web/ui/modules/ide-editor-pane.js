@@ -173,7 +173,7 @@ function scheduleDocumentHighlight(editor) {
 }
 
 async function updateDocumentHighlights(editor) {
-  if (!wasmClient || !editor) {
+  if (!editor) {
     return;
   }
   const model = editor.getModel();
@@ -188,7 +188,7 @@ async function updateDocumentHighlights(editor) {
   }
   const position = fromMonacoPosition(editor.getPosition());
   try {
-    const highlights = await wasmClient.documentHighlight(tab.path, position);
+    const highlights = await askAnalysis("document-highlight", tab, {position});
     if (!Array.isArray(highlights) || highlights.length === 0) {
       documentHighlightDecorations = editor.deltaDecorations(documentHighlightDecorations, []);
       return;

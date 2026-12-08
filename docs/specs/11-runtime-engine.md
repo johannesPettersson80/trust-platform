@@ -6727,6 +6727,45 @@ Frontend telemetry updates the same health snapshot; collaborative-presence
 functionality that is not implemented is reported explicitly as out of scope,
 not as an active collaboration session.
 
+The IDE in the browser takes its diagnostics, hover, completion, document
+highlights, go to definition and references from the runtime: `POST
+/api/ide/diagnostics`, `/api/ide/hover`, `/api/ide/completion`,
+`/api/ide/document-highlight`, `/api/ide/definition` and
+`/api/ide/references`. Each takes the open file's `path` and its text as the
+editor holds it, saved or not, as `content`, and, but for diagnostics, a
+`position`; the runtime analyses that text with the other source files of the
+project as they are saved, open in a tab or not, whatever text an earlier
+request carried for them. Such a request writes nothing: the version that the
+file's next save carries stays the one that the editor read. A position counts
+its line from 0 and its character in UTF-16 code units, as the editor does
+(specification 14, 7.6.2). The analysis takes the language rules that the
+project's `vendor_profile` selects, as the project's build does (specification
+14, 7.6). A source file of the project that the runtime cannot read, one over
+the file limit or not UTF-8, is left out of these analyses, and a request for
+that file itself is refused as its read is, `too_large` or `not_found`; a
+rename, which must change every file that names the symbol, is refused while
+such a file exists, with an error that names the file and why it cannot be
+read. The IDE has one of these requests under way at a time, since the runtime
+answers them one after another and admits only four requests with a body at
+once, saves and formats among them (section 6.9.7); a request that still waits
+when a newer one of its kind for the same file comes is not sent, and the
+newer one's answer serves both. A document highlight names a place of the open
+file that names the symbol at the position, and its access, `write` or `read`;
+a reference names its file, its range and `is_write` (specification 14,
+6.3.2).
+(7 December 2026, checklist G505: the browser asked an analysis engine of its
+own, compiled to WebAssembly, which no released runtime carried, so a released
+IDE had none of these features; where the engine was present, it knew only the
+files open in tabs. The runtime's routes recorded a request's text as the
+file's, so that the next save was refused as a conflict, and kept it for the
+analysis of the other files; and the IDE sent a completion request for each
+letter typed, so that a format or a save sent meanwhile could be refused as
+busy. The runtime also counted a position's characters in Unicode scalars, so
+that each character after one outside the Basic Multilingual Plane was one
+place off; its analysis for diagnostics, hover, completion and highlights took
+the IEC rules whatever the project's `vendor_profile`; and one file over the
+file limit stopped go to definition and references in the whole project.)
+
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.
@@ -6931,6 +6970,15 @@ formatted` or `Format skipped: <path> is no longer the active tab`. (7 December
 2026, checklist G487: the formatted text replaced the keys typed meanwhile, and
 after a switch of tabs it replaced the text of the other tab, whose next save
 wrote it to that tab's file.)
+
+The IDE has a light and a dark theme, which the `Dark mode` and `Light mode`
+button and the command `Toggle dark/light mode` switch. In both, every entry of
+the completion list, the selected one too, reads: its label and the characters
+of it that match the typed text stand at a contrast of at least 4.5:1 against
+the entry's background (WCAG 2.2, success criterion 1.4.3). (7 December 2026,
+checklist G493: in the light theme the selected entry showed white text and
+light-blue matches on a light teal background, and in the dark theme the
+matches stood at 4.1:1 on the list and 2.8:1 on the selection.)
 
 A letter, digit, `_` or `.` typed in a Structured Text editor opens the
 completion list shortly after the key, and only while that editor still has the

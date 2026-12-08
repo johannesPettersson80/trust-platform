@@ -1,5 +1,7 @@
 include!("web_ide_integration/helpers.rs");
 
+#[path = "web_ide_integration/analysis_from_the_runtime.rs"]
+mod analysis_from_the_runtime;
 #[path = "web_ide_integration/post_admission.rs"]
 mod post_admission;
 #[path = "web_ide_integration/web_ide_integration_part_01.rs"]

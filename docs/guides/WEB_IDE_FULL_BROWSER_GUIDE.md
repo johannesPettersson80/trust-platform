@@ -11,8 +11,9 @@ The `/ide` surface is the runtime-hosted browser IDE for real project work:
 - workspace tree navigation
 - file create/rename/move/delete
 - multi-tab editing with save/format/build/test/validate workflows
-- language intelligence (diagnostics, hover, completion, definition,
-  references, rename)
+- language intelligence (diagnostics, hover, completion, highlights of a symbol's uses,
+  definition, references, rename), which the runtime's analysis of the project answers, so a
+  definition or a reference in a file that no tab holds is found too
 
 ## Start the Web IDE
 
@@ -54,6 +55,7 @@ Documents/language:
 - `POST /api/ide/diagnostics`
 - `POST /api/ide/hover`
 - `POST /api/ide/completion`
+- `POST /api/ide/document-highlight`
 - `POST /api/ide/definition`
 - `POST /api/ide/references`
 - `POST /api/ide/rename`
