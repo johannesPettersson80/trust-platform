@@ -198,12 +198,20 @@ pub(super) fn handle_basic_route(
         } else {
             bundle_root.clone()
         };
-        match load_io_config(&target_root) {
-            Ok(config) => {
-                let response = Response::from_string(
-                    json!({ "ok": true, "result": redacted_io_config(&config) }).to_string(),
-                )
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+        // The revision of `io.toml` that a save names (specification 11, I/O configuration
+        // routes). It is read before the configuration, so that a change between the two reads
+        // makes the save a conflict and never lets it write over what was not shown.
+        match io_config_revision(&target_root)
+            .and_then(|revision| load_io_config(&target_root).map(|config| (config, revision)))
+        {
+            Ok((config, revision)) => {
+                let mut result = redacted_io_config(&config);
+                result["revision"] = json!(revision);
+                let response =
+                    Response::from_string(json!({ "ok": true, "result": result }).to_string())
+                        .with_header(
+                            Header::from_bytes("Content-Type", "application/json").unwrap(),
+                        );
                 let _ = request.respond(response);
             }
             Err(error) => {
@@ -243,12 +251,34 @@ pub(super) fn handle_basic_route(
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         }
-        let payload: IoConfigRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = request.respond(json_body_error_response(error));
-                return IdeRouteOutcome::Handled;
-            }
+        let payload: IdeIoConfigWriteRequest =
+            match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = request.respond(json_body_error_response(error));
+                    return IdeRouteOutcome::Handled;
+                }
+            };
+        // A save names the revision of `io.toml` that its caller read, so that a client that could
+        // not read the configuration never saves one over it (specification 11, I/O
+        // configuration routes).
+        let Some(expected_revision) = payload
+            .expected_revision
+            .as_deref()
+            .map(str::trim)
+            .filter(|revision| !revision.is_empty())
+        else {
+            let response = Response::from_string(
+                json!({
+                    "ok": false,
+                    "error": "expected_revision is required: read the I/O configuration before saving it"
+                })
+                .to_string(),
+            )
+            .with_status_code(StatusCode(400))
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            let _ = request.respond(response);
+            return IdeRouteOutcome::Handled;
         };
         let active_root = ide_state.active_project_root();
         let target_root = if active_root.is_some() {
@@ -256,13 +286,27 @@ pub(super) fn handle_basic_route(
         } else {
             bundle_root.clone()
         };
-        match save_io_config(&target_root, &payload) {
-            Ok(message) => {
-                let response =
-                    Response::from_string(json!({ "ok": true, "result": message }).to_string())
-                        .with_header(
-                            Header::from_bytes("Content-Type", "application/json").unwrap(),
-                        );
+        match save_io_config_at_revision(&target_root, &payload.config, expected_revision) {
+            Ok((message, revision)) => {
+                let response = Response::from_string(
+                    json!({ "ok": true, "result": { "message": message, "revision": revision } })
+                        .to_string(),
+                )
+                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+                let _ = request.respond(response);
+            }
+            Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
+                let current = message.trim_start_matches("conflict:").trim().to_string();
+                let response = Response::from_string(
+                    json!({
+                        "ok": false,
+                        "error": "stale write conflict: io.toml changed since it was read",
+                        "current_revision": current,
+                    })
+                    .to_string(),
+                )
+                .with_status_code(StatusCode(409))
+                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
                 let _ = request.respond(response);
             }
             Err(error) => {

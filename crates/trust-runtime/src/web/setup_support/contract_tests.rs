@@ -463,3 +463,60 @@ fn a_source_alias_cannot_read_io_configuration() {
     std::os::unix::fs::symlink("io.toml", fixture.root.join("src/alias.st")).unwrap();
     assert!(read_source_file(&fixture.root, "alias.st").is_err());
 }
+
+/// The IDE's saves of the I/O configuration at one revision that arrive together are written one at
+/// a time: in every round exactly one of them is written, each other one is a conflict, and io.toml
+/// holds the one written (specification 11, I/O configuration routes). Wrong behaviour caught (G519
+/// review): saves that read the revision before any of them wrote were all written, each over the
+/// one before.
+#[test]
+fn io_saves_at_one_revision_are_written_one_at_a_time() {
+    const SAVES: usize = 8;
+    const ROUNDS: usize = 25;
+    let fixture = TempProject::new("io-concurrent-saves");
+    fixture.write("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n");
+    let root = Some(fixture.root.clone());
+    for round in 0..ROUNDS {
+        let revision = io_config_revision(&root).expect("revision");
+        let start = std::sync::Arc::new(std::sync::Barrier::new(SAVES));
+        let saves: Vec<_> = (0..SAVES)
+            .map(|save| {
+                let root = root.clone();
+                let start = std::sync::Arc::clone(&start);
+                let revision = revision.clone();
+                std::thread::spawn(move || {
+                    // Each save keeps a safe state at its own address, %QX<round>.<save>.
+                    let mut payload = request(None, None, Some(vec![driver("simulated", None)]));
+                    payload.safe_state = Some(vec![IoSafeStateEntry {
+                        address: format!("%QX{round}.{save}"),
+                        value: "FALSE".to_string(),
+                    }]);
+                    start.wait();
+                    save_io_config_at_revision(&root, &payload, &revision)
+                })
+            })
+            .collect();
+        let results: Vec<_> = saves
+            .into_iter()
+            .map(|save| save.join().expect("save thread"))
+            .collect();
+        let written: Vec<usize> = (0..SAVES).filter(|&save| results[save].is_ok()).collect();
+        assert_eq!(written.len(), 1, "round {round}: saves written {written:?}");
+        for (save, result) in results.iter().enumerate() {
+            if let Err(error) = result {
+                assert!(
+                    error.to_string().contains("conflict:"),
+                    "round {round}, save {save}: {error}"
+                );
+            }
+        }
+        let stored = std::fs::read_to_string(fixture.root.join("io.toml")).expect("read io.toml");
+        for save in 0..SAVES {
+            assert_eq!(
+                stored.contains(&format!("\"%QX{round}.{save}\"")),
+                save == written[0],
+                "round {round}, save {save}:\n{stored}"
+            );
+        }
+    }
+}

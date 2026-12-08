@@ -7115,7 +7115,10 @@ and normalized before any write. Saves are serialized in user-action order,
 use the current revision/version precondition, and dispatch the matching
 runtime- or I/O-config-updated event only after a successful write. A parse,
 authorization, conflict, transport, or backend failure is shown as a failure
-and must not be reported as saved.
+and must not be reported as saved. After a save of its canvas or of a
+communication link fails, Hardware reads the runtime and I/O configuration
+again, so that it shows what is stored and its next save names the stored
+version.
 
 A communication link's **Edit Link** action opens the inspector with that
 link's editor. The editor's **Save** and **Delete Link**, and the creation of a
@@ -8443,6 +8446,37 @@ are based on the original stored text, so even a secret-only concurrent change
 causes a stale-write conflict. Invalid configuration responses must not echo
 source snippets containing credentials. A proxy must project successful remote
 I/O responses and must not forward arbitrary remote error text.
+
+A save through the Web IDE's I/O configuration routes names the revision of
+`io.toml` that its caller read, as the hardware and settings interaction
+contract requires. `GET /api/ide/io/config` gives it as `revision`, as `GET
+/api/config-ui/io/config` does: the lowercase hexadecimal SHA-256 of the stored
+text, or of the empty text where the project has no `io.toml`. `POST
+/api/ide/io/config` and `POST /api/config-ui/io/config` require
+`expected_revision` and write only while the stored text still has that
+revision. A request that names no revision is refused as malformed (400), and
+one whose revision is stale is refused as a conflict (409) that names the
+current revision, so a client that could not read the configuration never saves
+one over it. The revision is checked before the save's redacted secrets are
+restored from the stored text, so a stale save is a conflict even where they
+could no longer be restored. Saves of one runtime's `io.toml` are made one at a
+time, so of two saves that name the same revision only the first is written. A
+successful save gives the revision that it wrote. Settings and Hardware send the
+revision that they read and keep the one that a save gives. Hardware's canvas
+and its link editor each keep the revision of the copy that they edit: a save
+from the canvas leaves the link editor's revision as it was, so a later link
+save, whose copy lacks the canvas's change, is refused as a conflict rather
+than written over it. After a save that failed or got no answer, Settings reads
+the configuration again before its next save, and Hardware reads it again at
+once, so that its canvas shows what is stored. After another tab saves the
+configuration, Settings reads it again before it is next shown and before its
+next save. A file that is there but cannot be read has no revision: a read is
+refused, and no save replaces it. (8
+December 2026, checklist G519: the IDE's route took no revision and config-ui's
+skipped the check when a request named none, so where Settings or Hardware could
+not read the configuration, as when the runtime was busy, a save replaced
+`io.toml` with a default and the one value changed, which lost the other
+drivers and the safe state.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

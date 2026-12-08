@@ -288,13 +288,6 @@ pub(super) fn delete_workspace_runtime(
     }))
 }
 
-pub(super) fn text_revision(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    let digest = hasher.finalize();
-    hex::encode(digest)
-}
-
 pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeError> {
     let parent = path.parent().ok_or_else(|| {
         RuntimeError::InvalidConfig(
@@ -331,14 +324,32 @@ pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeEr
     })
 }
 
+/// Writes `text` as the `io.toml` at `path` while the stored text still has `expected_revision`,
+/// with its redacted secrets restored from the stored text, and gives the written text's revision
+/// (specification 11, I/O configuration routes). The revision is checked first: a save at a stale
+/// revision is a conflict, even where its secrets cannot be restored from the text stored since.
 pub(super) fn write_io_config_file(
     path: &Path,
     text: &str,
-    expected_revision: Option<&str>,
+    expected_revision: &str,
 ) -> Result<String, RuntimeError> {
-    let stored = fs::read_to_string(path).unwrap_or_default();
+    let _serialized = io_config_saves();
+    let stored = read_stored_text(path)?;
+    check_revision(&stored, Some(expected_revision))?;
     let restored = io_secrets::restore(text, &stored)?;
-    write_config_file(path, &restored, expected_revision, |_| Ok(()))
+    write_config_file(path, &restored, Some(expected_revision), |_| Ok(()))
+}
+
+/// The text stored at `path`, or the empty text where there is no file. A file that is there but
+/// cannot be read is an error, so that no write names the empty text's revision and replaces it.
+pub(super) fn read_stored_text(path: &Path) -> Result<String, RuntimeError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(RuntimeError::InvalidConfig(
+            format!("failed to read '{}': {error}", path.display()).into(),
+        )),
+    }
 }
 
 pub(super) fn write_config_file(
@@ -347,8 +358,17 @@ pub(super) fn write_config_file(
     expected_revision: Option<&str>,
     validator: fn(&str) -> Result<(), RuntimeError>,
 ) -> Result<String, RuntimeError> {
-    let current_text = fs::read_to_string(path).unwrap_or_default();
-    let current_revision = text_revision(current_text.as_str());
+    let current_text = read_stored_text(path)?;
+    check_revision(&current_text, expected_revision)?;
+    validator(text)?;
+    atomic_write_text(path, text)?;
+    Ok(text_revision(text))
+}
+
+/// Refuses a write whose expected revision is not the revision of `current_text`, as a conflict
+/// that names the current revision. A blank or absent expected revision is not checked.
+fn check_revision(current_text: &str, expected_revision: Option<&str>) -> Result<(), RuntimeError> {
+    let current_revision = text_revision(current_text);
     if let Some(expected) = expected_revision
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -358,9 +378,7 @@ pub(super) fn write_config_file(
             format!("conflict: {current_revision}").into(),
         ));
     }
-    validator(text)?;
-    atomic_write_text(path, text)?;
-    Ok(text_revision(text))
+    Ok(())
 }
 
 pub(super) fn normalize_st_relative_path(path: &str) -> Result<PathBuf, RuntimeError> {

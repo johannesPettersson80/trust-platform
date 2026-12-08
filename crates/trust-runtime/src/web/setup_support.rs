@@ -180,6 +180,61 @@ pub(super) fn load_io_config(
     })
 }
 
+/// The revision of a configuration text: its lowercase hexadecimal SHA-256 (specification 11, I/O
+/// configuration routes).
+pub(super) fn text_revision(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    let digest = hasher.finalize();
+    hex::encode(digest)
+}
+
+/// The revision of the I/O configuration of the project at `bundle_root`: the revision of its
+/// `io.toml` text, or of the empty text where it has none. A file that is there but cannot be read
+/// has no revision, so that no save names one and writes over it (specification 11, I/O
+/// configuration routes).
+pub(super) fn io_config_revision(bundle_root: &Option<PathBuf>) -> Result<String, RuntimeError> {
+    let io_path = default_bundle_root(bundle_root).join("io.toml");
+    let text = match std::fs::read_to_string(&io_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(RuntimeError::InvalidConfig(
+                format!("failed to read io.toml: {error}").into(),
+            ));
+        }
+    };
+    Ok(text_revision(&text))
+}
+
+/// Serializes the saves of an I/O configuration, so that a save that checks a revision is never
+/// overtaken between its check and its write by another save of this runtime.
+pub(super) fn io_config_saves() -> std::sync::MutexGuard<'static, ()> {
+    static SAVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Saves `payload` while the project's `io.toml` still has `expected_revision`, and gives the save's
+/// message and the revision of the text that it wrote. A stale revision is refused as `conflict:
+/// <current revision>`, and nothing is written (specification 11, I/O configuration routes).
+pub(super) fn save_io_config_at_revision(
+    bundle_root: &Option<PathBuf>,
+    payload: &IoConfigRequest,
+    expected_revision: &str,
+) -> Result<(String, String), RuntimeError> {
+    let _serialized = io_config_saves();
+    let current = io_config_revision(bundle_root)?;
+    if expected_revision != current {
+        return Err(RuntimeError::ControlError(
+            format!("conflict: {current}").into(),
+        ));
+    }
+    let (message, written) = write_io_config(bundle_root, payload)?;
+    Ok((message, text_revision(&written)))
+}
+
 /// The marker that stands for a stored secret in an I/O configuration answer (spec 11, §6.9.7).
 pub(super) const SECRET_MARKER: &str = "<redacted>";
 
@@ -287,6 +342,16 @@ pub(super) fn save_io_config(
     bundle_root: &Option<PathBuf>,
     payload: &IoConfigRequest,
 ) -> Result<String, RuntimeError> {
+    let _serialized = io_config_saves();
+    write_io_config(bundle_root, payload).map(|(message, _)| message)
+}
+
+/// Writes `payload` as the project's `io.toml`, or removes the file for the system configuration,
+/// and gives the save's message and the text now stored (empty where the file was removed).
+fn write_io_config(
+    bundle_root: &Option<PathBuf>,
+    payload: &IoConfigRequest,
+) -> Result<(String, String), RuntimeError> {
     let project_root = default_bundle_root(bundle_root);
     let io_path = project_root.join("io.toml");
     let use_system = payload.use_system_io.unwrap_or(false);
@@ -296,7 +361,10 @@ pub(super) fn save_io_config(
                 RuntimeError::ControlError(format!("failed to remove io.toml: {err}").into())
             })?;
         }
-        return Ok("✓ Using system I/O config. Restart the runtime to apply.".to_string());
+        return Ok((
+            "✓ Using system I/O config. Restart the runtime to apply.".to_string(),
+            String::new(),
+        ));
     }
 
     let mut payload = payload.clone();
@@ -305,10 +373,13 @@ pub(super) fn save_io_config(
     let safe_state = payload.safe_state.clone().unwrap_or_default();
     let io_text = render_io_toml(drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;
-    std::fs::write(&io_path, io_text).map_err(|err| {
+    std::fs::write(&io_path, &io_text).map_err(|err| {
         RuntimeError::ControlError(format!("failed to write io.toml: {err}").into())
     })?;
-    Ok("✓ I/O config saved. Restart the runtime to apply.".to_string())
+    Ok((
+        "✓ I/O config saved. Restart the runtime to apply.".to_string(),
+        io_text,
+    ))
 }
 
 pub(super) fn render_io_toml(
