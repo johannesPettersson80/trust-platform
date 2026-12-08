@@ -491,6 +491,11 @@ pub trait IoDriver: Send {
 
 Multiple drivers may be composed (e.g., fieldbus + simulated I/O). The resource scheduler owns the driver(s) and invokes them at cycle boundaries.
 
+An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
+configured, but the runtime does not start it, and neither its start nor
+`trust-runtime validate` checks the driver's parameters. An entry without
+`enabled` is enabled. The `driver` and `params` form names one enabled driver.
+
 Composed drivers retain their configured order. On a successful boundary, each
 driver reached by the composition receives exactly one input-read attempt
 before task execution and one output-write attempt after task execution. An
@@ -8480,6 +8485,25 @@ value that it restores is then left out with the other empty values. (8 December
 `password`, which the driver's rules refuse, so `trust-runtime validate` refused
 the project, and every later save that kept the redacted password was refused as
 a changed authentication context.)
+
+A save through the routes that take the configuration as structured drivers
+(`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
+saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
+disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
+gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
+runtime's answer as it gives it, so a driver of a runtime that gives no
+`enabled` has none. A driver of a save that names `enabled` is
+written as it names it. A driver that names none keeps the `enabled` of its
+stored driver: the stored driver of the same name, compared without surrounding
+spaces and ASCII-case-insensitively, at the same place among the drivers of
+that name, the first with the first. A save in the `driver` and `params` form
+pairs its one driver in the same way. A driver without a stored driver is new,
+and enabled. A disabled driver is written as an `[[io.drivers]]` entry with
+`enabled = false`; a configuration of one enabled driver is written in the
+`driver` and `params` form. Only enabled drivers are checked by their rules, as
+above. (8 December 2026, checklist G529: a read gave no `enabled` and every save
+wrote each driver enabled, so a save from Hardware or Settings started a
+disabled driver at the runtime's next start.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

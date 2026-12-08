@@ -43,6 +43,19 @@ drivers = [
 ]
 ```
 
+Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
+`enabled = false` stays in the file, but the runtime does not start that
+driver, and neither its start nor `trust-runtime validate` checks the driver's
+parameters. Devices & Connections' **Disable** writes it. An entry without
+`enabled` is enabled:
+
+```toml
+[[io.drivers]]
+name = "modbus-tcp"
+enabled = false
+params = { address = "192.168.10.5:502", unit_id = 3 }
+```
+
 Selection rules:
 
 | Condition | Requirement |

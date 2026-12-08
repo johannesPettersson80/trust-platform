@@ -53,6 +53,7 @@ fn driver(name: &str, params: Option<serde_json::Value>) -> IoDriverConfigReques
     IoDriverConfigRequest {
         name: name.to_string(),
         params,
+        enabled: None,
     }
 }
 
@@ -112,7 +113,7 @@ fn explicit_driver_list_takes_precedence_over_legacy_driver() {
         Some(json!({"ignored": true})),
         Some(vec![driver("first", None), driver("second", None)]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(
         configs
             .iter()
@@ -125,7 +126,7 @@ fn explicit_driver_list_takes_precedence_over_legacy_driver() {
 #[test]
 fn empty_driver_list_is_rejected_even_when_legacy_driver_exists() {
     let payload = request(Some("legacy"), None, Some(Vec::new()));
-    assert!(driver_configs_from_payload(&payload)
+    assert!(driver_configs_from_payload(&payload, &[])
         .unwrap_err()
         .to_string()
         .contains("io.drivers must contain at least one driver"));
@@ -141,7 +142,7 @@ fn driver_names_are_trimmed_and_all_entries_are_enabled() {
             driver(" simulated ", None),
         ]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(configs[0].name.as_str(), "loopback");
     assert_eq!(configs[1].name.as_str(), "simulated");
     assert!(configs.iter().all(|config| config.enabled));
@@ -154,14 +155,14 @@ fn blank_driver_name_is_rejected_with_its_index() {
         None,
         Some(vec![driver("ok", None), driver(" \t ", None)]),
     );
-    let error = driver_configs_from_payload(&payload).expect_err("blank name");
+    let error = driver_configs_from_payload(&payload, &[]).expect_err("blank name");
     assert!(error.to_string().contains("io.drivers[1].name"));
 }
 
 #[test]
 fn omitted_driver_params_default_to_empty_table() {
     let payload = request(None, None, Some(vec![driver("loopback", None)]));
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert!(configs[0].params.as_table().expect("table").is_empty());
 }
 
@@ -175,7 +176,7 @@ fn driver_params_preserve_nested_object() {
             Some(json!({"mode": "sine", "nested": {"rate": 2}})),
         )]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(configs[0].params["mode"].as_str(), Some("sine"));
     assert_eq!(configs[0].params["nested"]["rate"].as_integer(), Some(2));
 }
@@ -184,36 +185,41 @@ fn driver_params_preserve_nested_object() {
 fn non_object_driver_params_are_rejected() {
     for params in [json!(null), json!(17), json!("text"), json!([1, 2])] {
         let payload = request(None, None, Some(vec![driver("loopback", Some(params))]));
-        assert!(driver_configs_from_payload(&payload).is_err());
+        assert!(driver_configs_from_payload(&payload, &[]).is_err());
     }
 }
 
 #[test]
 fn legacy_driver_requires_trimmed_nonempty_name() {
-    assert!(driver_configs_from_payload(&request(None, None, None)).is_err());
-    assert!(driver_configs_from_payload(&request(Some(" \t "), None, None)).is_err());
+    assert!(driver_configs_from_payload(&request(None, None, None), &[]).is_err());
+    assert!(driver_configs_from_payload(&request(Some(" \t "), None, None), &[]).is_err());
     let configs =
-        driver_configs_from_payload(&request(Some(" loopback "), None, None)).expect("driver");
+        driver_configs_from_payload(&request(Some(" loopback "), None, None), &[]).expect("driver");
     assert_eq!(configs[0].name.as_str(), "loopback");
 }
 
 #[test]
 fn legacy_driver_params_must_be_object() {
-    assert!(
-        driver_configs_from_payload(&request(Some("loopback"), Some(json!([1, 2])), None)).is_err()
-    );
+    assert!(driver_configs_from_payload(
+        &request(Some("loopback"), Some(json!([1, 2])), None),
+        &[]
+    )
+    .is_err());
 }
 
 #[test]
 fn io_toml_renderer_preserves_driver_and_safe_state_order() {
-    let configs = driver_configs_from_payload(&request(
-        None,
-        None,
-        Some(vec![driver("loopback", None), driver("simulated", None)]),
-    ))
+    let configs = driver_configs_from_payload(
+        &request(
+            None,
+            None,
+            Some(vec![driver("loopback", None), driver("simulated", None)]),
+        ),
+        &[],
+    )
     .expect("drivers");
     let text = render_io_toml(
-        configs,
+        &configs,
         vec![
             IoSafeStateEntry {
                 address: "%QX0.0".to_string(),
@@ -256,14 +262,17 @@ fn safe_state_value_projection_covers_boolean_integer_and_bit_string_widths() {
 #[test]
 fn io_response_uses_first_driver_as_legacy_projection() {
     let text = render_io_toml(
-        driver_configs_from_payload(&request(
-            None,
-            None,
-            Some(vec![
-                driver("loopback", Some(json!({"first": true}))),
-                driver("simulated", Some(json!({"second": true}))),
-            ]),
-        ))
+        &driver_configs_from_payload(
+            &request(
+                None,
+                None,
+                Some(vec![
+                    driver("loopback", Some(json!({"first": true}))),
+                    driver("simulated", Some(json!({"second": true}))),
+                ]),
+            ),
+            &[],
+        )
         .expect("drivers"),
         Vec::new(),
     );
@@ -282,7 +291,7 @@ fn io_response_uses_first_driver_as_legacy_projection() {
 fn project_io_file_takes_precedence_in_load_response() {
     let fixture = TempProject::new("load-project");
     let text = render_io_toml(
-        driver_configs_from_payload(&request(Some("loopback"), None, None)).expect("driver"),
+        &driver_configs_from_payload(&request(Some("loopback"), None, None), &[]).expect("driver"),
         Vec::new(),
     );
     fixture.write("io.toml", &text);

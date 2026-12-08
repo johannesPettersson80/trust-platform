@@ -57,6 +57,10 @@ pub(super) struct IdeIoConfigWriteRequest {
 pub(super) struct IoDriverConfigRequest {
     pub(super) name: String,
     pub(super) params: Option<serde_json::Value>,
+    /// Whether the runtime starts the driver; a driver that names none keeps the flag of its
+    /// stored driver (specification 11, I/O configuration routes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) enabled: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -74,6 +78,11 @@ pub(super) struct IoConfigResponse {
 pub(super) struct IoDriverConfigResponse {
     pub(super) name: String,
     pub(super) params: serde_json::Value,
+    /// Whether the runtime starts the driver (`enabled` of its `[[io.drivers]]` entry). A read
+    /// gives it for every driver; the runtime-cloud proxy passes on a remote runtime's answer that
+    /// gives none without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
