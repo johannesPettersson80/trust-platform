@@ -155,6 +155,34 @@ impl IoDriverRegistry {
         (entry.validate)(params)
     }
 
+    /// Checks `params` by the rules of the driver `driver` as [`IoDriverRegistry::validate`] does,
+    /// but opens no file that they name, as a chip reads them: the runtime reads an MQTT driver's
+    /// TLS files where it runs, with paths that may be relative to the folder it runs in
+    /// (specification 11, I/O configuration routes). Every other driver's check opens nothing.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`.
+    pub(crate) fn validate_text(
+        &self,
+        driver: &str,
+        params: &toml::Value,
+    ) -> Result<(), RuntimeError> {
+        if is_none_driver(driver) {
+            return Ok(());
+        }
+        let entry = self
+            .entries
+            .get(&normalize_name(SmolStr::new(driver)))
+            .ok_or_else(|| {
+                RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
+            })?;
+        if entry.canonical == "mqtt" {
+            return MqttIoDriver::read_params(params).map(drop);
+        }
+        (entry.validate)(params)
+    }
+
     pub fn build(
         &self,
         driver: &str,

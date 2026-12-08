@@ -7,7 +7,7 @@ pub(super) fn check(
     requested: &toml::Value,
     stored: Option<&toml::Value>,
 ) -> Result<(), RuntimeError> {
-    if !has_retained_secret(requested) {
+    if !keeps_stored_credential(requested, stored) {
         return Ok(());
     }
     let denied = || {
@@ -32,13 +32,24 @@ pub(super) fn check(
     }
 }
 
-fn has_retained_secret(value: &toml::Value) -> bool {
+/// Whether `value` keeps a credential of `stored`: a secret-valued parameter that comes back as
+/// the marker, where the value stored at the same place is not the empty string. A marker that
+/// stands for an empty stored secret keeps no credential, so it needs no unchanged context
+/// (specification 11, I/O configuration routes); one with nothing stored is refused where it is
+/// restored.
+fn keeps_stored_credential(value: &toml::Value, stored: Option<&toml::Value>) -> bool {
     match value {
         toml::Value::Table(table) => table.iter().any(|(key, child)| {
-            (crate::security::is_secret_param_key(key) && child.as_str() == Some(SECRET_MARKER))
-                || has_retained_secret(child)
+            let kept = stored.and_then(|stored| stored.get(key));
+            if crate::security::is_secret_param_key(key) && child.as_str() == Some(SECRET_MARKER) {
+                kept.and_then(toml::Value::as_str) != Some("")
+            } else {
+                keeps_stored_credential(child, kept)
+            }
         }),
-        toml::Value::Array(values) => values.iter().any(has_retained_secret),
+        toml::Value::Array(values) => values.iter().enumerate().any(|(index, child)| {
+            keeps_stored_credential(child, stored.and_then(|stored| stored.get(index)))
+        }),
         _ => false,
     }
 }

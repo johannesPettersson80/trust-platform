@@ -328,6 +328,8 @@ pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeEr
 /// with its redacted secrets restored from the stored text, and gives the written text's revision
 /// (specification 11, I/O configuration routes). The revision is checked first: a save at a stale
 /// revision is a conflict, even where its secrets cannot be restored from the text stored since.
+/// Each driver is then applied as a connection form applies it: without its empty optional
+/// values, and checked by its own rules, so that nothing the runtime refuses is written.
 pub(super) fn write_io_config_file(
     path: &Path,
     text: &str,
@@ -337,7 +339,8 @@ pub(super) fn write_io_config_file(
     let stored = read_stored_text(path)?;
     check_revision(&stored, Some(expected_revision))?;
     let restored = io_secrets::restore(text, &stored)?;
-    write_config_file(path, &restored, Some(expected_revision), |_| Ok(()))
+    let applied = io_form_save::apply_text(&restored)?;
+    write_config_file(path, &applied, Some(expected_revision), |_| Ok(()))
 }
 
 /// The text stored at `path`, or the empty text where there is no file. A file that is there but

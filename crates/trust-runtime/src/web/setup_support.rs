@@ -369,7 +369,10 @@ fn write_io_config(
 
     let mut payload = payload.clone();
     keep_stored_secrets(&mut payload, load_io_config(bundle_root).ok().as_ref())?;
-    let drivers = driver_configs_from_payload(&payload)?;
+    let mut drivers = driver_configs_from_payload(&payload)?;
+    // A form's empty optional values are left out and each driver is checked by its own rules, so
+    // that nothing the runtime refuses is written (specification 11, I/O configuration routes).
+    io_form_save::apply_drivers(&mut drivers)?;
     let safe_state = payload.safe_state.clone().unwrap_or_default();
     let io_text = render_io_toml(drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;

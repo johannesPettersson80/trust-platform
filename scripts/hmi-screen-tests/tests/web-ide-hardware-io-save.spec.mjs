@@ -180,16 +180,16 @@ test("a module's change saves io.toml at the revision Hardware read and keeps th
   try {
     await showHardware(page);
     const inspector = await openModuleEditor(page, "mqtt");
-    const answer = await setBroker(page, inspector, "10.0.0.9:1883");
+    const answer = await setBroker(page, inspector, "127.0.0.1:1889");
     expect(answer.status()).toBe(200);
     expect(answer.request().postDataJSON().expected_revision).toMatch(/^[0-9a-f]{64}$/);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.9:1883", "line2/in");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1889", "line2/in");
 
     // The next change names the revision that the first save gave: it is no conflict.
-    const next = await setBroker(page, inspector, "10.0.0.10:1883");
+    const next = await setBroker(page, inspector, "127.0.0.1:1890");
     expect(next.status()).toBe(200);
     expect(next.request().postDataJSON().expected_revision).toBe((await answer.json()).result.revision);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.10:1883", "line2/in");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1890", "line2/in");
   } finally {
     await restoreIoToml(page, original);
   }
@@ -203,13 +203,13 @@ test("a module's change over an io.toml changed since Hardware read it is refuse
     await showHardware(page);
     await recordToasts(page);
     // Another writer changes the broker and the MQTT topic after Hardware read the configuration.
-    const changed = STORED.replace('broker = "127.0.0.1:1883"', 'broker = "10.0.0.7:1883"').replace(
+    const changed = STORED.replace('broker = "127.0.0.1:1883"', 'broker = "127.0.0.1:1887"').replace(
       'topic_in = "line2/in"',
       'topic_in = "line2/in-b"',
     );
     await anotherWriterWrites(page, changed);
     let inspector = await openModuleEditor(page, "mqtt");
-    const refused = await setBroker(page, inspector, "10.0.0.9:1883");
+    const refused = await setBroker(page, inspector, "127.0.0.1:1889");
 
     // The runtime refuses the save as a conflict, and the other writer's change stays. Before
     // checklist G519 Hardware sent the save again to the runtime's other I/O route, which wrote it.
@@ -219,40 +219,22 @@ test("a module's change over an io.toml changed since Hardware read it is refuse
 
     // Hardware reads the configuration again: its MQTT module shows the other writer's broker.
     await page.waitForFunction(
-      () => !hwState.hydrating && hwState.modules.some((module) => module.params?.broker === "10.0.0.7:1883"),
+      () => !hwState.hydrating && hwState.modules.some((module) => module.params?.broker === "127.0.0.1:1887"),
       null,
       { timeout: 20_000 },
     );
     inspector = await openModuleEditor(page, "mqtt");
-    await expect(inspector.locator('[data-hw-param="broker"]')).toHaveValue("10.0.0.7:1883");
+    await expect(inspector.locator('[data-hw-param="broker"]')).toHaveValue("127.0.0.1:1887");
     await page.screenshot({ path: test.info().outputPath("hardware-after-a-conflict.png") });
 
     // The next change is saved at the revision read again, with the other writer's topic.
-    const saved = await setBroker(page, inspector, "10.0.0.9:1883");
+    const saved = await setBroker(page, inspector, "127.0.0.1:1889");
     expect(saved.status()).toBe(200);
-    await expectBothDriversAndTheSafeState(page, "10.0.0.9:1883", "line2/in-b");
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1889", "line2/in-b");
   } finally {
     await restoreIoToml(page, original);
   }
 });
-
-/** Line 2's drive alone: a configuration without credentials. Hardware writes an MQTT module's empty
- * password into io.toml, and the runtime then refuses a later save that keeps it (checklist G527),
- * which is not what the test below is about. */
-const DRIVE_ONLY = `# Line 2's drive.
-[[io.drivers]]
-name = "modbus-tcp"
-
-[io.drivers.params]
-address = "127.0.0.1:1502"
-unit_id = 1
-timeout_ms = 500
-on_error = "fault"
-
-[[io.safe_state]]
-address = "%QX0.0"
-value = "FALSE"
-`;
 
 /** Shows Settings' Communication category, which holds the drivers' fields, once Settings has loaded
  * the project's configuration. */
@@ -268,7 +250,7 @@ async function showCommunicationSettings(page) {
 test("after Hardware saves io.toml, Settings shows what is stored and its next save keeps it", async ({ page }) => {
   await openIde(page);
   const original = (await ioToml(page)).content;
-  await anotherWriterWrites(page, DRIVE_ONLY);
+  await anotherWriterWrites(page, STORED);
   try {
     // Settings reads the configuration first. The IDE connects to its runtime as it starts, and
     // Settings loads again on that connection while it is shown, so it is opened after it.
@@ -278,7 +260,10 @@ test("after Hardware saves io.toml, Settings shows what is stored and its next s
     await showCommunicationSettings(page);
     await expect(page.locator('[data-settings-key="io.modbus.address"]')).toHaveValue("127.0.0.1:1502");
 
-    // Hardware changes the drive's address.
+    // Hardware changes the drive's address. Its MQTT module, a broker without credentials, sends its
+    // form's empty client identifier, user name and password, and the save leaves them out (checklist
+    // G527): a user name may not be empty, so until G527 the project was one that the runtime refused,
+    // and Settings' next save was refused.
     await showHardware(page);
     const inspector = await openModuleEditor(page, "modbus-tcp");
     const answer = page.waitForResponse(
@@ -288,22 +273,26 @@ test("after Hardware saves io.toml, Settings shows what is stored and its next s
     await address.fill("127.0.0.1:1503");
     await address.press("Tab");
     expect((await answer).status()).toBe(200);
+    const afterHardware = (await ioToml(page)).content;
+    expect(afterHardware).toContain('address = "127.0.0.1:1503"');
+    expect(afterHardware).not.toMatch(/^(client_id|username|password) = /m);
 
-    // Settings shows Hardware's address, and its change of the timeout keeps it: Settings read the
+    // Settings shows Hardware's address, and its change of the MQTT topic keeps it: Settings read the
     // configuration again, so its save names the stored revision and is no conflict. A Settings that
     // kept its first copy showed the address that it had read first, and its save was refused.
     await recordToasts(page);
     await showCommunicationSettings(page);
     await expect(page.locator('[data-settings-key="io.modbus.address"]')).toHaveValue("127.0.0.1:1503");
-    const timeout = page.locator('[data-settings-key="io.modbus.timeout_ms"]');
-    await timeout.fill("750");
-    await timeout.blur();
-    await expectToast(page, /^(Saved|Failed to save) Modbus Timeout/);
+    const topic = page.locator('[data-settings-key="io.mqtt.topic_in"]');
+    await topic.fill("line2/in-c");
+    await topic.blur();
+    await expectToast(page, /^(Saved|Failed to save) MQTT Topic In/);
     await page.screenshot({ path: test.info().outputPath("settings-after-a-hardware-save.png") });
-    expect(await page.evaluate(() => window.toasts)).toContainEqual("Saved Modbus Timeout (ms)");
+    expect(await page.evaluate(() => window.toasts)).toContainEqual("Saved MQTT Topic In");
     const { content } = await ioToml(page);
     expect(content).toContain('address = "127.0.0.1:1503"');
-    expect(content).toContain("timeout_ms = 750");
+    expect(content).toContain('topic_in = "line2/in-c"');
+    expect(content).not.toMatch(/^(client_id|username|password) = /m);
     expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);
   } finally {
     await restoreIoToml(page, original);

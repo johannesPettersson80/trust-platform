@@ -6,7 +6,7 @@ use smol_str::SmolStr;
 
 use crate::config::IoDriverConfig;
 use crate::error::RuntimeError;
-use crate::io::IoDriverRegistry;
+use crate::io::{strip_empty_optional_values, IoDriverRegistry};
 
 use super::contract::COMM_SCHEMA_VERSION;
 use super::schema::{
@@ -771,35 +771,6 @@ pub(super) fn json_to_toml(value: &serde_json::Value) -> toml::Value {
                 table.insert(key.clone(), json_to_toml(value));
             }
             toml::Value::Table(table)
-        }
-    }
-}
-
-pub(super) fn strip_empty_optional_values(value: &mut toml::Value) {
-    let Some(table) = value.as_table_mut() else {
-        return;
-    };
-    let optional_empty = [
-        "client_id",
-        "username",
-        "password",
-        "tls_ca_path",
-        "tls_client_cert_path",
-        "tls_client_key_path",
-        "auth_token",
-        "host_group",
-        "note",
-        "vendor_name",
-        "product_code",
-        "revision",
-    ];
-    for field in optional_empty {
-        let remove = table
-            .get(field)
-            .and_then(toml::Value::as_str)
-            .is_some_and(|value| value.trim().is_empty());
-        if remove {
-            table.remove(field);
         }
     }
 }

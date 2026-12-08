@@ -5,6 +5,16 @@ driven to a safe value on fault/watchdog handling.
 
 Unknown fields are rejected.
 
+The Web IDE's Hardware and Settings tabs write this file for you, as Devices &
+Connections in VS Code does. Their saves leave out a driver's empty optional
+fields, such as an MQTT driver's empty client identifier, user name and
+password (an empty password beside a user name stays), and check each enabled
+driver by its own rules. A save that a rule
+refuses writes nothing and shows the driver's message, such as
+`mqtt: keep_alive_s: …`. A Web IDE save does not open the files that a driver
+names, such as an MQTT driver's certificates: `trust-runtime validate` and the
+runtime's start read them where the runtime runs.
+
 ## Two Supported Shapes
 
 ### `[io]`
@@ -154,6 +164,14 @@ first message, is older; use it for a topic that publishes cyclically, such as
 a heartbeat. A
 stale input, a lost or refused session and a payload that does not convert
 follow `on_error` (`fault` by default, `warn` or `ignore`).
+
+A broker that requires a login takes `username` and `password`, which are given
+together: the user name is a non-empty text without U+0000, and each is at most
+65,535 bytes. A broker that takes a user name alone gets `password = ""`, and a
+broker without a login takes neither key. Without `client_id`
+the runtime names its session itself (`trust-runtime-<process id>` on a
+computer); an empty `client_id` written in the file asks the broker to assign
+one, which a broker may refuse (MQTT 3.1.1, MQTT-3.1.3-6).
 
 Remote plaintext brokers are rejected unless `allow_insecure_remote = true` is
 set explicitly for a test or development exception. Production remote brokers

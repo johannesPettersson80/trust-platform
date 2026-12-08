@@ -151,6 +151,53 @@ fn unknown_driver_requires_the_complete_original_projection() {
     check("custom", &modified, Some(&stored)).unwrap();
 }
 
+/// A marker that stands for an empty stored secret keeps no credential, so the save needs no
+/// unchanged authentication context (specification 11, I/O configuration routes): Hardware's
+/// MQTT driver without credentials, whose stored empty password every read gives as the marker,
+/// is saved with a changed topic, and with a changed broker. The driver's rules refuse its stored
+/// empty user name, and until checklist G527 the save was refused as a changed authentication
+/// context. For any driver, a marker for a stored secret that is not empty still needs the stored
+/// context.
+#[test]
+fn a_marker_for_an_empty_stored_secret_keeps_no_credential() {
+    let stored: toml::Value = toml::from_str(
+        "broker='127.0.0.1:1883'\nclient_id=''\nusername=''\npassword=''\ntopic_in='line2/in'",
+    )
+    .unwrap();
+    let mut requested = projected(&stored);
+    assert_eq!(
+        requested.get("password").and_then(toml::Value::as_str),
+        Some(SECRET_MARKER)
+    );
+    requested
+        .as_table_mut()
+        .unwrap()
+        .insert("topic_in".into(), toml::Value::String("line2/in-c".into()));
+    check("mqtt", &requested, Some(&stored)).unwrap();
+    requested.as_table_mut().unwrap().insert(
+        "broker".into(),
+        toml::Value::String("127.0.0.1:1884".into()),
+    );
+    check("mqtt", &requested, Some(&stored)).unwrap();
+
+    // Any driver: a marker for a token that is stored keeps it, so a changed broker is refused,
+    // and one for an empty stored token keeps nothing.
+    for (token, kept) in [("private-value", true), ("", false)] {
+        let stored: toml::Value =
+            toml::from_str(&format!("broker='original'\ntoken='{token}'")).unwrap();
+        let mut moved = projected(&stored);
+        moved
+            .as_table_mut()
+            .unwrap()
+            .insert("broker".into(), toml::Value::String("other".into()));
+        assert_eq!(
+            check("custom", &moved, Some(&stored)).is_err(),
+            kept,
+            "token '{token}'"
+        );
+    }
+}
+
 struct TempDirectory(std::path::PathBuf);
 
 impl TempDirectory {
