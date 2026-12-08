@@ -209,6 +209,13 @@ pub(super) struct IdeHoverRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct IdeDocumentHighlightRequest {
+    pub(super) path: String,
+    pub(super) content: Option<String>,
+    pub(super) position: IdePositionRequest,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct IdeCompletionRequest {
     pub(super) path: String,
     pub(super) content: Option<String>,
@@ -224,19 +231,22 @@ pub(super) struct IdeReferencesRequest {
     pub(super) include_declaration: Option<bool>,
 }
 
+/// The body of `POST /api/ide/rename`: Rename symbol runs on the saved files, so it carries the
+/// open tabs that still hold unsaved changes instead of a text of its own (specification 11,
+/// 6.8.1e).
 #[derive(Debug, Deserialize)]
 pub(super) struct IdeRenameRequest {
     pub(super) path: String,
-    pub(super) content: Option<String>,
     pub(super) position: IdePositionRequest,
     pub(super) new_name: String,
+    #[serde(default)]
+    pub(super) unsaved: Vec<super::ide::UnsavedTab>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct IdeFrontendTelemetryRequest {
     pub(super) bootstrap_failures: Option<u64>,
     pub(super) analysis_timeouts: Option<u64>,
-    pub(super) worker_restarts: Option<u64>,
     pub(super) autosave_failures: Option<u64>,
 }
 

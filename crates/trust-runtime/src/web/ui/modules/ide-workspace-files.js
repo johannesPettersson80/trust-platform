@@ -415,7 +415,33 @@ async function loadTab(path) {
     dirty: draft !== null && draft !== snapshot.content,
     readOnly: Boolean(snapshot.read_only),
   });
-  syncDocumentsToWasm();
+}
+
+/** Shows in the open tab of `path`, when there is one, the text and the version that its file holds
+ * now, which the runtime wrote (Rename symbol; specification 11, 6.8.1e). The tab's next save
+ * names that version. The editor keeps its cursor and scroll position. */
+async function reloadTab(path) {
+  const tab = state.openTabs.get(path);
+  if (!tab || tab.dirty) {
+    // Keys typed in the tab while the rename was under way stay in it: its next save meets the
+    // runtime's write as a conflict, as a change made outside the tab does.
+    return;
+  }
+  const snapshot = await apiJson(`/api/ide/file?path=${encodeURIComponent(path)}`, {
+    method: "GET",
+    headers: apiHeaders(),
+  });
+  // The tab holds no unsaved changes, so it has no draft and stays marked as saved.
+  tab.version = Number(snapshot.version);
+  tab.savedContent = snapshot.content;
+  tab.content = snapshot.content;
+  if (path === state.activePath && state.editorView) {
+    const view = state.editorView.saveViewState();
+    setEditorContent(snapshot.content);
+    state.editorView.restoreViewState(view);
+  } else {
+    syncSecondaryEditor();
+  }
 }
 
 async function openFile(path, {targetPane} = {}) {

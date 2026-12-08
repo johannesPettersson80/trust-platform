@@ -289,19 +289,14 @@ async function gotoDefinitionAtCursor() {
     setStatus("Go to definition is available for .st files.");
     return;
   }
-  syncDocumentsToWasm();
-  if (!wasmClient) {
-    setStatus("WASM analysis not available.");
-    return;
-  }
-  const result = await wasmClient.definition(tab.path, position);
-  if (!result || !result.uri) {
+  const result = await askAnalysis("definition", tab, {position});
+  if (!result || !result.path) {
     setStatus("Definition not found.");
     return;
   }
-  await openFile(result.uri);
+  await openFile(result.path);
   jumpToRange(result.range);
-  setStatus(`Definition: ${result.uri}`);
+  setStatus(`Definition: ${result.path}`);
 }
 
 async function refreshReferencesAtPosition(position, {quiet = false} = {}) {
@@ -311,13 +306,7 @@ async function refreshReferencesAtPosition(position, {quiet = false} = {}) {
     renderReferences(state.references);
     return [];
   }
-  syncDocumentsToWasm();
-  if (!wasmClient) {
-    state.references = [];
-    renderReferences(state.references);
-    return [];
-  }
-  const result = await wasmClient.references(tab.path, position, true);
+  const result = await askAnalysis("references", tab, {position, include_declaration: true});
   state.references = Array.isArray(result) ? result : [];
   renderReferences(state.references);
   if (!quiet) {
@@ -351,6 +340,34 @@ async function findReferencesAtCursor() {
   await refreshReferencesAtPosition(position, {quiet: false});
 }
 
+// Renames the symbol at the cursor in every file of the project through the runtime. Rename symbol
+// runs on the saved files, as a task does: the open tabs are saved first, and the runtime renames
+// nothing while one of them still holds other text than its file. The editor takes no keys while
+// the rename is under way; then each open tab of a written file shows the file as written
+// (specification 11, 6.8.1e; checklist G505b). A failure shows in the status line, from the
+// command palette as from F2.
+/** Reads each open tab of `paths` again from the runtime, one after another; returns the paths whose read failed. */
+async function reloadTabs(paths) {
+  const failed = [];
+  for (const path of paths) {
+    try {
+      await reloadTab(path);
+    } catch (error) {
+      console.warn(`[ide] ${path} was not read again:`, error);
+      failed.push(path);
+    }
+  }
+  return failed;
+}
+
+/** The status line's note on the tabs of `paths`, which still show their files as before. */
+function notReloadedNote(paths) {
+  if (paths.length === 0) {
+    return "";
+  }
+  return ` ${paths.join(", ")} could not be read again: close and reopen ${paths.length === 1 ? "its tab" : "their tabs"} before editing.`;
+}
+
 async function renameSymbolAtCursor() {
   const tab = activeTab();
   const position = cursorPosition();
@@ -365,59 +382,47 @@ async function renameSymbolAtCursor() {
   if (!newName || !newName.trim()) {
     return;
   }
-  syncDocumentsToWasm();
-  if (!wasmClient) {
-    setStatus("WASM analysis not available.");
-    return;
-  }
-  const edits = await wasmClient.rename(tab.path, position, newName.trim());
-  if (!Array.isArray(edits) || edits.length === 0) {
-    setStatus("Rename produced no edits.");
-    return;
-  }
-  // Group edits by uri and apply them to open tabs
-  const editsByUri = new Map();
-  for (const edit of edits) {
-    if (!edit.uri) {
-      continue;
-    }
-    if (!editsByUri.has(edit.uri)) {
-      editsByUri.set(edit.uri, []);
-    }
-    editsByUri.get(edit.uri).push(edit);
-  }
-  const changedUris = new Set();
-  for (const [uri, fileEdits] of editsByUri) {
-    const existing = state.openTabs.get(uri);
-    if (!existing) {
-      continue;
-    }
-    // Apply edits in reverse order to preserve offsets
-    const sorted = fileEdits.sort((a, b) => {
-      const lineDiff = (b.range.start.line || 0) - (a.range.start.line || 0);
-      if (lineDiff !== 0) return lineDiff;
-      return (b.range.start.character || 0) - (a.range.start.character || 0);
+  try {
+    await flushDirtyTabs();
+    state.editorView?.updateOptions({readOnly: true});
+    const result = await apiJson("/api/ide/rename", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        path: tab.path,
+        position,
+        new_name: newName.trim(),
+        unsaved: unsavedTabs(),
+      }),
+      timeoutMs: RENAME_TIMEOUT_MS,
     });
-    let content = existing.content;
-    for (const edit of sorted) {
-      const startOffset = positionToContentOffset(content, edit.range.start);
-      const endOffset = positionToContentOffset(content, edit.range.end);
-      if (startOffset !== null && endOffset !== null) {
-        content = content.slice(0, startOffset) + edit.new_text + content.slice(endOffset);
-      }
+    const written = Array.isArray(result?.changed_files) ? result.changed_files : [];
+    const notReloaded = await reloadTabs(written.map((file) => file.path));
+    scheduleDiagnostics();
+    const places = Number(result?.edit_count || 0);
+    const renamed = written.length === 0
+      ? "The rename changed no file."
+      : `Renamed ${places} ${places === 1 ? "place" : "places"} in ${written.length} ${written.length === 1 ? "file" : "files"}.`;
+    setStatus(`${renamed}${notReloadedNote(notReloaded)}`);
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (!error?.unanswered) {
+      setStatus(`Rename failed: ${message}`);
+      return;
     }
-    existing.content = content;
-    existing.dirty = existing.content !== existing.savedContent;
-    changedUris.add(uri);
+    // The runtime may have renamed without its answer arriving: each open source tab shows its
+    // file as the runtime holds it now (specification 11, 6.8.1e).
+    const openSources = [...state.openTabs.keys()].filter((path) => isStructuredTextPath(path));
+    const notReloaded = await reloadTabs(openSources);
+    scheduleDiagnostics();
+    setStatus(
+      `Rename got no answer (${message}); the runtime may have renamed, so the open tabs show their files as saved now.${notReloadedNote(notReloaded)}`,
+    );
+  } finally {
+    state.editorView?.updateOptions({readOnly: !state.writeEnabled || Boolean(activeTab()?.readOnly)});
   }
-  renderTabs();
-  if (state.activePath && state.openTabs.has(state.activePath)) {
-    await switchTab(state.activePath, {preserveSelection: true});
-  }
-  syncDocumentsToWasm();
-  scheduleDiagnostics();
-  setStatus(`Rename applied across ${changedUris.size} file(s).`);
 }
+
 async function workspaceSearchFlow() {
   const query = await idePrompt("Workspace search query:");
   if (!query || !query.trim()) {

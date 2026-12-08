@@ -12,6 +12,8 @@ const IDE_PRESENCE_STORAGE_KEY = "trust.ide.presence.event";
 const IDE_PRESENCE_CLAIM_TTL_MS = 12_000;
 const API_DEFAULT_TIMEOUT_MS = 6_000;
 const ANALYSIS_TIMEOUT_MS = 3_000;
+// Rename symbol reads and writes every source file of the project, so its answer may take longer.
+const RENAME_TIMEOUT_MS = 30_000;
 const SESSION_EXPIRED_TEXT = "invalid or expired session";
 const ST_LANGUAGE_ID = "trust-st";
 const MONACO_MARKER_OWNER = "trust.ide";
@@ -32,7 +34,6 @@ let completionTriggerTimer = null;
 let cursorHoverPopupTimer = null;
 let documentHighlightDecorations = [];
 let documentHighlightTimer = null;
-let wasmClient = null;
 
 const state = {
   tabId: TAB_ID,
@@ -80,7 +81,6 @@ const state = {
   telemetry: {
     bootstrap_failures: 0,
     analysis_timeouts: 0,
-    worker_restarts: 0,
     autosave_failures: 0,
   },
   uiMode: "runtime",
@@ -938,8 +938,6 @@ async function bootstrap() {
     await bootstrapSession();
     await loadPresenceModel();
     await bootstrapFiles();
-    await initWasmAnalysis();
-    syncDocumentsToWasm();
     await pollHealth();
     scheduleHealthPoll();
     scheduleTelemetryFlush();

@@ -414,10 +414,10 @@ mod tests {
                     "message": "unused program 'Main'",
                 },
                 {
-                    // the editor's range of the name includes the space before it
+                    // the name `missing`, columns 8 to 14 of `p.x := missing;`
                     "path": main,
                     "line": 3,
-                    "column": 7,
+                    "column": 8,
                     "endLine": 3,
                     "endColumn": 15,
                     "severity": "error",
@@ -439,7 +439,7 @@ mod tests {
             out,
             format!(
                 "{main}:1:9: warning[W009]: unused program 'Main'\n\
-                 {main}:3:7: error[E101]: undefined identifier 'missing'\n"
+                 {main}:3:8: error[E101]: undefined identifier 'missing'\n"
             )
         );
         assert_eq!(

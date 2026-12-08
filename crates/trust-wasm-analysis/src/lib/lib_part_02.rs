@@ -3,6 +3,15 @@ impl BrowserAnalysisEngine {
         Self::default()
     }
 
+    /// Analyses the documents under `dialect`'s language rules, as the project's `vendor_profile`
+    /// selects them for its build (specification 14). The analysis starts again only when the
+    /// rules change.
+    pub fn set_dialect(&mut self, dialect: trust_hir::Dialect) {
+        if self.project.database().dialect() != dialect {
+            self.project.database_mut().set_dialect(dialect);
+        }
+    }
+
     pub fn replace_documents(
         &mut self,
         documents: Vec<DocumentInput>,

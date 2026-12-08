@@ -70,6 +70,17 @@ export function toolchainStatus(
   });
 }
 
+/** The `ensureToolchain` that runs now, if any. */
+let ensuring: Promise<boolean> | undefined;
+
+/**
+ * The toolchain check, and its install, that runs now, if any: a Start's wait for the Simulator's
+ * debug session does not count its time (specification 25 §5.10).
+ */
+export function runningToolchainCheck(): Promise<boolean> | undefined {
+  return ensuring;
+}
+
 /**
  * Before a build that needs the toolchain: installs it when none is installed, as specification 44
  * §4.6 has the extension do on the first build. Resolves whether a toolchain is there; a launch
@@ -78,6 +89,18 @@ export function toolchainStatus(
 export async function ensureToolchain(
   context: vscode.ExtensionContext
 ): Promise<boolean> {
+  const run = checkAndInstall(context);
+  ensuring = run;
+  try {
+    return await run;
+  } finally {
+    if (ensuring === run) {
+      ensuring = undefined;
+    }
+  }
+}
+
+async function checkAndInstall(context: vscode.ExtensionContext): Promise<boolean> {
   const status = await toolchainStatus(context);
   if (!status) {
     return false;
