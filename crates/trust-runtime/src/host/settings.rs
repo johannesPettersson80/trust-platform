@@ -40,6 +40,10 @@ pub struct RuntimeSettings {
     /// The address the web listener bound, once it is bound: with a configured port 0, the port
     /// the operating system chose (spec 11, fleet topology). `web.listen` keeps the configured one.
     pub web_bound_address: Option<SmolStr>,
+    /// The URL at which the bound web listener serves the web interface, recorded when it binds:
+    /// the bound address with the scheme of the listener's TLS (spec 11, `config.get`'s `web.url`).
+    /// A `config.set` of the `web.*` keys takes effect at a restart, so it does not change this.
+    pub web_url: Option<SmolStr>,
 }
 
 impl RuntimeSettings {
@@ -70,6 +74,7 @@ impl RuntimeSettings {
             simulation,
             control_endpoint_file: EndpointFileState::default(),
             web_bound_address: None,
+            web_url: None,
         }
     }
 

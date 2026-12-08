@@ -4278,9 +4278,20 @@ exposes length when present and null length when absent. Enum-like values use
 the same canonical lowercase or snake-case spelling accepted by configuration:
 watchdog actions, fault policy, retain mode, control mode, mesh role,
 runtime-cloud profile/transport, realtime scheduler, and execution backend.
-Derived startup/backend-source, simulation, observability, and credential
-presence fields are read-only observations rather than implicit authorization
-for `config.set`.
+Derived startup/backend-source, simulation, observability, served web address,
+and credential presence fields are read-only observations rather than implicit
+authorization for `config.set`.
+
+`web.url` is the URL at which the runtime serves its web interface, recorded
+when the web listener binds: the bound address (with a configured port 0, the
+port the operating system chose) after `https://` when the listener uses TLS and
+`http://` otherwise, with `localhost` for the unspecified IPv4 address `0.0.0.0`
+and an IPv6 address in brackets. It is null while no web listener is bound. A
+`config.set` of the `web.*` keys takes effect at the next start, so it does not
+change `web.url`, and `config.set` rejects `web.url` as an unknown key.
+(7 December 2026, checklist G484: the terminal console showed the configured
+`web.listen` as the web address, which names port 0 and `http` for a listener
+that serves another port or `https`.)
 
 `log.level` takes the level names of the configuration, `error`, `warn` or
 `warning`, `info`, `debug` and `trace`, trimmed and in any ASCII case, and
@@ -4619,6 +4630,15 @@ Response projection has closed fallback behavior:
 - settings require a result object and use the documented runtime defaults.
   Negative or unrepresentable cycle intervals and simulation scales are
   rejected as absent and defaulted rather than narrowed.
+
+The status panel's `Web` line and the `/status` answer show the `web.url` that
+`config.get` reports, the address that the runtime serves. Without one they show
+`disabled` when `web.enabled` is false or absent, as for a device without an
+operating system, which has no `web.*` keys (specification 34 TARGET-07), and
+otherwise the configured `web.listen` followed by `(configured)`, so that an
+address that no listener serves never passes for the web interface's URL. The
+settings menu's `Web listen` entry keeps the configured value, which is the one
+it changes.
 
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
@@ -5466,8 +5486,9 @@ configured value. Before the listener is bound, `address` is the configured
 `listen`. One answer never mixes the two: an answer that reports the endpoint
 `connected` names the bound address, even when the listener binds while the
 answer is being built. The `Open:` line of the start-up banner that
-`trust-runtime play` prints names the same bound address. A client that
-configured port 0 finds the web interface through the `fleet.topology` request.
+`trust-runtime play` prints names the same bound address, as the URL that
+`config.get` reports as `web.url`. A client that configured port 0 finds the web
+interface through the `fleet.topology` request or `config.get`.
 
 ###### Service clients
 

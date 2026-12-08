@@ -263,11 +263,12 @@ fn tls_materials() -> Arc<TlsMaterials> {
     })
 }
 
-/// Specification 11, fleet topology: the web server records the address it bound before it reports
-/// the listener bound, and the fleet topology names that address. With a configured port 0 it is
-/// the port the system chose. The recording follows the bind of either scheme; this file's TLS
-/// listener runs it. Wrong behaviour caught: nothing recorded, so the topology keeps the configured
-/// `127.0.0.1:0`, or an address other than the one the server serves on.
+/// Specification 11, fleet topology and `config.get`: the web server records the address it bound,
+/// and the URL it serves there, before it reports the listener bound; the fleet topology names that
+/// address and `config.get` that URL. With a configured port 0 it is the port the system chose. The
+/// recording follows the bind of either scheme; this file's TLS listener runs it. Wrong behaviour
+/// caught: nothing recorded, so the topology keeps the configured `127.0.0.1:0`; an address other
+/// than the one the server serves on; a URL with `http` for a listener that serves `https`.
 #[test]
 fn web_server_records_the_address_it_bound_on_port_0() {
     let state = control_state("PROGRAM Main\nEND_PROGRAM\n");
@@ -288,13 +289,13 @@ fn web_server_records_the_address_it_bound_on_port_0() {
     )
     .expect("start tls web server");
 
-    let recorded = state
-        .settings
-        .lock()
-        .expect("settings lock")
-        .web_bound_address
-        .clone();
-    assert_eq!(recorded.as_deref(), Some(server.listen.as_str()));
+    let settings = state.settings.lock().expect("settings lock").clone();
+    assert_eq!(
+        settings.web_bound_address.as_deref(),
+        Some(server.listen.as_str())
+    );
+    assert_eq!(server.url, format!("https://{}", server.listen));
+    assert_eq!(settings.web_url.as_deref(), Some(server.url.as_str()));
     assert!(
         !server.listen.ends_with(":0"),
         "the bound address names the chosen port: {}",
