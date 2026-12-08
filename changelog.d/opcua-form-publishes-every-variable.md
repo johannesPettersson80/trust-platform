@@ -1,6 +1,5 @@
 ### Fixed
 
-- The OPC UA server's form in Devices & Connections proposed `expose = ["global.*"]`, which matches no OPC UA name, so a
-  server saved with it published nothing. It now proposes no pattern, with which the server publishes every variable,
-  at most Max nodes, and its help names the patterns that match: a global's name, such as `TankLevel`, and a program
-  variable's, such as `Main.Speed`. The ADS server's form keeps `global.*`, which its symbol names start with.
+- Devices & Connections' OPC UA server form proposed `expose = ["global.*"]`, which matches nothing; it now
+  proposes no pattern, which publishes every variable up to Max nodes, and the summary reads `Every variable,
+  at most 128 nodes` instead of `None`. Its patterns are named `Published variables`.
