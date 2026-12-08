@@ -24,3 +24,5 @@ mod web_ide_integration_part_10;
 mod web_ide_integration_part_11;
 #[path = "web_ide_integration/web_ide_integration_part_12.rs"]
 mod web_ide_integration_part_12;
+#[path = "web_ide_integration/write_creates_a_missing_file.rs"]
+mod write_creates_a_missing_file;

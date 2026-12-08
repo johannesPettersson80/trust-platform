@@ -385,11 +385,12 @@ fn analysing_a_file_over_the_limit_answers_too_large_without_opening_it() {
 
 /// Specification 11, 6.9.7: "The Web IDE's routes require the per-session token", and a request
 /// whose session is unknown or expired is refused before the IDE looks at a project file. With a
-/// token that no session holds, opening and writing a file that exists, a file over the limit and
-/// a file that does not exist each answer `unauthorized` (401), and the file stays as it was.
-/// Catches a request that reads the file before it checks the session, which answers `not_found`
-/// (404) for the missing file and `too_large` (413) for the large one, and so tells a client
-/// without a session which files the project holds.
+/// token that no session holds, opening, writing and creating (a write with a `null` version,
+/// 6.8.1e) a file that exists, a file over the limit and a file that does not exist each answer
+/// `unauthorized` (401), and the file stays as it was. Catches a request that reads the file before
+/// it checks the session, which answers `not_found` (404) for the missing file, `too_large` (413)
+/// for the large one and, for a create, `conflict` (409) for a file that is there, and so tells a
+/// client without a session which files the project holds.
 #[test]
 fn a_request_without_a_session_learns_nothing_of_the_project_files() {
     let project = project_dir("no-session");
@@ -407,6 +408,10 @@ fn a_request_without_a_session_learns_nothing_of_the_project_files() {
             .apply_source("no-such-session", path, 1, None, "x".to_string(), true)
             .expect_err("a request without a session is refused");
         assert_eq!(writing.status_code(), 401, "write {path}");
+        let creating = state
+            .create_source("no-such-session", path, None, "x".to_string(), true)
+            .expect_err("a request without a session is refused");
+        assert_eq!(creating.status_code(), 401, "create {path}");
     }
     assert_eq!(
         std::fs::read_to_string(project.join("main.st")).expect("read the source"),

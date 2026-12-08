@@ -84,7 +84,11 @@ pub(super) struct IdeProjectCreateRequest {
 #[derive(Debug, Deserialize)]
 pub(super) struct IdeWriteRequest {
     pub(super) path: String,
-    pub(super) expected_version: u64,
+    /// The version of the file that the caller read, or `null` when it found no file there: the
+    /// write then creates the file (specification 11, 6.8.1e). The field is required, so that a
+    /// request that forgets the version never creates a file.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(super) expected_version: Option<u64>,
     /// The save's own id, which recognises the save when it is sent again.
     #[serde(default)]
     pub(super) save_id: Option<String>,

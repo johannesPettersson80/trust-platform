@@ -2245,58 +2245,22 @@ async function settingsLoadSimulationConfigSnapshot() {
   }
 }
 
+// Writes simulation.toml with the version that Settings read, or with none when Settings found no
+// file there: the runtime then creates the file, and refuses the write as a conflict when a file is
+// there, which it never writes over (specification 11, "Unified Web IDE hardware and settings
+// interaction contract").
 async function settingsWriteSimulationConfigSnapshot(text, expectedVersion) {
-  if (Number.isFinite(expectedVersion)) {
-    try {
-      const updated = await apiJson("/api/ide/file", {
-        method: "POST",
-        headers: apiHeaders(),
-        body: JSON.stringify({
-          path: "simulation.toml",
-          expected_version: expectedVersion,
-          content: String(text || ""),
-        }),
-        timeoutMs: 6000,
-      });
-      return Number.isFinite(updated?.version) ? updated.version : expectedVersion;
-    } catch (err) {
-      const message = String(err?.message || err || "").toLowerCase();
-      const missingSource = message.includes("request failed (404)")
-        || message.includes("source file not found");
-      if (!missingSource) throw err;
-    }
-  }
-
-  try {
-    const created = await apiJson("/api/ide/fs/create", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify({
-        path: "simulation.toml",
-        kind: "file",
-        content: String(text || ""),
-      }),
-      timeoutMs: 6000,
-    });
-    return Number.isFinite(created?.version) ? created.version : 1;
-  } catch (err) {
-    const message = String(err?.message || err || "").toLowerCase();
-    const alreadyExists = message.includes("409") || message.includes("exists");
-    if (!alreadyExists) throw err;
-    const fresh = await settingsLoadSimulationConfigSnapshot();
-    if (!Number.isFinite(fresh?.version)) throw err;
-    const updated = await apiJson("/api/ide/file", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify({
-        path: "simulation.toml",
-        expected_version: fresh.version,
-        content: String(text || ""),
-      }),
-      timeoutMs: 6000,
-    });
-    return Number.isFinite(updated?.version) ? updated.version : fresh.version;
-  }
+  const saved = await apiJson("/api/ide/file", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({
+      path: "simulation.toml",
+      expected_version: Number.isFinite(expectedVersion) ? expectedVersion : null,
+      content: String(text || ""),
+    }),
+    timeoutMs: 6000,
+  });
+  return saved?.version;
 }
 
 async function settingsPersistRuntimeValue(key, value) {
@@ -2353,6 +2317,8 @@ async function settingsPersistRuntimeValue(key, value) {
         settingsState.runtimeSnapshotSource = fresh.source;
         continue;
       }
+      // After a write that failed or got no answer, the next write reads the file again.
+      settingsState.runtimeConfigText = "";
       throw err;
     }
   }
@@ -2388,10 +2354,15 @@ async function settingsPersistSimulationValue(key, value) {
     binding.key,
     formatted,
   );
-  const nextVersion = await settingsWriteSimulationConfigSnapshot(
-    nextText,
-    settingsState.simulationVersion,
-  );
+  let nextVersion;
+  try {
+    nextVersion = await settingsWriteSimulationConfigSnapshot(nextText, settingsState.simulationVersion);
+  } catch (err) {
+    // After a write that failed or got no answer, the next write reads the file again.
+    settingsState.simulationConfigText = "";
+    settingsState.simulationVersion = null;
+    throw err;
+  }
   settingsState.simulationConfigText = nextText;
   settingsState.simulationVersion = Number.isFinite(nextVersion) ? nextVersion : settingsState.simulationVersion;
 }

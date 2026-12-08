@@ -125,9 +125,7 @@ impl WebIdeState {
                 )
             })?;
         }
-        std::fs::write(&resolved, &payload).map_err(|err| {
-            IdeError::new(IdeErrorKind::Internal, format!("create file failed: {err}"))
-        })?;
+        write_new_file(&resolved, &payload)?;
 
         let version = {
             let entry = guard
@@ -353,5 +351,51 @@ impl WebIdeState {
             },
             version: None,
         })
+    }
+}
+
+/// Writes `text` to the new file `path`. A file that is there, one that appeared after the create
+/// looked, is refused and never written over (specification 11, 6.8.1e).
+fn write_new_file(path: &Path, text: &str) -> Result<(), IdeError> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                IdeError::new(IdeErrorKind::Conflict, "target path already exists")
+            } else {
+                IdeError::new(IdeErrorKind::Internal, format!("create file failed: {err}"))
+            }
+        })?;
+    file.write_all(text.as_bytes())
+        .map_err(|err| IdeError::new(IdeErrorKind::Internal, format!("create file failed: {err}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Specification 11, 6.8.1e: "a create never writes over a file, not even one that appears
+    /// while the create runs". The create's own write is refused as a conflict when a file is
+    /// there by then, and the file keeps its text. Catches a write that creates or truncates, which
+    /// passes every route test, because the create looked for the file just before.
+    #[test]
+    fn a_new_file_never_replaces_a_file_that_appeared_at_its_path() {
+        let project = trust_test_support::unique_temp_path("trust-runtime-web-ide-write-new-file");
+        std::fs::create_dir_all(&project).expect("make the project");
+        let path = project.join("simulation.toml");
+        std::fs::write(&path, "# made by another writer\n").expect("another writer");
+
+        let refused = write_new_file(&path, "[simulation]\nseed = 7\n")
+            .expect_err("a file that is there is never written over");
+
+        assert_eq!(refused.status_code(), 409, "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read the file"),
+            "# made by another writer\n"
+        );
+        let _ = std::fs::remove_dir_all(project);
     }
 }
