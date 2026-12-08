@@ -63,7 +63,6 @@ pub(super) fn handle_analysis_route(
         let telemetry = WebIdeFrontendTelemetry {
             bootstrap_failures: payload.bootstrap_failures.unwrap_or(0),
             analysis_timeouts: payload.analysis_timeouts.unwrap_or(0),
-            worker_restarts: payload.worker_restarts.unwrap_or(0),
             autosave_failures: payload.autosave_failures.unwrap_or(0),
         };
         match ide_state.record_frontend_telemetry(session_token.as_str(), telemetry) {

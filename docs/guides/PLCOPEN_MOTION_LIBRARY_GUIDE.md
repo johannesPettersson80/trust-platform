@@ -37,7 +37,7 @@ PLCopenMotionSingleAxis = { path = "../../libraries/plcopen_motion/single_axis_c
 6. The virtual axis has no motion profile yet, so the velocity, accelerations and jerk change no timing. A discrete move (`MC_MoveAbsolute`, `MC_MoveRelative`, `MC_MoveAdditive`) stays `Busy` while `Execute` is TRUE and ends with `Done` at the scan whose call has `Execute` FALSE, at once and with the axis at the target. Take `Execute` back to FALSE once the move has started, as the starter **PLCopen Motion** does, to let it end. A continuous move (`MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`) reports `InEndVelocity` as soon as it is active, before any travel, and at the scan whose call has `Execute` FALSE ends with the axis at its position and at standstill, where PLCopen Part 1 goes on at `EndVelocity`.
 7. Power the axis before you command it. A motion command (`MC_Home`, `MC_Stop`, `MC_Halt`, a move or a homing step block) on a Disabled axis ends in `Error` with `mcERR_NotPowered`, and on an axis in ErrorStop with `mcERR_InvalidState` until `MC_Reset` clears the error; neither moves the axis. `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` may home a Disabled axis, as PLCopen Part 5 allows: the axis stays Disabled, and `MC_FinishHoming` finishes only with a `Distance` of 0 (a relative move needs power). In ErrorStop they are refused until `MC_Reset`.
 8. The synchronization blocks act on the same axes as the single-axis blocks. `MC_GearIn`, `MC_CamIn` and `MC_GearInPos` read the master's position where `MC_MoveAbsolute` and the other moves put it (`MasterValueSource`: `mcSetValue` the set position, `mcActualValue` the actual one) and put the slave where `MC_ReadActualPosition` and `MC_ReadStatus` read it. Call the coupling block every scan: each call moves the slave, also on a coupling whose feedback a new `Execute` of the block ended. From the coupling's start the slave is in `SynchronizedMotion`, also while a cam or `MC_GearInPos` waits for its sync position; `MC_GearOut` and `MC_CamOut` take it to `ContinuousMotion`. A coupling is refused on a slave that a motion command would be refused on (rule 7, and `mcERR_InvalidState` while a stop holds it, unless the coupling is buffered). `MC_Power` with `Enable` FALSE, `MC_Stop`, an axis error and a single-axis motion command on the slave end the coupling and the one buffered behind it, with `CommandAborted`, or with `Error` and the axis error when the slave is in ErrorStop. A coupling started `mcAborting` aborts the slave's motion; one started `mcBuffered` waits until the slave's move is `Done` and a stop that holds it is released, and ends with `CommandAborted`, as a buffered move does, when an aborting motion command, `MC_Stop` or a power off clears the slave's buffer before it starts. The slave stays inside its enabled software limits, as a move's target does. The virtual axis has no motion profile, so the slave takes its coupled position at once and `MC_GearIn` shows `InGear` from its first call. Not yet: the slave's velocity, a buffered single-axis command issued while the slave is coupled (it starts at once and ends the coupling), and the details of cams and start conditions that the coverage note lists.
-9. A new `Execute` on a block whose command is still on-going releases that command: the block reports only its new command, and the previous one runs on without feedback (PLCopen Part 1 §2.4.1), also when the new `Execute` is refused. With `mcBuffered` a series of moves on one instance runs every move in turn; with `mcAborting` the new command aborts the previous one, without `CommandAborted`. Give each command its own instance when the program needs each command's `Done`. The homing blocks release in the same way. Each homing command keeps the inputs of its `Execute` and its axis, but the block reads its `ReferenceSignal` at each call, because that is what a step waits for. A released homing command still ends only at a call of its block, so call the block at every scan until every command that it started has ended. While a command that a homing block started still runs on one axis, the block refuses a new `Execute` on another axis with `mcERR_AxisChanged`: give each axis its own instance, or wait until the block's commands have ended.
+9. A new `Execute` on a block whose command is still on-going releases that command: the block reports only its new command, and the previous one runs on without feedback (PLCopen Part 1 §2.4.1), also when the new `Execute` is refused. With `mcBuffered` a series of moves on one instance runs every move in turn; with `mcAborting` the new command aborts the previous one, without `CommandAborted`. Give each command its own instance when the program needs each command's `Done`. The homing blocks release in the same way. Each homing command keeps the inputs of its `Execute` and its axis, but the block reads its `ReferenceSignal` at each call, because that is what a step waits for. A released homing command still ends only at a call of its block, so call the block at every scan until every command that it started has ended. Each command keeps the axis of its `Execute`, also when the block's `Axis` input changes while the command runs. While a command that a block started still runs on one axis, the block refuses a new `Execute` on another axis with `mcERR_AxisChanged`, and the command runs on there: give each axis its own instance, or wait until the block's commands have ended. `MC_Stop` releases the axis that it holds when its `Execute` falls.
 
 ## How To Read The Function Block Interfaces
 
@@ -233,7 +233,10 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Keep calling the block every scan after the rising edge; monitor `Busy`, `Active`, and `Done`.
 
 ### `MC_MoveRelative`
-Move one axis by a relative distance.
+Move one axis by a relative distance, counted from where the axis stands when the move starts: its actual
+position, which is PLCopen's set position for the virtual axis (it has no following error). An aborting move
+over a move that has not ended counts from where that move began, and a move after `MC_Halt` from where the halt
+left the axis (`docs/PLCOPEN_DECISIONS.md`, 7 December 2026).
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 
@@ -259,7 +262,9 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Use buffered mode when you want this command to queue behind another motion command.
 
 ### `MC_MoveAdditive`
-Add a relative distance onto the current commanded target.
+Add a relative distance onto the last commanded target, whether the axis reached it or not, also after
+`MC_Halt`. While the axis is in ContinuousMotion the distance counts from where the axis stands, as for
+`MC_MoveRelative` (`docs/PLCOPEN_DECISIONS.md`, 7 December 2026).
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 
@@ -282,7 +287,7 @@ Type: `FUNCTION_BLOCK`
 - `CommandAborted : BOOL`: TRUE when the command was aborted by another accepted command, a stop condition or the axis's power going off.
 - `Error : BOOL`: TRUE when the FB reports an error.
 - `ErrorID : WORD`: Current FB error code.
-Usage notes: Use when the next target should be relative to the current commanded path rather than the actual position.
+Usage notes: Use when the next target should follow on from the previous command's target rather than from where the axis stands.
 
 ### `MC_MoveVelocity`
 Run one axis in velocity mode.
@@ -339,7 +344,8 @@ Type: `FUNCTION_BLOCK`
 Usage notes: Use when segment-to-segment transitions need a non-zero end velocity.
 
 ### `MC_MoveContinuousRelative`
-Run a relative move that aims to leave the segment with a requested end velocity.
+Run a relative move that aims to leave the segment with a requested end velocity. The distance counts from
+where the axis stands, as for `MC_MoveRelative`.
 Type: `FUNCTION_BLOCK`
 `VAR_IN_OUT`:
 

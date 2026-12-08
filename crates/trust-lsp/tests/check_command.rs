@@ -70,7 +70,7 @@ fn check_prints_each_diagnostic_with_its_native_relative_path() {
         text(&output.stdout),
         format!(
             "{main}:1:9: warning[W009]: unused program 'Main'\n\
-             {main}:3:7: error[E101]: undefined identifier 'missing'\n"
+             {main}:3:8: error[E101]: undefined identifier 'missing'\n"
         )
     );
     assert_eq!(

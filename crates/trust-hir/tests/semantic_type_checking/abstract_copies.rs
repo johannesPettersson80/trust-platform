@@ -59,7 +59,7 @@ END_FUNCTION_BLOCK
 
 /// Rule 8: an assignment into an in-out of the abstract type (line 16) or into a dereferenced
 /// reference to it (lines 17 and 30) is an error at its target, under both profiles; a source that
-/// names nothing has its own error only (line 18, whose place takes the space before the name). Rebinding a reference (lines 28, 29, 32 and 33)
+/// names nothing has its own error only, at that name (line 18). Rebinding a reference (lines 28, 29, 32 and 33)
 /// and passing an instance to an in-out (line 34) copy nothing, and a copy between two instances of
 /// a concrete block (line 31) is allowed. Catches the copies accepted (lines 16, 17 and 30), a
 /// second error for the unknown source (line 18), a rebinding or binding taken for a copy (lines
@@ -102,7 +102,7 @@ END_PROGRAM
             expected(&[
                 (DEVICE, "held", 16),
                 (DEVICE, "spare^", 17),
-                ("undefined identifier 'missing'", " missing", 18),
+                ("undefined identifier 'missing'", "missing", 18),
                 (DEVICE, "first^", 30),
             ]),
             "{dialect:?}"

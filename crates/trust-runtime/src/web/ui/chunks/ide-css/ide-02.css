@@ -242,6 +242,19 @@
   --vscode-editorSuggestWidget-border: rgba(20, 184, 166, 0.35);
   --vscode-editorSuggestWidget-selectedBackground: rgba(20, 184, 166, 0.22);
   --vscode-editorSuggestWidget-highlightForeground: var(--accent-strong);
+  /* The selected entry keeps the list's text: Monaco's own colours for it are made for a dark-blue
+     selection, white text and light-blue matches (specification 11, checklist G493). */
+  --vscode-editorSuggestWidget-selectedForeground: var(--text);
+  --vscode-editorSuggestWidget-selectedIconForeground: var(--text);
+  --vscode-editorSuggestWidget-focusHighlightForeground: var(--accent-strong);
+}
+
+/* In the dark theme `--accent-strong` (#0d9488) stands at 4.1:1 on the list and 2.8:1 on its
+   selection, and `--ide-accent-light` (#5eead4) at 10.5:1 and 7.1:1; WCAG 2.2, success criterion
+   1.4.3, asks 4.5:1. */
+body[data-theme="dark"] .editor-pane .monaco-editor .suggest-widget {
+  --vscode-editorSuggestWidget-highlightForeground: var(--ide-accent-light);
+  --vscode-editorSuggestWidget-focusHighlightForeground: var(--ide-accent-light);
 }
 
 .cm-wrap {

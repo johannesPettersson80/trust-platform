@@ -219,6 +219,15 @@ Warning diagnostics can be filtered via `[diagnostics]` configuration; rule pack
 Project configuration diagnostics are reported for `trust-lsp.toml` to flag library dependency issues (missing libraries or version mismatches).
 External diagnostics can be merged from `[diagnostics].external_paths` JSON files, and optional fix payloads are exposed as quick-fix code actions.
 
+A diagnostic's range covers the code that it names, from that code's first token to its last,
+and never the whitespace, comment or pragma beside it: `undefined identifier 'Missing'` in
+`copied := Missing;` covers `Missing`. The editor marks that code, and a build or a check reports
+the line and column where it begins (specification 11 §6.8.1d). A range that holds no code, such
+as the empty range of a syntax error at the end of the text, stays as it is. (7 December 2026,
+checklist G483: a diagnostic took the range of the syntax node that it names, which holds the
+whitespace around the node's tokens, so a build reported the column of the space or the line end
+before the code.)
+
 ##### 6.2.1 Syntax Errors
 
 - Missing tokens

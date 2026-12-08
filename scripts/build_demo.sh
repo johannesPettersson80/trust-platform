@@ -17,7 +17,8 @@ touch "${DEMO_DIR}/.nojekyll"
 
 cp "${PKG_DIR}/trust_wasm_analysis.js"      "${DEMO_DIR}/wasm/"
 cp "${PKG_DIR}/trust_wasm_analysis_bg.wasm" "${DEMO_DIR}/wasm/"
-cp "${RUNTIME_UI_DIR}/wasm/analysis-client.js" "${DEMO_DIR}/wasm/"
+# The demo's analysis client and worker in docs/demo/wasm are its own: the runtime's Web IDE asks
+# the runtime and carries no browser engine (specification 11, 6.8.1e; checklist G505b).
 cp "${RUNTIME_UI_DIR}/assets/ide-monaco.20260215.js" "${DEMO_DIR}/assets/"
 
 echo ""

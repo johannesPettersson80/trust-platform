@@ -1,21 +1,3 @@
-function syncDocumentsToWasm() {
-  if (!wasmClient) {
-    return;
-  }
-  const documents = [];
-  for (const [path, tab] of state.openTabs) {
-    if (isStructuredTextPath(path)) {
-      documents.push({ uri: path, text: tab.content });
-    }
-  }
-  if (documents.length === 0) {
-    return;
-  }
-  wasmClient.applyDocuments(documents).catch((error) => {
-    console.warn("[IDE] WASM document sync failed:", error);
-  });
-}
-
 function editorText() {
   return state.editorView ? state.editorView.getValue() : "";
 }
@@ -173,7 +155,7 @@ function scheduleDocumentHighlight(editor) {
 }
 
 async function updateDocumentHighlights(editor) {
-  if (!wasmClient || !editor) {
+  if (!editor) {
     return;
   }
   const model = editor.getModel();
@@ -188,7 +170,7 @@ async function updateDocumentHighlights(editor) {
   }
   const position = fromMonacoPosition(editor.getPosition());
   try {
-    const highlights = await wasmClient.documentHighlight(tab.path, position);
+    const highlights = await askAnalysis("document-highlight", tab, {position});
     if (!Array.isArray(highlights) || highlights.length === 0) {
       documentHighlightDecorations = editor.deltaDecorations(documentHighlightDecorations, []);
       return;
@@ -262,7 +244,6 @@ function createEditor(initialContent, path) {
     }
     syncSecondaryEditor();
     updateCursorLabel();
-    syncDocumentsToWasm();
     scheduleDiagnostics();
     maybeTriggerCompletionOnEdit(event);
   }));

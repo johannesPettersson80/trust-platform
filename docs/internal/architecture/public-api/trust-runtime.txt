@@ -6094,6 +6094,10 @@ pub trust_runtime::web::ide::IdeProjectSelection::startup_project: core::option:
 pub struct trust_runtime::web::ide::IdeRange
 pub trust_runtime::web::ide::IdeRange::end: trust_runtime::web::ide::IdePosition
 pub trust_runtime::web::ide::IdeRange::start: trust_runtime::web::ide::IdePosition
+pub struct trust_runtime::web::ide::IdeReference
+pub trust_runtime::web::ide::IdeReference::is_write: bool
+pub trust_runtime::web::ide::IdeReference::path: alloc::string::String
+pub trust_runtime::web::ide::IdeReference::range: trust_runtime::web::ide::IdeRange
 pub struct trust_runtime::web::ide::IdeRenameResult
 pub trust_runtime::web::ide::IdeRenameResult::changed_files: alloc::vec::Vec<trust_runtime::web::ide::IdeWriteResult>
 pub trust_runtime::web::ide::IdeRenameResult::edit_count: usize
@@ -6131,7 +6135,6 @@ pub struct trust_runtime::web::ide::WebIdeFrontendTelemetry
 pub trust_runtime::web::ide::WebIdeFrontendTelemetry::analysis_timeouts: u64
 pub trust_runtime::web::ide::WebIdeFrontendTelemetry::autosave_failures: u64
 pub trust_runtime::web::ide::WebIdeFrontendTelemetry::bootstrap_failures: u64
-pub trust_runtime::web::ide::WebIdeFrontendTelemetry::worker_restarts: u64
 pub struct trust_runtime::web::ide::WebIdeHealth
 pub trust_runtime::web::ide::WebIdeHealth::active_sessions: usize
 pub trust_runtime::web::ide::WebIdeHealth::editor_sessions: usize
@@ -6165,10 +6168,11 @@ impl trust_runtime::web::ide::WebIdeState
 pub fn trust_runtime::web::ide::WebIdeState::completion(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position, limit: core::option::Option<u32>) -> core::result::Result<alloc::vec::Vec<trust_wasm_analysis::CompletionItem>, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::definition(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position) -> core::result::Result<core::option::Option<trust_runtime::web::ide::IdeLocation>, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::diagnostics(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>) -> core::result::Result<alloc::vec::Vec<trust_wasm_analysis::DiagnosticItem>, trust_runtime::web::ide::IdeError>
+pub fn trust_runtime::web::ide::WebIdeState::document_highlight(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position) -> core::result::Result<alloc::vec::Vec<trust_wasm_analysis::DocumentHighlightItem>, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::file_symbols(&self, session_token: &str, path: &str, query: &str, limit: usize) -> core::result::Result<alloc::vec::Vec<trust_runtime::web::ide::IdeSymbolHit>, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::hover(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position) -> core::result::Result<core::option::Option<trust_wasm_analysis::HoverItem>, trust_runtime::web::ide::IdeError>
-pub fn trust_runtime::web::ide::WebIdeState::references(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position, include_declaration: bool) -> core::result::Result<alloc::vec::Vec<trust_runtime::web::ide::IdeLocation>, trust_runtime::web::ide::IdeError>
-pub fn trust_runtime::web::ide::WebIdeState::rename_symbol(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position, new_name: &str, write_enabled: bool) -> core::result::Result<trust_runtime::web::ide::IdeRenameResult, trust_runtime::web::ide::IdeError>
+pub fn trust_runtime::web::ide::WebIdeState::references(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>, position: trust_wasm_analysis::Position, include_declaration: bool) -> core::result::Result<alloc::vec::Vec<trust_runtime::web::ide::IdeReference>, trust_runtime::web::ide::IdeError>
+pub fn trust_runtime::web::ide::WebIdeState::rename_symbol(&self, session_token: &str, path: &str, position: trust_wasm_analysis::Position, new_name: &str, write_enabled: bool) -> core::result::Result<trust_runtime::web::ide::IdeRenameResult, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::workspace_search(&self, session_token: &str, query: &str, include_glob: core::option::Option<&str>, exclude_glob: core::option::Option<&str>, limit: usize) -> core::result::Result<alloc::vec::Vec<trust_runtime::web::ide::IdeSearchHit>, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::workspace_symbols(&self, session_token: &str, query: &str, limit: usize) -> core::result::Result<alloc::vec::Vec<trust_runtime::web::ide::IdeSymbolHit>, trust_runtime::web::ide::IdeError>
 impl trust_runtime::web::ide::WebIdeState
