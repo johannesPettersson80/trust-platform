@@ -758,13 +758,15 @@ suite("Phase 5b — examples manifest + bundle (v5 shell)", () => {
       "Libraries and motion",
       "All examples and tutorials",
       "Continue course",
-      "Browse all bundled projects",
+      "Browse all examples",
       "controlLessonPositionLabel(",
       "No prerequisite",
       "Previous lesson",
       "Next lesson",
       "Not yet available",
-      "Create project",
+      "Open lesson",
+      "Open example",
+      "Copy to folder…",
     ]) {
       assert.ok(
         source.includes(visibleContract),

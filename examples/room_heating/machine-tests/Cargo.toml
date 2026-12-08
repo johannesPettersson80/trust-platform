@@ -7,4 +7,4 @@ license = "MIT OR Apache-2.0"
 description = "Machine tests of the truST example room_heating: its program and its simulated plant under cargo test, with trust-sim"
 
 [dev-dependencies]
-trust-sim = "=0.44.1"
+trust-sim = "=0.45.0"

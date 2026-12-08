@@ -35,21 +35,42 @@ const BARCODE_EXAMPLE = "rust_barcode";
 const SIGNAL_EXAMPLE = "rust_signal";
 const CELL_EXAMPLE = "rust_first_cell";
 
-/** One window of the run: its journey, the example its project copies, an edit of the copy that the journey needs, and for
- * F23 how the project's runtime listens. */
+/** One window of the run: its journey, the example its project copies (none: the window starts without a project), an
+ * edit of the copy that the journey needs, and for F23 how the project's runtime listens. */
 type Session = {
   name: string;
   journey: string;
-  example: string;
+  example?: string;
+  /** The gallery opens examples in the run's own examples folder (TRUST_UX_EXAMPLE_HOME, specification 25 §3.1). */
+  examplesHome?: true;
+  /** The window opens this folder of the run's examples folder, a copy that an earlier session opened. */
+  opens?: string;
+  /** The window keeps the profile of this earlier session, as a window that VS Code reloads does. */
+  profileOf?: string;
+  /** Further variables of the journey's environment. */
+  env?: Record<string, string>;
   setup?: (project: string) => void;
   runtime?: "default endpoint" | "TCP endpoint with a token";
   /** The project's runtime serves no web pages, so its start does not wait for its web server. */
   noWeb?: true;
   /** The journey runs the example rust_service's price service and its stand-in price source. */
   service?: true;
+  /** The longest the session's VS Code may run, in minutes; by default its journey's time limit and five more. */
+  minutes?: number;
 };
 
 const SESSIONS: Session[] = [
+  // Opening the copy's folder would reload the window, which ends a test run, so the first session answers "do not open"
+  // (TRUST_UX_EXAMPLE_OPEN_FOLDER=0) and the second opens the copy in a window with the first one's profile, as the reload
+  // does.
+  {
+    name: "start-from-example", journey: "start-from-example", examplesHome: true, minutes: 10,
+    env: { TRUST_UX_EXAMPLE_OPEN_FOLDER: "0" },
+  },
+  {
+    name: "start-from-example-lesson", journey: "start-from-example", examplesHome: true, minutes: 10,
+    opens: "control-lesson-01", profileOf: "start-from-example",
+  },
   { name: "pid-commissioning", journey: "pid-commissioning", example: PID_EXAMPLE },
   { name: "pid-try", journey: "pid-try", example: PID_EXAMPLE },
   { name: "pid-slow", journey: "pid-slow", example: PID_EXAMPLE, setup: slowerHeater },
@@ -243,6 +264,28 @@ function downloadVSCode(version: string): Promise<string> {
   );
 }
 
+/** Closes the session's VS Code once it has run `minutes`, as Ctrl+C does: @vscode/test-electron closes VS Code on the
+ * runner's first SIGINT and ends its processes on a second, 30 seconds later. A VS Code that never ends, such as a window
+ * that reloads without running its journey again, would otherwise hold every later session until the job's own limit
+ * (specification 22). Gives the stop, and whether the limit was reached. */
+function sessionLimit(minutes: number): { stop: () => void; reached: () => boolean } {
+  let reached = false;
+  let force: NodeJS.Timeout | undefined;
+  const close = setTimeout(() => {
+    reached = true;
+    console.log(`   VS Code still runs after ${minutes} minutes: closing it`);
+    process.emit("SIGINT");
+    force = setTimeout(() => process.emit("SIGINT"), 30_000);
+  }, minutes * 60_000);
+  return {
+    stop: () => {
+      clearTimeout(close);
+      if (force) clearTimeout(force);
+    },
+    reached: () => reached,
+  };
+}
+
 async function main(): Promise<number> {
   const { vsix, out, only } = options(process.argv.slice(2));
   const sessions = SESSIONS.filter((entry) => !only.length || only.includes(entry.name));
@@ -260,6 +303,8 @@ async function main(): Promise<number> {
   // machine that never ran truST.
   const data = path.join(scratch, "data");
   fs.mkdirSync(data);
+  // The examples folder of the gallery's sessions (specification 25 §3.1), shared as the user's Documents folder is.
+  const examplesHome = path.join(scratch, "examples");
   fs.mkdirSync(out, { recursive: true });
   console.log(`acceptance: ${path.basename(installed)} in ${vscodeExecutable}; rustc: none`);
 
@@ -267,7 +312,8 @@ async function main(): Promise<number> {
   for (const session of sessions) {
     const started = Date.now();
     const project = path.join(scratch, session.name);
-    const profile = path.join(scratch, `ud-${session.name}`);
+    const profile = path.join(scratch, `ud-${session.profileOf ?? session.name}`);
+    const folder = session.example ? project : session.opens ? path.join(examplesHome, session.opens) : undefined;
     const shots = path.join(out, session.name);
     // VS Code's crash reporter writes each crash of the session's processes here and uploads nothing (specification 22).
     const crashes = path.join(shots, "crashes");
@@ -275,10 +321,17 @@ async function main(): Promise<number> {
     const state = path.join(scratch, `state-${session.name}`);
     let runtime: child.ChildProcess | undefined;
     let display: SessionDisplay | undefined;
+    let limit: ReturnType<typeof sessionLimit> | undefined;
+    const minutes = session.minutes ?? Number(process.env.E2E_TIMEOUT_MS || 1_800_000) / 60_000 + 5;
     console.log(`== ${session.name} (${new Date().toISOString()})`);
     try {
-      fs.cpSync(path.join(REPO, "examples", session.example), project, { recursive: true });
-      session.setup?.(project);
+      if (session.example) {
+        fs.cpSync(path.join(REPO, "examples", session.example), project, { recursive: true });
+        session.setup?.(project);
+      }
+      if (session.opens && !fs.existsSync(path.join(examplesHome, session.opens))) {
+        throw new Error(`${session.opens} is not in the examples folder: the session ${session.profileOf} opens it first`);
+      }
       fs.mkdirSync(path.join(profile, "User"), { recursive: true });
       fs.writeFileSync(path.join(profile, "User", "settings.json"), JSON.stringify(SETTINGS, null, 2));
       // Only the session's own folder is replaced: the output folder may hold other files.
@@ -293,12 +346,13 @@ async function main(): Promise<number> {
       // (specification 22; checklist W50).
       display = await startSessionDisplay();
       if (display) console.log(`   display ${display.display}`);
+      limit = sessionLimit(minutes);
       await runTests({
         vscodeExecutablePath: vscodeExecutable,
         extensionDevelopmentPath: host,
         extensionTestsPath: path.join(__dirname, "suite", "index"),
         launchArgs: [
-          project,
+          ...(folder ? [folder] : []),
           "--extensions-dir", extensions,
           "--user-data-dir", profile,
           "--crash-reporter-directory", crashes,
@@ -316,6 +370,8 @@ async function main(): Promise<number> {
           E2E_TIMEOUT_MS: process.env.E2E_TIMEOUT_MS || "1800000",
           XDG_STATE_HOME: state,
           XDG_DATA_HOME: data,
+          ...(session.examplesHome ? { TRUST_UX_EXAMPLE_HOME: examplesHome } : {}),
+          ...session.env,
           ...(runtime?.pid ? { E2E_RUNTIME_PID: String(runtime.pid) } : {}),
           ...(session.service && services ? {
             E2E_TRUST_RUNTIME: path.join(bin, process.platform === "win32" ? "trust-runtime.exe" : "trust-runtime"),
@@ -326,13 +382,15 @@ async function main(): Promise<number> {
       });
       results.push({ session: session.name, passed: true, seconds: Math.round((Date.now() - started) / 1_000) });
     } catch (error) {
+      const ended = limit?.reached() ? `VS Code still ran after ${minutes} minutes and was closed: ` : "";
       results.push({
         session: session.name,
         passed: false,
-        error: withCrashDumps((error as Error).message, crashDumps(crashes, out)),
+        error: withCrashDumps(ended + (error as Error).message, crashDumps(crashes, out)),
         seconds: Math.round((Date.now() - started) / 1_000),
       });
     } finally {
+      limit?.stop();
       if (runtime) await stopRuntime(runtime);
       display?.stop();
     }

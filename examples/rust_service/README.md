@@ -28,8 +28,8 @@ values only while the service's heartbeat says it runs, and falls back to a safe
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **Rust service**. Pick a folder under
-   **Select destination folder** and keep the name: VS Code opens the copy. In a terminal in that
+1. In the truST side panel, choose **Start from example**, then **Open example** on **Rust service**:
+   VS Code opens your copy of it. In a terminal in that
    folder, run `trust-runtime build --project .` and then `trust-runtime run --project .`, and leave it
    running. The first build needs the truST toolchain: if `build` says it is not installed, run
    `trust-runtime toolchain install` once.

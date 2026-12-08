@@ -6,8 +6,8 @@ walkthrough.
 
 ## Run an example
 
-In VS Code with the truST extension, open the **truST** view, choose **Start from example**, pick
-a project and open the copy, then press **Start**: the simulator runs it, and nothing needs to be
+In VS Code with the truST extension, open the **truST** view, choose **Start from example**, then
+**Open example** on a project, and press **Start**: the simulator runs it, and nothing needs to be
 built. The examples also run from a terminal with the released `trust-runtime`:
 `trust-runtime build --project <folder>`, then `trust-runtime run --project <folder>`.
 

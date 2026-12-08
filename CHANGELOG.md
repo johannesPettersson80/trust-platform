@@ -6,6 +6,1033 @@ The format is based on Keep a Changelog and this project adheres to Semantic Ver
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-08
+
+### Added
+
+- `trust-runtime ctl config-get` reports `web.url`, the URL at which the runtime serves its web interface once
+  its listener is bound: the chosen port for port 0, and `https` with TLS. It is null while no listener is
+  bound.
+- `MC_Constants.mcERR_AxisChanged` (16#0106): a homing block refuses a new `Execute` on another axis while its
+  command still runs on the first, as CODESYS and Beckhoff do.
+- The online change of the terminal console and of the agent can accept the HMI bindings that it breaks:
+  `/reload --accept-broken-bindings` in `trust-runtime ui`, and `accept_broken_bindings: true` with
+  `runtime.reload` and `runtime.compile_reload`; each broken binding is listed.
+- OpenOT persistence to SQL Server takes `tls = "strict"` in `[runtime.openot.persistence.sqlserver]`, TDS
+  8.0's strict encryption for SQL Server 2022 and later: TLS 1.3 where the server allows it, offering
+  X25519MLKEM768 first. `tls = "require"` stays as it was.
+- A quick fix inserts `OVERRIDE` where a method overrides a base method without it, which the IEC rules
+  refuse.
+- A client can hold a runtime for its deployment (`deployment.hold`, Admin), naming the hold in its
+  `program.install`, `firmware.install`, `restart`, `device.reset` and web deployment and rollback. Meanwhile
+  those requests from other clients are refused with `deployment_held` and change nothing; a stop is never
+  refused. An install, deployment or rollback without a hold holds the runtime itself until answered. The hold
+  ends when the holder starts the program, at `deployment.release`, 60 seconds after its last request, or when
+  the runtime ends; it works the same on a computer and a board.
+- The SQL Server guide documents `HostNameInCertificate`, the host that the server's certificate must name
+  when the server is reached by an address or alias that the certificate does not name.
+- `POST /api/deploy/check` checks a deployment as `POST /api/deploy` would take it while the program is
+  stopped, in any state, and writes nothing.
+- When the default `local` authentication refuses a browser or program, the refusal, shown by the Web IDE and
+  the HMI page, says what to do: open the runtime as `localhost` or `127.0.0.1` with the same port, or set
+  `auth = "token"` under `[runtime.web]`. Debian, Ubuntu and Raspberry Pi OS resolve the computer's own name
+  to 127.0.1.1, which is refused.
+- An HMI binding can name a property of a function block or class instance whose GET only returns a variable
+  that its block declares or inherits; the binding reads that variable, and writes it where the property's SET
+  only assigns it. `ctl eval` and the debugger read such a property as that variable too.
+- The control request `program.sources` names the sources of the running program, each with the SHA-256 of the
+  text its image holds, so tools can tell which files differ; on a chip the hashes are `null` unless `[build]
+  embed_source = true`.
+- A program image built for a computer holds the text of the project's Structured Text sources, so tools can
+  tell which files differ from the running program. `embed_source = false` under `[build]` in `trust-lsp.toml`
+  leaves it out, and `true` puts it in a chip's image too.
+- Blockly: `is prime` becomes Structured Text, for whole numbers up to 2147483647. A `REAL` gives a warning,
+  as for `is even`.
+- Blockly: the Functions category becomes Structured Text. Each procedure is a private method of the generated
+  function block, which may use the program's variables and call itself; `if return` leaves it, and a
+  parameter that it changes arrives as `<name>_in`. `examples/blockly` gains a traffic light built on one
+  procedure.
+- Blockly: the math blocks become Structured Text: `square root`, `absolute`, `-`, `ln`, `log10`, `e^`, `10^`,
+  the trigonometry (in degrees, as in Blockly), the constants π, e, φ, √2 and √½, `round`, `round up` and
+  `round down` (to an `INT`; `round` takes 2.5 to 2 as IEC 61131-3 does, or to 3 under the CODESYS profile),
+  and `is even`, `is odd`, `is whole`, `is positive`, `is negative` and `is divisible by`. ∞, a `REAL` in an
+  integer test and a divisor of 0 still give a warning. `examples/blockly` gains a sine-wave level with a
+  high-level lamp.
+- Blockly: the `TON` timer and `CTU` counter blocks become Structured Text; `PT` counts milliseconds, and the
+  block says so. `examples/blockly` gains an LED blink and a press counter.
+- More Blockly blocks become Structured Text instead of a comment and a warning: `and`, `or`, `not`, `else
+  if`, `else`, `count with` (a `FOR` loop), `break out`, `continue with next iteration`, `change by` and
+  comments. A `count with` by 0 and a `break out` outside a loop still give a warning.
+- The runtime and `trust-runtime validate` warn of each `[runtime.opcua] expose` pattern that matches no
+  variable (`opcua_expose_unmatched`), such as a misspelt name, which published nothing without a word.
+- A namespace's types, functions, function blocks, programs, classes and interfaces can be declared
+  `INTERNAL`, as IEC 61131-3 writes it (`FUNCTION INTERNAL TimeTick : DWORD`, `CLASS INTERNAL B`, `TYPE
+  INTERNAL`). Using one outside its namespace, and `INTERNAL` outside any namespace, are errors; `FUNCTION
+  INTERNAL` was a syntax error.
+- Inline values show the runtime's values in a debug session that attaches to a running runtime, not only with
+  the simulator. The language server finds the runtime's token itself, so no token passes between the editor
+  and the language server.
+- The runtime logs mesh peers that come, go or stay away: `mesh_peer_joined`, `mesh_peer_left`, and 5 s after
+  the start `mesh_peer_missing` for each peer that a subscription waits for, with what to check. Such a
+  subscription received nothing and logged nothing.
+- `trust-runtime validate` warns of composed I/O drivers that would fill the same input bytes, as the start
+  does, without opening a connection.
+- The runtime warns at every start when two composed I/O drivers fill the same input bytes, where the later
+  one overwrites the earlier at every cycle: it logs `io_inputs_overlap` with both links and the shared bytes.
+  Such a composition still runs.
+- The analog, counter, CAN and loopback drivers declare the input bytes they fill, as the other drivers do, so
+  a value located there is marked stale while their link exchanges no data, and the overlap warning names
+  them.
+- The guide "Retain Across Restarts", with the example `retain_counter`: what `RETAIN` keeps over warm and
+  cold restarts, a stop and a power loss, and how the retain file works; CI runs its steps.
+- The PLCopen Motion OOP manual opens with a worked example, the indexing table, now with machine tests in CI.
+- The OSCAT and OSCAT OOP manuals open with a worked example, the cold storage alarm in both versions, with
+  its test programs, which CI runs.
+- The Rust-first press cell's README runs the cell in VS Code with Live Values; CI runs it as an acceptance
+  journey on the packaged extension.
+- The guide "Control Roles And Tokens": the four roles of a runtime's control endpoint, where a request's role
+  comes from, and read-only and restart tokens made with `ctl service-token`.
+- Start from example lists the Rust-first press cell, and an example opens on its program: `src/lib.rs` in a
+  Rust-first project, `src/Main.st` in the others.
+- The PLCopen Motion manual opens with a worked example, the gallery starter's program.
+- The `trust-runtime` reference documents every command of its table with options and examples, the
+  `trust-dev` reference gains its `rust` section, and both tables link each command to its section, which a
+  test keeps.
+- The guide "The Compiler Toolchain" installs the toolchain from VS Code, a terminal, or offline from the
+  release's bundle file; the `trust-runtime` reference gains its `toolchain` section.
+- The example `rust_first_cell`: a press cell whose whole program is Rust, configured by `trust.toml`, with
+  machine tests in its crate under `cargo test`.
+- The guide "Cycle Traces After A Fault": keep a flight recorder, save a fault's trace from a computer or a
+  chip, replay it with `trust-dev replay`, record on demand, and make the trace a machine test.
+- A fault that a debug build of the program raises names its POU, source file and line (`"pou"`, `"file"`,
+  `"line"`) in `faults`, `events.tail`, a simulator's advance and the `runtime_fault` log line, on a computer
+  and on a chip, and a machine test's `trust_sim::Error::Fault` reads `division by zero in Main at
+  src/Main.st:17`.
+- The example `fault_trace`: a dosing pump's controller faults when its stroke sensor breaks. Its README saves
+  the fault's trace with `trust-runtime ctl fault-trace`, replays it with `trust-dev replay` and checks a fix
+  against it; its machine test runs in CI.
+- The example `room_heating` keeps a commissioning trace, `traces/commissioning.trusttrace`, and a machine
+  test that replays it on Linux, macOS and Windows. The guide "Machine Tests" shows how to record, replay
+  (`trust-dev replay` or `cargo test`) and read a difference.
+- A flight recorder: with `[runtime.trace] flight_recorder = <n>` in `runtime.toml` a runtime always keeps its
+  last `n` to `2n` cycles and, when the resource faults, keeps them as the fault's trace (`trace.read
+  {"trace": "fault"}`) until the next fault. Its memory is reserved at the start; without it the resource
+  starts without a recorder and logs `runtime_trace_memory`. A chip keeps one too, from its deployment record.
+- `trust-runtime ctl fault-trace [--out <file>]` saves the last fault's trace, and a runtime started on a
+  project also writes it to `traces/fault-<UTC date and time>.trusttrace`.
+- Cycle traces. A runtime records its next cycles (`trace.record`), with its memory reserved first: each
+  cycle's task activations, input and output images, `CURRENT_DT` readings and fault, and every change from
+  outside between scans, by its source: the control link's writes and forces, `io.write`, a service's or an
+  ADS client's writes, method calls, screens' commands, Control Studio's experiment writes, and what simulated
+  plants and the mesh write. Variables are named as the debugger names them. A recording ends early when the
+  resource stops, pauses, restarts, faults or changes online; `trace.read` serves the `.trusttrace` file in
+  checked parts, and `trace.stop` ends it.
+- `trust-runtime ctl record (--cycles <n> | --duration <t>) [--task <task>] [--out <file>]` records and saves
+  a trace, checking every part, and Ctrl+C saves what it holds.
+- An ESP32-C6 records and serves traces as a computer does, within the heap that its programs and an online
+  change leave free; a recording that it cannot hold is refused with the bytes needed and available.
+- A simulator replays a trace (`simulator.replay`): the recorded memory, inputs, tasks, times and outside
+  changes, reporting the first cycle whose outputs or fault differ. A changed build takes the recorded values
+  as an online change does, and the notes list what it could not carry over.
+- `trust-dev replay <trace> [--project <path>]` replays a trace against the project as it is now (exit 0 when
+  every cycle matches, 1 when one differs, 2 when it cannot replay), and
+  `trust_sim::Replay::open(path)?.run(&project)?` does it in `cargo test`, so a commissioning trace becomes a
+  test of the next change.
+- `trust-sim` reads and writes `TIME`, `DATE`, `TIME_OF_DAY` and `DATE_AND_TIME` variables, and their long
+  forms, with trust_plc's types, which it re-exports.
+- The example `room_heating` has machine tests under `cargo test` with trust-sim, which press Start and Stop
+  and check the pump's order, run-on and low-water protection; the guide "Machine Tests" builds them step by
+  step.
+- `trust-sim` calls a method between two cycles, as a screen's command does: `plant.call("Main.Heating",
+  "Plant.ISequence", "Start", Inputs::new().with("Setpoint", 21.5))`.
+- The documentation site shows five step-by-step examples as pages: a first program on the Simulator, the
+  conveyor demo, the HMI tank level and equipment examples, and a virtual axis moved with the PLCopen motion
+  blocks. The guides to creating a project, simulation, safety commissioning and CI/CD end with their worked
+  tutorials (13, 18, 19 and 21).
+- `method.call` calls a function block's method between two scans, as a screen's command does, with its inputs
+  as Structured Text literals, and answers its result, on a computer and a chip alike; a machine test can
+  press a sequence's Start with it.
+- In `trust-runtime simulate`, `CURRENT_DT()` reads the simulator's logical time from
+  `DT#1970-01-01-00:00:00`, so every run of a machine test reads the same date and time.
+- `trust-sim`, a crate for machine tests of a truST project in `cargo test`: `Project::open` builds the
+  project with the installed trust-runtime, and `simulator()` runs its program and simulated plant; a test
+  writes, forces and reads variables, runs cycles or logical time, sees a fault as an error, and gets the same
+  result every run. `sim.fault_trace()` gives the last fault's trace for replay.
+- `trust-runtime simulate --project <folder>` runs a project's program and simulation for a machine test on a
+  clock that only the test moves (`simulator.advance`), over standard input and output, with no endpoint, web
+  server or I/O driver, so every run gives the same result.
+- The Rust SDK's API documentation shows each attribute (`#[trust_fb]`, `#[trust_program]`,
+  `#[trust_sequence]`, `#[trust_function]`, `#[trust_method]`, `#[trust_enum]`, `#[trust_struct]`,
+  `#[budget]`, `#[bench_case]`) in a whole program with a unit test, `trust-plc` and `trust-runtime-client`
+  gain front-page examples, and CI runs every published SDK crate's examples.
+- The Plant library's control valve, variable-speed motors and heater implement `IControlledDevice`:
+  `FollowsAuto()` and `GetActualValue()` let a controller track a device that an interlock, Manual, a stop or
+  a missing permissive holds, without windup or bump.
+- A runtime's mesh keys are under its `[runtime.cloud] site`, so runtimes with one resource name in two sites
+  never share a key, and a subscription names another site's publisher as `<site>/<resource>`, such as
+  `"site-b/PlcB:P1.LampOut"`.
+- `[runtime.cloud] site` names a runtime's site: runtimes of the same site are named by resource name, others
+  as `<site>/<resource>` (`site-b/runtime_b`), in discovery, the Runtime Cloud state, actions and the WAN
+  allowlist, whose `site-b/*` rules could never match before.
+- `stale_after_ms` for the MQTT driver (0, no limit, by default): an input whose last message is older is
+  stale, for a topic that publishes cyclically, such as a heartbeat.
+
+### Changed
+
+- Start from example opens a lesson or an example in one click. **Open lesson** and **Open example**
+  open it at once, on the lesson's instructions or the example's program, without asking for a folder
+  or a name. The first time, truST puts an editable copy in `truST/Examples` in your Documents folder;
+  opening it again reopens that copy with your changes, and the learning path shows the lesson as
+  **Opened** while its copy is there. **Copy to folder…** still makes a copy in a folder you choose
+  (specification 25 §3.1).
+- `POST /api/ide/io/config` and `POST /api/config-ui/io/config` require `expected_revision`, from their `GET`,
+  and the Web IDE's route answers the revision it wrote. `POST /api/io/config` is unchanged.
+- `trust-runtime build`, `validate` and `test` report each source error as `<file>:<line>:<column>:
+  <severity>[<code>]: <message>` instead of a byte range, so terminals and editors can open it. A syntax error
+  carries its code (`E001`, `E002`, `E106`).
+- Web IDE: Build starts while the active tab shows errors and reports the project's errors itself, as CODESYS
+  and TwinCAT do.
+- An online change (`bytecode.reload`, as the console's `/reload` and the agent's reloads send it) is checked
+  against the served HMI's bindings: a program that breaks bindings is refused with `hmi_bindings_broken`
+  unless the request has `accept_broken_bindings: true`, whose reply and audit record list them.
+- A SQL Server URL whose `Encrypt` the client cannot read, such as `Strict`, is refused with a message that
+  names `tls`, which the status shows.
+- Under the CODESYS profile `:=` into a `REFERENCE TO` copies a value into the referenced variable, as CODESYS
+  does, also from another reference or a function block instance: `ra := rb` and `ra := REF(x)` now write the
+  value they name into the variable `ra` names, where they rebound `ra`, and `rFb := fbInstance` copies the
+  instance. Use `REF=` to rebind. A `:=` between references to different types, such as a subrange and its
+  base type, a derived block, class or structure and its base, or a block and an interface, is now an error
+  where it rebound; `REF=` binds them. Every reference under the IEC rules, a `REF_TO` and a reference to a
+  variable-length array still rebind.
+- Diagnostics and hovers name a `REFERENCE TO T` type as declared, not `REF_TO T`.
+- Under the IEC rules a function block's method that overrides a base method says `OVERRIDE`, as a class's
+  method does; a project that overrode by name alone gets an error until it does. The CODESYS profiles
+  (`codesys`, `beckhoff`, `twincat`) keep the override by name (DEV-064).
+- The web IDE's Deploy holds the runtime from before the stop until the new program starts. While another
+  client deploys, Deploy ends before stopping anything, and the runtime keeps its program. A runtime of an
+  earlier release, which cannot hold, is deployed to as before.
+- The OpenOT persistence status says why a PostgreSQL, TimescaleDB, MySQL or InfluxDB 3 connection's TLS
+  failed, such as `MySQL TLS certificate issuer not trusted`, instead of only the step.
+- PostgreSQL, TimescaleDB and SQL Server servers need TLS 1.2 or 1.3 with ECDHE and AES-GCM or
+  ChaCha20-Poly1305, and an X.509 v3 certificate that names the host among its subject alternative names; a
+  name in the common name alone no longer counts, and a `CA:TRUE` certificate, such as a self-signed one from
+  `openssl req -x509`, is refused as the server's. The OpenOT database persistence guide shows how to make a
+  CA and a server certificate. Every certificate of `ca_cert_path` is trusted, where PostgreSQL took only the
+  first.
+- A chip that trusts signing keys verifies an online change's SLH-DSA signature a step at a time between
+  scans, so the change does not stall the running program; on an ESP32-C6 with a 10 ms task it costs 3 cycles.
+- The browser IDE's runtime decides what an address typed in the connection dialog names (`POST /api/probe`),
+  takes an address without `http://`, and refuses one with a path, query or user-info with a hint.
+- A computer's runtime writes retained values on a thread of its own, so a scan no longer waits for storage
+  (about 13 ms, up to 30 ms, on a Raspberry Pi 5's NVMe). A failed write fails the next scan, as on a board,
+  and a stop still writes the newest values first.
+- `trust-runtime ctl install` checks the program against the bindings of the HMI that the runtime serves, as
+  `POST /api/deploy` does: a program that breaks bindings is refused with `hmi_bindings_broken`, naming each
+  by file and line, and nothing is written. `--accept-broken-bindings` installs it anyway and lists them.
+- Tutorial 24's README (`examples/tutorials/24_hmi_alarms`) teaches the tank example's alarms in the runtime
+  display with a real run's values: acknowledging, shelving, the high-high trip and its first out, the reset
+  and the event log.
+- An id used again within ten minutes for a different command is refused ("this command id was already used
+  for another command"), and a command refused by its checks leaves no record, so a retry is checked again. A
+  user can have 4,096 commands remembered and 64 open.
+- `SIZEOF` of a structure without `{attribute 'pack_mode'}` counts the padding of natural alignment, as
+  CODESYS and TwinCAT 3 lay a structure out at pack mode 8: `SIZEOF(STRUCT b : BOOL; i : INT; END_STRUCT)` is
+  4, was 3. A buffer or copy sized with `SIZEOF` now covers all of it; a frame that must match a device's
+  bytes takes `{attribute 'pack_mode' := '1'}`. The layout follows everywhere: arrays of structures in a
+  `STRUCT OVERLAP` stride by `SIZEOF`, relatively addressed fields span their padding, and a union's runtime
+  size is its largest variant's.
+- The plant demo's README (`examples/plant_demo`) teaches step by step from the command line: the pump's state
+  machine and timer, its screen at `/hmi` and its HMI library.
+- The Mitsubishi GX Works3 example counts its `DIFU` and `DIFD` pulses, and its README teaches the one-scan
+  pulse step by step; every profile has `DIFU` and `DIFD`, not only `mitsubishi`.
+- The Siemens SCL example's README teaches step by step, with an export of SCL sources for TIA Portal; every
+  profile accepts `#` references, not only `codesys`.
+- The PLCopen XML example's README teaches step by step: a CODESYS import, the export, an OpenPLC import and a
+  round trip.
+- Devices & Connections canvas: the inspector of a computer, a container or a shared or external system shows
+  the panel's rows and kind: a computer's host name, system and connections; a container's runtimes, restart
+  policy, limits and mounts; a system's protocols, state, last contact, response time and scope.
+- Devices & Connections canvas: a runtime's node and inspector word its state as the panel does, `Running`,
+  `Stopped` or `Paused` (all read `Connected` before). The inspector adds the runtime's address and container,
+  and `Connections` replaces `Endpoints`.
+- Devices & Connections: the canvas's inspector shows a connection whose protocol the catalog does not
+  describe with the panel's words for its protocol, role and state.
+- Blockly: a number with a decimal point or an exponent becomes a `REAL` literal (`REAL#2.5`, `REAL#1.0e-7`).
+- Devices & Connections: the canvas's inspector words a connection's settings as the panel does: settings that
+  the form hides do not appear, a switch reads `On` or `Off`, and the state no longer repeats itself
+  (`Connected · connected`).
+- Devices & Connections: the canvas's `+ Add` picker takes its groups and words from the runtime's catalog, so
+  a protocol that a newer runtime adds gets its own group.
+- The OSCAT examples' README is an index of the 49 example pairs, and the README of each pair walks through
+  both of its projects step by step with the output of real test runs, which CI compares; the projects' short
+  READMEs are gone. Several programs now set their objects up once instead of in every scan, and tests that no
+  defect could fail now check values worked out by hand. The cold storage example's alarm is now `WarmAlarm`
+  (it was `DoorAlarm`), the cooling tower shows its fan's run time and starts, and the weather station asks
+  `DEG_TO_DIR` for three digits, sixteen points, as upstream OSCAT defines.
+- OSCAT example `closed_loop_polymorphism` now controls: its PI and PID controllers run in automatic and hold
+  a simulated loop at 7 bar; they sat in manual at 42 %.
+- OSCAT example `chiller_temperature_pid` now controls: its PID runs in automatic and holds a simulated loop
+  at 7 °C, with the negative gain that cooling needs; it sat in manual at 45 %.
+- The parent of an `INTERNAL` namespace reaches its public elements, as IEC 61131-3 allows; only code inside
+  it did.
+- Tutorials 9 to 19 and 23 walk through their steps with a real run's output and Try-its, which CI checks.
+  Tutorials 10 and 11 run the `trust-dev` of the VS Code extension or a release archive instead of `cargo run`
+  from a checkout, and tutorial 11's web interface moved from port 8080 to 18081.
+- The EtherCAT example's README walks through the mock adapter step by step, with the move to a real network
+  adapter under Try it yourself; CI runs the steps.
+- The STM32U5A9 firmware presents truST's own USB ID, `1209:7472`, registered with pid.codes, instead of the
+  test ID `1209:0001`; the device search recognizes both.
+- Deployment records are version 4, carrying the flight recorder's cycles for a chip. An earlier runtime or
+  board firmware refuses such a record with its reason: install this release's firmware with `trust-runtime
+  firmware install`.
+- The language server collects a library's declarations once and shares them with every project that uses it:
+  on the repository's 352 projects, opening, changing and closing 100 files took 7.2 s and 236 MB instead of
+  15.7 s and 402 MB.
+- A PID loop that Create PLC code writes tracks, in Auto, the equipment that it drives while the equipment
+  does not follow it (an interlocked, manual or unreleased valve, a stopped or manual drive or heater), so it
+  no longer winds up and takes over without a bump; in Manual the operator's output stands. Press Create PLC
+  code again in a project with PID loops to take it.
+- `Control.PID` runs a `Track` passed as `Auto` while a simulated plant holds its measurement through a `pid:`
+  target, as Control Studio's model runs do, so Validate tests the controller of a tracking loop.
+- Whether a Runtime Cloud target is cross-site follows the runtime's own site, not the actor's SPIFFE site.
+- The language server analyzes each project of a workspace folder on its own: every folder with a
+  `trust-lsp.toml` is a project, a file belongs to the deepest one above it, and a project sees only its own
+  files and libraries. In a folder of several projects, one project's `PROGRAM Main` no longer collides with
+  another's, and completion offers only the project's own names.
+
+### Removed
+
+- The web route `POST /api/deploy/proxy`: the IDE server sends the deployment itself.
+- `examples/simulate_process/`, which held no project any more.
+- `docs/guides/RUNTIME_CLOUD_UI_WALKTHROUGH.md`, which described a fleet page that does not exist.
+
+### Fixed
+
+- The Web IDE's Settings and Hardware tabs no longer replace `io.toml` with a default when they could not read
+  it: a save names the revision it read, and the runtime refuses a missing or stale one, so the other drivers
+  and the safe state stay. After a failed save Settings reads again, and after a Hardware save it shows what
+  is stored.
+- The standalone IDE no longer gives an unreadable `io.toml` the revision of an empty one, and refuses a stale
+  save that carries a redacted password as a conflict (409).
+- Completion offers nothing inside a comment, a commented-out pragma or a string literal; typing `:` in a
+  comment opened the list.
+- The first Start of the Simulator on a computer without the truST toolchain waits for the toolchain's install
+  instead of reporting "A stale runtime or debug session blocked startup." after 15 seconds.
+- The single-axis motion blocks keep each command on the axis of its `Execute` and refuse a new `Execute` on
+  another axis with `mcERR_AxisChanged` while it runs; a changed `Axis` input could end the command as aborted
+  or take another block's command. `MC_Stop` releases the axis that it holds.
+- Rename symbol in the Web IDE of a released runtime works: the runtime renames the symbol in every project
+  file after the open tabs are saved, and a refused rename says why and changes nothing. It was unavailable,
+  or renamed only in open tabs.
+- The Web IDE of a released runtime showed no diagnostics, hover, highlights, definitions or references, and
+  completion offered only the file's own words: the browser asked an analysis engine that no release carried.
+  The runtime's analysis now answers, across files that no tab holds, under the project's `vendor_profile`,
+  marking a writing reference `[write]`.
+- The Web IDE's completion list reads in both themes: every label and match stands at 4.5:1 contrast or more.
+- The terminal console (`trust-runtime ui`) shows the address at which the web interface is served, `disabled`
+  when it is off, and the configured address with `(configured)` while nothing listens. It showed the
+  configured `web.listen` behind `http://`.
+- The start-up banner's `Open:` line puts an IPv6 address in brackets (`http://[::1]:8080`).
+- `MC_MoveAdditive` started in ContinuousMotion adds its distance to where the axis stands, as PLCopen asks,
+  not to the aborted move's target.
+- An error or a warning about a name, a literal or a `VAR_CONFIG` entry marks that code, and a build,
+  `trust-runtime check` and `trust-lsp check` report the column where it begins instead of the space before
+  it.
+- In the Web IDE, the command palette opened right after typing in the editor keeps the keyboard; the
+  completion list took it back, so the command went into the editor.
+- Double-clicking a node in the Web IDE's Hardware graph opens its inspector, and from there a module's
+  editor; nothing opened the inspector.
+- In a runtime's Web IDE, the Hardware tab saves its Web, OPC UA, mesh, discovery and runtime-to-runtime
+  links; each save was refused as `invalid json`. Edit Link opens the link's editor. The runtime sets the keys
+  in `runtime.toml`, keeping every other line and comment, refuses an invalid result, and refuses a file
+  changed since it was read as a conflict.
+- A Web IDE save whose answer came late or was lost no longer makes the next save fail as a conflict with it:
+  each save carries an id, and an unanswered one is sent again first.
+- The Web IDE's Format document no longer replaces keys typed while it runs, nor puts one file's formatted
+  text into another tab; it then changes nothing and says so.
+- The Web IDE refuses a file over its limit without reading it whole, and a named pipe, folder or device at
+  once instead of hanging; search passes over such files.
+- A homing block (`MC_StepAbsoluteSwitch`, `MC_StepLimitSwitch`, `MC_StepBlock`, `MC_StepReferencePulse`,
+  `MC_StepDistanceCoded`, `MC_HomeDirect`, `MC_HomeAbsolute`, `MC_FinishHoming`) that gets a new `Execute`
+  while its command runs lets that command run on, as PLCopen requires, instead of forgetting it and staying
+  `Busy` for ever; buffered steps run in turn. A step keeps its `Execute`'s inputs and axis, a buffered
+  `MC_FinishHoming` takes its dynamics when it starts, and a refused `Execute` shows only its own error.
+- Web IDE: keys typed during a save stay unsaved, with their draft, and the next save writes them; they were
+  counted as saved and lost on close or reload. A tab's saves run one at a time.
+- A syntax error at the end of a file, such as a missing `END_PROGRAM`, lies at the end of the text, and the
+  quick fix "Insert missing END_*" writes the keyword after the last line.
+- The Web IDE's Tasks panel links each error of a build, validation or test to its file and line, and its
+  Problems view counts lines and columns from 1.
+- Web IDE: Build, Validate, Test and Deploy do not start while a tab's changes could not be saved, and name
+  each file to save or undo; they ran on older files.
+- PLCopen motion: a new `Execute` on a block whose buffered command had not started lets that command run on
+  without feedback, as PLCopen describes, instead of forgetting it and staying `Busy` for ever, so a series of
+  buffered moves on one instance runs every move.
+- An `MC_MoveRelative` or `MC_MoveAdditive` that takes over a velocity move reports `Accelerating` without
+  `ConstantVelocity`.
+- A buffered `MC_MoveAdditive` stays inside the axis's enabled software limits, as every other position
+  command does.
+- PLCopen motion: `MC_GearIn`, `MC_CamIn` and `MC_GearInPos` move the slave in a program, on the axes that the
+  single-axis blocks move; they kept an axis model of their own, so the slave never moved. A coupling follows
+  the axis state rules (refused on a Disabled, ErrorStop or stopped slave, ended by a power off, a stop, an
+  axis error or a move), keeps the slave inside its software limits, and `MC_GearIn` shows `InGear` from its
+  first call.
+- The HMI agent's context (`hmi_get_context`) offers the properties that the program keeps as aliases of a
+  variable, as the variable picker does, with the variable's type, writable only where the binding checks
+  allow it; a property marked `{attribute 'hide'}` is left out.
+- The HMI Builder's variable picker, Tags and an equipment's dependency choices no longer list a variable
+  marked `{attribute 'hide'}` or a local of a POU marked `{attribute 'hide_all_locals'}`, as the runtime and
+  CODESYS leave them out. A binding or dependency that names one still holds.
+- The runtime's web server reads every connection of a burst; on a busy computer the last of a browser's six
+  connections could go unread, so a page such as the Web IDE waited forever. The fix is upstream's,
+  tiny-http/tiny-http#291, in truST's copy of tiny_http.
+- The terminal console's answer panel grows with its wrapped text and ends a longer answer with `… <n> more
+  lines` instead of cutting it unseen.
+- After a rollback (`POST /api/rollback`), open HMI pages are told that the HMI changed and reload it, and the
+  restored HMI's trends keep their values.
+- The browser IDE opens the files that were open last time, or the welcome panel, instead of the project's
+  first file, such as `build/build.json`; one that cannot start says why with a Try again button; and its
+  status bar keeps to one row.
+- A `USING` directive after a declaration applies to that declaration too in the file's own checks, as it
+  already did in the compiled program. A structure's base written before it could not be resolved, and a
+  variable of a type named like a standard block, such as `TON`, was checked as the standard block.
+- `POST /api/deploy` and `POST /api/deploy/check` judge the HMI's bindings last, after the configuration,
+  signature policy, files and program admission, as `program.install` does, so a refusal gives its own reason
+  in any state of the resource.
+- An `ABSTRACT` method's statements, and a call through `SUPER` that reaches an `ABSTRACT` method, are errors
+  (E202) under both profiles. Such a call gave the result's default value.
+- Under the CODESYS profile a function block or class instance given to a function's or method's `REFERENCE
+  TO` input binds it; the native build refused it.
+- Under the CODESYS profile a `REFERENCE TO` input given a variable binds to it, as CODESYS binds it, so
+  `riInput := 42;` in the block writes 42 into the variable; the first call stopped with a null reference. An
+  argument that names no variable, a constant or a variable of another type is an error.
+- A value copied into an `ABSTRACT` class or function block is now an error (E202), as CODESYS's C0511 is: an
+  assignment into an in-out or a dereferenced reference of the abstract type (`first^ := second^`), and an
+  argument for an input of that type. Such a copy took only the part that two derived types share. Rebinding a
+  reference, `REF=` and passing an instance to an in-out are unchanged.
+- `trust-runtime hmi check` and the HMI Builder refuse a binding to a function block's `VAR_IN_OUT`, as
+  deployment does, and the picker no longer offers one: bind the variable that the call passes.
+- The HMI Builder offers and checks every variable of a function block or class instance whatever its access
+  specifier, as `hmi check` and deployment bind them; it called a binding to a `VAR`, `PRIVATE` or `PROTECTED`
+  member "not declared yet".
+- The HMI Builder reads declarations under the project's `vendor_profile`, so under the CODESYS rules a
+  command to a method without an access specifier is not refused as not public.
+- A binding to a variable of the wrong kind is refused in the runtime's words, such as `"Main.Levels" is
+  ARRAY; a value's value needs a single value`.
+- An array of an `ABSTRACT` class or function block, a structure or union member of one, and a function's or
+  method's result or a property's value of one are now errors (E202), as a variable of that type already was.
+  An input or in-out parameter may still have the abstract type itself, and a reference or pointer may still
+  refer to it.
+- A `VAR_EXTERNAL` of an abstract type no longer reports a second error.
+- Under the IEC rules an `ABSTRACT` method with a result no longer gets E206 "missing return value", so an
+  abstract class or function block with such a method builds, and the method's inputs no longer warn as unused
+  (W002).
+- A function block gets a class's inheritance checks: an override keeps its base method's signature and
+  access, and these are errors: `OVERRIDE` without a base method, an override of a `FINAL` method, an extended
+  `FINAL` block, a misplaced `ABSTRACT` method, an inherited `ABSTRACT` method left unimplemented, and an
+  instance of an `ABSTRACT` block. The OSCAT OOP examples and the OOP guide write `OVERRIDE`.
+- A project whose data types name each other through a pointer or reference across files builds when a third
+  file uses them, instead of a false "cyclic project type import" error.
+- A data type's fault is reported once, by the file that declares it, not again at unrelated places in each
+  file using it.
+- An error about an interface member that a class or function block takes from a base in another file is shown
+  at the interface's name in its `IMPLEMENTS` clause and names the base, instead of at unrelated text.
+- Two deployments to one runtime at once can no longer damage its program store: a deployment, an install or a
+  rollback holds the project folder's lock from its first read to its last write, and another one is refused
+  meanwhile. Two at once, such as from two web IDEs, could each remove the bundle the other had made
+  `current`, so the next start found no program.
+- A data type used from another file resolves its members' types where it is declared, through its own file's
+  `USING` directives, not those of the file using it. A valid project could report a missing field or an
+  unknown type, or give a member the wrong type, depending on how its files were split.
+- HMI Builder: the live problems and the variable picker follow the runtime's binding rules: a property whose
+  GET only returns a variable can be read, and written where its SET only assigns it, and a refused write
+  binding says why (`is an output of Pump`, `is a constant`, `is a property the HMI can only read`). The
+  editor refused writes to every property and to a function block's public variable, and accepted a read of a
+  computed property that the HMI could not show.
+- A function block that implements an interface may declare a base's property again with only the accessor
+  that it changes; the kept accessor counts for the interface, unless it is `PROTECTED` or `PRIVATE` in the
+  base. Such a block was refused as not matching the interface.
+- A base after `EXTENDS` or an interface after `IMPLEMENTS` that two namespaces of one `USING` directive
+  declare is reported as ambiguous, as a variable's type is. It was reported as unresolved, or accepted when
+  the file declared the name outside every namespace.
+- A type named inside an interface names the type that its namespace's `USING` directives bring in before a
+  global type of the same name, as a program there does.
+- A deployment or rollback through the web interface (`POST /api/deploy`, `POST /api/rollback`), which the
+  browser IDE's Deploy uses, now leaves `deploy` and `rollback` audit records, refused or done, and the HMI
+  pages it brings an `hmi.deploy` record. A deployment or installation that accepts broken HMI bindings lists
+  them (`accepted_broken_bindings`).
+- A SQL Server connection string with `TrustServerCertificate=true` or `TrustServerCertificateCA` faults
+  OpenOT persistence before any connection; the first stopped the worker silently, and the second's CA was
+  trusted beside `ca_cert_path`. A worker that stops on an internal error faults persistence too.
+- A MySQL or InfluxDB 3 server that refuses the TLS handshake or whose certificate is refused, a MySQL server
+  without TLS, a MySQL or InfluxDB 3 CA file that is empty or holds something other than certificates, and a
+  SQL Server `ca_cert_path` without a `.pem`, `.crt` or `.der` name now fault OpenOT persistence at once, or
+  stop the start, instead of retrying until the retries ran out. An empty MySQL CA file trusted the client
+  library's built-in authorities.
+- A certificate not yet valid or expired, an `internal_error` alert and a corrupted TLS message are retried as
+  a lost connection is for PostgreSQL, TimescaleDB, MySQL and InfluxDB 3, since a PLC may set its clock only
+  after it starts.
+- InfluxDB 3 trusts every certificate of its `ca_cert_path`, where it took only the first.
+- Such a chip no longer stops answering after an online change's upload when the scans leave less time than
+  one verification step.
+- After the program was stopped and started again, as `ctl shutdown`, `ctl restart` and every deployment do,
+  the web HMI at `/hmi` got no new values until the runtime's process restarted. The reloaded program now
+  serves the screens, also after a failed start.
+- The browser IDE of an HTTPS runtime connects to it, a Recent entry that serves HTTPS reconnects over HTTPS,
+  and the port field works for an IPv6 address in brackets.
+- A POU of a namespace declared by a qualified name, such as `NAMESPACE Lab.Timers.Fine`, now has its full
+  name in the running program, as IEC 61131-3 gives it. A function block there could not be built, and a
+  global POU of the same name failed the build as a duplicate.
+- A function, function block, class or program of a namespace runs its own statements when another namespace
+  has a POU of the same name; `A.Helper()` could run the global `Helper`'s statements.
+- A type name names its nearest declaration in the running program, as in the editor: a type of the POU's
+  namespace, or one that its `USING` directives bring in, comes before a global type of the same name, also
+  after `EXTENDS`. The build took the global type, so the program used another type than the editor showed;
+  the editor now also finds declarations in other files.
+- A global `USING` brings in a function block named like a standard one, such as `TON`, before the standard
+  block (IEC 61131-3 Table 66), and a name that one scope's `USING` directives bring in from two namespaces is
+  reported as ambiguous.
+- A structure's base after `TYPE … EXTENDS` is looked up as every type name is, and a qualified base such as
+  `Lib.Shape` gives the structure its fields in the running program; every `EXTENDS` structure of a `TYPE`
+  block has its inheritance checked.
+- A derived class's variable named like a `PRIVATE` variable of its base, which IEC 61131-3 allows, is now a
+  variable of its own in a compiled program, and a property read by name from an HMI page or `ctl` reads the
+  right one. Both classes saw one value.
+- A class, function block or interface whose base or interface is named through its own file's `USING`
+  directive keeps that base in every file of the project; another file lost it and reported every inherited
+  member as undefined. A base named through the type's own `USING` written after its name (`CLASS Middle USING
+  Lib; EXTENDS Base`) is found too.
+- A member named like the base or like an interface no longer hides it, so a class can no longer leave out a
+  method that its interface requires without an error.
+- The runtime display sends an alarm action once, however often it is pressed: Acknowledge shows Sending…
+  until the runtime answers. A double press sent a second acknowledgement, which the runtime refused and
+  recorded as the operator's action.
+- A derived function block that declares a variable, method or property named like one of its base chain is an
+  error, as IEC 61131-3 requires; truST checked this for classes only. A property named like an inherited
+  variable and the reverse are errors, an `INTERNAL` variable of a base in another namespace reserves its
+  name, and a class's method or property named like a base's `PRIVATE` variable is an error. Under a CODESYS
+  `vendor_profile` a derived block may still reuse a base's `VAR_TEMP` name (DEV-063).
+- A web API rollback whose body is not JSON is refused with 400 instead of rolling the program back. An empty
+  body is still a rollback without a restart.
+- Inside the `SET` of a write-only property, the property's name is the value being written, as in CODESYS; it
+  was refused with "property ... has no getter".
+- A function block that declares a base's property again with only a `SET` keeps the base's `GET` for reads,
+  and the reverse.
+- Runtime Cloud's dispatch and control proxy and `/api/probe` work with a runtime on another computer: every
+  request from one runtime to another names it in `Host` and `Origin`, which it refused as `missing Origin
+  header`.
+- A program image whose array bounds are out of order or too far apart is refused when it is admitted, instead
+  of when an element is read.
+- A derived function block's inherited property is read and written by name, as its own properties are.
+- The HMI no longer writes a class's constant, or a property without a SET that only assigns its variable;
+  such a write binding is an error, and one that the HMI can only read is named "is a property the HMI can
+  only read".
+- A program installed into a program store with `ctl install` or `POST /api/deploy` keeps the HMI that the
+  runtime serves; the new bundle had no `hmi/` folder, so the HMI disappeared.
+- The HMI Builder's check of a method command, run by the editor and `trust-runtime hmi check`, refuses what
+  the runtime refuses, with its message: a fixed text longer than its input's `STRING[n]`, and a method that
+  takes a function block instance or an `ARRAY[*]` ("HMI methods accept only input parameters"). A command
+  with several faults is refused for the same first fault as a deployment.
+- HMI binding checks read the program that will run. A program deployment through `POST /api/deploy` checks
+  the HMI against the image it brings, where it compiled only the sources that came with it, so an image alone
+  was not checked and sources using a library were refused. An HMI deployment checks against the running
+  program's image, not the project folder's sources. While the program is stopped, HMI deployments, program
+  deployments and `ctl install` check against the installed program that the next start runs.
+- A program deployment is refused only for the bindings that the new program breaks, not for problems that the
+  HMI already has, and an HMI that cannot be read refuses it.
+- The HMI Builder's binding check and `trust-runtime hmi check` take a configuration's program instance,
+  `PROGRAM Plant WITH Fast : Main;`, as an instance of `Main`, as the runtime does.
+- `SIZEOF` of a structure that holds a `STRUCT OVERLAP` counts the overlap where the program stores it: a
+  `BYTE` and then an overlap of a `DINT` is 5 bytes, not 8.
+- The browser IDE's Deploy now deploys. The IDE server builds the project for the runtime's CPU, has the
+  runtime check it, stops the program, installs the new one and starts it cold, showing each step. A refused
+  deployment keeps the old program running, or starts it again with a warm restart. A project's HMI pages
+  deploy with the program and are checked first; a program that breaks the runtime's HMI bindings offers
+  Deploy Anyway. One deployment runs at a time, and each step waits at most 10 seconds. The browser sent
+  sources without a program, so a running runtime refused every deployment.
+- The browser IDE's requests to a runtime on another computer are no longer refused with `missing Origin
+  header`.
+- The browser IDE's sync badge shows from the runtime's own report whether it runs the project's sources: In
+  sync, Modified with the files that differ, Not deployed, or Unknown. It showed Not deployed for any program
+  not deployed from the same browser session.
+- An HMI command or alarm action whose execution failed inside the runtime answers unknown instead of staying
+  pending until a restart, and no longer counts among the user's open commands.
+- A file from outside every project folder, closed while the language server was still indexing, no longer
+  comes back into the analysis with its declarations and problems until a restart. Only opening it brings it
+  back.
+- The language server no longer resends every closed file's diagnostics in full every two seconds on Windows,
+  or for a path with a character such as a parenthesis.
+- The Problems view no longer keeps, until VS Code restarts, the errors of a file that left the analysis: a
+  deleted file, a library that the configuration stopped naming, a removed workspace folder's files, a closed
+  file from outside every project folder, and an open file's old name after a rename or delete in the
+  explorer.
+- An HMI command or alarm action id belongs to the user who sends it, so a command whose id another user sent
+  in the last ten minutes is executed instead of getting that user's answer, which could report `applied`
+  while nothing was written.
+- A method command is executed at most once in its ten minutes, and a refused method command is recorded in
+  the audit log like other refusals.
+- EtherCAT: a chain whose process image differs in size from the configured one refuses every read and write
+  until the program starts again. Only the first exchange was refused, and the safe state was then written in
+  the wrong layout.
+- EtherCAT: under `on_error = "warn"` or `"ignore"`, a failed read or write degrades the driver only until the
+  next exchange of its kind completes.
+- A runtime that ends its process after a stop, such as `ctl shutdown --exit` or a termination signal, sends
+  its MQTT safe state first: it waits up to 200 ms for the publish and the DISCONNECT. The process could end
+  before the broker got the safe state.
+- The alarm list's value against the limit is the reading of the scan in which the alarm came in:
+  `Alarm.LimitAlarm` latches the new outputs `RaisedValue` and `RaisedLimit`. An alarm in a faster task than
+  `Hmi.Display` showed a later reading, such as "2.786 < 2.800".
+- A warm `restart` keeps the `RETAIN` variables' current values, as IEC 61131-3 says, on a computer and a
+  chip; it gave them the retain file's last save, losing every change since. The retain file stays the source
+  of a warm start after a stop or power loss.
+- On a computer, a cycle recording ends at a `restart`, with the reason `restarted`, as on a chip.
+- The web UI complete project's motor station: Stop and the fault win over Start, Start and Reset act on a
+  press, the reset no longer clears the overload latch while the overload is on, and the run hours count past
+  128 h; its I/O has addresses and its safe state lists its two outputs. Its README walks through a real run.
+- Tutorial 12's pressure trend reaches 10 bar, where it cut off a spike at 6 bar, and its screen is titled
+  **Tank transfer**: it has no PID controller.
+- The runtime logs the events of its stop, `runtime_safe_state_applied` among them, before it ends after
+  `shutdown --exit`, SIGINT or SIGTERM; the last events could be missing.
+- An EtherCAT driver's cycle-time warning (`cycle_warn_ms`) ends with the next timely read or write, and
+  neither it nor a failed read leaves a stop's safe state unconfirmed. One slow exchange degraded the driver
+  for good, so `shutdown` ended `Faulted` and `shutdown --exit` with status 1.
+- A folder added to or removed from a multi-root workspace while the editor runs is indexed, or dropped, at
+  once; the language server read the folders only when it started.
+- A project folder made while the editor runs, such as a copied example with its own `trust-lsp.toml`, is
+  found when one of its files opens; its files stayed in the enclosing project, with clashing names such as a
+  second `PROGRAM Main`, until a restart.
+- A library folder that a project holds and names, such as a `[dependencies]` package with its own
+  `trust-lsp.toml`, is the project's library again: `trust-lsp check` and the editor no longer report its
+  function blocks or variables as unused (W009), as every block of `plant_demo`'s HMI library did.
+- The filling line example (`examples/filling_line`) no longer keeps filling after Start is released: Start
+  seals the line in until Stop, and the level decides the valves and the pump. Its program uses its interfaces
+  `IValve` and `IPump`, and its README teaches it step by step.
+- Devices & Connections canvas: a runtime reads `Running` or `Stopped` only from evidence of what its program
+  does; otherwise `Status unavailable`, `Unknown` or `Authentication failed`, with why, and a simulator at a
+  breakpoint reads `Paused`.
+- `trust-runtime ctl`, the `trust-runtime ui` console and trust-dev report a runtime that does not answer in
+  time as `no response from <endpoint> within 750 ms`, as a chip's serial port already did, instead of
+  `Resource temporarily unavailable (os error 11)` or a message without the endpoint.
+- `trust-runtime plcopen export` warns by name about each type it leaves out instead of claiming it skipped
+  every `TYPE` block, reads comments in and after `TYPE` blocks and configurations, writes `creationDateTime`
+  as a date and time as PLCopen TC6 XML requires, and names a project given as `.` or `..` after its folder.
+- Devices & Connections canvas: a link's arrow follows the link's direction, as the panel draws it. An MQTT
+  client's publish/subscribe link pointed outward.
+- Devices & Connections canvas: runtimes and computers are drawn in the panel's tones, so a stopped or paused
+  runtime no longer shows a green, pulsing dot.
+- Blockly: arithmetic or a comparison of a `DINT` with a `REAL` converts the `DINT` (`DINT_TO_REAL(count)`),
+  so the generated Structured Text compiles.
+- `TRUNC_INT`, `TRUNC_DINT`, the other `TRUNC_<type>` conversions and the deprecated `REAL_TRUNC_DINT` compile
+  and truncate toward zero; only the plain `TRUNC` compiled.
+- The Blockly guide's quickstart opened `examples/blockly/simple-led-blink.blockly.json`, which did not exist;
+  it does now.
+- In a workspace with several folders, Connect starts its debug session in the folder of the runtime's project
+  instead of the first folder, so inline values show the runtime's values.
+- The Blockly snake example (`examples/blockly/snake-simple-v2`) looped in its first scan until an
+  execution-limit fault. It now takes one step per scan, walking one lit output from `%QX0.0` to `%QX0.7` and
+  back.
+- The Devices & Connections canvas's setup forms use the catalog's words, as the panel does: an empty OPC UA
+  pattern list says that the server publishes every variable; an ADS client's fields read `AMS Net ID`,
+  `Source IP` and `Source CIDR`; Add starts a new item empty instead of copying the first; and a list filled
+  by Discover or Browse offers no Add.
+- Devices & Connections' OPC UA server form proposed `expose = ["global.*"]`, which matches nothing; it now
+  proposes no pattern, which publishes every variable up to Max nodes, and the summary reads `Every variable,
+  at most 128 nodes` instead of `None`. Its patterns are named `Published variables`.
+- The Agent API's `runtime.validate` (`trust-dev agent`) runs the checks of `trust-runtime validate --ci` and
+  answers its report, warnings included. Its own partial copy refused a disabled I/O driver's parameters and
+  accepted projects that the start refuses. Its `io_drivers` lists the enabled drivers only.
+- The OPC UA servers of the 27 OSCAT example projects that run one published nothing: their `expose` lists
+  named object properties, which are not variables. Each `Main` now keeps copies of those values under the
+  listed names, and a test checks every pattern.
+- The PLCopen OOP axis `MC_OopAxis`: `Release` also releases a stop that still holds the axis under a later,
+  refused move, so the axis returns to Standstill.
+- OSCAT's `DEG_TO_DIR` takes any angle, so -100 degrees is W and 450 degrees is E; a negative or large angle
+  faulted the program.
+- Thirteen OSCAT example projects left actuator outputs without a safe state, so a stop or a fault left them
+  as they were. Each has one now, chosen by practice (drives, heaters, valves and diverters off; a cleanroom's
+  supply damper and a frost-protected heating valve open), and a test checks every OSCAT actuator output.
+- OSCAT's `RTC_MS`, which `RTC_2` and `RtcClock` use, adds every whole second since its last call, so a clock
+  in a task slower than once a second no longer falls behind and overflows its millisecond count, which
+  faulted the program.
+- The OPC UA server publishes each program instance's variables as `Instance.Variable` after the globals, as
+  CODESYS and TwinCAT do, so an `expose` pattern such as `App.Speed` matches; it published the globals only.
+  Variables marked `{attribute 'hide'}` are left out.
+- A failed `ASSERT_*` test and other messages show dates and times as IEC 61131-3 literals, such as
+  `TOD#03:37:58.374` and `DT#2026-07-01-19:31:00.000`, instead of raw ticks such as `TOD#13078374`.
+- OSCAT example `multi_product_batch_reactor` now works its reactor, which it never did: every recipe runs
+  charge, heat, hold, sample and cool, with a PI controller, a timed hold, the laboratory's release (`%IX0.6`)
+  and an alarm reset (`%IX0.7`).
+- OSCAT example `robotic_palletizer_command_state` runs a real handshake with its robot: a job number (`%QW2`)
+  and start, its done (`RobotDone`, `%IX0.4`), four boxes per pallet, the pallet conveyor (`%QX0.2`), a reject
+  on a missed pick and a fault reset (`%IX0.5`). It never got past its first pick.
+- OSCAT's `CTRL_PID`, and with it `PidController`, computes again after a reset, and `HEAT_METER` counts
+  again: truST's port had lost the two lines that release their integrator's reset, so they froze after the
+  first one.
+- OSCAT example `hvac_air_handling_unit`: a PI controller holds the supply at the scheduled setpoint (4 K
+  lower in economy), and a tripped freeze stat stops the fan, closes a new outdoor air damper output
+  (`%QX0.2`) and opens the valve fully; alarms hold until a reset (`%IX0.3`). The supply settled well below
+  its setpoint, and a tripped coil got freezing air.
+- OSCAT example `dairy_separator_adapter_state` reads a drive's running at bit 2 of its status word, not bit
+  10, runs the drive through a new output (`%QX0.3`), cleans only at full speed with the feed closed, stops
+  with the start command, and holds a fault until a reset (`%IX0.4`). It could never leave its fault state,
+  nor get past spin-up.
+- OSCAT example `refinery_temperature_conditioning` takes the median of three good thermocouples, holds the
+  output with bad quality when too few are good, accepts a real step on its third scan, and marks a broken
+  thermocouple (32767) bad with a new `TcQuality`. Its spike filter stuck after any real change, and it passed
+  0 °C on after a failed vote.
+- OSCAT example `pasteurizer_quality_chain` forwards product only when the temperature has held and the flow
+  has stayed at most the limit that gives the hold time (200 l/min for milk, 150 l/min for cream) for the
+  whole hold, and diverts at once otherwise. It checked the flow the wrong way round, so under-held product
+  went forward.
+- OSCAT example `mixed_vendor_vfd_adapter` reads each maker's documented status bits (ABB Drives bits 2 and 3,
+  Danfoss FC bits 11 and 3, PROFIdrive ZSW1 bits 2 and 3) instead of invented ones, counts a trip as a fault
+  whether the cell runs or not, and runs the drives only without one. It gains the status words (`%IW4` to
+  `%IW8`), a run command (`%QX0.1`) and a speed reference (`%QW2`).
+- OSCAT example `tank_farm_transfer_skid` measures its tanks: a high alarm above 90 % clears below 85 %, an
+  alarm stays unacknowledged until acknowledged, an acknowledgement never clears an active alarm, and an area
+  stop holds until a reset. It erased alarms on acknowledgement. It gains the levels (`%IW4` to `%IW10`),
+  acknowledge (`%IX0.1`), reset (`%IX0.2`), a lamp (`%QX0.1`) and a horn (`%QX0.2`).
+- OSCAT example `pharma_filling_builder_state` fills each new vial once, weighs it 300 ms after the fill, and
+  stops the pump in a fault after a 5 s fill until a reset (`%IX0.3`, `FaultOut` on `%QX0.2`). It filled a
+  vial again while the start was held, and its OOP program never filled.
+- OSCAT example `silo_loading_composite_mediator` gives a free line to the emptiest silo that asks, stops the
+  feeder and purges the line for 10 s before switching, and keeps a silo full until it is below 85 %. Its
+  diverter swung in the middle of a load. A new output drives the feeder (`%QX0.4`).
+- OSCAT example `tunnel_washer_chain` can release a clean batch, decides each batch once on a new `BatchDone`
+  input (`%IX0.1`), reads the rinse conductivity from `%IW6`, and drives `ReleaseOut`, `RinseOut` and
+  `HoldOut` (`%QX0.2` to `%QX0.4`). It rejected every batch that nobody attended.
+- OSCAT example `district_pump_network_proxy_mediator` keeps a stale remote demand at its last fresh value,
+  where a district whose link failed lost its supply, and its OOP safe state stops the pump.
+- OSCAT example `tunnel_oven_strategy_observer` heats its zone with OSCAT's PID to the profile's setpoint,
+  cuts the heat while the overtemperature switch is open and publishes one event per opening; it settled far
+  below its setpoint and published an event in every scan. Its safe state sets the heat to 0.
+- OSCAT example `kiln_dryer_decorator_strategy` smooths a good moisture reading and keeps the last good value
+  while a reading is bad, where one bad reading set the heat to its maximum; its safe state sets the heat to
+  0.
+- OSCAT example `warehouse_conveyor_merge_mediator` holds a grant until the carton has passed the merge,
+  serves the ready lanes in turn, passes over a jammed lane and counts cartons, not scans; it cut cartons off
+  and starved the last lane. It gains jam inputs (`%IX0.4` to `%IX0.6`) and an outfeed photo-eye (`%IX0.7`),
+  and its lane I/O is renamed `LaneNWaiting` and `LaneNRelease`.
+- OSCAT example `water_booster_pump_station` picks the lead by run time, controls the speed with OSCAT's PID,
+  stages the lag pump in and out, counts run seconds and raises each alarm once. It emptied its alarm
+  historian in every scan, never rotated the lead, never ran the lag pump, and its classic project had no
+  pressure control. New outputs: the speed command (`%QW2`) and the last alarm code (`%QW4`).
+- OSCAT example `tank_level_pid` runs its PID in automatic on a simulated tank and holds 75 %; it sat in
+  manual at 35 %.
+- OSCAT example `filter_backwash_template` runs its backwash by its own clock from a start command (new inputs
+  `StartBackwash`, `%IX0.0`, and `FlowOk`, `%IX0.1`; `FilterType` moves to `%IW2`), ends the rinse on smoothed
+  turbidity, and faults on a loss of flow. It read an elapsed time that nothing counted.
+- OSCAT example `wastewater_aeration` aerates below 1 mg/l of dissolved oxygen until it is back above 2 mg/l;
+  it aerated backwards.
+- OSCAT example `temperature_zone_composition` controls two simulated climate cabinets in automatic and alarms
+  outside 5 to 30 °C; its PIDs sat in manual and its alarm ignored its hysteresis switch.
+- OSCAT example `solar_lighting_clock` runs a real-time clock, so its lighting request changes; it had one
+  fixed instant.
+- OSCAT example `shift_order_queue` runs a queue from which the line pulls its next order itself, with a
+  backlog flag at 8 and the carry-over at the shift's end; it took the same orders in every scan and
+  duplicated `production_queue`.
+- OSCAT example `recipe_batch_stack` runs a recipe override stack on its buttons' rising edges, with rollback
+  and a refused seventeenth override; it pushed the same recipes in every scan.
+- OSCAT example `pump_pressure` runs its PID in automatic on a simulated pump line and holds 8 bar; it sat in
+  manual at 60 %.
+- OSCAT example `packaging_reject_pulse` fires its reject solenoid once per defect, on its rising edge, for
+  150 ms (`TP_X`) and counts the rejects, in a 10 ms task. The first stroke came after the package had passed,
+  and the solenoid struck again every 650 ms.
+- OSCAT example `production_queue` runs an order queue on its buttons' rising edges, refusing a seventeenth
+  order; it queued and started the same order in every scan.
+- OSCAT example `maintenance_stack` runs a work-order desk on its buttons' rising edges, refusing a
+  seventeenth order; it pushed the same orders in every scan.
+- OSCAT example `irrigation_sun_clock` runs a real-time clock, so its night flag, and the permission to water,
+  changes; it had one fixed instant.
+- OSCAT: `CALENDAR_CALC`, and with it `CalendarClock`, works out the day's sun times before `NIGHT`, which was
+  TRUE at its first call at any hour.
+- OSCAT: `FIFO_16`, `FIFO_32`, `STACK_16` and `STACK_32` start empty, as upstream declares them; a read before
+  the first write faulted or returned an element never written.
+- OSCAT example `crane_hoist_adapter_state`: a fault holds until a reset (`%IX0.5`), lowering runs a new
+  output `HoistDownOut` (`%QX0.3`, and `HoistEnableOut` is now `HoistUpOut`), the program reads the drives'
+  status words, and the classic controller stops at the upper limit and when a button is released.
+- OSCAT: `GEN_PULSE`, and with it `PulseGenerator`, is TRUE for `PTH` and FALSE for `PTL`, as upstream OSCAT;
+  it swapped them, so `packaging_reject_pulse` and `wastewater_aeration` now pulse as written.
+- OSCAT example `cold_storage_plant` publishes each alarm once instead of in every scan, its safe state
+  switches all three compressors off, and its classic plant alarms for every room.
+- OSCAT example `cip_wash_state` washes again without a PLC restart, an abort holds until acknowledged on a
+  new input (`%IX0.4`), each wash is counted, and the OOP program reacts to its inputs' rising edges.
+- OSCAT example `chemical_dosing_command` doses once per press, not in every scan while held: its pump start
+  is a one-scan pulse, its reject lamp lights only for a refused dose, and a refused dose no longer stays
+  queued.
+- OSCAT example `boiler_room_heating_plant`: a stop or a permissive trip switches both boilers off (the OOP
+  station kept them on), each alarm is raised once, the deviation alarm clears below 10 K, and a tripped plant
+  needs a new start.
+- OSCAT example `booster_commissioning_decorator`: loopback holds the real pump stopped; a pump that ran when
+  loopback started kept running.
+- OSCAT example `battery_energy_storage_facade` raises its fire alarm once per trip, not in every scan, and
+  its OOP program enables the cabinet on the command's rising edge, not again while the command is held after
+  a fire trip.
+- PLCopen Motion: a block whose command was aborted while the kernel's abort records were full no longer stays
+  Busy for ever, and a re-trigger frees its queued command's record.
+- After a buffered move was refused for a full queue, the block's next accepted move is no longer reported as
+  refused.
+- PLCopen Motion: `MC_Stop` aborts the on-going move and those buffered behind it, and while the axis is
+  Stopping an aborting command is refused with `mcERR_InvalidState` and a buffered one waits, as PLCopen
+  requires; the move went on during the stop. A power off aborts a held stop, and releasing a stop no longer
+  takes an axis out of ErrorStop.
+- PLCopen Motion: `MC_SetOverride` with a velocity factor of 0.0 stops the virtual axis and keeps its state,
+  as PLCopen requires, instead of writing Stopping into any axis, a faulted or unpowered one included.
+- OSCAT example `airport_baggage_command_observer`: the OOP program decides each bag once, when a new bag id
+  arrives, instead of in every scan.
+- OSCAT example `boiler_feedwater_alarm`: the OOP program no longer resets its alarm queue in every scan,
+  which discarded unread codes, and the README names the high-level alarm correctly.
+- PLCopen Motion: `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` home a Disabled axis without
+  powering it and are refused in ErrorStop until `MC_Reset`, so an unpowered axis no longer becomes one that
+  takes moves and a failed homing never reads as homed. The homing blocks report the axis error with which an
+  abort ends their command.
+- The PLCopen motion single-axis demo walks through its sequence with a real run's values, copying the project
+  out of the checkout, and its Try-its show the software limit and the fault step; CI runs them.
+- PLCopen Motion: a motion command issued while the axis is Disabled ends with `mcERR_NotPowered`, and one in
+  ErrorStop with `mcERR_InvalidState`, as PLCopen requires; the virtual axis moved and left those states.
+  `MC_HomeDirect`, `MC_HomeAbsolute` and `MC_FinishHoming` still work without power, and the homing blocks
+  reset `Done`, `Error` and `CommandAborted` when `Execute` falls.
+- PLCopen Motion: `MC_Power` with `Enable` FALSE switches the virtual axis off: `Status` goes FALSE, the axis
+  goes Disabled and every move ends with `CommandAborted`. The axis stayed powered, so a program that removes
+  power on a fault did not fail closed.
+- Completion no longer offers an `INTERNAL` element outside its namespace.
+- A failed test whose assertion spans several lines reports the whole statement in every output format (human,
+  TAP, JUnit, JSON), not only its first line, such as `ASSERT_EQUAL(`.
+- A command that needs the truST toolchain and finds none says so once: "the truST toolchain 0.44.1 is not
+  installed: `trust-runtime toolchain install` installs it, …", without the repeated prefixes.
+- The project CI image, `docker/ci/trust-runtime-ci.Dockerfile`, works in a project's own pipeline: it
+  installs the truST release that `TRUST_VERSION` names, checked against its `SHA256SUMS`, with its toolchain.
+  It built truST with `cargo run`, which needs a truST checkout. The CI guide shows how to use it.
+- The OPC UA example walks through serving variables over OPC UA, reading them with an OPC UA client's
+  command-line tools and a refused write, and its Try-its show `validate` refusals; CI runs them.
+- Tutorial 19 (safety commissioning) says that its loopback driver touches no real I/O, so its run proves only
+  the runtime's own reaction: repeat its steps with the target's I/O driver before they count as commissioning
+  evidence.
+- Tutorial 18 no longer says that a `simulation.toml` needs `--simulation`, which only turns on a file that
+  says `enabled = false`. Tutorial 13's common mistakes now say what happens: `validate` refuses a project
+  without `io.toml`, and without a configuration the program runs with no inputs or outputs bound.
+- The project CI template, `.github/workflows/templates/trust-runtime-project-ci.yml`, works in a project's
+  own repository: it installs the truST release that `TRUST_VERSION` names, checked against `SHA256SUMS`, runs
+  on changes to `src/` and the `.toml` files, and keeps a failing run's JUnit report.
+- Tutorial 21 walks through CI for a PLC project with a real run's values and the exit codes 10, 11 and 12.
+- Tutorial 17's composed I/O example used a Modbus/TCP block beside a raw MQTT topic, which overwrite each
+  other's inputs; it now uses Modbus/TCP points and an MQTT mapping.
+- `trust-runtime discover` prints a device again only when its line changes (a mesh runtime was printed at
+  every poll), names a device without an address by its reported name, and prints each find's warnings under
+  its line.
+- `trust-runtime validate` resolves an MQTT driver's tag mappings against the built program, as the start
+  does; it answered `Project ok` for a project that the start refused.
+- The MQTT traffic-light example's README walks through a run against a broker, with Try-its from real runs;
+  CI runs them.
+- The MQTT example's README walks through a run against a broker with a real run's values, and its Try-its
+  show `stale_after_ms` and a lost broker; CI runs them.
+- The multi-driver example's Modbus/TCP and MQTT drivers both filled the input image from its first byte, so
+  the MQTT driver overwrote the Modbus input. It now runs a conveyor drive from both sides without overlap,
+  and its README walks through a run against both, with what a stop writes; CI runs it.
+- A method of a derived function block may no longer name the base block's `VAR_IN_OUT` or `VAR_TEMP`
+  variables, as IEC 61131-3 requires; such code compiled. Completion no longer offers them there.
+- A formal parameter name in a call, `IN` in `Timer(IN := Start)` or `Q` in `Timer(Q => Done)`, names the
+  called parameter in the editor: hover, go to definition, find references and rename reach it. A rename
+  changed only the declaration, leaving each call naming a parameter that no longer existed.
+- A change to `trust-lsp.toml` takes effect at once in the editor: a library, library folder or dependency
+  that the file no longer names leaves the project until it is named again. It stayed until the language
+  server restarted.
+- The vendor library stubs example walks through what the editor really shows with the stubs indexed, and says
+  that their empty bodies compute nothing; CI runs its steps.
+- Completion after `.` on a function block instance offers its inputs and outputs (`Timer.` on a `TON` offers
+  `IN`, `PT`, `Q`, `ET`), also for blocks of other files and libraries, and keeps offering them while a
+  member's name is typed; in-outs and protected members stay out.
+- Completion after a namespace's name and `.` offers its declarations from every file, and after a CODESYS
+  global variable list's name (`GVL_IO.`) its globals, and then an instance's members (`GVL_IO.gPump.`).
+- Tutorial 14 (deploy and roll back) runs the runtime on the store's `current` link, so a stop and a cold
+  restart load the revision that a deploy or rollback chose.
+- The OSCAT consumer example (`examples/oscat_smoke`) walks through its build and its new tests, and its
+  README no longer says that scalar constants such as `MATH.PI2` wait for `OSCAT_BASIC_Constants()`; only the
+  name tables and `MATH.FACTS` do.
+- Inline values in a debug session show the program's values on every platform without a setting: the language
+  server reads the simulator that the launch started for the folder. The examples' `trust-lsp.toml` no longer
+  name `/tmp/trust-debug.sock`.
+- Debugging in VS Code on Windows holds at breakpoints and shows frames and variables: the simulator's TCP
+  port required a token that the launch did not give, so it refused every request. The language server now
+  names a loopback port and a new token per workspace.
+- Ten examples start on Windows: the PLCopen Motion OOP examples, the single-axis motion demo, tutorials 9 and
+  12, the MQTT traffic light and the ADS server example no longer pin a Unix control socket, and take their
+  platform's default endpoint.
+- The PLCopen Motion manuals say what the virtual axis does today: without a motion profile, a discrete move
+  ends at once at the target, and a continuous move reports `InEndVelocity` as soon as it is active.
+- The Modbus/TCP example's README shows its whole `io.toml` and walks through a run against a Modbus/TCP
+  server, with a pyModbusTCP script that sets an input register; CI runs it.
+- The systemd units in the runtime archives start the PLC again: they ran `trust-runtime --project …`, which
+  the command line refuses, so the PLC never ran. They now run `trust-runtime run --project /opt/trust/current
+  --restart warm`, so retained values come back after a power loss or a crash.
+- `trust-runtime` and `trust-dev` commands, `trust-runtime completions` among them, no longer panic with
+  "failed printing to stdout: Broken pipe" when their reader stops early, as `| head -1` does. The rest of the
+  output is dropped and the command ends as it would; a running runtime keeps running.
+- On Windows, a project with Rust POUs builds when its folder is given as a canonical path (`\\?\D:\...`), as
+  trust-sim gives it.
+- The control engineering path on "Learning Paths" lists all 89 lessons in order; it listed 83 and skipped
+  one. A test keeps it equal to the course.
+- The guide "Start From An Example" lists all 18 bundled starters with their titles and hardware badges, where
+  it named 6; a test keeps it equal to the gallery.
+- The command-line references list every command (`trust-runtime`'s `plant`, `discover`, `fleet`,
+  `completions` and `config-ui`; `trust-dev`'s `rust` and `service bindings`), and a test keeps them equal to
+  `--help`.
+- A Rust POU's own fault shows its numbers, as `Rust fault 3 (2000, 2010)`, in faults, events, the run log and
+  machine tests, instead of only `runtime_rust_fault`.
+- `trust-dev test --device`, `trust-dev rust bench --device` and the conformance suite's device runs install
+  programs with an event store of 16 events, so an ESP32-C6 with Wi-Fi accepts test programs over about 4.7
+  KB.
+- A runtime whose heap has no room for a reply's text answers `no room for a reply longer than <n> bytes`
+  instead of aborting; on an ESP32-C6 with Wi-Fi, a `status` after a large install or an online change could
+  reset the chip.
+- On an ESP32-C6, every block of an upload takes the program region. An image under 32 KiB and the transfer's
+  part buffer took the data heap, leaving the chip less working memory.
+- An ESP32-C6's `capabilities` counts the heap's used bytes over its data regions only. Counting the program
+  region too made the used bytes approach the capacity while the data heap had room.
+- A machine test that fails on a trust-sim error prints the message, a failed build's messages and a replay's
+  report line by line instead of escaped on one line.
+- The documentation site keeps the numbered steps of 14 pages together, which restarted at 1 after a step's
+  code or table, and a check keeps them so.
+- In `trust-runtime simulate`, an advance that a fault ends answers the state that the fault policy leaves,
+  `faulted` after a halt, instead of sometimes `running`.
+- Two builds of one project at once no longer corrupt each other: a build holds `build/.lock`, and the program
+  image and its deployment record are replaced whole.
+- The HMI Builder page keeps its lists and code inside their steps.
+- CI clones the OpenOT reference with the job's token, since GitHub refused anonymous clones from shared
+  runners.
+- The multi-host demos in `examples/runtime_cloud/multi_host_topology_demo` start again with resource names
+  that a program can declare, and `stop-5.sh` stops the runtimes by process ID only.
+- `trust-runtime ctl config-set` sends a value that begins with `[` or `{` as JSON, so array and object keys
+  such as `runtime_cloud.wan.allow_write` and `discovery.interfaces` can be set; a bracketed value that is not
+  JSON is refused before connecting.
+- When a key takes effect only after a restart, `ctl config-set` says so, and that the value belongs in
+  `runtime.toml`.
+- `examples/room_heating` no longer freezes while idle: its valve is interlocked closed while the room is not
+  heated and its controllers track the equipment, so Start works after any wait. Its PLC code is what Create
+  PLC code writes, which a test keeps current.
+- The Runtime Cloud federation guide runs as written, across two sites with a site CA, a token and HTTPS, with
+  new profiles and payloads. The example profiles name resources that a program can declare, and need your own
+  `runtime.control.auth_token`; the examples commit no token.
+- A runtime whose `[runtime.tls] ca_path` names the site's CA reaches runtimes whose certificates that CA
+  issued: dispatches, proxies, the probe and the remote state view trusted only public roots and refused them
+  as `target_unreachable`. With `ca_path` set, these calls trust that bundle alone; without it, the public
+  roots, as before.
+- After a stop's or a fault's safe state, `io.read`, `io.list` and Live Values show the outputs as the safe
+  state drove them, marked `"safe_state": true`, and the event `safe_state_applied` records each output, on a
+  computer and a board alike; they showed the last scan's outputs.
+- Tutorial 19 sets `[runtime.fault] policy = "safe_halt"`, which applies the safe state on a program fault,
+  and verifies it.
+- The runtime cloud quickstart starts again: its profiles name resources that a program's `RESOURCE` can carry
+  (`runtime_a`, `runtime_b`), which the build refused.
+- An MQTT input keeps its last message's value while the broker is connected, as a PLC's MQTT client does. A
+  scan without a new message counted as stale, so under the default `on_error = "fault"` a topic that
+  publishes on change faulted the runtime at its first scan.
+
+### Security
+
+- `serde_json` is 1.0.157 in every lock and manifest, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650: with
+  `raw_value`, which the runtime builds, a crafted JSON input could overflow the stack past the nesting limit
+  and end the process, and the runtime parses some request bodies, an HMI deployment's among them, into a
+  `Value`; a `RawValue` read from a map could also hold more than one JSON value. A test keeps every lock at
+  1.0.157 or later.
+- A Web IDE request with an unknown or expired session is refused before the IDE looks at a project file;
+  opening or saving answered whether a file existed for any token.
+- The setup wizard's server (`trust-runtime setup --mode browser`) reads an apply request's body up to 1 MiB
+  and refuses a larger one with 413 before writing anything. It read a body of any size.
+- The example `rust_service` fetches its price with rustls on aws-lc-rs, so an `https` source gets the hybrid
+  post-quantum key exchange first; ring offers classical key exchange only. Its README and the Rust guide show
+  how.
+- PostgreSQL, TimescaleDB and SQL Server connections, the search's probe of MQTT brokers and the language
+  server's connection to a simulator use rustls, as truST's other TLS connections do, and offer the hybrid
+  post-quantum key exchange X25519MLKEM768 first on every system; they used each system's own TLS library. SQL
+  Server still negotiates classical ECDHE.
+- A PostgreSQL or TimescaleDB connection requires TLS whatever the URL's `sslmode` says, and `sslmode=disable`
+  is refused. With the default `sslmode`, a server, or anyone between, that answered it had no TLS got the
+  login in plain text.
+- A chip whose trusted keys include one that its firmware cannot read admits no program and names the key; it
+  skipped the key, and with every key skipped it checked no signature.
+- A chip that cannot read its newest settings record no longer falls back to an older one, whose token or keys
+  may have been replaced: it starts without network, admits no program, and `device-get` says why.
+- A chip that cannot read a flash sector of its settings admits no program and names the sector, which `ctl
+  device-set` writes again; it took the sector as erased.
+- `trust-runtime build` and the other tools sign program images with Ed25519 and SLH-DSA together when the
+  signing key holds both. A first build now creates a key of both and prints its 128 hexadecimal digits for
+  `[signing] trusted_keys`. A key of an earlier release keeps signing with Ed25519 alone: add an SLH-DSA key
+  with `openssl genpkey -algorithm SLH-DSA-SHA2-128s` (OpenSSL 3.5 or later), or move it away for a new one.
+  See "Your Signing Key" in the `device.toml` guide.
+- A program signed with both runs only on runtimes and chip firmware of this release or later; update every
+  runtime and chip before installing one.
+- A key file with a misplaced PEM boundary is refused, and a build refuses an image whose signature does not
+  verify under its key's own public keys.
+- Program images can carry a post-quantum signature: algorithm 3 signs with Ed25519 and SLH-DSA-SHA2-128s
+  (FIPS 205) together, and a device admits the image only when both verify. A trusted key in `device.toml`'s
+  `[signing] trusted_keys` can be 128 hexadecimal digits, trusting only programs signed with both; a 64-digit
+  key trusts what its Ed25519 key signs either way.
+- HTTPS requests offer the hybrid post-quantum key exchange X25519MLKEM768 first, as truST's other TLS
+  connections do: alert webhooks, InfluxDB 3, calls to other runtimes, toolchain downloads, the HMI Builder's
+  deployment and `trust-dev rust audit`. They offered classical key exchange only, so recorded traffic could
+  be decrypted later.
+- The web API's deployment, rollback, setup and I/O configuration and test routes read a request body up to a
+  limit, as the other routes do: 256 MiB for a deployment and 1 MiB for the others, refusing a larger body
+  with 413. An admitted client could make the runtime hold any amount of memory.
+- `/api/control/proxy` and the Web IDE's deployment to another runtime take only a runtime's web origin as
+  target; one with a path, query, fragment or user-info is refused with 400 `invalid target`.
+- Every POST of the Web IDE (`/api/ide/...`) applies the POST admission rules before its session check:
+  another site's page is refused with 403 and a body that is not JSON with 415. In the default `local`
+  authentication any web page could open Web IDE sessions and push the IDE's own session out. The IDE's page
+  and a program on the same computer work as before; a program on another computer sends the IDE's address as
+  its `Origin`.
+- The standalone IDE (`trust-runtime ide serve`) sends its live connection's token only to the runtime that it
+  was given for. `GET /api/config-ui/live/state` connected to any runtime that its `target` named and sent it
+  the token, and any web page can send such a GET. It now reads the connected runtime only and refuses another
+  `target` with 400; a connection to another runtime no longer sends the previous runtime's token.
+- The Web IDE issues no session, answering 500, when the system's secure random source fails; it issued a
+  token of 32 zero bytes, the same for every session.
+- The web IDE's runtime probe (`POST /api/probe`) applies the POST admission rules and probes only a runtime's
+  web origin: another site's page is refused with 403, a body that is not JSON with 415, and a URL with a
+  path, query, fragment or user-info with 400, and nothing is sent. Another site's page could make the runtime
+  probe one of its own routes and apply setup, start a pairing or roll back.
+- A program on another computer that calls the probe sends the runtime's own address as its `Origin`
+  (`http://<host>:<port>`, or `https://` with TLS), or is refused with 403.
+- The browser setup wizard (`trust-runtime setup --mode browser`) refuses requests from other sites' pages:
+  any page open while the wizard ran could apply setup with a form post, writing `runtime.toml` and
+  `src/config.st` and removing `io.toml` in a folder it named. With local access it admits only requests that
+  name the computer as `localhost` or a loopback address.
+- The HMI's live value stream (`/ws/hmi`) refuses a connection from another site's page with 403. It checked
+  no `Origin`, so another site's page could read an HMI's live values, alarms and events from a runtime that
+  the browser reaches, such as one on the user's computer in the default `local` authentication.
+- In the default `local` authentication, a client on the runtime's own computer is Admin only when it opens
+  the runtime as `localhost` or a loopback address. Every local connection was Admin, so another site's page
+  could re-resolve its name to `127.0.0.1` (DNS rebinding) and read and change the runtime, its program and
+  its project. A client that names the runtime otherwise is refused with 401: use `http://localhost:<port>`,
+  or `token` authentication behind a reverse proxy.
+- The runtime web API's deployment, rollback, pairing, I/O configuration and I/O test routes, and every route
+  of the standalone IDE (`trust-runtime ide serve`) that changes a workspace, apply the POST admission rules:
+  another site's `Origin` is refused with 403 and a body that is not JSON with 415. In the default `local`
+  authentication another site's page could deploy or roll back a program, claim a pairing, or rewrite a
+  runtime's configuration on the computer that showed it.
+- A program on another computer that calls these routes sends the runtime's own address as its `Origin`
+  (`https://<host>:<port>`), as tutorial 16 shows, or is refused with 403.
+- truST builds with `pin-project-lite` 0.2.19; crates.io yanked 0.2.17, whose macro accepted declarations that
+  break a pinned value's drop guarantee.
+- The VS Code extension's `ws` library, which the HMI Builder's live view uses, moves from 8.21.1 to 8.23.1
+  past GHSA-37g9-w4hg-h9qr, and its tooling's `cross-spawn` from 7.0.6 to 7.1.2 past the critical
+  GHSA-ghv9-86vm-4v8m.
+- `curve25519-dalek` is 5.1.0 in every lock, for RUSTSEC-2026-0620: its AVX-512 backend could compute a wrong
+  scalar multiplication with an attacker-chosen point, which image signature checks rest on. The release
+  packages build without that backend, but a host-native build (`-C target-cpu=native`) on an AVX-512 computer
+  selected it. A test keeps every lock at 5.1.0 or later.
+- The "truST Debug" output channel no longer shows control tokens: an attach request was logged in full with
+  its `authToken`. The channel now logs each session's name, type and request, and each Debug Adapter Protocol
+  message's kind, command, sequence, result and error, never its arguments or body.
+- With `[runtime.web] auth = "token"`, `GET /api/program`, `GET /api/source` and `GET /api/setup/defaults`
+  require the Viewer role; any client that reached the web port could read the Structured Text sources and the
+  setup's defaults.
+- A runtime's mesh links only to the peers that its `[runtime.mesh] connect` names and to runtimes that
+  connect to its `listen` endpoint. It joined every mesh that answered its multicast and every peer that a
+  linked peer knew, so without `auth_token` any runtime on the network could read and write the shared values.
+  Name each peer in `connect` on one side; the runtime cloud quickstart does.
+
 ## [0.44.1] - 2026-11-22
 
 ### Fixed
