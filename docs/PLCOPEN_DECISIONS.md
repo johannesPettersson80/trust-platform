@@ -91,6 +91,34 @@ This file tracks implementation decisions made where PLCopen profiles or source 
   Refusing a changed axis, as CODESYS and Beckhoff do, keeps every command that a block follows on one axis, so the
   block never has to drop one.
 
+## 2026-12-08 - A single-axis command keeps the axis of its Execute
+
+- Area: PLCopen Motion Part 1 single-axis blocks `MC_Home`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
+  `MC_MoveAdditive`, `MC_MoveVelocity`, `MC_MoveContinuousAbsolute`, `MC_MoveContinuousRelative`,
+  `MC_WriteParameter`, `MC_WriteBoolParameter` and `MC_Stop`
+- PLCopen context: Part 1 v2.0 §2.4.1: "With 'Execute' without 'ContinuousUpdate': The parameters are used with the
+  rising edge of the 'Execute' input." The axis is each block's `VAR_IN_OUT`, and Part 1 does not say what a block
+  does when a call gives it another axis while its command is on-going. CODESYS SoftMotion reports that with
+  `SMC_AXIS_REF_CHANGED_DURING_OPERATION` ("AXIS_REF variable has been exchanged while the module was active"), and
+  Beckhoff's TwinCAT CNC (TF5200) diagnosis 44001 ("FB error: axis reference changed, but former order isn't
+  acknowledged") discards the new job while the job of the first axis stays active.
+- Decision:
+  - A single-axis command keeps the axis of its `Execute`, as a homing command does (2026-12-07): its block follows
+    it there, starts it there when it leaves the buffer and frees its abort record there, also when the block's
+    `Axis` input changes while the command waits or runs. A block called with another axis starts the commands
+    buffered on both axes.
+  - A block refuses a new `Execute` on another axis with `mcERR_AxisChanged` (16#0106) while its previous command is
+    still active or buffered on its first axis, and releases that command as at any refused `Execute`
+    (2026-12-06): it runs on there without feedback, and the block takes a command on the new axis at its next
+    `Execute`. A command that has ended, or that an abort has ended, holds no block.
+  - `MC_Stop` holds the axis of its `Execute` in Stopping, and the call at which its `Execute` falls releases that
+    axis, whatever its `Axis` input is then. A stop refuses no `Execute`: its `Execute` falls, and its hold ends,
+    before it can rise again.
+  - Command numbers count per axis, so a block that followed its command on the axis of its call could take another
+    block's command of the same number there for its own.
+- Reason: the commands of an instance stay where the program sent them, as in CODESYS and TwinCAT, and a changed axis
+  reference is reported instead of being followed silently. A program gives each axis its own instances.
+
 ## 2026-12-06 - A new Execute releases the block's previous command
 
 - Area: PLCopen Motion Part 1 single-axis profile, `MC_Home`, `MC_Halt`, `MC_MoveAbsolute`, `MC_MoveRelative`,
