@@ -18,9 +18,8 @@ one statement at a time. It teaches when a scan reads and writes a variable that
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **Memory marker counter**. Pick a folder
-   under **Select destination folder** and keep the name under **New project folder name**: VS Code opens the
-   copy. Press **Start** in the side panel. The status bar says `truST: Simulator running`, and **Live
+1. In the truST side panel, choose **Start from example**, then **Open example** on **Memory marker
+   counter**: VS Code opens your copy of it. Press **Start** in the side panel. The status bar says `truST: Simulator running`, and **Live
    Values** opens.
 2. Live Values shows `P1.Counter` (`%MW0`) under **Memory** and `P1.CounterLatched` (`%QW0`) under
    **Outputs**. The counter goes up by about 20 a second, and `P1.CounterLatched` is always one below it. In

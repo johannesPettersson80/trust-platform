@@ -147,7 +147,7 @@ export function controlLessonProgressState(
 }
 
 export function controlLessonProgressLabel(state: ControlLessonProgressState): string {
-  return state === "project_created" ? "Project created" : "Not started";
+  return state === "project_created" ? "Opened" : "Not started";
 }
 
 /** Keep gallery summaries scannable while preserving the full catalog description on disk. */

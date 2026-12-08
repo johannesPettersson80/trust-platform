@@ -7838,6 +7838,7 @@ dependencies = [
 name = "trust-lsp"
 version = "0.44.1"
 dependencies = [
+ "dirs",
  "expect-test",
  "futures-util",
  "getrandom 0.4.3",

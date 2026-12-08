@@ -218,6 +218,7 @@ async function main(): Promise<void> {
   const renderedTestFullTitles = [
     "Rendered example open recovery CPEX-009 retries the same copied destination from the real notification",
     "Rendered retained lesson projects CPEX-012 selected lesson detail offers Open existing project",
+    "Rendered one-click example open CPEX-014 Open lesson and Open example open their own copy in one click",
     "Rendered plant editor CPFIX-003 rendered full candidate preservation",
     "Rendered plant editor G35 a saved plant opens in the shared inspector, and Configure plant opens its editor",
     "Rendered plant editor CPFIX-006 rendered robot optional defaults preserve blank parameters",

@@ -35,12 +35,14 @@ const BARCODE_EXAMPLE = "rust_barcode";
 const SIGNAL_EXAMPLE = "rust_signal";
 const CELL_EXAMPLE = "rust_first_cell";
 
-/** One window of the run: its journey, the example its project copies, an edit of the copy that the journey needs, and for
- * F23 how the project's runtime listens. */
+/** One window of the run: its journey, the example its project copies (none: the window starts without a project), an
+ * edit of the copy that the journey needs, and for F23 how the project's runtime listens. */
 type Session = {
   name: string;
   journey: string;
-  example: string;
+  example?: string;
+  /** The gallery opens examples in an examples folder of the run's own (TRUST_UX_EXAMPLE_HOME, specification 25 §3.1). */
+  examplesHome?: true;
   setup?: (project: string) => void;
   runtime?: "default endpoint" | "TCP endpoint with a token";
   /** The project's runtime serves no web pages, so its start does not wait for its web server. */
@@ -50,6 +52,7 @@ type Session = {
 };
 
 const SESSIONS: Session[] = [
+  { name: "start-from-example", journey: "start-from-example", examplesHome: true },
   { name: "pid-commissioning", journey: "pid-commissioning", example: PID_EXAMPLE },
   { name: "pid-try", journey: "pid-try", example: PID_EXAMPLE },
   { name: "pid-slow", journey: "pid-slow", example: PID_EXAMPLE, setup: slowerHeater },
@@ -277,8 +280,10 @@ async function main(): Promise<number> {
     let display: SessionDisplay | undefined;
     console.log(`== ${session.name} (${new Date().toISOString()})`);
     try {
-      fs.cpSync(path.join(REPO, "examples", session.example), project, { recursive: true });
-      session.setup?.(project);
+      if (session.example) {
+        fs.cpSync(path.join(REPO, "examples", session.example), project, { recursive: true });
+        session.setup?.(project);
+      }
       fs.mkdirSync(path.join(profile, "User"), { recursive: true });
       fs.writeFileSync(path.join(profile, "User", "settings.json"), JSON.stringify(SETTINGS, null, 2));
       // Only the session's own folder is replaced: the output folder may hold other files.
@@ -298,7 +303,7 @@ async function main(): Promise<number> {
         extensionDevelopmentPath: host,
         extensionTestsPath: path.join(__dirname, "suite", "index"),
         launchArgs: [
-          project,
+          ...(session.example ? [project] : []),
           "--extensions-dir", extensions,
           "--user-data-dir", profile,
           "--crash-reporter-directory", crashes,
@@ -316,6 +321,7 @@ async function main(): Promise<number> {
           E2E_TIMEOUT_MS: process.env.E2E_TIMEOUT_MS || "1800000",
           XDG_STATE_HOME: state,
           XDG_DATA_HOME: data,
+          ...(session.examplesHome ? { TRUST_UX_EXAMPLE_HOME: path.join(scratch, `examples-${session.name}`) } : {}),
           ...(runtime?.pid ? { E2E_RUNTIME_PID: String(runtime.pid) } : {}),
           ...(session.service && services ? {
             E2E_TRUST_RUNTIME: path.join(bin, process.platform === "win32" ? "trust-runtime.exe" : "trust-runtime"),

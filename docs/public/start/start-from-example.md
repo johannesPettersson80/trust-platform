@@ -10,13 +10,25 @@ With no project open, the truST view offers **Start from example** first, then *
 
 ![truST with no project open: Start from example, Create project and Open project](../assets/images/vscode/vscode-create-no-project.png)
 
-*With no project open, **Start from example** copies a ready-made starter.*
+*With no project open, **Start from example** opens a ready-made starter or lesson.*
 
 Click it to open the searchable example gallery. Hardware and category filters can be combined, and each
 card says how its example runs out of the box: **Runs in simulator** for an example whose I/O is simulated,
-and what hardware it can connect to later. Pick one, choose a destination folder, and truST copies an
-**editable** working copy there and opens its source. You never edit a `.toml` to get going: every starter
-runs in the simulator right away.
+and what hardware it can connect to later. You never edit a `.toml` to get going: every starter runs in the
+simulator right away.
+
+## Open an example or a lesson
+
+Click **Open example** on a card, or **Open lesson** in a learning path. truST opens it at once, with no
+folder or name to choose: an example on its program, a lesson on its instructions (`README.md`).
+
+The first time, truST puts your **editable** copy in `truST/Examples` in your Documents folder, in a folder
+named after the example, for example `Documents/truST/Examples/control-lesson-01`. Where your system has no
+Documents folder, it uses `truST/Examples` in your home folder. Opening the same example or lesson again
+reopens your copy, with your changes; truST never copies over it. To start a lesson again from the
+beginning, delete or rename its folder there, and the next **Open** makes a fresh copy.
+
+**Copy to folder…** makes a further copy in a folder you choose, under a name you choose.
 
 ## The bundled starters
 

@@ -3,7 +3,7 @@
 This directory is the runnable example catalog for truST.
 
 It is also the only maintained source for projects bundled by the VS Code
-**Start from example** gallery. `examples/catalog.json` declares those copyable
+**Start from example** gallery. `examples/catalog.json` declares those
 projects; the extension build generates `editors/vscode/media/examples/` from
 this directory. Do not edit the generated package copy.
 
@@ -31,8 +31,8 @@ Two former directories were intentionally removed from `examples/`:
 
 ## Run an example
 
-In VS Code with the truST extension: open the **truST** view, choose **Start from example**, pick a
-project and open the copy, then press **Start**. The simulator runs it; nothing needs to be built,
+In VS Code with the truST extension: open the **truST** view, choose **Start from example**, then
+**Open example** on a project, and press **Start**. The simulator runs it; nothing needs to be built,
 because the extension brings `trust-runtime`. The examples that the gallery does not offer run from
 a terminal with the released `trust-runtime`:
 

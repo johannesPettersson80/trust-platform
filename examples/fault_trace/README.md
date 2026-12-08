@@ -23,9 +23,8 @@ the fault, replay it on your computer to see the fault again, and check a fix ag
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **Fault trace**. Pick a folder under
-   **Select destination folder** and keep the name under **New project folder name**: VS Code opens the
-   copy. Open two terminals in its folder.
+1. In the truST side panel, choose **Start from example**, then **Open example** on **Fault trace**:
+   VS Code opens your copy of it. Open two terminals in its folder.
 2. Open `src/Main.st`. `DosePerStroke := DosePerMinute / StrokeRate;` divides the 1,200 units of chlorine
    the water needs a minute by the strokes a minute that the stroke sensor counts at `%IW0`. Nothing
    guards the division against 0.

@@ -11,7 +11,7 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub(super) struct Gallery(pub(super) PathBuf);
 
 impl Gallery {
-    fn new(manifest: &str) -> Self {
+    pub(super) fn new(manifest: &str) -> Self {
         let path = trust_test_support::unique_temp_path(&format!(
             "trust-lsp-examples-{}-{}",
             std::process::id(),
@@ -23,7 +23,7 @@ impl Gallery {
         Self(path)
     }
 
-    fn write(&self, relative: &str, text: &str) {
+    pub(super) fn write(&self, relative: &str, text: &str) {
         let path = self.0.join(relative);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
         std::fs::write(path, text).expect("file");
@@ -78,7 +78,7 @@ fn entry(answer: &Value, id: &str) -> Value {
 }
 
 /// The packaged first lesson, which holds its complete contract.
-fn real_first_lesson() -> String {
+pub(super) fn real_first_lesson() -> String {
     std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../examples/control/01-feedback-foundations-and-temperature-control/01-cold-storage-loop-anatomy/lesson.json",

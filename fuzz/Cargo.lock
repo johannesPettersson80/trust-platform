@@ -6491,6 +6491,7 @@ dependencies = [
 name = "trust-lsp"
 version = "0.44.1"
 dependencies = [
+ "dirs",
  "getrandom 0.4.3",
  "hex",
  "lsp-types 0.97.0",

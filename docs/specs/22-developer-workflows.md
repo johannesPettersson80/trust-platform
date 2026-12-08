@@ -547,11 +547,20 @@ Before it removes them, a run that includes `rust-service` builds the price
 service and the stand-in price source of `rust_service` from the checkout's
 workspace with the computer's own Rust, as that README's `cargo run` does with
 the user's own Rust (specification 48, RU-61), and fails when it cannot.
-Each session copies its project from the checkout's `examples/` and runs at
-1×. A session that starts its runtime from the command line builds with the
-toolchain that an earlier session's Start installed in the run's truST data
+Each session but `start-from-example`, which starts in a window without a
+project, copies its project from the checkout's `examples/`, and every session
+runs at 1×. A session that starts its runtime from the command line builds with
+the toolchain that an earlier session's Start installed in the run's truST data
 folder, so it runs after such a session, as in the list's order:
 
+- `start-from-example`: a new user's first lesson, in a window without a
+  project: the truST side panel's Start from example, Open learning path, the
+  first module's Open module and lesson 1's Open lesson open the lesson with no
+  folder or name asked (specification 25 §3.1); the window turns to the
+  lesson's own copy in the run's examples folder (`TRUST_UX_EXAMPLE_HOME`) and
+  shows its README. Opening the folder reloads the window, and VS Code runs the
+  journey again in it: the first run walks the gallery, the second checks what
+  the reloaded window shows;
 - `pid-commissioning`: the walkthrough of `control-pid-commissioning` on the
   unmodified example: Start, Identify plant, Tune PI to the README's
   requirements, Validate, Apply with the response read from Live Values, and

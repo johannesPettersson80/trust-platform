@@ -15,10 +15,13 @@
 //! - `trust-lsp.copyExample` `{ action: "name", name }`: whether a copy's folder name is one plain
 //!   folder name on every platform, by the rule of a new project's name
 //!   (`trust_runtime::new_project::folder_name_problem`).
+//! - `trust-lsp.copyExample` `{ action: "open", root, id, examples? }`: opening an entry in one
+//!   click, its own copy in the examples folder (`open`), copied whole the first time.
 
 #[cfg(test)]
 mod catalog_check;
 mod lesson;
+mod open;
 mod readme;
 
 use std::path::{Path, PathBuf};
@@ -51,6 +54,13 @@ enum CopyArgs {
     },
     /// Checks the folder name of a copy.
     Name { name: String },
+    /// Opens an entry in one click: its own copy in the examples folder, which acceptance
+    /// automation alone names (`examples`); by default the user's.
+    Open {
+        root: PathBuf,
+        id: String,
+        examples: Option<PathBuf>,
+    },
 }
 
 /// One entry of the manifest.
@@ -93,7 +103,7 @@ pub(super) fn catalog_answer(argument: Value) -> Result<Value, String> {
 }
 
 /// `readme`: `{ ok, changed }`. `name`: `{ ok, problem, name }`, the problem as a sentence or `null`,
-/// and the trimmed name the copy takes.
+/// and the trimmed name the copy takes. `open`: `{ ok, folder, created }`.
 pub(super) fn copy_answer(argument: Value) -> Result<Value, String> {
     match decode::<CopyArgs>(argument)? {
         CopyArgs::Readme {
@@ -108,6 +118,7 @@ pub(super) fn copy_answer(argument: Value) -> Result<Value, String> {
             let problem = trust_runtime::new_project::folder_name_problem(&name).map(as_sentence);
             Ok(json!({ "ok": true, "problem": problem, "name": name.trim() }))
         }
+        CopyArgs::Open { root, id, examples } => open::open_answer(&root, &id, examples),
     }
 }
 
@@ -317,3 +328,7 @@ mod tests;
 #[cfg(test)]
 #[path = "examples/curriculum_tests.rs"]
 mod curriculum_tests;
+
+#[cfg(test)]
+#[path = "examples/open_tests.rs"]
+mod open_tests;

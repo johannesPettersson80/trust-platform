@@ -10,6 +10,7 @@ import {
   type GalleryView,
 } from "./examples/model";
 import { copyExample } from "./examples/copy";
+import { openExample } from "./examples/open";
 import {
   controlLessonPresentation,
   controlLessonDetail,
@@ -192,27 +193,41 @@ class ExamplesGalleryPanel {
           await vscode.env.openExternal(vscode.Uri.parse(exampleDocumentationUrl(topicId)));
         return;
         }
-      case "useExample": {
+      case "openExample": {
+        // One click opens the entry (specification 25 §3.1); the lesson counts as opened before the
+        // window turns to its folder.
         const entry = this.entries.find((candidate) => candidate.id === msg.id);
         if (entry?.copyable) {
-          const copied = await copyExample(this.context, entry);
-          if (copied && entry.lesson) {
-            // Retained signal: a project folder now exists for this lesson. This is real, but
-            // it is not evidence of a finished Monitor -> Test run — see controlLessonProgressState
-            // (W-05), which is what turns this id list into the honest per-lesson label.
-            const created = new Set(this.completedLessonIds());
-            created.add(entry.id);
-            this.createdLessonIds = Array.from(created).sort();
-            await this.context.globalState.update(
-              COMPLETED_CONTROL_LESSONS_KEY,
-              this.createdLessonIds
-            );
-            await this.postState();
-          }
+          await openExample(this.context, entry, () => this.recordLessonProject(entry));
+        }
+        return;
+      }
+      case "useExample": {
+        const entry = this.entries.find((candidate) => candidate.id === msg.id);
+        if (entry?.copyable && await copyExample(this.context, entry)) {
+          await this.recordLessonProject(entry);
         }
         return;
       }
     }
+  }
+
+  /** Records in the learner's progress that the lesson `entry` has a project now; any other entry has none. */
+  private async recordLessonProject(entry: ExampleEntry): Promise<void> {
+    if (!entry.lesson) {
+      return;
+    }
+    // Retained signal: a project folder now exists for this lesson. This is real, but
+    // it is not evidence of a finished Monitor -> Test run — see controlLessonProgressState
+    // (W-05), which is what turns this id list into the honest per-lesson label.
+    const created = new Set(this.completedLessonIds());
+    created.add(entry.id);
+    this.createdLessonIds = Array.from(created).sort();
+    await this.context.globalState.update(
+      COMPLETED_CONTROL_LESSONS_KEY,
+      this.createdLessonIds
+    );
+    await this.postState();
   }
 
   private controlLessons(): ExampleEntry[] {

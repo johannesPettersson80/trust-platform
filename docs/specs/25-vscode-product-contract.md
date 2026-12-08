@@ -433,9 +433,26 @@ package, or end-to-end evidence.
   only a generic list of section headings. Compact card descriptions shall
   not replace full detail text. Legacy metadata without a specific expected
   observation must be labelled accordingly, not presented as measured evidence.
-- Normal copy flows MUST use native VS Code folder and name prompts. Only
-  acceptance automation may override destination, name, and open-folder
-  answers through `TRUST_UX_EXAMPLE_*`.
+- One click opens an entry (owner, 8 December 2026: "we shall open a tutorial
+  not create any project"). The primary action of an available lesson is
+  **Open lesson**, and of every other entry **Open example**; it asks for no
+  folder and no name. The language server (`trust-lsp.copyExample`, action
+  `open`) answers the entry's own copy, the folder named by the entry's id in
+  the examples folder: `truST/Examples` in the user's Documents folder, or in
+  the home folder where the system names no Documents folder. The first Open
+  copies the packaged entry there whole, a lesson's README adapted as below,
+  into a staging folder beside it that moves into place only once complete,
+  so the examples folder never holds a partial copy. Every later Open reopens
+  that copy as the learner left it and never copies over it. An unknown entry,
+  an unavailable lesson and a file in the copy's place are refused with their
+  reason, which the extension shows. The extension then opens the copy's
+  folder, landing on the lesson's README or the example's program (§3.2).
+  Opening a lesson counts as that lesson opened in the learner's progress.
+- **Copy to folder…**, a secondary action of every entry that can be copied,
+  makes a copy in a folder of the learner's choice: it uses native VS Code
+  folder and name prompts. Only acceptance automation may override the
+  examples folder (`TRUST_UX_EXAMPLE_HOME`) and the copy's destination, name
+  and open-folder answers (`TRUST_UX_EXAMPLE_*`).
 - The name of a copy's folder follows the rule of a new project's name (§3.2),
   checked by the language server (`trust-lsp.copyExample`, action `name`); the
   name box shows its reason.
@@ -459,13 +476,13 @@ package, or end-to-end evidence.
 ### 3.2 Runnable scaffold
 
 - Project creation MUST establish one exclusive activation landing destination
-  before opening the destination folder: creating a starter schedules its
-  program and clears any earlier example README landing. A starter's program is
+  before opening the destination folder: creating, opening or copying a starter
+  schedules its program and clears any earlier example README landing. A starter's program is
   `src/Main.st`, or the crate's source of a Rust start (Create Project's
   `focus`, below); a copied example's is the language server's `program`:
   `src/lib.rs` of a Rust-first project (specification 48 RU-65), whose
   `trust.toml` makes the project's own folder its crate, and `src/Main.st` of
-  every other. Copying a control
+  every other. Opening or copying a control
   lesson schedules that lesson's README and clears earlier Main focus. An
   unrelated workspace activation MUST NOT consume this pending destination.
 - Pending project landing MUST have one activation dispatcher and one current
