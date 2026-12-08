@@ -5402,6 +5402,21 @@ one exact selected instance. Instance IDs are protocol-qualified; missing,
 stale, cross-protocol, and wrong-slot IDs fail closed. Repeating an identical
 edit is byte-identical. Disable retains the selected instance with
 `enabled = false` so topology can show it as disabled.
+For the I/O drivers in `io.toml`, edit changes the selected instance's
+parameters and keeps its `enabled`, so an edit of a disabled instance leaves it
+disabled. Add writes a new instance enabled, and upsert writes the instance
+that it adds or replaces enabled: Devices & Connections' **Enable** of a
+disabled instance is an upsert. Add, edit and upsert leave out a form's empty
+optional values as the I/O configuration routes do (section 6.9.7), with the
+stored values of the instance that the request replaces: the selected instance,
+or, for an upsert that selects none, the first instance of the driver; an add
+replaces none. A stored `client_id = ""` therefore stays where the form's
+client ID is empty (specification 32 §3). A protocol that `runtime.toml`
+configures writes its section from the request's parameters, `enabled` among
+them. (8 December 2026, checklist G533: an edit wrote the instance enabled, so
+an edit of a disabled instance started it at the runtime's next start, and a
+stored `client_id = ""` was left out, which turned the identifier that the
+broker assigns into the runtime's own.)
 
 A valid single-driver file may migrate to canonical multi-driver form when
 another driver is added. Empty, comment-only, and safe-state-only files are
