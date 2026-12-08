@@ -2,6 +2,8 @@ include!("web_ide_integration/helpers.rs");
 
 #[path = "web_ide_integration/analysis_from_the_runtime.rs"]
 mod analysis_from_the_runtime;
+#[path = "web_ide_integration/io_config_saves_name_the_revision.rs"]
+mod io_config_saves_name_the_revision;
 #[path = "web_ide_integration/post_admission.rs"]
 mod post_admission;
 #[path = "web_ide_integration/rename_through_the_runtime.rs"]

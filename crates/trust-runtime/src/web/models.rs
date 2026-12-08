@@ -41,6 +41,18 @@ pub(super) struct IoConfigRequest {
     pub(super) use_system_io: Option<bool>,
 }
 
+/// A save of the I/O configuration through the Web IDE's route: the configuration and the revision
+/// of `io.toml` that the caller read (specification 11, I/O configuration routes).
+#[derive(Debug, Deserialize)]
+pub(super) struct IdeIoConfigWriteRequest {
+    /// The revision that the caller read; a request without one is refused, so that a client that
+    /// could not read the configuration never saves one over it.
+    #[serde(default)]
+    pub(super) expected_revision: Option<String>,
+    #[serde(flatten)]
+    pub(super) config: IoConfigRequest,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct IoDriverConfigRequest {
     pub(super) name: String,
