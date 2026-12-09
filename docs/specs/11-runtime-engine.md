@@ -7143,6 +7143,23 @@ request cancels both the pending frame and its delayed resize/fit timers. The
 latest request schedules one fit pass after 260 milliseconds, so project
 hydration cannot overlap or accumulate parallel resize/fit sequences.
 
+Hardware fits the window. The graph's canvas fills the tab below the driver
+surfaces down to the status bar, so that the whole graph and the status bar
+are in view; it keeps at least 320 pixels, below which the tab scrolls. The
+sidebar's list of components scrolls within the window's height. Down to a
+window 1,161 pixels wide the inspector opens beside the graph; narrower, where
+the page scrolls, it opens below the graph, and the canvas keeps about two
+thirds of the window's height. The layouts that end a read of the
+configuration, and a preset's, first take the canvas's present size, so that
+the graph is drawn fitted to the canvas from its first frame. (9 December
+2026, checklist G523: the canvas was at least 980
+pixels tall and the components list made the page about 1,240 pixels tall, so
+that in a window of 1280 by 800 pixels the graph's runtime node and the status
+bar were below the window, and the inspector opened below the graph up to a
+window 1,320 pixels wide. A graph laid out as its canvas appeared was fitted
+to the 0 by 0 pixels that the canvas had while it was hidden, and drawn partly
+outside the canvas for about half a second.)
+
 Every driver-card configuration action carries one exact settings key and
 category. Activating it selects Settings, updates the route, renders the owning
 category, and focuses or exposes the corresponding field. Loopback and

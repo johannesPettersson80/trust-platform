@@ -1164,6 +1164,16 @@ function hwScheduleCanvasRelayout(options = {}) {
   });
 }
 
+// Runs `layout`, which fits the graph, at the canvas's present size. Cytoscape reads its container's size
+// again only 100 ms after the container changes, so a layout run as the canvas was shown fitted the graph
+// to the 0 by 0 the canvas had while hidden, and the graph was drawn half outside the canvas until the
+// next fit pass (checklist G523). hwAddModule's own layout runs without it: it runs once for each module
+// while the configuration is read, and the layouts that end that read take the size.
+function hwRunLayout(layout) {
+  hwState.cy.resize();
+  layout.run();
+}
+
 function hwRefreshNodeIconImages(theme = hwResolveCytoscapeTheme()) {
   if (!hwState.cy) return;
   const moduleById = new Map(hwState.modules.map((mod) => [mod.id, mod]));
@@ -2440,7 +2450,7 @@ function hwApplyPreset(preset) {
       rows: 1,
       padding: 56,
     });
-    layout.run();
+    hwRunLayout(layout);
     hwScheduleCanvasRelayout({ padding: 32 });
   }
   hwState.hydratedProject = null;
@@ -2935,7 +2945,7 @@ function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
         hwScheduleCanvasRelayout({ padding: 36 });
       });
     }
-    layout.run();
+    hwRunLayout(layout);
     hwScheduleCanvasRelayout({ padding: 36 });
   }
 
@@ -3529,7 +3539,7 @@ function hwApplyCommunicationFabric() {
           hwScheduleCanvasRelayout({ padding: 30 });
         });
       }
-      layout.run();
+      hwRunLayout(layout);
     } else {
       hwApplyFabricPresetLayout();
       const layout = hwState.cy.layout({
@@ -3554,7 +3564,7 @@ function hwApplyCommunicationFabric() {
           hwScheduleCanvasRelayout({ padding: 30 });
         });
       }
-      layout.run();
+      hwRunLayout(layout);
     }
     hwScheduleCanvasRelayout({ padding: 24 });
   }

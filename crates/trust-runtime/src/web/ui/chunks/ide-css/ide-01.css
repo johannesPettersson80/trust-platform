@@ -31,6 +31,9 @@ body[data-theme="dark"] {
 
 .ide-sidebar {
   grid-column: 1;
+  /* The window bounds the sidebar: a long list, such as Hardware's components or a project's files,
+     scrolls inside it and never makes the IDE taller than the window (checklist G523). */
+  min-height: 0;
   border-right: 1px solid var(--border);
   padding: 24px 18px;
   display: grid;
