@@ -158,6 +158,16 @@ fn routes(base: &str) -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "/api/config-ui/io/edit",
+            json!({
+                "runtime_id": "runtime-a",
+                "expected_revision": io["revision"],
+                "edit": {
+                    "set": { "driver": 0, "name": "mqtt", "params": { "broker": "127.0.0.1:1883" } }
+                },
+            }),
+        ),
+        (
             "/api/config-ui/st/file",
             json!({
                 "runtime_id": "runtime-a",
@@ -206,7 +216,7 @@ fn another_sites_request_is_refused_by_every_route_of_the_standalone_ide() {
         before.2.contains("x : INT := 0;") && before.3 && !before.4,
         "{before:?}"
     );
-    assert_eq!(answers.len(), 12);
+    assert_eq!(answers.len(), 13);
     for (route, (status, answer)) in answers {
         assert_eq!(
             (status, &answer["ok"], answer["denial_code"].as_str()),

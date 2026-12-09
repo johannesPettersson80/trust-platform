@@ -1,0 +1,172 @@
+//! An edit of the I/O configuration: parameters of one driver set or left out in the text of
+//! `io.toml`, every other line and comment kept, and saved as the I/O configuration routes save
+//! (specification 11, I/O configuration routes). Hardware's canvas saves a change of a module's
+//! field this way, through `POST /api/ide/io/edit` and, in the standalone IDE, `POST
+//! /api/config-ui/io/edit`.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use super::{
+    io_config_saves, io_config_to_response, io_form_save, io_secrets, project_files,
+    redacted_io_config, render_io_toml, same_driver, stored_drivers, text_revision,
+    IoConfigResponse, RuntimeError,
+};
+use crate::io::IoDriverRegistry;
+
+/// An edit through the Web IDE's `POST /api/ide/io/edit`, of the project's own `io.toml`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct IdeIoEditRequest {
+    /// The revision that the caller read; a request without one is refused.
+    #[serde(default)]
+    pub(super) expected_revision: Option<String>,
+    /// The edit.
+    pub(super) edit: IoConfigEdit,
+}
+
+/// An edit through the standalone IDE's `POST /api/config-ui/io/edit`, of the `io.toml` of the
+/// runtime `runtime_id`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ConfigIoEditRequest {
+    /// The runtime whose `io.toml` the edit changes.
+    #[serde(default)]
+    pub(super) runtime_id: Option<String>,
+    /// The revision that the caller read; a request without one is refused.
+    #[serde(default)]
+    pub(super) expected_revision: Option<String>,
+    /// The edit.
+    pub(super) edit: IoConfigEdit,
+}
+
+/// An edit of `io.toml`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum IoConfigEdit {
+    /// Sets or leaves out parameters of one driver.
+    Set(DriverParamsEdit),
+}
+
+/// Parameters of one driver, each set to its value, or left out where its value is `null`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DriverParamsEdit {
+    /// The driver's place among the drivers that a read lists, the first at 0.
+    driver: usize,
+    /// The driver's name as the read gave it.
+    name: String,
+    /// The parameters.
+    params: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A saved edit: the save's message, the revision of the text that it wrote, and the configuration
+/// that a read of that text gives, with its secrets redacted.
+#[derive(Debug)]
+pub(super) struct IoConfigEdited {
+    pub(super) message: String,
+    pub(super) revision: String,
+    pub(super) config: serde_json::Value,
+}
+
+/// Makes `edit` on the `io.toml` in `root` while its text has the revision `expected_revision`.
+/// Where `root` has no `io.toml`, the edit starts from the configuration that `read`, the read of
+/// the route that the edit comes through, gives.
+///
+/// # Errors
+///
+/// `conflict: <current revision>` for a stale revision; the refusal of a driver that is not at its
+/// place with its name, of an edit without parameters, of a kept secret without its stored value or
+/// authentication destination, and of a driver whose rules refuse its parameters; and the failure
+/// to read or write `io.toml`. Nothing is written then.
+pub(super) fn edit_io_config_at_revision(
+    root: &Path,
+    edit: &IoConfigEdit,
+    expected_revision: &str,
+    read: impl FnOnce() -> Result<IoConfigResponse, RuntimeError>,
+) -> Result<IoConfigEdited, RuntimeError> {
+    let _serialized = io_config_saves();
+    // A file that a read refuses has no revision, and no edit replaces it.
+    let stored = project_files::read_project_text(root, "io.toml")?;
+    let current = text_revision(stored.as_deref().unwrap_or_default());
+    if expected_revision != current {
+        return Err(RuntimeError::ControlError(
+            format!("conflict: {current}").into(),
+        ));
+    }
+    let IoConfigEdit::Set(set) = edit;
+    if set.params.is_empty() {
+        return Err(invalid("the edit names no parameter".to_string()));
+    }
+    // The drivers as the read lists them, and the text that the edit changes: without an io.toml,
+    // that of the configuration that the read gives, as a save writes it.
+    let (stored, drivers): (String, Vec<String>) = match stored {
+        Some(text) => {
+            let drivers = parse(&text)?
+                .drivers
+                .iter()
+                .map(|driver| driver.name.to_string())
+                .collect();
+            (text, drivers)
+        }
+        None => {
+            let config = read()?;
+            let drivers = config
+                .drivers
+                .iter()
+                .map(|driver| driver.name.clone())
+                .collect();
+            let text = render_io_toml(&stored_drivers(Some(&config)), config.safe_state);
+            (text, drivers)
+        }
+    };
+    check_driver(&drivers, set.driver, &set.name)?;
+    // The edit is made on the text as a read gives it, so that a secret that it keeps is restored,
+    // with its authentication destination checked, as a save's is.
+    let redacted = io_secrets::redact(&stored)?;
+    let edited = crate::config::set_io_driver_params(&redacted, set.driver, &set.params)?;
+    let restored = io_secrets::restore(&edited, &stored)?;
+    let applied = io_form_save::apply_text(&restored, &stored)?;
+    project_files::check_written_size("io.toml", &applied)?;
+    let config = redacted_io_config(&io_config_to_response(parse(&applied)?, "project", false));
+    // Replaced whole, through a synced temporary file renamed over it, as a save replaces it.
+    crate::deployment::program_store::write_atomic(&root.join("io.toml"), applied.as_bytes())
+        .map_err(|err| {
+            RuntimeError::ControlError(format!("failed to write io.toml: {err}").into())
+        })?;
+    Ok(IoConfigEdited {
+        message: "✓ I/O config saved. Restart the runtime to apply.".to_string(),
+        revision: text_revision(&applied),
+        config,
+    })
+}
+
+fn invalid(message: String) -> RuntimeError {
+    RuntimeError::InvalidConfig(message.into())
+}
+
+/// The I/O configuration that `text` holds; a refusal names no part of it, which may hold
+/// credentials.
+fn parse(text: &str) -> Result<crate::config::IoConfig, RuntimeError> {
+    crate::config::io_config_from_text(text).map_err(|_| io_secrets::invalid_io_config())
+}
+
+/// Refuses an edit of a driver that is not the one at `place` named `name` among `drivers`, as the
+/// driver registry reads names.
+fn check_driver(drivers: &[String], place: usize, name: &str) -> Result<(), RuntimeError> {
+    let registry = IoDriverRegistry::default_registry();
+    match drivers.get(place) {
+        Some(driver) if same_driver(&registry, driver, name) => Ok(()),
+        Some(driver) => Err(invalid(format!(
+            "io.toml's driver {place} is `{driver}`, not `{}`: read the I/O configuration again",
+            name.trim()
+        ))),
+        None => Err(invalid(format!(
+            "io.toml has no driver {place}: read the I/O configuration again"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests;

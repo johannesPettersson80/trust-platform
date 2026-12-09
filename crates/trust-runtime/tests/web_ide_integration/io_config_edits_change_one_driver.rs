@@ -1,0 +1,172 @@
+//! Specification 11, I/O configuration routes: `POST /api/ide/io/edit` changes parameters of one
+//! driver of `io.toml` in place, at the revision that its caller read, as Hardware's canvas saves a
+//! module's field. Until checklist G524 (9 December 2026) the canvas saved the whole configuration
+//! rebuilt from its modules, which kept one driver of each name and dropped the comments.
+
+use super::io_config_saves_name_the_revision::{editor, read_io_config};
+use super::*;
+use sha2::{Digest, Sha256};
+
+/// Two Modbus/TCP couplers of one name, the second out of service, with comments.
+const TWO_COUPLERS: &str = r#"# Line A field devices
+
+# The filling station's coupler
+[[io.drivers]]
+name = "modbus-tcp"
+[io.drivers.params]
+address = "10.0.0.2:502" # filling
+unit_id = 1
+
+# The capping station's coupler, out of service
+[[io.drivers]]
+name = "modbus-tcp"
+enabled = false
+[io.drivers.params]
+address = "10.0.0.3:502" # capping
+unit_id = 2
+
+[[io.safe_state]]
+address = "%QX0.0"
+value = "FALSE"
+"#;
+
+/// The revision that specification 11 defines for `text`: its SHA-256 in lowercase hexadecimal.
+fn revision_of(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn edit(base: &str, session: &str, body: Value) -> (u16, Value) {
+    request_json(
+        "POST",
+        &format!("{base}/api/ide/io/edit"),
+        Some(body),
+        &[("X-Trust-Ide-Session", session)],
+    )
+}
+
+/// An edit of the second coupler's unit at the revision that a read gave changes that one value
+/// and gives the revision of the text that it wrote. Wrong behaviour caught: the route missing, an
+/// edit of the first driver of the name, and a write that rebuilds the file, which drops the
+/// comments, the second coupler or its `enabled = false`.
+#[test]
+fn an_edit_through_the_ides_route_changes_one_parameter_in_place() {
+    let project = make_project("io-edit-in-place");
+    std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
+    let (base, session) = editor(&project);
+    let (status, read) = read_io_config(&base, &session);
+    assert_eq!(status, 200, "{read}");
+
+    let (status, answer) = edit(
+        &base,
+        &session,
+        json!({
+            "expected_revision": read["result"]["revision"],
+            "edit": { "set": { "driver": 1, "name": "modbus-tcp", "params": { "unit_id": 5 } } },
+        }),
+    );
+    assert_eq!(status, 200, "{answer}");
+    let written = std::fs::read_to_string(project.join("io.toml")).expect("io.toml");
+    assert_eq!(written, TWO_COUPLERS.replace("unit_id = 2", "unit_id = 5"));
+    assert_eq!(answer["result"]["revision"], json!(revision_of(&written)));
+    // The configuration that a read now gives, which the canvas holds in place of what it read.
+    let (_, read) = read_io_config(&base, &session);
+    let mut config = read["result"].clone();
+    config
+        .as_object_mut()
+        .expect("a configuration")
+        .remove("revision");
+    assert_eq!(answer["result"]["config"], config);
+    assert_eq!(
+        answer["result"]["config"]["drivers"][1]["params"]["unit_id"],
+        json!(5)
+    );
+}
+
+/// The token of a new Web IDE session of `role`.
+fn session(base: &str, role: &str) -> String {
+    let (status, session) = request_json(
+        "POST",
+        &format!("{base}/api/ide/session"),
+        Some(json!({ "role": role })),
+        &[],
+    );
+    assert_eq!(status, 200, "{session}");
+    session["result"]["token"]
+        .as_str()
+        .expect("session token")
+        .to_string()
+}
+
+/// An edit is admitted as the Web IDE's other writes are. Wrong behaviour caught: an edit taken
+/// without a session, or from a viewer's session.
+#[test]
+fn an_edit_through_the_ides_route_is_admitted_as_its_other_writes_are() {
+    let body = json!({
+        "expected_revision": revision_of(TWO_COUPLERS),
+        "edit": { "set": { "driver": 0, "name": "modbus-tcp", "params": { "unit_id": 9 } } },
+    });
+    let project = make_project("io-edit-admission");
+    std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
+    let (base, _) = editor(&project);
+    let (status, answer) = request_json(
+        "POST",
+        &format!("{base}/api/ide/io/edit"),
+        Some(body.clone()),
+        &[],
+    );
+    assert_eq!(status, 401, "{answer}");
+    assert_eq!(answer["error"], json!("missing X-Trust-Ide-Session"));
+    let (status, answer) = edit(&base, &session(&base, "viewer"), body);
+    assert_eq!(status, 403, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("session role does not allow edits")),
+        "{answer}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("io.toml")).expect("io.toml"),
+        TWO_COUPLERS
+    );
+}
+
+/// An edit that names no revision, a stale one, or a field that the route does not take writes
+/// nothing. Wrong behaviour caught: an edit made over a change that its caller never read, and a
+/// request whose misspelt member is ignored.
+#[test]
+fn an_edit_through_the_ides_route_needs_the_revision_it_read() {
+    let project = make_project("io-edit-revision");
+    std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
+    let (base, session) = editor(&project);
+    let set = json!({ "set": { "driver": 0, "name": "modbus-tcp", "params": { "unit_id": 9 } } });
+
+    let (status, answer) = edit(&base, &session, json!({ "edit": set }));
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(
+        answer["error"],
+        json!("expected_revision is required: read the I/O configuration before saving it")
+    );
+
+    let (status, answer) = edit(
+        &base,
+        &session,
+        json!({ "expected_revision": revision_of("an older text"), "edit": set }),
+    );
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["current_revision"], json!(revision_of(TWO_COUPLERS)));
+
+    let (status, answer) = edit(
+        &base,
+        &session,
+        json!({ "expected_revision": revision_of(TWO_COUPLERS), "runtime_id": "runtime-a", "edit": set }),
+    );
+    assert_eq!(status, 400, "{answer}");
+
+    assert_eq!(
+        std::fs::read_to_string(project.join("io.toml")).expect("io.toml"),
+        TWO_COUPLERS
+    );
+}

@@ -1090,6 +1090,14 @@ const hwState = {
   // Settles when the save under way ends; null while none is.
   persistDone: null,
   lastPersistFingerprint: "",
+  // Settles when the field edits under way have been saved; null before the first.
+  ioEdits: null,
+  // Counts the canvas's drawings and its failed edits: an edit or a save made before one is not
+  // saved, and the answer to one does not change what the canvas holds.
+  ioEditGeneration: 0,
+  // The fields of each stored driver, by its place, that the user changed since the canvas read the
+  // configuration; each edit of the driver sends them all.
+  ioEditedParams: new Map(),
 };
 
 const HW_CANVAS_DEFAULT_PADDING = 28;
@@ -2149,6 +2157,10 @@ function hwAddModule(paletteDef, position) {
     direction,
     addresses,
     params,
+    // The stored driver that the module shows: its place among the drivers that the canvas read
+    // and its name as read; none for a module added on the canvas.
+    driverIndex: Number.isInteger(def.driverIndex) ? def.driverIndex : null,
+    driverName: typeof def.driverName === "string" ? def.driverName : null,
   };
   hwState.modules.push(mod);
 
@@ -2902,34 +2914,44 @@ function hwResolveIoDrivers(config) {
   return Array.isArray(config?.drivers) ? config.drivers : [];
 }
 
-function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
-  if (!hwState.cy) return;
-  const drivers = hwResolveIoDrivers(config);
-  const runtimeEntries = hwRuntimeCommEntriesFromToml(runtimeTomlText);
-
-  hwResetModules();
-  hwState.lastIoConfig = config || null;
-  hwState.runtimeCommEntries = runtimeEntries;
-  hwState.lastPersistFingerprint = JSON.stringify({
-    drivers: drivers.map((driver) => ({
+// The read configuration `config` as the canvas compares it with its next save of the whole
+// configuration, which it skips where the two are the same.
+function hwIoConfigFingerprint(config) {
+  return JSON.stringify({
+    drivers: hwResolveIoDrivers(config).map((driver) => ({
       name: String(driver.name || "").trim().toLowerCase(),
       params: (driver.params && typeof driver.params === "object") ? driver.params : {},
     })),
     safe_state: Array.isArray(config?.safe_state) ? config.safe_state : [],
     use_system_io: !!config?.use_system_io,
   });
+}
+
+function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
+  if (!hwState.cy) return;
+  const drivers = hwResolveIoDrivers(config);
+  const runtimeEntries = hwRuntimeCommEntriesFromToml(runtimeTomlText);
+
+  hwResetModules();
+  // The edits and saves made on the canvas before this drawing are of modules that it replaces.
+  hwState.ioEditGeneration += 1;
+  hwState.ioEditedParams = new Map();
+  hwState.lastIoConfig = config || null;
+  hwState.runtimeCommEntries = runtimeEntries;
+  hwState.lastPersistFingerprint = hwIoConfigFingerprint(config);
 
   const cpu = hwFindPaletteDef("cpu");
   if (cpu) hwAddModule(cpu);
 
   const moduleKeys = new Set();
-  for (const driver of drivers) {
+  for (const [driverIndex, driver] of drivers.entries()) {
     const derived = hwDriverModulesFromConfig(driver, config);
     for (const moduleDef of derived) {
       const key = `${String(moduleDef.driver || "none").toLowerCase()}:${String(moduleDef.label || moduleDef.type || "")}`;
       if (moduleKeys.has(key)) continue;
       moduleKeys.add(key);
-      hwAddModule(moduleDef);
+      // The driver that the module shows, so that a change of its fields edits that driver.
+      hwAddModule({ ...moduleDef, driverIndex, driverName: String(driver.name || "") });
     }
   }
 
@@ -4632,6 +4654,77 @@ async function hwSaveWorkspaceIoConfig(payload, expectedRevision, runtimeId = hw
   });
 }
 
+// Saves `edit`, an edit of one driver of the configuration that the canvas read, after the saves
+// before it, at the revision that the canvas holds: the runtime changes those parameters of that
+// driver in io.toml, in place, and every other line stays (specification 11, I/O configuration
+// routes). In the standalone IDE it edits the runtime's io.toml through the configuration route.
+async function hwSaveIoEdit(edit, expectedRevision, runtimeId) {
+  if (typeof state === "object" && state && state.standaloneMode) {
+    return await apiJson("/api/config-ui/io/edit", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        runtime_id: runtimeId,
+        expected_revision: expectedRevision ?? null,
+        edit,
+      }),
+      timeoutMs: 6000,
+    });
+  }
+  return await apiJson("/api/ide/io/edit", {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ expected_revision: expectedRevision ?? null, edit }),
+    timeoutMs: 4000,
+  });
+}
+
+// Queues the edit `edit` of a field behind the saves before it, in the order of the user's changes.
+// After an edit that failed or got no answer, the canvas reads the configuration again at once, so
+// that it shows what is stored, and the edits queued before that read are not saved; nor are those
+// queued before the canvas was drawn again for another reason.
+function hwQueueIoEdit(edit) {
+  const runtimeId = hwState.activeRuntimeId;
+  const generation = hwState.ioEditGeneration;
+  const saving = (hwState.ioEdits || Promise.resolve()).then(async () => {
+    if (generation !== hwState.ioEditGeneration) return;
+    try {
+      const result = await hwSaveIoEdit(edit, hwState.ioRevision, runtimeId);
+      // A canvas drawn again meanwhile holds what it read, and that read's revision.
+      if (generation !== hwState.ioEditGeneration) return;
+      hwState.ioRevision = result?.revision ? String(result.revision) : null;
+      // The canvas holds the configuration that a read now gives, as the runtime answered it, for
+      // the whole configuration's next save: an io.toml that the edit wrote is no longer the
+      // system's configuration, which that save would otherwise remove.
+      if (result?.config && typeof result.config === "object") {
+        hwState.lastIoConfig = result.config;
+        hwState.lastPersistFingerprint = hwIoConfigFingerprint(result.config);
+      }
+      document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
+        detail: {
+          source: "hardware",
+        },
+      }));
+    } catch (err) {
+      hwState.ioEditGeneration += 1;
+      if (typeof showIdeToast === "function") {
+        showIdeToast(`Failed to save io.toml: ${err.message || err}`, "error");
+      }
+      // The canvas then shows what is stored, and the next save names its revision. The chain of
+      // edits goes on after a read that failed too, so that a later save is not refused for it.
+      try {
+        await hwHydrateFromProjectConfig(true);
+      } catch (readErr) {
+        if (typeof showIdeToast === "function") {
+          showIdeToast(`Failed to read io.toml: ${readErr.message || readErr}`, "error");
+        }
+      }
+    }
+  });
+  hwState.ioEdits = saving;
+  return saving;
+}
+
 function hwQueuePersistIoConfig() {
   if (hwState.hydrating) return;
   if (hwState.persistInFlight) {
@@ -4667,6 +4760,12 @@ async function hwPersistIoConfigNow() {
     settle = resolve;
   });
   try {
+    // The field edits before this save are saved first, and its revision is the one that they give.
+    // After one that failed, or where the canvas has been drawn again meanwhile, it shows what is
+    // stored, so this older copy is not saved.
+    const generation = hwState.ioEditGeneration;
+    await hwState.ioEdits;
+    if (generation !== hwState.ioEditGeneration) return;
     // The canvas names the revision of the configuration that it shows, and keeps the one that its
     // save gives. The link editor's copy keeps its own: it does not hold this change, so a save of
     // it is refused as a conflict rather than writing the older copy over the change (specification
@@ -4674,6 +4773,11 @@ async function hwPersistIoConfigNow() {
     const result = await hwSaveWorkspaceIoConfig(payload, hwState.ioRevision);
     hwState.ioRevision = result?.revision ? String(result.revision) : null;
     hwState.lastPersistFingerprint = fingerprint;
+    // The stored drivers may now stand in other places, so the modules' fields are saved with the
+    // whole configuration until the canvas next reads it.
+    for (const mod of hwState.modules) {
+      mod.driverIndex = null;
+    }
     hwState.lastIoConfig = {
       ...(hwState.lastIoConfig || {}),
       driver: payload.drivers[0]?.name || "simulated",
@@ -4719,6 +4823,7 @@ async function hwSaveCanvasChangesNow() {
       await hwState.persistDone;
     }
   }
+  await hwState.ioEdits;
 }
 
 // Shows the runtime `runtimeId` on the canvas as it is stored. Choosing a runtime saves nothing: the
@@ -4965,37 +5070,82 @@ function hwUpdateModuleProperty(moduleId, prop, value) {
   }
 }
 
+// The number boxes of the drivers' fields.
+const HW_NUMBER_PARAMS = new Set([
+  "unit_id",
+  "input_start",
+  "output_start",
+  "timeout_ms",
+  "reconnect_ms",
+  "keep_alive_s",
+  "cycle_warn_ms",
+  "mock_latency_ms",
+]);
+
+// The value of a driver's field as its box gives it: a checkbox as a boolean, a number box as a
+// number, a JSON box as the value that its text holds, a text without the spaces around it, and a
+// field left empty as no value (`null`). Whether the value is one that the driver takes is the
+// runtime's to say (specification 11, Unified Web IDE hardware and settings interaction contract).
+function hwFieldValue(param, value) {
+  if (typeof value === "boolean") return value;
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  if (param.endsWith("_json")) return JSON.parse(text);
+  if (HW_NUMBER_PARAMS.has(param) && Number.isFinite(Number(text))) return Number(text);
+  return text;
+}
+
 function hwUpdateModuleParam(moduleId, param, value) {
   const mod = hwState.modules.find((m) => m.id === moduleId);
   if (!mod || !mod.params) return;
-  const numFields = ["unit_id", "input_start", "output_start", "timeout_ms", "reconnect_ms", "keep_alive_s", "cycle_warn_ms", "mock_latency_ms"];
-  const toggleFields = ["tls", "allow_insecure_remote", "mock_fail_read", "mock_fail_write"];
-  const jsonFields = ["inputs_json", "outputs_json", "modules_json", "mock_inputs_json"];
-  if (numFields.includes(param)) {
-    mod.params[param] = Number(value) || 0;
-  } else if (toggleFields.includes(param)) {
-    mod.params[param] = !!value;
-  } else if (jsonFields.includes(param)) {
-    const targetKey = param.replace(/_json$/, "");
-    const fallback = "[]";
-    const text = String(value ?? "").trim() || fallback;
-    try {
-      const parsed = JSON.parse(text);
-      if (!Array.isArray(parsed)) {
-        throw new Error("Expected JSON array");
-      }
-      mod.params[targetKey] = parsed;
-    } catch (err) {
-      if (typeof showIdeToast === "function") {
-        showIdeToast(`Invalid JSON for ${param}: ${err.message || err}`, "error");
-      }
-      return;
+  // The canvas is being drawn again from what is stored, for this runtime or the one chosen, so a
+  // field of a module that it replaces is not saved.
+  if (hwState.hydrating) {
+    if (typeof showIdeToast === "function") {
+      showIdeToast("Hardware is reading the I/O configuration again: change the field once it shows.", "warn");
     }
-  } else {
-    mod.params[param] = value;
+    return;
+  }
+  const key = param.replace(/_json$/, "");
+  let next;
+  try {
+    next = hwFieldValue(param, value);
+  } catch (err) {
+    if (typeof showIdeToast === "function") {
+      showIdeToast(`Invalid JSON for ${param}: ${err.message || err}`, "error");
+    }
+    return;
+  }
+  // Every module of the driver shows the value.
+  const shown = Number.isInteger(mod.driverIndex)
+    ? hwState.modules.filter((entry) => entry.driverIndex === mod.driverIndex && entry.params)
+    : [mod];
+  for (const entry of shown) {
+    if (next === null) {
+      delete entry.params[key];
+    } else {
+      entry.params[key] = next;
+    }
   }
   hwRenderDriverCards();
-  hwQueuePersistIoConfig();
+  // A module that shows a stored driver saves its field as an edit of that driver, in place; a
+  // module added on the canvas, or a field changed while the whole configuration is being saved,
+  // is saved with the whole configuration.
+  if (Number.isInteger(mod.driverIndex) && !hwState.persistTimer && !hwState.persistInFlight) {
+    // Every field of the driver that the user changed since the canvas read the configuration goes
+    // with the edit, its value now or null where it is emptied, so that a password typed before
+    // goes with a change of its broker or user name, which the runtime checks together.
+    const edited = hwState.ioEditedParams.get(mod.driverIndex) || new Set();
+    edited.add(key);
+    hwState.ioEditedParams.set(mod.driverIndex, edited);
+    const params = {};
+    for (const name of edited) {
+      params[name] = Object.prototype.hasOwnProperty.call(mod.params, name) ? mod.params[name] : null;
+    }
+    void hwQueueIoEdit({ set: { driver: mod.driverIndex, name: mod.driverName, params } });
+  } else {
+    hwQueuePersistIoConfig();
+  }
   if (hwState.selectedModuleId === moduleId) {
     hwRenderPropertyPanel(mod);
   }

@@ -396,7 +396,7 @@ fn write_io_config(
 }
 
 /// The drivers of the stored configuration `stored`, which a save replaces.
-fn stored_drivers(stored: Option<&IoConfigResponse>) -> Vec<IoDriverConfig> {
+pub(super) fn stored_drivers(stored: Option<&IoConfigResponse>) -> Vec<IoDriverConfig> {
     stored.map_or_else(Vec::new, |config| {
         config
             .drivers
@@ -506,7 +506,7 @@ fn stored_driver_enabled(
 /// surrounding spaces, ASCII-case-insensitively and with an alias resolved, so a stored `mqtt-tcp`
 /// is the `mqtt` that a form sends. A name of no registered driver names the driver of that name.
 /// `loopback` and `simulated` are two drivers, so a driver saved under the other name is new.
-fn same_driver(registry: &IoDriverRegistry, left: &str, right: &str) -> bool {
+pub(super) fn same_driver(registry: &IoDriverRegistry, left: &str, right: &str) -> bool {
     let read = |name: &str| {
         registry
             .canonical_name(name)

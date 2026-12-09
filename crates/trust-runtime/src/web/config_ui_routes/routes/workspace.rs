@@ -341,20 +341,10 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             .map(str::trim)
             .filter(|revision| !revision.is_empty())
         else {
-            let response = structured_error_response(
-                400,
-                "io_write_failed",
-                "expected_revision is required: read the I/O configuration before saving it",
-                vec![FieldErrorItem {
-                    path: "expected_revision".to_string(),
-                    hint: "read io.toml and send its revision".to_string(),
-                }],
-                None,
-            );
-            let _ = request.respond(response);
+            let _ = request.respond(missing_io_revision_response());
             return ConfigUiRouteOutcome::Handled;
         };
-        let response = match load_workspace_model(ctx.bundle_root).and_then(|workspace| {
+        let result = load_workspace_model(ctx.bundle_root).and_then(|workspace| {
             let runtime = resolve_runtime_target(
                 &workspace,
                 payload.runtime_id.as_deref(),
@@ -383,30 +373,8 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                 "revision": revision,
                 "message": "io.toml saved",
             }))
-        }) {
-            Ok(body) => json_response(200, body),
-            Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
-                let conflict = message.trim_start_matches("conflict:").trim().to_string();
-                structured_error_response(
-                    409,
-                    "conflict",
-                    "stale write conflict",
-                    vec![FieldErrorItem {
-                        path: "expected_revision".to_string(),
-                        hint: "refresh and retry".to_string(),
-                    }],
-                    Some(conflict),
-                )
-            }
-            Err(error) => structured_error_response(
-                400,
-                "io_write_failed",
-                error.to_string().as_str(),
-                Vec::new(),
-                None,
-            ),
-        };
-        let _ = request.respond(response);
+        });
+        let _ = request.respond(io_write_response(result));
         return ConfigUiRouteOutcome::Handled;
     }
 
@@ -689,4 +657,48 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
     }
 
     ConfigUiRouteOutcome::NotHandled(request)
+}
+
+/// The refusal of a write of `io.toml` that names no revision.
+pub(super) fn missing_io_revision_response() -> Response<std::io::Cursor<Vec<u8>>> {
+    structured_error_response(
+        400,
+        "io_write_failed",
+        "expected_revision is required: read the I/O configuration before saving it",
+        vec![FieldErrorItem {
+            path: "expected_revision".to_string(),
+            hint: "read io.toml and send its revision".to_string(),
+        }],
+        None,
+    )
+}
+
+/// The answer to a write of `io.toml`: `body`; a conflict that names the current revision (409);
+/// or the refusal (400).
+pub(super) fn io_write_response(
+    result: Result<serde_json::Value, RuntimeError>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    match result {
+        Ok(body) => json_response(200, body),
+        Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
+            let conflict = message.trim_start_matches("conflict:").trim().to_string();
+            structured_error_response(
+                409,
+                "conflict",
+                "stale write conflict",
+                vec![FieldErrorItem {
+                    path: "expected_revision".to_string(),
+                    hint: "refresh and retry".to_string(),
+                }],
+                Some(conflict),
+            )
+        }
+        Err(error) => structured_error_response(
+            400,
+            "io_write_failed",
+            error.to_string().as_str(),
+            Vec::new(),
+            None,
+        ),
+    }
 }

@@ -87,6 +87,7 @@ mod request_dispatch;
 pub mod pairing {
     pub use crate::security::pairing::*;
 }
+mod io_config_edit;
 mod io_form_save;
 mod io_secret_context;
 mod io_secrets;
@@ -124,6 +125,7 @@ use ide::{
 };
 use ide_routes::{handle_ide_route, IdeRouteContext, IdeRouteOutcome};
 use ide_tasks::*;
+use io_config_edit::{edit_io_config_at_revision, ConfigIoEditRequest, IdeIoEditRequest};
 use models::*;
 use ops_routes::{handle_ops_route, OpsRouteContext, OpsRouteOutcome};
 use runtime_cloud_dispatch::{

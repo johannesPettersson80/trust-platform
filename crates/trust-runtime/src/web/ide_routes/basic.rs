@@ -226,28 +226,7 @@ pub(super) fn handle_basic_route(
         return IdeRouteOutcome::Handled;
     }
     if *method == Method::Post && url == "/api/ide/io/config" {
-        let Some(session_token) = ide_session_token(&request) else {
-            let response = Response::from_string(
-                json!({ "ok": false, "error": "missing X-Trust-Ide-Session" }).to_string(),
-            )
-            .with_status_code(StatusCode(401));
-            let _ = request.respond(response);
-            return IdeRouteOutcome::Handled;
-        };
-        if let Err(error) = ide_state.require_editor_session(session_token.as_str()) {
-            let _ = request.respond(ide_error_response(error));
-            return IdeRouteOutcome::Handled;
-        }
-        if !ide_write_enabled(ctx.control_state) {
-            let response = Response::from_string(
-                json!({
-                    "ok": false,
-                    "error": "web IDE authoring is disabled in current runtime mode"
-                })
-                .to_string(),
-            )
-            .with_status_code(StatusCode(403))
-            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+        if let Err(response) = admit_io_write(&request, ctx) {
             let _ = request.respond(response);
             return IdeRouteOutcome::Handled;
         }
@@ -262,62 +241,51 @@ pub(super) fn handle_basic_route(
         // A save names the revision of `io.toml` that its caller read, so that a client that could
         // not read the configuration never saves one over it (specification 11, I/O
         // configuration routes).
-        let Some(expected_revision) = payload
-            .expected_revision
-            .as_deref()
-            .map(str::trim)
-            .filter(|revision| !revision.is_empty())
-        else {
-            let response = Response::from_string(
-                json!({
-                    "ok": false,
-                    "error": "expected_revision is required: read the I/O configuration before saving it"
-                })
-                .to_string(),
-            )
-            .with_status_code(StatusCode(400))
-            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-            let _ = request.respond(response);
+        let Some(expected_revision) = named_revision(payload.expected_revision.as_deref()) else {
+            let _ = request.respond(missing_revision_response());
             return IdeRouteOutcome::Handled;
         };
-        let active_root = ide_state.active_project_root();
-        let target_root = if active_root.is_some() {
-            active_root
-        } else {
-            bundle_root.clone()
-        };
-        match save_io_config_at_revision(&target_root, &payload.config, expected_revision) {
-            Ok((message, revision)) => {
-                let response = Response::from_string(
-                    json!({ "ok": true, "result": { "message": message, "revision": revision } })
-                        .to_string(),
-                )
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(response);
-            }
-            Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
-                let current = message.trim_start_matches("conflict:").trim().to_string();
-                let response = Response::from_string(
-                    json!({
-                        "ok": false,
-                        "error": "stale write conflict: io.toml changed since it was read",
-                        "current_revision": current,
-                    })
-                    .to_string(),
-                )
-                .with_status_code(StatusCode(409))
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(response);
-            }
-            Err(error) => {
-                let response = Response::from_string(
-                    json!({ "ok": false, "error": error.to_string() }).to_string(),
-                )
-                .with_status_code(StatusCode(400))
-                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-                let _ = request.respond(response);
-            }
+        let target_root = io_config_root(ctx);
+        let result = save_io_config_at_revision(&target_root, &payload.config, expected_revision)
+            .map(|(message, revision)| json!({ "message": message, "revision": revision }));
+        let _ = request.respond(io_write_response(result));
+        return IdeRouteOutcome::Handled;
+    }
+    // An edit of one driver's parameters, in place, as Hardware's canvas saves a module's field
+    // (specification 11, I/O configuration routes).
+    if *method == Method::Post && url == "/api/ide/io/edit" {
+        if let Err(response) = admit_io_write(&request, ctx) {
+            let _ = request.respond(response);
+            return IdeRouteOutcome::Handled;
         }
+        let payload: IdeIoEditRequest = match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = request.respond(json_body_error_response(error));
+                return IdeRouteOutcome::Handled;
+            }
+        };
+        let Some(expected_revision) = named_revision(payload.expected_revision.as_deref()) else {
+            let _ = request.respond(missing_revision_response());
+            return IdeRouteOutcome::Handled;
+        };
+        // Without an io.toml, the edit starts from the configuration that this route's read gives,
+        // the system's or the default.
+        let target_root = io_config_root(ctx);
+        let result = edit_io_config_at_revision(
+            &default_bundle_root(&target_root),
+            &payload.edit,
+            expected_revision,
+            || load_io_config(&target_root),
+        )
+        .map(|edited| {
+            json!({
+                "message": edited.message,
+                "revision": edited.revision,
+                "config": edited.config,
+            })
+        });
+        let _ = request.respond(io_write_response(result));
         return IdeRouteOutcome::Handled;
     }
     if *method == Method::Post && url == "/api/ide/project/create" {
@@ -414,4 +382,93 @@ pub(super) fn handle_basic_route(
     }
 
     IdeRouteOutcome::NotHandled(request)
+}
+
+/// Admits a write of the I/O configuration through the IDE's routes: an editor session, in a
+/// runtime mode that allows authoring.
+fn admit_io_write(
+    request: &tiny_http::Request,
+    ctx: &IdeRouteContext<'_>,
+) -> Result<(), Response<std::io::Cursor<Vec<u8>>>> {
+    let Some(session_token) = ide_session_token(request) else {
+        return Err(Response::from_string(
+            json!({ "ok": false, "error": "missing X-Trust-Ide-Session" }).to_string(),
+        )
+        .with_status_code(StatusCode(401)));
+    };
+    ctx.ide_state
+        .require_editor_session(session_token.as_str())
+        .map_err(ide_error_response)?;
+    if !ide_write_enabled(ctx.control_state) {
+        return Err(Response::from_string(
+            json!({
+                "ok": false,
+                "error": "web IDE authoring is disabled in current runtime mode"
+            })
+            .to_string(),
+        )
+        .with_status_code(StatusCode(403))
+        .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()));
+    }
+    Ok(())
+}
+
+/// The revision that a write names, without the spaces around it; none where it names none.
+fn named_revision(revision: Option<&str>) -> Option<&str> {
+    revision
+        .map(str::trim)
+        .filter(|revision| !revision.is_empty())
+}
+
+/// The refusal of a write that names no revision.
+fn missing_revision_response() -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(
+        json!({
+            "ok": false,
+            "error": "expected_revision is required: read the I/O configuration before saving it"
+        })
+        .to_string(),
+    )
+    .with_status_code(StatusCode(400))
+    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+}
+
+/// The folder whose `io.toml` the IDE's routes read and write: the active project's, or the
+/// runtime's own.
+fn io_config_root(ctx: &IdeRouteContext<'_>) -> Option<PathBuf> {
+    let active_root = ctx.ide_state.active_project_root();
+    if active_root.is_some() {
+        active_root
+    } else {
+        ctx.bundle_root.clone()
+    }
+}
+
+/// The answer to a write of the I/O configuration: `result`, which holds its message and the
+/// revision that it wrote; a conflict that names the current revision (409); or the refusal (400).
+fn io_write_response(
+    result: Result<serde_json::Value, RuntimeError>,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    match result {
+        Ok(result) => Response::from_string(json!({ "ok": true, "result": result }).to_string())
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
+        Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
+            let current = message.trim_start_matches("conflict:").trim().to_string();
+            Response::from_string(
+                json!({
+                    "ok": false,
+                    "error": "stale write conflict: io.toml changed since it was read",
+                    "current_revision": current,
+                })
+                .to_string(),
+            )
+            .with_status_code(StatusCode(409))
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+        }
+        Err(error) => {
+            Response::from_string(json!({ "ok": false, "error": error.to_string() }).to_string())
+                .with_status_code(StatusCode(400))
+                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+        }
+    }
 }
