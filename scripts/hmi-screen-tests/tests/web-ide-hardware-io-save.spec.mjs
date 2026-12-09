@@ -39,6 +39,13 @@ value = "FALSE"
  * driver with `enabled = false`, so the runtime does not start it. */
 const DRIVE_OUT_OF_SERVICE = STORED.replace('name = "modbus-tcp"\n', 'name = "modbus-tcp"\nenabled = false\n');
 
+/** The same configuration as another tool may write it: a TLS broker that its mqtts:// scheme alone
+ * names as one, and the drive at Modbus/TCP unit 0, which the runtime takes. */
+const SCHEME_TLS_AND_UNIT_0 = STORED.replace(
+  'broker = "127.0.0.1:1883"\n',
+  'broker = "mqtts://127.0.0.1:8883"\ntls_ca_path = "certs/broker-ca.pem"\n',
+).replace("unit_id = 1\n", "unit_id = 0\n");
+
 /** Calls the IDE server's `path` with the page's own session. */
 function api(page, path, body) {
   return page.evaluate(
@@ -382,6 +389,7 @@ test("an MQTT link's save writes io.toml through the I/O configuration route and
   const original = (await ioToml(page)).content;
   await anotherWriterWrites(page, DRIVE_OUT_OF_SERVICE);
   try {
+    const read = await api(page, "/api/ide/io/config");
     await showHardware(page);
     await recordToasts(page);
     const inspector = await editLink(page, "mqtt");
@@ -389,7 +397,12 @@ test("an MQTT link's save writes io.toml through the I/O configuration route and
     const answer = await saveLink(page);
     expect(new URL(answer.url()).pathname, "the link's save goes to the I/O configuration route").toBe("/api/ide/io/config");
     expect(answer.status()).toBe(200);
-    expect(answer.request().postDataJSON().expected_revision).toMatch(/^[0-9a-f]{64}$/);
+    const sent = answer.request().postDataJSON();
+    expect(sent.expected_revision, "the save names the revision that Hardware read").toBe(read.revision);
+    expect(sent.drivers.map((driver) => [driver.name, driver.enabled])).toEqual([
+      ["mqtt", true],
+      ["modbus-tcp", false],
+    ]);
     await expectToast(page, /^Communication link updated\./);
     await page.screenshot({ path: test.info().outputPath("link-saved-with-the-drive-out-of-service.png") });
     await expectBothDriversAndTheSafeState(page, "127.0.0.1:1891", "line2/in");
@@ -421,6 +434,107 @@ test("an MQTT link that the runtime would refuse is not saved, and the toast giv
     );
     await page.screenshot({ path: test.info().outputPath("link-refused.png") });
     expect((await ioToml(page)).content).toBe(DRIVE_OUT_OF_SERVICE);
+  } finally {
+    await restoreIoToml(page, original);
+  }
+});
+
+// The editor saves only the fields that the user changed. Wrong behaviour caught: until 9 December
+// 2026 (checklist G491b) each field was written as the editor showed it, so a stored unit 0 became 1,
+// and the TLS box, unchecked where the broker's mqtts:// scheme alone gives TLS, wrote `tls = false`,
+// which the runtime refuses; and an emptied text field that keeps the stored text.
+test("a link's save leaves out an emptied field and keeps each field that the user did not change", async ({ page }) => {
+  await openIde(page);
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, SCHEME_TLS_AND_UNIT_0);
+  try {
+    await showHardware(page);
+    // The MQTT link's Topic Out emptied: the driver's default topic applies.
+    let inspector = await editLink(page, "mqtt");
+    await inspector.locator('[data-hw-link-field="topicOut"]').fill("");
+    let answer = await saveLink(page);
+    expect(answer.status()).toBe(200);
+    let { content } = await ioToml(page);
+    expect(content).not.toContain("topic_out");
+    expect(content).not.toMatch(/^tls\s*=/m);
+    expect(content).toContain('broker = "mqtts://127.0.0.1:8883"');
+    expect(content).toContain('topic_in = "line2/in"');
+    // The Modbus/TCP link shows its unit 0, and a change of its timeout keeps it.
+    inspector = await editLink(page, "modbus");
+    await expect(inspector.locator('[data-hw-link-field="unitId"]')).toHaveValue("0");
+    await inspector.locator('[data-hw-link-field="timeoutMs"]').fill("750");
+    answer = await saveLink(page);
+    expect(answer.status()).toBe(200);
+    ({ content } = await ioToml(page));
+    expect(content).toContain("unit_id = 0");
+    expect(content).toContain("timeout_ms = 750");
+  } finally {
+    await restoreIoToml(page, original);
+  }
+});
+
+// After a link's save, Settings reads the configuration again before it next shows it, as after a
+// save of the canvas (specification 11, I/O configuration routes). Wrong behaviour caught: until 9
+// December 2026 (checklist G491b) Settings kept the copy that it had read first, so it showed the old
+// broker and its next save was refused as a conflict.
+test("after a link's save, Settings shows the saved link and its next save keeps it", async ({ page }) => {
+  await openIde(page);
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  try {
+    // Settings reads the configuration first, once the IDE has connected to its runtime (see the
+    // canvas's journey above).
+    await page.waitForFunction(() => typeof onlineState === "object" && onlineState.connected === true, null, {
+      timeout: 60_000,
+    });
+    await showCommunicationSettings(page);
+    await expect(page.locator('[data-settings-key="io.mqtt.broker"]')).toHaveValue("127.0.0.1:1883");
+
+    await showHardware(page);
+    const inspector = await editLink(page, "mqtt");
+    await inspector.locator('[data-hw-link-field="broker"]').fill("127.0.0.1:1893");
+    expect((await saveLink(page)).status()).toBe(200);
+
+    await recordToasts(page);
+    await showCommunicationSettings(page);
+    await expect(page.locator('[data-settings-key="io.mqtt.broker"]')).toHaveValue("127.0.0.1:1893");
+    const topic = page.locator('[data-settings-key="io.mqtt.topic_in"]');
+    await topic.fill("line2/in-d");
+    await topic.blur();
+    await expectToast(page, /^(Saved|Failed to save) MQTT Topic In/);
+    expect(await page.evaluate(() => window.toasts)).toContainEqual("Saved MQTT Topic In");
+    const { content } = await ioToml(page);
+    expect(content).toContain('broker = "127.0.0.1:1893"');
+    expect(content).toContain('topic_in = "line2/in-d"');
+  } finally {
+    await restoreIoToml(page, original);
+  }
+});
+
+// The editor saves once at a time. Wrong behaviour caught: a second press of Save while the first
+// save runs sent a second save at the same revision, whose refusal as a conflict followed the first
+// one's success.
+test("a second press of a link's Save while it saves sends one save", async ({ page }) => {
+  await openIde(page);
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  try {
+    await showHardware(page);
+    await recordToasts(page);
+    const saves = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/ide/io/config" && request.method() === "POST") {
+        saves.push(request.postDataJSON().expected_revision);
+      }
+    });
+    const inspector = await editLink(page, "mqtt");
+    await inspector.locator('[data-hw-link-field="broker"]').fill("127.0.0.1:1894");
+    await page.locator("#hwLinkSaveBtn").dblclick();
+    await expectToast(page, /^Communication link updated\./);
+    await page.waitForTimeout(1_000);
+    expect(saves, "one save").toHaveLength(1);
+    expect(await page.evaluate(() => window.toasts)).not.toContainEqual(expect.stringMatching(/^Save failed/));
+    expect((await ioToml(page)).content).toContain('broker = "127.0.0.1:1894"');
   } finally {
     await restoreIoToml(page, original);
   }

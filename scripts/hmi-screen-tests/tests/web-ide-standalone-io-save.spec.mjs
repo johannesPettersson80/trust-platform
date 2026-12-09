@@ -313,7 +313,12 @@ test("a standalone link save writes the io.toml of the link's runtime and keeps 
     await page.locator("#hwLinkSaveBtn").click();
     await expectToast(page, /^Communication link updated\./);
     await page.screenshot({ path: test.info().outputPath("standalone-link-saved.png") });
+    // Past the canvas's save delay, so that a save that the link's save queued would be seen.
+    await page.waitForTimeout(1_000);
     expect(saves, "one save, of Filling's link, to Filling").toEqual([["/api/config-ui/io/config", "Filling"]]);
     await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1892", capping);
+    const { content } = await workspaceFile(page, "filling/io.toml");
+    expect(content).toContain("unit_id = 3");
+    expect(content).toContain("timeout_ms = 500");
   });
 });

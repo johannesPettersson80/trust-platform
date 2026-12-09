@@ -3166,8 +3166,8 @@ function hwBuildCommunicationFabric() {
           runtimeId,
           driverIndex: idx,
           address,
-          unitId: Number(params.unit_id ?? 1) || 1,
-          timeoutMs: Number(params.timeout_ms ?? 500) || 500,
+          unitId: Number(params.unit_id ?? 1),
+          timeoutMs: Number(params.timeout_ms ?? 500),
         });
       } else if (name === "ethercat") {
         const adapter = String(params.adapter || "").trim() || "mock";
@@ -3191,7 +3191,7 @@ function hwBuildCommunicationFabric() {
           runtimeId,
           driverIndex: idx,
           adapter,
-          timeoutMs: Number(params.timeout_ms ?? 250) || 250,
+          timeoutMs: Number(params.timeout_ms ?? 250),
         });
       }
     }
@@ -3735,8 +3735,15 @@ function hwRenderFabricEdgePanel(meta) {
 
   const saveBtn = document.getElementById("hwLinkSaveBtn");
   if (saveBtn) {
-    saveBtn.addEventListener("click", () => {
-      void hwSaveFabricEdge(meta);
+    saveBtn.addEventListener("click", async () => {
+      // One save at a time: a second press while the first is under way would name the same
+      // revision, and its refusal as a conflict would follow the first one's success.
+      saveBtn.disabled = true;
+      try {
+        await hwSaveFabricEdge(meta);
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
   }
   const deleteBtn = document.getElementById("hwLinkDeleteBtn");
@@ -4144,19 +4151,22 @@ const HW_IO_LINK_FIELDS = {
   ethercat: { adapter: "adapter", timeoutMs: "timeout_ms" },
 };
 
-// The parameters `stored` of the driver of a `kind` link with the link editor's fields as the user
-// left them: a checkbox as a boolean, a number box as a number, a text as typed, and a field left
-// empty as no value, so that the driver's default applies or Rust refuses the save with the
-// driver's reason (specification 11, Unified Web IDE hardware and settings interaction contract).
+// The parameters `stored` of the driver of a `kind` link with each field of the link editor that
+// the user changed: a checkbox as a boolean, a number box as a number, a text as typed without the
+// spaces around it, and a field left empty as no value, so that the driver's default applies or
+// Rust refuses the save with the driver's reason. A field as the editor showed it keeps the stored
+// value, or its absence (specification 11, Unified Web IDE hardware and settings interaction
+// contract).
 function hwIoLinkParams(kind, stored) {
   const params = (stored && typeof stored === "object" && !Array.isArray(stored)) ? { ...stored } : {};
   for (const [field, key] of Object.entries(HW_IO_LINK_FIELDS[kind] || {})) {
     const element = document.querySelector(`[data-hw-link-field="${field}"]`);
     if (!element) continue;
     if (element.type === "checkbox") {
-      params[key] = element.checked;
+      if (element.checked !== element.defaultChecked) params[key] = element.checked;
       continue;
     }
+    if (element.value === element.defaultValue) continue;
     const text = String(element.value || "").trim();
     if (!text) {
       delete params[key];
@@ -4207,11 +4217,21 @@ async function hwSaveFabricEdge(meta) {
       // the stored secrets, checks each enabled driver and writes at the revision that the editor
       // read (specification 11, I/O configuration routes).
       const params = hwIoLinkParams(kind, driver.params);
-      const result = await hwSaveWorkspaceIoConfig({
+      const configuration = {
         drivers: drivers.map((entry, index) => (index === meta.driverIndex ? { ...entry, params } : entry)),
         safe_state: Array.isArray(model.ioConfig.safe_state) ? model.ioConfig.safe_state : [],
-      }, model.ioRevision, runtimeId);
+      };
+      const result = await hwSaveWorkspaceIoConfig(configuration, model.ioRevision, runtimeId);
+      // The link's copy holds what it saved at the revision that the save gave, also while the read
+      // below waits for one under way, and Settings reads the configuration again before it next
+      // shows it, as after a save of the canvas (specification 11, I/O configuration routes).
+      model.ioConfig = { ...model.ioConfig, ...configuration };
       model.ioRevision = result?.revision ? String(result.revision) : null;
+      document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
+        detail: {
+          source: "hardware",
+        },
+      }));
     } else if (kind === "opcua") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
       const securityMode = String(hwInputValue('[data-hw-link-field="securityMode"]') || meta.securityMode || "none").trim();

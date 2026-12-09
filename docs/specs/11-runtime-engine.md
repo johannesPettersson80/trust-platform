@@ -7128,8 +7128,10 @@ again, so that it shows what is stored and its next save names the stored
 version.
 
 A communication link's **Edit Link** action opens the inspector with that
-link's editor. The editor's **Save** and **Delete Link**, and the creation of a
-link between two runtimes, change keys of `runtime.toml`, not its text. `POST
+link's editor. For a link of `runtime.toml`, the editor's **Save** and **Delete
+Link**, and the creation of a link between two runtimes, change keys of
+`runtime.toml`, not its text; a link of `io.toml` is saved as the paragraph
+after the next says. `POST
 /api/ide/runtime-toml/edit` needs an Editor session and takes `text`, `set`, a
 list of `{section, key, value}` with a JSON value, and `remove`, a list of
 `{section, key}`. It answers the text with each value written at its key and
@@ -7153,15 +7155,21 @@ through the I/O configuration route, as Hardware's canvas does: in a runtime's
 IDE through `POST /api/ide/io/config`, in the standalone IDE through `POST
 /api/config-ui/io/config` with the link's runtime, each with the revision that
 the editor read. It sends the drivers and the safe state as the read gave them,
-each driver with its `enabled`, and the link's driver with the parameters that
-the editor shows as the user left them: a checkbox as a boolean, a number box
-as a number, a text as typed, and a field left empty as no value, so that the
-driver's default applies or the save is refused with the driver's reason. The
-route keeps the stored secrets and checks each enabled driver (I/O
-configuration routes), so a link that the runtime would refuse is not saved. (9
+each driver with its `enabled`, and the link's driver with each field that the
+user changed: a checkbox as a boolean, a number box as a number, a text as
+typed without the spaces around it, and a field left empty as no value, so that
+the driver's default applies or the save is refused with the driver's reason. A
+field that the user left as the editor showed it keeps the stored value, or its
+absence. The route keeps the stored secrets and checks the values of each
+enabled driver (I/O configuration routes), so a link of an enabled driver whose
+values the runtime refuses is not saved. The editor saves once at a time, and
+after a save Settings reads the configuration again before it next shows it. (9
 December 2026, checklist G491b: the editor wrote `io.toml`'s text in
 JavaScript, which wrote every driver enabled, and in a runtime's IDE sent it to
-`/api/ide/file` without a version, which refused every such save.)
+`/api/ide/file` without a version, which refused every such save. It wrote
+each field as it showed it, so that a stored Modbus/TCP unit 0 became 1 and an
+`mqtts://` broker without `tls` was written with `tls = false`, which the
+runtime refuses.)
 
 Automated acceptance must exercise these behaviors in the shipped browser
 surface. Module-source string checks may lock packaging details but do not
