@@ -491,6 +491,11 @@ pub trait IoDriver: Send {
 
 Multiple drivers may be composed (e.g., fieldbus + simulated I/O). The resource scheduler owns the driver(s) and invokes them at cycle boundaries.
 
+An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
+configured, but the runtime does not start it, and neither its start nor
+`trust-runtime validate` checks the driver's parameters. An entry without
+`enabled` is enabled. The `driver` and `params` form names one enabled driver.
+
 Composed drivers retain their configured order. On a successful boundary, each
 driver reached by the composition receives exactly one input-read attempt
 before task execution and one output-write attempt after task execution. An
@@ -8541,6 +8546,32 @@ credentials could not be saved, that leaving out every empty `client_id` turned
 a broker's identifier into the runtime's own, that `POST /api/io/config`
 answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
 name their driver.)
+
+A save through the routes that take the configuration as structured drivers
+(`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
+saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
+disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
+gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
+runtime's answer as it gives it, so a driver of a runtime that gives no
+`enabled` has none. A driver of a save that names `enabled` is written as it
+names it. A driver that names none keeps the `enabled` of its stored driver: the
+stored driver of the same driver, its name read as the driver registry reads it
+(without surrounding spaces, ASCII-case-insensitively and with an alias
+resolved, so a stored `mqtt-tcp` is a form's `mqtt`), at the same place among
+the stored drivers of that driver, the first with the first. A save in the
+`driver` and `params` form pairs its one driver in the same way. A driver
+without a stored driver is new, and enabled. A disabled driver is written as an
+`[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
+driver is written in the `driver` and `params` form. Only enabled drivers are
+checked by their rules, as above. The text route `POST /api/config-ui/io/config`
+writes the drivers that its text holds, so its saves keep an `enabled` where the
+text holds one; the standalone IDE's Settings and Hardware, which build that
+text, read only the `driver` and the inline `drivers` forms, without `enabled`,
+and do not keep it yet (checklist G529b). (8 December 2026, checklist G529: a
+read gave no `enabled` and every save wrote each driver enabled, so a save from
+Hardware or Settings started a disabled driver at the runtime's next start. Its
+review found that a driver saved under an alias of its stored name counted as a
+new driver, and so came back enabled.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

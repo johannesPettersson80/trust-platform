@@ -44,6 +44,24 @@ drivers = [
 ]
 ```
 
+Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
+`enabled = false` stays in the file, but the runtime does not start that
+driver, and neither its start nor `trust-runtime validate` checks the driver's
+parameters. Devices & Connections' **Disable** writes it. An entry without
+`enabled` is enabled. A save from a runtime's Web IDE, in its Hardware or
+Settings tab, keeps each driver's `enabled`, also where the save names the
+driver by another of its names, such as `mqtt` for a stored `mqtt-tcp`. The
+standalone IDE (`trust-runtime ide serve`) does not keep it yet: its Hardware
+and Settings tabs read only the `driver` and the inline `drivers` forms, without
+`enabled`.
+
+```toml
+[[io.drivers]]
+name = "modbus-tcp"
+enabled = false
+params = { address = "192.168.10.5:502", unit_id = 3 }
+```
+
 Selection rules:
 
 | Condition | Requirement |

@@ -128,11 +128,13 @@ pub(super) fn io_config_to_response(
         .map(|driver| IoDriverConfigResponse {
             name: driver.name.to_string(),
             params: serde_json::to_value(&driver.params).unwrap_or_else(|_| json!({})),
+            enabled: Some(driver.enabled),
         })
         .collect::<Vec<_>>();
     let primary = drivers.first().cloned().unwrap_or(IoDriverConfigResponse {
         name: detect_default_driver(),
         params: json!({}),
+        enabled: Some(true),
     });
     let safe_state = config
         .safe_state
@@ -172,6 +174,7 @@ pub(super) fn load_io_config(
         drivers: vec![IoDriverConfigResponse {
             name: detect_default_driver(),
             params: json!({}),
+            enabled: Some(true),
         }],
         safe_state: Vec::new(),
         supported_drivers: IoDriverRegistry::default_registry().canonical_driver_names(),
@@ -370,12 +373,17 @@ fn write_io_config(
     let mut payload = payload.clone();
     let stored = load_io_config(bundle_root).ok();
     keep_stored_secrets(&mut payload, stored.as_ref())?;
-    let mut drivers = driver_configs_from_payload(&payload)?;
+    let mut drivers = driver_configs_from_payload(
+        &payload,
+        stored
+            .as_ref()
+            .map_or(&[][..], |config| &config.drivers[..]),
+    )?;
     // A form's empty optional values are left out and each driver is checked by its own rules, so
     // that nothing the runtime refuses is written (specification 11, I/O configuration routes).
     io_form_save::apply_drivers(&mut drivers, &stored_drivers(stored.as_ref()))?;
     let safe_state = payload.safe_state.clone().unwrap_or_default();
-    let io_text = render_io_toml(drivers, safe_state);
+    let io_text = render_io_toml(&drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;
     std::fs::write(&io_path, &io_text).map_err(|err| {
         RuntimeError::ControlError(format!("failed to write io.toml: {err}").into())
@@ -395,35 +403,30 @@ fn stored_drivers(stored: Option<&IoConfigResponse>) -> Vec<IoDriverConfig> {
             .map(|driver| IoDriverConfig {
                 name: SmolStr::new(&driver.name),
                 params: json_to_toml(&driver.params),
-                enabled: true,
+                enabled: driver.enabled.unwrap_or(true),
             })
             .collect()
     })
 }
 
 pub(super) fn render_io_toml(
-    drivers: Vec<IoDriverConfig>,
+    drivers: &[IoDriverConfig],
     safe_state: Vec<IoSafeStateEntry>,
 ) -> String {
-    let template = IoConfigTemplate {
-        drivers: drivers
-            .into_iter()
-            .map(|driver| IoDriverTemplate {
-                name: driver.name.to_string(),
-                params: driver.params,
-            })
-            .collect(),
-        safe_state: safe_state
-            .into_iter()
-            .map(|entry| (entry.address, entry.value))
-            .collect(),
-    };
-    crate::bundle_template::render_io_toml(&template)
+    let safe_state = safe_state
+        .into_iter()
+        .map(|entry| (entry.address, entry.value))
+        .collect::<Vec<_>>();
+    crate::bundle_template::render_io_drivers(drivers, &safe_state)
 }
 
+/// The drivers of a save, each enabled as the request names it or, where it names none, as its
+/// stored driver in `stored` is (specification 11, I/O configuration routes).
 pub(super) fn driver_configs_from_payload(
     payload: &IoConfigRequest,
+    stored: &[IoDriverConfigResponse],
 ) -> Result<Vec<IoDriverConfig>, RuntimeError> {
+    let registry = IoDriverRegistry::default_registry();
     if let Some(drivers) = payload.drivers.as_ref() {
         if drivers.is_empty() {
             return Err(RuntimeError::InvalidConfig(
@@ -447,10 +450,16 @@ pub(super) fn driver_configs_from_payload(
                         format!("io.drivers[{idx}].params must be a table/object").into(),
                     ));
                 }
+                let place = drivers[..idx]
+                    .iter()
+                    .filter(|earlier| same_driver(&registry, &earlier.name, name))
+                    .count();
                 Ok(IoDriverConfig {
                     name: SmolStr::new(name),
                     params: params_toml,
-                    enabled: true,
+                    enabled: driver
+                        .enabled
+                        .unwrap_or_else(|| stored_driver_enabled(&registry, stored, name, place)),
                 })
             })
             .collect::<Result<Vec<_>, _>>();
@@ -472,8 +481,37 @@ pub(super) fn driver_configs_from_payload(
     Ok(vec![IoDriverConfig {
         name: SmolStr::new(driver),
         params: params_toml,
-        enabled: true,
+        enabled: stored_driver_enabled(&registry, stored, driver, 0),
     }])
+}
+
+/// Whether the stored driver that a save's driver named `name` stands for is enabled: the stored
+/// driver of the same driver ([`same_driver`]) at the same `place` among the stored drivers of that
+/// driver, the first with the first. A driver that has none is new, and enabled.
+fn stored_driver_enabled(
+    registry: &IoDriverRegistry,
+    stored: &[IoDriverConfigResponse],
+    name: &str,
+    place: usize,
+) -> bool {
+    stored
+        .iter()
+        .filter(|driver| same_driver(registry, &driver.name, name))
+        .nth(place)
+        .is_none_or(|driver| driver.enabled.unwrap_or(true))
+}
+
+/// Whether two driver names name one driver, as the driver registry `registry` reads them: without
+/// surrounding spaces, ASCII-case-insensitively and with an alias resolved, so a stored `mqtt-tcp`
+/// is the `mqtt` that a form sends. A name of no registered driver names the driver of that name.
+/// `loopback` and `simulated` are two drivers, so a driver saved under the other name is new.
+fn same_driver(registry: &IoDriverRegistry, left: &str, right: &str) -> bool {
+    let read = |name: &str| {
+        registry
+            .canonical_name(name)
+            .unwrap_or_else(|| SmolStr::new(name.trim().to_ascii_lowercase()))
+    };
+    read(left) == read(right)
 }
 
 fn format_io_safe_state_value(value: &crate::value::Value) -> String {
@@ -624,3 +662,7 @@ pub(super) fn apply_setup(
 #[cfg(test)]
 #[path = "setup_support/contract_tests.rs"]
 mod contract_tests;
+
+#[cfg(test)]
+#[path = "setup_support/driver_enabled_tests.rs"]
+mod driver_enabled_tests;

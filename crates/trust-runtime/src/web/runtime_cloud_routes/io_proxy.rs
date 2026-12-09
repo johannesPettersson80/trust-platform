@@ -407,6 +407,36 @@ mod tests {
         );
     }
 
+    /// A remote runtime's answer gives each driver's `enabled`, which the proxy passes on; the
+    /// answer of a runtime from before checklist G529, which gives none, is passed on without it,
+    /// as nothing says whether such a driver is enabled (specification 11, I/O configuration
+    /// routes). Wrong behaviour caught: a disabled remote driver passed on as enabled or without
+    /// its flag, an older runtime's answer refused as invalid, and a flag that it did not give.
+    #[test]
+    fn remote_io_answers_pass_on_each_drivers_enabled_as_given() {
+        let answer = |drivers: serde_json::Value| {
+            json!({
+                "driver": "mqtt", "params": {}, "drivers": drivers, "safe_state": [],
+                "supported_drivers": ["modbus-tcp", "mqtt"], "source": "project",
+                "use_system_io": false
+            })
+            .to_string()
+        };
+        let given = answer(json!([
+            {"name": "mqtt", "params": {}, "enabled": true},
+            {"name": "modbus-tcp", "params": {}, "enabled": false}
+        ]));
+        let (status, body) = remote_read_result(200, &given, "io.read");
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["drivers"][0]["enabled"], json!(true));
+        assert_eq!(body["drivers"][1]["enabled"], json!(false));
+
+        let older = answer(json!([{"name": "modbus-tcp", "params": {}}]));
+        let (status, body) = remote_read_result(200, &older, "io.read");
+        assert_eq!(status, 200, "{body}");
+        assert!(body["drivers"][0].get("enabled").is_none(), "{body}");
+    }
+
     /// A remote runtime's refusal of the configuration, answered 400 since checklist G527 and 200
     /// before, is a rejected configuration (`contract_violation`), while another 400 and a server
     /// error are failed requests. Wrong behaviour caught: a refusal reported as a transport
