@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trust_runtime::fleet_topology::FleetEndpointChild;
+use trust_runtime::fleet_topology::{same_params, FleetEndpointChild};
 
 use super::ads::DEFAULT_ADS_PORT;
 use super::ads_tags;
@@ -20,6 +20,7 @@ use super::wire;
 use super::words::{self, external_view, rows_of};
 use crate::inputs::Facts;
 use crate::panes::forms::Catalog;
+use crate::texts::forms as form_texts;
 use crate::texts::graph as texts;
 use crate::topology::{Container, Endpoint, Host, ManagedState, Runtime, RuntimeOrigin, Topology};
 use crate::view::devices;
@@ -232,6 +233,15 @@ pub struct FleetEndpointView {
     /// inspector's form names these in its writes into the project's files (specification 25 §5.9).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_params: Option<Value>,
+    /// The parameters that the inspector's form shows and edits: the ones that the open project's
+    /// files hold when they configure it, else the ones that its runtime reported (specification 25
+    /// §5.9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_params: Option<Value>,
+    /// What the inspector's form says above its fields while the running runtime runs other
+    /// settings for it than the project's files hold (specification 25 §5.9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_note: Option<&'static str>,
     /// The devices on its bus.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<FleetEndpointChild>,
@@ -712,6 +722,11 @@ fn endpoint_view(
         connector: endpoint.connector.as_ref().map(wire::connector_json),
         params: endpoint.params.clone(),
         project_params: endpoint.project_params.clone(),
+        form_params: endpoint
+            .project_params
+            .clone()
+            .or_else(|| endpoint.params.clone()),
+        form_note: runs_other_settings(endpoint).then_some(form_texts::RUNS_OTHER_SETTINGS),
         children: endpoint.children.clone(),
         dimmed: search.dims(&haystack),
         browse_target: endpoint
@@ -739,6 +754,16 @@ fn endpoint_view(
         role_caption: state.role_caption,
         hover: state.hover,
     }
+}
+
+/// Whether the running runtime runs other settings for `endpoint` than the open project's files
+/// hold: its runtime reported parameters, the files hold some, and they are not the same settings
+/// ([`same_params`]; specification 25 §5.9).
+fn runs_other_settings(endpoint: &Endpoint) -> bool {
+    matches!(
+        (&endpoint.params, &endpoint.project_params),
+        (Some(running), Some(in_files)) if !same_params(running, in_files)
+    )
 }
 
 /// Whether a connection's health word asks for attention: any word but a good or quiet one

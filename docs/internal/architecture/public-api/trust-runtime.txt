@@ -3008,6 +3008,7 @@ impl trust_runtime::fleet_topology::FleetTopology
 pub fn trust_runtime::fleet_topology::FleetTopology::decode(value: &serde_json::value::Value) -> core::result::Result<Self, trust_runtime::fleet_topology::TopologyDecodeError>
 pub const trust_runtime::fleet_topology::FLEET_TOPOLOGY_SCHEMA_VERSION: u32
 pub const trust_runtime::fleet_topology::OLDEST_READABLE_SCHEMA_VERSION: u32
+pub fn trust_runtime::fleet_topology::same_params(left: &serde_json::value::Value, right: &serde_json::value::Value) -> bool
 pub mod trust_runtime::harness
 pub enum trust_runtime::harness::BoundaryError
 pub trust_runtime::harness::BoundaryError::AmbiguousName

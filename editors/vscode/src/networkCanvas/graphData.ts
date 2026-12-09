@@ -73,6 +73,8 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       connector: ep.connector,
       params: ep.params,
       projectParams: ep.projectParams,
+      formParams: ep.formParams,
+      formNote: ep.formNote,
       browseTarget: ep.browseTarget,
       attention: ep.attention,
       adsSummary: ep.adsSummary,

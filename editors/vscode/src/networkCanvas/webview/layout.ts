@@ -204,6 +204,8 @@ export function buildGraph(
           connector: ep.connector,
           params: ep.params,
           projectParams: ep.projectParams,
+          formParams: ep.formParams,
+          formNote: ep.formNote,
           browseTarget: ep.browseTarget,
           adsSummary: ep.adsSummary,
           summary: ep.summary,

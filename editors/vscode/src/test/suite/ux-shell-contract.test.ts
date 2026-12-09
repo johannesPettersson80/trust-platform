@@ -3310,7 +3310,7 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
   test("endpoint edit drafts are not reset by identical topology refreshes", () => {
     const src = readSrc("networkCanvas/webview/NodeInspector.tsx");
     assert.ok(
-      src.includes("const paramsKey = JSON.stringify(params ?? {})"),
+      src.includes("const paramsKey = JSON.stringify(formParams ?? {})"),
       "endpoint edit reset logic must compare params by content"
     );
     assert.ok(

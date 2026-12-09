@@ -548,25 +548,3 @@ fn a_secrets_value_and_the_enabled_state_do_not_make_it_another_connection() {
     assert_eq!(disabled.params.as_ref(), Some(&shown));
     fs::remove_dir_all(&root).ok();
 }
-
-/// Parameters that a form's JavaScript sent back are the ones that it was shown when each number
-/// has the value that it was shown, as `1` for a stored `1.0`; a number of another value, a missing
-/// parameter and an added one are not. Wrong behaviour caught: a refusal of every connection with a
-/// whole-number decimal parameter, and a comparison that ignores a missing or an added parameter.
-#[test]
-fn parameters_sent_back_by_a_forms_javascript_are_compared_by_their_values() {
-    let stored = json!({ "scale": 1.0, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2.0 }] });
-    assert!(same_projection(
-        &json!({ "scale": 1, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2 }] }),
-        &stored
-    ));
-    for shown in [
-        json!({ "scale": 1.5, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2 }] }),
-        json!({ "scale": 1, "unit_id": 2, "modules": [{ "slot": 1, "gain": 3 }] }),
-        json!({ "scale": 1, "modules": [{ "slot": 1, "gain": 2 }] }),
-        json!({ "scale": 1, "unit_id": 2, "timeout_ms": 500, "modules": [{ "slot": 1, "gain": 2 }] }),
-        json!({ "scale": 1, "unit_id": "2", "modules": [{ "slot": 1, "gain": 2 }] }),
-    ] {
-        assert!(!same_projection(&shown, &stored), "{shown}");
-    }
-}

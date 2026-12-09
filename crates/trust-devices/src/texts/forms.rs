@@ -213,6 +213,12 @@ pub fn runtime_not_shown(runtime: &str) -> String {
 pub fn runtime_did_not_answer(runtime: &str) -> String {
     format!("{runtime} did not answer, and it is not this project's runtime, so nothing was saved.")
 }
+/// What the inspector's form of a connection says above its fields while the running runtime runs
+/// other settings for it than the project's files hold (specification 25 §5.9).
+pub const RUNS_OTHER_SETTINGS: &str =
+    "The running runtime runs other settings for this connection than the project's files hold. \
+     Save writes the settings below into the project's files; Apply to running runtime applies them \
+     to the running runtime.";
 /// The draft tile's name while a form adds a connection.
 pub const GHOST_NAME: &str = "New device";
 /// The draft tile's detail.

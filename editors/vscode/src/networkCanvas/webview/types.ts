@@ -112,6 +112,9 @@ export interface NCEndpoint {
   params?: Record<string, unknown>;
   // The configuration that the open project's files hold for it (server's view, specification 25 §5.9).
   projectParams?: Record<string, unknown>;
+  // The parameters that the inspector's form shows and edits, and what it says above them (server's view, §5.9).
+  formParams?: Record<string, unknown>;
+  formNote?: string;
   // v4 (§10.2)
   category?: string;
   profile?: string;
@@ -409,6 +412,9 @@ export interface EndpointNodeData extends Record<string, unknown> {
   params?: Record<string, unknown>;
   // The configuration that the open project's files hold for it (server's view, specification 25 §5.9).
   projectParams?: Record<string, unknown>;
+  // The parameters that the inspector's form shows and edits, and what it says above them (server's view, §5.9).
+  formParams?: Record<string, unknown>;
+  formNote?: string;
   // v4 (§10.2)
   category?: string;
   profile?: string;

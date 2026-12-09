@@ -7,6 +7,7 @@ use smol_str::SmolStr;
 use crate::config::IoDriverConfig;
 use crate::control::fleet_handlers::redacted_toml_params;
 use crate::error::RuntimeError;
+use crate::fleet_topology::same_params;
 use crate::io::{strip_empty_optional_values, IoDriverRegistry};
 
 use super::contract::COMM_SCHEMA_VERSION;
@@ -813,7 +814,7 @@ fn shown_instance(
     request: &CommApplyRequest,
 ) -> Result<(), CommFieldError> {
     match &request.expected_params {
-        Some(shown) if !same_projection(shown, &redacted_toml_params(&stored.params)) => {
+        Some(shown) if !same_params(shown, &redacted_toml_params(&stored.params)) => {
             Err(field_error("instance_id", CONNECTION_CHANGED))
         }
         _ => Ok(()),
@@ -822,37 +823,6 @@ fn shown_instance(
 
 /// A request about an instance that changed since its caller showed it.
 const CONNECTION_CHANGED: &str = "This connection changed since it was shown; open it again.";
-
-/// Whether `shown`, parameters as a caller showed them, are `stored`: the same JSON, except that
-/// two numbers of the same value are the same, since a form's JavaScript sends back the `1.0` that
-/// it was shown as `1`.
-fn same_projection(shown: &serde_json::Value, stored: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match (shown, stored) {
-        (Value::Number(shown), Value::Number(stored)) => {
-            shown == stored
-                || shown
-                    .as_f64()
-                    .is_some_and(|value| stored.as_f64() == Some(value))
-        }
-        (Value::Array(shown), Value::Array(stored)) => {
-            shown.len() == stored.len()
-                && shown
-                    .iter()
-                    .zip(stored)
-                    .all(|(shown, stored)| same_projection(shown, stored))
-        }
-        (Value::Object(shown), Value::Object(stored)) => {
-            shown.len() == stored.len()
-                && shown.iter().all(|(key, shown)| {
-                    stored
-                        .get(key)
-                        .is_some_and(|stored| same_projection(shown, stored))
-                })
-        }
-        _ => shown == stored,
-    }
-}
 
 fn same_driver(left: &str, right: &str) -> bool {
     driver_to_protocol(left) == driver_to_protocol(right)

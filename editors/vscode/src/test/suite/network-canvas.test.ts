@@ -282,14 +282,25 @@ suite("Network Canvas", function () {
 
     const { graph } = await served(answered, { project });
 
+    // The inspector's form edits the files' parameters and says that the runtime runs others (checklist G555; the
+    // Rust test `the_form_edits_the_settings_that_the_projects_files_hold_while_the_runtime_runs_others`).
+    const note =
+      "The running runtime runs other settings for this connection than the project's files hold. Save writes the " +
+      "settings below into the project's files; Apply to running runtime applies them to the running runtime.";
     const endpoint = graphEndpoint(graph, "Modbus meter");
-    assert.deepStrictEqual([endpoint.params, endpoint.projectParams], [running, inFiles]);
+    assert.deepStrictEqual(
+      [endpoint.params, endpoint.projectParams, endpoint.formParams, endpoint.formNote],
+      [running, inFiles, inFiles, note]
+    );
     const node = buildGraph(graph, undefined, false).nodes.find(
       (candidate) => (candidate.data as { name?: unknown }).name === "Modbus meter"
     );
     assert.ok(node, "the canvas draws the connection's node");
     const data = node.data as EndpointNodeData;
-    assert.deepStrictEqual([data.params, data.projectParams], [running, inFiles]);
+    assert.deepStrictEqual(
+      [data.params, data.projectParams, data.formParams, data.formNote],
+      [running, inFiles, inFiles, note]
+    );
   });
 
   // --- Honesty invariant: status only from real evidence --------------------

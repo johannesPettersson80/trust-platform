@@ -31,7 +31,7 @@ fn two_connections(second_disabled: bool) -> String {
 }
 
 /// A project whose `io.toml` is `io`.
-fn project(label: &str, io: &str) -> TempFolder {
+pub(super) fn project(label: &str, io: &str) -> TempFolder {
     let project = TempFolder::new(label);
     project.write("io.toml", io);
     project
@@ -55,7 +55,7 @@ fn node(instance: &str) -> String {
 
 /// The form of `protocol` as the inspector holds it: the catalog's default of every field, with the
 /// values `given`.
-fn form_values(protocol: &str, given: &[(&str, &str)]) -> Map<String, Value> {
+pub(super) fn form_values(protocol: &str, given: &[(&str, &str)]) -> Map<String, Value> {
     let schema = catalog();
     let described = schema["protocols"]
         .as_array()
@@ -124,7 +124,7 @@ fn file(project: &TempFolder, name: &str) -> String {
 /// the extension sends the inspector's message (its action, values, `connection`, its node, and
 /// `project`, the view's word on whether it is the open project's) or the add form's (its values and
 /// `runtime_id`, the runtime it adds to).
-fn save(project: &TempFolder, mut args: Value) -> super::CanvasReply {
+pub(super) fn save(project: &TempFolder, mut args: Value) -> super::CanvasReply {
     args["protocol"] = json!("modbus_tcp");
     args["schema"] = catalog();
     act_json(json!({ "op": "comm_save", "project": project.path, "args": args }))
