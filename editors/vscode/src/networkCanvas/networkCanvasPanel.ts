@@ -179,6 +179,11 @@ const configurationActions = new NetworkCanvasConfigurationActions({
     lastApplyResult = result;
   },
   refresh: refreshNetworkCanvasPanel,
+  // With the request's result: the refresh's own post of it can be overtaken by a newer drawing, and
+  // the forms' actions work again only where the canvas holds it (specification 25 §5.9).
+  answered: (result) => {
+    void panel?.webview.postMessage({ type: "formAnswered", applyResult: result });
+  },
 });
 
 export function registerNetworkCanvasPanel(

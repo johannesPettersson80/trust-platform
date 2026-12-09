@@ -16,6 +16,10 @@ export interface ConfigurationActionDependencies {
   readonly schema: () => CommSchemaResponse | undefined;
   readonly commit: (protocol: string, result: CommApplyResponse) => void;
   readonly refresh: () => Promise<void>;
+  /** Tells the canvas that a form's request is answered, with the result that it shows, if any, so
+   * that the forms' actions work again only where the canvas holds that result (specification 25
+   * §5.9). */
+  readonly answered: (result: CommApplyResponse | undefined) => void;
 }
 
 /**
@@ -28,8 +32,8 @@ export class NetworkCanvasConfigurationActions {
 
   /** `Apply to running runtime`: the form applied at the runtime target. */
   async apply(message: Record<string, unknown>): Promise<void> {
-    await this.show(
-      await requestCanvasAct("comm_apply", this.form(message), {
+    await this.answer(async () =>
+      requestCanvasAct("comm_apply", this.form(message), {
         runtime: await liveRuntime(),
       })
     );
@@ -43,18 +47,20 @@ export class NetworkCanvasConfigurationActions {
     message: Record<string, unknown>,
     action?: "remove" | "disable"
   ): Promise<void> {
-    const project = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!project) {
-      return;
-    }
-    const form = action ? { ...this.form(message), action } : this.form(message);
-    await this.show(await requestCanvasAct("comm_save", form, { project }));
+    await this.answer(async () => {
+      const project = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      if (!project) {
+        return undefined;
+      }
+      const form = action ? { ...this.form(message), action } : this.form(message);
+      return requestCanvasAct("comm_save", form, { project });
+    });
   }
 
   /** `Test`: the form tested at the runtime target. */
   async test(message: Record<string, unknown>): Promise<void> {
-    await this.show(
-      await requestCanvasAct("comm_test", this.form(message), {
+    await this.answer(async () =>
+      requestCanvasAct("comm_test", this.form(message), {
         runtime: await liveRuntime(),
       })
     );
@@ -78,14 +84,30 @@ export class NetworkCanvasConfigurationActions {
     };
   }
 
-  private async show(reply: CanvasReply): Promise<void> {
-    const result = isRecord(reply.result) ? (reply.result as unknown as CommApplyResponse) : undefined;
-    if (result) {
-      this.dependencies.commit(result.protocol, result);
+  /**
+   * Sends a form's request and shows its answer: the result in the form and the canvas read again.
+   * Then, also when the request failed or sent nothing, it tells the canvas that the request is
+   * answered, with the result (specification 25 §5.9), and only then shows a notice, which stays
+   * until the user closes it.
+   */
+  private async answer(request: () => Promise<CanvasReply | undefined>): Promise<void> {
+    let reply: CanvasReply | undefined;
+    let result: CommApplyResponse | undefined;
+    try {
+      reply = await request();
+      result =
+        reply && isRecord(reply.result) ? (reply.result as unknown as CommApplyResponse) : undefined;
+      if (result) {
+        this.dependencies.commit(result.protocol, result);
+      }
+      if (reply?.refresh) {
+        await this.dependencies.refresh();
+      }
+    } finally {
+      this.dependencies.answered(result);
     }
-    await presentCanvasReply(reply);
-    if (reply.refresh) {
-      await this.dependencies.refresh();
+    if (reply) {
+      await presentCanvasReply(reply);
     }
   }
 }

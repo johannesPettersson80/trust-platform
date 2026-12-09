@@ -58,8 +58,9 @@ pub(super) struct FormArgs {
 
 /// `comm_apply`: sends the form's `comm.apply` to the runtime that serves the live data, for the
 /// configured connection that the form names or as the add form's ([`target`]), and answers the
-/// runtime's result. A form without a protocol does nothing; a form that [`target`] refuses sends
-/// nothing (specification 25 §5.9).
+/// runtime's result with, as `node_id`, the node of the connection it wrote ([`name_node`]). A form
+/// without a protocol does nothing; a form that [`target`] refuses sends nothing (specification 25
+/// §5.9).
 pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(protocol) = protocol_id(&args.protocol) else {
         return CanvasReply::nothing();
@@ -75,18 +76,15 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
         Ok(params) => params,
         Err(refused) => return answered(refused),
     };
-    let mut payload = json!({
-        "protocol": protocol,
-        "action": form_action(&args.action, &target, &protocol, args.schema.as_ref()),
-        "params": params,
-    });
+    let action = form_action(&args.action, &target, &protocol, args.schema.as_ref());
+    let mut payload = json!({ "protocol": protocol, "action": action, "params": params });
     if let Some(instance) = target.instance() {
         payload["instance_id"] = Value::from(instance);
     }
     if let Some(field) = write::secret_refusal(&runtime.endpoint, &payload["params"]) {
         return answered(secret_blocked(&protocol, &field));
     }
-    let result = write::send_with_token(
+    let mut result = write::send_with_token(
         &runtime.endpoint,
         runtime.token.as_deref(),
         "comm.apply",
@@ -94,6 +92,9 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
         REQUEST_TIMEOUT,
     )
     .unwrap_or_else(|reason| blocked(&protocol, &reason));
+    if result.get("applied").and_then(Value::as_bool) == Some(true) && action != "remove" {
+        name_node(&mut result, &target, args.runtime_id.as_deref());
+    }
     answered(result)
 }
 
@@ -312,8 +313,7 @@ struct Saved<'a> {
 impl Saved<'_> {
     /// Names in `result` the connection that the save wrote when the runtime's answer names none:
     /// the `io.toml` instance that the form named, else the one that [`saved_connection`] finds.
-    /// Then names, as `node_id`, the node that draws it: the configured connection's own node, else
-    /// its node under the runtime that the add form saves to (specification 25 §5.4).
+    /// Then names the node that draws it ([`name_node`]).
     fn name(&self, result: &mut Value, target: &Target) {
         let named = result
             .get("instance_id")
@@ -330,17 +330,26 @@ impl Saved<'_> {
                 result["instance_id"] = Value::String(instance);
             }
         }
-        let node = match target {
-            Target::Instance { node, .. } | Target::Section { node } => Some(node.clone()),
-            Target::New => result
-                .get("instance_id")
-                .and_then(Value::as_str)
-                .zip(self.runtime)
-                .and_then(|(instance, runtime)| saved_node(runtime, instance)),
-        };
-        if let Some(node) = node {
-            result["node_id"] = Value::String(node);
-        }
+        name_node(result, target, self.runtime);
+    }
+}
+
+/// Names in `result`, as `node_id`, the canvas node that draws the connection that a form's save or
+/// apply wrote, which the canvas selects: the configured connection's own node, else, for the add
+/// form, the node of the connection that `result` names (`instance_id`) under the runtime node
+/// `runtime` that the form adds to (specification 25 §5.4 and §5.9), so that the add form's
+/// device is added once and its second Save or Apply edits it.
+fn name_node(result: &mut Value, target: &Target, runtime: Option<&str>) {
+    let node = match target {
+        Target::Instance { node, .. } | Target::Section { node } => Some(node.clone()),
+        Target::New => result
+            .get("instance_id")
+            .and_then(Value::as_str)
+            .zip(runtime)
+            .and_then(|(instance, runtime)| saved_node(runtime, instance)),
+    };
+    if let Some(node) = node {
+        result["node_id"] = Value::String(node);
     }
 }
 

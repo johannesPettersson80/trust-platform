@@ -232,6 +232,7 @@ export function run(): Promise<void> {
   require("./network-canvas.test");
   require("./network-canvas-message-router.test");
   require("./network-canvas-inspector-summary.test");
+  require("./network-canvas-form-requests.test");
   require("./plant-contract.test");
   require("./offline-plant-session.test");
   require("./plant-service.test");

@@ -148,6 +148,7 @@ suite("Network Canvas — language server commands", function () {
       refresh: async () => {
         refreshed += 1;
       },
+      answered: () => undefined,
     });
     await actions.apply({ type: "commApplyLive", protocol: "Modbus-TCP", values: { address: "10.0.0.9:502" } });
     assert.strictEqual(committed.length, 1);
@@ -201,6 +202,7 @@ suite("Network Canvas — language server commands", function () {
         schema: () => undefined,
         commit: (_protocol, result) => committed.push(result),
         refresh: async () => undefined,
+        answered: () => undefined,
       });
       await actions.save({
         type: "commSave",
@@ -243,6 +245,7 @@ suite("Network Canvas — language server commands", function () {
         schema: () => undefined,
         commit: () => undefined,
         refresh: async () => undefined,
+        answered: () => undefined,
       });
       const connection = "trust-fleet-v1:connection";
       const form = { protocol: "modbus_tcp", values: {}, connection, project: true };
@@ -270,6 +273,100 @@ suite("Network Canvas — language server commands", function () {
         ]
       );
     } finally {
+      commands.executeCommand = original;
+    }
+  });
+
+  test("each form request is answered to the canvas after its result, also when it fails", async () => {
+    // Specification 25 §5.9: the forms' actions work again once the canvas holds the request's answer,
+    // which brings the result. Would catch an answer before the result reached the canvas, or one
+    // without the result, which the canvas's own refresh may post late, so that a second click added the
+    // device again (checklist G540), no answer after a failed request or a failed read of the
+    // canvas, so that the forms' actions never worked again, and an answer that waited until the user
+    // closed the warning.
+    const commands = vscode.commands as unknown as Record<string, unknown>;
+    const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
+    let serverStopped = false;
+    commands.executeCommand = async (command: unknown, ...rest: unknown[]) => {
+      if (command === DEVICES_CANVAS_ACT_COMMAND) {
+        if (serverStopped) {
+          throw new Error("the language server stopped");
+        }
+        return {
+          applied: true,
+          refresh: true,
+          result: {
+            schema_version: 1,
+            protocol: "modbus_tcp",
+            driver: "modbus-tcp",
+            action: "add",
+            applied: true,
+            lifecycle_effect: "restart_required",
+            message: "I/O configuration saved. Restart the runtime to apply it.",
+            field_errors: [],
+          },
+        };
+      }
+      return original.call(vscode.commands, command, ...rest);
+    };
+    const events: string[] = [];
+    const actions = new NetworkCanvasConfigurationActions({
+      schema: () => undefined,
+      commit: () => events.push("result"),
+      refresh: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        events.push("canvas read again");
+      },
+      answered: (result) => events.push(`answered with ${result?.lifecycle_effect ?? "no result"}`),
+    });
+    const windowLike = vscode.window as unknown as WindowLike;
+    const originalWarning = windowLike.showWarningMessage;
+    try {
+      const form = { protocol: "modbus_tcp", values: {}, runtimeId: "trust-fleet-v1:runtime" };
+      await actions.save({ type: "commSave", ...form });
+      await actions.apply({ type: "commApplyLive", ...form });
+      await actions.test({ type: "commTest", ...form });
+      const answeredRequest = ["result", "canvas read again", "answered with restart_required"];
+      assert.deepStrictEqual(events, [...answeredRequest, ...answeredRequest, ...answeredRequest]);
+
+      events.length = 0;
+      serverStopped = true;
+      const warnings: unknown[][] = [];
+      let closeWarning: () => void = () => undefined;
+      windowLike.showWarningMessage = (...args: unknown[]) => {
+        warnings.push(args);
+        return new Promise<undefined>((resolve) => {
+          closeWarning = () => resolve(undefined);
+        });
+      };
+      const saving = actions.save({ type: "commSave", ...form });
+      const deadline = Date.now() + 5000;
+      while (warnings.length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.strictEqual(warnings.length, 1, "the failed request's warning is shown");
+      assert.deepStrictEqual(events, ["answered with no result"], "answered while its warning is still open");
+      closeWarning();
+      await saving;
+
+      events.length = 0;
+      serverStopped = false;
+      const unreadable = new NetworkCanvasConfigurationActions({
+        schema: () => undefined,
+        commit: () => events.push("result"),
+        refresh: async () => {
+          throw new Error("the canvas could not be read");
+        },
+        answered: (result) => events.push(`answered with ${result?.lifecycle_effect ?? "no result"}`),
+      });
+      await assert.rejects(unreadable.save({ type: "commSave", ...form }), /the canvas could not be read/);
+      assert.deepStrictEqual(
+        events,
+        ["result", "answered with restart_required"],
+        "answered when the canvas could not be read",
+      );
+    } finally {
+      windowLike.showWarningMessage = originalWarning;
       commands.executeCommand = original;
     }
   });

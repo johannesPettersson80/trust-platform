@@ -1369,6 +1369,19 @@ README that passes fails the check until it is taken off the list.
 - The add form's Save and `Apply to running runtime` apply `add` to a protocol
   that holds several instances and can be added to, and `upsert` to any other
   protocol; an edit applies the action it names.
+- The canvas's forms send one request at a time. From a form's Save, Enable,
+  Disable, `Confirm remove`, Test or `Apply to running runtime` until its
+  answer is shown, those actions of every form are disabled and a second click
+  sends nothing; the form can still be closed. A successful Save or
+  `Apply to running runtime` of the add form closes it and selects the
+  connection that it added (§5.4), whose inspector form then edits that
+  connection, so that the form's device is added once, as a device added in
+  CODESYS or TwinCAT becomes a device of the tree. Rust names the node of the
+  connection that an Apply added from the runtime's answer, as it names a
+  Save's. (9 December 2026, checklist G540: a double click on the add form's
+  Save, or its Apply followed by its Save, added the device twice, and a double
+  click on `Confirm remove` also removed the next connection of the protocol,
+  which took the removed one's place in `io.toml`.)
 - The inspector's form names the connection it shows by that node's identity.
   Its Save, Enable, Disable, Remove and `Apply to running runtime` act on that
   connection and no other: for an I/O connection of `io.toml`, on the

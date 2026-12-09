@@ -78,6 +78,11 @@ export function useCanvasHostState({
             : undefined
         );
       }
+      // A form's answer brings the request's result, which the form shows from then on, before its
+      // actions work again (specification 25 §5.9).
+      if (message && message.type === "formAnswered" && message.applyResult) {
+        onApplyResult(message.applyResult as CommApplyResponse);
+      }
       if (
         message &&
         message.type === "focusNode" &&

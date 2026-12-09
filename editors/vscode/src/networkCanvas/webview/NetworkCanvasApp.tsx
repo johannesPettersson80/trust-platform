@@ -23,6 +23,7 @@ import type { CommApplyResponse } from "../../communication/schemaForm";
 import { LOCAL_RUNTIME_NODE_ID } from "./types";
 import { CanvasToolbar } from "./CanvasToolbar";
 import { CanvasGraphShell } from "./CanvasGraphShell";
+import { useFormRequests } from "./formRequests";
 import {
   activeDrawerWidth,
   CanvasDrawerRouter,
@@ -61,6 +62,7 @@ const vscode: VsCodeApi =
 
 function Canvas() {
   const post = useCallback((message: unknown) => vscode.postMessage(message), []);
+  const formRequests = useFormRequests(post);
   const equipment = useEquipmentConnections(post);
   const {
     open: discoverOpen,
@@ -697,7 +699,8 @@ function Canvas() {
       target: { id: draft.runtimeId, name: draft.runtimeName },
       preselectProtocol: draft.protocol,
       preselectParams: draft.prefillParams,
-      post,
+      post: formRequests.post,
+      busy: formRequests.busy,
       onValidationStale: () => setApplyResultLocallyStale(true),
       onSaved: (nodeId) => {
         setDraft(undefined);
@@ -792,7 +795,8 @@ function Canvas() {
       params: selectedNode.data.params as Record<string, unknown> | undefined,
       reachable,
       applyResult,
-      post,
+      post: formRequests.post,
+      busy: formRequests.busy,
       onFocus: focusNode,
       onBrowse,
       onConfigurePlant: plantEditDraft

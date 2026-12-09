@@ -20,6 +20,9 @@ interface Props {
   onValidationStale?: () => void;
   onClose: () => void;
   onSaved?: (nodeId?: string) => void;
+  /** Whether a form's request waits for its answer: the form's actions are disabled meanwhile
+   * (specification 25 §5.9). */
+  busy?: boolean;
 }
 
 const PANEL_STYLE: React.CSSProperties = {
@@ -64,7 +67,7 @@ function valuesWithPrefill(
   return values;
 }
 
-export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, target, preselectProtocol, preselectParams, post, onValidationStale, onClose, onSaved }: Props) {
+export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, target, preselectProtocol, preselectParams, post, onValidationStale, onClose, onSaved, busy = false }: Props) {
   const protocols = useMemo(() => schema?.protocols ?? [], [schema]);
   const [protocolId, setProtocolId] = useState<string>(preselectProtocol ?? "");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -143,32 +146,33 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
     }
   };
 
-  // Track that THIS panel issued a Save (not a Test), so the close-on-success effect only fires for a
-  // real save the user just triggered — not a stale applyResult left over from before the panel opened.
-  const savingRef = useRef(false);
+  // Track that THIS panel issued a Save or an Apply (not a Test), so the close-on-success effect only
+  // fires for an add the user just triggered — not a stale applyResult left over from before the panel
+  // opened.
+  const addingRef = useRef(false);
   const submit = (type: string) => {
-    if (!protocol) {
+    if (!protocol || busy) {
       return;
     }
     setEditedAfterApplyResult(false);
     setClearedFieldErrors(new Set());
-    if (type === "commSave") {
-      savingRef.current = true;
+    if (type === "commSave" || type === "commApplyLive") {
+      addingRef.current = true;
     }
     // The server converts the typed values by the schema and chooses the add action
     // (specification 25 §5.9).
     post({ type, protocol: protocol.id, values, runtimeId: target?.id, target: target?.id });
   };
 
-  // On a successful Save, close the panel: this clears the draft preview (no stale "DRAFT" lingering next
-  // to the saved device) and the real device now on the canvas is the success signal. Done synchronously
-  // so a follow-up poll updating applyResult can't cancel it. (A Test keeps the panel open; only an applied
-  // Save closes it.)
+  // On a successful Save or Apply, close the panel and select the added device, whose inspector form then
+  // edits it, so that a second Save or Apply never adds it again (specification 25 §5.9). This also clears
+  // the draft preview (no stale "DRAFT" lingering next to the saved device). Done synchronously so a
+  // follow-up poll updating applyResult can't cancel it. (A Test keeps the panel open.)
   useEffect(() => {
-    if (savingRef.current && applyResult?.applied) {
-      savingRef.current = false;
+    if (addingRef.current && applyResult?.applied) {
+      addingRef.current = false;
       if (onSaved) {
-        // The server answers the canvas node that draws the saved connection (specification 25 §5.9).
+        // The server answers the canvas node that draws the added connection (specification 25 §5.9).
         onSaved(applyResult.node_id);
       } else {
         onClose();
@@ -249,13 +253,13 @@ export function AddDevicePanel({ schema, applyResult, reachable, setupMessage, t
 
       {protocols.length > 0 && (
         <footer className="trust-section" style={{ display: "flex", flexWrap: "wrap", gap: 8, borderBottom: "none", borderTop: `1px solid ${t.border}`, background: t.surface }}>
-          <button onClick={() => submit("commSave")} className="trust-button trust-button--primary" style={{ flex: 1 }}>Save</button>
+          <button disabled={busy} onClick={() => submit("commSave")} className="trust-button trust-button--primary" style={{ flex: 1 }}>Save</button>
           <button onClick={onClose} className="trust-button">Cancel</button>
           {protocol?.supports_test && reachable && (
-            <button onClick={() => submit("commTest")} className="trust-button">Test</button>
+            <button disabled={busy} onClick={() => submit("commTest")} className="trust-button">Test</button>
           )}
           {reachable && (
-            <button onClick={() => submit("commApplyLive")} className="trust-button" style={{ flexBasis: "100%" }}>
+            <button disabled={busy} onClick={() => submit("commApplyLive")} className="trust-button" style={{ flexBasis: "100%" }}>
               Apply to running runtime
             </button>
           )}
