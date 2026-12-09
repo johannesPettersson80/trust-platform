@@ -11,7 +11,7 @@ use super::tests::{
     act_json, answered, catalog, connection, endpoint, fleet_of, report, result, runtime as named,
     runtimes,
 };
-use crate::fake_runtime::{FakeRuntime, Script};
+use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::test_project::{runtime_toml, TempFolder};
 use crate::texts::forms as form_texts;
 use crate::topology;
@@ -429,6 +429,50 @@ fn apply_to_the_running_runtime_names_the_connection_that_the_inspector_shows() 
     assert_eq!(applied.len(), 1, "{applied:?}");
     assert_eq!(applied[0]["params"]["instance_id"], json!("modbus_tcp:1"));
     assert_eq!(applied[0]["params"]["action"], json!("upsert"));
+}
+
+#[test]
+fn apply_of_the_add_form_answers_the_node_of_the_connection_that_it_added() {
+    // Specification 25 §5.9: a successful `Apply to running runtime` of the add form closes it and
+    // selects the connection that it added, whose node Rust names from the runtime's answer, as it
+    // names a Save's. The add form names no action and no connection; the runtime adds
+    // `10.0.0.3:502` as its third Modbus TCP connection and answers `modbus_tcp:2`, so the reply
+    // names that connection's node under the runtime that the form adds to. A wrong
+    // implementation answers no node, so that the add form stayed open and its second Save or
+    // Apply added the device again (checklist G540).
+    let added = json!({
+        "schema_version": 1,
+        "protocol": "modbus_tcp",
+        "driver": "modbus-tcp",
+        "action": "add",
+        "applied": true,
+        "lifecycle_effect": "restart_required",
+        "message": "I/O configuration saved. Restart the runtime to apply it.",
+        "instance_id": "modbus_tcp:2",
+        "field_errors": [],
+    });
+    let live = FakeRuntime::start(Script::running().answer("comm.apply", Reply::Result(added)));
+
+    let reply = act_json(json!({
+        "op": "comm_apply",
+        "runtime": { "endpoint": live.endpoint },
+        "args": {
+            "protocol": "modbus_tcp",
+            "values": modbus_values("10.0.0.3:502", 3),
+            "schema": catalog(),
+            "runtime_id": runtime(),
+        },
+    }));
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(result(&reply)["node_id"], json!(node("modbus_tcp:2")));
+    let applied: Vec<Value> = live
+        .requests()
+        .into_iter()
+        .filter(|request| request["type"] == "comm.apply")
+        .collect();
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert_eq!(applied[0]["params"]["action"], json!("add"));
 }
 
 #[test]

@@ -45,6 +45,9 @@ interface Props {
   /** A saved plant's Open in Control Studio (specification 47 §14.1). */
   onOpenControlStudio?: () => void;
   post: (message: unknown) => void;
+  /** Whether a form's request waits for its answer: the form's actions are disabled meanwhile
+   * (specification 25 §5.9). */
+  busy?: boolean;
 }
 
 function str(value: unknown): string {
@@ -67,7 +70,7 @@ function editBreadcrumb(protocol: string): string {
 }
 
 
-export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onConfigurePlant, onOpenControlStudio, post }: Props) {
+export function NodeInspector({ node, schema, params, reachable, applyResult, onClose, onFocus, onBrowse, onConfigurePlant, onOpenControlStudio, post, busy = false }: Props) {
   const protocol = str(node.data.protocol);
   const protoSchema = useMemo(
     () => (node.type === "endpoint" ? schema?.protocols.find((p) => p.id === protocol) : undefined),
@@ -161,6 +164,7 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
         onBack={() => setEditing(false)}
         onClose={onClose}
         post={post}
+        busy={busy}
       />
     );
   }
@@ -176,6 +180,7 @@ export function NodeInspector({ node, schema, params, reachable, applyResult, on
             ? () => post({ type: "commTest", protocol, params: params ?? {}, target: node.id })
             : undefined
         }
+        busy={busy}
         onBrowse={onBrowse && browse ? () => onBrowse(node) : undefined}
         browseLabel={browse?.label}
         runtimeControls={runtimeControls}
@@ -203,6 +208,7 @@ function SummaryView({
   applyResult,
   onEdit,
   onTest,
+  busy,
   onBrowse,
   browseLabel,
   runtimeControls,
@@ -216,6 +222,7 @@ function SummaryView({
   applyResult?: CommApplyResponse;
   onEdit?: () => void;
   onTest?: () => void;
+  busy: boolean;
   onBrowse?: () => void;
   browseLabel?: string;
   runtimeControls?: RuntimeNodeControl[];
@@ -406,7 +413,7 @@ function SummaryView({
               <button onClick={onEdit} className="trust-button trust-button--primary" style={{ flex: 1 }}>Edit settings</button>
             )}
             {onTest && (
-              <button onClick={onTest} className="trust-button">Test</button>
+              <button disabled={busy} onClick={onTest} className="trust-button">Test</button>
             )}
             {onBrowse && (
               <button onClick={onBrowse} className="trust-button">{browseLabel ?? "Browse"}</button>
@@ -429,6 +436,7 @@ function EditableEndpoint({
   onBack,
   onClose,
   post,
+  busy,
 }: {
   node: InspectorNode;
   protoSchema: CommProtocolSchema;
@@ -438,6 +446,7 @@ function EditableEndpoint({
   onBack: () => void;
   onClose: () => void;
   post: (message: unknown) => void;
+  busy: boolean;
 }) {
   const protocol = str(node.data.protocol);
   const health = str(node.data.health);
@@ -512,20 +521,21 @@ function EditableEndpoint({
           identity={node.id}
           description="Remove this endpoint from the project? This writes the config file and takes effect after restart."
           onRemove={() => send("commRemove")}
+          busy={busy}
         >
           <>
-            <button onClick={() => send("commSave", { action: "upsert" })} className="trust-button trust-button--primary" style={{ flex: 1 }}>{isDisabled ? "Enable" : "Save"}</button>
+            <button disabled={busy} onClick={() => send("commSave", { action: "upsert" })} className="trust-button trust-button--primary" style={{ flex: 1 }}>{isDisabled ? "Enable" : "Save"}</button>
             <button onClick={onClose} className="trust-button">Cancel</button>
             {protoSchema.supports_test && reachable && (
-              <button onClick={() => send("commTest")} className="trust-button">Test</button>
+              <button disabled={busy} onClick={() => send("commTest")} className="trust-button">Test</button>
             )}
             {canDisable && (
-              <button onClick={() => send("commDisable", { action: "disable" })} className="trust-button">
+              <button disabled={busy} onClick={() => send("commDisable", { action: "disable" })} className="trust-button">
                 Disable
               </button>
             )}
             {reachable && (
-              <button onClick={() => send("commApplyLive", { action: "upsert" })} title="Push this config to the running runtime now" className="trust-button" style={{ flexBasis: "100%" }}>
+              <button disabled={busy} onClick={() => send("commApplyLive", { action: "upsert" })} title="Push this config to the running runtime now" className="trust-button" style={{ flexBasis: "100%" }}>
                 Apply to running runtime
               </button>
             )}
