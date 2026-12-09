@@ -93,7 +93,12 @@ Settings:
   "value": "0.0.0.0:8080"}], "remove": [{"section": …, "key": …}]}`. Every other line and comment
   stays, and an edit whose result is not a valid `runtime.toml` is refused. The Hardware tab saves a
   communication link's fields this way and then writes the text with the version that it read, so
-  a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten.
+  a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten. An MQTT,
+  Modbus/TCP or EtherCAT link is a driver of `io.toml`: Hardware saves it through the I/O
+  configuration route, as its canvas saves a module. Only the fields that you change are saved, and
+  a field that you empty takes the driver's default. The route keeps each driver's `enabled` and
+  stored secrets, and refuses an enabled driver whose values the runtime refuses, with the driver's
+  reason.
 
 Build/test/validation:
 

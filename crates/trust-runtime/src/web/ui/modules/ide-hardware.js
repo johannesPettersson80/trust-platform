@@ -1087,6 +1087,8 @@ const hwState = {
   persistTimer: null,
   persistInFlight: false,
   persistQueued: false,
+  // Settles when the save under way ends; null while none is.
+  persistDone: null,
   lastPersistFingerprint: "",
 };
 
@@ -2894,18 +2896,10 @@ function hwDriverModulesFromConfig(driverConfig, fullConfig) {
   return modules;
 }
 
+// The drivers that the canvas draws: those of the configuration as the runtime reads it, which lists
+// every driver, the `driver` and `params` form's too (specification 11, I/O configuration routes).
 function hwResolveIoDrivers(config) {
-  if (Array.isArray(config?.drivers) && config.drivers.length > 0) {
-    return config.drivers;
-  }
-  const legacyDriver = String(config?.driver || "").trim();
-  if (!legacyDriver) {
-    return [];
-  }
-  return [{
-    name: legacyDriver,
-    params: (config?.params && typeof config.params === "object") ? config.params : {},
-  }];
+  return Array.isArray(config?.drivers) ? config.drivers : [];
 }
 
 function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
@@ -3182,8 +3176,8 @@ function hwBuildCommunicationFabric() {
           runtimeId,
           driverIndex: idx,
           address,
-          unitId: Number(params.unit_id ?? 1) || 1,
-          timeoutMs: Number(params.timeout_ms ?? 500) || 500,
+          unitId: Number(params.unit_id ?? 1),
+          timeoutMs: Number(params.timeout_ms ?? 500),
         });
       } else if (name === "ethercat") {
         const adapter = String(params.adapter || "").trim() || "mock";
@@ -3207,7 +3201,7 @@ function hwBuildCommunicationFabric() {
           runtimeId,
           driverIndex: idx,
           adapter,
-          timeoutMs: Number(params.timeout_ms ?? 250) || 250,
+          timeoutMs: Number(params.timeout_ms ?? 250),
         });
       }
     }
@@ -3634,9 +3628,7 @@ function hwRenderFabricNodePanel(meta) {
     const setActive = document.getElementById("hwSetActiveRuntimeBtn");
     if (setActive) {
       setActive.addEventListener("click", () => {
-        hwSetActiveRuntimeId(meta.runtimeId);
-        hwRenderRuntimeSelector();
-        hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+        void hwShowRuntime(meta.runtimeId);
       });
     }
     const openRuntimeSettingsBtn = document.getElementById("hwOpenRuntimeSettingsBtn");
@@ -3753,8 +3745,15 @@ function hwRenderFabricEdgePanel(meta) {
 
   const saveBtn = document.getElementById("hwLinkSaveBtn");
   if (saveBtn) {
-    saveBtn.addEventListener("click", () => {
-      void hwSaveFabricEdge(meta);
+    saveBtn.addEventListener("click", async () => {
+      // One save at a time: a second press while the first is under way would name the same
+      // revision, and its refusal as a conflict would follow the first one's success.
+      saveBtn.disabled = true;
+      try {
+        await hwSaveFabricEdge(meta);
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
   }
   const deleteBtn = document.getElementById("hwLinkDeleteBtn");
@@ -3847,205 +3846,38 @@ async function hwFetchRuntimeTomlSnapshotForRuntime(runtimeId) {
   }
 }
 
-async function hwFetchIoTomlSnapshotForRuntime(runtimeId) {
-  const runtime = String(runtimeId || "").trim();
-  if (runtime && typeof state === "object" && state && state.standaloneMode) {
+// The I/O configuration of the runtime `runtimeId` as structured drivers, as the runtime reads them,
+// with the revision that a save of it names: in the standalone IDE that runtime's own io.toml through
+// the configuration route, in a runtime's IDE the project's through the IDE's route. A configuration
+// that could not be read is none, and has no revision, so that no save replaces it (specification
+// 11, I/O configuration routes).
+async function hwFetchIoConfigForRuntime(runtimeId) {
+  if (typeof state === "object" && state && state.standaloneMode) {
+    const runtime = String(runtimeId || "").trim();
+    if (!runtime) return { config: null, revision: null };
     try {
       const result = await apiJson(`/api/config-ui/io/config?runtime_id=${encodeURIComponent(runtime)}`, {
         method: "GET",
         headers: apiHeaders(),
         timeoutMs: 4000,
       });
+      const config = (result?.config && typeof result.config === "object") ? result.config : null;
       return {
-        text: typeof result?.text === "string" ? result.text : "",
-        revision: typeof result?.revision === "string" ? result.revision : null,
+        config,
+        revision: config && typeof result.revision === "string" ? result.revision : null,
       };
     } catch {
-      // Fall through.
+      return { config: null, revision: null };
     }
   }
-  try {
-    const fallback = await hwFetchWorkspaceIoConfig();
-    if (fallback && typeof fallback === "object" && fallback.ok !== false) {
-      const drivers = Array.isArray(fallback.drivers) ? fallback.drivers : [];
-      const safeState = Array.isArray(fallback.safe_state) ? fallback.safe_state : [];
-      const ioConfig = {
-        drivers: drivers.map((entry) => ({
-          name: String(entry?.name || "").trim(),
-          params: (entry && typeof entry.params === "object" && entry.params) ? entry.params : {},
-        })).filter((entry) => entry.name.length > 0),
-        safe_state: safeState,
-        use_system_io: !!fallback.use_system_io,
-      };
-      return {
-        text: hwRenderIoTomlText(ioConfig),
-        // The revision that a save of this configuration names (specification 11, I/O
-        // configuration routes).
-        revision: typeof fallback.revision === "string" ? fallback.revision : null,
-      };
-    }
-  } catch {
-    // handled by default below
+  const config = await hwFetchWorkspaceIoConfig();
+  if (!config || typeof config !== "object" || config.ok === false) {
+    return { config: null, revision: null };
   }
-  return { text: "", revision: null };
-}
-
-function hwFormatTomlString(value) {
-  return `"${String(value ?? "")
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")}"`;
-}
-
-function hwFormatTomlValue(value) {
-  if (value == null) return hwFormatTomlString("");
-  if (typeof value === "string") return hwFormatTomlString(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return "0";
-    return Number.isInteger(value) ? String(value) : String(value);
-  }
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    return `[${value.map((entry) => hwFormatTomlValue(entry)).join(", ")}]`;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value)
-      .filter(([key]) => String(key || "").trim().length > 0);
-    if (entries.length === 0) return "{}";
-    return `{ ${entries
-      .map(([key, entryValue]) => `${String(key).trim()} = ${hwFormatTomlValue(entryValue)}`)
-      .join(", ")} }`;
-  }
-  return hwFormatTomlString(String(value));
-}
-
-function hwParseIoSafeStateBlocks(text) {
-  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
-  const entries = [];
-  let current = null;
-  for (const lineRaw of lines) {
-    const line = hwTomlStripComment(lineRaw);
-    if (!line) continue;
-    if (/^\s*\[\[io\.safe_state\]\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = {};
-      continue;
-    }
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = null;
-      continue;
-    }
-    if (!current) continue;
-    const eqIndex = line.indexOf("=");
-    if (eqIndex <= 0) continue;
-    const key = line.slice(0, eqIndex).trim();
-    const valueRaw = line.slice(eqIndex + 1).trim();
-    current[key] = hwParseTomlValue(valueRaw);
-  }
-  if (current && current.address) {
-    entries.push({
-      address: String(current.address),
-      value: current.value == null ? "FALSE" : String(current.value),
-    });
-  }
-  return entries;
-}
-
-function hwParseIoDriversFromText(text) {
-  const driversRaw = hwTomlReadRawAssignment(text, "io", "drivers");
-  if (driversRaw && driversRaw.startsWith("[") && driversRaw.endsWith("]")) {
-    const inner = driversRaw.slice(1, -1).trim();
-    if (!inner) return [];
-    return hwTomlSplitTopLevel(inner)
-      .map((entry) => hwTomlParseInlineTable(entry))
-      .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
-      .map((entry) => ({
-        name: String(entry.name || "").trim(),
-        params: (entry.params && typeof entry.params === "object" && !Array.isArray(entry.params))
-          ? entry.params
-          : {},
-      }))
-      .filter((entry) => entry.name.length > 0);
-  }
-
-  const sections = hwParseTomlSections(text);
-  const io = sections.io || {};
-  const driverName = String(io.driver || "").trim();
-  if (!driverName) return [];
-  const params = (sections["io.params"] && typeof sections["io.params"] === "object")
-    ? sections["io.params"]
-    : {};
-  return [{
-    name: driverName,
-    params,
-  }];
-}
-
-function hwParseIoTomlText(text) {
-  const sections = hwParseTomlSections(text);
-  const io = sections.io || {};
-  const drivers = hwParseIoDriversFromText(text);
-  const safeState = hwParseIoSafeStateBlocks(text);
   return {
-    drivers,
-    safe_state: safeState,
-    use_system_io: !!io.use_system_io,
+    config,
+    revision: typeof config.revision === "string" ? config.revision : null,
   };
-}
-
-function hwRenderIoTomlText(ioConfig) {
-  const config = (ioConfig && typeof ioConfig === "object") ? ioConfig : {};
-  const drivers = Array.isArray(config.drivers) ? config.drivers : [];
-  const safeState = Array.isArray(config.safe_state) ? config.safe_state : [];
-
-  const lines = ["[io]"];
-  if (config.use_system_io) {
-    lines.push("use_system_io = true");
-  }
-  if (drivers.length === 1 && !Array.isArray(config.drivers_json_legacy)) {
-    const only = drivers[0];
-    lines.push(`driver = ${hwFormatTomlString(only.name)}`);
-    const params = (only.params && typeof only.params === "object") ? only.params : {};
-    lines.push("");
-    lines.push("[io.params]");
-    for (const [key, value] of Object.entries(params)) {
-      lines.push(`${key} = ${hwFormatTomlValue(value)}`);
-    }
-  } else {
-    lines.push("drivers = [");
-    for (const driver of drivers) {
-      const name = String(driver?.name || "").trim();
-      if (!name) continue;
-      const params = (driver && typeof driver.params === "object" && !Array.isArray(driver.params))
-        ? driver.params
-        : {};
-      lines.push(`  { name = ${hwFormatTomlString(name)}, params = ${hwFormatTomlValue(params)} },`);
-    }
-    lines.push("]");
-  }
-
-  for (const entry of safeState) {
-    const address = String(entry?.address || "").trim();
-    if (!address) continue;
-    lines.push("");
-    lines.push("[[io.safe_state]]");
-    lines.push(`address = ${hwFormatTomlString(address)}`);
-    lines.push(`value = ${hwFormatTomlString(String(entry?.value ?? "FALSE"))}`);
-  }
-
-  return `${lines.join("\n")}\n`;
 }
 
 function hwRuntimeEntryFromToml(text) {
@@ -4162,7 +3994,7 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
     }
     const [runtimeSnapshot, ioSnapshot] = await Promise.all([
       hwFetchRuntimeTomlSnapshotForRuntime(""),
-      hwFetchIoTomlSnapshotForRuntime(""),
+      hwFetchIoConfigForRuntime(""),
     ]);
     const runtimeId = hwRuntimeEntryFromToml(runtimeSnapshot.text);
     models.push({
@@ -4174,9 +4006,8 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       runtimeRevision: runtimeSnapshot.revision || null,
       runtimeFileVersion: runtimeSnapshot.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeSnapshot.text || ""),
-      ioTomlText: ioSnapshot.text || "",
       ioRevision: ioSnapshot.revision || null,
-      ioConfig: hwParseIoTomlText(ioSnapshot.text || ""),
+      ioConfig: ioSnapshot.config || { drivers: [], safe_state: [], use_system_io: false },
       runtimeCloudLinks: hwParseCloudLinkTransportSection(runtimeSnapshot.text || "").rules,
     });
     return models;
@@ -4187,10 +4018,9 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
     if (!runtimeId) continue;
     const [runtimeSnapshot, ioSnapshot] = await Promise.all([
       hwFetchRuntimeTomlSnapshotForRuntime(runtimeId),
-      hwFetchIoTomlSnapshotForRuntime(runtimeId),
+      hwFetchIoConfigForRuntime(runtimeId),
     ]);
     const runtimeTomlText = String(runtimeSnapshot?.text || "");
-    const ioTomlText = String(ioSnapshot?.text || "");
     models.push({
       runtimeId,
       runtimeRoot: String(item.runtimeRoot || ""),
@@ -4200,9 +4030,8 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       runtimeRevision: runtimeSnapshot?.revision || null,
       runtimeFileVersion: runtimeSnapshot?.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeTomlText),
-      ioTomlText,
-      ioRevision: ioSnapshot?.revision || null,
-      ioConfig: hwParseIoTomlText(ioTomlText),
+      ioRevision: ioSnapshot.revision || null,
+      ioConfig: ioSnapshot.config || { drivers: [], safe_state: [], use_system_io: false },
       runtimeCloudLinks: hwParseCloudLinkTransportSection(runtimeTomlText).rules,
     });
   }
@@ -4317,37 +4146,45 @@ function hwCloudLinkRulesKey(rules) {
   };
 }
 
-async function hwWriteIoTomlText(runtimeId, text, expectedRevision) {
-  const runtime = String(runtimeId || "").trim();
-  if (runtime && typeof state === "object" && state && state.standaloneMode) {
-    const payload = { runtime_id: runtime, text: String(text || "") };
-    if (expectedRevision) payload.expected_revision = expectedRevision;
-    const result = await apiJson("/api/config-ui/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 6000,
-    });
-    return { revision: result?.revision ? String(result.revision) : null };
-  }
-
-  await apiJson("/api/ide/file", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({
-      path: "io.toml",
-      content: String(text || ""),
-    }),
-    timeoutMs: 6000,
-  });
-  return { revision: null };
-}
-
 function hwInputValue(selector) {
   const element = document.querySelector(selector);
   if (!element) return "";
   if (element.type === "checkbox") return !!element.checked;
   return String(element.value || "").trim();
+}
+
+// The fields of the link editor of an MQTT, Modbus/TCP or EtherCAT link, by the driver parameter
+// that each one shows.
+const HW_IO_LINK_FIELDS = {
+  mqtt: { broker: "broker", topicIn: "topic_in", topicOut: "topic_out", tls: "tls" },
+  modbus: { address: "address", unitId: "unit_id", timeoutMs: "timeout_ms" },
+  ethercat: { adapter: "adapter", timeoutMs: "timeout_ms" },
+};
+
+// The parameters `stored` of the driver of a `kind` link with each field of the link editor that
+// the user changed: a checkbox as a boolean, a number box as a number, a text as typed without the
+// spaces around it, and a field left empty as no value, so that the driver's default applies or
+// Rust refuses the save with the driver's reason. A field as the editor showed it keeps the stored
+// value, or its absence (specification 11, Unified Web IDE hardware and settings interaction
+// contract).
+function hwIoLinkParams(kind, stored) {
+  const params = (stored && typeof stored === "object" && !Array.isArray(stored)) ? { ...stored } : {};
+  for (const [field, key] of Object.entries(HW_IO_LINK_FIELDS[kind] || {})) {
+    const element = document.querySelector(`[data-hw-link-field="${field}"]`);
+    if (!element) continue;
+    if (element.type === "checkbox") {
+      if (element.checked !== element.defaultChecked) params[key] = element.checked;
+      continue;
+    }
+    if (element.value === element.defaultValue) continue;
+    const text = String(element.value || "").trim();
+    if (!text) {
+      delete params[key];
+    } else {
+      params[key] = element.type === "number" ? Number(text) : text;
+    }
+  }
+  return params;
 }
 
 async function hwSaveFabricEdge(meta) {
@@ -4384,30 +4221,27 @@ async function hwSaveFabricEdge(meta) {
       if (!driver || typeof driver !== "object") {
         throw new Error("Driver index out of date, reload and retry");
       }
-      const params = (driver.params && typeof driver.params === "object" && !Array.isArray(driver.params))
-        ? { ...driver.params }
-        : {};
-      if (kind === "mqtt") {
-        params.broker = String(hwInputValue('[data-hw-link-field="broker"]') || params.broker || "").trim();
-        params.topic_in = String(hwInputValue('[data-hw-link-field="topicIn"]') || params.topic_in || "").trim();
-        params.topic_out = String(hwInputValue('[data-hw-link-field="topicOut"]') || params.topic_out || "").trim();
-        params.tls = !!hwInputValue('[data-hw-link-field="tls"]');
-      } else if (kind === "modbus") {
-        params.address = String(hwInputValue('[data-hw-link-field="address"]') || params.address || "").trim();
-        params.unit_id = Number(hwInputValue('[data-hw-link-field="unitId"]') || params.unit_id || 1) || 1;
-        params.timeout_ms = Number(hwInputValue('[data-hw-link-field="timeoutMs"]') || params.timeout_ms || 500) || 500;
-      } else if (kind === "ethercat") {
-        params.adapter = String(hwInputValue('[data-hw-link-field="adapter"]') || params.adapter || "").trim();
-        params.timeout_ms = Number(hwInputValue('[data-hw-link-field="timeoutMs"]') || params.timeout_ms || 250) || 250;
-      }
-      model.ioConfig.drivers[meta.driverIndex] = {
-        ...driver,
-        params,
+      // The link is a driver of the runtime's io.toml, saved through Rust's I/O configuration route
+      // as Hardware's canvas saves: the drivers and the safe state as the read gave them, each with
+      // its `enabled` and its secrets' markers, and this driver with the editor's fields. Rust keeps
+      // the stored secrets, checks each enabled driver and writes at the revision that the editor
+      // read (specification 11, I/O configuration routes).
+      const params = hwIoLinkParams(kind, driver.params);
+      const configuration = {
+        drivers: drivers.map((entry, index) => (index === meta.driverIndex ? { ...entry, params } : entry)),
+        safe_state: Array.isArray(model.ioConfig.safe_state) ? model.ioConfig.safe_state : [],
       };
-      const nextIoToml = hwRenderIoTomlText(model.ioConfig);
-      const saveResult = await hwWriteIoTomlText(runtimeId, nextIoToml, model.ioRevision);
-      model.ioTomlText = nextIoToml;
-      model.ioRevision = saveResult.revision;
+      const result = await hwSaveWorkspaceIoConfig(configuration, model.ioRevision, runtimeId);
+      // The link's copy holds what it saved at the revision that the save gave, also while the read
+      // below waits for one under way, and Settings reads the configuration again before it next
+      // shows it, as after a save of the canvas (specification 11, I/O configuration routes).
+      model.ioConfig = { ...model.ioConfig, ...configuration };
+      model.ioRevision = result?.revision ? String(result.revision) : null;
+      document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
+        detail: {
+          source: "hardware",
+        },
+      }));
     } else if (kind === "opcua") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
       const securityMode = String(hwInputValue('[data-hw-link-field="securityMode"]') || meta.securityMode || "none").trim();
@@ -4772,9 +4606,24 @@ function hwBuildIoConfigPayload() {
   };
 }
 
-// Saves the canvas's I/O configuration with the revision of io.toml that Hardware read; the runtime
-// refuses a save that names none or a stale one (specification 11, I/O configuration routes).
-async function hwSaveWorkspaceIoConfig(payload, expectedRevision) {
+// Saves the canvas's I/O configuration as structured drivers with the revision of io.toml that
+// Hardware read; the runtime refuses a save that names none or a stale one. In the standalone IDE it
+// is the io.toml of the runtime that the canvas shows, saved through the configuration route; the
+// IDE's own route holds the configuration of the folder that the IDE serves (specification 11, I/O
+// configuration routes).
+async function hwSaveWorkspaceIoConfig(payload, expectedRevision, runtimeId = hwState.activeRuntimeId) {
+  if (typeof state === "object" && state && state.standaloneMode) {
+    return await apiJson("/api/config-ui/io/config", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        runtime_id: runtimeId,
+        config: payload,
+        expected_revision: expectedRevision ?? null,
+      }),
+      timeoutMs: 6000,
+    });
+  }
   return await apiJson("/api/ide/io/config", {
     method: "POST",
     headers: apiHeaders(),
@@ -4813,6 +4662,10 @@ async function hwPersistIoConfigNow() {
 
   hwState.persistInFlight = true;
   hwState.persistQueued = false;
+  let settle = () => {};
+  hwState.persistDone = new Promise((resolve) => {
+    settle = resolve;
+  });
   try {
     // The canvas names the revision of the configuration that it shows, and keeps the one that its
     // save gives. The link editor's copy keeps its own: it does not hold this change, so a save of
@@ -4844,11 +4697,39 @@ async function hwPersistIoConfigNow() {
     void hwHydrateFromProjectConfig(true);
   } finally {
     hwState.persistInFlight = false;
+    hwState.persistDone = null;
+    settle();
     if (hwState.persistQueued) {
       hwState.persistQueued = false;
       hwQueuePersistIoConfig();
     }
   }
+}
+
+// Saves the change that the canvas still holds at once and waits for the saves under way, so that a
+// change made on the canvas goes to the runtime that it was made on before the canvas shows another
+// one (specification 11, Unified Web IDE hardware and settings interaction contract).
+async function hwSaveCanvasChangesNow() {
+  while (hwState.persistTimer || hwState.persistInFlight) {
+    if (hwState.persistTimer) {
+      clearTimeout(hwState.persistTimer);
+      hwState.persistTimer = null;
+      await hwPersistIoConfigNow();
+    } else {
+      await hwState.persistDone;
+    }
+  }
+}
+
+// Shows the runtime `runtimeId` on the canvas as it is stored. Choosing a runtime saves nothing: the
+// canvas's own change is saved first, to the runtime that it was made on, and the canvas then reads the
+// workspace's runtimes again, as it does when it opens, so that drawing the chosen runtime's modules
+// queues no save (specification 11, Unified Web IDE hardware and settings interaction contract).
+async function hwShowRuntime(runtimeId, options) {
+  await hwSaveCanvasChangesNow();
+  hwSetActiveRuntimeId(runtimeId, options);
+  hwRenderRuntimeSelector();
+  await hwHydrateFromProjectConfig(true);
 }
 
 // ── Property Panel ─────────────────────────────────────
@@ -5668,8 +5549,7 @@ function hwInit() {
     el.hwRuntimeSelect.addEventListener("change", () => {
       const nextRuntime = String(el.hwRuntimeSelect.value || "").trim();
       if (!nextRuntime) return;
-      hwSetActiveRuntimeId(nextRuntime);
-      hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+      void hwShowRuntime(nextRuntime);
     });
   }
   if (el.hwCtxCreateLinkBtn) {
@@ -5913,15 +5793,14 @@ document.addEventListener(HW_RUNTIME_SELECTION_EVENT, (event) => {
     if (!exists) return;
   }
 
-  const changed = hwSetActiveRuntimeId(runtimeId, {
-    source: source || "external",
-    broadcast: false,
-  });
-  if (!changed) return;
-  if (hwState.workspaceRuntimes.length > 0) {
-    hwRenderRuntimeSelector();
-    hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+  if (runtimeId === String(hwState.activeRuntimeId || "").trim()) return;
+  const options = { source: source || "external", broadcast: false };
+  if (hwState.workspaceRuntimes.length === 0) {
+    // Not read yet: the first read shows this runtime.
+    hwSetActiveRuntimeId(runtimeId, options);
+    return;
   }
+  void hwShowRuntime(runtimeId, options);
 });
 
 document.addEventListener("ide-session-ready", () => {

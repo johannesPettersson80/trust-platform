@@ -31,7 +31,6 @@ let hoverProviderDisposable = null;
 let startCompletion = () => {};
 let cursorInsightTimer = null;
 let completionTriggerTimer = null;
-let cursorHoverPopupTimer = null;
 let documentHighlightDecorations = [];
 let documentHighlightTimer = null;
 
@@ -411,8 +410,10 @@ async function apiJson(url, options = {}) {
       payload = {ok: false, error: text || "invalid response"};
     }
     if (!response.ok || payload.ok === false) {
-      // A refusal may say what to do (specification 11, §6.9.7): the message shows it.
-      const message = [payload.error || `request failed (${response.status})`, payload.hint]
+      // A refusal may say what to do (specification 11, §6.9.7): the message shows it. The
+      // configuration routes give their refusal as `message` ("Unified Web IDE hardware and
+      // settings interaction contract").
+      const message = [payload.error || payload.message || `request failed (${response.status})`, payload.hint]
         .filter(Boolean)
         .join(": ");
       const normalizedMessage = String(message || "").toLowerCase();
@@ -827,9 +828,6 @@ function bindGlobalEvents() {
     if (completionTriggerTimer) {
       clearTimeout(completionTriggerTimer);
       completionTriggerTimer = null;
-    }
-    if (cursorHoverPopupTimer) {
-      clearHoverPopupTimer();
     }
     if (state.editorView) {
       state.editorView.dispose();

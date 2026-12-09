@@ -6819,6 +6819,17 @@ place off; its analysis for diagnostics, hover, completion and highlights took
 the IEC rules whatever the project's `vendor_profile`; and one file over the
 file limit stopped go to definition and references in the whole project.)
 
+The editor shows a hover where the user asks for one: resting the mouse on a
+word shows that word's hover, wherever the text cursor is, and leaves the
+keyboard in the editor; Show Hover (`Ctrl+K Ctrl+I`) shows the hover at the
+text cursor, as in VS Code. (9 December 2026, checklist G506: 260 ms after the
+mouse came to rest, the IDE ran Show Hover, which shows the hover at the text
+cursor while none is visible, and otherwise moves the keyboard into the one
+that is. A hover under the mouse that still waited for the runtime's answer
+was replaced by the text cursor's, or by none where the text cursor's place
+had none; one that had appeared took the keyboard, so that the next keys did
+not reach the editor.)
+
 Rename symbol runs on the saved files, as a task does (the task contract
 below). The browser first saves each open tab that holds unsaved changes, and
 sends `POST /api/ide/rename` the open file's `path`, the `position` of the
@@ -7163,8 +7174,9 @@ retain their distinct persistence targets. Structured JSON fields are parsed
 and normalized before any write. Saves are serialized in user-action order,
 use the current revision/version precondition, and dispatch the matching
 runtime- or I/O-config-updated event only after a successful write. A parse,
-authorization, conflict, transport, or backend failure is shown as a failure
-and must not be reported as saved. After a save of its canvas or of a
+authorization, conflict, transport, or backend failure is shown as a failure,
+with the refusal's message where the server gives one, and must not be reported
+as saved. After a save of its canvas or of a
 communication link fails, Hardware reads the runtime and I/O configuration
 again, so that it shows what is stored and its next save names the stored
 version.
@@ -7184,8 +7196,10 @@ after a write whose answer was lost, every later write of a simulation setting
 was refused as a conflict until Settings was loaded again.)
 
 A communication link's **Edit Link** action opens the inspector with that
-link's editor. The editor's **Save** and **Delete Link**, and the creation of a
-link between two runtimes, change keys of `runtime.toml`, not its text. `POST
+link's editor. For a link of `runtime.toml`, the editor's **Save** and **Delete
+Link**, and the creation of a link between two runtimes, change keys of
+`runtime.toml`, not its text; a link of `io.toml` is saved as the paragraph
+after the next says. `POST
 /api/ide/runtime-toml/edit` needs an Editor session and takes `text`, `set`, a
 list of `{section, key, value}` with a JSON value, and `remove`, a list of
 `{section, key}`. It answers the text with each value written at its key and
@@ -7202,6 +7216,28 @@ through `/api/config-ui/runtime/config` with the revision, in a runtime's IDE
 through `/api/ide/file` with the version. With neither, the save is refused
 before it is sent. A file changed since it was read is refused as a conflict
 and shown as a failure.
+
+An MQTT, Modbus/TCP or EtherCAT link is a driver of the runtime's `io.toml`.
+Its editor's **Save** saves the I/O configuration as structured drivers
+through the I/O configuration route, as Hardware's canvas does: in a runtime's
+IDE through `POST /api/ide/io/config`, in the standalone IDE through `POST
+/api/config-ui/io/config` with the link's runtime, each with the revision that
+the editor read. It sends the drivers and the safe state as the read gave them,
+each driver with its `enabled`, and the link's driver with each field that the
+user changed: a checkbox as a boolean, a number box as a number, a text as
+typed without the spaces around it, and a field left empty as no value, so that
+the driver's default applies or the save is refused with the driver's reason. A
+field that the user left as the editor showed it keeps the stored value, or its
+absence. The route keeps the stored secrets and checks the values of each
+enabled driver (I/O configuration routes), so a link of an enabled driver whose
+values the runtime refuses is not saved. The editor saves once at a time, and
+after a save Settings reads the configuration again before it next shows it. (9
+December 2026, checklist G491b: the editor wrote `io.toml`'s text in
+JavaScript, which wrote every driver enabled, and in a runtime's IDE sent it to
+`/api/ide/file` without a version, which refused every such save. It wrote
+each field as it showed it, so that a stored Modbus/TCP unit 0 became 1 and an
+`mqtts://` broker without `tls` was written with `tls = false`, which the
+runtime refuses.)
 
 Automated acceptance must exercise these behaviors in the shipped browser
 surface. Module-source string checks may lock packaging details but do not
@@ -8561,8 +8597,12 @@ one over it. The revision is checked before the save's redacted secrets are
 restored from the stored text, so a stale save is a conflict even where they
 could no longer be restored. Saves of one runtime's `io.toml` are made one at a
 time, so of two saves that name the same revision only the first is written. A
-successful save gives the revision that it wrote. Settings and Hardware send the
-revision that they read and keep the one that a save gives. Hardware's canvas
+save replaces `io.toml` whole: it writes the new text to a temporary file beside
+it and renames that over `io.toml`, so that a stop leaves the old file or the
+whole new one (9 December 2026, from G529b's review: a structured save wrote
+`io.toml` in place). A successful save gives the revision that it wrote.
+Settings and Hardware send the revision that they read and keep the one that a
+save gives. Hardware's canvas
 and its link editor each keep the revision of the copy that they edit: a save
 from the canvas leaves the link editor's revision as it was, so a later link
 save, whose copy lacks the canvas's change, is refused as a conflict rather
@@ -8633,15 +8673,56 @@ the stored drivers of that driver, the first with the first. A save in the
 without a stored driver is new, and enabled. A disabled driver is written as an
 `[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
 driver is written in the `driver` and `params` form. Only enabled drivers are
-checked by their rules, as above. The text route `POST /api/config-ui/io/config`
-writes the drivers that its text holds, so its saves keep an `enabled` where the
-text holds one; the standalone IDE's Settings and Hardware, which build that
-text, read only the `driver` and the inline `drivers` forms, without `enabled`,
-and do not keep it yet (checklist G529b). (8 December 2026, checklist G529: a
+checked by their rules, as above. A save of text through `POST
+/api/config-ui/io/config` writes the drivers that its text holds, so it keeps an
+`enabled` where the text holds one; the standalone IDE's Settings, Hardware's
+canvas and its link editor save structured drivers, as the paragraphs below
+describe. (8 December 2026,
+checklist G529: a
 read gave no `enabled` and every save wrote each driver enabled, so a save from
 Hardware or Settings started a disabled driver at the runtime's next start. Its
 review found that a driver saved under an alias of its stored name counted as a
 new driver, and so came back enabled.)
+
+`GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
+configuration as structured drivers, as `GET /api/io/config` gives it for that
+runtime: its secrets redacted and each driver with its `enabled`. A runtime
+without an `io.toml` reads as the default configuration: the safe loopback
+driver in the `driver` form, with no `drivers`. An `io.toml` that is valid TOML
+but not a valid I/O configuration gives `config` as null, and its text can still
+be read and replaced. One that is not valid TOML is refused (400,
+`io_read_failed`) with a message that names no part of it, since its secrets
+cannot be told from the rest of its text, so the read gives neither its text nor
+a revision. `POST /api/config-ui/io/config` takes the
+configuration either as its text, `text`, or as structured drivers, `config`, in
+the form that `POST /api/io/config` takes; a request that gives both or neither
+is refused as malformed (400). A structured save is made as `POST
+/api/ide/io/config` makes one, at the revision that it names and on that
+runtime's own `io.toml`: it keeps each driver's `enabled` and stored secrets,
+and leaves out and checks each driver's values as above.
+
+Settings and Hardware's canvas read and save the I/O configuration as structured
+drivers, and neither parses or writes `io.toml` text for it: in a runtime's IDE
+through `/api/ide/io/config`, and in the standalone IDE through
+`/api/config-ui/io/config` with the ID of the runtime whose configuration they
+show. In the standalone IDE, `/api/ide/io/config` holds the configuration of the
+folder that the IDE serves, which in a workspace of several runtimes no runtime
+reads, so neither tab reads or saves through it there. Choosing the runtime
+that Hardware's canvas shows saves nothing: a change that the canvas holds is
+saved first, to the runtime that it was made on, and the canvas then reads the
+workspace's runtimes again and shows the chosen one as it is stored. (9 December
+2026, from G529b's review: a choice of runtime drew its modules as if each were
+added, so that the canvas saved them, with each module's default values, 220 ms
+later, and a change that the canvas still held when another runtime was chosen
+was lost, since the chosen runtime's modules replaced it before its save.)
+(8 December 2026, checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
+wrote it in JavaScript, keeping only each driver's name and parameters, so each
+save wrote a disabled driver enabled, and Hardware's canvas, which showed a
+runtime's configuration, saved it through `/api/ide/io/config`. Their parser read
+only a single `driver` or a `drivers = [ … ]` list, so for an `io.toml` with
+`[[io.drivers]]` tables, as Devices & Connections writes it, Hardware showed no
+modules and a Settings save replaced the file's drivers with a `simulated` driver
+and the driver that it changed.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

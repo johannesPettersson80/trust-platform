@@ -384,9 +384,11 @@ fn write_io_config(
     let io_text = render_io_toml(&drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;
     project_files::check_written_size("io.toml", &io_text)?;
-    std::fs::write(&io_path, &io_text).map_err(|err| {
-        RuntimeError::ControlError(format!("failed to write io.toml: {err}").into())
-    })?;
+    // Replaced whole, through a synced temporary file renamed over it, so that a stop or a power cut
+    // leaves the old file or the whole new one (specification 11, I/O configuration routes).
+    crate::deployment::program_store::write_atomic(&io_path, io_text.as_bytes()).map_err(
+        |err| RuntimeError::ControlError(format!("failed to write io.toml: {err}").into()),
+    )?;
     Ok((
         "✓ I/O config saved. Restart the runtime to apply.".to_string(),
         io_text,

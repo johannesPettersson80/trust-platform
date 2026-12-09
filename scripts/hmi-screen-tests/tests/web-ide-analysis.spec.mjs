@@ -69,6 +69,23 @@ async function placeCursor(page, line, column) {
   }, [line, column]);
 }
 
+/** Moves the mouse onto the character at `line` and `column` of the editor, counted from 1, and leaves
+ * it there, as a user rests the mouse on a word: once the editor shows the line, and from the line
+ * numbers onto the word in a few moves. The editor finds what the mouse is on in what it has drawn,
+ * so a single move made before it drew the line rests on nothing, as no user's mouse does. */
+async function restMouseOn(page, line, column) {
+  const text = await page.evaluate((lineNumber) => state.editorView.getModel().getLineContent(lineNumber), line);
+  await expect(page.locator(".monaco-editor .view-line", { hasText: text.trim() })).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const point = await page.evaluate(([lineNumber, column]) => {
+    const at = state.editorView.getScrolledVisiblePosition({ lineNumber, column });
+    const box = state.editorView.getDomNode().getBoundingClientRect();
+    return { x: box.left + at.left + 3, y: box.top + at.top + at.height / 2 };
+  }, [line, column]);
+  await page.mouse.move(point.x - 40, point.y);
+  await page.mouse.move(point.x, point.y, { steps: 4 });
+}
+
 /** Runs the command palette's command `label`. */
 async function runCommand(page, label) {
   await page.keyboard.press("Control+Shift+P");
@@ -104,6 +121,54 @@ test("the hover of a variable shows its declared type from the runtime's analysi
     // Until 7 December 2026 (checklist G505) the hover of a released runtime's IDE repeated the word.
     await expect(page.locator(".monaco-editor .monaco-hover:visible")).toContainText("INT", { timeout: 15_000 });
     await page.screenshot({ path: test.info().outputPath("hover.png") });
+  } finally {
+    await deleteFiles(page);
+  }
+});
+
+// Resting the mouse on a word shows that word's hover, wherever the text cursor is, and the keyboard
+// stays in the editor (specification 11, 6.8.1e). Until 9 December 2026 (checklist G506) the IDE ran
+// Show Hover 260 ms after the mouse came to rest. That action shows the hover at the text cursor while
+// none is visible, and moves the keyboard into the hover that is.
+
+// Wrong behaviour caught: the hover under the mouse, still waiting for the runtime's answer, replaced by
+// the text cursor's hover, which an empty line does not have.
+test("resting the mouse on a variable shows its hover while the text cursor is on an empty line and the runtime answers late", async ({ page }) => {
+  await openProbe(page);
+  // Each hover answer comes 400 ms late, as from a runtime that takes longer to analyse the project.
+  await page.route(
+    (url) => url.pathname === "/api/ide/hover",
+    async (route) => {
+      const response = await route.fetch();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.fulfill({ response });
+    },
+  );
+  try {
+    // The text cursor on the empty line 7, then the mouse on `counter` in line 6.
+    await placeCursor(page, 7, 1);
+    await restMouseOn(page, 6, 3);
+    await expect(page.locator(".monaco-editor .monaco-hover:visible")).toContainText("INT", { timeout: 15_000 });
+    await page.screenshot({ path: test.info().outputPath("mouse-hover.png") });
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await deleteFiles(page);
+  }
+});
+
+// Wrong behaviour caught: the hover that the mouse opened taking the keyboard, so that the next keys do
+// not reach the editor.
+test("the hover that the mouse opens leaves the keyboard in the editor", async ({ page }) => {
+  await openProbe(page);
+  try {
+    await placeCursor(page, 7, 1);
+    await restMouseOn(page, 6, 3);
+    await expect(page.locator(".monaco-editor .monaco-hover:visible")).toContainText("INT", { timeout: 15_000 });
+    // Past the 260 ms after which the IDE ran Show Hover until G506.
+    await page.waitForTimeout(1_000);
+    expect(await page.evaluate(() => state.editorView.hasTextFocus()), "the keyboard is in the editor").toBe(true);
+    await page.keyboard.type("x");
+    await expect.poll(() => page.evaluate(() => state.editorView.getModel().getLineContent(7))).toBe("x");
   } finally {
     await deleteFiles(page);
   }

@@ -10,9 +10,10 @@
 // (ide-07.css, --hw-canvas-height), so the graph's lowest node is drawn partly below it.
 
 /** In the page: the point of the fabric node (`kind` "node") or link (`kind` "link") whose details
- * have the type `type`, and whether the graph has settled. A node's point is the middle of the part
- * of it that the window shows; a link's is its middle. */
-function graphPoint({ kind, type }) {
+ * have the type `type`, and the runtime ID `runtimeId` where one is given, and whether the graph has
+ * settled. A node's point is the middle of the part of it that the window shows; a link's is its
+ * middle. */
+function graphPoint({ kind, type, runtimeId }) {
   const cy = hwState.cy;
   const container = cy.container();
   const settled =
@@ -31,7 +32,9 @@ function graphPoint({ kind, type }) {
     return { settled, x: box.left + 24, y: box.top + 24, visible: true };
   }
   const details = kind === "node" ? hwState.fabricNodeMeta : hwState.fabricEdgeMeta;
-  const [id] = [...details.entries()].find(([, meta]) => meta.type === type) || [];
+  const [id] =
+    [...details.entries()].find(([, meta]) => meta.type === type && (!runtimeId || meta.runtimeId === runtimeId)) ||
+    [];
   if (!id) {
     return { settled: false, x: 0, y: 0, visible: false };
   }
@@ -82,6 +85,11 @@ async function settledPoint(page, target, what) {
 /** Where the settled graph shows the first node whose details have the type `type`. */
 export function settledNodePoint(page, type) {
   return settledPoint(page, { kind: "node", type }, `the ${type} node`);
+}
+
+/** Where the settled graph shows the node of the runtime `runtimeId`, one of a workspace's runtimes. */
+export function settledRuntimePoint(page, runtimeId) {
+  return settledPoint(page, { kind: "node", type: "runtime", runtimeId }, `runtime ${runtimeId}'s node`);
 }
 
 /** Where the settled graph shows the middle of the first link whose details have the type `type`. */

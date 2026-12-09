@@ -4,8 +4,9 @@
 // against the equipment example, and its alarm actions on an equipment runtime of their own; the
 // reference page compares the drawing with its approved screenshots. The Web IDE's start and status
 // bar (specification 11, "Unified Web IDE editor start and status bar contract") run against a
-// tank-level runtime of their own, whose project lies in a long path. CHROMIUM may name a browser of
-// its own.
+// tank-level runtime of their own, whose project lies in a long path, and the standalone IDE's tests
+// against `trust-runtime ide serve` over a workspace of two runtimes (serve-standalone-ide.mjs).
+// CHROMIUM may name a browser of its own.
 import { defineConfig } from "@playwright/test";
 
 const WEB_PORT = Number(process.env.HMI_SCREEN_WEB_PORT || 18480);
@@ -21,6 +22,7 @@ const ALARM_ACTIONS_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_PORT || 1
 const ALARM_ACTIONS_CONTROL_PORT = Number(process.env.HMI_SCREEN_ALARM_ACTIONS_CONTROL_PORT || 19487);
 const WEB_IDE_PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
 const WEB_IDE_CONTROL_PORT = Number(process.env.HMI_SCREEN_WEB_IDE_CONTROL_PORT || 19488);
+const STANDALONE_IDE_PORT = Number(process.env.HMI_SCREEN_STANDALONE_IDE_PORT || 18489);
 
 export default defineConfig({
   testDir: "tests",
@@ -98,6 +100,13 @@ export default defineConfig({
       command: `node serve-example.mjs hmi_tank_level ${WEB_IDE_PORT} ${WEB_IDE_CONTROL_PORT} web-ide`,
       url: `http://127.0.0.1:${WEB_IDE_PORT}/ide`,
       timeout: 240_000,
+      reuseExistingServer: false,
+    },
+    {
+      // The standalone IDE's tests edit the runtimes of a workspace of their own.
+      command: `node serve-standalone-ide.mjs ${STANDALONE_IDE_PORT}`,
+      url: `http://127.0.0.1:${STANDALONE_IDE_PORT}/ide`,
+      timeout: 120_000,
       reuseExistingServer: false,
     },
   ],
