@@ -31,7 +31,6 @@ let hoverProviderDisposable = null;
 let startCompletion = () => {};
 let cursorInsightTimer = null;
 let completionTriggerTimer = null;
-let cursorHoverPopupTimer = null;
 let documentHighlightDecorations = [];
 let documentHighlightTimer = null;
 
@@ -827,9 +826,6 @@ function bindGlobalEvents() {
     if (completionTriggerTimer) {
       clearTimeout(completionTriggerTimer);
       completionTriggerTimer = null;
-    }
-    if (cursorHoverPopupTimer) {
-      clearHoverPopupTimer();
     }
     if (state.editorView) {
       state.editorView.dispose();

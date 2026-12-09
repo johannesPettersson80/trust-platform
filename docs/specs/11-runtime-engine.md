@@ -6819,6 +6819,17 @@ place off; its analysis for diagnostics, hover, completion and highlights took
 the IEC rules whatever the project's `vendor_profile`; and one file over the
 file limit stopped go to definition and references in the whole project.)
 
+The editor shows a hover where the user asks for one: resting the mouse on a
+word shows that word's hover, wherever the text cursor is, and leaves the
+keyboard in the editor; Show Hover (`Ctrl+K Ctrl+I`) shows the hover at the
+text cursor, as in VS Code. (9 December 2026, checklist G506: 260 ms after the
+mouse came to rest, the IDE ran Show Hover, which shows the hover at the text
+cursor while none is visible, and otherwise moves the keyboard into the one
+that is. A hover under the mouse that still waited for the runtime's answer
+was replaced by the text cursor's, or by none where the text cursor's place
+had none; one that had appeared took the keyboard, so that the next keys did
+not reach the editor.)
+
 Rename symbol runs on the saved files, as a task does (the task contract
 below). The browser first saves each open tab that holds unsaved changes, and
 sends `POST /api/ide/rename` the open file's `path`, the `position` of the
