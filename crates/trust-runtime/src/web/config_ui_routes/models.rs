@@ -26,6 +26,16 @@ pub(super) struct ConfigTextWriteRequest {
     pub(super) expected_revision: Option<String>,
 }
 
+/// A save of a runtime's `io.toml` through the configuration route: the configuration as its text
+/// or as structured drivers, one of the two (specification 11, I/O configuration routes).
+#[derive(Debug, Deserialize)]
+pub(super) struct ConfigIoWriteRequest {
+    pub(super) runtime_id: Option<String>,
+    pub(super) text: Option<String>,
+    pub(super) config: Option<IoConfigRequest>,
+    pub(super) expected_revision: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct ConfigStWriteRequest {
     pub(super) runtime_id: Option<String>,

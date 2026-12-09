@@ -49,13 +49,13 @@ Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
 driver, and neither its start nor `trust-runtime validate` checks the driver's
 parameters. Devices & Connections' **Disable** writes it, and its **Enable**
 turns the driver back on; an edit from the command line,
-`trust-runtime comm apply --action edit`, keeps it disabled. An entry without
-`enabled` is enabled. A save from a runtime's Web IDE, in its Hardware or
-Settings tab, keeps each driver's `enabled`, also where the save names the
-driver by another of its names, such as `mqtt` for a stored `mqtt-tcp`. The
-standalone IDE (`trust-runtime ide serve`) does not keep it yet: its Hardware
-and Settings tabs read only the `driver` and the inline `drivers` forms, without
-`enabled`.
+`trust-runtime comm apply --action edit`, keeps it disabled. A save from the Web
+IDE's Settings tab, or of a module's settings on its Hardware canvas, keeps each
+driver's `enabled`, in a runtime's IDE and in the standalone IDE (`trust-runtime
+ide serve`), also where the save names the driver by another of its names, such
+as `mqtt` for a stored `mqtt-tcp`. A save of an MQTT, Modbus/TCP or EtherCAT link
+from Hardware's link editor does not keep it yet. An entry without `enabled` is
+enabled:
 
 ```toml
 [[io.drivers]]

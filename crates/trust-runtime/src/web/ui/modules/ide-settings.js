@@ -2369,156 +2369,20 @@ async function settingsPersistSimulationValue(key, value) {
 
 // -- I/O config I/O ----------------------------------------------------------
 
-function settingsFormatTomlRawValue(value) {
-  if (value == null) return settingsFormatTomlString("");
-  if (typeof value === "string") return settingsFormatTomlString(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return "0";
-    return Number.isInteger(value) ? String(value) : String(value);
-  }
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    return `[${value.map((entry) => settingsFormatTomlRawValue(entry)).join(", ")}]`;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value)
-      .filter(([key]) => String(key || "").trim().length > 0);
-    if (entries.length === 0) return "{}";
-    return `{ ${entries
-      .map(([key, entryValue]) => `${String(key).trim()} = ${settingsFormatTomlRawValue(entryValue)}`)
-      .join(", ")} }`;
-  }
-  return settingsFormatTomlString(String(value));
-}
-
-function settingsParseIoSafeStateBlocks(text) {
-  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
-  const entries = [];
-  let current = null;
-  for (const lineRaw of lines) {
-    const line = settingsTomlStripComment(lineRaw);
-    if (!line) continue;
-    if (/^\s*\[\[io\.safe_state\]\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = {};
-      continue;
-    }
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = null;
-      continue;
-    }
-    if (!current) continue;
-    const eqIndex = line.indexOf("=");
-    if (eqIndex <= 0) continue;
-    const key = line.slice(0, eqIndex).trim();
-    const valueRaw = line.slice(eqIndex + 1).trim();
-    current[key] = settingsTomlParseValue(valueRaw);
-  }
-  if (current && current.address) {
-    entries.push({
-      address: String(current.address),
-      value: current.value == null ? "FALSE" : String(current.value),
-    });
-  }
-  return entries;
-}
-
-function settingsParseIoDriversFromText(text) {
-  const driversRaw = settingsTomlReadRawAssignment(text, "io", "drivers");
-  if (driversRaw && driversRaw.startsWith("[") && driversRaw.endsWith("]")) {
-    const inner = driversRaw.slice(1, -1).trim();
-    if (!inner) return [];
-    return settingsTomlSplitTopLevel(inner)
-      .map((entry) => settingsTomlParseInlineTable(entry))
-      .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
-      .map((entry) => ({
-        name: String(entry.name || "").trim(),
-        params: (entry.params && typeof entry.params === "object" && !Array.isArray(entry.params))
-          ? entry.params
-          : {},
-      }))
-      .filter((entry) => entry.name.length > 0);
-  }
-
-  const sections = settingsTomlParseSections(text);
-  const io = sections.io || {};
-  const driverName = String(io.driver || "").trim();
-  if (!driverName) return [];
-  const params = (sections["io.params"] && typeof sections["io.params"] === "object")
-    ? sections["io.params"]
-    : {};
-  return [{
-    name: driverName,
-    params,
-  }];
-}
-
-function settingsParseIoTomlText(text) {
-  const sections = settingsTomlParseSections(text);
-  const io = sections.io || {};
-  const drivers = settingsParseIoDriversFromText(text);
-  const safeState = settingsParseIoSafeStateBlocks(text);
-  return {
-    drivers,
-    driver: drivers[0]?.name || "simulated",
-    params: drivers[0]?.params || {},
-    safe_state: safeState,
-    use_system_io: !!io.use_system_io,
-  };
-}
-
-function settingsRenderIoTomlText(ioConfig) {
-  const config = (ioConfig && typeof ioConfig === "object") ? ioConfig : {};
-  const drivers = Array.isArray(config.drivers) ? config.drivers : [];
-  const safeState = Array.isArray(config.safe_state) ? config.safe_state : [];
-
-  const lines = ["[io]"];
-  if (config.use_system_io) {
-    lines.push("use_system_io = true");
-  }
-  lines.push("drivers = [");
-  for (const driver of drivers) {
-    const name = String(driver?.name || "").trim();
-    if (!name) continue;
-    const params = (driver && typeof driver.params === "object" && !Array.isArray(driver.params))
-      ? driver.params
-      : {};
-    lines.push(`  { name = ${settingsFormatTomlString(name)}, params = ${settingsFormatTomlRawValue(params)} },`);
-  }
-  lines.push("]");
-
-  for (const entry of safeState) {
-    const address = String(entry?.address || "").trim();
-    if (!address) continue;
-    lines.push("");
-    lines.push("[[io.safe_state]]");
-    lines.push(`address = ${settingsFormatTomlString(address)}`);
-    lines.push(`value = ${settingsFormatTomlString(String(entry?.value ?? "FALSE"))}`);
-  }
-
-  return `${lines.join("\n")}\n`;
-}
-
+// The I/O configuration that a read of a runtime's io.toml through the configuration route gives: its
+// drivers as the runtime reads them, which Settings edits, with the revision that a save names. None
+// where the file is not a valid I/O configuration (specification 11, I/O configuration routes).
 function settingsIoConfigFromConfigUiPayload(payload, runtimeId) {
-  if (!payload || typeof payload !== "object" || typeof payload.text !== "string") return null;
-  const parsed = settingsParseIoTomlText(payload.text);
-  parsed._source = "config-ui";
-  parsed._revision = payload.revision ? String(payload.revision) : null;
-  parsed._runtime_id = String(payload.runtime_id || runtimeId || "").trim() || null;
-  parsed._text = payload.text;
-  return parsed;
+  if (!payload || typeof payload !== "object" || !payload.config || typeof payload.config !== "object") {
+    return null;
+  }
+  return {
+    ...payload.config,
+    _source: "config-ui",
+    _revision: payload.revision ? String(payload.revision) : null,
+    _runtime_id: String(payload.runtime_id || runtimeId || "").trim() || null,
+    _text: typeof payload.text === "string" ? payload.text : "",
+  };
 }
 
 async function settingsLoadIoConfigFromConfigUi(runtimeId) {
@@ -2540,10 +2404,10 @@ async function settingsLoadIoConfigFromConfigUi(runtimeId) {
 }
 
 async function settingsLoadIoConfig() {
+  // In the standalone IDE the configuration is the selected runtime's: the IDE's own route holds the
+  // configuration of the folder that it serves (specification 11, I/O configuration routes).
   if (settingsIsStandaloneIdeMode()) {
-    const runtime = settingsResolveRuntimeScope();
-    const scopedConfig = await settingsLoadIoConfigFromConfigUi(runtime);
-    if (scopedConfig) return scopedConfig;
+    return await settingsLoadIoConfigFromConfigUi(settingsResolveRuntimeScope());
   }
 
   try {
@@ -2568,32 +2432,24 @@ async function settingsLoadIoConfig() {
 // that names none or a stale one (specification 11, I/O configuration routes).
 async function settingsSaveIoConfig(payload, expectedRevision) {
   if (settingsIsStandaloneIdeMode()) {
+    // The selected runtime's io.toml, saved as structured drivers (specification 11, I/O
+    // configuration routes).
     const runtime = settingsResolveRuntimeScope();
-    if (runtime) {
-      const text = settingsRenderIoTomlText(payload);
-      const body = {
+    const result = await apiJson("/api/config-ui/io/config", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
         runtime_id: runtime,
-        text,
+        config: payload,
         expected_revision: expectedRevision ?? null,
-      };
-      const result = await apiJson("/api/config-ui/io/config", {
-        method: "POST",
-        headers: apiHeaders(),
-        body: JSON.stringify(body),
-        timeoutMs: 6000,
-      });
-      const parsed = settingsIoConfigFromConfigUiPayload({
-        ...(result || {}),
-        text,
-      }, runtime);
-      return parsed || {
-        ...payload,
-        _source: "config-ui",
-        _revision: result?.revision ? String(result.revision) : null,
-        _runtime_id: runtime,
-        _text: text,
-      };
-    }
+      }),
+      timeoutMs: 6000,
+    });
+    return {
+      _source: "config-ui",
+      _revision: result?.revision ? String(result.revision) : null,
+      _runtime_id: String(result?.runtime_id || runtime || "").trim() || null,
+    };
   }
 
   const result = await apiJson("/api/ide/io/config", {

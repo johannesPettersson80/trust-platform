@@ -25,7 +25,7 @@ value = "FALSE"
 const REPLACEMENT: &str = "[io]\ndriver = \"simulated\"\nparams = {}\n";
 
 /// The revision that specification 11 defines for `text`: its SHA-256 in lowercase hexadecimal.
-fn revision_of(text: &str) -> String {
+pub(super) fn revision_of(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

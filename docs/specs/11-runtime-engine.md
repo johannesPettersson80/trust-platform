@@ -7158,8 +7158,9 @@ retain their distinct persistence targets. Structured JSON fields are parsed
 and normalized before any write. Saves are serialized in user-action order,
 use the current revision/version precondition, and dispatch the matching
 runtime- or I/O-config-updated event only after a successful write. A parse,
-authorization, conflict, transport, or backend failure is shown as a failure
-and must not be reported as saved. After a save of its canvas or of a
+authorization, conflict, transport, or backend failure is shown as a failure,
+with the refusal's message where the server gives one, and must not be reported
+as saved. After a save of its canvas or of a
 communication link fails, Hardware reads the runtime and I/O configuration
 again, so that it shows what is stored and its next save names the stored
 version.
@@ -8556,7 +8557,10 @@ one over it. The revision is checked before the save's redacted secrets are
 restored from the stored text, so a stale save is a conflict even where they
 could no longer be restored. Saves of one runtime's `io.toml` are made one at a
 time, so of two saves that name the same revision only the first is written. A
-successful save gives the revision that it wrote. Settings and Hardware send the
+save replaces `io.toml` whole: it writes the new text to a temporary file beside
+it and renames that over `io.toml`, so that a stop leaves the old file or the
+whole new one (9 December 2026, from G529b's review: a structured save wrote
+`io.toml` in place). A successful save gives the revision that it wrote. Settings and Hardware send the
 revision that they read and keep the one that a save gives. Hardware's canvas
 and its link editor each keep the revision of the copy that they edit: a save
 from the canvas leaves the link editor's revision as it was, so a later link
@@ -8628,15 +8632,55 @@ the stored drivers of that driver, the first with the first. A save in the
 without a stored driver is new, and enabled. A disabled driver is written as an
 `[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
 driver is written in the `driver` and `params` form. Only enabled drivers are
-checked by their rules, as above. The text route `POST /api/config-ui/io/config`
-writes the drivers that its text holds, so its saves keep an `enabled` where the
-text holds one; the standalone IDE's Settings and Hardware, which build that
-text, read only the `driver` and the inline `drivers` forms, without `enabled`,
-and do not keep it yet (checklist G529b). (8 December 2026, checklist G529: a
+checked by their rules, as above. A save of text through `POST
+/api/config-ui/io/config` writes the drivers that its text holds, so it keeps an
+`enabled` where the text holds one; the standalone IDE's Settings and Hardware's
+canvas save structured drivers, as the paragraphs below describe. (8 December 2026,
+checklist G529: a
 read gave no `enabled` and every save wrote each driver enabled, so a save from
 Hardware or Settings started a disabled driver at the runtime's next start. Its
 review found that a driver saved under an alias of its stored name counted as a
 new driver, and so came back enabled.)
+
+`GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
+configuration as structured drivers, as `GET /api/io/config` gives it for that
+runtime: its secrets redacted and each driver with its `enabled`. A runtime
+without an `io.toml` reads as the default configuration: the safe loopback
+driver in the `driver` form, with no `drivers`. An `io.toml` that is valid TOML
+but not a valid I/O configuration gives `config` as null, and its text can still
+be read and replaced. One that is not valid TOML is refused (400,
+`io_read_failed`) with a message that names no part of it, since its secrets
+cannot be told from the rest of its text, so the read gives neither its text nor
+a revision. `POST /api/config-ui/io/config` takes the
+configuration either as its text, `text`, or as structured drivers, `config`, in
+the form that `POST /api/io/config` takes; a request that gives both or neither
+is refused as malformed (400). A structured save is made as `POST
+/api/ide/io/config` makes one, at the revision that it names and on that
+runtime's own `io.toml`: it keeps each driver's `enabled` and stored secrets,
+and leaves out and checks each driver's values as above.
+
+Settings and Hardware's canvas read and save the I/O configuration as structured
+drivers, and neither parses or writes `io.toml` text for it: in a runtime's IDE
+through `/api/ide/io/config`, and in the standalone IDE through
+`/api/config-ui/io/config` with the ID of the runtime whose configuration they
+show. In the standalone IDE, `/api/ide/io/config` holds the configuration of the
+folder that the IDE serves, which in a workspace of several runtimes no runtime
+reads, so neither tab reads or saves through it there. Choosing the runtime
+that Hardware's canvas shows saves nothing: a change that the canvas holds is
+saved first, to the runtime that it was made on, and the canvas then reads the
+workspace's runtimes again and shows the chosen one as it is stored. (9 December
+2026, from G529b's review: a choice of runtime drew its modules as if each were
+added, so that the canvas saved them, with each module's default values, 220 ms
+later, and a change that the canvas still held when another runtime was chosen
+was lost, since the chosen runtime's modules replaced it before its save.)
+(8 December 2026, checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
+wrote it in JavaScript, keeping only each driver's name and parameters, so each
+save wrote a disabled driver enabled, and Hardware's canvas, which showed a
+runtime's configuration, saved it through `/api/ide/io/config`. Their parser read
+only a single `driver` or a `drivers = [ … ]` list, so for an `io.toml` with
+`[[io.drivers]]` tables, as Devices & Connections writes it, Hardware showed no
+modules and a Settings save replaced the file's drivers with a `simulated` driver
+and the driver that it changed.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

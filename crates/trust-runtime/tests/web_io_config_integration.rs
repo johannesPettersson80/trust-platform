@@ -37,6 +37,8 @@ use web_io_config_integration_support_02::*;
 mod config_ui_io_saves_apply_each_driver;
 #[path = "web_io_config_integration/config_ui_io_saves_name_the_revision.rs"]
 mod config_ui_io_saves_name_the_revision;
+#[path = "web_io_config_integration/config_ui_io_saves_take_drivers.rs"]
+mod config_ui_io_saves_take_drivers;
 #[path = "web_io_config_integration/web_io_config_integration_part_01.rs"]
 mod web_io_config_integration_part_01;
 #[path = "web_io_config_integration/web_io_config_integration_part_02.rs"]
