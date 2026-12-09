@@ -95,21 +95,35 @@ Settings:
   communication link's fields this way and then writes the text with the version that it read, so
   a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten. An MQTT,
   Modbus/TCP or EtherCAT link is a driver of `io.toml`: Hardware saves it through the I/O
-  configuration route, as its canvas saves a module that you add or remove. Only the fields that you
-  change are saved, and a field that you empty takes the driver's default. The route keeps each
+  configuration route. Only the fields that you change are saved, and a field that you empty takes
+  the driver's default. The route keeps each
   driver's `enabled` and stored secrets, and refuses an enabled driver whose values the runtime
   refuses, with the driver's reason.
-- `POST /api/ide/io/edit` changes parameters of one driver of `io.toml` in place. Its body is
-  `{"expected_revision": …, "edit": {"set": {"driver": 1, "name": "modbus-tcp", "params":
-  {"unit_id": 5}}}}`: the driver at that place among the drivers that `GET /api/ide/io/config`
-  lists, the first at 0, with that name. A parameter set to `null` is left out, and one set to the
-  value that it holds stays as written. A table, an array or an array of tables, such as an EtherCAT
-  bus's `[[io.params.modules]]`, is set part by part and keeps its form. Every other line and
-  comment stays; a stale revision is refused as a conflict, and an enabled driver whose values the
-  runtime refuses is refused with the driver's reason. The answer gives the new `revision` and, as
-  `config`, the configuration that a read now gives. Hardware's canvas saves a change of a module's
-  field this way, with every field of that driver that you changed since it read the
-  configuration. The standalone IDE's route is `POST /api/config-ui/io/edit`, with the runtime's
+- `POST /api/ide/io/edit` changes the drivers of `io.toml` in place. Its body is
+  `{"expected_revision": …, "edit": …}` with one of these edits:
+  - `{"set": {"driver": 1, "name": "modbus-tcp", "params": {"unit_id": 5}}}` changes parameters of
+    the driver at that place among the drivers that `GET /api/ide/io/config` lists, the first at 0,
+    with that name. A parameter set to `null` is left out, and one set to the value that it holds
+    stays as written. A table, an array or an array of tables, such as an EtherCAT bus's
+    `[[io.params.modules]]`, is set part by part and keeps its form.
+  - `{"add": {"name": "modbus-tcp"}}` adds a driver of that name after the last one, with the values
+    that `trust-runtime comm schema` gives a new connection. The runtime's own I/O, its `gpio`,
+    `simulated` or `loopback` driver, is added once: where `io.toml` holds one, the add writes
+    nothing. A name that is no I/O driver, such as `opcua`, whose server `runtime.toml` sets, is
+    refused.
+  - `{"remove": {"driver": 1, "name": "modbus-tcp"}}` removes that driver, named as for a `set`. The
+    last driver gives way to the `loopback` driver, since `io.toml` needs one.
+  - `{"replace": {"name": "simulated"}}` puts one driver of that name, with the values of a new
+    connection, in the place of every driver.
+
+  Every other line and comment stays, the safe state among them; a stale revision is refused as a
+  conflict, and an enabled driver whose values the runtime refuses is refused with the driver's
+  reason. The answer gives the new `revision`, as `config` the configuration that a read now gives,
+  and, for an add or a replace, as `driver` the place of its driver. Hardware's canvas saves each of
+  its changes this way: a change of a module's field, with every field of that driver that you
+  changed since it read the configuration; a module that you add from the palette, which then shows
+  what is stored; a module that you remove, which removes its driver with every module of it; and a
+  preset. The standalone IDE's route is `POST /api/config-ui/io/edit`, with the runtime's
   `runtime_id`.
 
 Build/test/validation:

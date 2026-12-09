@@ -225,3 +225,47 @@ fn an_edit_through_the_configuration_route_needs_an_engineer() {
     let io_toml = std::fs::read_to_string(project.join("io.toml")).expect("io.toml");
     assert_eq!(io_toml, TWO_COUPLERS.replace("unit_id = 2", "unit_id = 5"));
 }
+
+/// Specification 11, I/O configuration routes (checklist G524b): the standalone IDE's canvas adds a
+/// module as an edit of the runtime's `io.toml`: an add writes a third coupler after the last and
+/// names its place, 2, and the palette's OPC UA module, which names no I/O driver, is refused with
+/// that reason and writes nothing. Wrong behaviour caught: the configuration route refusing the
+/// edit kind, an add that rewrites the file, and an `opcua` driver written that every later save
+/// refuses.
+#[test]
+fn an_add_through_the_configuration_route_writes_the_driver_after_the_last() {
+    let (base, project) = serve_runtime_a("config-ui-io-add", Some(TWO_COUPLERS));
+    let (status, read) = read(&base);
+    assert_eq!(status, 200, "{read}");
+    let io_toml = || std::fs::read_to_string(project.join("io.toml")).expect("io.toml");
+
+    let (status, answer) = edit(
+        &base,
+        json!({
+            "runtime_id": "runtime-a",
+            "expected_revision": read["revision"],
+            "edit": { "add": { "name": "opcua" } },
+        }),
+    );
+    assert_eq!(status, 400, "{answer}");
+    assert!(
+        answer.to_string().contains("`opcua` is not an I/O driver"),
+        "{answer}"
+    );
+    assert_eq!(io_toml(), TWO_COUPLERS);
+
+    let (status, answer) = edit(
+        &base,
+        json!({
+            "runtime_id": "runtime-a",
+            "expected_revision": read["revision"],
+            "edit": { "add": { "name": "modbus-tcp" } },
+        }),
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["driver"], json!(2));
+    let written = io_toml();
+    assert!(written.starts_with(TWO_COUPLERS), "{written}");
+    assert_eq!(answer["revision"], json!(revision_of(&written)));
+    assert_eq!(answer["config"]["drivers"][2]["name"], json!("modbus-tcp"));
+}

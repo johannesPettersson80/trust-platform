@@ -170,3 +170,87 @@ fn an_edit_through_the_ides_route_needs_the_revision_it_read() {
         TWO_COUPLERS
     );
 }
+
+/// Specification 11, I/O configuration routes (checklist G524b): Hardware's canvas adds a module,
+/// removes one and applies a preset as edits through the same route, each at the revision that the
+/// one before gave. An add writes a second coupler of the name after the last driver and names its
+/// place, 2; a remove of the first coupler keeps the second as written and the file's heading; a
+/// preset replaces both with one simulated driver and keeps the safe state. Wrong behaviour caught:
+/// the canvas's former whole save, which merged couplers of one name and dropped the comments, an
+/// add or remove of another driver than the one named, and an edit kind the route refuses.
+#[test]
+fn an_add_a_remove_and_a_preset_through_the_ides_route_change_the_drivers_in_place() {
+    let project = make_project("io-edit-add-remove");
+    std::fs::write(project.join("io.toml"), TWO_COUPLERS).expect("io.toml");
+    let (base, session) = editor(&project);
+    let (status, read) = read_io_config(&base, &session);
+    assert_eq!(status, 200, "{read}");
+    let io_toml = || std::fs::read_to_string(project.join("io.toml")).expect("io.toml");
+
+    let (status, added) = edit(
+        &base,
+        &session,
+        json!({
+            "expected_revision": read["result"]["revision"],
+            "edit": { "add": { "name": "modbus-tcp" } },
+        }),
+    );
+    assert_eq!(status, 200, "{added}");
+    assert_eq!(added["result"]["driver"], json!(2));
+    let written = io_toml();
+    let safe_state = TWO_COUPLERS
+        .find("\n[[io.safe_state]]")
+        .expect("the safe state");
+    assert!(
+        written.starts_with(&TWO_COUPLERS[..safe_state]),
+        "{written}"
+    );
+    assert_eq!(
+        added["result"]["config"]["drivers"][2]["name"],
+        json!("modbus-tcp")
+    );
+    assert_eq!(
+        added["result"]["config"]["drivers"][2]["params"]["address"],
+        json!("127.0.0.1:502")
+    );
+
+    let (status, removed) = edit(
+        &base,
+        &session,
+        json!({
+            "expected_revision": added["result"]["revision"],
+            "edit": { "remove": { "driver": 0, "name": "modbus-tcp" } },
+        }),
+    );
+    assert_eq!(status, 200, "{removed}");
+    let written = io_toml();
+    assert!(
+        written.starts_with(
+            "# Line A field devices\n\n# The capping station's coupler, out of service\n\
+             [[io.drivers]]\nname = \"modbus-tcp\"\nenabled = false\n"
+        ),
+        "{written}"
+    );
+    assert!(!written.contains("filling"), "{written}");
+
+    let (status, preset) = edit(
+        &base,
+        &session,
+        json!({
+            "expected_revision": removed["result"]["revision"],
+            "edit": { "replace": { "name": "simulated" } },
+        }),
+    );
+    assert_eq!(status, 200, "{preset}");
+    assert_eq!(preset["result"]["driver"], json!(0));
+    let drivers = preset["result"]["config"]["drivers"]
+        .as_array()
+        .expect("drivers");
+    assert_eq!(drivers.len(), 1, "{preset}");
+    assert_eq!(drivers[0]["name"], json!("simulated"));
+    assert!(
+        io_toml().ends_with("[[io.safe_state]]\naddress = \"%QX0.0\"\nvalue = \"FALSE\"\n"),
+        "{}",
+        io_toml()
+    );
+}

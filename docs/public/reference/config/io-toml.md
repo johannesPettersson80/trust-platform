@@ -16,6 +16,15 @@ driver's message, which names the driver first, such as
 names, such as an MQTT driver's certificates: `trust-runtime validate` and the
 runtime's start read them where the runtime runs.
 
+The Hardware tab's canvas changes the file in place: a change of a module's
+field, a module that you add or remove, and a preset change only their driver,
+and every other line and comment stays. A module that you add starts with the
+values that `trust-runtime comm schema` gives a new connection, as Devices &
+Connections shows one; the runtime's own `gpio`, `simulated` or `loopback`
+driver is added once. Removing a module removes its driver, with every module
+that shows it, and removing the last driver leaves the `loopback` driver, since
+the file needs one.
+
 ## Two Supported Shapes
 
 ### `[io]`

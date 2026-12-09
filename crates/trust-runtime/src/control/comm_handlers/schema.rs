@@ -9,10 +9,13 @@ use super::{ControlResponse, ControlState};
 
 mod fields;
 mod picker;
+mod starting;
 
 #[cfg(test)]
 #[path = "schema/contract_tests.rs"]
 mod contract_tests;
+
+pub(super) use starting::starting_params;
 
 use fields::{
     ads_fields, ads_server_fields, discovery_fields, ethercat_fields, gpio_fields, loopback_fields,

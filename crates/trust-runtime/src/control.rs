@@ -564,6 +564,16 @@ pub(crate) fn communication_probe_value_port(
     comm_handlers::comm_test_probe_value(protocol, params)
 }
 
+/// The parameters of a new I/O driver `driver`, a canonical name of the driver registry, in the
+/// order of the form's fields, as the communication schema gives a new connection of its protocol
+/// and Devices & Connections' add form shows one (specification 11, I/O configuration routes).
+/// `None` where the schema has no I/O protocol for it.
+pub(crate) fn io_driver_starting_params_port(
+    driver: &str,
+) -> Option<Vec<(String, serde_json::Value)>> {
+    comm_handlers::io_driver_starting_params(driver)
+}
+
 pub(crate) fn dispatch_web_control_request_port(
     mut payload: serde_json::Value,
     state: &ControlState,

@@ -145,6 +145,13 @@ pub(super) fn comm_test_probe_value(
     probe::probe_value(protocol, params)
 }
 
+/// The parameters of a new I/O driver `driver`, a canonical name of the driver registry, in the
+/// order of the form's fields, as the communication schema gives a new connection of its protocol.
+/// `None` where the schema has no I/O protocol for it.
+pub(super) fn io_driver_starting_params(driver: &str) -> Option<Vec<(String, serde_json::Value)>> {
+    schema::starting_params(driver)
+}
+
 pub(super) fn audit_details_for_comm_request(
     kind: &str,
     params: Option<&serde_json::Value>,

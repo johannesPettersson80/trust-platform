@@ -65,11 +65,13 @@ const HW_ICON_PATHS = Object.freeze({
 const HW_ICON_CACHE = new Map();
 const HW_NODE_CARD_CACHE = new Map();
 
+// Each preset puts its driver in the place of every driver of io.toml (specification 11, I/O
+// configuration routes).
 const HW_PRESETS = [
-  { label: "Raspberry Pi GPIO", driver: "gpio", modules: [{ type: "cpu" }, { type: "di-8", driver: "gpio" }, { type: "do-8", driver: "gpio" }] },
-  { label: "Modbus TCP", driver: "modbus-tcp", modules: [{ type: "cpu" }, { type: "modbus-tcp" }] },
-  { label: "EtherCAT", driver: "ethercat", modules: [{ type: "cpu" }, { type: "ethercat" }] },
-  { label: "Simulated", driver: "simulated", modules: [{ type: "cpu" }, { type: "di-8", driver: "simulated" }, { type: "do-8", driver: "simulated" }] },
+  { label: "Raspberry Pi GPIO", driver: "gpio" },
+  { label: "Modbus TCP", driver: "modbus-tcp" },
+  { label: "EtherCAT", driver: "ethercat" },
+  { label: "Simulated", driver: "simulated" },
 ];
 
 const HW_COMM_DRIVERS = new Set([
@@ -1084,17 +1086,14 @@ const hwState = {
   // editor edits the runtime model's own copy, which keeps the revision it was read at.
   ioRevision: null,
   runtimeCommEntries: [],
-  persistTimer: null,
-  persistInFlight: false,
-  persistQueued: false,
-  // Settles when the save under way ends; null while none is.
-  persistDone: null,
-  lastPersistFingerprint: "",
-  // Settles when the field edits under way have been saved; null before the first.
+  // Settles when the edits under way have been saved; null before the first.
   ioEdits: null,
-  // Counts the canvas's drawings and its failed edits: an edit or a save made before one is not
-  // saved, and the answer to one does not change what the canvas holds.
+  // Counts the canvas's drawings and its failed edits: an edit made before one is not saved, and
+  // the answer to one does not change what the canvas holds.
   ioEditGeneration: 0,
+  // Counts the edits under way after which the canvas reads the configuration again, a remove's and
+  // a preset's: a change made before that read is of modules that it replaces.
+  ioRereads: 0,
   // The fields of each stored driver, by its place, that the user changed since the canvas read the
   // configuration; each edit of the driver sends them all.
   ioEditedParams: new Map(),
@@ -1286,7 +1285,7 @@ function renderHardwarePalette() {
         <span class="hw-palette-title">${escapeHtml(item.label)}</span>
         ${meta ? `<span class="hw-palette-meta">${escapeHtml(meta)}</span>` : ""}
       </span>`;
-      btn.addEventListener("dblclick", () => hwAddModule(item));
+      btn.addEventListener("dblclick", () => hwAddPaletteModule(item));
       btn.addEventListener("dragstart", (e) => {
         e.dataTransfer.setData("text/plain", JSON.stringify(item));
         e.dataTransfer.effectAllowed = "copy";
@@ -2092,42 +2091,6 @@ function hwModuleNodeType(def) {
   return "input";
 }
 
-function hwDefaultParams(driver) {
-  switch (driver) {
-    case "modbus-tcp":
-      return { address: "127.0.0.1:502", unit_id: 1, input_start: 0, output_start: 0, timeout_ms: 500, on_error: "fault" };
-    case "mqtt":
-      return {
-        broker: "127.0.0.1:1883",
-        client_id: "",
-        topic_in: "trust/io/in",
-        topic_out: "trust/io/out",
-        username: "",
-        password: "",
-        tls: false,
-        allow_insecure_remote: false,
-        reconnect_ms: 500,
-        keep_alive_s: 5,
-      };
-    case "gpio":
-      return { backend: "libgpiod", chip: "/dev/gpiochip0", sysfs_base: "/sys/class/gpio", inputs: [], outputs: [] };
-    case "ethercat":
-      return {
-        adapter: "mock",
-        timeout_ms: 250,
-        cycle_warn_ms: 5,
-        on_error: "fault",
-        modules: [],
-        mock_inputs: [],
-        mock_latency_ms: 0,
-        mock_fail_read: false,
-        mock_fail_write: false,
-      };
-    default:
-      return {};
-  }
-}
-
 function hwAddModule(paletteDef, position) {
   if (!hwState.cy) return;
   const def = paletteDef || {};
@@ -2142,9 +2105,9 @@ function hwAddModule(paletteDef, position) {
     ? def.addresses.slice()
     : (direction ? hwAllocateAddresses(direction, channels) : []);
   const driver = def.driver || null;
-  const params = driver
-    ? { ...hwDefaultParams(driver), ...(def.params && typeof def.params === "object" ? def.params : {}) }
-    : (def.params && typeof def.params === "object" ? { ...def.params } : {});
+  // The values that the driver holds: those that the canvas read, or, for a module added on the
+  // canvas, those that the runtime stored once its add is saved.
+  const params = def.params && typeof def.params === "object" ? { ...def.params } : {};
 
   const mod = {
     id,
@@ -2158,9 +2121,14 @@ function hwAddModule(paletteDef, position) {
     addresses,
     params,
     // The stored driver that the module shows: its place among the drivers that the canvas read
-    // and its name as read; none for a module added on the canvas.
+    // and its name as read; for a module added on the canvas, those that the answer to its add
+    // names.
     driverIndex: Number.isInteger(def.driverIndex) ? def.driverIndex : null,
     driverName: typeof def.driverName === "string" ? def.driverName : null,
+    // An EtherCAT bus's slice: its model and slot among the bus's modules. It shows the bus's fields.
+    slice: def.slice && typeof def.slice === "object" ? { ...def.slice } : null,
+    // Whether its add is being saved.
+    adding: false,
   };
   hwState.modules.push(mod);
 
@@ -2224,11 +2192,97 @@ function hwAddModule(paletteDef, position) {
   hwRenderSummary();
   hwRenderDriverCards();
   hwUpdateEmptyState();
-  hwQueuePersistIoConfig();
   return mod;
 }
 
-function hwRemoveModule(moduleId) {
+// The palette's module `def`, dropped on the canvas or double-clicked: an `add` of its driver, which
+// the runtime writes after the last driver of io.toml with the values of a new connection, or, for
+// the runtime's own I/O driver that io.toml holds already, names. The module then shows the driver
+// as the runtime stored it; a module whose add is not saved leaves the canvas. The CPU names no
+// driver and is only drawn (specification 11, I/O configuration routes).
+function hwAddPaletteModule(def, position) {
+  if (hwRereadRefuses("add the module")) return;
+  const mod = hwAddModule(def, position);
+  if (!mod?.driver) return;
+  mod.adding = true;
+  void hwQueueIoEdit({ add: { name: mod.driver } }, {
+    saved: (result) => hwShowAddedDriver(mod, result),
+    unsaved: () => hwRemoveModuleCard(mod.id),
+  });
+}
+
+// Shows on the module `mod` the driver that the answer `result` to its add names. Where another
+// module shows that driver already, as for the runtime's own I/O driver that io.toml held, the canvas
+// shows that module in its place.
+function hwShowAddedDriver(mod, result) {
+  mod.adding = false;
+  const place = result?.driver;
+  const driver = Number.isInteger(place) ? result?.config?.drivers?.[place] : null;
+  if (!driver || typeof driver !== "object") {
+    // An answer that names no driver: the canvas shows what is stored.
+    void hwHydrateFromProjectConfig(true);
+    return;
+  }
+  const shown = hwState.modules.find((entry) => entry !== mod && entry.driverIndex === place);
+  if (shown) {
+    hwRemoveModuleCard(mod.id);
+    hwSelectModule(shown);
+    if (typeof showIdeToast === "function") {
+      showIdeToast(`io.toml holds the ${driver.name} driver already: Hardware shows it.`);
+    }
+    return;
+  }
+  mod.driverIndex = place;
+  mod.driverName = String(driver.name || "");
+  mod.params = driver.params && typeof driver.params === "object" ? { ...driver.params } : {};
+  hwRenderDriverCards();
+  if (hwState.selectedModuleId === mod.id) {
+    hwRenderPropertyPanel(mod);
+  }
+}
+
+// Removes the driver that the module `mod` shows, with every module of it, as the inspector's action
+// names: a `remove` of that driver, which keeps every other line of io.toml and, for its last driver,
+// writes the loopback driver in its place. The canvas then reads the configuration again
+// (specification 11, I/O configuration routes).
+function hwRemoveDriverOf(mod) {
+  if (hwRereadRefuses("remove the module")) return;
+  if (mod.adding) {
+    if (typeof showIdeToast === "function") {
+      showIdeToast("Hardware is saving the module: remove it once it is saved.", "warn");
+    }
+    return;
+  }
+  if (!Number.isInteger(mod.driverIndex)) {
+    hwRemoveModuleCard(mod.id);
+    return;
+  }
+  const place = mod.driverIndex;
+  for (const entry of hwState.modules.filter((m) => m.driverIndex === place)) {
+    hwRemoveModuleCard(entry.id);
+  }
+  void hwQueueIoEdit({ remove: { driver: place, name: mod.driverName } }, { reread: true });
+}
+
+// Selects the module `mod` on the canvas and shows it in the inspector, which opens: the canvas draws
+// the runtime's links, not the modules that it read, so the inspector is where the module shows.
+function hwSelectModule(mod) {
+  hwState.selectedModuleId = mod.id;
+  if (hwState.cy) {
+    hwState.cy.elements("node").unselect();
+    const node = hwState.cy.getElementById(mod.id);
+    if (node.length) node.select();
+  }
+  if (hwState.inspectorCollapsed) {
+    // Opening the inspector renders the selected module's panel.
+    hwSetInspectorCollapsed(false);
+  } else {
+    hwRenderPropertyPanel(mod);
+  }
+}
+
+// Takes the module `moduleId` off the canvas; nothing is saved.
+function hwRemoveModuleCard(moduleId) {
   const idx = hwState.modules.findIndex((m) => m.id === moduleId);
   if (idx < 0) return;
   hwState.modules.splice(idx, 1);
@@ -2247,7 +2301,6 @@ function hwRemoveModule(moduleId) {
   hwRenderSummary();
   hwRenderDriverCards();
   hwUpdateEmptyState();
-  hwQueuePersistIoConfig();
 }
 
 // ── Cytoscape Canvas ───────────────────────────────────
@@ -2389,7 +2442,8 @@ function hwInitCanvas() {
         y: (e.clientY - rect.top),
       };
       const rendered = hwState.cy.renderer().projectIntoViewport(pos.x, pos.y);
-      hwAddModule(data, { x: rendered[0], y: rendered[1] });
+      const def = hwFindPaletteDef(data?.type);
+      if (def) hwAddPaletteModule(def, { x: rendered[0], y: rendered[1] });
     } catch {
       // Ignore invalid drops
     }
@@ -2442,34 +2496,12 @@ function hwRenderPresets() {
   }
 }
 
+// The preset `preset`: a `replace` that puts its driver, with the values of a new connection, in the
+// place of every driver of io.toml, the comments and the safe state kept. The canvas then reads the
+// configuration again (specification 11, I/O configuration routes).
 function hwApplyPreset(preset) {
-  hwResetModules();
-  hwState.lastIoConfig = null;
-  hwState.runtimeCommEntries = [];
-
-  for (const spec of preset.modules) {
-    const def = hwFindPaletteDef(spec.type);
-    if (def) {
-      const merged = { ...def };
-      if (spec.driver) merged.driver = spec.driver;
-      hwAddModule(merged);
-    }
-  }
-
-  if (hwState.cy) {
-    const layout = hwState.cy.layout({
-      name: "grid",
-      rows: 1,
-      padding: 56,
-    });
-    hwRunLayout(layout);
-    hwScheduleCanvasRelayout({ padding: 32 });
-  }
-  hwState.hydratedProject = null;
-  hwRenderSummary();
-  hwRenderDriverCards();
-  hwRenderPropertyPanel(null);
-  hwQueuePersistIoConfig();
+  if (hwRereadRefuses("choose the preset")) return;
+  void hwQueueIoEdit({ replace: { name: preset.driver } }, { reread: true });
 }
 
 function hwResetModules() {
@@ -2762,13 +2794,15 @@ function hwDriverModulesFromConfig(driverConfig, fullConfig) {
       const channels = Number(mod?.channels) > 0 ? Number(mod.channels) : (/008/.test(model) ? 8 : 4);
       const type = hwPickDigitalType(direction, channels);
       const palette = hwFindPaletteDef(type) || {};
+      // The slice shows its model and slot, and the bus's fields as the driver holds them.
       modules.push({
         type,
         label: model,
         driver: "ethercat",
         direction: palette.direction || direction,
         channels,
-        params: { model, slot: mod?.slot },
+        params,
+        slice: { model, slot: mod?.slot ?? null },
         preserveLabel: true,
       });
     }
@@ -2914,19 +2948,6 @@ function hwResolveIoDrivers(config) {
   return Array.isArray(config?.drivers) ? config.drivers : [];
 }
 
-// The read configuration `config` as the canvas compares it with its next save of the whole
-// configuration, which it skips where the two are the same.
-function hwIoConfigFingerprint(config) {
-  return JSON.stringify({
-    drivers: hwResolveIoDrivers(config).map((driver) => ({
-      name: String(driver.name || "").trim().toLowerCase(),
-      params: (driver.params && typeof driver.params === "object") ? driver.params : {},
-    })),
-    safe_state: Array.isArray(config?.safe_state) ? config.safe_state : [],
-    use_system_io: !!config?.use_system_io,
-  });
-}
-
 function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
   if (!hwState.cy) return;
   const drivers = hwResolveIoDrivers(config);
@@ -2938,18 +2959,13 @@ function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
   hwState.ioEditedParams = new Map();
   hwState.lastIoConfig = config || null;
   hwState.runtimeCommEntries = runtimeEntries;
-  hwState.lastPersistFingerprint = hwIoConfigFingerprint(config);
 
   const cpu = hwFindPaletteDef("cpu");
   if (cpu) hwAddModule(cpu);
 
-  const moduleKeys = new Set();
+  // Every driver, several of one name too, with every module of it.
   for (const [driverIndex, driver] of drivers.entries()) {
-    const derived = hwDriverModulesFromConfig(driver, config);
-    for (const moduleDef of derived) {
-      const key = `${String(moduleDef.driver || "none").toLowerCase()}:${String(moduleDef.label || moduleDef.type || "")}`;
-      if (moduleKeys.has(key)) continue;
-      moduleKeys.add(key);
+    for (const moduleDef of hwDriverModulesFromConfig(driver, config)) {
       // The driver that the module shows, so that a change of its fields edits that driver.
       hwAddModule({ ...moduleDef, driverIndex, driverName: String(driver.name || "") });
     }
@@ -4243,11 +4259,11 @@ async function hwSaveFabricEdge(meta) {
       if (!driver || typeof driver !== "object") {
         throw new Error("Driver index out of date, reload and retry");
       }
-      // The link is a driver of the runtime's io.toml, saved through Rust's I/O configuration route
-      // as Hardware's canvas saves: the drivers and the safe state as the read gave them, each with
-      // its `enabled` and its secrets' markers, and this driver with the editor's fields. Rust keeps
-      // the stored secrets, checks each enabled driver and writes at the revision that the editor
-      // read (specification 11, I/O configuration routes).
+      // The link is a driver of the runtime's io.toml, saved through Rust's I/O configuration route:
+      // the drivers and the safe state as the read gave them, each with its `enabled` and its
+      // secrets' markers, and this driver with the editor's fields. Rust keeps the stored secrets,
+      // checks each enabled driver and writes at the revision that the editor read (specification
+      // 11, I/O configuration routes).
       const params = hwIoLinkParams(kind, driver.params);
       const configuration = {
         drivers: drivers.map((entry, index) => (index === meta.driverIndex ? { ...entry, params } : entry)),
@@ -4256,7 +4272,7 @@ async function hwSaveFabricEdge(meta) {
       const result = await hwSaveWorkspaceIoConfig(configuration, model.ioRevision, runtimeId);
       // The link's copy holds what it saved at the revision that the save gave, also while the read
       // below waits for one under way, and Settings reads the configuration again before it next
-      // shows it, as after a save of the canvas (specification 11, I/O configuration routes).
+      // shows it, as after an edit of the canvas (specification 11, I/O configuration routes).
       model.ioConfig = { ...model.ioConfig, ...configuration };
       model.ioRevision = result?.revision ? String(result.revision) : null;
       document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
@@ -4544,94 +4560,10 @@ async function hwCreateRuntimeCloudLink(sourceRuntimeId, targetRuntimeId, prefer
   }
 }
 
-function hwNormalizeSafeStateValue(value) {
-  if (value === true) return "TRUE";
-  if (value === false) return "FALSE";
-  const text = String(value || "").trim().toLowerCase();
-  if (text === "true") return "TRUE";
-  if (text === "false") return "FALSE";
-  const typed = String(value || "").trim().match(/^[A-Za-z_][A-Za-z0-9_]*\(([-+]?\d+)\)$/);
-  if (typed) return typed[1];
-  return String(value || "FALSE");
-}
-
-function hwBuildPersistableModules() {
-  return hwState.modules.filter((mod) => {
-    if (!mod || !mod.driver) return false;
-    if (mod.paletteType === "cpu") return false;
-    if (String(mod.paletteType || "").startsWith("runtime-")) return false;
-    return true;
-  });
-}
-
-function hwBuildIoConfigPayload() {
-  const modules = hwBuildPersistableModules();
-  const grouped = new Map();
-
-  for (const mod of modules) {
-    const name = String(mod.driver || "").trim().toLowerCase();
-    if (!name) continue;
-    if (!grouped.has(name)) {
-      grouped.set(name, {
-        name,
-        params: (mod.params && typeof mod.params === "object") ? { ...mod.params } : {},
-      });
-    }
-  }
-
-  let drivers = Array.from(grouped.values());
-  if (drivers.length === 0) {
-    if (Array.isArray(hwState.lastIoConfig?.drivers) && hwState.lastIoConfig.drivers.length > 0) {
-      drivers = hwState.lastIoConfig.drivers.map((driver) => ({
-        name: String(driver.name || "").trim().toLowerCase() || "simulated",
-        params: (driver.params && typeof driver.params === "object") ? { ...driver.params } : {},
-      }));
-    } else {
-      drivers = [{
-        name: String(hwState.lastIoConfig?.driver || "simulated").trim().toLowerCase(),
-        params: (hwState.lastIoConfig?.params && typeof hwState.lastIoConfig.params === "object")
-          ? { ...hwState.lastIoConfig.params }
-          : {},
-      }];
-    }
-  }
-
-  const safeStateByAddress = new Map();
-  const priorSafeState = Array.isArray(hwState.lastIoConfig?.safe_state)
-    ? hwState.lastIoConfig.safe_state
-    : [];
-  for (const entry of priorSafeState) {
-    const address = String(entry?.address || "").trim();
-    if (!address) continue;
-    safeStateByAddress.set(address, hwNormalizeSafeStateValue(entry?.value));
-  }
-  for (const mod of modules) {
-    if (mod.direction !== "output") continue;
-    for (const address of (mod.addresses || [])) {
-      const key = String(address || "").trim();
-      if (!key) continue;
-      if (!safeStateByAddress.has(key)) {
-        safeStateByAddress.set(key, "FALSE");
-      }
-    }
-  }
-
-  const safe_state = Array.from(safeStateByAddress.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([address, value]) => ({ address, value }));
-  const useSystemIo = !!hwState.lastIoConfig?.use_system_io;
-
-  return {
-    drivers,
-    safe_state,
-    use_system_io: useSystemIo,
-  };
-}
-
-// Saves the canvas's I/O configuration as structured drivers with the revision of io.toml that
-// Hardware read; the runtime refuses a save that names none or a stale one. In the standalone IDE it
-// is the io.toml of the runtime that the canvas shows, saved through the configuration route; the
-// IDE's own route holds the configuration of the folder that the IDE serves (specification 11, I/O
+// Saves `payload`, the link editor's I/O configuration of structured drivers, with the revision of
+// io.toml that it read; the runtime refuses a save that names none or a stale one. In the standalone
+// IDE it is the io.toml of the runtime `runtimeId`, saved through the configuration route; the IDE's
+// own route holds the configuration of the folder that the IDE serves (specification 11, I/O
 // configuration routes).
 async function hwSaveWorkspaceIoConfig(payload, expectedRevision, runtimeId = hwState.activeRuntimeId) {
   if (typeof state === "object" && state && state.standaloneMode) {
@@ -4654,10 +4586,11 @@ async function hwSaveWorkspaceIoConfig(payload, expectedRevision, runtimeId = hw
   });
 }
 
-// Saves `edit`, an edit of one driver of the configuration that the canvas read, after the saves
-// before it, at the revision that the canvas holds: the runtime changes those parameters of that
-// driver in io.toml, in place, and every other line stays (specification 11, I/O configuration
-// routes). In the standalone IDE it edits the runtime's io.toml through the configuration route.
+// Saves `edit`, an edit of the drivers of the configuration that the canvas read, at the revision
+// that the canvas holds: a field of one driver set, a driver added or removed, or every driver
+// replaced by one. The runtime changes io.toml in place, and every other line stays (specification
+// 11, I/O configuration routes). In the standalone IDE it edits the runtime's io.toml through the
+// configuration route.
 async function hwSaveIoEdit(edit, expectedRevision, runtimeId) {
   if (typeof state === "object" && state && state.standaloneMode) {
     return await apiJson("/api/config-ui/io/edit", {
@@ -4679,150 +4612,90 @@ async function hwSaveIoEdit(edit, expectedRevision, runtimeId) {
   });
 }
 
-// Queues the edit `edit` of a field behind the saves before it, in the order of the user's changes.
-// After an edit that failed or got no answer, the canvas reads the configuration again at once, so
-// that it shows what is stored, and the edits queued before that read are not saved; nor are those
-// queued before the canvas was drawn again for another reason.
-function hwQueueIoEdit(edit) {
+// Whether a change is refused because the canvas reads the configuration again, for this runtime or
+// the one chosen, or will once the edits under way that end in a read are saved: the change would be
+// of modules that the read replaces, so it is not saved, and the canvas says when to make it (`what`).
+function hwRereadRefuses(what) {
+  if (!hwState.hydrating && hwState.ioRereads === 0) return false;
+  if (typeof showIdeToast === "function") {
+    showIdeToast(`Hardware is reading the I/O configuration again: ${what} once it shows.`, "warn");
+  }
+  return true;
+}
+
+// Queues `edit` behind the edits before it, in the order of the user's changes. `options.saved`
+// takes the runtime's answer once the edit is saved, before the next edit is sent; with
+// `options.reread` the canvas then reads the configuration again. After an edit that failed or got
+// no answer, the canvas reads the configuration again at once, so that it shows what is stored, and
+// the edits queued before that read are not saved; nor are those queued before the canvas was drawn
+// again for another reason. `options.unsaved` runs for an edit that is not saved. A saved edit that
+// the canvas fails to show is not a failed save: the canvas reads the configuration again.
+function hwQueueIoEdit(edit, options = {}) {
   const runtimeId = hwState.activeRuntimeId;
   const generation = hwState.ioEditGeneration;
+  if (options.reread) hwState.ioRereads += 1;
   const saving = (hwState.ioEdits || Promise.resolve()).then(async () => {
-    if (generation !== hwState.ioEditGeneration) return;
     try {
-      const result = await hwSaveIoEdit(edit, hwState.ioRevision, runtimeId);
-      // A canvas drawn again meanwhile holds what it read, and that read's revision.
-      if (generation !== hwState.ioEditGeneration) return;
-      hwState.ioRevision = result?.revision ? String(result.revision) : null;
-      // The canvas holds the configuration that a read now gives, as the runtime answered it, for
-      // the whole configuration's next save: an io.toml that the edit wrote is no longer the
-      // system's configuration, which that save would otherwise remove.
-      if (result?.config && typeof result.config === "object") {
-        hwState.lastIoConfig = result.config;
-        hwState.lastPersistFingerprint = hwIoConfigFingerprint(result.config);
+      // An edit queued before the canvas was drawn again is of modules that the drawing replaced.
+      if (generation !== hwState.ioEditGeneration) {
+        if (typeof options.unsaved === "function") options.unsaved();
+        return;
       }
-      document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
-        detail: {
-          source: "hardware",
-        },
-      }));
-    } catch (err) {
-      hwState.ioEditGeneration += 1;
-      if (typeof showIdeToast === "function") {
-        showIdeToast(`Failed to save io.toml: ${err.message || err}`, "error");
-      }
-      // The canvas then shows what is stored, and the next save names its revision. The chain of
-      // edits goes on after a read that failed too, so that a later save is not refused for it.
+      let readAgain = !!options.reread;
       try {
-        await hwHydrateFromProjectConfig(true);
-      } catch (readErr) {
+        const result = await hwSaveIoEdit(edit, hwState.ioRevision, runtimeId);
+        // A canvas drawn again meanwhile holds what it read, and that read's revision.
+        if (generation !== hwState.ioEditGeneration) return;
+        hwState.ioRevision = result?.revision ? String(result.revision) : null;
+        // The canvas holds the configuration that a read now gives, as the runtime answered it.
+        if (result?.config && typeof result.config === "object") {
+          hwState.lastIoConfig = result.config;
+        }
+        if (typeof options.saved === "function") {
+          try {
+            options.saved(result);
+          } catch (showErr) {
+            console.error("Hardware could not show the saved edit", showErr);
+            readAgain = true;
+          }
+        }
+        document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
+          detail: {
+            source: "hardware",
+          },
+        }));
+      } catch (err) {
+        hwState.ioEditGeneration += 1;
+        readAgain = true;
+        if (typeof options.unsaved === "function") options.unsaved();
         if (typeof showIdeToast === "function") {
-          showIdeToast(`Failed to read io.toml: ${readErr.message || readErr}`, "error");
+          showIdeToast(`Failed to save io.toml: ${err.message || err}`, "error");
         }
       }
+      // After a remove or a preset, and after an edit that failed, the canvas shows what is stored,
+      // and the next edit names its revision. The chain of edits goes on after a read that failed
+      // too, so that a later edit is not refused for it.
+      if (readAgain) {
+        try {
+          await hwHydrateFromProjectConfig(true);
+        } catch (readErr) {
+          if (typeof showIdeToast === "function") {
+            showIdeToast(`Failed to read io.toml: ${readErr.message || readErr}`, "error");
+          }
+        }
+      }
+    } finally {
+      if (options.reread) hwState.ioRereads -= 1;
     }
   });
   hwState.ioEdits = saving;
   return saving;
 }
 
-function hwQueuePersistIoConfig() {
-  if (hwState.hydrating) return;
-  if (hwState.persistInFlight) {
-    hwState.persistQueued = true;
-    return;
-  }
-  if (hwState.persistTimer) {
-    clearTimeout(hwState.persistTimer);
-  }
-  hwState.persistTimer = setTimeout(() => {
-    hwState.persistTimer = null;
-    void hwPersistIoConfigNow();
-  }, 220);
-}
-
-async function hwPersistIoConfigNow() {
-  if (hwState.hydrating) return;
-  if (hwState.persistInFlight) {
-    hwState.persistQueued = true;
-    return;
-  }
-
-  const payload = hwBuildIoConfigPayload();
-  const fingerprint = JSON.stringify(payload);
-  if (fingerprint === hwState.lastPersistFingerprint) {
-    return;
-  }
-
-  hwState.persistInFlight = true;
-  hwState.persistQueued = false;
-  let settle = () => {};
-  hwState.persistDone = new Promise((resolve) => {
-    settle = resolve;
-  });
-  try {
-    // The field edits before this save are saved first, and its revision is the one that they give.
-    // After one that failed, or where the canvas has been drawn again meanwhile, it shows what is
-    // stored, so this older copy is not saved.
-    const generation = hwState.ioEditGeneration;
-    await hwState.ioEdits;
-    if (generation !== hwState.ioEditGeneration) return;
-    // The canvas names the revision of the configuration that it shows, and keeps the one that its
-    // save gives. The link editor's copy keeps its own: it does not hold this change, so a save of
-    // it is refused as a conflict rather than writing the older copy over the change (specification
-    // 11, I/O configuration routes).
-    const result = await hwSaveWorkspaceIoConfig(payload, hwState.ioRevision);
-    hwState.ioRevision = result?.revision ? String(result.revision) : null;
-    hwState.lastPersistFingerprint = fingerprint;
-    // The stored drivers may now stand in other places, so the modules' fields are saved with the
-    // whole configuration until the canvas next reads it.
-    for (const mod of hwState.modules) {
-      mod.driverIndex = null;
-    }
-    hwState.lastIoConfig = {
-      ...(hwState.lastIoConfig || {}),
-      driver: payload.drivers[0]?.name || "simulated",
-      params: payload.drivers[0]?.params || {},
-      drivers: payload.drivers,
-      safe_state: payload.safe_state,
-      use_system_io: !!payload.use_system_io,
-    };
-    document.dispatchEvent(new CustomEvent("ide-io-config-updated", {
-      detail: {
-        source: "hardware",
-      },
-    }));
-  } catch (err) {
-    if (typeof showIdeToast === "function") {
-      showIdeToast(`Failed to save io.toml: ${err.message || err}`, "error");
-    }
-    // After a save that failed or got no answer, Hardware reads the configuration again: the
-    // canvas shows what is stored, and the next save names its revision (specification 11, I/O
-    // configuration routes).
-    void hwHydrateFromProjectConfig(true);
-  } finally {
-    hwState.persistInFlight = false;
-    hwState.persistDone = null;
-    settle();
-    if (hwState.persistQueued) {
-      hwState.persistQueued = false;
-      hwQueuePersistIoConfig();
-    }
-  }
-}
-
-// Saves the change that the canvas still holds at once and waits for the saves under way, so that a
-// change made on the canvas goes to the runtime that it was made on before the canvas shows another
-// one (specification 11, Unified Web IDE hardware and settings interaction contract).
-async function hwSaveCanvasChangesNow() {
-  while (hwState.persistTimer || hwState.persistInFlight) {
-    if (hwState.persistTimer) {
-      clearTimeout(hwState.persistTimer);
-      hwState.persistTimer = null;
-      await hwPersistIoConfigNow();
-    } else {
-      await hwState.persistDone;
-    }
-  }
+// Waits for the canvas's edits under way, so that a change made on the canvas goes to the runtime
+// that it was made on before the canvas shows another one (specification 11, Unified Web IDE
+// hardware and settings interaction contract).
+async function hwWaitForCanvasEdits() {
   await hwState.ioEdits;
 }
 
@@ -4831,7 +4704,7 @@ async function hwSaveCanvasChangesNow() {
 // workspace's runtimes again, as it does when it opens, so that drawing the chosen runtime's modules
 // queues no save (specification 11, Unified Web IDE hardware and settings interaction contract).
 async function hwShowRuntime(runtimeId, options) {
-  await hwSaveCanvasChangesNow();
+  await hwWaitForCanvasEdits();
   hwSetActiveRuntimeId(runtimeId, options);
   hwRenderRuntimeSelector();
   await hwHydrateFromProjectConfig(true);
@@ -4868,14 +4741,7 @@ function hwRenderPropertyPanel(mod) {
       btn.addEventListener("click", () => {
         const moduleId = btn.dataset.hwSelect;
         const picked = hwState.modules.find((entry) => entry.id === moduleId);
-        if (!picked) return;
-        hwState.selectedModuleId = picked.id;
-        if (hwState.cy) {
-          hwState.cy.elements("node").unselect();
-          const node = hwState.cy.getElementById(picked.id);
-          if (node.length) node.select();
-        }
-        hwRenderPropertyPanel(picked);
+        if (picked) hwSelectModule(picked);
       });
     });
     return;
@@ -4891,7 +4757,12 @@ function hwRenderPropertyPanel(mod) {
     <div class="hw-prop-stat"><span>Node Type</span><strong>${escapeHtml(mod.nodeType || "--")}</strong></div>
     <div class="hw-prop-stat"><span>Channels</span><strong>${escapeHtml(String(mod.channels || 0))}</strong></div>
     <div class="hw-prop-stat"><span>Addresses</span><strong>${escapeHtml(String(mod.addresses.length))}</strong></div>
+    ${mod.slice ? `<div class="hw-prop-stat"><span>Model</span><strong>${escapeHtml(String(mod.slice.model || "--"))}</strong></div>
+    <div class="hw-prop-stat"><span>Slot</span><strong>${escapeHtml(String(mod.slice.slot ?? "--"))}</strong></div>` : ""}
   </div>`;
+  if (mod.slice) {
+    html += `<p class="muted" style="margin:0 0 10px;font-size:12px">The fields below are the EtherCAT bus's: a change applies to its coupler and every slice.</p>`;
+  }
 
   // Module name
   html += `<div class="field">
@@ -4927,7 +4798,16 @@ function hwRenderPropertyPanel(mod) {
     html += `<button type="button" class="btn ghost" data-hw-action="test-connection" title="${canTestConnection ? "Test connection" : "Go online first to test"}"${canTestConnection ? "" : " disabled"}>Test Connection</button>`;
   }
   if (mod.paletteType !== "cpu") {
-    html += `<button type="button" class="btn ghost" data-hw-action="remove" style="color:var(--danger)">Remove Module</button>`;
+    // The action removes the module's driver: where the driver shows on several modules, it says so
+    // and names them.
+    const cards = Number.isInteger(mod.driverIndex)
+      ? hwState.modules.filter((entry) => entry.driverIndex === mod.driverIndex)
+      : [mod];
+    const driverName = mod.driverName || mod.driver || "";
+    const title = cards.length > 1
+      ? `Removes the ${driverName} driver from io.toml, with its modules: ${cards.map((entry) => entry.label).join(", ")}`
+      : `Removes the ${driverName} driver from io.toml`;
+    html += `<button type="button" class="btn ghost" data-hw-action="remove" title="${escapeAttr(title)}" style="color:var(--danger)">${cards.length > 1 ? "Remove Driver" : "Remove Module"}</button>`;
   }
   html += `</div>`;
 
@@ -4949,7 +4829,7 @@ function hwRenderPropertyPanel(mod) {
   panel.querySelectorAll("[data-hw-action]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const action = e.currentTarget.dataset.hwAction;
-      if (action === "remove") hwRemoveModule(mod.id);
+      if (action === "remove") hwRemoveDriverOf(mod);
       if (action === "open-settings") hwOpenSettingsForModule(mod);
       if (action === "test-connection") hwTestConnection(mod);
     });
@@ -5100,9 +4980,11 @@ function hwUpdateModuleParam(moduleId, param, value) {
   if (!mod || !mod.params) return;
   // The canvas is being drawn again from what is stored, for this runtime or the one chosen, so a
   // field of a module that it replaces is not saved.
-  if (hwState.hydrating) {
+  if (hwRereadRefuses("change the field")) return;
+  // A module whose add is being saved shows its driver once the runtime names it.
+  if (mod.adding) {
     if (typeof showIdeToast === "function") {
-      showIdeToast("Hardware is reading the I/O configuration again: change the field once it shows.", "warn");
+      showIdeToast("Hardware is saving the module: change the field once it is saved.", "warn");
     }
     return;
   }
@@ -5128,10 +5010,8 @@ function hwUpdateModuleParam(moduleId, param, value) {
     }
   }
   hwRenderDriverCards();
-  // A module that shows a stored driver saves its field as an edit of that driver, in place; a
-  // module added on the canvas, or a field changed while the whole configuration is being saved,
-  // is saved with the whole configuration.
-  if (Number.isInteger(mod.driverIndex) && !hwState.persistTimer && !hwState.persistInFlight) {
+  // The field is saved as an edit of the driver that the module shows, in place.
+  if (Number.isInteger(mod.driverIndex)) {
     // Every field of the driver that the user changed since the canvas read the configuration goes
     // with the edit, its value now or null where it is emptied, so that a password typed before
     // goes with a change of its broker or user name, which the runtime checks together.
@@ -5143,8 +5023,6 @@ function hwUpdateModuleParam(moduleId, param, value) {
       params[name] = Object.prototype.hasOwnProperty.call(mod.params, name) ? mod.params[name] : null;
     }
     void hwQueueIoEdit({ set: { driver: mod.driverIndex, name: mod.driverName, params } });
-  } else {
-    hwQueuePersistIoConfig();
   }
   if (hwState.selectedModuleId === moduleId) {
     hwRenderPropertyPanel(mod);

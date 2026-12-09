@@ -29,6 +29,7 @@ use crate::watchdog::{FaultPolicy, HangAction, RetainMode, WatchdogAction, Watch
 pub mod fleet_manifest;
 mod identify;
 mod io_driver_edit;
+mod io_driver_list_edit;
 mod key_edit;
 mod key_removal;
 mod parser;
@@ -37,6 +38,7 @@ pub mod workspace_projects;
 
 pub use identify::IdentifyOutputConfig;
 pub(crate) use io_driver_edit::set_io_driver_params;
+pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
 pub use parser::ControlMode;

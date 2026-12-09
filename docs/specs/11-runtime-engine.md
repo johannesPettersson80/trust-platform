@@ -8697,47 +8697,79 @@ new driver, and so came back enabled.)
 
 `POST /api/ide/io/edit`, and in the standalone IDE `POST
 /api/config-ui/io/edit` with the `runtime_id` of the runtime whose `io.toml` it
-changes, change parameters of one driver of `io.toml` in place. The request is
-`{"expected_revision": <revision>, "edit": {"set": {"driver": <place>, "name":
-<name>, "params": {<parameter>: <value>, …}}}}`. The driver is the one at that
-place among the drivers that a read lists, the first at 0, and it must have
-that name as the driver registry reads it; otherwise the edit is refused (400)
-and nothing is written. Each parameter that the edit names is set to its value,
-a JSON string, number, boolean, array or object, and a parameter whose value is
-`null` is left out; an edit that names no parameter is refused. A parameter set
-to the value that it holds stays as it is written, so that `unit_id = 0x02`
-stays so for 2. A table, an array or an array of tables is set part by part:
-each part that keeps its value stays as it is written, a key that is added is
-written after the keys of its table, an entry that is added after the last
-entry of its array and laid out as that entry is, a table with a header of its
-own stays one where its value is an object, and an array of tables, such as an
-EtherCAT driver's `[[io.params.modules]]`, stays one where its value is an
-array of objects; a value of another kind takes the place of such a table in
-the table around it. A parameter that is added is an inline value, an object an
-inline table, and an inline table is laid out again, `{ a = 1, b = 2 }`, only
-where it gains or loses a key. Every other part of `io.toml` stays as it is
-written: its comments, the other drivers, the driver's other parameters, the
-order and form of each, each driver's name as written, so that a `loopback`
-driver stays `loopback`, its `enabled`, and the safe state. An edit is made as
-a save through these routes is made: one at a time, at the revision that it
-names, and refused as a conflict that names the current revision where that
-revision is stale. A secret-valued parameter that it sets is the new secret,
-and one that it leaves as `<redacted>` keeps the stored secret, by the rules
-above, so that an edit which changes an MQTT driver's broker or user name keeps
-no stored password. The empty optional values are then left out, each enabled
-driver is checked by its rules, and `io.toml` is replaced whole through a
-renamed temporary file, within the file limit. Where the project has no
-`io.toml`, the edit starts from the configuration that a read through the same
-route gives, and writes it with the edit as the project's `io.toml`: in a
-runtime's IDE the system's or the default; the standalone IDE's read lists no
-driver then, so that there is no driver to edit. A successful edit gives the
-revision that it wrote and, as `config`, the configuration that a read of the
-written text gives, its secrets redacted. (9 December 2026, checklist G524:
-Hardware's canvas saved a change of one field as the whole configuration
-rebuilt from its modules, which kept one driver of each name, so that a field
-changed on one of two Modbus/TCP devices removed the other; it also wrote each
-module's default values, saved a `loopback` driver as `simulated`, and dropped
-the comments of `io.toml`.)
+changes, change the drivers of `io.toml` in place. The request is
+`{"expected_revision": <revision>, "edit": <edit>}`, with one of these edits:
+
+- `{"set": {"driver": <place>, "name": <name>, "params": {<parameter>: <value>,
+  …}}}` changes parameters of one driver. The driver is the one at that place
+  among the drivers that a read lists, the first at 0, and it must have that
+  name as the driver registry reads it; otherwise the edit is refused (400) and
+  nothing is written. Each parameter that the edit names is set to its value, a
+  JSON string, number, boolean, array or object, and a parameter whose value is
+  `null` is left out; an edit that names no parameter is refused. A parameter
+  set to the value that it holds stays as it is written, so that
+  `unit_id = 0x02` stays so for 2. A table, an array or an array of tables is
+  set part by part: each part that keeps its value stays as it is written, a key
+  that is added is written after the keys of its table, an entry that is added
+  after the last entry of its array and laid out as that entry is, a table with
+  a header of its own stays one where its value is an object, and an array of
+  tables, such as an EtherCAT driver's `[[io.params.modules]]`, stays one where
+  its value is an array of objects; a value of another kind takes the place of
+  such a table in the table around it. A parameter that is added is an inline
+  value, an object an inline table, and an inline table is laid out again,
+  `{ a = 1, b = 2 }`, only where it gains or loses a key.
+- `{"add": {"name": <name>}}` adds a driver of that name after the last
+  driver, enabled, with the values that the communication schema gives a new
+  connection of its protocol (`trust-runtime comm schema`): the default of each
+  field that the schema shows while the fields hold their defaults, as Devices &
+  Connections' add form shows a new connection. A name that the driver
+  registry does not know, or that names no protocol of the schema, is refused
+  (400). A file of the `driver` and `params` form then holds its driver and the
+  new one as `[[io.drivers]]` entries. The runtime's own I/O, its `gpio`,
+  `simulated` or `loopback` driver, is added once: where a driver of that name
+  is stored, enabled or not, the add writes nothing, since a second one would
+  claim the same pins or addresses. The answer names, as `driver`, the place of
+  the driver that was added, or of the stored one.
+- `{"remove": {"driver": <place>, "name": <name>}}` removes the driver at that
+  place, named as for a `set`. `io.toml` needs a driver, so the last driver
+  gives way to the loopback driver without parameters, the configuration that a
+  runtime without an `io.toml` reads.
+- `{"replace": {"name": <name>}}` replaces every driver with one driver of that
+  name, with the values that an `add` gives it, in the form that the file
+  holds.
+
+Every other part of `io.toml` stays as it is written: its comments, the other
+drivers, the driver's other parameters, the order and form of each, each
+driver's name as written, so that a `loopback` driver stays `loopback`, its
+`enabled`, and the safe state. An edit is made as a save through these routes is
+made: one at a time, at the revision that it names, and refused as a conflict
+that names the current revision where that revision is stale. In a `set`, a
+secret-valued parameter that it sets is the new secret, and one that it leaves
+as `<redacted>` keeps the stored secret, by the rules above, so that an edit
+which changes an MQTT driver's broker or user name keeps no stored password; the
+drivers' empty optional values are then left out, as a save leaves them out. An
+`add`, a `remove` and a `replace` take no value of a stored driver from the
+caller: each driver that stays keeps its parameters as written, its secrets and
+an empty `client_id` among them, at whatever place the edit moves it to, and a
+new driver is written without the empty optional values among the values that it
+starts with, as a save writes a form's new driver. Each enabled driver is then
+checked by its rules, and `io.toml` is replaced whole through a renamed
+temporary file, within the file limit. Where the project has no `io.toml`, the
+edit starts from the configuration that a read through the same route gives, and
+writes it with the edit as the project's `io.toml`: in a runtime's IDE the
+system's or the default; the standalone IDE's read lists no driver then, so that
+there is no driver to set or remove, and an add or a replace writes its driver
+alone. A successful edit gives the revision that it wrote and, as `config`, the
+configuration that a read of the written text gives, its secrets redacted; an
+add that writes nothing gives those of the text that it read. (9 December 2026,
+checklist G524: Hardware's canvas saved a change of one field as the whole
+configuration rebuilt from its modules, which kept one driver of each name, so
+that a field changed on one of two Modbus/TCP devices removed the other; it also
+wrote each module's default values, saved a `loopback` driver as `simulated`,
+and dropped the comments of `io.toml`. 9 December 2026, checklist G524b: it
+still saved so when a module was added or removed or a preset applied, added the
+safe value `FALSE` of each output of a digital output module to the safe state,
+and wrote the stored drivers back when the last module was removed.)
 
 `GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
 configuration as structured drivers, as `GET /api/io/config` gives it for that
@@ -8756,49 +8788,58 @@ is refused as malformed (400). A structured save is made as `POST
 runtime's own `io.toml`: it keeps each driver's `enabled` and stored secrets,
 and leaves out and checks each driver's values as above.
 
-Settings and Hardware's canvas read the I/O configuration as structured
-drivers, and neither parses or writes `io.toml` text for it: in a runtime's IDE
-through `/api/ide/io/config`, and in the standalone IDE through
+Settings and Hardware's canvas read the I/O configuration as structured drivers,
+and neither parses or writes `io.toml` text for it: in a runtime's IDE through
+`/api/ide/io/config`, and in the standalone IDE through
 `/api/config-ui/io/config` with the ID of the runtime whose configuration they
-show. Settings saves it as structured drivers through the same route, and so
-does the canvas when a module is added or removed or a preset is applied. A
-change of a field of a module on the canvas is saved as an edit of the driver
-that the module shows, through `/api/ide/io/edit` or, in the standalone IDE,
-`/api/config-ui/io/edit` (I/O configuration routes): the driver's place among
+show. Settings saves it as structured drivers through the same route. Hardware's
+canvas saves each of its changes as an edit, through `/api/ide/io/edit` or, in
+the standalone IDE, `/api/config-ui/io/edit` (I/O configuration routes). Its
+modules show the drivers that it read, each driver, several of one name too,
+with the values that the driver holds: as one module, or as several for a GPIO
+or simulated driver's inputs and outputs and an EtherCAT bus's slices. A module
+that is added is an `add` of the module's driver, and shows the driver that the
+answer names; where another module shows that driver already, as for the
+runtime's own I/O, the canvas shows that module in its place and says so. Until
+the answer comes, a change of the added module's field and its remove are not
+saved, and the canvas says so. A module that is removed is a `remove` of the
+driver that it shows, which removes every module of that driver, as the
+inspector's action says. A preset is a `replace` with the preset's driver. After
+a remove and a preset, the canvas reads the configuration again. The canvas
+writes no safe state; Settings' I/O safe state holds it. The palette's OPC UA
+module names no I/O driver, since the runtime's OPC UA server is set in
+`runtime.toml`, so its add is refused with that reason. A change of a field of a
+module is a `set` of the driver that the module shows: the driver's place among
 the drivers that the canvas read and its name as read, with the value of each
 field of that driver that the user changed since the canvas read the
 configuration, so that a password typed before goes with a later change of its
-broker or user name, which the runtime checks together. A value is a checkbox
-as a boolean, a number box as a number, a text without the spaces around it, a
-JSON box as the value that its text holds, and a field left empty as no value.
-A JSON box whose text holds no JSON value saves nothing, and the canvas names
-the box. Every module of that driver then shows the value, and the canvas holds
-the configuration that the edit's answer gives, so that its next save of the
-whole configuration saves the project's `io.toml` rather than removing it as
-the system's configuration. A field changed while the canvas reads the
-configuration again is not saved, and the canvas says so; an edit or a save
-made before the canvas is drawn again is not saved, and the answer to one sent
-before does not change what the canvas holds. Once the canvas has saved the
-whole configuration, its field changes are saved with the whole configuration
-until it next reads the configuration (checklist G524b). In the standalone
-IDE, `/api/ide/io/config` holds the configuration of the folder that the IDE
-serves, which in a workspace of several runtimes no runtime reads, so neither
-tab reads or saves through it there. Choosing the runtime that Hardware's
-canvas shows saves nothing: a change that the canvas holds is saved first, to
-the runtime that it was made on, and the canvas then reads the
-workspace's runtimes again and shows the chosen one as it is stored. (9 December
-2026, from G529b's review: a choice of runtime drew its modules as if each were
-added, so that the canvas saved them, with each module's default values, 220 ms
-later, and a change that the canvas still held when another runtime was chosen
-was lost, since the chosen runtime's modules replaced it before its save.)
-(8 December 2026, checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
-wrote it in JavaScript, keeping only each driver's name and parameters, so each
-save wrote a disabled driver enabled, and Hardware's canvas, which showed a
-runtime's configuration, saved it through `/api/ide/io/config`. Their parser read
-only a single `driver` or a `drivers = [ … ]` list, so for an `io.toml` with
-`[[io.drivers]]` tables, as Devices & Connections writes it, Hardware showed no
-modules and a Settings save replaced the file's drivers with a `simulated` driver
-and the driver that it changed.)
+broker or user name, which the runtime checks together. A value is a checkbox as
+a boolean, a number box as a number, a text without the spaces around it, a JSON
+box as the value that its text holds, and a field left empty as no value. A JSON
+box whose text holds no JSON value saves nothing, and the canvas names the box.
+Every module of that driver then shows the value, and the canvas holds the
+configuration that the edit's answer gives. A field changed, or a module added
+or removed or a preset chosen, while the canvas reads the configuration again is
+not saved, and the canvas says so; an edit made before the canvas is drawn again
+is not saved, and the answer to one sent before does not change what the canvas
+holds. In the standalone IDE, `/api/ide/io/config` holds the configuration of
+the folder that the IDE serves, which in a workspace of several runtimes no
+runtime reads, so neither tab reads or saves through it there. Choosing the
+runtime that Hardware's canvas shows saves nothing: a change that the canvas
+holds is saved first, to the runtime that it was made on, and the canvas then
+reads the workspace's runtimes again and shows the chosen one as it is stored.
+(9 December 2026, from G529b's review: a choice of runtime drew its modules as
+if each were added, so that the canvas saved them, with each module's default
+values, 220 ms later, and a change that the canvas still held when another
+runtime was chosen was lost, since the chosen runtime's modules replaced it
+before its save.) (8 December 2026, checklists G529b and G525: in the standalone
+IDE both tabs read `io.toml` and wrote it in JavaScript, keeping only each
+driver's name and parameters, so each save wrote a disabled driver enabled, and
+Hardware's canvas, which showed a runtime's configuration, saved it through
+`/api/ide/io/config`. Their parser read only a single `driver` or a `drivers = [
+… ]` list, so for an `io.toml` with `[[io.drivers]]` tables, as Devices &
+Connections writes it, Hardware showed no modules and a Settings save replaced
+the file's drivers with a `simulated` driver and the driver that it changed.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential
