@@ -47,7 +47,9 @@ drivers = [
 Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
 `enabled = false` stays in the file, but the runtime does not start that
 driver, and neither its start nor `trust-runtime validate` checks the driver's
-parameters. Devices & Connections' **Disable** writes it. A save from the Web
+parameters. Devices & Connections' **Disable** writes it, and its **Enable**
+turns the driver back on; an edit from the command line,
+`trust-runtime comm apply --action edit`, keeps it disabled. A save from the Web
 IDE's Settings tab, or of a module's settings on its Hardware canvas, keeps each
 driver's `enabled`, in a runtime's IDE and in the standalone IDE (`trust-runtime
 ide serve`), also where the save names the driver by another of its names, such
@@ -191,8 +193,9 @@ broker without a login takes neither key. Without `client_id`
 the runtime names its session itself (`trust-runtime-<process id>` on a
 computer); an empty `client_id` written in the file asks the broker to assign
 one, which a broker may refuse (MQTT 3.1.1, MQTT-3.1.3-6). A save from the
-Hardware or Settings tab keeps that empty `client_id`, and writes none for an
-empty client identifier where the file has none.
+Hardware or Settings tab, or from Devices & Connections, keeps that empty
+`client_id`, and writes none for an empty client identifier where the file has
+none.
 
 Remote plaintext brokers are rejected unless `allow_insecure_remote = true` is
 set explicitly for a test or development exception. Production remote brokers

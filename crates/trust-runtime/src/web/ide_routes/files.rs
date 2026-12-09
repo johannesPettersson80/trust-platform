@@ -152,14 +152,26 @@ pub(super) fn handle_file_route(
                 return IdeRouteOutcome::Handled;
             }
         };
-        match ide_state.apply_source(
-            session_token.as_str(),
-            payload.path.as_str(),
-            payload.expected_version,
-            payload.save_id.as_deref(),
-            payload.content,
-            ide_write_enabled(control_state),
-        ) {
+        let answer = match payload.expected_version {
+            Some(expected_version) => ide_state.apply_source(
+                session_token.as_str(),
+                payload.path.as_str(),
+                expected_version,
+                payload.save_id.as_deref(),
+                payload.content,
+                ide_write_enabled(control_state),
+            ),
+            // The caller found no file there: the write creates it, and never writes over a file
+            // (specification 11, 6.8.1e).
+            None => ide_state.create_source(
+                session_token.as_str(),
+                payload.path.as_str(),
+                payload.save_id.as_deref(),
+                payload.content,
+                ide_write_enabled(control_state),
+            ),
+        };
+        match answer {
             Ok(result) => {
                 let response =
                     Response::from_string(json!({ "ok": true, "result": result }).to_string())

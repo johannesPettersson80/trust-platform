@@ -3367,12 +3367,12 @@ suite("VIS — visual editors follow the shared Run + Live Values model", () => 
     assert.ok(
       panel.includes('case "commDisable"') &&
         panel.includes('configurationActions.save(message, "disable")') &&
-        panel.includes('requestCanvasAct("comm_save", { ...this.form(message), action }, { project })'),
+        panel.includes('requestCanvasAct("comm_save", form, { project })'),
       "Disable must write the project config through the same offline comm apply path as Save/Remove"
     );
     const actions = readSrc("networkCanvas/configurationActions.ts");
     assert.ok(
-      actions.includes('action: "upsert" | "remove" | "disable"'),
+      actions.includes('action?: "remove" | "disable"'),
       "the offline save must allow the disable action"
     );
   });

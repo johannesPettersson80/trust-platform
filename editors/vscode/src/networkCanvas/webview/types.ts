@@ -82,6 +82,9 @@ export interface NCEndpoint {
   health: string;
   runtimeHealth?: string;
   detail: string;
+  // Whether it is a connection of the open project's own runtime, which the inspector's form may change (server's
+  // answer, specification 25 §5.9).
+  project?: boolean;
   dimmed?: boolean;
   // The target the browse pane opens with, for an ADS or OPC UA client connection (server's answer).
   browseTarget?: Record<string, unknown>;
@@ -386,6 +389,8 @@ export interface EndpointNodeData extends Record<string, unknown> {
   role: string;
   detail: string;
   health: string;
+  // Whether it is a connection of the open project's own runtime, which its inspector's form posts (server's answer).
+  project?: boolean;
   draft?: boolean;
   stateWord?: string;
   roleWord?: string;

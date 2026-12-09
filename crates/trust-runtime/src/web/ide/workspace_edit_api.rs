@@ -39,19 +39,7 @@ impl WebIdeState {
             session.role
         };
 
-        let entry = guard
-            .documents
-            .entry(normalized.clone())
-            .or_insert_with(|| IdeDocumentEntry {
-                content: disk_content.clone(),
-                version: 1,
-                opened_by: BTreeSet::new(),
-                last_save: None,
-            });
-        if entry.content != disk_content {
-            entry.content = disk_content.clone();
-            entry.version = entry.version.saturating_add(1);
-        }
+        let entry = synced_document(&mut guard.documents, &normalized, disk_content.clone());
         entry.opened_by.insert(session_token.to_string());
 
         let content = if super::super::io_secrets::is_io_config(&source_path) {
@@ -83,29 +71,7 @@ impl WebIdeState {
         content: String,
         write_enabled: bool,
     ) -> Result<IdeWriteResult, IdeError> {
-        if !write_enabled {
-            return Err(IdeError::new(
-                IdeErrorKind::Forbidden,
-                "web IDE authoring is disabled in current runtime mode",
-            ));
-        }
-        if save_id.is_some_and(|id| id.is_empty() || id.len() > MAX_SAVE_ID_BYTES) {
-            return Err(IdeError::new(
-                IdeErrorKind::InvalidInput,
-                format!("save id must be 1 to {MAX_SAVE_ID_BYTES} bytes"),
-            ));
-        }
-        if content.len() > self.limits.max_file_bytes {
-            return Err(IdeError::new(
-                IdeErrorKind::TooLarge,
-                format!(
-                    "payload exceeds limit ({} > {} bytes)",
-                    content.len(),
-                    self.limits.max_file_bytes
-                ),
-            ));
-        }
-
+        self.check_write_request(save_id, &content, write_enabled)?;
         self.check_session_before_files(session_token)?;
         let normalized = normalize_workspace_file_path(path)?;
         let source_path = self.resolve_source_path(&normalized)?;
@@ -131,19 +97,7 @@ impl WebIdeState {
         }
 
         let next_version = {
-            let entry = guard
-                .documents
-                .entry(normalized.clone())
-                .or_insert_with(|| IdeDocumentEntry {
-                    content: disk_content.clone(),
-                    version: 1,
-                    opened_by: BTreeSet::new(),
-                    last_save: None,
-                });
-            if entry.content != disk_content {
-                entry.content = disk_content;
-                entry.version = entry.version.saturating_add(1);
-            }
+            let entry = synced_document(&mut guard.documents, &normalized, disk_content);
             let restored = if super::super::io_secrets::is_io_config(&source_path) {
                 super::super::io_secrets::restore(&content, &entry.content).map_err(|_| {
                     IdeError::new(
@@ -195,6 +149,94 @@ impl WebIdeState {
             path: normalized,
             version: next_version,
         })
+    }
+
+    /// Creates the file `path` with `content`: the write of a caller that found no file there, whose
+    /// expected version is `null` (specification 11, 6.8.1e). What is there, even a file that
+    /// appeared after the caller looked, is never written over: the write is refused as a conflict,
+    /// which names the version that the IDE gives the file, read as a write reads it, where the
+    /// IDE can read it. The write takes no save id: a caller whose create got no answer reads the
+    /// file. Settings writes `simulation.toml` so when it found none.
+    pub fn create_source(
+        &self,
+        session_token: &str,
+        path: &str,
+        save_id: Option<&str>,
+        content: String,
+        write_enabled: bool,
+    ) -> Result<IdeWriteResult, IdeError> {
+        self.check_write_request(save_id, &content, write_enabled)?;
+        if save_id.is_some() {
+            return Err(IdeError::new(
+                IdeErrorKind::InvalidInput,
+                "a write that creates a file takes no save id",
+            ));
+        }
+        self.require_editor_session(session_token)?;
+        let normalized = normalize_workspace_file_path(path)?;
+        let refused = match self.create_entry(
+            session_token,
+            &normalized,
+            false,
+            Some(content),
+            write_enabled,
+        ) {
+            Ok(created) => {
+                return Ok(IdeWriteResult {
+                    path: created.path,
+                    version: created.version.unwrap_or(1),
+                });
+            }
+            Err(error) if error.kind() == IdeErrorKind::Conflict => error,
+            Err(error) => return Err(error),
+        };
+        let source_path = self.resolve_source_path(&normalized)?;
+        let Ok(disk_content) = read_source_with_limit(&source_path, self.limits.max_file_bytes)
+        else {
+            return Err(refused);
+        };
+        let now = (self.now)();
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
+        self.ensure_session(&mut guard, session_token, now)?;
+        let entry = synced_document(&mut guard.documents, &normalized, disk_content);
+        Err(IdeError::conflict(entry.version))
+    }
+
+    /// Refuses a write that the runtime's mode forbids, one whose save id has no bytes or more than
+    /// 64, and one whose text is over the file limit, before the write looks at its session or its
+    /// file.
+    fn check_write_request(
+        &self,
+        save_id: Option<&str>,
+        content: &str,
+        write_enabled: bool,
+    ) -> Result<(), IdeError> {
+        if !write_enabled {
+            return Err(IdeError::new(
+                IdeErrorKind::Forbidden,
+                "web IDE authoring is disabled in current runtime mode",
+            ));
+        }
+        if save_id.is_some_and(|id| id.is_empty() || id.len() > MAX_SAVE_ID_BYTES) {
+            return Err(IdeError::new(
+                IdeErrorKind::InvalidInput,
+                format!("save id must be 1 to {MAX_SAVE_ID_BYTES} bytes"),
+            ));
+        }
+        if content.len() > self.limits.max_file_bytes {
+            return Err(IdeError::new(
+                IdeErrorKind::TooLarge,
+                format!(
+                    "payload exceeds limit ({} > {} bytes)",
+                    content.len(),
+                    self.limits.max_file_bytes
+                ),
+            ));
+        }
+        Ok(())
     }
 
     pub fn format_source(
@@ -298,4 +340,27 @@ impl WebIdeState {
         }
         Ok(())
     }
+}
+
+/// The IDE's record of the file `normalized`, made to hold `disk_content`, the file's text as a read
+/// found it: a text that changed since the IDE last read or wrote the file gives the file a new
+/// version (specification 11, 6.8.1e).
+fn synced_document<'a>(
+    documents: &'a mut HashMap<String, IdeDocumentEntry>,
+    normalized: &str,
+    disk_content: String,
+) -> &'a mut IdeDocumentEntry {
+    let entry = documents
+        .entry(normalized.to_string())
+        .or_insert_with(|| IdeDocumentEntry {
+            content: disk_content.clone(),
+            version: 1,
+            opened_by: BTreeSet::new(),
+            last_save: None,
+        });
+    if entry.content != disk_content {
+        entry.content = disk_content;
+        entry.version = entry.version.saturating_add(1);
+    }
+    entry
 }

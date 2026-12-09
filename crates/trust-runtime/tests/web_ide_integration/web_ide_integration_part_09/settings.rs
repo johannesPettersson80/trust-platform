@@ -180,8 +180,8 @@ fn unified_shell_settings_module_exposes_realtime_link_configuration_fields() {
         "settings module must persist simulation.toml setting edits"
     );
     assert!(
-        body.contains("/api/ide/fs/create"),
-        "settings module must create simulation.toml through fs/create when the file does not exist"
+        body.contains("expected_version: Number.isFinite(expectedVersion) ? expectedVersion : null"),
+        "settings module must write simulation.toml with the version that it read, or with null when it found no file, so that the runtime creates the file and never writes over one (checklist G490)"
     );
     assert!(
         body.contains("\"resource.tasks_json\""),

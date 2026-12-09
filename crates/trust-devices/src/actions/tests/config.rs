@@ -415,8 +415,9 @@ fn an_unknown_protocol_opens_no_form() {
 fn remove_disable_and_enable_send_their_action_for_the_instance() {
     // Design §4.3 B7, R4: each names the connection's instance ID (`modbus_tcp:0`), taken from the
     // session's own entry, and its own `comm.apply` action; `Enable` writes the connection enabled
-    // again. A wrong implementation sends the whole connection identity as the instance ID, or the
-    // wrong action.
+    // again, which an upsert does and an edit does not (specification 11, communication apply
+    // mutation). A wrong implementation sends the whole connection identity as the instance ID, or
+    // the wrong action.
     let runtime = FakeRuntime::start(script(topology_of("host:line-pc", "line", "line")));
     let (mut panel, view) = seen(
         Some(configured_topology(false)),
@@ -429,7 +430,7 @@ fn remove_disable_and_enable_send_their_action_for_the_instance() {
     for (action, expected) in [
         ("connection.remove", "remove"),
         ("connection.disable", "disable"),
-        ("connection.enable", "edit"),
+        ("connection.enable", "upsert"),
     ] {
         let mut change = request(
             action,
@@ -459,6 +460,49 @@ fn remove_disable_and_enable_send_their_action_for_the_instance() {
             "{action}"
         );
     }
+}
+
+#[test]
+fn enable_writes_a_disabled_connection_enabled_with_the_forms_values() {
+    // Specification 11 (communication apply mutation): `Enable` of a disabled connection writes it
+    // enabled with the form's values, through the real `comm.apply` into the open project's own
+    // files here, while an edit keeps a disabled instance disabled (checklist G533). A wrong
+    // implementation sends `edit`, so `Enable` writes the values and leaves the connection disabled.
+    let project = TempFolder::new("enable-disabled");
+    std::fs::write(
+        project.join("io.toml"),
+        concat!(
+            "[[io.drivers]]\n",
+            "name = \"modbus-tcp\"\n",
+            "enabled = false\n",
+            "params = { address = \"10.0.0.5:502\", unit_id = 2 }\n",
+        ),
+    )
+    .expect("write io.toml");
+    let (mut panel, _view) = seen(Some(configured_topology(true)), Vec::new());
+    let session = panel.session("dc-test", Instant::now());
+    let mut enable = request(
+        "connection.enable",
+        json!({
+            "form": FORM,
+            "protocol": "modbus_tcp",
+            "runtime": RUNTIME,
+            "connection": CONNECTION,
+        }),
+    );
+    values(&mut enable);
+    enable.project = Some(project.path.clone());
+
+    let reply = act(session, enable);
+
+    assert!(reply.ok, "{reply:?}");
+    let io: toml::Table = std::fs::read_to_string(project.join("io.toml"))
+        .expect("the io.toml was written")
+        .parse()
+        .expect("the io.toml is TOML");
+    let driver = &io["io"]["drivers"][0];
+    assert_eq!(driver.get("enabled"), None, "written enabled: {io}");
+    assert_eq!(driver["params"]["address"].as_str(), Some("10.0.0.9:502"));
 }
 
 #[test]
