@@ -18,6 +18,9 @@ Rationale:
 ## Current Contract
 
 - Concurrent write conflicts are enforced with optimistic version checks (`expected_version`).
+- A write names the version of the file that it read, or `expected_version: null` when it found no file:
+  the write then creates the file, and what is there makes it a conflict. A create never writes over a
+  file. A write with `null` takes no save id: after a create that got no answer, read the file.
 - Session tokens gate IDE operations (`X-Trust-Ide-Session`).
 - Presence model endpoint advertises out-of-scope status:
   - `GET /api/ide/presence-model`
