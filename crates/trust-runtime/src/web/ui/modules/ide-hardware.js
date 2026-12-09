@@ -3863,79 +3863,6 @@ async function hwFetchIoConfigForRuntime(runtimeId) {
   };
 }
 
-function hwFormatTomlString(value) {
-  return `"${String(value ?? "")
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")}"`;
-}
-
-function hwFormatTomlValue(value) {
-  if (value == null) return hwFormatTomlString("");
-  if (typeof value === "string") return hwFormatTomlString(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return "0";
-    return Number.isInteger(value) ? String(value) : String(value);
-  }
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    return `[${value.map((entry) => hwFormatTomlValue(entry)).join(", ")}]`;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value)
-      .filter(([key]) => String(key || "").trim().length > 0);
-    if (entries.length === 0) return "{}";
-    return `{ ${entries
-      .map(([key, entryValue]) => `${String(key).trim()} = ${hwFormatTomlValue(entryValue)}`)
-      .join(", ")} }`;
-  }
-  return hwFormatTomlString(String(value));
-}
-
-function hwRenderIoTomlText(ioConfig) {
-  const config = (ioConfig && typeof ioConfig === "object") ? ioConfig : {};
-  const drivers = Array.isArray(config.drivers) ? config.drivers : [];
-  const safeState = Array.isArray(config.safe_state) ? config.safe_state : [];
-
-  const lines = ["[io]"];
-  if (config.use_system_io) {
-    lines.push("use_system_io = true");
-  }
-  if (drivers.length === 1 && !Array.isArray(config.drivers_json_legacy)) {
-    const only = drivers[0];
-    lines.push(`driver = ${hwFormatTomlString(only.name)}`);
-    const params = (only.params && typeof only.params === "object") ? only.params : {};
-    lines.push("");
-    lines.push("[io.params]");
-    for (const [key, value] of Object.entries(params)) {
-      lines.push(`${key} = ${hwFormatTomlValue(value)}`);
-    }
-  } else {
-    lines.push("drivers = [");
-    for (const driver of drivers) {
-      const name = String(driver?.name || "").trim();
-      if (!name) continue;
-      const params = (driver && typeof driver.params === "object" && !Array.isArray(driver.params))
-        ? driver.params
-        : {};
-      lines.push(`  { name = ${hwFormatTomlString(name)}, params = ${hwFormatTomlValue(params)} },`);
-    }
-    lines.push("]");
-  }
-
-  for (const entry of safeState) {
-    const address = String(entry?.address || "").trim();
-    if (!address) continue;
-    lines.push("");
-    lines.push("[[io.safe_state]]");
-    lines.push(`address = ${hwFormatTomlString(address)}`);
-    lines.push(`value = ${hwFormatTomlString(String(entry?.value ?? "FALSE"))}`);
-  }
-
-  return `${lines.join("\n")}\n`;
-}
-
 function hwRuntimeEntryFromToml(text) {
   const sections = hwParseTomlSections(text);
   const resource = sections.resource || {};
@@ -4202,37 +4129,42 @@ function hwCloudLinkRulesKey(rules) {
   };
 }
 
-async function hwWriteIoTomlText(runtimeId, text, expectedRevision) {
-  const runtime = String(runtimeId || "").trim();
-  if (runtime && typeof state === "object" && state && state.standaloneMode) {
-    const payload = { runtime_id: runtime, text: String(text || "") };
-    if (expectedRevision) payload.expected_revision = expectedRevision;
-    const result = await apiJson("/api/config-ui/io/config", {
-      method: "POST",
-      headers: apiHeaders(),
-      body: JSON.stringify(payload),
-      timeoutMs: 6000,
-    });
-    return { revision: result?.revision ? String(result.revision) : null };
-  }
-
-  await apiJson("/api/ide/file", {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({
-      path: "io.toml",
-      content: String(text || ""),
-    }),
-    timeoutMs: 6000,
-  });
-  return { revision: null };
-}
-
 function hwInputValue(selector) {
   const element = document.querySelector(selector);
   if (!element) return "";
   if (element.type === "checkbox") return !!element.checked;
   return String(element.value || "").trim();
+}
+
+// The fields of the link editor of an MQTT, Modbus/TCP or EtherCAT link, by the driver parameter
+// that each one shows.
+const HW_IO_LINK_FIELDS = {
+  mqtt: { broker: "broker", topicIn: "topic_in", topicOut: "topic_out", tls: "tls" },
+  modbus: { address: "address", unitId: "unit_id", timeoutMs: "timeout_ms" },
+  ethercat: { adapter: "adapter", timeoutMs: "timeout_ms" },
+};
+
+// The parameters `stored` of the driver of a `kind` link with the link editor's fields as the user
+// left them: a checkbox as a boolean, a number box as a number, a text as typed, and a field left
+// empty as no value, so that the driver's default applies or Rust refuses the save with the
+// driver's reason (specification 11, Unified Web IDE hardware and settings interaction contract).
+function hwIoLinkParams(kind, stored) {
+  const params = (stored && typeof stored === "object" && !Array.isArray(stored)) ? { ...stored } : {};
+  for (const [field, key] of Object.entries(HW_IO_LINK_FIELDS[kind] || {})) {
+    const element = document.querySelector(`[data-hw-link-field="${field}"]`);
+    if (!element) continue;
+    if (element.type === "checkbox") {
+      params[key] = element.checked;
+      continue;
+    }
+    const text = String(element.value || "").trim();
+    if (!text) {
+      delete params[key];
+    } else {
+      params[key] = element.type === "number" ? Number(text) : text;
+    }
+  }
+  return params;
 }
 
 async function hwSaveFabricEdge(meta) {
@@ -4269,29 +4201,17 @@ async function hwSaveFabricEdge(meta) {
       if (!driver || typeof driver !== "object") {
         throw new Error("Driver index out of date, reload and retry");
       }
-      const params = (driver.params && typeof driver.params === "object" && !Array.isArray(driver.params))
-        ? { ...driver.params }
-        : {};
-      if (kind === "mqtt") {
-        params.broker = String(hwInputValue('[data-hw-link-field="broker"]') || params.broker || "").trim();
-        params.topic_in = String(hwInputValue('[data-hw-link-field="topicIn"]') || params.topic_in || "").trim();
-        params.topic_out = String(hwInputValue('[data-hw-link-field="topicOut"]') || params.topic_out || "").trim();
-        params.tls = !!hwInputValue('[data-hw-link-field="tls"]');
-      } else if (kind === "modbus") {
-        params.address = String(hwInputValue('[data-hw-link-field="address"]') || params.address || "").trim();
-        params.unit_id = Number(hwInputValue('[data-hw-link-field="unitId"]') || params.unit_id || 1) || 1;
-        params.timeout_ms = Number(hwInputValue('[data-hw-link-field="timeoutMs"]') || params.timeout_ms || 500) || 500;
-      } else if (kind === "ethercat") {
-        params.adapter = String(hwInputValue('[data-hw-link-field="adapter"]') || params.adapter || "").trim();
-        params.timeout_ms = Number(hwInputValue('[data-hw-link-field="timeoutMs"]') || params.timeout_ms || 250) || 250;
-      }
-      model.ioConfig.drivers[meta.driverIndex] = {
-        ...driver,
-        params,
-      };
-      const nextIoToml = hwRenderIoTomlText(model.ioConfig);
-      const saveResult = await hwWriteIoTomlText(runtimeId, nextIoToml, model.ioRevision);
-      model.ioRevision = saveResult.revision;
+      // The link is a driver of the runtime's io.toml, saved through Rust's I/O configuration route
+      // as Hardware's canvas saves: the drivers and the safe state as the read gave them, each with
+      // its `enabled` and its secrets' markers, and this driver with the editor's fields. Rust keeps
+      // the stored secrets, checks each enabled driver and writes at the revision that the editor
+      // read (specification 11, I/O configuration routes).
+      const params = hwIoLinkParams(kind, driver.params);
+      const result = await hwSaveWorkspaceIoConfig({
+        drivers: drivers.map((entry, index) => (index === meta.driverIndex ? { ...entry, params } : entry)),
+        safe_state: Array.isArray(model.ioConfig.safe_state) ? model.ioConfig.safe_state : [],
+      }, model.ioRevision, runtimeId);
+      model.ioRevision = result?.revision ? String(result.revision) : null;
     } else if (kind === "opcua") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
       const securityMode = String(hwInputValue('[data-hw-link-field="securityMode"]') || meta.securityMode || "none").trim();
@@ -4661,13 +4581,13 @@ function hwBuildIoConfigPayload() {
 // is the io.toml of the runtime that the canvas shows, saved through the configuration route; the
 // IDE's own route holds the configuration of the folder that the IDE serves (specification 11, I/O
 // configuration routes).
-async function hwSaveWorkspaceIoConfig(payload, expectedRevision) {
+async function hwSaveWorkspaceIoConfig(payload, expectedRevision, runtimeId = hwState.activeRuntimeId) {
   if (typeof state === "object" && state && state.standaloneMode) {
     return await apiJson("/api/config-ui/io/config", {
       method: "POST",
       headers: apiHeaders(),
       body: JSON.stringify({
-        runtime_id: hwState.activeRuntimeId,
+        runtime_id: runtimeId,
         config: payload,
         expected_revision: expectedRevision ?? null,
       }),

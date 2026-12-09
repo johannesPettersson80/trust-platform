@@ -7147,6 +7147,22 @@ through `/api/ide/file` with the version. With neither, the save is refused
 before it is sent. A file changed since it was read is refused as a conflict
 and shown as a failure.
 
+An MQTT, Modbus/TCP or EtherCAT link is a driver of the runtime's `io.toml`.
+Its editor's **Save** saves the I/O configuration as structured drivers
+through the I/O configuration route, as Hardware's canvas does: in a runtime's
+IDE through `POST /api/ide/io/config`, in the standalone IDE through `POST
+/api/config-ui/io/config` with the link's runtime, each with the revision that
+the editor read. It sends the drivers and the safe state as the read gave them,
+each driver with its `enabled`, and the link's driver with the parameters that
+the editor shows as the user left them: a checkbox as a boolean, a number box
+as a number, a text as typed, and a field left empty as no value, so that the
+driver's default applies or the save is refused with the driver's reason. The
+route keeps the stored secrets and checks each enabled driver (I/O
+configuration routes), so a link that the runtime would refuse is not saved. (9
+December 2026, checklist G491b: the editor wrote `io.toml`'s text in
+JavaScript, which wrote every driver enabled, and in a runtime's IDE sent it to
+`/api/ide/file` without a version, which refused every such save.)
+
 Automated acceptance must exercise these behaviors in the shipped browser
 surface. Module-source string checks may lock packaging details but do not
 prove rendering, interaction, routing, focus, accessibility state, or
@@ -8508,8 +8524,9 @@ time, so of two saves that name the same revision only the first is written. A
 save replaces `io.toml` whole: it writes the new text to a temporary file beside
 it and renames that over `io.toml`, so that a stop leaves the old file or the
 whole new one (9 December 2026, from G529b's review: a structured save wrote
-`io.toml` in place). A successful save gives the revision that it wrote. Settings and Hardware send the
-revision that they read and keep the one that a save gives. Hardware's canvas
+`io.toml` in place). A successful save gives the revision that it wrote.
+Settings and Hardware send the revision that they read and keep the one that a
+save gives. Hardware's canvas
 and its link editor each keep the revision of the copy that they edit: a save
 from the canvas leaves the link editor's revision as it was, so a later link
 save, whose copy lacks the canvas's change, is refused as a conflict rather
@@ -8582,8 +8599,9 @@ without a stored driver is new, and enabled. A disabled driver is written as an
 driver is written in the `driver` and `params` form. Only enabled drivers are
 checked by their rules, as above. A save of text through `POST
 /api/config-ui/io/config` writes the drivers that its text holds, so it keeps an
-`enabled` where the text holds one; the standalone IDE's Settings and Hardware's
-canvas save structured drivers, as the paragraphs below describe. (8 December 2026,
+`enabled` where the text holds one; the standalone IDE's Settings, Hardware's
+canvas and its link editor save structured drivers, as the paragraphs below
+describe. (8 December 2026,
 checklist G529: a
 read gave no `enabled` and every save wrote each driver enabled, so a save from
 Hardware or Settings started a disabled driver at the runtime's next start. Its

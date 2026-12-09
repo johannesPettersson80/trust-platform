@@ -10,7 +10,7 @@
 // choice of the canvas's runtime drew its modules as if each were added, so the canvas saved them
 // 220 ms later with each module's default values, and lost a change that it still held.
 import { expect, test } from "@playwright/test";
-import { settledCornerPoint, settledRuntimePoint } from "./hardware-graph.mjs";
+import { settledCornerPoint, settledLinkPoint, settledRuntimePoint } from "./hardware-graph.mjs";
 
 const BASE = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_STANDALONE_IDE_PORT || 18489)}`;
 
@@ -114,6 +114,18 @@ async function openModuleEditor(page, driver) {
   const corner = await settledCornerPoint(page);
   await page.mouse.click(corner.x, corner.y);
   await inspector.locator("[data-hw-select]", { hasText: `${driver} •` }).click();
+  return inspector;
+}
+
+/** Right-clicks the first link of the type `type` once the graph has settled and chooses Edit Link,
+ * as a user does, and gives the inspector with the link's editor. */
+async function editLink(page, type) {
+  const point = await settledLinkPoint(page, type);
+  await page.mouse.click(point.x, point.y, { button: "right" });
+  await page.locator("#hwCtxEditLinkBtn").click({ timeout: 10_000 });
+  const inspector = page.locator("#hwPropertyPanel");
+  await expect(inspector).toContainText("Communication Link");
+  await expect(page.locator("#hwLinkSaveBtn")).toBeVisible();
   return inspector;
 }
 
@@ -280,5 +292,28 @@ test("a standalone Hardware change made as another runtime is chosen is saved to
     await page.waitForTimeout(1_000);
     expect(saves, "one save, of the change, to Filling").toEqual([["/api/config-ui/io/config", "Filling"]]);
     await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1890", capping);
+  });
+});
+
+// The link editor saves a link to the io.toml of the runtime that the link belongs to, whichever
+// runtime the canvas shows, through the configuration route (specification 11, Unified Web IDE
+// hardware and settings interaction contract). Wrong behaviour caught: until 9 December 2026
+// (checklist G491b) the editor wrote io.toml's text, rendered in JavaScript with every driver
+// enabled, so the save turned Filling's drive back on; a save named for the runtime that the canvas
+// shows goes to Capping.
+test("a standalone link save writes the io.toml of the link's runtime and keeps its drive out of service", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async (capping) => {
+    await showRuntimeOnCanvas(page, "Capping");
+    const saves = recordIoSaves(page);
+    await recordToasts(page);
+    // Capping's io.toml has the simulated driver alone, so the graph's MQTT link is Filling's.
+    const inspector = await editLink(page, "mqtt");
+    await inspector.locator('[data-hw-link-field="broker"]').fill("127.0.0.1:1892");
+    await page.locator("#hwLinkSaveBtn").click();
+    await expectToast(page, /^Communication link updated\./);
+    await page.screenshot({ path: test.info().outputPath("standalone-link-saved.png") });
+    expect(saves, "one save, of Filling's link, to Filling").toEqual([["/api/config-ui/io/config", "Filling"]]);
+    await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1892", capping);
   });
 });
