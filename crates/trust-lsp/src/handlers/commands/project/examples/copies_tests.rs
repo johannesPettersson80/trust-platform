@@ -286,11 +286,11 @@ fn only_a_complete_copy_of_a_lesson_is_recorded() {
 fn a_record_that_cannot_be_written_is_refused_with_the_reason() {
     // Specification 25 §3.1: when the record cannot be written, the window says why, so the
     // language server refuses with the reason; a record that cannot be read leaves its copies out of
-    // the gallery, which names the problem and still shows. The storage folder is below a file, so it
-    // can be neither made nor read. Catches: a failed record answered as recorded, and a gallery that
-    // fails with its record.
+    // the gallery, which names the problem and still shows. Catches: a failed record answered as
+    // recorded, and a gallery that fails with its record.
     let gallery = gallery();
     let folder = copy_folder(&gallery, "first");
+    // A storage folder below a file cannot be made, on every system.
     let blocked = gallery.0.join("a-file");
     std::fs::write(&blocked, "not a folder\n").expect("the file");
     let store = blocked.join("globalStorage");
@@ -309,6 +309,11 @@ fn a_record_that_cannot_be_written_is_refused_with_the_reason() {
         "{refused}"
     );
 
+    // A folder in the record's place cannot be read as the record, on every system. A record below
+    // a file is not one: Windows answers that its path is not found, so it reads as no record yet.
+    let store = gallery.0.join("unreadable-storage");
+    let record = store.join("lesson-copies.json");
+    std::fs::create_dir_all(&record).expect("a folder in the record's place");
     let answer = catalog_answer(json!({
         "root": gallery.0, "examples": gallery.examples(), "store": store, "retained": [],
     }))
