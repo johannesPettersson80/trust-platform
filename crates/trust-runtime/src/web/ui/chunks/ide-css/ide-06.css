@@ -337,6 +337,9 @@ body[data-theme="dark"] .ide-connection-pill[data-state="lost"] {
   color: var(--text);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
 }
 
 .ide-toast.visible {
@@ -347,6 +350,31 @@ body[data-theme="dark"] .ide-connection-pill[data-state="lost"] {
 .ide-toast.success { border-color: var(--accent); }
 .ide-toast.error { border-color: var(--danger); }
 .ide-toast.warn { border-color: #d97706; }
+
+.ide-toast-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 16px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.ide-toast-close::before {
+  content: "\00d7";
+}
+
+.ide-toast-close:hover,
+.ide-toast-close:focus-visible {
+  background: var(--panel-2);
+  color: var(--text);
+}
 
 /* ── Project status dot ──────────────────────────────── */
 

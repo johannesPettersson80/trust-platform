@@ -142,15 +142,46 @@ function updateAnalysisModeBadge() {
 
 let ideToastTimer = null;
 
+// How long a toast stays: an error as long as VS Code keeps an error notification, so that its
+// reason can be read; any other toast 3.5 s (specification 11, Unified Web IDE shell contract).
+const IDE_ERROR_TOAST_MS = 15_000;
+const IDE_TOAST_MS = 3_500;
+
 function showIdeToast(message, type) {
   const toast = el.ideToast;
   if (!toast) return;
-  toast.textContent = message;
+  const text = document.createElement("span");
+  text.className = "ide-toast-text";
+  text.textContent = message;
+  // The close button's × comes from the style sheet, so that the toast's text is its message.
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "ide-toast-close";
+  close.title = "Close";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", hideIdeToast);
+  toast.replaceChildren(text, close);
   toast.className = `ide-toast visible ${type || ""}`.trim();
+  scheduleIdeToastHide(type === "error" ? IDE_ERROR_TOAST_MS : IDE_TOAST_MS);
+}
+
+// At its time the toast goes, unless the pointer is over it, it holds the keyboard or the window is
+// not in front: then its time starts again, as VS Code does with its notifications.
+function scheduleIdeToastHide(ms) {
   clearTimeout(ideToastTimer);
   ideToastTimer = setTimeout(() => {
-    toast.classList.remove("visible");
-  }, 3500);
+    const toast = el.ideToast;
+    if (toast.matches(":hover") || toast.contains(document.activeElement) || !document.hasFocus()) {
+      scheduleIdeToastHide(ms);
+      return;
+    }
+    hideIdeToast();
+  }, ms);
+}
+
+function hideIdeToast() {
+  clearTimeout(ideToastTimer);
+  el.ideToast?.classList.remove("visible");
 }
 
 // ── Project Status Dot ──────────────────────────────────

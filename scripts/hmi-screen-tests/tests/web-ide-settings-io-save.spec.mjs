@@ -311,3 +311,96 @@ test("a Settings save keeps the drive that Devices & Connections disabled out of
     await restoreIoToml(page, original);
   }
 });
+
+/** Saves a remote MQTT broker without TLS, `10.24.10.<host>`, which the runtime refuses with the
+ * driver's reason, and waits until the toast shows that reason. */
+async function saveRefusedBroker(page, host) {
+  await setBroker(page, `10.24.10.${host}:1883`);
+  const toast = page.locator("#ideToast");
+  await expect(toast).toHaveText(
+    new RegExp(`^Failed to save MQTT Broker: .*allow_insecure_remote.*remote broker "10\\.24\\.10\\.${host}"`),
+  );
+  await expect(toast).toHaveClass(/visible/);
+}
+
+// Wrong behaviour caught: an error toast that goes after 3.5 s, as a confirmation does, so that a
+// refusal's reason of about 150 characters cannot be read (checklist G546); one that goes while the
+// pointer rests on it, while it holds the keyboard or while the window is in the background; and one
+// that cannot be closed.
+test("a refused save's reason stays 15 s on its toast, longer while the user is on it, and closes at once", async ({ page }) => {
+  // The page's timers run on Playwright's clock, which stands still from each save on, so that the
+  // test moves the toast's time itself.
+  await page.clock.install();
+  await openIde(page, "code");
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, STORED);
+  const toast = page.locator("#ideToast");
+  const stopClock = async () => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  try {
+    await openSettingsOnceConnected(page);
+
+    // The reason is there 5 s after the refusal, and until 15 s have passed.
+    await stopClock();
+    await saveRefusedBroker(page, 50);
+    await page.clock.runFor(5_000);
+    await expect(toast).toHaveClass(/visible/);
+    await page.screenshot({ path: test.info().outputPath("refusal-after-5-s.png"), animations: "disabled" });
+    await page.clock.runFor(9_900);
+    await expect(toast).toHaveClass(/visible/);
+    await page.clock.runFor(200);
+    await expect(toast).not.toHaveClass(/visible/);
+
+    // While the pointer rests on it, it stays; once the pointer has left, it goes when its time
+    // comes again.
+    await saveRefusedBroker(page, 51);
+    await toast.hover();
+    await page.clock.runFor(16_000);
+    await expect(toast).toHaveClass(/visible/);
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(15_000);
+    await expect(toast).not.toHaveClass(/visible/);
+
+    // While it holds the keyboard, it stays.
+    await saveRefusedBroker(page, 52);
+    await toast.getByRole("button", { name: "Close" }).focus();
+    await page.clock.runFor(16_000);
+    await expect(toast).toHaveClass(/visible/);
+    await page.locator('[data-settings-key="io.mqtt.broker"]').focus();
+    await page.clock.runFor(15_000);
+    await expect(toast).not.toHaveClass(/visible/);
+
+    // While the window is in the background, it stays (the page's own answer stands in for a window
+    // that the user has left).
+    await saveRefusedBroker(page, 53);
+    await page.evaluate(() => {
+      document.hasFocus = () => false;
+    });
+    await page.clock.runFor(16_000);
+    await expect(toast).toHaveClass(/visible/);
+    await page.evaluate(() => {
+      delete document.hasFocus;
+    });
+    await page.clock.runFor(15_000);
+    await expect(toast).not.toHaveClass(/visible/);
+
+    // Its close button closes it at once, in either theme.
+    await page.locator("#themeToggle").click();
+    await expect(page.locator("body")).toHaveAttribute("data-theme", "dark");
+    await saveRefusedBroker(page, 54);
+    await page.screenshot({ path: test.info().outputPath("refusal-dark.png"), animations: "disabled" });
+    await toast.getByRole("button", { name: "Close" }).click();
+    await expect(toast).not.toHaveClass(/visible/);
+    await page.locator("#themeToggle").click();
+
+    // A confirmation still goes after 3.5 s.
+    await setBroker(page, "127.0.0.1:1889");
+    await expect(toast).toHaveText("Saved MQTT Broker");
+    await page.clock.runFor(3_400);
+    await expect(toast).toHaveClass(/visible/);
+    await page.clock.runFor(200);
+    await expect(toast).not.toHaveClass(/visible/);
+  } finally {
+    await page.clock.resume();
+    await restoreIoToml(page, original);
+  }
+});
