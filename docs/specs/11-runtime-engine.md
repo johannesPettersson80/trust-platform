@@ -6995,6 +6995,16 @@ preserve the documented realtime-link fields. Removed legacy fleet mutation
 routes remain not found rather than forwarding to a current Runtime Cloud
 operation.
 
+The shell shows the outcome of an action in one toast at the foot of the page,
+and a newer outcome takes the place of the one shown. An error stays 15 s, as
+VS Code keeps an error notification, so that its reason can be read; any other
+toast stays 3.5 s. A toast does not go while the pointer is over it, while it
+holds the keyboard, or while the page's window does not have the focus: its time
+then starts again. Its close button (×) closes it at once. (9 December 2026,
+checklist G546: every toast went after 3.5 s, so that the reason of a save that
+the runtime refused, about 150 characters on two lines, faded before it could be
+read, and the page kept no other copy of it.)
+
 ###### Unified Web IDE editor start and status bar contract
 
 The editor area opens no file by itself. When the IDE starts, opens a project
