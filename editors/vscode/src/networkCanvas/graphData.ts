@@ -67,6 +67,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       role: ep.role,
       health: ep.health,
       detail: ep.detail,
+      project: ep.project,
       dimmed: ep.dimmed,
       live: ep.live,
       connector: ep.connector,

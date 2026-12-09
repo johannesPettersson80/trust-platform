@@ -1347,9 +1347,25 @@ README that passes fails the check until it is taken off the list.
   badges, and purposes stay as listed here; new entries (chips, `Modbus RTU`,
   an EtherCAT device from its ESI file) are added beside them, never in their
   place. Picker and form texts both come from the Rust catalog.
-- The add form applies `add` to a protocol that holds several instances and
-  can be added to, and `upsert` to any other protocol; an edit applies the
-  action it names.
+- The add form's Save and `Apply to running runtime` apply `add` to a protocol
+  that holds several instances and can be added to, and `upsert` to any other
+  protocol; an edit applies the action it names.
+- The inspector's form names the connection it shows by that node's identity.
+  Its Save, Enable, Disable, Remove and `Apply to running runtime` act on that
+  connection and no other: for an I/O connection of `io.toml`, on the
+  configured instance that Rust resolves from the identity (`{protocol}:{index}`,
+  specification 11, communication apply mutation); for a protocol that one
+  section of the project's files configures, such as the OPC UA server in
+  `runtime.toml`, on that section. A connection that the drawn simulator shows
+  before it is saved, the add form's draft or the first device the user asked
+  for, is added as the add form adds it.
+- The form writes into the open project's files and applies at its run target,
+  so it changes only a connection of the open project's own runtime: the
+  project's configured runtime, the simulator that runs the project, or the
+  runtime that answered at the project's control endpoint. A connection of
+  another runtime, a node that names no configured `io.toml` instance, and
+  Remove or Disable of a connection that is not saved yet are refused with the
+  reason, and nothing is written or sent.
 - Within the tested canonical taxonomy, `Devices and I/O` orders Modbus TCP
   before GPIO; client choices belong to `Read tags from another PLC or
   server`, server choices belong to `Share truST values`, MQTT belongs to

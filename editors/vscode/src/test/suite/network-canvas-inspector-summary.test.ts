@@ -42,7 +42,7 @@ function loadInspector(): React.ComponentType<Record<string, unknown>> {
 /** Renders the inspector with `props`, runs `check` on what it drew, and unmounts it. */
 async function withInspector(
   props: Record<string, unknown>,
-  check: (container: any) => void,
+  check: (container: any) => void | Promise<void>,
 ): Promise<void> {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     url: "https://node-inspector.test/",
@@ -66,7 +66,7 @@ async function withInspector(
         }),
       );
     });
-    check(dom.window.document.getElementById("root"));
+    await check(dom.window.document.getElementById("root"));
   } finally {
     await act(async () => {
       root.unmount();
@@ -207,6 +207,94 @@ suite("Network canvas — the inspector's settings summary", () => {
           "No further details.",
         );
       },
+    );
+  });
+});
+
+/** The button that shows `label`. */
+function button(container: any, label: string): any {
+  const found = Array.from(container.querySelectorAll("button")).find(
+    (candidate: any) => candidate.textContent === label,
+  );
+  assert.ok(found, `a ${label} button`);
+  return found;
+}
+
+/** Clicks `element` as the user does. */
+async function click(element: any): Promise<void> {
+  await act(async () => {
+    element.click();
+  });
+}
+
+/** What the inspector's form of the Modbus TCP connection `node` posts when the user clicks Save,
+ * Disable, Apply to running runtime and Remove; `project` is the server's word on whether it is the
+ * open project's. */
+async function formPosts(node: string, project: boolean): Promise<Array<Record<string, unknown>>> {
+  const posted: Array<Record<string, unknown>> = [];
+  await withInspector(
+    {
+      node: {
+        id: node,
+        type: "endpoint",
+        data: { protocol: "modbus_tcp", name: "Modbus TCP", kind: "device", health: "connected", detail: "", project },
+      },
+      schema: {
+        schema_version: 4,
+        protocols: [
+          {
+            id: "modbus_tcp",
+            driver: "modbus-tcp",
+            title: "Modbus TCP",
+            purpose: "",
+            lifecycle_effect: "restart_required",
+            supports_test: false,
+            supports_multi_instance: true,
+            actions: ["add", "edit", "upsert", "remove", "disable"],
+            fields: [],
+          },
+        ],
+      },
+      reachable: true,
+      post: (message: Record<string, unknown>) => posted.push(message),
+    },
+    async (container) => {
+      await click(button(container, "Edit settings"));
+      await click(button(container, "Save"));
+      await click(button(container, "Disable"));
+      await click(button(container, "Apply to running runtime"));
+      await click(button(container, "Remove"));
+      await click(button(container, "Confirm remove"));
+    },
+  );
+  return posted
+    .filter((message) => String(message.type).startsWith("comm"))
+    .map(({ type, action, connection, project: own }) => ({ type, action, connection, project: own }));
+}
+
+suite("Network canvas — the inspector's form names its connection", () => {
+  // Specification 25 §5.9. Would catch the form posting no connection, which made the server write
+  // the protocol's first connection in place of the one that the inspector shows (checklist G536), a
+  // post that names another node, or one that drops the server's word on whether the connection is
+  // the open project's, which the server needs to refuse a form on another runtime's connection. The
+  // server's resolution of the node is proven by the Rust tests in `canvas::save_tests`.
+  test("Save, Disable, Apply and Remove each post the node they edit and whether it is the project's", async () => {
+    const node = "trust-fleet-v1:the-second-modbus-connection";
+    assert.deepStrictEqual(await formPosts(node, true), [
+      { type: "commSave", action: "upsert", connection: node, project: true },
+      { type: "commDisable", action: "disable", connection: node, project: true },
+      { type: "commApplyLive", action: "upsert", connection: node, project: true },
+      { type: "commRemove", action: undefined, connection: node, project: true },
+    ]);
+    const peers = "trust-fleet-v1:a-connection-of-another-runtime";
+    assert.deepStrictEqual(
+      (await formPosts(peers, false)).map(({ connection, project }) => [connection, project]),
+      [
+        [peers, false],
+        [peers, false],
+        [peers, false],
+        [peers, false],
+      ],
     );
   });
 });

@@ -17,6 +17,9 @@ export interface CanvasFleetEndpoint {
   readonly health: string;
   readonly detail: string;
   readonly owned: boolean;
+  /** Whether it is a connection of the open project's own runtime, which the inspector's form may change; the
+   * server refuses a form on any other runtime's connection (specification 25 §5.9). */
+  readonly project: boolean;
   readonly live?: { value?: unknown; last_seen_ms?: number; rtt_ms?: number };
   readonly connector?: FleetTopologyConnectorStatus;
   readonly params?: Record<string, unknown>;

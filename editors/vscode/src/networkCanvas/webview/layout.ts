@@ -198,6 +198,7 @@ export function buildGraph(
           detail: ep.detail,
           health: ep.health,
           runtimeHealth: rt.health,
+          project: ep.project,
           dimmed: Boolean(ep.dimmed),
           live: ep.live,
           connector: ep.connector,
