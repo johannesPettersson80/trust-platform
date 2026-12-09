@@ -584,11 +584,12 @@ fn a_result_whose_runtime_is_gone_or_whose_protocol_stopped_discovering_cannot_b
 
 #[test]
 fn a_saved_connection_is_selected_on_the_node_the_canvas_draws() {
-    // Specification 25 §5.9: a successful Save selects the saved node. The save answers the node
+    // Specification 25 §5.4: a successful Save selects the saved node. The save answers the node
     // of the connection under the runtime the form saved to, which is the node the next round
     // draws: the owner-scoped identity under a configured runtime, and the catalog's ID on the
-    // drawn simulator. A wrong implementation answers the project-local ID `gpio:0`, which no
-    // node of a configured runtime carries, so nothing is selected.
+    // drawn simulator. The add form adds (§5.9), so its second Save of GPIO writes a second
+    // connection, `gpio:1`, and the first keeps its node. A wrong implementation answers the
+    // project-local ID, which no node of a configured runtime carries, so nothing is selected.
     let project = TempFolder::new("canvas-save-node");
     project.write(
         "runtime.toml",
@@ -613,12 +614,13 @@ fn a_saved_connection_is_selected_on_the_node_the_canvas_draws() {
             )
         })
         .collect();
+    // The add form's Save as the extension sends it: no action, which the server chooses.
     let save = |runtime_id: Option<&str>| {
         act_json(json!({
             "op": "comm_save",
             "project": project.path,
             "args": {
-                "protocol": "gpio", "action": "upsert",
+                "protocol": "gpio",
                 "values": values, "schema": schema,
                 "runtime_id": runtime_id,
             },
@@ -631,17 +633,29 @@ fn a_saved_connection_is_selected_on_the_node_the_canvas_draws() {
             .expect("the project's topology");
         fleet_of(json!({ "project": project_topology, "run_mode": "online" }))
     };
-    let fleet = drawn();
-    let line = &runtimes(&fleet)[0];
-    let gpio = line
-        .endpoints
+    let gpio_nodes = || -> Vec<String> {
+        runtimes(&drawn())[0]
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.protocol == "gpio")
+            .map(|endpoint| endpoint.id.clone())
+            .collect()
+    };
+    let first_nodes = gpio_nodes();
+    assert_eq!(first_nodes.len(), 1, "the saved GPIO connection is drawn");
+    let line = runtimes(&drawn())[0].id.clone();
+
+    let again = save(Some(&line));
+
+    let nodes = gpio_nodes();
+    let added: Vec<&String> = nodes
         .iter()
-        .find(|endpoint| endpoint.protocol == "gpio")
-        .expect("the saved GPIO connection is drawn")
-        .id
-        .clone();
-    let again = save(Some(&line.id));
-    assert_eq!(result(&again)["node_id"], json!(gpio));
+        .filter(|node| !first_nodes.contains(node))
+        .collect();
+    assert_eq!(nodes.len(), 2, "{nodes:?}");
+    assert!(nodes.contains(&first_nodes[0]), "the first keeps its node");
+    assert_eq!(result(&again)["instance_id"], json!("gpio:1"));
+    assert_eq!(result(&again)["node_id"], json!(added[0]));
     assert_eq!(
         saved_node("runtime:local", "gpio:0").as_deref(),
         Some("gpio:0")

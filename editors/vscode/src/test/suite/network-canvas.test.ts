@@ -169,6 +169,51 @@ suite("Network Canvas", function () {
     assert.deepStrictEqual(rows((node.data as EndpointNodeData).summary), expected);
   });
 
+  // Specification 25 §5.9: the server says which connections belong to the open project's own runtime, here the runtime
+  // that answered at the project's control endpoint, and refuses a form on any other runtime's connection (the Rust test
+  // `a_form_on_another_runtimes_connection_changes_nothing`). The canvas carries that word from the answer through its
+  // graph to the node whose inspector posts it. Catches a link that drops it, which would make the server refuse every
+  // form of the project's own connections, or one that marks another runtime's connection as the project's.
+  test("whether a connection is the open project's travels from the server's answer to the inspector's node", async () => {
+    const own = fleetTopology();
+    const press: FleetTopologyResponse = {
+      ...own,
+      hosts: own.hosts.map((host) => ({
+        ...host,
+        host_id: "host:press",
+        hostname: "press",
+        ips: ["192.168.77.20"],
+        runtimes: host.runtimes.map((runtime) => ({
+          ...runtime,
+          name: "Press runtime",
+          endpoints: runtime.endpoints.map((endpoint) => ({ ...endpoint, name: `Press ${endpoint.name}` })),
+        })),
+      })),
+      links: [],
+      shared: [],
+      external: [],
+    };
+    const { graph } = await served(own, {
+      peers: [
+        {
+          endpoint: "tcp://192.168.77.20:5510",
+          label: "Press",
+          status: "online_reachable",
+          topology: { ok: press },
+          connectors: { ok: { connectors: [] } },
+        },
+      ],
+    });
+    const nodes = buildGraph(graph, undefined, false).nodes;
+    const project = (name: string) => {
+      const node = nodes.find((candidate) => (candidate.data as { name?: unknown }).name === name);
+      assert.ok(node, `the canvas draws ${name}`);
+      return (node.data as EndpointNodeData).project;
+    };
+    assert.strictEqual(project("Modbus meter"), true, "the project's runtime's connection");
+    assert.strictEqual(project("Press Modbus meter"), false, "another runtime's connection");
+  });
+
   // --- Honesty invariant: status only from real evidence --------------------
   // The rules are the Rust tests `the_drawn_simulator_shows_its_lifecycle_in_its_node_banner_and_summary`,
   // `the_first_device_waits_for_io_values_before_it_is_connected` and

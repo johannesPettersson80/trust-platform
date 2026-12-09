@@ -214,6 +214,10 @@ pub struct FleetEndpointView {
     pub detail: String,
     /// Whether its runtime owns its configuration.
     pub owned: bool,
+    /// Whether it is a connection of the open project's own runtime, whose files the inspector's
+    /// form saves into and which `Apply to running runtime` reaches; a form on another runtime's
+    /// connection changes nothing (specification 25 §5.9).
+    pub project: bool,
     /// The live evidence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<Value>,
@@ -555,11 +559,6 @@ fn runtime_view(
         ])
     );
     let health = health_word(rollup(runtime));
-    let endpoints: Vec<FleetEndpointView> = runtime
-        .endpoints
-        .iter()
-        .map(|endpoint| endpoint_view(endpoint, search, &haystack, &runtime.health, catalog))
-        .collect();
     let control_endpoint = runtime
         .control_endpoint
         .as_deref()
@@ -594,6 +593,21 @@ fn runtime_view(
     // The node's band and inspector word its state and rows as the panel's card does
     // (specification 25 §5.2 and §5.15).
     let card = runtimes::card_for(runtime, place, facts, owner);
+    // Its connections are the open project's when it is the project's own runtime (§5.9).
+    let endpoints: Vec<FleetEndpointView> = runtime
+        .endpoints
+        .iter()
+        .map(|endpoint| {
+            endpoint_view(
+                endpoint,
+                search,
+                &haystack,
+                &runtime.health,
+                catalog,
+                card.project,
+            )
+        })
+        .collect();
     // A search starts from a runtime the extension is attached to or whose program runs (§2): its
     // health `connected` says only that it answered (§5.5).
     let discovery_ready = runtime.attached || runtimes::runs(runtime, facts);
@@ -657,12 +671,16 @@ fn identify(runtime: &Runtime) -> CanvasActionState {
     }
 }
 
+/// The view of `endpoint`, a connection of the runtime whose search text is `runtime` and whose
+/// health word is `runtime_health`; `project` says whether that runtime is the open project's own
+/// (specification 25 §5.9).
 fn endpoint_view(
     endpoint: &Endpoint,
     search: &Search,
     runtime: &str,
     runtime_health: &str,
     catalog: Option<&Catalog>,
+    project: bool,
 ) -> FleetEndpointView {
     let haystack = format!(
         "{runtime} {}",
@@ -684,6 +702,7 @@ fn endpoint_view(
         health: endpoint.health.clone(),
         detail: endpoint.detail.clone(),
         owned: endpoint.owned,
+        project,
         live: endpoint.live.clone(),
         connector: endpoint.connector.as_ref().map(wire::connector_json),
         params: endpoint.params.clone(),

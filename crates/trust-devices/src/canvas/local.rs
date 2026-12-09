@@ -246,7 +246,7 @@ pub(super) fn add_setup_devices(
             let name = protocol_title(schema, protocol)
                 .unwrap_or_else(|| connection_texts::protocol_name(protocol));
             added.push(local_endpoint(
-                format!("draft:{protocol}"),
+                format!("{DRAFT_PREFIX}{protocol}"),
                 protocol,
                 name,
                 "pending",
@@ -274,6 +274,15 @@ pub(super) fn add_setup_devices(
 
 /// The ID of the first device that the user asked for.
 const FIRST_RUN_DEVICE_ID: &str = "first-run:simulated";
+/// What the ID of the add form's draft starts with, before its protocol.
+const DRAFT_PREFIX: &str = "draft:";
+
+/// Whether `node` is a connection that the drawn simulator shows before it is saved: the add
+/// form's draft or the first device that the user asked for. A form saved on it adds the
+/// connection, and it cannot be removed or disabled (specification 25 §5.9).
+pub(super) fn unsaved(node: &str) -> bool {
+    node.starts_with(DRAFT_PREFIX) || node == FIRST_RUN_DEVICE_ID
+}
 
 /// The faults that the canvas adds to the connections' own (specification 25 §5.5 and §5.9): a
 /// blocking start or Connect failure, on the runtime it was for or else the drawn simulator, and a
@@ -320,7 +329,7 @@ pub(super) fn faults(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-            target_node_id: format!("draft:{}", local_protocol(protocol)),
+            target_node_id: format!("{DRAFT_PREFIX}{}", local_protocol(protocol)),
             severity: "error",
             form: true,
         });

@@ -141,9 +141,9 @@ pub enum CommAction {
 pub enum CommApplyCliAction {
     /// Add another instance of the protocol.
     Add,
-    /// Edit the selected instance.
+    /// Edit the selected instance; a disabled I/O driver stays disabled.
     Edit,
-    /// Create or replace the matching instance.
+    /// Create or replace the matching instance; an I/O driver is written enabled.
     Upsert,
     /// Remove the matching instance.
     Remove,

@@ -738,8 +738,8 @@ async function handleWebviewMessage(value: unknown): Promise<void> {
       await configurationActions.apply(message);
       break;
     case "commSave":
-      // Editable inspector: write config to disk (works stopped/offline).
-      await configurationActions.save(message, "upsert");
+      // The inspector's Save or Enable, or the add form's Save: written to disk (works stopped/offline).
+      await configurationActions.save(message);
       break;
     case "commRemove":
       await configurationActions.save(message, "remove");
