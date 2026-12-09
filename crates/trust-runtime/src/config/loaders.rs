@@ -85,7 +85,12 @@ impl RuntimeConfig {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
         let text = std::fs::read_to_string(path.as_ref())
             .map_err(|err| RuntimeError::InvalidConfig(format!("runtime.toml: {err}").into()))?;
-        parser::parse_runtime_toml_from_text(&text, "runtime.toml")
+        Self::from_text(&text)
+    }
+
+    /// The configuration that `text`, a `runtime.toml`'s text, gives.
+    pub(crate) fn from_text(text: &str) -> Result<Self, RuntimeError> {
+        parser::parse_runtime_toml_from_text(text, "runtime.toml")
     }
 }
 
@@ -93,7 +98,12 @@ impl IoConfig {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
         let text = std::fs::read_to_string(path.as_ref())
             .map_err(|err| RuntimeError::InvalidConfig(format!("io.toml: {err}").into()))?;
-        parser::parse_io_toml_from_text(&text, "io.toml")
+        Self::from_text(&text)
+    }
+
+    /// The configuration that `text`, an `io.toml`'s text, gives.
+    pub(crate) fn from_text(text: &str) -> Result<Self, RuntimeError> {
+        parser::parse_io_toml_from_text(text, "io.toml")
     }
 }
 

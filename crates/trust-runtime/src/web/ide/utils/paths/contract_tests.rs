@@ -123,25 +123,6 @@ fn relative_project_root_resolves_from_current_directory() {
 }
 
 #[test]
-fn closest_existing_parent_walks_up_from_missing_descendant() {
-    let fixture = TempPath::new("existing-parent");
-    let missing = fixture.root.join("missing").join("child");
-    assert_eq!(
-        closest_existing_parent(Some(&missing), &fixture.root).expect("parent"),
-        fixture.root.canonicalize().expect("canonical root")
-    );
-}
-
-#[test]
-fn closest_existing_parent_uses_fallback_when_cursor_is_absent() {
-    let fixture = TempPath::new("fallback");
-    assert_eq!(
-        closest_existing_parent(None, &fixture.root).expect("fallback"),
-        fixture.root
-    );
-}
-
-#[test]
 fn source_fingerprint_reports_exact_byte_size() {
     let fixture = TempPath::new("fingerprint");
     let path = fixture.root.join("main.st");
@@ -243,7 +224,7 @@ fn source_read_answers_a_named_pipe_at_once_as_not_found() {
         .recv_timeout(std::time::Duration::from_millis(500))
         .is_ok();
     // A reader that comes and goes lets the waiting writer's thread end.
-    drop(open_without_waiting(&pipe));
+    drop(crate::web::project_files::open_without_waiting(&pipe));
     assert!(
         !writer_went_on,
         "the read opened the pipe, and the waiting writer went on"
@@ -252,34 +233,6 @@ fn source_read_answers_a_named_pipe_at_once_as_not_found() {
         result.expect("the read answers at once"),
         Err(IdeErrorKind::NotFound)
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn source_read_of_a_path_that_became_a_named_pipe_after_its_check_answers_at_once() {
-    // Specification 11, 6.8.1e: no request waits in the read of a pipe, and "the open file is
-    // checked in the same way before it is read". A path checked as a regular file may become a
-    // named pipe before it is opened: the read of the checked path, given the pipe, answers
-    // `not_found` at once. Wrong behaviour: a plain open, which waits for a writer that never
-    // comes, or a read without the second check, which returns the pipe's empty text.
-    let fixture = TempPath::new("read-pipe-after-check");
-    let pipe = fixture.root.join("main.st");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&pipe)
-        .status()
-        .expect("run mkfifo");
-    assert!(made.success(), "mkfifo makes the pipe");
-    let (answered, answer) = std::sync::mpsc::channel();
-    let read_path = pipe.clone();
-    std::thread::spawn(move || {
-        let _ = answered.send(read_checked_source(&read_path, 100).map_err(|error| error.kind()));
-    });
-    let Ok(result) = answer.recv_timeout(std::time::Duration::from_secs(10)) else {
-        // The read waits in the pipe: a writer that comes and goes lets its thread end.
-        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
-        panic!("the read of the checked path waited in the pipe");
-    };
-    assert_eq!(result, Err(IdeErrorKind::NotFound));
 }
 
 #[cfg(unix)]

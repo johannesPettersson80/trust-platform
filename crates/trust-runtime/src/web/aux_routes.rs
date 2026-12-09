@@ -400,12 +400,15 @@ pub(super) fn handle_aux_route(
                 return AuxRouteOutcome::Handled;
             }
         };
-        let response_body = match save_io_config(ctx.bundle_root, &payload) {
-            Ok(message) => message,
-            Err(err) => format!("error: {err}"),
-        };
-        let response = Response::from_string(response_body)
-            .with_header(Header::from_bytes("Content-Type", "text/plain").unwrap());
+        // A refused save is an error, as the other I/O configuration routes answer it
+        // (specification 11, I/O configuration routes).
+        let response = match save_io_config(ctx.bundle_root, &payload) {
+            Ok(message) => Response::from_string(message),
+            Err(err) => {
+                Response::from_string(format!("error: {err}")).with_status_code(StatusCode(400))
+            }
+        }
+        .with_header(Header::from_bytes("Content-Type", "text/plain").unwrap());
         let _ = request.respond(response);
         return AuxRouteOutcome::Handled;
     }

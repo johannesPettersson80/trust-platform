@@ -219,3 +219,70 @@ fn is_inside_pou(source_file: &SyntaxNode, position: TextSize) -> bool {
     }
     false
 }
+
+/// Whether `position` lies in a comment, where completion offers nothing (specification 14 §6.1.3),
+/// since a comment has no meaning in the program (IEC 61131-3 Ed.3 §6.1.5). A line comment runs to
+/// the end of its line, so its end is still in it. A block comment ends before its closing `*)` or
+/// `*/`; one not closed yet, as while it is typed, runs to the end of the text, where the lexer
+/// makes it an error token. A position at a comment's first character is before it.
+fn in_comment(root: &SyntaxNode, position: TextSize) -> bool {
+    position <= root.text_range().end()
+        && root.token_at_offset(position).any(|token| {
+            let range = token.text_range();
+            range.start() < position
+                && match token.kind() {
+                    SyntaxKind::LineComment => true,
+                    SyntaxKind::BlockComment => position < range.end(),
+                    SyntaxKind::Error => {
+                        token.text().starts_with("(*") || token.text().starts_with("/*")
+                    }
+                    _ => false,
+                }
+        })
+}
+
+/// Whether `position` lies in a string literal, where completion offers nothing (specification 14
+/// §6.1.3), since its characters are its value (IEC 61131-3 Ed.3 §6.3.3). A literal with a
+/// malformed escape, which the lexer makes an error token, counts as well, and so does one whose
+/// closing quote is not typed yet.
+fn in_string_literal(root: &SyntaxNode, position: TextSize) -> bool {
+    if position > root.text_range().end() {
+        return false;
+    }
+    root.token_at_offset(position).any(|token| {
+        let range = token.text_range();
+        range.start() < position
+            && position < range.end()
+            && match token.kind() {
+                SyntaxKind::StringLiteral | SyntaxKind::WideStringLiteral => true,
+                SyntaxKind::Error => is_quoted(token.text()),
+                _ => false,
+            }
+    }) || after_unclosed_quote(root, position)
+}
+
+/// Whether `position` follows, on its line, a quote that opens a string literal that the line does
+/// not close. The lexer makes that quote, alone or with the text it read after it, an error token,
+/// and the literal runs to the end of its line, where the lexer ends every string literal.
+fn after_unclosed_quote(root: &SyntaxNode, position: TextSize) -> bool {
+    let mut next = root.token_at_offset(position).left_biased();
+    while let Some(token) = next {
+        let range = token.text_range();
+        let text = token.text();
+        if token.kind() == SyntaxKind::Error && text.starts_with(['\'', '"']) && !is_quoted(text) {
+            return range.start() < position;
+        }
+        // The token's text before the position: all of it, for a token before the position.
+        let read = usize::from(position.min(range.end()) - range.start());
+        if text.get(..read).unwrap_or(text).contains(['\n', '\r']) {
+            return false;
+        }
+        next = token.prev_token();
+    }
+    false
+}
+
+/// Whether `text` begins and ends with the same quote, as a closed string literal does.
+fn is_quoted(text: &str) -> bool {
+    text.len() >= 2 && text.starts_with(['\'', '"']) && text.chars().next() == text.chars().last()
+}

@@ -111,6 +111,10 @@ fn io_config_endpoint_round_trips_multi_driver_payload() {
     let _ = std::fs::remove_dir_all(project);
 }
 
+/// A save whose driver parameters are not a table is refused as invalid (400) with its reason, and
+/// nothing is written (specification 11, I/O configuration routes). Wrong behaviour caught: the
+/// refusal answered 200, so a caller that reads the status took it for a save (the review of
+/// checklist G527).
 #[test]
 fn io_config_endpoint_rejects_invalid_driver_params_shape() {
     let project = make_project("invalid");
@@ -127,13 +131,15 @@ fn io_config_endpoint_rejects_invalid_driver_params_shape() {
         "use_system_io": false
     });
 
-    let response = ureq::post(&format!("{base}/api/io/config"))
+    let mut answer = ureq::post(&format!("{base}/api/io/config"))
+        .config()
+        .http_status_as_error(false)
+        .build()
         .header("Content-Type", "application/json")
         .send(&payload.to_string())
-        .expect("post invalid io config")
-        .body_mut()
-        .read_to_string()
-        .expect("read error body");
+        .expect("post invalid io config");
+    assert_eq!(answer.status().as_u16(), 400);
+    let response = answer.body_mut().read_to_string().expect("read error body");
     assert!(
         response.contains("error:"),
         "expected error response for invalid payload, got: {response}"

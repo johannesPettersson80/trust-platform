@@ -752,7 +752,7 @@ fn normalized_params(
         _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
     };
     let mut params_toml = json_to_toml(&params);
-    strip_empty_optional_values(&mut params_toml);
+    strip_empty_optional_values(&mut params_toml, None);
     params_toml
         .as_table()
         .cloned()

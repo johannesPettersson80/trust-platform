@@ -29,8 +29,8 @@ code.
 ## Step by step
 
 1. Open the folder `examples/rust_first_cell` of your clone in VS Code. Without a clone, choose
-   **Start from example** in the truST side panel, then **Rust-first press cell**, and pick a folder
-   under **Select destination folder**: VS Code opens the copy on `src/lib.rs`. Steps 2 to 5 work in
+   **Start from example** in the truST side panel, then **Open example** on **Rust-first press
+   cell**: VS Code opens your copy of it on `src/lib.rs`. Steps 2 to 5 work in
    the copy, and the machine tests of steps 6 and 7 once `trust-plc` and `trust-sim` are on
    crates.io (What you need). The project is a Cargo crate: `Cargo.toml` and `src/lib.rs` lie beside
    `trust.toml`, `runtime.toml`, `io.toml` and `simulation.toml`, and the machine tests are in

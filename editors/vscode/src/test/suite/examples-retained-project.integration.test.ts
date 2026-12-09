@@ -34,7 +34,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
         await click("openControlLesson", "control-lesson-01");
         await pollValue("lesson create action", () => inner("return String(Boolean([...d.querySelectorAll('button')].find(x=>x.dataset.actionType==='useExample')));"), (value) => value === "true", 10_000);
         await click("useExample", "control-lesson-01");
-        await pollValue("created lesson state", () => inner("return String((d.querySelector('.lesson-detail')?.textContent||'').includes('Project created'));"), (value) => value === "true", 10_000);
+        await pollValue("created lesson state", () => inner("return String((d.querySelector('.lesson-detail')?.textContent||'').includes('Opened'));"), (value) => value === "true", 10_000);
         assert.strictEqual(await inner("return String([...d.querySelectorAll('button')].some(x=>x.textContent==='Open existing project'));"), "true");
       } finally {
         gallery.close();

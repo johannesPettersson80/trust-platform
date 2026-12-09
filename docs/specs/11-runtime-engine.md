@@ -4283,9 +4283,20 @@ exposes length when present and null length when absent. Enum-like values use
 the same canonical lowercase or snake-case spelling accepted by configuration:
 watchdog actions, fault policy, retain mode, control mode, mesh role,
 runtime-cloud profile/transport, realtime scheduler, and execution backend.
-Derived startup/backend-source, simulation, observability, and credential
-presence fields are read-only observations rather than implicit authorization
-for `config.set`.
+Derived startup/backend-source, simulation, observability, served web address,
+and credential presence fields are read-only observations rather than implicit
+authorization for `config.set`.
+
+`web.url` is the URL at which the runtime serves its web interface, recorded
+when the web listener binds: the bound address (with a configured port 0, the
+port the operating system chose) after `https://` when the listener uses TLS and
+`http://` otherwise, with `localhost` for the unspecified IPv4 address `0.0.0.0`
+and an IPv6 address in brackets. It is null while no web listener is bound. A
+`config.set` of the `web.*` keys takes effect at the next start, so it does not
+change `web.url`, and `config.set` rejects `web.url` as an unknown key.
+(7 December 2026, checklist G484: the terminal console showed the configured
+`web.listen` as the web address, which names port 0 and `http` for a listener
+that serves another port or `https`.)
 
 `log.level` takes the level names of the configuration, `error`, `warn` or
 `warning`, `info`, `debug` and `trace`, trimmed and in any ASCII case, and
@@ -4624,6 +4635,15 @@ Response projection has closed fallback behavior:
 - settings require a result object and use the documented runtime defaults.
   Negative or unrepresentable cycle intervals and simulation scales are
   rejected as absent and defaulted rather than narrowed.
+
+The status panel's `Web` line and the `/status` answer show the `web.url` that
+`config.get` reports, the address that the runtime serves. Without one they show
+`disabled` when `web.enabled` is false or absent, as for a device without an
+operating system, which has no `web.*` keys (specification 34 TARGET-07), and
+otherwise the configured `web.listen` followed by `(configured)`, so that an
+address that no listener serves never passes for the web interface's URL. The
+settings menu's `Web listen` entry keeps the configured value, which is the one
+it changes.
 
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
@@ -5471,8 +5491,9 @@ configured value. Before the listener is bound, `address` is the configured
 `listen`. One answer never mixes the two: an answer that reports the endpoint
 `connected` names the bound address, even when the listener binds while the
 answer is being built. The `Open:` line of the start-up banner that
-`trust-runtime play` prints names the same bound address. A client that
-configured port 0 finds the web interface through the `fleet.topology` request.
+`trust-runtime play` prints names the same bound address, as the URL that
+`config.get` reports as `web.url`. A client that configured port 0 finds the web
+interface through the `fleet.topology` request or `config.get`.
 
 ###### Service clients
 
@@ -6830,9 +6851,10 @@ configured limit; one byte over returns `too_large`. The IDE checks a project
 file before it opens it: a file over the limit returns `too_large` without
 being read, and a path that is not a regular file, such as a folder, a named
 pipe or a device, returns `not_found` without being opened, so that no request
-waits in the read of a pipe. The file then opens without waiting, and the open
-file is checked in the same way before it is read, so a path that becomes a
-named pipe after the check holds no request either. A read takes at most one
+waits in the read of a pipe. The file then opens without waiting and without
+following a symbolic link, and the open file is checked in the same way before
+it is read, so a path that becomes a named pipe or a link after the check holds
+no request and leads nowhere else either. A read takes at most one
 byte more than the limit, so a file that grows after the check is refused as
 well. Opening, formatting
 and analysing a file read it in this way, and so does a write, which reads the
@@ -8396,6 +8418,43 @@ files. (7 December 2026, checklist G482: opening and writing a file read it
 before they checked the session, so a request with any session token learned
 whether the file existed and whether it was over the limit.)
 
+The routes that read the project's sources and configuration outside the Web
+IDE's own file routes read a project file by the IDE's rules (section 6.8.1e):
+`GET /api/source`, `GET /api/setup/defaults`, the reads of the I/O
+configuration (`/api/io/config`, `/api/ide/io/config` and
+`/api/runtime-cloud/io/config`), and the standalone IDE's workspace routes,
+`/api/config-ui/project/state`, `runtime/config`, `io/config`, `st/files`,
+`st/file` and `st/validate`, which load every runtime's `runtime.toml` of the
+workspace. Such a route reads a file only when it is a regular file of at most
+262,144 bytes, the IDE's file limit. It checks the file before it opens it,
+opens it without waiting and without following a symbolic link, checks the open
+file again and reads at most one byte more than the limit, so that no request
+waits in the read of a named pipe or a device. It refuses a file that is a
+symbolic link, a path with a `..` component, and a file whose closest existing
+folder lies outside the project, as through a folder link; a source must also
+lie in `src`, so a folder link under `src` that leads elsewhere in the project
+is refused too. A project folder that does not exist holds no file. A refused
+read is the route's error, and its text names the file and the reason:
+`<file> does not exist`, `<file> is a symbolic link`, `<file> lies outside the
+project`, `<file> lies outside src`, `<file> is not a regular file`, `<file>
+exceeds the file limit (<size> > 262144 bytes)` or `<file> cannot be read:
+<cause>`. `GET /api/setup/defaults` answers the defaults instead, as for a file
+that does not parse. The writes of `runtime/config`, `io/config` and `st/file`,
+and of the I/O configuration (`POST /api/io/config`, `/api/ide/io/config` and
+`/api/runtime-cloud/io/config`), read the file's current text in the same way
+first, so a write to a file that a read refuses changes nothing, while an
+`io.toml` that does not parse is replaced; a text over the limit is refused
+unwritten (`<file> would exceed the file limit (<size> > 262144 bytes)`); and a
+source write creates missing folders only inside `src`. Selecting system I/O
+removes the project's `io.toml` whatever it holds; a symbolic link is removed,
+never the file that it leads to. `st/files` lists a source that a read refuses
+with a null `revision` and `bytes` and an `error` that gives the reason, and
+`st/validate` refuses a project that holds one. (7 December 2026, checklist
+G489: these routes read a file whole with no limit, a named pipe held such a
+request until a writer came, `runtime/config` and `io/config` read their files
+through a symbolic link, the runtime's I/O save wrote through one, and a source
+save through a folder link under `src` wrote outside the project.)
+
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a
 credential retrieval surface: every driver parameter whose key is secret-valued
@@ -8455,8 +8514,9 @@ than written over it. After a save that failed or got no answer, Settings reads
 the configuration again before its next save, and Hardware reads it again at
 once, so that its canvas shows what is stored. After another tab saves the
 configuration, Settings reads it again before it is next shown and before its
-next save. A file that is there but cannot be read has no revision: a read is
-refused, and no save replaces it. (8
+next save. A file that is there but cannot be read, or that a read refuses by
+the rules above, as a symbolic link or a file over the IDE's file limit, has no
+revision: a read is refused, and no save replaces it. (8
 December 2026, checklist G519: the IDE's route took no revision and config-ui's
 skipped the check when a request named none, so where Settings or Hardware could
 not read the configuration, as when the runtime was busy, a save replaced
@@ -8472,11 +8532,20 @@ does. A driver's empty optional values are left out: `client_id`, `username`,
 `auth_token`, `host_group`, `note`, `vendor_name`, `product_code` and
 `revision`, each where its value is a blank string, but a `password` only where
 no `username` is given: beside a username the empty password is the password
-(specification 32 §3). The empty fields of the Hardware and Settings forms
-therefore write nothing. Each enabled driver's parameters are then checked by the driver's own
+(specification 32 §3). An empty `client_id` stays where the stored driver that
+the save replaces, the one at the same position with the same name, holds
+`client_id = ""`: that value asks the broker for an identifier (specification
+32 §3), and a form cannot show it apart from a field left empty, so a save
+keeps it. The empty fields of the Hardware and Settings forms therefore write
+nothing new. An MQTT driver's authentication context is compared as the save
+writes it: a form's empty value, or one that an older save stored, is no
+change. Each enabled driver's parameters are then checked by the driver's own
 rules (section 6.5; specification 32 §2 for MQTT). A save that a rule refuses
-writes nothing and is refused as invalid (400) with the first refusal,
-`<driver>: <key>: <reason>`. The check reads the parameters as a chip does and
+writes nothing and is refused as invalid (400) with the first refusal, which
+names the driver first, `<driver>: <reason>`, as `mqtt: keep_alive_s: must be
+at most 65535`. A proxy takes a remote runtime's refusal of the configuration,
+answered 400, or 200 by a runtime from before this rule, as a rejected
+configuration. The check reads the parameters as a chip does and
 opens no file that they name. The runtime reads an MQTT driver's TLS files where
 it runs, so `trust-runtime validate` and the driver's start report a file that
 cannot be read. A marker that stands for an empty stored secret keeps no
@@ -8485,7 +8554,12 @@ value that it restores is then left out with the other empty values. (8 December
 2026, checklist G527: Hardware wrote an MQTT driver's empty `username` and
 `password`, which the driver's rules refuse, so `trust-runtime validate` refused
 the project, and every later save that kept the redacted password was refused as
-a changed authentication context.)
+a changed authentication context. Its review found that Hardware's empty
+`client_id` then counted as a changed client identifier, so a driver with
+credentials could not be saved, that leaving out every empty `client_id` turned
+a broker's identifier into the runtime's own, that `POST /api/io/config`
+answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
+name their driver.)
 
 A save through the routes that take the configuration as structured drivers
 (`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
@@ -8493,18 +8567,25 @@ saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
 disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
 gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
 runtime's answer as it gives it, so a driver of a runtime that gives no
-`enabled` has none. A driver of a save that names `enabled` is
-written as it names it. A driver that names none keeps the `enabled` of its
-stored driver: the stored driver of the same name, compared without surrounding
-spaces and ASCII-case-insensitively, at the same place among the drivers of
-that name, the first with the first. A save in the `driver` and `params` form
-pairs its one driver in the same way. A driver without a stored driver is new,
-and enabled. A disabled driver is written as an `[[io.drivers]]` entry with
-`enabled = false`; a configuration of one enabled driver is written in the
-`driver` and `params` form. Only enabled drivers are checked by their rules, as
-above. (8 December 2026, checklist G529: a read gave no `enabled` and every save
-wrote each driver enabled, so a save from Hardware or Settings started a
-disabled driver at the runtime's next start.)
+`enabled` has none. A driver of a save that names `enabled` is written as it
+names it. A driver that names none keeps the `enabled` of its stored driver: the
+stored driver of the same driver, its name read as the driver registry reads it
+(without surrounding spaces, ASCII-case-insensitively and with an alias
+resolved, so a stored `mqtt-tcp` is a form's `mqtt`), at the same place among
+the stored drivers of that driver, the first with the first. A save in the
+`driver` and `params` form pairs its one driver in the same way. A driver
+without a stored driver is new, and enabled. A disabled driver is written as an
+`[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
+driver is written in the `driver` and `params` form. Only enabled drivers are
+checked by their rules, as above. A save of text through `POST
+/api/config-ui/io/config` writes the drivers that its text holds, so it keeps an
+`enabled` where the text holds one; the standalone IDE's Settings and Hardware
+save structured drivers, as the paragraphs below describe. (8 December 2026,
+checklist G529: a
+read gave no `enabled` and every save wrote each driver enabled, so a save from
+Hardware or Settings started a disabled driver at the runtime's next start. Its
+review found that a driver saved under an alias of its stored name counted as a
+new driver, and so came back enabled.)
 
 `GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
 configuration as structured drivers, as `GET /api/io/config` gives it for that
@@ -8741,8 +8822,10 @@ does not change system configuration. Setup validates and writes
 selected, and invokes system setup only when explicitly requested.
 
 Source listing inspects the direct `src/` directory, includes regular `.st`
-files case-insensitively, and sorts names. Source reads canonicalize both the
-`src/` root and requested path and reject traversal or symbolic escape.
+files case-insensitively, and sorts names. Source reads and writes stay in
+`src/` by the rules of section 6.9.7: a path with a `..` component, a symbolic
+link, and a path through a folder link that leads out of `src/` are refused,
+and the I/O configuration is no source under any name that leads to it.
 
 #### 6.11 Program Image (Overview)
 

@@ -223,3 +223,35 @@ impl Drop for TempDirectory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// A form's empty client identifier is no change of the authentication context (specification 11,
+/// I/O configuration routes): Hardware sends the field empty, as its defaults give it, for an MQTT
+/// driver whose stored file has none, and the save keeps the stored password. A stored empty
+/// identifier, which an older save wrote, stays the same context, while a filled identifier that
+/// the stored driver lacks is a changed one. Until the review of checklist G527 the empty field was
+/// compared as an identifier, so every such save was refused.
+#[test]
+fn a_forms_empty_client_id_is_no_change_of_context() {
+    let stored: toml::Value = toml::from_str(
+        "broker='127.0.0.1:1883'\nusername='plant'\npassword='secret'\ntopic_in='line2/in'",
+    )
+    .unwrap();
+    let mut requested = projected(&stored);
+    let table = requested.as_table_mut().unwrap();
+    table.insert("client_id".into(), toml::Value::String(String::new()));
+    table.insert("topic_in".into(), toml::Value::String("line2/in-c".into()));
+    check("mqtt", &requested, Some(&stored)).unwrap();
+
+    let mut older = stored.clone();
+    older
+        .as_table_mut()
+        .unwrap()
+        .insert("client_id".into(), toml::Value::String(String::new()));
+    check("mqtt", &requested, Some(&older)).unwrap();
+
+    requested
+        .as_table_mut()
+        .unwrap()
+        .insert("client_id".into(), toml::Value::String("plc-2".into()));
+    assert!(check("mqtt", &requested, Some(&stored)).is_err());
+}

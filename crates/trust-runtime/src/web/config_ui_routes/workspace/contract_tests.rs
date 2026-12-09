@@ -274,7 +274,14 @@ fn matching_revision_allows_validated_replacement() {
     std::fs::write(&path, "old").expect("write old");
     let expected = text_revision("old");
 
-    let revision = write_config_file(&path, "new", Some(&expected), accept_text).expect("replace");
+    let revision = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "new",
+        Some(&expected),
+        accept_text,
+    )
+    .expect("replace");
     assert_eq!(revision, text_revision("new"));
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
 }
@@ -285,8 +292,14 @@ fn stale_revision_rejects_without_changing_the_file() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "current").expect("write current");
 
-    let error = write_config_file(&path, "candidate", Some("stale"), accept_text)
-        .expect_err("revision conflict");
+    let error = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "candidate",
+        Some("stale"),
+        accept_text,
+    )
+    .expect_err("revision conflict");
     assert!(error
         .to_string()
         .contains(&format!("conflict: {}", text_revision("current"))));
@@ -302,8 +315,14 @@ fn validation_failure_rejects_without_changing_the_file() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "current").expect("write current");
 
-    let error =
-        write_config_file(&path, "candidate", None, reject_text).expect_err("invalid candidate");
+    let error = write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "candidate",
+        None,
+        reject_text,
+    )
+    .expect_err("invalid candidate");
     assert!(error.to_string().contains("candidate rejected"));
     assert_eq!(
         std::fs::read_to_string(&path).expect("read current"),
@@ -322,12 +341,28 @@ fn a_stored_text_that_cannot_be_read_is_never_written_over() {
     let unreadable: &[u8] = b"[io]\ndriver = \"simulated\"\n# \xff\xfe not UTF-8\n";
     std::fs::write(&path, unreadable).expect("write unreadable");
 
-    let error = write_io_config_file(&path, "[io]\n", &text_revision(""))
+    let error = write_io_config_file(&fixture.root, "[io]\n", &text_revision(""))
         .expect_err("unreadable stored text");
-    assert!(error.to_string().contains("failed to read"), "{error}");
-    let error = write_config_file(&path, "[io]\n", Some(&text_revision("")), accept_text)
-        .expect_err("unreadable stored text");
-    assert!(error.to_string().contains("failed to read"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("io.toml cannot be read: its text is not UTF-8"),
+        "{error}"
+    );
+    let error = write_config_file(
+        &fixture.root,
+        "io.toml",
+        "[io]\n",
+        Some(&text_revision("")),
+        accept_text,
+    )
+    .expect_err("unreadable stored text");
+    assert!(
+        error
+            .to_string()
+            .contains("io.toml cannot be read: its text is not UTF-8"),
+        "{error}"
+    );
     assert_eq!(std::fs::read(&path).expect("read stored"), unreadable);
 }
 
@@ -337,7 +372,14 @@ fn blank_expected_revision_means_no_precondition() {
     let path = fixture.root.join("runtime.toml");
     std::fs::write(&path, "old").expect("write old");
 
-    write_config_file(&path, "new", Some(" \t"), accept_text).expect("no precondition");
+    write_config_file(
+        &fixture.root,
+        "runtime.toml",
+        "new",
+        Some(" \t"),
+        accept_text,
+    )
+    .expect("no precondition");
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
 }
 
@@ -481,7 +523,7 @@ fn io_text_write_restores_secrets_and_uses_raw_disk_revision() {
     let edited = io_secrets::redact(original)
         .unwrap()
         .replace("before", "after");
-    let written = write_io_config_file(&path, &edited, &revision).unwrap();
+    let written = write_io_config_file(&fixture.root, &edited, &revision).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("secret-value"));
     assert!(saved.contains("# retained"));
@@ -491,7 +533,7 @@ fn io_text_write_restores_secrets_and_uses_raw_disk_revision() {
     assert_eq!(written, revision);
     assert_ne!(written, text_revision(&edited));
     std::fs::write(&path, saved.replace("secret-value", "rotated-secret")).unwrap();
-    let error = write_io_config_file(&path, &edited, &revision).unwrap_err();
+    let error = write_io_config_file(&fixture.root, &edited, &revision).unwrap_err();
     assert!(error.to_string().contains("conflict:"));
     assert!(!error.to_string().contains("rotated-secret"));
 }
@@ -514,7 +556,7 @@ fn a_stale_io_save_is_a_conflict_even_where_its_secret_cannot_be_restored() {
     let stored = "[io]\ndriver = \"mqtt\"\n[io.params]\nbroker = \"localhost:1883\"\n";
     std::fs::write(&path, stored).unwrap();
 
-    let error = write_io_config_file(&path, &edited, &text_revision(read)).unwrap_err();
+    let error = write_io_config_file(&fixture.root, &edited, &text_revision(read)).unwrap_err();
     assert!(
         error
             .to_string()
@@ -538,19 +580,20 @@ fn io_saves_at_one_revision_are_written_one_at_a_time() {
     const SAVES: usize = 8;
     const ROUNDS: usize = 25;
     let fixture = TempWorkspace::new("io-concurrent-saves");
-    let path = std::sync::Arc::new(fixture.root.join("io.toml"));
-    std::fs::write(&*path, "[io]\ndriver = \"simulated\"\nparams = {}\n").unwrap();
+    let root = std::sync::Arc::new(fixture.root.clone());
+    let path = fixture.root.join("io.toml");
+    std::fs::write(&path, "[io]\ndriver = \"simulated\"\nparams = {}\n").unwrap();
     for round in 0..ROUNDS {
-        let revision = text_revision(&std::fs::read_to_string(&*path).unwrap());
+        let revision = text_revision(&std::fs::read_to_string(&path).unwrap());
         let start = std::sync::Arc::new(std::sync::Barrier::new(SAVES));
         let saves: Vec<_> = (0..SAVES)
             .map(|save| {
-                let path = std::sync::Arc::clone(&path);
+                let root = std::sync::Arc::clone(&root);
                 let start = std::sync::Arc::clone(&start);
                 let revision = revision.clone();
                 std::thread::spawn(move || {
                     start.wait();
-                    write_io_config_file(&path, &io_save_text(round, save), &revision)
+                    write_io_config_file(&root, &io_save_text(round, save), &revision)
                 })
             })
             .collect();
@@ -569,7 +612,7 @@ fn io_saves_at_one_revision_are_written_one_at_a_time() {
             }
         }
         assert_eq!(
-            std::fs::read_to_string(&*path).unwrap(),
+            std::fs::read_to_string(&path).unwrap(),
             io_save_text(round, written[0])
         );
     }

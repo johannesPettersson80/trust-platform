@@ -8,9 +8,10 @@ Unknown fields are rejected.
 The Web IDE's Hardware and Settings tabs write this file for you, as Devices &
 Connections in VS Code does. Their saves leave out a driver's empty optional
 fields, such as an MQTT driver's empty client identifier, user name and
-password (an empty password beside a user name stays), and check each enabled
-driver by its own rules. A save that a rule
-refuses writes nothing and shows the driver's message, such as
+password (an empty password beside a user name stays, and so does an empty
+client identifier that the file already holds), and check each enabled driver
+by its own rules. A save that a rule refuses writes nothing and shows the
+driver's message, which names the driver first, such as
 `mqtt: keep_alive_s: …`. A Web IDE save does not open the files that a driver
 names, such as an MQTT driver's certificates: `trust-runtime validate` and the
 runtime's start read them where the runtime runs.
@@ -46,9 +47,11 @@ drivers = [
 Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
 `enabled = false` stays in the file, but the runtime does not start that
 driver, and neither its start nor `trust-runtime validate` checks the driver's
-parameters. Devices & Connections' **Disable** writes it, and the Web IDE's
-Hardware and Settings saves keep it, in a runtime's IDE and in the standalone
-IDE. An entry without `enabled` is enabled:
+parameters. Devices & Connections' **Disable** writes it. A save from the Web
+IDE's Hardware or Settings tab keeps each driver's `enabled`, in a runtime's IDE
+and in the standalone IDE (`trust-runtime ide serve`), also where the save names
+the driver by another of its names, such as `mqtt` for a stored `mqtt-tcp`. An
+entry without `enabled` is enabled:
 
 ```toml
 [[io.drivers]]
@@ -185,7 +188,9 @@ together: the user name is a non-empty text without U+0000, and each is at most
 broker without a login takes neither key. Without `client_id`
 the runtime names its session itself (`trust-runtime-<process id>` on a
 computer); an empty `client_id` written in the file asks the broker to assign
-one, which a broker may refuse (MQTT 3.1.1, MQTT-3.1.3-6).
+one, which a broker may refuse (MQTT 3.1.1, MQTT-3.1.3-6). A save from the
+Hardware or Settings tab keeps that empty `client_id`, and writes none for an
+empty client identifier where the file has none.
 
 Remote plaintext brokers are rejected unless `allow_insecure_remote = true` is
 set explicitly for a test or development exception. Production remote brokers

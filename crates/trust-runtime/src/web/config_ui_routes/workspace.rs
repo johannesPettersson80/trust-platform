@@ -18,7 +18,7 @@ pub(super) fn load_workspace_model(
     let mut runtimes = Vec::new();
     let mut seen_ids = BTreeSet::new();
     for runtime_root in runtime_roots {
-        let runtime = RuntimeConfig::load(runtime_root.join("runtime.toml"))?;
+        let runtime = RuntimeConfig::from_text(&read_runtime_toml(&runtime_root)?)?;
         let runtime_id = runtime.resource_name.to_string();
         if !seen_ids.insert(runtime_id.clone()) {
             return Err(RuntimeError::InvalidConfig(
@@ -324,47 +324,54 @@ pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeEr
     })
 }
 
-/// Writes `text` as the `io.toml` at `path` while the stored text still has `expected_revision`,
-/// with its redacted secrets restored from the stored text, and gives the written text's revision
-/// (specification 11, I/O configuration routes). The revision is checked first: a save at a stale
-/// revision is a conflict, even where its secrets cannot be restored from the text stored since.
-/// Each driver is then applied as a connection form applies it: without its empty optional
-/// values, and checked by its own rules, so that nothing the runtime refuses is written.
+/// The text of the runtime project's `runtime.toml` at `runtime_root`, read by the web interface's
+/// rules (specification 11, 6.9.7).
+pub(super) fn read_runtime_toml(runtime_root: &Path) -> Result<String, RuntimeError> {
+    project_files::read_project_text(runtime_root, "runtime.toml")?
+        .ok_or_else(|| RuntimeError::InvalidConfig("runtime.toml does not exist".into()))
+}
+
+/// Writes `text` as the runtime project's `io.toml` while its stored text, read by the web
+/// interface's rules, still has `expected_revision`, with its redacted secrets restored from the
+/// stored text, and gives the written text's revision (specification 11, 6.9.7 and I/O
+/// configuration routes). The revision is checked first: a save at a stale revision is a conflict,
+/// even where its secrets cannot be restored from the text stored since. Each driver is then
+/// applied as a connection form applies it: without its empty optional values, and checked by its
+/// own rules, so that nothing the runtime refuses is written.
 pub(super) fn write_io_config_file(
-    path: &Path,
+    runtime_root: &Path,
     text: &str,
     expected_revision: &str,
 ) -> Result<String, RuntimeError> {
     let _serialized = io_config_saves();
-    let stored = read_stored_text(path)?;
+    let stored = project_files::read_project_text(runtime_root, "io.toml")?.unwrap_or_default();
     check_revision(&stored, Some(expected_revision))?;
     let restored = io_secrets::restore(text, &stored)?;
-    let applied = io_form_save::apply_text(&restored)?;
-    write_config_file(path, &applied, Some(expected_revision), |_| Ok(()))
+    let applied = io_form_save::apply_text(&restored, &stored)?;
+    write_config_file(
+        runtime_root,
+        "io.toml",
+        &applied,
+        Some(expected_revision),
+        |_| Ok(()),
+    )
 }
 
-/// The text stored at `path`, or the empty text where there is no file. A file that is there but
-/// cannot be read is an error, so that no write names the empty text's revision and replaces it.
-pub(super) fn read_stored_text(path: &Path) -> Result<String, RuntimeError> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(RuntimeError::InvalidConfig(
-            format!("failed to read '{}': {error}", path.display()).into(),
-        )),
-    }
-}
-
+/// Writes `text` as the runtime project's file `name` when its current text, read by the web
+/// interface's rules, has the expected revision, and `text` is within the file limit and valid
+/// (specification 11, 6.9.7). A file that a read refuses is not written.
 pub(super) fn write_config_file(
-    path: &Path,
+    runtime_root: &Path,
+    name: &str,
     text: &str,
     expected_revision: Option<&str>,
     validator: fn(&str) -> Result<(), RuntimeError>,
 ) -> Result<String, RuntimeError> {
-    let current_text = read_stored_text(path)?;
+    let current_text = project_files::read_project_text(runtime_root, name)?.unwrap_or_default();
     check_revision(&current_text, expected_revision)?;
+    project_files::check_written_size(name, text)?;
     validator(text)?;
-    atomic_write_text(path, text)?;
+    atomic_write_text(&runtime_root.join(name), text)?;
     Ok(text_revision(text))
 }
 
@@ -421,9 +428,8 @@ pub(super) fn normalize_st_relative_path(path: &str) -> Result<PathBuf, RuntimeE
 pub(super) fn load_project_io_config_response(
     runtime_root: &Path,
 ) -> Result<IoConfigResponse, RuntimeError> {
-    let io_path = runtime_root.join("io.toml");
-    if io_path.is_file() {
-        let config = IoConfig::load(&io_path).map_err(|_| io_secrets::invalid_io_config())?;
+    if let Some(text) = project_files::read_project_text(runtime_root, "io.toml")? {
+        let config = IoConfig::from_text(&text).map_err(|_| io_secrets::invalid_io_config())?;
         return Ok(io_config_to_response(config, "project", false));
     }
     Ok(IoConfigResponse {
@@ -444,12 +450,9 @@ pub(super) fn config_project_state(
     let mut runtimes = Vec::new();
 
     for runtime in workspace.runtimes {
-        let runtime_toml_path = runtime.root.join("runtime.toml");
-        let io_toml_path = runtime.root.join("io.toml");
-        let runtime_text = fs::read_to_string(&runtime_toml_path).map_err(|error| {
-            RuntimeError::InvalidConfig(format!("failed to read runtime.toml: {error}").into())
-        })?;
-        let io_text = fs::read_to_string(&io_toml_path).unwrap_or_default();
+        let runtime_text = read_runtime_toml(&runtime.root)?;
+        let io_text =
+            project_files::read_project_text(&runtime.root, "io.toml")?.unwrap_or_default();
         let st_files = list_sources(runtime.root.as_path());
 
         hasher.update(runtime.runtime_id.as_bytes());

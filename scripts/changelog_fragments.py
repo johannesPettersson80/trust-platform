@@ -12,8 +12,13 @@ refuses a change to a section that the given earlier `CHANGELOG.md` already rele
 release that appends to the old `## [Unreleased]` would otherwise merge cleanly into the released section that the
 version bump made of it.
 
+The check also gathers the pending fragments into a release section as the bump does and measures the release's text as
+the Release workflow builds it (`scripts/extract_changelog_section.py`): a text longer than GitHub keeps is refused on
+the pull request whose fragment makes it so, not first when a release is cut.
+
 Usage: changelog_fragments.py check [--base-changelog FILE]
-  (every fragment reads, `## [Unreleased]` is empty, and no section that FILE released has changed)"""
+  (every fragment reads, `## [Unreleased]` is empty, no section that FILE released has changed, and the pending
+  fragments make a release text that GitHub keeps whole)"""
 
 from __future__ import annotations
 
@@ -21,12 +26,21 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import extract_changelog_section  # noqa: E402
+
 # The kinds of change of Keep a Changelog, in its order.
 SECTIONS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 FRAGMENTS = "changelog.d"
 # The folder's own explanation, which is no fragment.
 README = "README.md"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.md$")
+# The next version, which a pull request does not know: the release text is measured under the longest title that the
+# check allows for, `# v999.999.999`, so that a text it accepts fits under any version's title.
+NEXT_VERSION = "999.999.999"
+# How many of the largest fragments a refusal names.
+LARGEST_SHOWN = 3
 VERSION_RE = re.compile(r"^## \[(?P<name>[^\]]+)\]")
 
 
@@ -131,7 +145,30 @@ def check(root: Path, base_changelog: str | None = None) -> list[str]:
                 f"CHANGELOG.md: the released section [{name}] changed; a release's text stays as released, so put "
                 f"the entry in a fragment under {FRAGMENTS}/"
             )
+    if not problems:
+        problems += release_text_size(root, changelog)
     return problems
+
+
+def release_text_size(root: Path, changelog: str) -> list[str]:
+    """What is wrong with the size of the next release's text: the fragments under `root` gathered into `changelog` as
+    the version bump gathers them, and the text built as the Release workflow builds it, under the title of
+    `NEXT_VERSION`. Longer than `RELEASE_TEXT_LIMIT`, the release could not publish it whole."""
+    paths = fragment_paths(root)
+    if not paths:
+        return []
+    gathered = gather(changelog, [fragment(path) for path in paths], NEXT_VERSION, "9999-12-31")
+    size = len(extract_changelog_section.release_body(gathered, NEXT_VERSION, f"v{NEXT_VERSION}"))
+    limit = extract_changelog_section.RELEASE_TEXT_LIMIT
+    if size <= limit:
+        return []
+    texts = {path.name: len(path.read_text(encoding="utf-8")) for path in paths}
+    largest = sorted(texts, key=lambda name: (-texts[name], name))[:LARGEST_SHOWN]
+    shown = ", ".join(f"{name} ({texts[name]} characters)" for name in largest)
+    return [
+        f"{FRAGMENTS}/: the pending fragments make a release text of {size} characters, and GitHub keeps {limit}, so "
+        f"the next release could not publish it whole; shorten or merge fragments. The largest: {shown}"
+    ]
 
 
 def gather(changelog: str, fragments: list[dict[str, list[str]]], version: str, day: str) -> str:

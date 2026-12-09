@@ -20,7 +20,7 @@ Structured Text meet in one program.
 The values below are those of the program run scan by scan: the test
 `crates/trust-runtime/tests/example_rust_function_block.rs` checks them.
 
-1. In the truST view, choose **Start from example**, pick **Rust function block** and open the copy.
+1. In the truST view, choose **Start from example**, then **Open example** on **Rust function block**.
 2. Open `rust/src/lib.rs`. `RAMP` is a struct with `#[trust_fb(name = "RAMP")]`: its inputs are
    `target` and `rate` (units per second, 10.0 unless the call gives another), its outputs `out` and
    `done`. Its `body` runs at each call: it moves `out` towards `target` by at most `rate` times the

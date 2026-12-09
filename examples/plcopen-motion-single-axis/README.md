@@ -18,8 +18,8 @@ how a PLCopen motion command starts: on the rising edge of its `Execute` input.
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **PLCopen Motion**. Pick a folder under **Select
-   destination folder** and keep the name: VS Code opens the copy. Press **Start**. The status bar says
+1. In the truST side panel, choose **Start from example**, then **Open example** on **PLCopen Motion**:
+   VS Code opens your copy of it. Press **Start**. The status bar says
    `truST: Simulator running`, and **Live Values** opens.
 2. Live Values shows the axis after its first move. Under **Outputs**, `P1.motion_demo_power_on` (`%QX0.0`),
    `P1.motion_demo_target_ok` (`%QX0.1`) and `P1.motion_demo_standstill` (`%QX0.2`) are TRUE. Under **Memory**,

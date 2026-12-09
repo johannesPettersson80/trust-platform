@@ -57,6 +57,11 @@ async function main(): Promise<void> {
   const stateDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "trust-lsp-vscode-state-")
   );
+  // Start from example opens its copies in the examples folder, and a lesson whose copy is there counts as opened
+  // (specification 25 §3.1). Each launch gets an empty one of its own, so that no test reads or writes the user's.
+  const examplesDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "trust-lsp-vscode-examples-")
+  );
 
   const defaultServerName =
     process.platform === "win32" ? "trust-lsp.exe" : "trust-lsp";
@@ -85,6 +90,7 @@ async function main(): Promise<void> {
 
   const extensionTestsEnv: NodeJS.ProcessEnv = {
     XDG_STATE_HOME: stateDir,
+    TRUST_UX_EXAMPLE_HOME: examplesDir,
     ST_LSP_TEST_SERVER: serverPath,
     ST_RUNTIME_TEST_BIN: runtimePath,
     ST_DEV_TEST_BIN: devPath,
@@ -137,6 +143,7 @@ async function main(): Promise<void> {
     removeTestTempDirectory(userDataDir);
     removeTestTempDirectory(extensionsDir);
     removeTestTempDirectory(stateDir);
+    removeTestTempDirectory(examplesDir);
   }
 
   const fixture = (name: string) => path.join(extensionDevelopmentPath, "src", "test", "fixtures", name);
@@ -218,6 +225,7 @@ async function main(): Promise<void> {
   const renderedTestFullTitles = [
     "Rendered example open recovery CPEX-009 retries the same copied destination from the real notification",
     "Rendered retained lesson projects CPEX-012 selected lesson detail offers Open existing project",
+    "Rendered one-click example open CPEX-014 Open lesson and Open example open their own copy in one click",
     "Rendered plant editor CPFIX-003 rendered full candidate preservation",
     "Rendered plant editor G35 a saved plant opens in the shared inspector, and Configure plant opens its editor",
     "Rendered plant editor CPFIX-006 rendered robot optional defaults preserve blank parameters",
@@ -357,6 +365,8 @@ async function main(): Promise<void> {
               }
             : {}),
           XDG_STATE_HOME: renderedStateDir,
+          // The journey's own examples folder (see `examplesDir` above).
+          TRUST_UX_EXAMPLE_HOME: path.join(renderedRunDir, "examples"),
           TRUST_PLANT_RENDERED_TEST: "1",
           ...(studioCase ? { TRUST_CONTROL_STUDIO_THREE_PAGE: "1" } : {}),
           ...(renderedTestFullTitle.startsWith("Control Studio three-page native journey") ? { TRUST_CONTROL_STUDIO_THREE_PAGE_NATIVE: "1" } : {}),

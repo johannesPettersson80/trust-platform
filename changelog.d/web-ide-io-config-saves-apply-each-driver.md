@@ -12,11 +12,16 @@
 - Devices & Connections keeps an MQTT driver's empty password beside a user name, for a broker that
   takes a user name alone, instead of leaving it out as an empty field, which left the user name
   without its password and made the driver's rules refuse the connection.
+- Hardware can save an MQTT module with a user name and password whose `io.toml` has no
+  `client_id`: its empty client identifier field no longer counts as a changed authentication
+  context, which refused every such save. A save keeps an empty `client_id` that the file holds,
+  which asks the broker for an identifier, since the form cannot show it apart from an empty field.
 
 ### Changed
 
 - `POST /api/io/config`, `POST /api/ide/io/config`, the runtime-cloud I/O saves and `POST
   /api/config-ui/io/config` refuse a driver that its own rules refuse (400), with the driver's
-  refusal, `<driver>: <key>: <reason>`, and write nothing; a remote plaintext MQTT broker, for one,
-  needs `allow_insecure_remote = true`. The check reads no file that the parameters name, such as
-  an MQTT driver's TLS files.
+  refusal, which names the driver first (`<driver>: <reason>`), and write nothing; a remote
+  plaintext MQTT broker, for one, needs `allow_insecure_remote = true`. The check reads no file
+  that the parameters name, such as an MQTT driver's TLS files. `POST /api/io/config` answered a
+  refused save with 200 before.

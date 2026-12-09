@@ -6223,9 +6223,9 @@ checksum = "388a1df253eca08550bef6c72392cfe7c30914bf41df5269b68cbd6ff8f570a3"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -6233,18 +6233,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7675,7 +7675,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-core"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7684,14 +7684,14 @@ dependencies = [
 
 [[package]]
 name = "trust-ads-server"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "trust-ads-core",
 ]
 
 [[package]]
 name = "trust-chips"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -7700,7 +7700,7 @@ dependencies = [
 
 [[package]]
 name = "trust-control"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -7714,7 +7714,7 @@ dependencies = [
 
 [[package]]
 name = "trust-control-math"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "nalgebra 0.34.2",
  "num-bigint",
@@ -7725,7 +7725,7 @@ dependencies = [
 
 [[package]]
 name = "trust-control-studio"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "clap",
  "parking_lot",
@@ -7741,7 +7741,7 @@ dependencies = [
 
 [[package]]
 name = "trust-debug"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
@@ -7757,7 +7757,7 @@ dependencies = [
 
 [[package]]
 name = "trust-dev"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7789,7 +7789,7 @@ dependencies = [
 
 [[package]]
 name = "trust-devices"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -7803,7 +7803,7 @@ dependencies = [
 
 [[package]]
 name = "trust-hir"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "boxcar",
  "insta",
@@ -7823,7 +7823,7 @@ dependencies = [
 
 [[package]]
 name = "trust-ide"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "expect-test",
  "once_cell",
@@ -7836,8 +7836,9 @@ dependencies = [
 
 [[package]]
 name = "trust-lsp"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
+ "dirs",
  "expect-test",
  "futures-util",
  "getrandom 0.4.3",
@@ -7876,11 +7877,11 @@ dependencies = [
 
 [[package]]
 name = "trust-modbus"
-version = "0.44.1"
+version = "0.45.0"
 
 [[package]]
 name = "trust-platform-esp32"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "critical-section",
  "embassy-net-driver",
@@ -7901,7 +7902,7 @@ dependencies = [
 
 [[package]]
 name = "trust-platform-memory"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "crc32fast",
  "critical-section",
@@ -7910,7 +7911,7 @@ dependencies = [
 
 [[package]]
 name = "trust-platform-net"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "hmac 0.13.0",
  "serde",
@@ -7923,11 +7924,11 @@ dependencies = [
 
 [[package]]
 name = "trust-platform-stm32"
-version = "0.44.1"
+version = "0.45.0"
 
 [[package]]
 name = "trust-platform-stm32u5"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -7945,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "trust-plc"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "libm",
  "trust-plc-abi",
@@ -7955,14 +7956,14 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-abi"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "memmap2",
 ]
 
 [[package]]
 name = "trust-plc-decl"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "proc-macro2",
  "syn 3.0.7",
@@ -7971,7 +7972,7 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-lib"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "libm",
  "ryu",
@@ -7980,7 +7981,7 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-macros"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7991,11 +7992,11 @@ dependencies = [
 
 [[package]]
 name = "trust-plc-mem"
-version = "0.44.1"
+version = "0.45.0"
 
 [[package]]
 name = "trust-plcopen"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -8008,7 +8009,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "ads",
  "anyhow",
@@ -8113,7 +8114,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-client"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -8127,7 +8128,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-core"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "crc32fast",
  "critical-section",
@@ -8148,7 +8149,7 @@ dependencies = [
 
 [[package]]
 name = "trust-runtime-services"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -8162,7 +8163,7 @@ dependencies = [
 
 [[package]]
 name = "trust-service"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -8173,7 +8174,7 @@ dependencies = [
 
 [[package]]
 name = "trust-signer"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -8185,7 +8186,7 @@ dependencies = [
 
 [[package]]
 name = "trust-sim"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -8195,7 +8196,7 @@ dependencies = [
 
 [[package]]
 name = "trust-syntax"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "drop_bomb",
  "insta",
@@ -8207,21 +8208,21 @@ dependencies = [
 
 [[package]]
 name = "trust-tcads-native"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "libloading 0.9.0",
 ]
 
 [[package]]
 name = "trust-test-support"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "socket2 0.6.5",
 ]
 
 [[package]]
 name = "trust-visual"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8231,7 +8232,7 @@ dependencies = [
 
 [[package]]
 name = "trust-wasm-analysis"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "rowan",
  "serde",
@@ -8570,7 +8571,7 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 
 [[package]]
 name = "verification-cases"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "hex",
  "serde",
@@ -9284,7 +9285,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "hex",

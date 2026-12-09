@@ -44,7 +44,7 @@ if (process.env.TRUST_PLANT_RENDERED_TEST === "1") {
           const inner = (body: string) => evaluateInWebview(connection, sessionId, body);
           await pollValue("browse action", () => inner("var b=[...d.querySelectorAll('button')].find(x=>x.dataset.actionType==='browseExamples');if(!b)return 'WAIT';b.click();return 'CLICKED';"), (value) => value === "CLICKED", 10_000);
           await pollValue("damaged card", () => inner("return String(Boolean([...d.querySelectorAll('[data-example-id=damaged-control]')].length));"), (value) => value === "true", 10_000);
-          const rendered = JSON.parse(await inner("var c=d.querySelector('[data-example-id=damaged-control]');return JSON.stringify({text:c?.textContent||'',create:!![...c?.querySelectorAll('button')||[]].find(x=>x.textContent==='Create project'),valid:!!d.querySelector('[data-example-id=empty-simulator] button')});")) as { text: string; create: boolean; valid: boolean };
+          const rendered = JSON.parse(await inner("var c=d.querySelector('[data-example-id=damaged-control]');return JSON.stringify({text:c?.textContent||'',create:!![...c?.querySelectorAll('button')||[]].find(x=>x.dataset.actionType==='openExample'||x.dataset.actionType==='useExample'),valid:!!d.querySelector('[data-example-id=empty-simulator] button')});")) as { text: string; create: boolean; valid: boolean };
           assert.match(rendered.text, /Not yet available|metadata is unavailable/i);
           assert.strictEqual(rendered.create, false);
           assert.strictEqual(rendered.valid, true);

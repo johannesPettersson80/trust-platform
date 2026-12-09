@@ -83,7 +83,7 @@ fn a_topology_answer_built_across_the_bind_reports_connected_only_with_the_bound
         let request = scope.spawn(|| web_service_endpoint(&state));
         // Long enough for the request to copy the settings and wait for the I/O health lock.
         std::thread::sleep(Duration::from_millis(200));
-        state.record_web_listener_bound("127.0.0.1:43210");
+        state.record_web_listener_bound("127.0.0.1:43210", "http://127.0.0.1:43210");
         drop(io_health);
         request.join().expect("the topology request")
     });

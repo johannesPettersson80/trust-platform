@@ -85,6 +85,23 @@ fn drivers_of_one_name_pair_in_order_and_a_new_driver_is_enabled() {
     assert_eq!(written(&save, &kept), [true, false, true]);
 }
 
+/// A driver that a save names by another name of its stored driver is that driver, as the driver
+/// registry reads names: a stored disabled `mqtt-tcp` stays disabled when the form sends `mqtt`, as
+/// do a stored `modbus_tcp` sent as `modbus-tcp` and a stored `ecat` sent as ` EtherCAT`. Two
+/// drivers of the registry stay two: a stored disabled `loopback` does not pair with `simulated`.
+/// Wrong behaviour caught: an alias read as a new driver, which writes a disabled driver enabled
+/// (the review of checklists G527 and G529).
+#[test]
+fn a_driver_named_by_an_alias_keeps_its_stored_drivers_flag() {
+    let kept = [stored("mqtt-tcp", false), stored("modbus_tcp", false)];
+    let save = save_of(vec![sent("mqtt", None), sent("modbus-tcp", None)]);
+    assert_eq!(written(&save, &kept), [false, false]);
+    let save = save_of(vec![sent(" EtherCAT", None)]);
+    assert_eq!(written(&save, &[stored("ecat", false)]), [false]);
+    let save = save_of(vec![sent("simulated", None)]);
+    assert_eq!(written(&save, &[stored("loopback", false)]), [true]);
+}
+
 /// A save in the single-driver form (`driver` and `params`) keeps the flag of its stored driver of
 /// that name, and a driver of another name is new and enabled. Wrong behaviour caught: the form
 /// written enabled over a disabled driver.

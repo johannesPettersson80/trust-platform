@@ -17,8 +17,11 @@ pub(super) fn check(
     };
     let stored = stored.ok_or_else(denied)?;
     let same = match driver.trim().to_ascii_lowercase().as_str() {
-        "mqtt" | "mqtt-tcp" => crate::io::MqttIoDriver::same_credential_context(requested, stored)
-            .map_err(|_| denied())?,
+        "mqtt" | "mqtt-tcp" => crate::io::MqttIoDriver::same_credential_context(
+            &as_written(requested, stored),
+            &as_written(stored, stored),
+        )
+        .map_err(|_| denied())?,
         _ => {
             let mut projection = stored.clone();
             redact(&mut projection);
@@ -30,6 +33,16 @@ pub(super) fn check(
     } else {
         Err(denied())
     }
+}
+
+/// The parameters `params` as a save writes them over the stored driver's parameters `stored`:
+/// without a form's empty optional values (specification 11, I/O configuration routes). A form
+/// sends an empty field that the stored file never held, and an older save may have stored one, so
+/// neither changes the authentication context.
+fn as_written(params: &toml::Value, stored: &toml::Value) -> toml::Value {
+    let mut written = params.clone();
+    crate::io::strip_empty_optional_values(&mut written, Some(stored));
+    written
 }
 
 /// Whether `value` keeps a credential of `stored`: a secret-valued parameter that comes back as

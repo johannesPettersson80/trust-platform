@@ -109,7 +109,9 @@ fn sample_state() -> UiState {
                 fault_policy: "safe_halt".to_string(),
                 retain_mode: "none".to_string(),
                 retain_save_interval_ms: None,
+                web_enabled: true,
                 web_listen: "127.0.0.1:8080".to_string(),
+                web_url: Some("http://127.0.0.1:8080".to_string()),
                 web_auth: "local".to_string(),
                 discovery_enabled: false,
                 mesh_enabled: false,
@@ -387,6 +389,41 @@ fn render_dashboard_snapshot_matches_layout() {
 |████                                                                          |\n\
 |min 0.2ms  avg 0.4ms  max 0.9ms  last 0.5ms                                   |"
     );
+}
+
+/// Specification 11, terminal console: the status panel's Web line and the `/status` answer show
+/// the URL that `config.get` reports as `web.url`, the one the runtime serves. Wrong behaviour
+/// caught: the configured `web.listen` behind `http://`, which names port 0 instead of the chosen
+/// port and `http` for a listener that serves `https`.
+#[test]
+fn status_panel_and_status_command_show_the_url_the_runtime_serves() {
+    let mut client = test_client();
+    let mut state = sample_state();
+    let settings = state.data.settings.as_mut().expect("sample settings");
+    settings.web_listen = "127.0.0.1:0".to_string();
+    settings.web_url = Some("https://127.0.0.1:45123".to_string());
+    state.focus = Some(PanelKind::Status);
+
+    let snapshot = render_snapshot(&state, true, 100, 40);
+    let web_line = snapshot
+        .lines()
+        .find(|line| line.contains("Web"))
+        .unwrap_or_else(|| panic!("no Web line in the status panel:\n{snapshot}"));
+    assert!(
+        web_line.contains("https://127.0.0.1:45123"),
+        "the Web line shows the served URL: {web_line}"
+    );
+    assert!(!snapshot.contains("127.0.0.1:0"), "{snapshot}");
+
+    // The answer's segments, one a line: the URL is the segment after the `Web:` label.
+    execute_command("/status", &mut client, &mut state).expect("status command");
+    let answer = prompt_output_text(&state);
+    let segments = answer.lines().collect::<Vec<_>>();
+    let web = segments
+        .iter()
+        .position(|segment| segment.trim() == "Web:")
+        .and_then(|label| segments.get(label + 1));
+    assert_eq!(web, Some(&"https://127.0.0.1:45123"), "{answer}");
 }
 
 #[test]

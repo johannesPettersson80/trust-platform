@@ -194,7 +194,7 @@ pub(super) fn status_lines(state: &UiState) -> Vec<PromptLine> {
         .data
         .settings
         .as_ref()
-        .map(|s| format!("http://{}", s.web_listen))
+        .map(SettingsSnapshot::web_text)
         .unwrap_or_else(|| "--".to_string());
     let mode = if status.simulation_mode.is_empty() {
         "production".to_string()
