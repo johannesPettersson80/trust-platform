@@ -55,6 +55,8 @@ pub const CANVAS_SCHEMA_VERSION: u32 = 1;
 #[cfg(test)]
 mod add_tests;
 #[cfg(test)]
+mod form_params_tests;
+#[cfg(test)]
 mod local_tests;
 #[cfg(test)]
 mod node_rows_tests;

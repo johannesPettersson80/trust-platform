@@ -96,7 +96,11 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
         detail: runtime.detail,
         source: runtime.source,
         last_seen_ms: runtime.last_seen_ms,
-        endpoints: runtime.endpoints.into_iter().map(endpoint).collect(),
+        endpoints: runtime
+            .endpoints
+            .into_iter()
+            .map(|reported| endpoint(reported, origin))
+            .collect(),
         instance: None,
         origin,
         managed: None,
@@ -105,7 +109,14 @@ fn runtime(runtime: FleetRuntime, origin: RuntimeOrigin) -> Runtime {
     }
 }
 
-fn endpoint(endpoint: FleetEndpoint) -> Endpoint {
+/// The endpoint that `endpoint` reports, of a runtime of `origin`: the project's own files configure
+/// the endpoints of its configured runtime, which keep their parameters as the project's.
+fn endpoint(endpoint: FleetEndpoint, origin: RuntimeOrigin) -> Endpoint {
+    let project_params = if origin == RuntimeOrigin::Configured {
+        endpoint.params.clone()
+    } else {
+        None
+    };
     Endpoint {
         id: endpoint.id,
         kind: endpoint.kind,
@@ -117,6 +128,7 @@ fn endpoint(endpoint: FleetEndpoint) -> Endpoint {
         detail: endpoint.detail,
         live: endpoint.live,
         params: endpoint.params,
+        project_params,
         children: endpoint.children,
         owned: endpoint.owned,
         supports_test: endpoint.supports_test,

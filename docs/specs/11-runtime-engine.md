@@ -5418,6 +5418,30 @@ an edit of a disabled instance started it at the runtime's next start, and a
 stored `client_id = ""` was left out, which turned the identifier that the
 broker assigns into the runtime's own.)
 
+A request that selects an `io.toml` instance by its ID may also name the
+parameters that its caller showed of that instance, `expected_params`: an
+object, the instance's parameters as the fleet topology reports them, each
+secret or access-control value as `<redacted>` ("Fleet endpoint parameters"
+below). Edit, upsert, remove and disable of that instance then act only while
+the instance at that ID still has those parameters in the same projection;
+otherwise the request is refused with nothing written, with the field error
+`instance_id` `This connection changed since it was shown; open it again.` A
+secret's value and `enabled` are not compared: they do not make it another
+connection, so an action on a connection whose password or enabled state another
+window changed acts on the connection that the user chose. A request without
+`expected_params` acts on the instance at its ID, as `trust-runtime comm apply`
+does. An answer that wrote an instance of `io.toml`, by an add, edit, upsert or
+disable, gives that instance's parameters as it stores them, in the same
+projection, as `params`, so that a form that stays open names them in its next
+request; the answer of a remove gives none. Devices & Connections names them in
+each request about a connection that a form showed, as the files or the runtime
+that the request writes reported them (specification 25 §5.9), so that an action
+from a form made stale by another window, a text editor or the Web IDE never
+changes another connection that took the instance's place. (9 December 2026,
+checklist G549: a Remove of `modbus_tcp:0` from a form shown before another
+window removed connection 0 removed the next Modbus connection, and a Save wrote
+the form over it.)
+
 A valid single-driver file may migrate to canonical multi-driver form when
 another driver is added. Empty, comment-only, and safe-state-only files are
 valid authoring inputs, but successful output must satisfy runtime activation

@@ -197,6 +197,7 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
         detail: detail.to_owned(),
         live: None,
         params: None,
+        project_params: None,
         children: Vec::new(),
         owned: true,
         supports_test: false,

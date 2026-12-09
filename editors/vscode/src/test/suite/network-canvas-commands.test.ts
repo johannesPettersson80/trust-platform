@@ -226,10 +226,14 @@ suite("Network Canvas — language server commands", function () {
 
   test("the inspector's form names its connection to the server, and the add form names none", async () => {
     // Specification 25 §5.9: the server resolves the node to the configured connection, refuses a
-    // form on another runtime's connection, and chooses the add form's action (the Rust tests in
+    // form on another runtime's connection, chooses the add form's action, and has the runtime
+    // refuse a form whose connection changed since the canvas showed it (the Rust tests in
     // `canvas::save_tests`). Would catch the host dropping the node, so that the server wrote the
     // protocol's first connection (checklist G536), dropping the view's word that the connection is
-    // the open project's, so that every form was refused, or naming an action for the add form.
+    // the open project's, so that every form was refused, dropping the parameters that the canvas
+    // showed, so that the runtime acted on whichever connection took its place (checklist G549),
+    // dropping the parameters that the project's files hold, which a write into those files names
+    // while the project's runtime runs other settings, or naming an action for the add form.
     const commands = vscode.commands as unknown as Record<string, unknown>;
     const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
     const sent: Array<{ op?: string; args?: Record<string, unknown> }> = [];
@@ -248,7 +252,16 @@ suite("Network Canvas — language server commands", function () {
         answered: () => undefined,
       });
       const connection = "trust-fleet-v1:connection";
-      const form = { protocol: "modbus_tcp", values: {}, connection, project: true };
+      const shown = { address: "10.0.0.1:502", unit_id: 1 };
+      const inFiles = { address: "10.0.0.1:502", unit_id: 9 };
+      const form = {
+        protocol: "modbus_tcp",
+        values: {},
+        connection,
+        project: true,
+        expectedParams: shown,
+        projectParams: inFiles,
+      };
       await actions.save({ type: "commSave", ...form, action: "upsert" });
       await actions.save({ type: "commDisable", ...form, action: "disable" }, "disable");
       await actions.save({ type: "commRemove", ...form }, "remove");
@@ -262,14 +275,21 @@ suite("Network Canvas — language server commands", function () {
         target: "trust-fleet-v1:runtime",
       });
       assert.deepStrictEqual(
-        sent.map(({ op, args }) => [op, args?.action, args?.connection, args?.project]),
+        sent.map(({ op, args }) => [
+          op,
+          args?.action,
+          args?.connection,
+          args?.project,
+          args?.expected_params,
+          args?.project_params,
+        ]),
         [
-          ["comm_save", "upsert", connection, true],
-          ["comm_save", "disable", connection, true],
-          ["comm_save", "remove", connection, true],
-          ["comm_apply", "upsert", connection, true],
-          ["comm_save", "upsert", connection, false],
-          ["comm_save", "", undefined, false],
+          ["comm_save", "upsert", connection, true, shown, inFiles],
+          ["comm_save", "disable", connection, true, shown, inFiles],
+          ["comm_save", "remove", connection, true, shown, inFiles],
+          ["comm_apply", "upsert", connection, true, shown, inFiles],
+          ["comm_save", "upsert", connection, false, shown, inFiles],
+          ["comm_save", "", undefined, false, undefined, undefined],
         ]
       );
     } finally {

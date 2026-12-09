@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    FleetContainer, FleetDiscovered, FleetEndpoint, FleetEndpointChild, FleetExternal, FleetHost,
-    FleetLink, FleetRuntime, FleetShared, FleetTopology, TopologyDecodeError,
+    same_params, FleetContainer, FleetDiscovered, FleetEndpoint, FleetEndpointChild, FleetExternal,
+    FleetHost, FleetLink, FleetRuntime, FleetShared, FleetTopology, TopologyDecodeError,
     FLEET_TOPOLOGY_SCHEMA_VERSION,
 };
 
@@ -659,4 +659,27 @@ fn topology_wire_output_keeps_field_names_and_omissions() {
             }],
         })
     );
+}
+
+/// Parameters that a form's JavaScript sent back are the ones that it was shown when each number
+/// has the value that it was shown, as `1` for a stored `1.0`; a number of another value, a missing
+/// parameter and an added one are not (`comm.apply`'s check, specification 11). Wrong behaviour
+/// caught: a refusal of every connection with a whole-number decimal parameter, and a comparison
+/// that ignores a missing or an added parameter.
+#[test]
+fn parameters_sent_back_by_a_forms_javascript_are_compared_by_their_values() {
+    let stored = json!({ "scale": 1.0, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2.0 }] });
+    assert!(same_params(
+        &json!({ "scale": 1, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2 }] }),
+        &stored
+    ));
+    for shown in [
+        json!({ "scale": 1.5, "unit_id": 2, "modules": [{ "slot": 1, "gain": 2 }] }),
+        json!({ "scale": 1, "unit_id": 2, "modules": [{ "slot": 1, "gain": 3 }] }),
+        json!({ "scale": 1, "modules": [{ "slot": 1, "gain": 2 }] }),
+        json!({ "scale": 1, "unit_id": 2, "timeout_ms": 500, "modules": [{ "slot": 1, "gain": 2 }] }),
+        json!({ "scale": 1, "unit_id": "2", "modules": [{ "slot": 1, "gain": 2 }] }),
+    ] {
+        assert!(!same_params(&shown, &stored), "{shown}");
+    }
 }

@@ -23,6 +23,13 @@ export interface CanvasFleetEndpoint {
   readonly live?: { value?: unknown; last_seen_ms?: number; rtt_ms?: number };
   readonly connector?: FleetTopologyConnectorStatus;
   readonly params?: Record<string, unknown>;
+  /** The configuration that the open project's files hold for it, which the inspector's writes into those files name
+   * (specification 25 §5.9); while the project's runtime runs, `params` are the ones that it reported. */
+  readonly projectParams?: Record<string, unknown>;
+  /** The parameters that the inspector's form shows and edits, as Rust chose them (specification 25 §5.9). */
+  readonly formParams?: Record<string, unknown>;
+  /** What the inspector's form says above its fields while the running runtime runs other settings for it. */
+  readonly formNote?: string;
   readonly children?: readonly FleetTopologySlave[];
   readonly dimmed: boolean;
   /** The target the browse pane opens with, for an ADS or OPC UA client connection. */

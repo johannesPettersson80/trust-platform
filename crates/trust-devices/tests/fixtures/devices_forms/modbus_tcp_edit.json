@@ -141,6 +141,14 @@
         "action": "connection.enable",
         "payload": {
           "connection": "endpoint:meter",
+          "expected_params": {
+            "address": "192.168.1.50:502",
+            "input_start": 0,
+            "on_error": "warn",
+            "output_start": 0,
+            "timeout_ms": 500,
+            "unit_id": 1
+          },
           "form": "modbus_tcp@runtime:local#endpoint:meter",
           "protocol": "modbus_tcp",
           "runtime": "runtime:local"
@@ -169,6 +177,14 @@
         "action": "connection.test",
         "payload": {
           "connection": "endpoint:meter",
+          "expected_params": {
+            "address": "192.168.1.50:502",
+            "input_start": 0,
+            "on_error": "warn",
+            "output_start": 0,
+            "timeout_ms": 500,
+            "unit_id": 1
+          },
           "form": "modbus_tcp@runtime:local#endpoint:meter",
           "protocol": "modbus_tcp",
           "runtime": "runtime:local"
@@ -190,6 +206,14 @@
         "action": "connection.remove",
         "payload": {
           "connection": "endpoint:meter",
+          "expected_params": {
+            "address": "192.168.1.50:502",
+            "input_start": 0,
+            "on_error": "warn",
+            "output_start": 0,
+            "timeout_ms": 500,
+            "unit_id": 1
+          },
           "form": "modbus_tcp@runtime:local#endpoint:meter",
           "protocol": "modbus_tcp",
           "runtime": "runtime:local"
@@ -206,6 +230,14 @@
         "action": "connection.apply_live",
         "payload": {
           "connection": "endpoint:meter",
+          "expected_params": {
+            "address": "192.168.1.50:502",
+            "input_start": 0,
+            "on_error": "warn",
+            "output_start": 0,
+            "timeout_ms": 500,
+            "unit_id": 1
+          },
           "form": "modbus_tcp@runtime:local#endpoint:meter",
           "protocol": "modbus_tcp",
           "runtime": "runtime:local"

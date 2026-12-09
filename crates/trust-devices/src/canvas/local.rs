@@ -446,6 +446,7 @@ fn local_endpoint(
         detail: detail.to_owned(),
         live: None,
         params: None,
+        project_params: None,
         children: Vec::new(),
         owned: true,
         supports_test: false,

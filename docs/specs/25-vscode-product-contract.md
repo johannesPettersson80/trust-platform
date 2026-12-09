@@ -1384,13 +1384,52 @@ README that passes fails the check until it is taken off the list.
   which took the removed one's place in `io.toml`.)
 - The inspector's form names the connection it shows by that node's identity.
   Its Save, Enable, Disable, Remove and `Apply to running runtime` act on that
-  connection and no other: for an I/O connection of `io.toml`, on the
-  configured instance that Rust resolves from the identity (`{protocol}:{index}`,
+  connection and no other: for an I/O connection of `io.toml`, on the configured
+  instance that Rust resolves from the identity (`{protocol}:{index}`,
   specification 11, communication apply mutation); for a protocol that one
   section of the project's files configures, such as the OPC UA server in
   `runtime.toml`, on that section. A connection that the drawn simulator shows
   before it is saved, the add form's draft or the first device the user asked
-  for, is added as the add form adds it.
+  for, is added as the add form adds it. Each of these requests about an I/O
+  connection of `io.toml` carries the connection's parameters as the canvas
+  showed them, as the store that the request writes held them: Save, Enable,
+  Disable and Remove, which write the project's files, carry the parameters
+  that the project's files held, and `Apply to running runtime` carries those
+  that the running runtime reported. The node's summary shows the running
+  runtime's parameters, which differ from the files' while the runtime runs
+  other settings, as a runtime deployed from another folder does. A connection
+  that only the running runtime reports, which the project's files do not
+  configure, carries the runtime's parameters in a write into the files as well,
+  so that the write acts only on a connection of the files that has them. The
+  runtime refuses such a request, with nothing written or applied, when that
+  instance no longer has them: when another window, a text editor or the Web IDE
+  removed a connection before it, so that its index names the next one, or
+  changed the connection since the form was shown (`This connection changed
+  since it was shown; open it again.`). A connection whose parameters the view
+  does not give, as one that the drawn simulator shows, carries none. The
+  Devices & Connections panel's form, which keeps this section (§5.14), does the
+  same with the parameters of the store that it writes, and after its own `Apply
+  to running runtime`, Enable or Disable it shows the connection again as the
+  answer's `params` say that the runtime stored it, so that its next action
+  names what it wrote. (9 December 2026, checklist G549: such a form's Remove
+  removed the next connection of the protocol, and its Save wrote over it.)
+- The inspector's form of a connection that the project's files configure shows
+  and edits the parameters that the files hold, as CODESYS and TwinCAT edit the
+  project's device configuration: Save and Enable write them into the files,
+  Disable and Remove disable or remove the connection there, and `Apply to
+  running runtime` applies them to the running runtime. While the running
+  runtime runs other settings for that connection, as a runtime deployed from
+  another folder does until its next deploy, the form says so above its fields:
+  `The running runtime runs other settings for this connection than the
+  project's files hold. Save writes the settings below into the project's files;
+  Apply to running runtime applies them to the running runtime.` Two numbers of
+  one value, such as `2` and `2.0`, are the same setting. A connection that only
+  the running runtime reports shows the runtime's parameters. Rust gives the
+  canvas's node the parameters that its form shows and the sentence; the
+  inspector draws them. (9 December 2026, checklist G555: the form showed the
+  running runtime's parameters, so that a Save of one changed field wrote the
+  runtime's values of every other field over the project's changes not yet
+  deployed.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the
@@ -1816,12 +1855,14 @@ so the other commands answer meanwhile:
   `devicesClose` cancels a search the runtime started.
 
 The final reply of a pending action arrives once, in `operations_done` of a
-later `devicesView` reply, with the fields of an on-time reply: `notice`
-(absent when the action reported none), `effects`, `close_pane`, `refresh` and
-`form` (set only by `form.open`). The view that delivers it applies `refresh`:
-`now` makes that reply's `next_refresh_ms` 0 and starts a gather of the new
-state as soon as none is running; `soon` caps `next_refresh_ms` at 500 ms;
-`none` changes nothing. A result is never delivered twice.
+later `devicesView` reply, with the fields of an on-time reply: `notice` (absent
+when the action reported none), `effects`, `close_pane`, `refresh` and `form`
+(set by `form.open`, and by a connection form's `Apply to running runtime`,
+Enable and Disable, which open the form again on what the runtime stored, §5.9).
+The view that delivers it applies `refresh`: `now` makes that reply's
+`next_refresh_ms` 0 and starts a gather of the new state as soon as none is
+running; `soon` caps `next_refresh_ms` at 500 ms; `none` changes nothing. A
+result is never delivered twice.
 
 Today's canvas (`editors/vscode/src/networkCanvas`), which the redesigned panel
 replaces, reaches the same rules through two more commands (26 October 2026);

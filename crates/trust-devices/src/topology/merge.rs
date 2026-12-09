@@ -314,10 +314,14 @@ fn same_connection(known: &str, other: &str) -> bool {
         .is_some_and(|key| identity::connection_key(other).as_deref() == Some(key.as_str()))
 }
 
-/// Completes `known` with what only `other` has.
+/// Completes `known` with what only `other` has: a live endpoint keeps its own parameters, and
+/// takes those that the project's files hold for it from its configured endpoint.
 fn fill(known: &mut Endpoint, other: Endpoint) {
     if known.params.is_none() {
         known.params = other.params;
+    }
+    if known.project_params.is_none() {
+        known.project_params = other.project_params;
     }
     if known.connector.is_none() {
         known.connector = other.connector;

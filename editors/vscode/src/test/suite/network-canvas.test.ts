@@ -214,6 +214,95 @@ suite("Network Canvas", function () {
     assert.strictEqual(project("Press Modbus meter"), false, "another runtime's connection");
   });
 
+  // Specification 25 §5.9: while the project's runtime runs other settings than the project's files hold, as one deployed
+  // from another folder does, the server gives its connection the running runtime's parameters, which the node shows,
+  // and the files' as `projectParams`, which the inspector's writes into those files name (the Rust tests
+  // `a_folded_connection_keeps_the_project_files_parameters_beside_the_live_ones` and
+  // `a_save_names_what_the_projects_files_held_while_the_runtime_runs_other_settings`). The canvas carries both from the
+  // answer through its graph to the node. Catches a link that drops the files' parameters, so that every Save of such a
+  // connection names the running runtime's and is refused until the next deploy.
+  test("the parameters that the project's files hold travel from the server's answer to the inspector's node", async () => {
+    const running = { address: "10.0.0.5:502", unit_id: 7 };
+    const inFiles = { address: "10.0.0.5:502", unit_id: 1 };
+    const live = fleetTopology();
+    const answered: FleetTopologyResponse = {
+      ...live,
+      hosts: live.hosts.map((host) => ({
+        ...host,
+        runtimes: host.runtimes.map((runtime) => ({
+          ...runtime,
+          endpoints: runtime.endpoints.map((endpoint) =>
+            endpoint.protocol === "modbus_tcp" ? { ...endpoint, params: running } : endpoint
+          ),
+        })),
+      })),
+    };
+    const project: FleetTopologyResponse = {
+      schema_version: 4,
+      hosts: [
+        {
+          host_id: "host:trust-pi",
+          hostname: "trust-pi",
+          arch: "aarch64",
+          os: "linux",
+          ips: ["192.168.77.10"],
+          containers: [],
+          runtimes: [
+            {
+              runtime_id: "runtime-a",
+              name: "Line runtime",
+              mode: "stopped",
+              cycle_ms: 10,
+              health: "configured_policy",
+              detail: "Configured in project files; runtime is not running.",
+              source: "config",
+              endpoints: [
+                {
+                  id: "endpoint:runtime-a:modbus_tcp",
+                  kind: "field",
+                  protocol: "modbus_tcp",
+                  name: "Modbus meter",
+                  role: "owned_driver",
+                  health: "configured_policy",
+                  detail: "Configured in io.toml; runtime is not running.",
+                  owned: true,
+                  supports_test: true,
+                  source: "config",
+                  params: inFiles,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      links: [],
+      shared: [],
+      external: [],
+    };
+
+    const { graph } = await served(answered, { project });
+
+    // The inspector's form edits the files' parameters and says that the runtime runs others (checklist G555; the
+    // Rust test `the_form_edits_the_settings_that_the_projects_files_hold_while_the_runtime_runs_others`).
+    const note =
+      "The running runtime runs other settings for this connection than the project's files hold. Save writes the " +
+      "settings below into the project's files; Apply to running runtime applies them to the running runtime.";
+    const endpoint = graphEndpoint(graph, "Modbus meter");
+    assert.deepStrictEqual(
+      [endpoint.params, endpoint.projectParams, endpoint.formParams, endpoint.formNote],
+      [running, inFiles, inFiles, note]
+    );
+    const node = buildGraph(graph, undefined, false).nodes.find(
+      (candidate) => (candidate.data as { name?: unknown }).name === "Modbus meter"
+    );
+    assert.ok(node, "the canvas draws the connection's node");
+    const data = node.data as EndpointNodeData;
+    assert.deepStrictEqual(
+      [data.params, data.projectParams, data.formParams, data.formNote],
+      [running, inFiles, inFiles, note]
+    );
+  });
+
   // --- Honesty invariant: status only from real evidence --------------------
   // The rules are the Rust tests `the_drawn_simulator_shows_its_lifecycle_in_its_node_banner_and_summary`,
   // `the_first_device_waits_for_io_values_before_it_is_connected` and

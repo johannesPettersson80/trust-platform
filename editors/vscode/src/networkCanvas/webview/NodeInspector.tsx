@@ -450,11 +450,15 @@ function EditableEndpoint({
 }) {
   const protocol = str(node.data.protocol);
   const health = str(node.data.health);
-  const [values, setValues] = useState<Record<string, string>>(() => valuesFor(protoSchema, params));
-  const paramsKey = JSON.stringify(params ?? {});
+  // The form shows and edits the parameters that the server's view gave it, and its note, as Rust chose them: the
+  // project's files' while they configure the connection (specification 25 §5.9).
+  const formParams = node.data.formParams as Record<string, unknown> | undefined;
+  const formNote = typeof node.data.formNote === "string" ? node.data.formNote : undefined;
+  const [values, setValues] = useState<Record<string, string>>(() => valuesFor(protoSchema, formParams));
+  const paramsKey = JSON.stringify(formParams ?? {});
   const schemaKey = `${protoSchema.id}:${protoSchema.fields.map((field) => field.id).join("|")}`;
   useEffect(() => {
-    setValues(valuesFor(protoSchema, params));
+    setValues(valuesFor(protoSchema, formParams));
   }, [node.id, schemaKey, paramsKey]);
 
   const fieldErrors = new Map((applyResult?.field_errors ?? []).map((e) => [e.field, e.message]));
@@ -462,9 +466,20 @@ function EditableEndpoint({
   const isDisabled = health === "disabled";
   const canDisable = protoSchema.actions.includes("disable") && !isDisabled;
   // The form names its connection by the node's identity, with the server's word on whether it is
-  // the open project's; Rust resolves it and decides what the form may change (specification 25 §5.9).
+  // the open project's and the parameters that the server's view gave the node, those that the
+  // running runtime reported and those that the project's files hold; Rust resolves it and decides
+  // what the form may change and which parameters each action names (specification 25 §5.9).
   const send = (type: string, extra?: Record<string, unknown>) => {
-    post({ type, protocol, values, connection: node.id, project: node.data.project, ...extra });
+    post({
+      type,
+      protocol,
+      values,
+      connection: node.id,
+      project: node.data.project,
+      expectedParams: params,
+      projectParams: node.data.projectParams,
+      ...extra,
+    });
   };
 
   const ok = applyResult && (applyResult.applied || applyResult.lifecycle_effect === "test_ok");
@@ -488,6 +503,9 @@ function EditableEndpoint({
       <div className="trust-section trust-section--grow">
         {protoSchema.purpose && (
           <p className="trust-help" style={{ marginBottom: 14 }}>{protoSchema.purpose}</p>
+        )}
+        {formNote && (
+          <div className="trust-message" style={{ marginBottom: 14 }}>{formNote}</div>
         )}
         {visibleFields.map((field) => (
           <Field

@@ -31,7 +31,7 @@ fn two_connections(second_disabled: bool) -> String {
 }
 
 /// A project whose `io.toml` is `io`.
-fn project(label: &str, io: &str) -> TempFolder {
+pub(super) fn project(label: &str, io: &str) -> TempFolder {
     let project = TempFolder::new(label);
     project.write("io.toml", io);
     project
@@ -55,7 +55,7 @@ fn node(instance: &str) -> String {
 
 /// The form of `protocol` as the inspector holds it: the catalog's default of every field, with the
 /// values `given`.
-fn form_values(protocol: &str, given: &[(&str, &str)]) -> Map<String, Value> {
+pub(super) fn form_values(protocol: &str, given: &[(&str, &str)]) -> Map<String, Value> {
     let schema = catalog();
     let described = schema["protocols"]
         .as_array()
@@ -124,7 +124,7 @@ fn file(project: &TempFolder, name: &str) -> String {
 /// the extension sends the inspector's message (its action, values, `connection`, its node, and
 /// `project`, the view's word on whether it is the open project's) or the add form's (its values and
 /// `runtime_id`, the runtime it adds to).
-fn save(project: &TempFolder, mut args: Value) -> super::CanvasReply {
+pub(super) fn save(project: &TempFolder, mut args: Value) -> super::CanvasReply {
     args["protocol"] = json!("modbus_tcp");
     args["schema"] = catalog();
     act_json(json!({ "op": "comm_save", "project": project.path, "args": args }))
@@ -672,4 +672,200 @@ fn remove_and_disable_of_a_connection_not_saved_yet_change_nothing() {
         );
         assert_eq!(file(&project, "io.toml"), io, "{action} wrote io.toml");
     }
+}
+
+/// The refusal of a form's action about a connection that changed since the canvas showed it.
+const CHANGED: &str = "This connection changed since it was shown; open it again.";
+
+#[test]
+fn a_second_remove_from_the_same_inspector_keeps_the_connection_that_took_its_place() {
+    // Specification 25 §5.9; specification 11, communication apply mutation. The inspector shows the
+    // first connection (`10.0.0.1:502`, unit 1) and removes it; its second Remove, its Save and its
+    // Disable still name `modbus_tcp:0` with the parameters that the canvas showed, which the second
+    // connection now at that place does not have, so each is refused and writes nothing; an
+    // inspector that shows the second connection saves it. A wrong implementation removes the
+    // second connection with the second Remove, as a stale form did until checklist G549.
+    let project = project("canvas-stale-inspector", &two_connections(false));
+    let first = json!({ "address": "10.0.0.1:502", "unit_id": 1 });
+    let send = |action: &str, shown: &Value| {
+        save(
+            &project,
+            json!({
+                "action": action,
+                "values": modbus_values("10.0.0.9:502", 9),
+                "connection": node("modbus_tcp:0"),
+                "project": true,
+                "expected_params": shown,
+            }),
+        )
+    };
+
+    let removed = send("remove", &first);
+    assert!(removed.applied, "{removed:?}");
+    assert_eq!(written(&project), pairs(&[("10.0.0.2:502", true)]));
+    let stored = file(&project, "io.toml");
+
+    for action in ["remove", "upsert", "disable"] {
+        let refused = send(action, &first);
+        assert!(!refused.applied, "{action}: {refused:?}");
+        assert_eq!(
+            result(&refused)["field_errors"],
+            json!([{ "field": "instance_id", "message": CHANGED }]),
+            "{action}"
+        );
+        assert_eq!(
+            file(&project, "io.toml"),
+            stored,
+            "the stale {action} wrote io.toml"
+        );
+    }
+
+    let saved = send(
+        "upsert",
+        &json!({ "address": "10.0.0.2:502", "unit_id": 2 }),
+    );
+    assert!(saved.applied, "{saved:?}");
+    assert_eq!(written(&project), pairs(&[("10.0.0.9:502", true)]));
+}
+
+#[test]
+fn apply_to_the_running_runtime_names_the_parameters_that_the_canvas_showed() {
+    // Specification 25 §5.9: `Apply to running runtime` sends the runtime the parameters that the
+    // canvas showed of the connection as the runtime reported them, with its instance, which the
+    // runtime checks that connection still has; the parameters that the project's files hold are
+    // for writes into those files. A wrong implementation names only the instance, which the
+    // runtime applies to whichever connection holds its place, or names the project's parameters,
+    // which a runtime deployed from another folder does not have.
+    let runtime = FakeRuntime::start(Script::running());
+    let shown = json!({ "address": "10.0.0.2:502", "unit_id": 2 });
+
+    let reply = act_json(json!({
+        "op": "comm_apply",
+        "runtime": { "endpoint": runtime.endpoint },
+        "args": {
+            "protocol": "modbus_tcp",
+            "action": "upsert",
+            "values": modbus_values("10.0.0.9:502", 2),
+            "schema": catalog(),
+            "connection": node("modbus_tcp:1"),
+            "project": true,
+            "expected_params": shown,
+            "project_params": { "address": "10.0.0.2:502", "unit_id": 9 },
+        },
+    }));
+
+    assert!(reply.result.is_some(), "{reply:?}");
+    let applied: Vec<Value> = runtime
+        .requests()
+        .into_iter()
+        .filter(|request| request["type"] == "comm.apply")
+        .collect();
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert_eq!(applied[0]["params"]["instance_id"], json!("modbus_tcp:1"));
+    assert_eq!(applied[0]["params"]["expected_params"], shown);
+}
+
+#[test]
+fn the_canvas_gives_a_running_connection_the_parameters_that_the_projects_files_hold() {
+    // Specification 25 §5.9. The simulator runs the project's first connection with unit 7, as it
+    // reports, while the project's files hold unit 1: the canvas shows that connection with the
+    // simulator's parameters and gives it the files' parameters as `projectParams`, which the
+    // inspector's writes into those files name. The second connection, which the files configure
+    // and the simulator does not run, has the files' parameters as both. A wrong implementation
+    // drops the files' parameters of the connection that the simulator runs, so that a Save names
+    // the simulator's and is refused, or shows the files' parameters as the running ones.
+    let project = project("canvas-project-params", &two_connections(false));
+    project.write(
+        "runtime.toml",
+        &runtime_toml("line", "unix:///tmp/trust-canvas-params.sock", None),
+    );
+    let configured = trust_runtime::control::offline_fleet_topology_json(&project.path)
+        .expect("the project's topology");
+    let this_computer = configured["hosts"][0]["host_id"]
+        .as_str()
+        .expect("the host of the project's configuration")
+        .to_owned();
+    let running = json!({ "address": "10.0.0.1:502", "unit_id": 7 });
+    let mut first = endpoint(
+        "endpoint:RESOURCE:modbus_tcp",
+        "modbus_tcp",
+        "Modbus 1",
+        "connected",
+        "Polling.",
+    );
+    first["params"] = running.clone();
+
+    let fleet = fleet_of(json!({
+        "project": configured,
+        "primary": answered("unix:///tmp/trust-sim.sock", "Simulator",
+            report(&this_computer, "10.0.0.2", "line", "connected", &[first])),
+        "simulator_endpoint": "unix:///tmp/trust-sim.sock",
+        "run_mode": "simulate",
+    }));
+
+    let simulator = named(&fleet, "Simulator");
+    let modbus: Vec<_> = simulator
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.protocol == "modbus_tcp")
+        .collect();
+    let in_files = |address: &str, unit_id: u64| json!({ "address": address, "unit_id": unit_id });
+    let params: Vec<(Option<&Value>, Option<&Value>)> = modbus
+        .iter()
+        .map(|endpoint| (endpoint.params.as_ref(), endpoint.project_params.as_ref()))
+        .collect();
+    assert_eq!(
+        params,
+        [
+            (Some(&running), Some(&in_files("10.0.0.1:502", 1))),
+            (
+                Some(&in_files("10.0.0.2:502", 2)),
+                Some(&in_files("10.0.0.2:502", 2))
+            ),
+        ]
+    );
+    let drawn = serde_json::to_value(modbus[0]).expect("the connection's JSON");
+    assert_eq!(drawn["projectParams"], in_files("10.0.0.1:502", 1));
+}
+
+#[test]
+fn a_save_names_what_the_projects_files_held_while_the_runtime_runs_other_settings() {
+    // Specification 25 §5.9. The project's runtime, deployed from another folder, runs the first
+    // connection with unit 7, which the canvas shows, while the project's files hold unit 1. Save
+    // writes the project's files, so it names the parameters that they held of the connection and
+    // acts on it; a Save that names only what the runtime reported is refused, since the project's
+    // connection does not have those. A wrong implementation names the running runtime's
+    // parameters for a write into the project's files, which refuses every Save of the connection
+    // until the next deploy.
+    let project = project("canvas-deployed-runtime", &two_connections(false));
+    let send = |project_params: Option<Value>| {
+        let mut args = json!({
+            "action": "upsert",
+            "values": modbus_values("10.0.0.5:502", 1),
+            "connection": node("modbus_tcp:0"),
+            "project": true,
+            "expected_params": { "address": "10.0.0.1:502", "unit_id": 7 },
+        });
+        if let Some(params) = project_params {
+            args["project_params"] = params;
+        }
+        save(&project, args)
+    };
+
+    let refused = send(None);
+    assert_eq!(
+        result(&refused)["field_errors"],
+        json!([{ "field": "instance_id", "message": CHANGED }])
+    );
+    assert_eq!(
+        written(&project),
+        pairs(&[("10.0.0.1:502", true), ("10.0.0.2:502", true)])
+    );
+
+    let saved = send(Some(json!({ "address": "10.0.0.1:502", "unit_id": 1 })));
+    assert!(saved.applied, "{saved:?}");
+    assert_eq!(
+        written(&project),
+        pairs(&[("10.0.0.5:502", true), ("10.0.0.2:502", true)])
+    );
 }

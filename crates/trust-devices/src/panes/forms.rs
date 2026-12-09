@@ -165,6 +165,9 @@ pub struct EditedConnection {
     pub protocol_name: String,
     /// Its configuration, without secrets.
     pub params: Map<String, Value>,
+    /// Whether the view gave its configuration, which its form's actions then name
+    /// (`form_buttons`).
+    pub params_known: bool,
     /// Whether it is disabled.
     pub disabled: bool,
 }
@@ -456,7 +459,9 @@ fn value_kind(value: &Value) -> FieldKind {
 /// a disabled connection; `Cancel`; `Test` when the protocol has one; for a connection being
 /// edited, `Disable` and the two-step `Remove` when the catalog allows them; and
 /// `Apply to running runtime`. `Test` and `Apply to running runtime` stay visible and say why
-/// while the runtime does not answer.
+/// while the runtime does not answer. The actions of a connection being edited name it and, when
+/// the view gave them, the parameters that the form shows of it, so that its runtime refuses them
+/// once that connection has changed (specification 25 §5.9).
 fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -> Vec<Action> {
     let mut payload = json!({
         "form": form,
@@ -465,6 +470,9 @@ fn form_buttons(schema: &CatalogProtocol, form: &str, inputs: &FormInputs<'_>) -
     });
     if let Some(connection) = inputs.connection {
         payload["connection"] = Value::String(connection.id.0.clone());
+        if connection.params_known {
+            payload["expected_params"] = Value::Object(connection.params.clone());
+        }
     }
     let rust = |action: &str| Op::Rust {
         action: action.to_owned(),

@@ -377,5 +377,38 @@ pub struct FleetDiscovered {
     pub source: Option<String>,
 }
 
+/// Whether two endpoints' `params`, as fleet topology reports give them with each secret value
+/// redacted, are the same settings: the same JSON, except that two numbers of the same value are the
+/// same, since a form's JavaScript sends back the `1.0` that it was shown as `1` and one TOML file
+/// may hold `2.0` where another holds `2`. `comm.apply` refuses a request about an instance whose
+/// parameters are not the ones that its caller showed (specification 11, communication apply
+/// mutation), and Devices & Connections says when the running runtime runs other settings for a
+/// connection than the project's files hold (specification 25 §5.9).
+#[must_use]
+pub fn same_params(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => {
+            left == right
+                || left
+                    .as_f64()
+                    .is_some_and(|value| right.as_f64() == Some(value))
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| same_params(left, right))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .all(|(key, left)| right.get(key).is_some_and(|right| same_params(left, right)))
+        }
+        _ => left == right,
+    }
+}
+
 #[cfg(test)]
 mod tests;

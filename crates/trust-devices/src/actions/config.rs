@@ -69,20 +69,6 @@ pub(crate) fn open(session: &Session, request: &ActRequest) -> ActReply {
     let Some(protocol) = protocol_of(request) else {
         return super::error(&pane, NO_PROTOCOL);
     };
-    let catalog = match catalog_of(target.runtime) {
-        Ok(catalog) => catalog,
-        Err(message) => return super::error(&pane, &message),
-    };
-    if catalog.protocol(&protocol).is_none() {
-        return super::error(&pane, &no_schema(&protocol));
-    }
-    let runtime = runtime_ref(target.runtime);
-    let choices: Vec<RuntimeRef> = session
-        .runtimes()
-        .iter()
-        .filter(|candidate| candidate.accepts_connections())
-        .map(runtime_ref)
-        .collect();
     let edited = form_request
         .connection
         .as_deref()
@@ -91,23 +77,76 @@ pub(crate) fn open(session: &Session, request: &ActRequest) -> ActReply {
             id: connection.id.clone(),
             protocol_name: connection_texts::protocol_name(&connection.protocol),
             params: connection.params.clone(),
+            params_known: connection.params_known,
             disabled: connection.disabled,
         });
     // A chooser reopens the form with the values typed so far as its prefill: only it posts values
     // to `form.open`, and a payload's own prefill wins over them (specification 25 §5.14).
     let posted = (!request.values.is_empty()).then_some(&request.values);
+    let prefill = form_request.prefill.as_ref().or(posted);
+    match form_of(session, &target, &protocol, prefill, edited.as_ref()) {
+        Ok(form) => form_reply(form),
+        Err(message) => super::error(&pane, &message),
+    }
+}
+
+/// The form of `protocol` for `target`'s runtime: the form of `edited`, or the add form with
+/// `prefill` (specification 25 §5.3, §5.4 and §5.14).
+///
+/// # Errors
+///
+/// The runtime serves no catalog, its catalog has no `protocol`, or the form cannot be built.
+fn form_of(
+    session: &Session,
+    target: &Target<'_>,
+    protocol: &str,
+    prefill: Option<&Map<String, Value>>,
+    edited: Option<&EditedConnection>,
+) -> Result<Form, String> {
+    let catalog = catalog_of(target.runtime)?;
+    if catalog.protocol(protocol).is_none() {
+        return Err(no_schema(protocol));
+    }
+    let runtime = runtime_ref(target.runtime);
+    let choices: Vec<RuntimeRef> = session
+        .runtimes()
+        .iter()
+        .filter(|candidate| candidate.accepts_connections())
+        .map(runtime_ref)
+        .collect();
     let inputs = FormInputs {
         catalog,
         runtime: &runtime,
         runtime_choices: &choices,
         reachable: target.reachable(),
-        prefill: form_request.prefill.as_ref().or(posted),
-        connection: edited.as_ref(),
+        prefill,
+        connection: edited,
     };
-    match forms::connection_form(&protocol, &inputs) {
-        Ok(form) => form_reply(form),
-        Err(message) => super::error(&pane, &message),
-    }
+    forms::connection_form(protocol, &inputs)
+}
+
+/// The form of the connection that `request`'s form edits, opened again on that connection as the
+/// runtime's `answer` says that it now stores it: its `params`, which the form's next action names,
+/// and `disabled` (specification 25 §5.9 and §5.14). `None` when the answer names no stored
+/// parameters, as a remove's and a protocol section's do not, or the form names no connection.
+fn reopened(
+    session: &Session,
+    request: &ActRequest,
+    answer: &Value,
+    disabled: bool,
+) -> Option<Form> {
+    let params = answer.get("params")?.as_object()?.clone();
+    let connection = super::payload_text(&request.op.payload, "connection")?;
+    let protocol = protocol_of(request)?;
+    let target = write::target(session, request).ok()?;
+    let edited = EditedConnection {
+        id: ItemId(connection),
+        protocol_name: connection_texts::protocol_name(&protocol),
+        params,
+        params_known: true,
+        disabled,
+    };
+    form_of(session, &target, &protocol, None, Some(&edited)).ok()
 }
 
 /// `form.validate`: converts the values with [`coerce_submission`] and has the target check them
@@ -135,7 +174,7 @@ pub(crate) fn validate(session: &Session, request: &ActRequest) -> ActReply {
     match send(
         request,
         &target,
-        &apply_request(&protocol, "validate", instance_id.as_deref(), &params),
+        &apply_request(&protocol, "validate", instance_id.as_deref(), None, &params),
     ) {
         Sent::Answered(answer) => super::reply(
             true,
@@ -185,7 +224,13 @@ pub(crate) fn save(session: &Session, request: &ActRequest) -> ActReply {
     match send(
         request,
         &target,
-        &apply_request(&protocol, action, instance_id.as_deref(), &params),
+        &apply_request(
+            &protocol,
+            action,
+            instance_id.as_deref(),
+            shown_params(request),
+            &params,
+        ),
     ) {
         Sent::Answered(answer) => {
             let effects = written_connection(request, &answer)
@@ -249,7 +294,8 @@ pub(crate) fn test(session: &Session, request: &ActRequest) -> ActReply {
 
 /// `connection.apply_live`: converts the values and applies them to the runtime the form names with
 /// `comm.apply` `upsert`, answering the runtime's own message and refreshing now (design §4.3 B7,
-/// R2; specification 25 §5.14). A runtime that does not answer is refused with the reason of the
+/// R2; specification 25 §5.14), with the form of a connection being edited opened again on what the
+/// runtime stored ([`reopened`]). A runtime that does not answer is refused with the reason of the
 /// form's disabled `Apply to running runtime` button.
 #[must_use]
 pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
@@ -274,15 +320,25 @@ pub(crate) fn apply_live(session: &Session, request: &ActRequest) -> ActReply {
         request,
         &endpoint,
         "comm.apply",
-        &apply_request(&protocol, "upsert", instance_id.as_deref(), &params),
-    ) {
-        Sent::Answered(answer) => super::reply(
-            true,
-            Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
-            Vec::new(),
-            false,
-            Refresh::Now,
+        &apply_request(
+            &protocol,
+            "upsert",
+            instance_id.as_deref(),
+            shown_params(request),
+            &params,
         ),
+    ) {
+        Sent::Answered(answer) => {
+            let mut reply = super::reply(
+                true,
+                Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
+                Vec::new(),
+                false,
+                Refresh::Now,
+            );
+            reply.form = reopened(session, request, &answer, false);
+            reply
+        }
         Sent::Fields(errors) => field_errors(&pane, errors),
         Sent::Refused(message) => failure(&pane, message),
     }
@@ -368,7 +424,8 @@ pub(crate) fn enable(session: &Session, request: &ActRequest) -> ActReply {
 
 /// One of `remove`, `disable` and `enable`: the matching `comm.apply` for the connection's
 /// instance ID. `with_values` writes the converted values, which `enable` needs and the others do
-/// not.
+/// not. The form of a connection that stays is opened again on what the runtime stored
+/// ([`reopened`]), disabled after a disable.
 fn change(session: &Session, request: &ActRequest, action: &str, with_values: bool) -> ActReply {
     let pane = super::pane(request);
     let target = match write::target(session, request) {
@@ -395,15 +452,25 @@ fn change(session: &Session, request: &ActRequest, action: &str, with_values: bo
     match send(
         request,
         &target,
-        &apply_request(&protocol, action, Some(&instance_id), &params),
-    ) {
-        Sent::Answered(answer) => super::reply(
-            true,
-            Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
-            Vec::new(),
-            false,
-            Refresh::Now,
+        &apply_request(
+            &protocol,
+            action,
+            Some(&instance_id),
+            shown_params(request),
+            &params,
         ),
+    ) {
+        Sent::Answered(answer) => {
+            let mut reply = super::reply(
+                true,
+                Some(super::notice(Tone::Ok, &pane, reply_message(&answer))),
+                Vec::new(),
+                false,
+                Refresh::Now,
+            );
+            reply.form = reopened(session, request, &answer, action == "disable");
+            reply
+        }
         Sent::Fields(errors) => field_errors(&pane, errors),
         Sent::Refused(message) => failure(&pane, message),
     }
@@ -458,18 +525,34 @@ fn classify(answer: Value) -> Sent {
     }
 }
 
-/// One `comm.apply` payload, as the runtime and the offline applier read it.
+/// One `comm.apply` payload, as the runtime and the offline applier read it: with the instance
+/// that it selects, if any, and the parameters that the form showed of that instance, which the
+/// runtime checks it still has (specification 11, communication apply mutation).
 fn apply_request(
     protocol: &str,
     action: &str,
     instance_id: Option<&str>,
+    shown: Option<&Value>,
     params: &Map<String, Value>,
 ) -> Value {
     let mut request = json!({ "protocol": protocol, "action": action, "params": params });
     if let Some(instance_id) = instance_id {
         request["instance_id"] = Value::String(instance_id.to_owned());
+        if let Some(shown) = shown {
+            request["expected_params"] = shown.clone();
+        }
     }
     request
+}
+
+/// The parameters that the action's form showed of the connection that it edits, as the form's
+/// buttons carry them ([`forms::connection_form`]); `None` for the add form.
+fn shown_params(request: &ActRequest) -> Option<&Value> {
+    request
+        .op
+        .payload
+        .get("expected_params")
+        .filter(|shown| shown.is_object())
 }
 
 /// The catalog that the runtime serves, else the tool's own (specification 25 §5.14); it is what

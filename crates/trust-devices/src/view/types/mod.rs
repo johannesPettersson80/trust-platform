@@ -431,8 +431,10 @@ pub struct ActReply {
     /// What a slow action reports now; its result arrives in `operations_done`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingAction>,
-    /// The form that `form.open` built for the payload, which the panel stores and draws
-    /// (design §1.4.1); absent for every other action.
+    /// The form that `form.open` built for the payload, or the form of the connection that a form's
+    /// `Apply to running runtime`, Enable or Disable wrote, opened again on what the runtime stored,
+    /// which the panel stores and draws (design §1.4.1; specification 25 §5.9); absent for every
+    /// other action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<Form>,
 }
@@ -476,8 +478,9 @@ pub struct OperationDone {
     pub close_pane: bool,
     /// When the panel gathers again, as the reply of an action on time says.
     pub refresh: Refresh,
-    /// The form that `form.open` built, which the panel stores and draws; absent for every other
-    /// action.
+    /// The form that `form.open` built, or the form of the connection that a form's `Apply to
+    /// running runtime`, Enable or Disable wrote, opened again on what the runtime stored, which the
+    /// panel stores and draws (specification 25 §5.9); absent for every other action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<Form>,
 }

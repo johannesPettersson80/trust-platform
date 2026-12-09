@@ -399,3 +399,152 @@ fn a_forms_empty_client_id_keeps_the_replaced_instances_empty_client_id() {
     assert_eq!(client_ids(), [Some(String::new()), None, None]);
     fs::remove_dir_all(&root).ok();
 }
+
+/// The field errors of `response`, as `(field, message)`.
+fn refusals(response: &CommApplyResponse) -> Vec<(&str, &str)> {
+    response
+        .field_errors
+        .iter()
+        .map(|error| (error.field.as_str(), error.message.as_str()))
+        .collect()
+}
+
+/// The refusal of a request about a connection that changed since its form showed it.
+const CHANGED: [(&str, &str); 1] = [(
+    "instance_id",
+    "This connection changed since it was shown; open it again.",
+)];
+
+/// A form shows connection 0, the coupler at 127.0.0.1:1502, and removes it; the same form's
+/// second Remove, Disable, Save (an edit) and Enable (an upsert) still name
+/// `modbus_tcp:0` with the parameters that the form showed, which the next coupler now at that
+/// place does not have, so each is refused and writes nothing; a form that shows that coupler acts
+/// on it, and the answer names the coupler as it is now stored, which a remove leaves none of
+/// (specification 11, communication apply mutation, `expected_params`). Wrong behaviour caught: a
+/// request from a stale form that acts on the connection that took the removed one's place, as the
+/// second Remove removed the next coupler (until checklist G549), and an answer that leaves a form
+/// that stays open to name what it showed before its own write.
+#[test]
+fn a_request_from_a_form_that_showed_another_connection_at_its_place_is_refused() {
+    let root = project("stale-form");
+    fs::write(
+        root.join("io.toml"),
+        concat!(
+            "# Line A couplers\n",
+            "[[io.drivers]]\n",
+            "name = \"modbus-tcp\"\n",
+            "params = { address = \"127.0.0.1:1502\", unit_id = 2 }\n",
+            "\n",
+            "[[io.drivers]]\n",
+            "name = \"modbus-tcp\"\n",
+            "params = { address = \"127.0.0.1:1503\", unit_id = 3 }\n",
+        ),
+    )
+    .expect("write io.toml");
+    let first = json!({ "address": "127.0.0.1:1502", "unit_id": 2 });
+    let next = json!({ "address": "127.0.0.1:1503", "unit_id": 3 });
+    let send = |action: &str, shown: &serde_json::Value| {
+        apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": "modbus_tcp",
+                "action": action,
+                "instance_id": "modbus_tcp:0",
+                "expected_params": shown,
+                "params": modbus_params("127.0.0.1:1509", 9),
+            })),
+        )
+    };
+    let addresses = || {
+        stored_instances(&root)
+            .iter()
+            .map(|driver| {
+                driver.params["address"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let removed = send("remove", &first);
+    assert!(removed.applied, "{removed:?}");
+    assert_eq!(
+        removed.params, None,
+        "a removed connection has no parameters to name"
+    );
+    assert_eq!(addresses(), ["127.0.0.1:1503"]);
+    let stored = fs::read_to_string(root.join("io.toml")).expect("read io.toml");
+
+    for action in ["remove", "disable", "edit", "upsert"] {
+        let refused = send(action, &first);
+        assert!(!refused.applied, "{action}: {refused:?}");
+        assert_eq!(refusals(&refused), CHANGED, "{action}");
+        assert_eq!(
+            fs::read_to_string(root.join("io.toml")).expect("read io.toml"),
+            stored,
+            "the stale {action} wrote io.toml"
+        );
+    }
+
+    let edited = send("edit", &next);
+    assert!(
+        edited.applied,
+        "a form that shows the coupler edits it: {edited:?}"
+    );
+    assert_eq!(addresses(), ["127.0.0.1:1509"]);
+    assert_eq!(edited.params, Some(modbus_params("127.0.0.1:1509", 9)));
+    fs::remove_dir_all(&root).ok();
+}
+
+/// A form shows a disabled MQTT connection whose password the fleet topology gives as
+/// `<redacted>`. Another window changes only that password; the form's Enable (an upsert) and then
+/// its Disable still act on the connection, since a secret's value and `enabled` do not make it
+/// another connection, while parameters that show the password itself are not what the form was
+/// shown and are refused (specification 11, communication apply mutation; fleet endpoint
+/// parameters). Each answer names the connection with its password as `<redacted>`, as the form
+/// shows it next. Wrong behaviour caught: a comparison with the stored parameters themselves, which
+/// refuses every connection that holds a secret, one that counts a changed password or a changed
+/// enabled state as another connection, and an answer that names the password that it stored.
+#[test]
+fn a_secrets_value_and_the_enabled_state_do_not_make_it_another_connection() {
+    let root = project("shown-secret");
+    let io_toml = |password: &str| {
+        format!(
+            "[[io.drivers]]\nname = \"mqtt\"\nenabled = false\n\
+             params = {{ broker = \"127.0.0.1:1883\", username = \"line-a\", password = \"{password}\" }}\n"
+        )
+    };
+    fs::write(root.join("io.toml"), io_toml("s3cret")).expect("write io.toml");
+    let shown =
+        json!({ "broker": "127.0.0.1:1883", "username": "line-a", "password": "<redacted>" });
+    fs::write(root.join("io.toml"), io_toml("n3w-s3cret")).expect("another window's password");
+    let send = |action: &str, shown: &serde_json::Value| {
+        apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": "mqtt",
+                "action": action,
+                "instance_id": "mqtt:0",
+                "expected_params": shown,
+                "params": { "broker": "127.0.0.1:1883", "username": "line-a", "password": "f0rm" },
+                "credential_channel": "trusted_same_host",
+            })),
+        )
+    };
+
+    let revealed =
+        json!({ "broker": "127.0.0.1:1883", "username": "line-a", "password": "n3w-s3cret" });
+    let refused = send("upsert", &revealed);
+    assert_eq!(refusals(&refused), CHANGED);
+
+    let enabled = send("upsert", &shown);
+    assert!(enabled.applied, "{enabled:?}");
+    assert!(stored_instances(&root)[0].enabled);
+    assert_eq!(enabled.params.as_ref(), Some(&shown));
+    let disabled = send("disable", &shown);
+    assert!(disabled.applied, "{disabled:?}");
+    assert!(!stored_instances(&root)[0].enabled);
+    assert_eq!(disabled.params.as_ref(), Some(&shown));
+    fs::remove_dir_all(&root).ok();
+}

@@ -153,6 +153,7 @@ pub(super) fn runtime_with(connections: Vec<(&str, Value)>) -> KnownRuntime {
                 instance_id: None,
                 protocol: protocol.to_owned(),
                 params: params.as_object().cloned().unwrap_or_default(),
+                params_known: true,
                 disabled: false,
             })
             .collect(),

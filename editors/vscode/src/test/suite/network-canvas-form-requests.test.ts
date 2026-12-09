@@ -264,6 +264,115 @@ suite("Network canvas — the forms send one request at a time", () => {
   });
 });
 
+suite("Network canvas — the inspector names what it showed", () => {
+  // Specification 25 §5.9. Would catch an inspector whose actions name only the connection's node, so
+  // that the runtime acts on whichever connection took the shown one's place in `io.toml`, as a
+  // second Remove removed the next connection (checklist G549), and one that leaves out the parameters
+  // that the project's files hold, which the server names in a write into those files while the
+  // project's runtime runs other settings; the runtime's refusal is the Rust test
+  // `a_second_remove_from_the_same_inspector_keeps_the_connection_that_took_its_place`, the choice the
+  // Rust test `a_save_names_what_the_projects_files_held_while_the_runtime_runs_other_settings`.
+  test("each action of the inspector's form names the parameters that the canvas showed", async () => {
+    const params = { address: "10.0.0.1:502", unit_id: 1 };
+    const projectParams = { address: "10.0.0.1:502", unit_id: 9 };
+    const node = {
+      id: "trust-fleet-v1:the-first-modbus-connection",
+      type: "endpoint",
+      data: {
+        protocol: "modbus_tcp",
+        name: "Modbus TCP",
+        kind: "device",
+        health: "connected",
+        detail: "",
+        project: true,
+        params,
+        projectParams,
+      },
+    };
+    await withForm("NodeInspector", { node, schema: SCHEMA, params }, async (page) => {
+      await click(button(page.root, "Edit settings"));
+      for (const label of ["Save", "Disable", "Apply to running runtime"]) {
+        await click(button(page.root, label));
+        await page.answer();
+      }
+      await click(button(page.root, "Remove"));
+      await click(button(page.root, "Confirm remove"));
+      assert.deepStrictEqual(formActions(page), ["commSave", "commDisable", "commApplyLive", "commRemove"]);
+      assert.deepStrictEqual(
+        page.posted
+          .filter((message) => String(message.type).startsWith("comm"))
+          .map((message) => [message.expectedParams, message.projectParams]),
+        [
+          [params, projectParams],
+          [params, projectParams],
+          [params, projectParams],
+          [params, projectParams],
+        ],
+      );
+    });
+  });
+});
+
+suite("Network canvas — the inspector's form edits the project's settings", () => {
+  // Specification 25 §5.9 (checklist G555). The server gives the node the parameters that its form shows, the project's
+  // files' while they configure the connection, and what the form says above its fields while the running runtime runs
+  // other settings (the Rust tests in `canvas::form_params_tests`). Would catch a form filled with the running runtime's
+  // parameters, whose Save writes the runtime's unit over the project's, and a form that leaves out the server's note.
+  const FIELDS = {
+    ...SCHEMA,
+    protocols: [
+      {
+        ...SCHEMA.protocols[0],
+        fields: [
+          { id: "address", label: "Address", type: "string", required: true, advanced: false, secret: false, help: "" },
+          { id: "unit_id", label: "Unit ID", type: "integer", required: true, advanced: false, secret: false, help: "" },
+        ],
+      },
+    ],
+  };
+  const NOTE = "The running runtime runs other settings for this connection than the project's files hold.";
+
+  /** The inspector's form of a Modbus connection with the node's `data` over the running runtime's unit 7. */
+  async function inspect(data: Record<string, unknown>, check: (page: Page) => Promise<void>): Promise<void> {
+    const params = { address: "10.0.0.1:502", unit_id: 7 };
+    const node = {
+      id: "trust-fleet-v1:the-first-modbus-connection",
+      type: "endpoint",
+      data: { protocol: "modbus_tcp", name: "Modbus TCP", kind: "device", health: "connected", detail: "", project: true, params, ...data },
+    };
+    await withForm("NodeInspector", { node, schema: FIELDS, params }, async (page) => {
+      await click(button(page.root, "Edit settings"));
+      await check(page);
+    });
+  }
+
+  /** The value of each field that the form shows, by its label, and the note above the fields. */
+  function shown(page: Page): [Record<string, string>, string | undefined] {
+    const values: Record<string, string> = {};
+    for (const field of Array.from(page.root.querySelectorAll(".trust-field")) as any[]) {
+      values[field.querySelector("label").textContent.replace(" *", "")] = field.querySelector("input").value;
+    }
+    const note = page.root.querySelector(".trust-section--grow .trust-message");
+    return [values, note ? note.textContent : undefined];
+  }
+
+  test("the form shows the parameters that the server gave it, says what the server said, and saves them", async () => {
+    const inFiles = { address: "10.0.0.1:502", unit_id: 5 };
+    await inspect({ projectParams: inFiles, formParams: inFiles, formNote: NOTE }, async (page) => {
+      assert.deepStrictEqual(shown(page), [{ Address: "10.0.0.1:502", "Unit ID": "5" }, NOTE]);
+      await click(button(page.root, "Save"));
+      const saved = page.posted.filter((message) => message.type === "commSave");
+      assert.deepStrictEqual(
+        saved.map((message) => message.values),
+        [{ address: "10.0.0.1:502", unit_id: "5" }],
+      );
+    });
+    await inspect({ formParams: { address: "10.0.0.1:502", unit_id: 7 } }, async (page) => {
+      assert.deepStrictEqual(shown(page), [{ Address: "10.0.0.1:502", "Unit ID": "7" }, undefined]);
+    });
+  });
+});
+
 suite("Network canvas — the add form adds its device once", () => {
   // Specification 25 §5.9. Would catch an add form that stays open after its Apply added the device,
   // so that its Save or a second Apply added the device again (checklist G540), one that does not

@@ -48,6 +48,17 @@ pub(super) struct FormArgs {
     /// Parameters that already have their types.
     #[serde(default)]
     params: Value,
+    /// The parameters that the canvas showed of the connection that the form edits, as its view
+    /// gave them (`FleetEndpointView::params`): while the project's runtime runs, the ones that it
+    /// reported, which `Apply to running runtime` names so that the runtime checks that the
+    /// connection still has them (specification 25 §5.9).
+    #[serde(default)]
+    expected_params: Option<Value>,
+    /// The parameters that the open project's files held of that connection when the canvas showed
+    /// it (`FleetEndpointView::project_params`), which a write into those files names; without
+    /// them it names `expected_params` (specification 25 §5.9).
+    #[serde(default)]
+    project_params: Option<Value>,
     /// The `comm.schema` answer that the canvas shows its forms from.
     #[serde(default)]
     schema: Option<Value>,
@@ -77,10 +88,13 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
         Err(refused) => return answered(refused),
     };
     let action = form_action(&args.action, &target, &protocol, args.schema.as_ref());
-    let mut payload = json!({ "protocol": protocol, "action": action, "params": params });
-    if let Some(instance) = target.instance() {
-        payload["instance_id"] = Value::from(instance);
-    }
+    let payload = apply_payload(
+        &protocol,
+        &action,
+        &params,
+        &target,
+        args.expected_params.as_ref(),
+    );
     if let Some(field) = write::secret_refusal(&runtime.endpoint, &payload["params"]) {
         return answered(secret_blocked(&protocol, &field));
     }
@@ -173,10 +187,11 @@ pub(super) fn save(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
         &protocol,
         args.schema.as_ref(),
     ));
-    let mut payload = json!({ "protocol": protocol, "action": action, "params": params });
-    if let Some(instance) = target.instance() {
-        payload["instance_id"] = Value::from(instance);
-    }
+    let shown = args
+        .project_params
+        .as_ref()
+        .or(args.expected_params.as_ref());
+    let payload = apply_payload(&protocol, action, &params, &target, shown);
     let mut result = match trust_runtime::control::offline_comm_apply_json(project, payload) {
         Ok(answer) => answer,
         Err(reason) => blocked(&protocol, &reason),
@@ -197,6 +212,28 @@ pub(super) fn save(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
         result: Some(result),
         ..CanvasReply::nothing()
     }
+}
+
+/// The `comm.apply` payload of a form's `action` with the converted `params`: for a configured
+/// `io.toml` connection, with its instance ID and `shown`, the parameters that the canvas showed of
+/// it as the files or the runtime that the payload goes to reported them, so that the runtime
+/// refuses the request once that connection has changed (specification 11, communication apply
+/// mutation; specification 25 §5.9).
+fn apply_payload(
+    protocol: &str,
+    action: &str,
+    params: &Map<String, Value>,
+    target: &Target,
+    shown: Option<&Value>,
+) -> Value {
+    let mut payload = json!({ "protocol": protocol, "action": action, "params": params });
+    if let Some(instance) = target.instance() {
+        payload["instance_id"] = Value::from(instance);
+        if let Some(shown) = shown.filter(|shown| shown.is_object()) {
+            payload["expected_params"] = shown.clone();
+        }
+    }
+    payload
 }
 
 /// What a form acts on.
