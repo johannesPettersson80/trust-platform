@@ -51,6 +51,7 @@ fn request(
         protocol: protocol.to_string(),
         action,
         instance_id: None,
+        expected_params: None,
         instance_name: None,
         params,
         dry_run,

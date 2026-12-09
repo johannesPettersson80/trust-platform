@@ -124,6 +124,7 @@ pub(super) fn apply_runtime_protocol(
             message: "Configuration validated. No files were changed.".to_string(),
             config_path: Some(runtime_path.display().to_string()),
             instance_id: None,
+            params: None,
             field_errors: Vec::new(),
             snippet: None,
         };
@@ -157,6 +158,7 @@ pub(super) fn apply_runtime_protocol(
             .to_string(),
         config_path: Some(runtime_path.display().to_string()),
         instance_id: None,
+        params: None,
         field_errors: Vec::new(),
         snippet: None,
     }
@@ -326,6 +328,7 @@ fn apply_opcua_client_protocol(
             message: "Configuration validated. No files were changed.".to_string(),
             config_path: Some(opcua_client_path.display().to_string()),
             instance_id: None,
+            params: None,
             field_errors: Vec::new(),
             snippet: None,
         };
@@ -406,6 +409,7 @@ fn apply_opcua_client_protocol(
         message: "OPC UA client configuration saved. Restart the runtime to apply it.".to_string(),
         config_path: Some(opcua_client_path.display().to_string()),
         instance_id: None,
+        params: None,
         field_errors: Vec::new(),
         snippet: None,
     }
@@ -586,6 +590,7 @@ fn apply_ads_protocol(
             message: "Configuration validated. No files were changed.".to_string(),
             config_path: Some(ads_path.display().to_string()),
             instance_id: None,
+            params: None,
             field_errors: Vec::new(),
             snippet: None,
         };
@@ -647,6 +652,7 @@ fn apply_ads_protocol(
         message: "ADS configuration saved. Restart the runtime to apply it.".to_string(),
         config_path: Some(ads_path.display().to_string()),
         instance_id: None,
+        params: None,
         field_errors: Vec::new(),
         snippet: None,
     }

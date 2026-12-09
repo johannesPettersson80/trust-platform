@@ -227,6 +227,11 @@ pub struct FleetEndpointView {
     /// Its configuration without secrets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
+    /// The configuration that the open project's files hold for it, without secrets, when they
+    /// configure it; while the project's runtime runs, `params` are the ones that it reported. The
+    /// inspector's form names these in its writes into the project's files (specification 25 §5.9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_params: Option<Value>,
     /// The devices on its bus.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<FleetEndpointChild>,
@@ -706,6 +711,7 @@ fn endpoint_view(
         live: endpoint.live.clone(),
         connector: endpoint.connector.as_ref().map(wire::connector_json),
         params: endpoint.params.clone(),
+        project_params: endpoint.project_params.clone(),
         children: endpoint.children.clone(),
         dimmed: search.dims(&haystack),
         browse_target: endpoint

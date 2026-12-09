@@ -110,6 +110,8 @@ export interface NCEndpoint {
   };
   connector?: NCConnectorStatus;
   params?: Record<string, unknown>;
+  // The configuration that the open project's files hold for it (server's view, specification 25 §5.9).
+  projectParams?: Record<string, unknown>;
   // v4 (§10.2)
   category?: string;
   profile?: string;
@@ -405,6 +407,8 @@ export interface EndpointNodeData extends Record<string, unknown> {
   };
   connector?: NCConnectorStatus;
   params?: Record<string, unknown>;
+  // The configuration that the open project's files hold for it (server's view, specification 25 §5.9).
+  projectParams?: Record<string, unknown>;
   // v4 (§10.2)
   category?: string;
   profile?: string;

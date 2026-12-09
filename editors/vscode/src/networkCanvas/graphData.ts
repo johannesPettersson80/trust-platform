@@ -72,6 +72,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       live: ep.live,
       connector: ep.connector,
       params: ep.params,
+      projectParams: ep.projectParams,
       browseTarget: ep.browseTarget,
       attention: ep.attention,
       adsSummary: ep.adsSummary,

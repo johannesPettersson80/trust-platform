@@ -230,8 +230,11 @@ fn serve(stream: TcpStream, script: &Script, seen: &Mutex<Vec<Value>>) {
 /// The result of a `comm.apply`, shaped as the runtime answers it: the protocol it wrote, the
 /// lifecycle effect, its message and the `instance_id` of the connection it wrote
 /// (specification 11 §6.8.1a; `crates/trust-runtime/src/control/comm_handlers/apply.rs`, which
-/// B7c1 made answer the written connection's ID). A secret over an untrusted channel is refused in
-/// the runtime's own blocked shape, with the same field and message (specification 11 §6.9.7).
+/// B7c1 made answer the written connection's ID). It gives no `params`, the projection of what the
+/// runtime stored, which only the runtime's own files decide: a form then stays as it is, as with a
+/// runtime from before that answer; a test that needs them scripts the answer. A secret over an
+/// untrusted channel is refused in the runtime's own blocked shape, with the same field and message
+/// (specification 11 §6.9.7).
 fn comm_apply_answer(request: &Value, untrusted: bool) -> Value {
     let params = &request["params"];
     let protocol = params["protocol"].as_str().unwrap_or_default();

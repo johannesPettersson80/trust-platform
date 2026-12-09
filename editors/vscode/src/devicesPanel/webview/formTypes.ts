@@ -235,6 +235,10 @@ export interface ActReply {
   refresh: Refresh;
   /** What a slow action reports now; its result arrives in `operations_done`. */
   pending?: PendingAction;
-  /** The form that `form.open` built for the payload; absent for every other action. */
+  /**
+   * The form that `form.open` built for the payload, or the form of the connection that a form's Apply to running
+   * runtime, Enable or Disable wrote, opened again on what the runtime stored (specification 25 §5.9); absent for
+   * every other action.
+   */
   form?: Form;
 }

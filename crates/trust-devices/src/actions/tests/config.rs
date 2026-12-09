@@ -35,7 +35,7 @@ const FORM: &str = "modbus_tcp@trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIi
 const PANE: &str =
     "form:modbus_tcp@trust-fleet-v1:WyJydW50aW1lIiwiaG9zdDpsaW5lLXBjIixudWxsLCJsaW5lIl0";
 /// The token that the extension stored for a runtime's control endpoint.
-const TOKEN: &str = "token-1";
+pub(super) const TOKEN: &str = "token-1";
 
 /// A request that performs `action` with `payload`, no form values and no host facts.
 pub(super) fn request(action: &str, payload: Value) -> ActRequest {
@@ -60,7 +60,7 @@ fn values(request: &mut ActRequest) {
 }
 
 /// The `comm.apply` requests that arrived at `runtime`.
-fn applied(runtime: &FakeRuntime) -> Vec<Value> {
+pub(super) fn applied(runtime: &FakeRuntime) -> Vec<Value> {
     runtime
         .requests()
         .into_iter()
@@ -96,7 +96,7 @@ pub(super) fn seen(topology: Option<Value>, targets: Vec<TargetReport>) -> (Sess
 }
 
 /// The runtime of `view` shown as `name`.
-fn named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtime {
+pub(super) fn named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtime {
     view.computers
         .iter()
         .flat_map(|computer| &computer.runtimes)
@@ -105,7 +105,7 @@ fn named<'a>(view: &'a DevicesView, name: &str) -> &'a Runtime {
 }
 
 /// The `modbus_tcp` connection of `runtime`.
-fn modbus(runtime: &Runtime) -> &Connection {
+pub(super) fn modbus(runtime: &Runtime) -> &Connection {
     runtime
         .connections
         .iter()
@@ -115,7 +115,7 @@ fn modbus(runtime: &Runtime) -> &Connection {
 
 /// The project's configured topology: the runtime `line` on `host:line-pc`, stopped, with its
 /// `modbus_tcp` connection (`10.0.0.5:502`, unit 2), disabled when `disabled`.
-fn configured_topology(disabled: bool) -> Value {
+pub(super) fn configured_topology(disabled: bool) -> Value {
     let (health, detail) = if disabled {
         (
             "disabled",
@@ -152,7 +152,7 @@ fn configured_topology(disabled: bool) -> Value {
 
 /// A `fleet.topology` answer: the runtime `runtime_id` named `name` on `host`, with its
 /// `modbus_tcp` connection.
-fn topology_of(host: &str, runtime_id: &str, name: &str) -> Value {
+pub(super) fn topology_of(host: &str, runtime_id: &str, name: &str) -> Value {
     json!({
         "schema_version": 4,
         "hosts": [{
@@ -188,14 +188,14 @@ fn served_catalog() -> Value {
 }
 
 /// A scripted runtime that answers the gather for `topology` and its `comm.apply`.
-fn script(topology: Value) -> Script {
+pub(super) fn script(topology: Value) -> Script {
     Script::running()
         .answer("status", Reply::Result(fx::status("running", "admin")))
         .answer("fleet.topology", Reply::Result(topology))
 }
 
 /// The report of the project's own runtime, answered at `runtime.endpoint` (online mode).
-fn project_target(runtime: &FakeRuntime) -> TargetReport {
+pub(super) fn project_target(runtime: &FakeRuntime) -> TargetReport {
     fx::answered(
         TargetOrigin::Project,
         &runtime.endpoint,

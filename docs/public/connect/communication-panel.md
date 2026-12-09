@@ -73,6 +73,15 @@ If a host has no runtime yet, its one action is **Set up runtime…**.
 Secret fields (passwords, tokens) are never sent over an untrusted remote plain-TCP control channel — use a
 same-host runtime endpoint, or apply the configuration on the runtime host.
 
+## Change or remove a connection
+
+Select a connection and choose **Edit settings**. **Save**, **Enable**, **Disable**, **Remove** and
+**Apply to running runtime** act on that connection only: **Save**, **Enable**, **Disable** and **Remove**
+change the project's files, and **Apply to running runtime** changes the running runtime. If another
+window, a text editor or the Web IDE has changed or removed the connection since the form opened, truST
+refuses the action and writes nothing: *This connection changed since it was shown; open it again.*
+Select the connection again to see what the project holds now.
+
 ## Next
 
 - [Protocol Matrix](protocol-matrix.md)

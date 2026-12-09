@@ -23,6 +23,9 @@ export interface CanvasFleetEndpoint {
   readonly live?: { value?: unknown; last_seen_ms?: number; rtt_ms?: number };
   readonly connector?: FleetTopologyConnectorStatus;
   readonly params?: Record<string, unknown>;
+  /** The configuration that the open project's files hold for it, which the inspector's writes into those files name
+   * (specification 25 §5.9); while the project's runtime runs, `params` are the ones that it reported. */
+  readonly projectParams?: Record<string, unknown>;
   readonly children?: readonly FleetTopologySlave[];
   readonly dimmed: boolean;
   /** The target the browse pane opens with, for an ADS or OPC UA client connection. */

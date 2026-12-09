@@ -111,7 +111,10 @@ pub(super) fn bool_param(params: &toml::Value, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) fn redacted_toml_params(params: &toml::Value) -> serde_json::Value {
+/// A driver's parameters as the fleet topology reports them: each secret or access-control value
+/// as `<redacted>` (specification 11, fleet endpoint parameters). `comm.apply` compares the
+/// parameters that a caller showed with this projection of the stored instance.
+pub(in crate::control) fn redacted_toml_params(params: &toml::Value) -> serde_json::Value {
     toml_to_json_redacted(params, "")
 }
 

@@ -472,6 +472,69 @@ fn configured_connections_fold_by_their_place() {
     );
 }
 
+/// The project's runtime runs other settings than its files hold (specification 25 §5.9): a
+/// configured connection that folds into the live one keeps the parameters that the runtime
+/// reported, which the canvas shows, and has the files' parameters as the project's; a configured
+/// connection that the runtime does not run has the files' parameters as both, and a live
+/// connection that the files do not configure has none of the project's. Wrong behaviour caught: a
+/// fold that drops the files' parameters, so that a form's writes into the project's files name
+/// what the runtime reported, and one that shows the files' parameters as the running runtime's.
+#[test]
+fn a_folded_connection_keeps_the_project_files_parameters_beside_the_live_ones() {
+    let with_params = |runtime: &str, suffix: &str, health: &str, params: Value| {
+        let mut endpoint = endpoint_of(runtime, "modbus_tcp", health, "", Some("self"));
+        endpoint["id"] = json!(format!("endpoint:{runtime}:{suffix}"));
+        endpoint["protocol"] = json!(suffix.split(':').next());
+        endpoint["params"] = params;
+        endpoint
+    };
+    let running = json!({ "address": "10.0.0.1:502", "unit_id": 7 });
+    let in_files = json!({ "address": "10.0.0.1:502", "unit_id": 1 });
+    let gpio = json!({ "chip": "gpiochip0" });
+    let broker = json!({ "broker": "10.0.0.3:1883" });
+    let mut live = one_runtime(
+        4,
+        json!({
+            "runtime_id": "RESOURCE", "name": "RESOURCE", "mode": "simulate", "cycle_ms": 20,
+            "health": "simulate", "detail": "Online", "source": "self",
+        }),
+    );
+    live["hosts"][0]["runtimes"][0]["endpoints"] = json!([
+        with_params("RESOURCE", "modbus_tcp", "connected", running.clone()),
+        with_params("RESOURCE", "gpio:9", "connected", gpio.clone()),
+    ]);
+    let configured = configuration(
+        "Line",
+        json!([
+            with_params("Line", "modbus_tcp", "configured_policy", in_files.clone()),
+            with_params("Line", "mqtt:1", "configured_policy", broker.clone()),
+        ]),
+    );
+
+    let merged = topology::merge(&simulator_round(live, configured));
+
+    let simulator = runtime(&merged, "RESOURCE");
+    let params: Vec<(&str, Option<&Value>, Option<&Value>)> = simulator
+        .endpoints
+        .iter()
+        .map(|endpoint| {
+            (
+                endpoint.protocol.as_str(),
+                endpoint.params.as_ref(),
+                endpoint.project_params.as_ref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        params,
+        [
+            ("modbus_tcp", Some(&running), Some(&in_files)),
+            ("gpio", Some(&gpio), None),
+            ("mqtt", Some(&broker), Some(&broker)),
+        ]
+    );
+}
+
 #[test]
 fn invalid_connector_report_keeps_the_peer_and_raises_an_issue() {
     // Every word of the closed vocabularies reads back unchanged.

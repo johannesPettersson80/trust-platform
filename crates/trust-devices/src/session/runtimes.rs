@@ -56,6 +56,7 @@ impl KnownRuntime {
                         .and_then(Value::as_object)
                         .cloned()
                         .unwrap_or_default(),
+                    params_known: connection.params.as_ref().is_some_and(Value::is_object),
                     disabled: connection.marks.contains(&Mark::Disabled),
                 })
                 .collect(),
@@ -92,6 +93,9 @@ pub struct KnownConnection {
     pub protocol: String,
     /// Its configuration without secrets.
     pub params: Map<String, Value>,
+    /// Whether the view gave its configuration: a connection that the drawn simulator shows has
+    /// none, and its form names none in its actions (specification 25 §5.9).
+    pub params_known: bool,
     /// Whether it is disabled.
     pub disabled: bool,
 }

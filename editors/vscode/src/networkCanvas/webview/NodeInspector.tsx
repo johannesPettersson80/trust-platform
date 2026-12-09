@@ -462,9 +462,20 @@ function EditableEndpoint({
   const isDisabled = health === "disabled";
   const canDisable = protoSchema.actions.includes("disable") && !isDisabled;
   // The form names its connection by the node's identity, with the server's word on whether it is
-  // the open project's; Rust resolves it and decides what the form may change (specification 25 §5.9).
+  // the open project's and the parameters that the server's view gave the node, those that the
+  // running runtime reported and those that the project's files hold; Rust resolves it and decides
+  // what the form may change and which parameters each action names (specification 25 §5.9).
   const send = (type: string, extra?: Record<string, unknown>) => {
-    post({ type, protocol, values, connection: node.id, project: node.data.project, ...extra });
+    post({
+      type,
+      protocol,
+      values,
+      connection: node.id,
+      project: node.data.project,
+      expectedParams: params,
+      projectParams: node.data.projectParams,
+      ...extra,
+    });
   };
 
   const ok = applyResult && (applyResult.applied || applyResult.lifecycle_effect === "test_ok");

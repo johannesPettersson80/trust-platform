@@ -99,6 +99,7 @@ fn modbus_tcp_edit() -> Form {
             "timeout_ms": 500,
             "on_error": "warn",
         })),
+        params_known: true,
         disabled: true,
     };
     let inputs = FormInputs {

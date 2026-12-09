@@ -203,6 +203,7 @@ export function buildGraph(
           live: ep.live,
           connector: ep.connector,
           params: ep.params,
+          projectParams: ep.projectParams,
           browseTarget: ep.browseTarget,
           adsSummary: ep.adsSummary,
           summary: ep.summary,

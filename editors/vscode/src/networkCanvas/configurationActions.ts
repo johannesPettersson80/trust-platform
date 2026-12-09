@@ -69,7 +69,8 @@ export class NetworkCanvasConfigurationActions {
   /**
    * The form as the server reads it: the values typed into it, or saved parameters, and the node
    * of the connection that the inspector's form edits, with the view's word on whether it is the
-   * open project's.
+   * open project's and the parameters that the view gave that node: the ones that the running runtime reported and
+   * the ones that the project's files hold.
    */
   private form(message: Record<string, unknown>): Record<string, unknown> {
     return {
@@ -80,6 +81,8 @@ export class NetworkCanvasConfigurationActions {
       runtime_id: typeof message.runtimeId === "string" ? message.runtimeId : undefined,
       values: isRecord(message.values) ? message.values : undefined,
       params: isRecord(message.params) ? message.params : undefined,
+      expected_params: isRecord(message.expectedParams) ? message.expectedParams : undefined,
+      project_params: isRecord(message.projectParams) ? message.projectParams : undefined,
       schema: this.dependencies.schema(),
     };
   }

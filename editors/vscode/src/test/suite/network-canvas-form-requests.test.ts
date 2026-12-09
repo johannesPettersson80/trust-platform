@@ -264,6 +264,55 @@ suite("Network canvas — the forms send one request at a time", () => {
   });
 });
 
+suite("Network canvas — the inspector names what it showed", () => {
+  // Specification 25 §5.9. Would catch an inspector whose actions name only the connection's node, so
+  // that the runtime acts on whichever connection took the shown one's place in `io.toml`, as a
+  // second Remove removed the next connection (checklist G549), and one that leaves out the parameters
+  // that the project's files hold, which the server names in a write into those files while the
+  // project's runtime runs other settings; the runtime's refusal is the Rust test
+  // `a_second_remove_from_the_same_inspector_keeps_the_connection_that_took_its_place`, the choice the
+  // Rust test `a_save_names_what_the_projects_files_held_while_the_runtime_runs_other_settings`.
+  test("each action of the inspector's form names the parameters that the canvas showed", async () => {
+    const params = { address: "10.0.0.1:502", unit_id: 1 };
+    const projectParams = { address: "10.0.0.1:502", unit_id: 9 };
+    const node = {
+      id: "trust-fleet-v1:the-first-modbus-connection",
+      type: "endpoint",
+      data: {
+        protocol: "modbus_tcp",
+        name: "Modbus TCP",
+        kind: "device",
+        health: "connected",
+        detail: "",
+        project: true,
+        params,
+        projectParams,
+      },
+    };
+    await withForm("NodeInspector", { node, schema: SCHEMA, params }, async (page) => {
+      await click(button(page.root, "Edit settings"));
+      for (const label of ["Save", "Disable", "Apply to running runtime"]) {
+        await click(button(page.root, label));
+        await page.answer();
+      }
+      await click(button(page.root, "Remove"));
+      await click(button(page.root, "Confirm remove"));
+      assert.deepStrictEqual(formActions(page), ["commSave", "commDisable", "commApplyLive", "commRemove"]);
+      assert.deepStrictEqual(
+        page.posted
+          .filter((message) => String(message.type).startsWith("comm"))
+          .map((message) => [message.expectedParams, message.projectParams]),
+        [
+          [params, projectParams],
+          [params, projectParams],
+          [params, projectParams],
+          [params, projectParams],
+        ],
+      );
+    });
+  });
+});
+
 suite("Network canvas — the add form adds its device once", () => {
   // Specification 25 §5.9. Would catch an add form that stays open after its Apply added the device,
   // so that its Save or a second Apply added the device again (checklist G540), one that does not

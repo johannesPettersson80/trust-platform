@@ -5,6 +5,7 @@ use serde_json::json;
 use smol_str::SmolStr;
 
 use crate::config::IoDriverConfig;
+use crate::control::fleet_handlers::redacted_toml_params;
 use crate::error::RuntimeError;
 use crate::io::{strip_empty_optional_values, IoDriverRegistry};
 
@@ -44,6 +45,11 @@ pub(super) struct CommApplyRequest {
     #[serde(default)]
     pub(super) action: CommApplyAction,
     pub(super) instance_id: Option<String>,
+    /// The parameters that the caller showed of the instance that `instance_id` selects, as the
+    /// fleet topology reported them; the request acts only while that instance still has them
+    /// ([`shown_instance`]).
+    #[serde(default)]
+    pub(super) expected_params: Option<serde_json::Value>,
     pub(super) instance_name: Option<String>,
     #[serde(default)]
     pub(super) params: serde_json::Value,
@@ -77,6 +83,12 @@ pub(super) struct CommApplyResponse {
     pub(super) config_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) instance_id: Option<String>,
+    /// The parameters of the `io.toml` instance that an add, edit, upsert or disable wrote, as it
+    /// stores them, in the projection that the fleet topology reports ([`redacted_toml_params`]),
+    /// so that a form that stays open names them in its next request as `expected_params`
+    /// (specification 11, communication apply mutation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) params: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) field_errors: Vec<CommFieldError>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,6 +301,7 @@ fn apply_request_with_project_root(
             message: "Configuration validated. No files were changed.".to_string(),
             config_path: Some(loaded.path.display().to_string()),
             instance_id: request.instance_id,
+            params: None,
             field_errors: Vec::new(),
             snippet: None,
         };
@@ -308,9 +321,32 @@ fn apply_request_with_project_root(
         );
     }
 
-    // An add, upsert, or edit answers with the project-local ID of the connection
-    // it wrote (spec 11 §6.8.1a; design §4.3 B7, I41). Remove and disable keep
-    // answering the caller's instance_id as before.
+    applied_response(request, protocol, driver, &loaded, written_index)
+}
+
+/// The answer of `request`, an add, edit, upsert, remove or disable that `loaded` holds as written,
+/// `written_index` being the instance that an add, edit or upsert wrote. An add, edit or upsert
+/// answers with the project-local ID of that instance (spec 11 §6.8.1a; design §4.3 B7, I41); a
+/// remove or disable keeps answering the caller's `instance_id`. Each but a remove gives the written
+/// instance's parameters as `params`, so that a form that stays open names them in its next request
+/// (specification 11, communication apply mutation).
+fn applied_response(
+    request: CommApplyRequest,
+    protocol: String,
+    driver: &str,
+    loaded: &LoadedIoConfig,
+    written_index: Option<usize>,
+) -> CommApplyResponse {
+    let written = match request.action {
+        CommApplyAction::Add | CommApplyAction::Edit | CommApplyAction::Upsert => written_index,
+        CommApplyAction::Disable => {
+            parse_instance_id(request.instance_id.as_deref()).map(|(_, index)| index)
+        }
+        CommApplyAction::Remove | CommApplyAction::Validate => None,
+    };
+    let params = written
+        .and_then(|index| loaded.drivers.get(index))
+        .map(|driver| redacted_toml_params(&driver.params));
     let instance_id = if matches!(
         request.action,
         CommApplyAction::Add | CommApplyAction::Edit | CommApplyAction::Upsert
@@ -329,6 +365,7 @@ fn apply_request_with_project_root(
         message: io_apply_message(request.action).to_string(),
         config_path: Some(loaded.path.display().to_string()),
         instance_id,
+        params,
         field_errors: Vec::new(),
         snippet: None,
     }
@@ -628,8 +665,9 @@ fn validate_driver_config(protocol: &str, driver: &IoDriverConfig) -> Vec<CommFi
 /// The index of the stored instance that `request` writes its driver `driver` in place of: the
 /// selected instance, or, for an upsert or a validation that selects none, the first instance of
 /// the driver's protocol. `None` is a new instance, as every add is. An edit without a selected
-/// instance, an instance ID that is not `protocol:index`, and a selected instance that is missing
-/// or of another protocol fail closed (specification 11, communication apply mutation).
+/// instance, an instance ID that is not `protocol:index`, and a selected instance that is missing,
+/// of another protocol, or not the one that the caller showed ([`shown_instance`]) fail closed
+/// (specification 11, communication apply mutation).
 fn instance_slot(
     drivers: &[IoDriverConfig],
     driver: &str,
@@ -668,6 +706,7 @@ fn instance_slot(
             "Configured instance belongs to a different protocol.",
         ));
     }
+    shown_instance(stored, request)?;
     Ok(Some(index))
 }
 
@@ -719,6 +758,7 @@ fn remove_instance(
             "Configured instance belongs to a different protocol.",
         ));
     }
+    shown_instance(&drivers[index], request)?;
     drivers.remove(index);
     Ok(())
 }
@@ -752,6 +792,7 @@ fn disable_instance(
             "Configured instance belongs to a different protocol.",
         ));
     }
+    shown_instance(driver, request)?;
     driver.enabled = false;
     Ok(())
 }
@@ -760,6 +801,57 @@ fn parse_instance_id(instance_id: Option<&str>) -> Option<(String, usize)> {
     let value = instance_id?;
     let (protocol, index) = value.rsplit_once(':')?;
     Some((normalize_protocol(protocol), index.parse::<usize>().ok()?))
+}
+
+/// The refusal of a request about an instance that its caller showed with other parameters than
+/// the instance now has (specification 11, communication apply mutation): `expected_params`, the
+/// parameters that the caller's form showed, against the stored instance's in the projection that
+/// the fleet topology reports, its secret values redacted. A request that names none acts on the
+/// instance at its ID.
+fn shown_instance(
+    stored: &IoDriverConfig,
+    request: &CommApplyRequest,
+) -> Result<(), CommFieldError> {
+    match &request.expected_params {
+        Some(shown) if !same_projection(shown, &redacted_toml_params(&stored.params)) => {
+            Err(field_error("instance_id", CONNECTION_CHANGED))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A request about an instance that changed since its caller showed it.
+const CONNECTION_CHANGED: &str = "This connection changed since it was shown; open it again.";
+
+/// Whether `shown`, parameters as a caller showed them, are `stored`: the same JSON, except that
+/// two numbers of the same value are the same, since a form's JavaScript sends back the `1.0` that
+/// it was shown as `1`.
+fn same_projection(shown: &serde_json::Value, stored: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (shown, stored) {
+        (Value::Number(shown), Value::Number(stored)) => {
+            shown == stored
+                || shown
+                    .as_f64()
+                    .is_some_and(|value| stored.as_f64() == Some(value))
+        }
+        (Value::Array(shown), Value::Array(stored)) => {
+            shown.len() == stored.len()
+                && shown
+                    .iter()
+                    .zip(stored)
+                    .all(|(shown, stored)| same_projection(shown, stored))
+        }
+        (Value::Object(shown), Value::Object(stored)) => {
+            shown.len() == stored.len()
+                && shown.iter().all(|(key, shown)| {
+                    stored
+                        .get(key)
+                        .is_some_and(|stored| same_projection(shown, stored))
+                })
+        }
+        _ => shown == stored,
+    }
 }
 
 fn same_driver(left: &str, right: &str) -> bool {
@@ -785,6 +877,7 @@ pub(super) fn blocked_response(
             .to_string(),
         config_path,
         instance_id,
+        params: None,
         field_errors,
         snippet: None,
     }

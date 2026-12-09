@@ -367,6 +367,11 @@ pub struct Endpoint {
     pub live: Option<Value>,
     /// The configuration without secrets.
     pub params: Option<Value>,
+    /// The configuration that the open project's files hold for it, without secrets, when they
+    /// configure it: the `params` of the project's configured endpoint, kept when that endpoint
+    /// folds into the live one that it configures, whose `params` the running runtime reported. A
+    /// form's writes into the project's files name these (specification 25 §5.9).
+    pub project_params: Option<Value>,
     /// The devices on a fieldbus.
     pub children: Vec<FleetEndpointChild>,
     /// Whether its runtime owns the configuration.

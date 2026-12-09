@@ -83,6 +83,7 @@ use endpoints::*;
 pub(crate) mod host;
 use host::*;
 mod io;
+pub(in crate::control) use io::redacted_toml_params;
 use io::*;
 mod links;
 use links::*;

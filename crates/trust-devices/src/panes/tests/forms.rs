@@ -424,6 +424,7 @@ fn connection_lists_and_invalid_values_keep_their_texts() {
         params: values(json!({
             "connections": [{ "name": "line", "endpoint_url": "opc.tcp://a:4840" }],
         })),
+        params_known: true,
         disabled: false,
     };
     let inputs = FormInputs {
@@ -494,6 +495,7 @@ fn form_buttons_follow_the_catalog_and_the_runtime() {
         id: ItemId("endpoint:modbus".to_owned()),
         protocol_name: "Modbus TCP".to_owned(),
         params: values(json!({ "address": "10.0.0.9:502" })),
+        params_known: true,
         disabled: false,
     };
     let edit = |edited: &EditedConnection| {
