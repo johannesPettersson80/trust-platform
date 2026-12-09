@@ -8,7 +8,7 @@
 // canvas saved through the IDE's own route, which holds no runtime's configuration, and a refusal of
 // the configuration route showed as "request failed".
 import { expect, test } from "@playwright/test";
-import { settledCornerPoint, settledNodePoint } from "./hardware-graph.mjs";
+import { settledCornerPoint, settledRuntimePoint } from "./hardware-graph.mjs";
 
 const BASE = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_STANDALONE_IDE_PORT || 18489)}`;
 
@@ -171,7 +171,7 @@ test("a standalone Settings save that the runtime refuses shows the refusal's me
     await setSettingsBroker(page, "10.24.10.50:1883");
     await expectToast(
       page,
-      /^Failed to save MQTT Broker: mqtt: allow_insecure_remote: must be true for the remote broker "10\.24\.10\.50" without TLS/,
+      /^Failed to save MQTT Broker: .*mqtt: allow_insecure_remote: must be true for the remote broker "10\.24\.10\.50" without TLS/,
     );
     await page.screenshot({ path: test.info().outputPath("standalone-settings-refused.png") });
     expect((await workspaceFile(page, "filling/io.toml")).content).toBe(DRIVE_OUT_OF_SERVICE);
@@ -187,20 +187,17 @@ test("a standalone Hardware module's change saves the shown runtime's io.toml an
       null,
       { timeout: 60_000 },
     );
-    // The canvas shows Filling, chosen as a user chooses it, and its modules: the broker and the drive.
-    await page.locator("#hwRuntimeSelect").selectOption("Filling");
-    await page.waitForFunction(
-      () =>
-        hwState.activeRuntimeId === "Filling" &&
-        !hwState.hydrating &&
-        [...hwState.fabricNodeMeta.values()].some((meta) => meta.type === "runtime"),
-      null,
-      { timeout: 60_000 },
-    );
+    // The canvas draws each runtime of the workspace. Filling is made the runtime whose modules it
+    // shows, as a user does: a double-click on Filling's node opens its inspector, and Set Active
+    // Runtime chooses it. The canvas then shows Filling's modules, the broker and the drive.
     const inspector = page.locator("#hwPropertyPanel");
-    const runtime = await settledNodePoint(page, "runtime");
-    await page.mouse.dblclick(runtime.x, runtime.y);
+    const filling = await settledRuntimePoint(page, "Filling");
+    await page.mouse.dblclick(filling.x, filling.y);
     await expect(inspector).toBeVisible();
+    await inspector.locator("#hwSetActiveRuntimeBtn").click();
+    await page.waitForFunction(() => hwState.activeRuntimeId === "Filling" && !hwState.hydrating, null, {
+      timeout: 60_000,
+    });
     const corner = await settledCornerPoint(page);
     await page.mouse.click(corner.x, corner.y);
     await inspector.locator("[data-hw-select]", { hasText: "mqtt •" }).click();

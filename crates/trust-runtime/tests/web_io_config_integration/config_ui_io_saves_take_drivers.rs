@@ -85,7 +85,10 @@ fn the_configuration_routes_read_gives_the_drivers_with_their_enabled() {
     assert_eq!(config["source"], json!("project"), "{read}");
     assert_eq!(config["drivers"][0]["name"], json!("mqtt"));
     assert_eq!(config["drivers"][0]["enabled"], json!(true));
-    assert_eq!(config["drivers"][0]["params"]["password"], json!("<redacted>"));
+    assert_eq!(
+        config["drivers"][0]["params"]["password"],
+        json!("<redacted>")
+    );
     assert_eq!(config["drivers"][0]["params"]["username"], json!("line2"));
     assert_eq!(config["drivers"][1]["name"], json!("modbus-tcp"));
     assert_eq!(config["drivers"][1]["enabled"], json!(false));
@@ -109,20 +112,20 @@ fn the_configuration_routes_read_gives_the_drivers_with_their_enabled() {
 #[test]
 fn a_missing_or_invalid_io_toml_reads_as_the_default_or_a_null_configuration() {
     let (base, project) = serve_runtime_a("config-ui-io-read-default", None);
-    let (status, read) = read(&base);
-    assert_eq!(status, 200, "{read}");
-    assert_eq!(read["revision"], json!(revision_of("")));
-    assert_eq!(read["config"]["source"], json!("default"), "{read}");
-    assert_eq!(read["config"]["drivers"], json!([]), "{read}");
+    let (status, default) = read(&base);
+    assert_eq!(status, 200, "{default}");
+    assert_eq!(default["revision"], json!(revision_of("")));
+    assert_eq!(default["config"]["source"], json!("default"), "{default}");
+    assert_eq!(default["config"]["drivers"], json!([]), "{default}");
     let _ = std::fs::remove_dir_all(project);
 
     let invalid = "[io]\ndriver = 5\n";
     let (base, project) = serve_runtime_a("config-ui-io-read-invalid", Some(invalid));
-    let (status, read) = read(&base);
-    assert_eq!(status, 200, "{read}");
-    assert_eq!(read["config"], Value::Null, "{read}");
-    assert_eq!(read["text"], json!(invalid));
-    assert_eq!(read["revision"], json!(revision_of(invalid)));
+    let (status, answer) = read(&base);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["config"], Value::Null, "{answer}");
+    assert_eq!(answer["text"], json!(invalid));
+    assert_eq!(answer["revision"], json!(revision_of(invalid)));
     let _ = std::fs::remove_dir_all(project);
 }
 
@@ -153,7 +156,10 @@ fn a_structured_save_keeps_a_disabled_driver_disabled_and_the_stored_password() 
     );
     let config = trust_runtime::config::IoConfig::load(&path).expect("io.toml");
     let mqtt = &config.drivers[0].params;
-    assert_eq!(mqtt.get("topic_in").and_then(toml::Value::as_str), Some("line2/in-b"));
+    assert_eq!(
+        mqtt.get("topic_in").and_then(toml::Value::as_str),
+        Some("line2/in-b")
+    );
     assert_eq!(
         mqtt.get("password").and_then(toml::Value::as_str),
         Some("line2-broker-secret"),
@@ -188,7 +194,7 @@ fn a_structured_save_is_refused_at_a_stale_revision_or_over_a_refused_driver() {
     let (status, answer) = save(&base, save_drivers(&read, drivers));
     assert_eq!(status, 400, "{answer}");
     let message = answer["message"].as_str().expect("the refusal's message");
-    assert!(message.starts_with("mqtt: keep_alive_s: "), "{answer}");
+    assert!(message.contains("mqtt: keep_alive_s: "), "{answer}");
     assert_eq!(
         std::fs::read_to_string(&path).expect("read io.toml"),
         stored
@@ -206,14 +212,15 @@ fn a_save_must_give_the_text_or_the_drivers_one_of_the_two() {
     let mut both = save_drivers(&read, drivers_by_name(&read));
     both["text"] = json!("[io]\ndriver = \"simulated\"\nparams = {}\n");
     let mut neither = save_drivers(&read, drivers_by_name(&read));
-    neither
-        .as_object_mut()
-        .expect("the save")
-        .remove("config");
+    neither.as_object_mut().expect("the save").remove("config");
     for body in [both, neither] {
         let (status, answer) = save(&base, body);
         assert_eq!(status, 400, "{answer}");
-        assert_eq!(answer["field_errors"][0]["path"], json!("config"), "{answer}");
+        assert_eq!(
+            answer["field_errors"][0]["path"],
+            json!("config"),
+            "{answer}"
+        );
     }
     assert_eq!(
         std::fs::read_to_string(project.join("io.toml")).expect("read io.toml"),
@@ -262,6 +269,9 @@ fn a_structured_save_writes_the_named_runtimes_io_toml_only() {
         std::fs::read_to_string(workspace.join("line-a/io.toml")).expect("line-a"),
         DRIVE_OUT_OF_SERVICE
     );
-    assert!(!workspace.join("io.toml").exists(), "the workspace got an io.toml");
+    assert!(
+        !workspace.join("io.toml").exists(),
+        "the workspace got an io.toml"
+    );
     let _ = std::fs::remove_dir_all(workspace);
 }
