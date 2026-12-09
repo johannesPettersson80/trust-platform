@@ -14,7 +14,7 @@ use crate::texts::graph as texts;
 
 /// The host drawn for this computer while no report gives it.
 const THIS_COMPUTER_HOST: &str = "host:this-computer";
-/// The host drawn for the managed runtimes while no host stands for this computer.
+/// The host drawn for the managed runtimes while nothing gives this computer's host ID.
 const MANAGED_HOST: &str = "host:managed-local";
 /// The ID of the simulator drawn while nothing reports the project's runtime.
 pub(crate) const SIMULATOR_FALLBACK_ID: &str = "runtime:local";
@@ -208,7 +208,9 @@ fn local_connection(device: &ConfiguredDevice, simulator: &Simulator) -> Option<
 
 /// Marks every runtime that is a managed runtime, matched by control endpoint or else by name,
 /// with the managed runtime and its lifecycle state, which also decides its health and detail.
-/// A managed runtime that no runtime shows joins this computer's host.
+/// A managed runtime that no runtime shows joins this computer's host. While no report draws that
+/// host, as while the project's runtime runs on a board, it is drawn with this computer's host ID
+/// when one is known, so that it keeps one identity whether or not the board answers.
 pub(super) fn inject_managed(
     topology: &mut Topology,
     managed: &[ManagedRuntime],
@@ -265,7 +267,11 @@ pub(super) fn inject_managed(
         return;
     }
     let index = this_computer_host(topology, this_computer).unwrap_or_else(|| {
-        let host = Host::drawn(MANAGED_HOST, texts::THIS_COMPUTER, HostOrigin::ThisComputer);
+        let host = Host::drawn(
+            this_computer.unwrap_or(MANAGED_HOST),
+            texts::THIS_COMPUTER,
+            HostOrigin::ThisComputer,
+        );
         topology.hosts.push(host);
         topology.hosts.len() - 1
     });

@@ -6,7 +6,8 @@ use serde_json::Value;
 
 use super::wire::{self, ConnectorReport};
 use super::{
-    identity, Endpoint, Host, Runtime, RuntimeOrigin, RuntimeReport, Topology, TopologyIssue,
+    identity, Container, Endpoint, Host, Runtime, RuntimeOrigin, RuntimeReport, Topology,
+    TopologyIssue,
 };
 use crate::texts::graph as texts;
 
@@ -65,6 +66,47 @@ pub(super) fn merge_snapshots(snapshots: &[Topology]) -> Topology {
         merged.issues.extend(snapshot.issues);
     }
     identity::normalize(&merged)
+}
+
+/// Places each runtime of the project's configuration `configured` that describes the runtime that
+/// answered `live` where that runtime runs: on its host and, when it runs in one, in its container
+/// (specification 25 §5.6). The project's runtime works on a board or another computer exactly as
+/// on this one (specification 34), so that the merge folds its configuration into it there as it
+/// does here. The configuration's runtimes stand on its host, as `trust-runtime comm topology`
+/// reports them. A host of the configuration left with nothing is dropped: its facts are those of
+/// the computer that read the configuration, not of the one that runs the runtime.
+pub(super) fn join_live_runtime(configured: &mut Topology, live: &Topology) {
+    let Some((host, container, own)) = live.own_runtime_place() else {
+        return;
+    };
+    let mut joining = Vec::new();
+    for configured_host in &mut configured.hosts {
+        let (describing, others): (Vec<Runtime>, Vec<Runtime>) =
+            std::mem::take(&mut configured_host.runtimes)
+                .into_iter()
+                .partition(|runtime| describes(runtime, own));
+        configured_host.runtimes = others;
+        joining.extend(describing);
+    }
+    if joining.is_empty() {
+        return;
+    }
+    configured.hosts.retain(|configured_host| {
+        !configured_host.runtimes.is_empty() || !configured_host.containers.is_empty()
+    });
+    let mut place = Host {
+        runtimes: Vec::new(),
+        containers: Vec::new(),
+        ..host.clone()
+    };
+    match container {
+        None => place.runtimes = joining,
+        Some(container) => place.containers.push(Container {
+            runtimes: joining,
+            ..container.clone()
+        }),
+    }
+    configured.hosts.insert(0, place);
 }
 
 /// The snapshot that a runtime's answers give: its `fleet.topology` report, in which the first
@@ -248,9 +290,10 @@ fn merge_runtimes(known: &mut Vec<Runtime>, extra: Vec<Runtime>) {
     }
 }
 
-/// Whether the project's configured runtime `configured` describes the live runtime `live` of its
-/// host: the runtime that the local simulator reports, whose resource name differs from the
-/// configured one, or the project's own runtime answering under the configured runtime ID.
+/// Whether the project's configured runtime `configured` describes the live runtime `live`: the
+/// runtime that the local simulator reports, whose resource name differs from the configured one,
+/// or the project's own runtime answering under the configured runtime ID, on whatever computer it
+/// runs ([`join_live_runtime`]).
 fn describes(configured: &Runtime, live: &Runtime) -> bool {
     configured.origin == RuntimeOrigin::Configured
         && match live.origin {

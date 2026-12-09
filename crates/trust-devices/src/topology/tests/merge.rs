@@ -21,11 +21,11 @@ use crate::topology::{
 const SIMULATOR: &str = "unix:///tmp/trust-local-sim.sock";
 /// The control endpoint of the runtime of `fleet_topology()`.
 const LINE: &str = "tcp://192.168.77.10:5680";
-const RESTART_TO_APPLY: &str =
+pub(super) const RESTART_TO_APPLY: &str =
     "Configured in project files; restart the runtime to apply this change.";
 
 /// A report of one runtime on this computer.
-fn one_runtime(schema: u64, runtime: Value) -> Value {
+pub(super) fn one_runtime(schema: u64, runtime: Value) -> Value {
     let mut report = json!({
         "schema_version": schema, "links": [], "shared": [], "external": [],
         "hosts": [{
@@ -38,7 +38,7 @@ fn one_runtime(schema: u64, runtime: Value) -> Value {
 }
 
 /// An endpoint of `runtime`; `source` is set from schema version 4 on.
-fn endpoint_of(
+pub(super) fn endpoint_of(
     runtime: &str,
     protocol: &str,
     health: &str,
@@ -58,7 +58,7 @@ fn endpoint_of(
 
 /// The configuration of the project's runtime `name`, as `offline_fleet_topology_json` reports
 /// it: stopped, with configured endpoints.
-fn configuration(name: &str, endpoints: Value) -> Value {
+pub(super) fn configuration(name: &str, endpoints: Value) -> Value {
     let mut runtime = json!({
         "runtime_id": name, "name": name, "control_endpoint": SIMULATOR, "mode": "stopped",
         "cycle_ms": 20, "health": "configured_policy",
@@ -69,7 +69,7 @@ fn configuration(name: &str, endpoints: Value) -> Value {
 }
 
 /// The simulator, running the project and answering for it, with the project's configuration.
-fn simulator_round(live: Value, configuration: Value) -> TopologyInputs {
+pub(super) fn simulator_round(live: Value, configuration: Value) -> TopologyInputs {
     TopologyInputs {
         project: Some(configuration),
         primary: Some(answered(SIMULATOR, live)),
