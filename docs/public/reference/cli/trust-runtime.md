@@ -624,6 +624,12 @@ Subcommands:
   it with `--protocol`.
 - `apply` validates `--params` as a JSON object and applies `add`, `edit`,
   `upsert`, `remove`, `disable`, or `validate` to project configuration files.
+  For an I/O driver in `io.toml`, `edit` changes the instance that
+  `--instance-id` selects and keeps it enabled or disabled; `upsert` adds or
+  replaces an instance and writes it enabled, which turns a disabled instance
+  back on; `disable` keeps an instance with `enabled = false`. An
+  `--instance-id` that is not `<protocol>:<index>` is refused. A protocol set
+  in `runtime.toml`, such as OPC UA or ADS, takes `enabled` from `--params`.
 - `topology` projects configured hosts, runtimes, endpoints, and links from
   project files. Configured state is not reported as live connectivity.
 - `discover` performs host-local, connect/read-only discovery. Candidate

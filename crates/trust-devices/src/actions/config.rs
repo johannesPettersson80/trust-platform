@@ -358,10 +358,12 @@ pub(crate) fn disable(session: &Session, request: &ActRequest) -> ActReply {
 }
 
 /// `connection.enable`: writes the connection enabled again with the submitted values, as the
-/// panel's `Enable` does (design §4.3 B7, R4).
+/// panel's `Enable` does (design §4.3 B7, R4): an `upsert` of its instance, which writes it
+/// enabled, where an `edit` keeps a disabled connection disabled (specification 11, communication
+/// apply mutation).
 #[must_use]
 pub(crate) fn enable(session: &Session, request: &ActRequest) -> ActReply {
-    change(session, request, "edit", true)
+    change(session, request, "upsert", true)
 }
 
 /// One of `remove`, `disable` and `enable`: the matching `comm.apply` for the connection's

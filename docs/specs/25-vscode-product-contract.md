@@ -1055,6 +1055,9 @@ README that passes fails the check until it is taken off the list.
   Reset decisions compare stable content signatures.
 - Endpoint Disable/Enable is shown only when supported by backend schema,
   remains visible in the graph, and writes through offline `comm.apply`.
+  `Enable` writes the form's values and turns the connection back on: a
+  `comm.apply` upsert of its instance, since an edit keeps a disabled instance
+  disabled (specification 11, communication apply mutation).
 
 ### 5.4 Add, edit, browse, and recovery
 

@@ -232,23 +232,15 @@ fn apply_request_with_project_root(
         CommApplyAction::Validate
         | CommApplyAction::Add
         | CommApplyAction::Edit
-        | CommApplyAction::Upsert => match build_driver_config(driver, &request.params) {
-            Ok(driver_config) => {
-                field_errors.extend(validate_driver_config(&protocol, &driver_config));
-                if field_errors.is_empty() && request.action != CommApplyAction::Validate {
-                    match upsert_instance(
-                        &mut loaded.drivers,
-                        driver_config,
-                        protocol.as_str(),
-                        &request,
-                    ) {
-                        Ok(index) => written_index = Some(index),
-                        Err(error) => field_errors.push(error),
-                    }
-                }
-            }
-            Err(errors) => field_errors.extend(errors),
-        },
+        | CommApplyAction::Upsert => {
+            written_index = write_driver(
+                &mut loaded.drivers,
+                driver,
+                protocol.as_str(),
+                &request,
+                &mut field_errors,
+            );
+        }
     }
 
     if !field_errors.is_empty() {
@@ -547,9 +539,55 @@ fn safe_state_entries_from_toml(
     Ok(safe_state)
 }
 
+/// Validates the driver `driver` that an add, edit, upsert or validation of `request` writes, and
+/// writes it into `drivers` in place of the instance that it replaces ([`instance_slot`]), unless
+/// the request only validates or `field_errors` holds an error. Gives the index that the driver is
+/// written at; every refusal goes into `field_errors`.
+fn write_driver(
+    drivers: &mut Vec<IoDriverConfig>,
+    driver: &str,
+    protocol: &str,
+    request: &CommApplyRequest,
+    field_errors: &mut Vec<CommFieldError>,
+) -> Option<usize> {
+    let slot = instance_slot(drivers, driver, protocol, request);
+    let replaced = slot
+        .as_ref()
+        .ok()
+        .copied()
+        .flatten()
+        .and_then(|index| drivers.get(index));
+    let driver_config = match build_driver_config(driver, &request.params, replaced, request.action)
+    {
+        Ok(driver_config) => driver_config,
+        Err(errors) => {
+            field_errors.extend(errors);
+            return None;
+        }
+    };
+    field_errors.extend(validate_driver_config(protocol, &driver_config));
+    if !field_errors.is_empty() || request.action == CommApplyAction::Validate {
+        return None;
+    }
+    match slot {
+        Ok(slot) => Some(upsert_instance(drivers, driver_config, slot)),
+        Err(error) => {
+            field_errors.push(error);
+            None
+        }
+    }
+}
+
+/// The driver `driver` with the form's `params`, as an apply of `action` writes it in place of
+/// `replaced`, the instance that it replaces, if any (specification 11, communication apply
+/// mutation): without the form's empty optional values, which keeps an empty `client_id` that
+/// `replaced` holds (specification 32 §3), and enabled, except that an edit keeps the `enabled` of
+/// the instance that it edits.
 fn build_driver_config(
     driver: &str,
     params: &serde_json::Value,
+    replaced: Option<&IoDriverConfig>,
+    action: CommApplyAction,
 ) -> Result<IoDriverConfig, Vec<CommFieldError>> {
     let params = match params {
         serde_json::Value::Null => serde_json::Value::Object(Default::default()),
@@ -557,7 +595,7 @@ fn build_driver_config(
         _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
     };
     let mut params_toml = json_to_toml(&params);
-    strip_empty_optional_values(&mut params_toml, None);
+    strip_empty_optional_values(&mut params_toml, replaced.map(|stored| &stored.params));
     if !params_toml.is_table() {
         return Err(vec![field_error(
             "params",
@@ -567,7 +605,7 @@ fn build_driver_config(
     Ok(IoDriverConfig {
         name: SmolStr::new(driver),
         params: params_toml,
-        enabled: true,
+        enabled: action != CommApplyAction::Edit || replaced.is_none_or(|stored| stored.enabled),
     })
 }
 
@@ -587,56 +625,69 @@ fn validate_driver_config(protocol: &str, driver: &IoDriverConfig) -> Vec<CommFi
     errors
 }
 
-fn upsert_instance(
-    drivers: &mut Vec<IoDriverConfig>,
-    driver_config: IoDriverConfig,
+/// The index of the stored instance that `request` writes its driver `driver` in place of: the
+/// selected instance, or, for an upsert or a validation that selects none, the first instance of
+/// the driver's protocol. `None` is a new instance, as every add is. An edit without a selected
+/// instance, an instance ID that is not `protocol:index`, and a selected instance that is missing
+/// or of another protocol fail closed (specification 11, communication apply mutation).
+fn instance_slot(
+    drivers: &[IoDriverConfig],
+    driver: &str,
     protocol: &str,
     request: &CommApplyRequest,
-) -> Result<usize, CommFieldError> {
+) -> Result<Option<usize>, CommFieldError> {
     if matches!(request.action, CommApplyAction::Add) {
-        let index = drivers.len();
-        drivers.push(driver_config);
-        return Ok(index);
+        return Ok(None);
     }
-    if matches!(request.action, CommApplyAction::Edit) && request.instance_id.is_none() {
+    if request.instance_id.is_none() && !matches!(request.action, CommApplyAction::Edit) {
+        return Ok(drivers
+            .iter()
+            .position(|stored| same_driver(stored.name.as_str(), driver)));
+    }
+    let Some((instance_protocol, index)) = parse_instance_id(request.instance_id.as_deref()) else {
         return Err(field_error(
             "instance_id",
             "Choose the configured instance to update.",
         ));
+    };
+    if instance_protocol != protocol {
+        return Err(field_error(
+            "instance_id",
+            "Configured instance belongs to a different protocol.",
+        ));
     }
-    if let Some((instance_protocol, index)) = parse_instance_id(request.instance_id.as_deref()) {
-        if instance_protocol != protocol {
-            return Err(field_error(
-                "instance_id",
-                "Configured instance belongs to a different protocol.",
-            ));
-        }
-        if let Some(slot) = drivers.get_mut(index) {
-            if driver_to_protocol(slot.name.as_str()) != Some(protocol) {
-                return Err(field_error(
-                    "instance_id",
-                    "Configured instance belongs to a different protocol.",
-                ));
-            }
-            *slot = driver_config;
-            return Ok(index);
-        }
+    let Some(stored) = drivers.get(index) else {
         return Err(field_error(
             "instance_id",
             "Configured instance was not found.",
         ));
+    };
+    if driver_to_protocol(stored.name.as_str()) != Some(protocol) {
+        return Err(field_error(
+            "instance_id",
+            "Configured instance belongs to a different protocol.",
+        ));
     }
-    if let Some((index, slot)) = drivers
-        .iter_mut()
-        .enumerate()
-        .find(|(_, driver)| same_driver(driver.name.as_str(), driver_config.name.as_str()))
-    {
-        *slot = driver_config;
-        return Ok(index);
+    Ok(Some(index))
+}
+
+/// Writes `driver_config` in place of the instance at `slot` ([`instance_slot`]), or after the
+/// stored instances where `slot` is `None`, and gives the index that it is written at.
+fn upsert_instance(
+    drivers: &mut Vec<IoDriverConfig>,
+    driver_config: IoDriverConfig,
+    slot: Option<usize>,
+) -> usize {
+    match slot.and_then(|index| Some((index, drivers.get_mut(index)?))) {
+        Some((index, stored)) => {
+            *stored = driver_config;
+            index
+        }
+        None => {
+            drivers.push(driver_config);
+            drivers.len() - 1
+        }
     }
-    let index = drivers.len();
-    drivers.push(driver_config);
-    Ok(index)
 }
 
 fn remove_instance(

@@ -201,3 +201,201 @@ fn an_mqtt_user_name_alone_is_written_with_its_empty_password() {
     );
     fs::remove_dir_all(&root).ok();
 }
+
+/// The stored instances of the project at `root`, as `comm.apply` reads them.
+fn stored_instances(root: &std::path::Path) -> Vec<IoDriverConfig> {
+    load_io_config(root).expect("read io.toml").drivers
+}
+
+/// An edit changes the parameters of the instance that it selects and keeps its `enabled`, and an
+/// upsert, which Devices & Connections' Enable sends, writes the instance enabled; an upsert that
+/// selects no instance, the command line's default action, replaces the driver's first instance
+/// and writes it enabled, and an add writes a new instance enabled (specification 11,
+/// communication apply mutation). Wrong behaviour caught: an edit that enables a disabled
+/// instance, which the runtime then starts at its next start (until checklist G533); an edit that
+/// disables an enabled instance or takes another instance's flag; and an upsert, with or without
+/// a selected instance, that leaves a disabled instance disabled, so that Enable would do nothing.
+#[test]
+fn an_edit_keeps_a_disabled_instance_disabled_and_an_upsert_enables_it() {
+    let root = project("edit-keeps-enabled");
+    fs::write(
+        root.join("io.toml"),
+        concat!(
+            "[[io.drivers]]\n",
+            "name = \"modbus-tcp\"\n",
+            "params = { address = \"127.0.0.1:1502\", unit_id = 2 }\n",
+            "\n",
+            "[[io.drivers]]\n",
+            "name = \"modbus-tcp\"\n",
+            "enabled = false\n",
+            "params = { address = \"127.0.0.1:1503\", unit_id = 3 }\n",
+        ),
+    )
+    .expect("write io.toml");
+    let apply = |action: &str, instance: Option<&str>, address: &str, unit_id: u64| {
+        let response = apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": "modbus_tcp",
+                "action": action,
+                "instance_id": instance,
+                "params": modbus_params(address, unit_id),
+            })),
+        );
+        assert!(
+            response.applied,
+            "the {action} of {instance:?} is written: {response:?}"
+        );
+        response.instance_id
+    };
+    let written = || {
+        stored_instances(&root)
+            .iter()
+            .map(|driver| {
+                let address = driver.params.get("address").and_then(toml::Value::as_str);
+                (address.unwrap_or_default().to_owned(), driver.enabled)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    apply("edit", Some("modbus_tcp:1"), "127.0.0.1:1504", 3);
+    apply("edit", Some("modbus_tcp:0"), "127.0.0.1:1505", 2);
+    assert_eq!(
+        written(),
+        [
+            ("127.0.0.1:1505".to_owned(), true),
+            ("127.0.0.1:1504".to_owned(), false)
+        ]
+    );
+
+    apply("upsert", Some("modbus_tcp:1"), "127.0.0.1:1504", 3);
+    assert_eq!(
+        written(),
+        [
+            ("127.0.0.1:1505".to_owned(), true),
+            ("127.0.0.1:1504".to_owned(), true)
+        ]
+    );
+
+    apply("disable", Some("modbus_tcp:0"), "127.0.0.1:1505", 2);
+    assert_eq!(written()[0], ("127.0.0.1:1505".to_owned(), false));
+    let upserted = apply("upsert", None, "127.0.0.1:1506", 2);
+    let added = apply("add", None, "127.0.0.1:1507", 7);
+    assert_eq!(upserted.as_deref(), Some("modbus_tcp:0"));
+    assert_eq!(added.as_deref(), Some("modbus_tcp:2"));
+    assert_eq!(
+        written(),
+        [
+            ("127.0.0.1:1506".to_owned(), true),
+            ("127.0.0.1:1504".to_owned(), true),
+            ("127.0.0.1:1507".to_owned(), true)
+        ]
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
+/// An instance ID that is not `protocol:index` selects no instance, so an edit or an upsert that
+/// names one fails closed and writes nothing (specification 11, communication apply mutation:
+/// missing, stale, cross-protocol and wrong-slot IDs fail closed). Wrong behaviour caught: an edit
+/// with `--instance-id 1` that wrote over the protocol's first instance, and an upsert with such an
+/// ID that replaced the first instance or added one (until checklist G533's review).
+#[test]
+fn an_instance_id_that_is_not_protocol_and_index_is_refused_and_nothing_is_written() {
+    let root = project("malformed-instance-id");
+    let stored = concat!(
+        "[[io.drivers]]\n",
+        "name = \"modbus-tcp\"\n",
+        "params = { address = \"127.0.0.1:1502\", unit_id = 2 }\n",
+    );
+    fs::write(root.join("io.toml"), stored).expect("write io.toml");
+
+    for (action, instance_id) in [
+        ("edit", "1"),
+        ("edit", "modbus_tcp"),
+        ("edit", "modbus_tcp:x"),
+        ("upsert", "1"),
+        ("upsert", ""),
+    ] {
+        let refused = apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": "modbus_tcp",
+                "action": action,
+                "instance_id": instance_id,
+                "params": modbus_params("127.0.0.1:1509", 9),
+            })),
+        );
+        assert!(!refused.applied, "{action} {instance_id:?}: {refused:?}");
+        assert_eq!(
+            refused
+                .field_errors
+                .iter()
+                .map(|error| (error.field.as_str(), error.message.as_str()))
+                .collect::<Vec<_>>(),
+            vec![("instance_id", "Choose the configured instance to update.")],
+            "{action} {instance_id:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("io.toml")).expect("read io.toml"),
+            stored,
+            "{action} {instance_id:?} wrote io.toml"
+        );
+    }
+    fs::remove_dir_all(&root).ok();
+}
+
+/// A form's empty client ID keeps the `client_id = ""` of the instance that the apply replaces,
+/// which asks the broker for an identifier, and gives no `client_id` where that instance holds none
+/// (specification 32 §3; specification 11, communication apply mutation). An edit replaces the
+/// instance that it selects, an upsert that selects none the first MQTT instance, and an add none.
+/// Wrong behaviour caught: every empty `client_id` left out, which turned the broker's identifier
+/// into the runtime's own (until checklist G533); a form paired with the first instance of the
+/// driver in place of the selected one; and an add that takes a stored instance's empty
+/// `client_id`.
+#[test]
+fn a_forms_empty_client_id_keeps_the_replaced_instances_empty_client_id() {
+    let root = project("client-id-pairs");
+    fs::write(
+        root.join("io.toml"),
+        concat!(
+            "[[io.drivers]]\n",
+            "name = \"mqtt\"\n",
+            "params = { broker = \"127.0.0.1:1883\", client_id = \"\" }\n",
+            "\n",
+            "[[io.drivers]]\n",
+            "name = \"mqtt\"\n",
+            "params = { broker = \"127.0.0.1:1884\" }\n",
+        ),
+    )
+    .expect("write io.toml");
+    let apply = |action: &str, instance: Option<&str>, broker: &str| {
+        let response = apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({
+                "protocol": "mqtt",
+                "action": action,
+                "instance_id": instance,
+                "params": { "broker": broker, "client_id": "" },
+            })),
+        );
+        assert!(response.applied, "the {action} is written: {response:?}");
+    };
+    let client_ids = || {
+        stored_instances(&root)
+            .iter()
+            .map(|driver| {
+                let client_id = driver.params.get("client_id").and_then(toml::Value::as_str);
+                client_id.map(str::to_owned)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    apply("edit", Some("mqtt:1"), "127.0.0.1:1884");
+    apply("edit", Some("mqtt:0"), "127.0.0.1:1883");
+    assert_eq!(client_ids(), [Some(String::new()), None]);
+
+    apply("upsert", None, "127.0.0.1:1885");
+    apply("add", None, "127.0.0.1:1886");
+    assert_eq!(client_ids(), [Some(String::new()), None, None]);
+    fs::remove_dir_all(&root).ok();
+}
