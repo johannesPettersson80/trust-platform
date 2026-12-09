@@ -1,7 +1,7 @@
 /* ide-07.css — Hardware tab: workspace, canvas, inspector, address table. */
 
 .hw-workspace {
-  --hw-canvas-height: clamp(980px, 96vh, 1720px);
+  --hw-canvas-min-height: 320px;
   --hw-canvas-border: color-mix(in srgb, var(--accent-soft) 42%, var(--border));
   --hw-surface-glow: rgba(15, 23, 42, 0.26);
   --hw-grid-dot: color-mix(in srgb, var(--border) 46%, transparent);
@@ -97,7 +97,10 @@
 .hw-surface-card {
   display: flex;
   flex-direction: column;
-  min-height: var(--hw-canvas-height);
+  /* The card and its canvas fill the tab down to the status bar, so that the whole graph is in the
+     window; below a canvas of --hw-canvas-min-height the tab scrolls (specification 11, Unified Web
+     IDE hardware and settings interaction contract). */
+  min-height: calc(var(--hw-canvas-min-height) + 24px);
   flex: 1;
   border: 1px solid color-mix(in srgb, var(--accent-soft) 58%, var(--border));
   border-radius: 22px;
@@ -112,10 +115,6 @@
     0 26px 60px var(--hw-surface-glow),
     inset 0 1px 0 rgba(255, 255, 255, 0.35);
   overflow: hidden;
-}
-
-.hw-surface-card.hw-surface-minimal {
-  min-height: calc(var(--hw-canvas-height) + 24px);
 }
 
 .hw-surface-head {
@@ -232,8 +231,7 @@
 
 .hw-canvas {
   flex: 1;
-  min-height: calc(var(--hw-canvas-height) - 18px);
-  height: min(calc(var(--hw-canvas-height) - 18px), 96vh);
+  min-height: var(--hw-canvas-min-height);
   background:
     radial-gradient(circle at 1px 1px, var(--hw-grid-dot) 1px, transparent 0) 0 0 / 26px 26px,
     radial-gradient(circle at 83% 12%, color-mix(in srgb, var(--accent-soft) 48%, transparent) 0%, transparent 49%),
@@ -945,7 +943,13 @@ body[data-theme="dark"] .hw-canvas {
   justify-content: center;
 }
 
-@media (max-width: 1320px) {
+@media (max-width: 1160px) {
+  .ide-layout[data-active-tab="hardware"] {
+    grid-template-columns: 1fr;
+  }
+
+  /* Down to here the inspector stays beside the graph, which keeps at least 490 px of the width;
+     narrower, it goes below the graph (checklist G523). */
   .hw-workspace {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -954,19 +958,10 @@ body[data-theme="dark"] .hw-canvas {
     max-height: 260px;
   }
 
-  .hw-surface-card {
-    min-height: clamp(680px, 78vh, 1020px);
-  }
-
+  /* The page scrolls at this width (ide-05.css), so the canvas keeps about two thirds of the
+     window's height. */
   .hw-canvas {
-    min-height: clamp(540px, 68vh, 860px);
-    height: min(74vh, 860px);
-  }
-}
-
-@media (max-width: 1160px) {
-  .ide-layout[data-active-tab="hardware"] {
-    grid-template-columns: 1fr;
+    min-height: clamp(var(--hw-canvas-min-height), 68vh, 860px);
   }
 }
 
