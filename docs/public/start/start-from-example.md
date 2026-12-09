@@ -29,7 +29,9 @@ reopens your copy, with your changes; truST never copies over it. A lesson whose
 **Opened** in its learning path. To start a lesson again from the beginning, delete or rename its folder
 there, and the next **Open** makes a fresh copy.
 
-**Copy to folder…** makes a further copy in a folder you choose, under a name you choose.
+**Copy to folder…** makes a further copy in a folder you choose, under a name you choose, and opens it. A lesson
+also shows **Opened** while such a copy of it exists, and its **Open existing project** lists those copies so that you
+can reopen one. When a copy's folder has been moved or deleted, it offers **Locate moved folder**.
 
 ## The bundled starters
 

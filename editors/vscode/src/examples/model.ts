@@ -4,16 +4,6 @@
 
 import type { ControlLessonAvailability, ControlLessonMetadata } from "./controlLesson";
 
-export {
-  CONTROL_LESSON_PROJECTS_KEY,
-  controlLessonProjectRecovery,
-  persistControlLessonProject,
-  readControlLessonProjects,
-  recordControlLessonProject,
-  type ControlLessonProjectLocation,
-  type ControlLessonProjectRecovery,
-} from "./projectLocations";
-
 export type { ControlLessonMetadata } from "./controlLesson";
 
 export type ExampleHardware = "none" | "twincat" | "raspberrypi" | string;
@@ -130,24 +120,6 @@ function formatLessonRuns(values: ReadonlyArray<number>): string {
     const prefix = run.includes("–") ? (index === 0 ? "Lessons" : "") : "Lesson";
     return `${prefix} ${run}`.trim();
   }).join(", ");
-}
-
-export type ControlLessonProgressState = "not_started" | "project_created";
-
-/**
- * Honest per-lesson progress (W-05). Creating a project folder is real, but
- * it is not retained evidence of a finished Monitor -> Test run, so it must
- * never be reported to the learner as "completed".
- */
-export function controlLessonProgressState(
-  lessonId: string,
-  createdProjectIds: ReadonlyArray<string>
-): ControlLessonProgressState {
-  return createdProjectIds.includes(lessonId) ? "project_created" : "not_started";
-}
-
-export function controlLessonProgressLabel(state: ControlLessonProgressState): string {
-  return state === "project_created" ? "Opened" : "Not started";
 }
 
 /** Keep gallery summaries scannable while preserving the full catalog description on disk. */

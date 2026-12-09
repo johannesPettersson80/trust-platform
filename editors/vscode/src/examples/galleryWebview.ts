@@ -349,12 +349,10 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
       return example.lessonAvailability && example.lessonAvailability.kind === "available";
     }
 
-    // Honest per-lesson progress (W-05): a project folder is real, retained evidence that it
-    // exists, but it is not evidence of a finished Monitor -> Test run, so it is never "Completed".
+    // Honest per-lesson progress (W-05): the language server counts a lesson as opened while a copy of it exists
+    // (specification 25 §3.1). A copy is not evidence of a finished Monitor -> Test run, so it is never "Completed".
     function progressLabel(example) {
-      return example.lesson && example.lesson.progressState === "project_created"
-        ? "Opened"
-        : "Not started";
+      return completedLessonIds.includes(example.id) ? "Opened" : "Not started";
     }
 
     function moduleFor(example) {
@@ -733,7 +731,7 @@ export function renderExamplesGalleryHtml(panel: vscode.WebviewPanel, context: v
         if (lessonIsAvailable(example)) {
           cardActions.appendChild(actionButton("Open lesson", true, "openExample", example.id));
         }
-        if (example.lesson.progressState === "project_created") {
+        if (completedLessonIds.includes(example.id)) {
           const done = document.createElement("span");
           done.className = "badge ok";
           done.textContent = "Opened";

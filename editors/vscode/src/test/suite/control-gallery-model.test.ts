@@ -5,14 +5,12 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import {
-  controlLessonProgressLabel,
-  controlLessonProgressState,
   controlModuleId,
   controlModuleTitle,
   controlModulesFromEntries,
   type ExampleEntry,
 } from "../../examples/model";
-import { loadExamples } from "../../examples/load";
+import { loadExampleCatalog, loadExamples } from "../../examples/load";
 import { readProjectLanding } from "../../projectLanding";
 import { captureCopiedLessonPreview } from "./examples-markdown-preview";
 // Keep the pre-fix checkout compilable: these behavior seams are intentionally absent there,
@@ -328,7 +326,13 @@ suite("Control gallery model", () => {
         assert.ok(afterNegativeLinks.includes("[Lesson 999](https://example.com/guide)"));
         assert.ok(afterNegativeLinks.includes("[Lesson 998](../missing-lesson/README.md)"));
         assert.strictEqual(await fs.promises.readFile(sourceReadme, "utf8"), original);
-        assert.ok(updates.length > 0);
+        // The language server records the copy (specification 25 §3.1 and §11.6); nothing of it goes to globalState,
+        // whose values a reload can lose.
+        assert.deepStrictEqual(updates, []);
+        const catalog = await loadExampleCatalog(context as unknown as vscode.ExtensionContext);
+        assert.deepStrictEqual(catalog.lessonCopies["control-lesson-01"], [
+          { folder: path.join(base, "lesson-one-copy"), present: true },
+        ]);
       } finally {
         if (previousDestination === undefined) delete process.env.TRUST_UX_EXAMPLE_DESTINATION; else process.env.TRUST_UX_EXAMPLE_DESTINATION = previousDestination;
         if (previousName === undefined) delete process.env.TRUST_UX_EXAMPLE_NAME; else process.env.TRUST_UX_EXAMPLE_NAME = previousName;
@@ -499,111 +503,6 @@ suite("Control gallery model", () => {
           : undefined;
       }).filter((value): value is string => Boolean(value)));
       assert.deepStrictEqual(violations, []);
-    });
-  });
-
-  suite("lesson progress state (W-05)", () => {
-    test("reports not_started until a project exists for the lesson", () => {
-      assert.strictEqual(controlLessonProgressState("control-a", []), "not_started");
-      assert.strictEqual(controlLessonProgressLabel("not_started"), "Not started");
-    });
-
-    test("reports project_created, never a completion claim, once the project folder exists", () => {
-      const state = controlLessonProgressState("control-a", ["control-a"]);
-      assert.strictEqual(state, "project_created");
-      assert.strictEqual(controlLessonProgressLabel(state), "Opened");
-      assert.notStrictEqual(
-        controlLessonProgressLabel(state),
-        "Completed",
-        "creating a project folder is not retained evidence of a finished Monitor -> Test run"
-      );
-    });
-
-    test("does not report project_created for an unrelated lesson id", () => {
-      assert.strictEqual(controlLessonProgressState("control-b", ["control-a"]), "not_started");
-    });
-
-    test("labels are exhaustive and honest for every state", () => {
-      for (const state of ["not_started", "project_created"] as const) {
-        const label = controlLessonProgressLabel(state);
-        assert.ok(
-          label === "Not started" || label === "Opened",
-          `unexpected progress label '${label}' for state '${state}'`
-        );
-      }
-    });
-  });
-
-  suite("retained lesson project locations (CPEX-012)", () => {
-    test("retains two independently reopenable copies without completion inference", () => {
-      const model = require("../../examples/model") as {
-        recordControlLessonProject?: (records: unknown[], lessonId: string, projectPath: string) => unknown[];
-      };
-      assert.strictEqual(typeof model.recordControlLessonProject, "function");
-      if (!model.recordControlLessonProject) return;
-      const first = model.recordControlLessonProject([], "lesson-1", "/projects/first");
-      const records = model.recordControlLessonProject(first, "lesson-1", "/projects/second");
-      assert.deepStrictEqual(records, [
-        { lessonId: "lesson-1", projectPath: "/projects/first" },
-        { lessonId: "lesson-1", projectPath: "/projects/second" },
-      ]);
-      assert.notStrictEqual(records[0], true, "a retained location is not lesson completion evidence");
-    });
-
-    test("reports a deleted retained copy for explicit recovery", async () => {
-      const model = require("../../examples/model") as {
-        controlLessonProjectRecovery?: (record: { lessonId: string; projectPath: string }, exists: (projectPath: string) => Promise<boolean>) => Promise<unknown>;
-      };
-      assert.strictEqual(typeof model.controlLessonProjectRecovery, "function");
-      if (!model.controlLessonProjectRecovery) return;
-      const status = await model.controlLessonProjectRecovery(
-        { lessonId: "lesson-1", projectPath: "/projects/moved" },
-        async () => false
-      );
-      assert.deepStrictEqual(status, { kind: "missing", projectPath: "/projects/moved" });
-    });
-
-    test("deduplicates only an identical lesson and project pair without mutating input", () => {
-      const model = require("../../examples/model") as {
-        recordControlLessonProject?: (records: unknown[], lessonId: string, projectPath: string) => unknown[];
-      };
-      assert.strictEqual(typeof model.recordControlLessonProject, "function");
-      if (!model.recordControlLessonProject) return;
-      const original = [{ lessonId: "lesson-1", projectPath: "/projects/first" }];
-      const next = model.recordControlLessonProject(original, "lesson-1", "/projects/first");
-      assert.deepStrictEqual(original, [{ lessonId: "lesson-1", projectPath: "/projects/first" }]);
-      assert.deepStrictEqual(next, original);
-      assert.notStrictEqual(next, original);
-    });
-
-    test("reports a present retained copy when its project still exists", async () => {
-      const model = require("../../examples/model") as {
-        controlLessonProjectRecovery?: (record: { lessonId: string; projectPath: string }, exists: (projectPath: string) => Promise<boolean>) => Promise<unknown>;
-      };
-      assert.strictEqual(typeof model.controlLessonProjectRecovery, "function");
-      if (!model.controlLessonProjectRecovery) return;
-      const status = await model.controlLessonProjectRecovery(
-        { lessonId: "lesson-1", projectPath: "/projects/first" },
-        async () => true
-      );
-      assert.deepStrictEqual(status, { kind: "present", projectPath: "/projects/first" });
-    });
-
-    test("ignores malformed persisted location records while retaining valid records", () => {
-      const model = require("../../examples/model") as {
-        readControlLessonProjects?: (state: { get: <T>(key: string, fallback?: T) => T }) => unknown[];
-      };
-      assert.strictEqual(typeof model.readControlLessonProjects, "function");
-      if (!model.readControlLessonProjects) return;
-      const records = model.readControlLessonProjects({
-        get: <T>() => [
-          { lessonId: "lesson-1", projectPath: "/projects/first" },
-          { lessonId: "", projectPath: "/projects/invalid" },
-          { lessonId: "lesson-2", projectPath: 42 },
-          "not-a-record",
-        ] as unknown as T,
-      });
-      assert.deepStrictEqual(records, [{ lessonId: "lesson-1", projectPath: "/projects/first" }]);
     });
   });
 });

@@ -1,11 +1,15 @@
 //! The examples gallery (specification 25 §3.1; specification 38).
 //!
-//! - `trust-lsp.examplesCatalog` `{ root, created?, examples? }`: the gallery's entries from the
-//!   packaged `manifest.json` in `root`, each control lesson with its availability, whether each
-//!   entry can be copied, what each card says of its packaged default (`execution`, `hardwareLabel`
-//!   and `hardwareRequired`, specification 25 §3.1), each entry's program file, which a copied
-//!   starter opens (`program`, §3.2), and the lessons the learner's progress holds: the `created`
-//!   lesson ids it keeps, then every lesson whose own copy is in the examples folder. A manifest that
+//! - `trust-lsp.examplesCatalog` `{ root, created?, examples?, store?, retained? }`: the gallery's
+//!   entries from the packaged `manifest.json` in `root`, each control lesson with its availability,
+//!   whether each entry can be copied, what each card says of its packaged default (`execution`,
+//!   `hardwareLabel` and `hardwareRequired`, specification 25 §3.1), each entry's program file, which
+//!   a copied starter opens (`program`, §3.2), each lesson's copies that Copy to folder… made, from
+//!   the record in the extension's storage `store` and the `retained` ones an earlier version kept
+//!   (`lessonCopies`, [`copies`]), and the lessons the learner's progress holds: the `created` lesson
+//!   ids it keeps, then every lesson whose own copy is in the examples folder or one of whose copies
+//!   still exists. A record of copies that cannot be read only leaves its copies out
+//!   (`copiesProblem`). A manifest that
 //!   cannot be read, or whose entries miss their fields, fails the gallery; one lesson whose
 //!   `lesson.json` is missing, unreadable or invalid only makes that lesson unavailable. The
 //!   repository's catalog, which the extension's build copies, passes the stricter packaging check
@@ -19,9 +23,13 @@
 //! - `trust-lsp.copyExample` `{ action: "open", root, id, examples? }`: opening an entry in one
 //!   click, its own copy in the examples folder (`open`), copied whole the first time, and the file
 //!   the Open lands on.
+//! - `trust-lsp.copyExample` `{ action: "retain", root, id, folder, store }`: records the complete
+//!   copy of a lesson that Copy to folder… made in `folder`, in the record in the extension's storage
+//!   `store`, before the window opens the copy ([`copies`]).
 
 #[cfg(test)]
 mod catalog_check;
+mod copies;
 mod lesson;
 mod open;
 mod readme;
@@ -44,6 +52,12 @@ struct CatalogArgs {
     created: Vec<String>,
     /// The examples folder, which acceptance automation alone names; by default the user's.
     examples: Option<PathBuf>,
+    /// The extension's global storage, which holds the record of the copies that Copy to folder…
+    /// made (specification 25 §11.6).
+    store: Option<PathBuf>,
+    /// The copies that an earlier version of the extension recorded in `globalState`, as it stored
+    /// them.
+    retained: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +78,13 @@ enum CopyArgs {
         root: PathBuf,
         id: String,
         examples: Option<PathBuf>,
+    },
+    /// Records a lesson's copy that Copy to folder… made.
+    Retain {
+        root: PathBuf,
+        id: String,
+        folder: PathBuf,
+        store: PathBuf,
     },
 }
 
@@ -86,12 +107,14 @@ impl ManifestEntry {
     }
 }
 
-/// `{ ok, entries, createdLessonIds }`.
+/// `{ ok, entries, createdLessonIds, lessonCopies, copiesProblem }`.
 pub(super) fn catalog_answer(argument: Value) -> Result<Value, String> {
     let CatalogArgs {
         root,
         created,
         examples,
+        store,
+        retained,
     } = decode(argument)?;
     let manifest = read_manifest(&root)?;
     let mut entries = Vec::with_capacity(manifest.len());
@@ -104,23 +127,34 @@ pub(super) fn catalog_answer(argument: Value) -> Result<Value, String> {
         entries.push(Value::Object(answer));
     }
     let mut progress = retained_progress(&created, &lesson_ids);
-    // A lesson counts as opened while its own copy is in the examples folder (§3.1).
-    if let Some(examples) = examples.or_else(open::user_examples_folder) {
-        for id in &lesson_ids {
-            if !progress.contains(id) && examples.join(id).is_dir() {
-                progress.push(id);
-            }
+    let (lesson_copies, copies_problem) =
+        copies::known(store.as_deref(), retained.as_ref(), &lesson_ids);
+    // A lesson counts as opened while its own copy is in the examples folder, or while a copy that
+    // Copy to folder… made of it still exists (§3.1).
+    let examples = examples.or_else(open::user_examples_folder);
+    for id in &lesson_ids {
+        let own_copy = examples
+            .as_ref()
+            .is_some_and(|examples| examples.join(id).is_dir());
+        let copied = lesson_copies
+            .iter()
+            .any(|copy| copy.lesson == *id && copies::present(copy));
+        if !progress.contains(id) && (own_copy || copied) {
+            progress.push(id);
         }
     }
     Ok(json!({
         "ok": true,
         "entries": entries,
         "createdLessonIds": progress,
+        "lessonCopies": copies::by_lesson(&lesson_copies),
+        "copiesProblem": copies_problem,
     }))
 }
 
 /// `readme`: `{ ok, changed }`. `name`: `{ ok, problem, name }`, the problem as a sentence or `null`,
-/// and the trimmed name the copy takes. `open`: `{ ok, folder, created, landing }`.
+/// and the trimmed name the copy takes. `open`: `{ ok, folder, created, landing }`. `retain`:
+/// `{ ok, recorded }`.
 pub(super) fn copy_answer(argument: Value) -> Result<Value, String> {
     match decode::<CopyArgs>(argument)? {
         CopyArgs::Readme {
@@ -136,6 +170,12 @@ pub(super) fn copy_answer(argument: Value) -> Result<Value, String> {
             Ok(json!({ "ok": true, "problem": problem, "name": name.trim() }))
         }
         CopyArgs::Open { root, id, examples } => open::open_answer(&root, &id, examples),
+        CopyArgs::Retain {
+            root,
+            id,
+            folder,
+            store,
+        } => copies::retain_answer(&root, &id, &folder, &store),
     }
 }
 
@@ -349,3 +389,7 @@ mod curriculum_tests;
 #[cfg(test)]
 #[path = "examples/open_tests.rs"]
 mod open_tests;
+
+#[cfg(test)]
+#[path = "examples/copies_tests.rs"]
+mod copies_tests;
