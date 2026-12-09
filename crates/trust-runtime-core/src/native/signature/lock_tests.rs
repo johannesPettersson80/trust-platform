@@ -1,10 +1,11 @@
 //! The versions that every lock of the repository must hold (specification 24, "Dependency
 //! Exceptions"): the `curve25519-dalek` under the signature check's `ed25519-dalek` (advisory
 //! RUSTSEC-2026-0620) holds 5.1.0 or later, which fixes the scalar multiplication of the AVX-512
-//! backend; every `pin-project-lite` is a release that crates.io has not yanked; and every
+//! backend; every `pin-project-lite` is a release that crates.io has not yanked; every
 //! `serde_json` holds 1.0.157 or later, which fixes its raw values (RUSTSEC-2026-0649 and
-//! RUSTSEC-2026-0650). The pins share this module, which reads every lock that the supply-chain gate
-//! audits.
+//! RUSTSEC-2026-0650); and every `serde`, `serde_core` and `serde_derive` holds 1.0.230 or later,
+//! newer than every release of them that crates.io has yanked. The pins share this module, which
+//! reads every lock that the supply-chain gate audits.
 
 use alloc::vec::Vec;
 
@@ -123,6 +124,30 @@ fn every_lock_holds_a_serde_json_with_the_raw_value_fixes() {
                 numbers("serde_json", version) >= (1, 0, 157),
                 "{path}: serde_json {version} is affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650"
             );
+        }
+    }
+}
+
+// Worked by hand from crates.io and serde's release notes: crates.io yanked serde, serde_core and
+// serde_derive 1.0.229 on 8 December 2026, which every lock held, so cargo-audit's check of yanked
+// packages failed the supply-chain gate on every run, main's included. 1.0.230, published the same
+// day, is the release after it, and the manifests require it; the releases that crates.io yanked
+// before (serde 0.7.6, 1.0.31 and 1.0.95, serde_derive 1.0.31) are older still. Catches a dependency
+// update or a merged lock that brings a yanked release back.
+#[test]
+fn every_lock_holds_a_serde_that_crates_io_has_not_yanked() {
+    assert!(
+        !versions(LOCKS[0].1, "serde").is_empty(),
+        "Cargo.lock locks no serde, which the runtime's configuration needs"
+    );
+    for (path, lock) in LOCKS {
+        for name in ["serde", "serde_core", "serde_derive"] {
+            for version in versions(lock, name) {
+                assert!(
+                    numbers(name, version) >= (1, 0, 230),
+                    "{path}: {name} {version} is older than 1.0.230, and crates.io yanked 1.0.229"
+                );
+            }
         }
     }
 }
