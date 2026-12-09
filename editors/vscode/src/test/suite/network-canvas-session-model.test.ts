@@ -2,6 +2,8 @@ import * as assert from "assert";
 
 import {
   EMPTY_BROWSE_SESSION,
+  browseAddMessage,
+  browseSourceOf,
   isCurrentBrowseMessage,
   planBrowseOpen,
   reduceBrowseSessionState,
@@ -73,6 +75,91 @@ suite("Network Canvas session models", function () {
       protocol: "ads_server",
       target: { local: true },
       kind: "symbols",
+    });
+  });
+
+  test("a pane opened from a connection names it in its channels and globals, and a found device's names none", () => {
+    // Specification 25 §5.8 (checklist G556): the channels and the globals that a pane posts name
+    // the connection whose node opened it, with the view's word on whether it is the open project's
+    // and the parameters that the view gave the node; Rust decides which connection they are
+    // written on. Would catch the pane dropping the node, so that the server wrote the project's
+    // first bus, or naming a connection for a found device's pane, for ADS tags or for OPC UA nodes.
+    const source = {
+      connection: "trust-fleet-v1:bus",
+      project: true,
+      expectedParams: { adapter: "eth1", timeout_ms: 400 },
+      projectParams: { adapter: "eth1", timeout_ms: 250 },
+    };
+    assert.deepStrictEqual(
+      browseSourceOf({
+        id: "trust-fleet-v1:bus",
+        data: {
+          name: "EtherCAT",
+          project: true,
+          params: source.expectedParams,
+          projectParams: source.projectParams,
+        },
+      }),
+      source
+    );
+    assert.deepStrictEqual(
+      browseSourceOf({
+        id: "trust-fleet-v1:other",
+        data: { project: false, params: { adapter: "eth0" } },
+      }),
+      {
+        connection: "trust-fleet-v1:other",
+        project: false,
+        expectedParams: { adapter: "eth0" },
+        projectParams: undefined,
+      }
+    );
+    const channel = { id: "c0", name: "Channel 0", path: "ethercat.slot1.channel0" };
+    const bus = planBrowseOpen("ethercat", source.expectedParams, "EtherCAT", source);
+    assert.ok(bus);
+    assert.deepStrictEqual(bus.panel.source, source);
+    assert.deepStrictEqual(browseAddMessage(bus.panel, [channel], false), {
+      type: "addEthercatChannels",
+      target: source.expectedParams,
+      paths: ["ethercat.slot1.channel0"],
+      ...source,
+    });
+
+    const subDevice = { adapter: "eth1", model: "EL1008", slot: 1 };
+    const found = planBrowseOpen("ethercat", subDevice, "EL1008 (slot 1)");
+    assert.ok(found);
+    assert.deepStrictEqual(browseAddMessage(found.panel, [channel], false), {
+      type: "addEthercatChannels",
+      target: subDevice,
+      paths: ["ethercat.slot1.channel0"],
+    });
+
+    const server = {
+      connection: "trust-fleet-v1:server",
+      project: true,
+      expectedParams: { listen: "0.0.0.0:4840" },
+    };
+    const globals = planBrowseOpen("opcua", { listen: "0.0.0.0:4840" }, "OPC UA server", server);
+    assert.ok(globals);
+    const level = { id: "g", name: "Level", path: "global.Level" };
+    assert.deepStrictEqual(browseAddMessage(globals.panel, [level], true), {
+      type: "addExpose",
+      protocol: "opcua",
+      target: { local: true },
+      paths: ["global.Level"],
+      writable: true,
+      ...server,
+    });
+
+    const plc = { host: "192.168.10.5", ams_port: 851 };
+    const tags = planBrowseOpen("ads", plc, "PLC", { connection: "trust-fleet-v1:ads", project: true });
+    assert.ok(tags);
+    assert.deepStrictEqual(browseAddMessage(tags.panel, [level], false), {
+      type: "addTags",
+      protocol: "ads",
+      target: plc,
+      paths: ["global.Level"],
+      writable: false,
     });
   });
 

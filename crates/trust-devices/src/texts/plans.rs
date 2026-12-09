@@ -54,6 +54,26 @@ pub fn ethercat_selected(channels: usize, restart: bool) -> String {
 /// Why an `EtherCAT` bus cannot be selected on yet (`NC/protocolActions.ts:260-264`).
 pub const ETHERCAT_NOT_CONFIGURED: &str = "Configure EtherCAT modules first, then browse channels.";
 
+/// Why the channels of a `SubDevice` that a search found on `adapter` are not written: the
+/// project's files configure no `EtherCAT` bus on that adapter (specification 25 §5.8).
+#[must_use]
+pub fn ethercat_no_bus_on_adapter(adapter: &str) -> String {
+    format!(
+        "The project's files configure no EtherCAT bus on the adapter {adapter}. Add the bus, then \
+         choose its channels."
+    )
+}
+
+/// Why the channels of a `SubDevice` that a search found on `adapter` are not written: the
+/// project's files configure several `EtherCAT` buses on that adapter (specification 25 §5.8).
+#[must_use]
+pub fn ethercat_several_buses_on_adapter(adapter: &str) -> String {
+    format!(
+        "Several EtherCAT buses of the project use the adapter {adapter}. Choose the channels from \
+         the bus on the canvas."
+    )
+}
+
 /// Why the `EtherCAT` channel selection failed, with the runtime's reason when it gave one
 /// (`NC/protocolActions.ts:287-292`).
 #[must_use]

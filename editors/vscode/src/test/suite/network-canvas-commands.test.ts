@@ -297,6 +297,88 @@ suite("Network Canvas — language server commands", function () {
     }
   });
 
+  test("the channels and globals of a browse pane name the connection that it came from", async () => {
+    // Specification 25 §5.8: the server writes the channels on the bus whose pane they were chosen
+    // in, by its instance and from the parameters that the canvas showed of it, writes the globals
+    // on the server's section of the project's files, refuses another runtime's connection, and
+    // writes a found SubDevice's channels on the project's bus on its adapter (the Rust tests in
+    // `canvas::plans_tests`). Would catch the host dropping the node, so that the server wrote the
+    // project's first bus (checklist G556), dropping the view's word that the connection is the open
+    // project's, or the parameters that the canvas showed, or naming a connection for a found
+    // device's pane.
+    const commands = vscode.commands as unknown as Record<string, unknown>;
+    const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
+    const sent: Array<{ op?: string; args?: Record<string, unknown> }> = [];
+    commands.executeCommand = async (command: unknown, ...rest: unknown[]) => {
+      if (command === DEVICES_CANVAS_ACT_COMMAND) {
+        sent.push(rest[0] as { op?: string; args?: Record<string, unknown> });
+        return { applied: false, refresh: false };
+      }
+      return original.call(vscode.commands, command, ...rest);
+    };
+    try {
+      const { panel } = recordingPanel();
+      const actions = new NetworkCanvasProtocolActions({
+        panel: () => panel,
+        extensionContext: () => undefined,
+        runtimeTarget: () => undefined,
+        refresh: async () => undefined,
+        startRuntime: async () => undefined,
+      });
+      const bus = "trust-fleet-v1:bus";
+      const running = { adapter: "eth1", timeout_ms: 400 };
+      const inFiles = { adapter: "eth1", timeout_ms: 250 };
+      const found = { adapter: "eth1", model: "EL1008", slot: 1 };
+      const server = "trust-fleet-v1:server";
+      const serverRunning = { listen: "0.0.0.0:4841" };
+      await actions.addEthercatChannels({
+        type: "addEthercatChannels",
+        target: running,
+        paths: ["ethercat.slot1.channel0"],
+        connection: bus,
+        project: true,
+        expectedParams: running,
+        projectParams: inFiles,
+      });
+      await actions.addEthercatChannels({
+        type: "addEthercatChannels",
+        target: found,
+        paths: ["ethercat.slot1.channel0"],
+      });
+      await actions.addExpose({
+        type: "addExpose",
+        protocol: "opcua",
+        target: { local: true },
+        paths: ["global.Level"],
+        writable: false,
+        connection: server,
+        project: false,
+        expectedParams: serverRunning,
+      });
+      assert.deepStrictEqual(
+        sent.map(({ op, args }) => [
+          op,
+          args?.connection,
+          args?.project,
+          args?.expected_params,
+          args?.project_params,
+          args?.target,
+        ]),
+        [
+          ["ethercat_channels", bus, true, running, inFiles, running],
+          ["ethercat_channels", undefined, false, undefined, undefined, found],
+          ["expose", server, false, serverRunning, undefined, undefined],
+        ]
+      );
+      assert.ok(
+        sent.every(({ args }) => args !== undefined && !("topology" in args)),
+        "the server reads the project's files itself, never the canvas's topology"
+      );
+    } finally {
+      commands.executeCommand = original;
+    }
+  });
+
   test("each form request is answered to the canvas after its result, also when it fails", async () => {
     // Specification 25 §5.9: the forms' actions work again once the canvas holds the request's answer,
     // which brings the result. Would catch an answer before the result reached the canvas, or one
@@ -396,7 +478,6 @@ suite("Network Canvas — language server commands", function () {
     const actions = new NetworkCanvasProtocolActions({
       panel: () => panel,
       extensionContext: () => undefined,
-      topology: () => undefined,
       runtimeTarget: () => undefined,
       refresh: async () => undefined,
       startRuntime: async () => undefined,
@@ -421,7 +502,6 @@ suite("Network Canvas — language server commands", function () {
     const actions = new NetworkCanvasProtocolActions({
       panel: () => panel,
       extensionContext: () => undefined,
-      topology: () => undefined,
       runtimeTarget: () => undefined,
       refresh: async () => {
         refreshed += 1;

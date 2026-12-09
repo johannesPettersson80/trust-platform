@@ -155,7 +155,6 @@ let activeWebviewSessionId: string | undefined;
 const protocolActions = new NetworkCanvasProtocolActions({
   panel: () => panel,
   extensionContext: () => extensionContext,
-  topology: () => lastTopology,
   runtimeTarget: () => activeRuntimeTarget,
   refresh: refreshNetworkCanvasPanel,
   startRuntime: startConfiguredRuntime,
