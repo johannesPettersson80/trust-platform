@@ -104,11 +104,12 @@ fn the_configuration_routes_read_gives_the_drivers_with_their_enabled() {
     let _ = std::fs::remove_dir_all(project);
 }
 
-/// A runtime without `io.toml` reads as the default configuration, which has no drivers, at the
-/// revision of the empty text; an `io.toml` that is not a valid I/O configuration reads with a null
-/// configuration, and its text and revision, so that it can still be replaced. Wrong behaviour
-/// caught: a default that invents a driver, and a read refused for a file that the text editor must
-/// repair.
+/// A runtime without `io.toml` reads as the default configuration, the safe loopback driver in the
+/// `driver` form with no `drivers`, at the revision of the empty text; an `io.toml` that is valid
+/// TOML but not a valid I/O configuration reads with a null configuration, and its text and
+/// revision, so that it can still be replaced. Wrong behaviour caught: a read refused for a runtime
+/// that has no `io.toml` yet, whose first driver Settings could then not save, and one refused for a
+/// file that the text editor must repair.
 #[test]
 fn a_missing_or_invalid_io_toml_reads_as_the_default_or_a_null_configuration() {
     let (base, project) = serve_runtime_a("config-ui-io-read-default", None);
@@ -116,6 +117,7 @@ fn a_missing_or_invalid_io_toml_reads_as_the_default_or_a_null_configuration() {
     assert_eq!(status, 200, "{default}");
     assert_eq!(default["revision"], json!(revision_of("")));
     assert_eq!(default["config"]["source"], json!("default"), "{default}");
+    assert_eq!(default["config"]["driver"], json!("loopback"), "{default}");
     assert_eq!(default["config"]["drivers"], json!([]), "{default}");
     let _ = std::fs::remove_dir_all(project);
 
@@ -126,6 +128,64 @@ fn a_missing_or_invalid_io_toml_reads_as_the_default_or_a_null_configuration() {
     assert_eq!(answer["config"], Value::Null, "{answer}");
     assert_eq!(answer["text"], json!(invalid));
     assert_eq!(answer["revision"], json!(revision_of(invalid)));
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// An `io.toml` that is not valid TOML is refused (400, `io_read_failed`): its secrets cannot be told
+/// from the rest of its text, so the read gives neither its text nor a revision, which every save
+/// names. Wrong behaviour caught: a read that gives such a file's text, with its password in clear.
+#[test]
+fn an_io_toml_that_is_not_toml_is_refused_on_read() {
+    let broken = "[io\ndriver = \"mqtt\"\npassword = \"line2-broker-secret\"\n";
+    let (base, project) = serve_runtime_a("config-ui-io-read-not-toml", Some(broken));
+    let (status, answer) = read(&base);
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["error_code"], json!("io_read_failed"), "{answer}");
+    assert_eq!(
+        answer["message"],
+        json!("invalid config 'invalid I/O configuration; inspect the local file'")
+    );
+    assert!(
+        !answer.to_string().contains("line2-broker-secret"),
+        "{answer}"
+    );
+    assert_eq!(answer.get("revision"), None, "{answer}");
+    assert_eq!(answer.get("text"), None, "{answer}");
+    let _ = std::fs::remove_dir_all(project);
+}
+
+/// A structured save replaces `io.toml` whole: the new text goes to a temporary file beside it, which
+/// is renamed over it, so that a stop leaves the old file or the whole new one, and no temporary file
+/// stays. Wrong behaviour caught: a save that writes `io.toml` in place (until G529b's review), which
+/// a stop or a power cut in the middle leaves cut short, so that the runtime does not start.
+#[cfg(unix)]
+#[test]
+fn a_structured_save_replaces_io_toml_whole() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (base, project) = serve_runtime_a("config-ui-io-save-whole", Some(DRIVE_OUT_OF_SERVICE));
+    let path = project.join("io.toml");
+    let before = std::fs::metadata(&path).expect("io.toml").ino();
+    let (_, read) = read(&base);
+    let mut drivers = drivers_by_name(&read);
+    drivers[0]["params"]["topic_in"] = json!("line2/in-2");
+
+    let (status, answer) = save(&base, save_drivers(&read, drivers));
+    assert_eq!(status, 200, "{answer}");
+    let after = std::fs::metadata(&path).expect("io.toml").ino();
+    assert_ne!(after, before, "io.toml was written in place");
+    let left: Vec<String> = std::fs::read_dir(&project)
+        .expect("the runtime's folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.contains("io.toml") && name != "io.toml")
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
     let _ = std::fs::remove_dir_all(project);
 }
 

@@ -74,6 +74,47 @@ async function workspaceHasIoToml(page) {
   return response.ok();
 }
 
+/** Records each save of the I/O configuration that the page sends from now on, as `[route, runtime ID]`. */
+function recordIoSaves(page) {
+  const saves = [];
+  page.on("request", (request) => {
+    const route = new URL(request.url()).pathname;
+    if (request.method() === "POST" && route.endsWith("/io/config")) {
+      saves.push([route, request.postDataJSON()?.runtime_id ?? null]);
+    }
+  });
+  return saves;
+}
+
+/** Shows Hardware with the runtime `runtimeId` on its canvas, chosen as a user chooses it: a
+ * double-click on the runtime's node opens its inspector, and Set Active Runtime chooses it. */
+async function showRuntimeOnCanvas(page, runtimeId) {
+  await page.locator("#ideTabBtn_hardware").click();
+  await page.waitForFunction(
+    () => typeof hwState === "object" && hwState.cy && !hwState.hydrating && hwState.workspaceRuntimes.length === 2,
+    null,
+    { timeout: 60_000 },
+  );
+  const inspector = page.locator("#hwPropertyPanel");
+  const node = await settledRuntimePoint(page, runtimeId);
+  await page.mouse.dblclick(node.x, node.y);
+  await expect(inspector).toBeVisible();
+  await inspector.locator("#hwSetActiveRuntimeBtn").click();
+  await page.waitForFunction((runtimeId) => hwState.activeRuntimeId === runtimeId && !hwState.hydrating, runtimeId, {
+    timeout: 60_000,
+  });
+}
+
+/** Opens the inspector's editor of the canvas's module whose driver is `driver`: a click on the
+ * graph's empty corner lists the modules, and a click chooses one. */
+async function openModuleEditor(page, driver) {
+  const inspector = page.locator("#hwPropertyPanel");
+  const corner = await settledCornerPoint(page);
+  await page.mouse.click(corner.x, corner.y);
+  await inspector.locator("[data-hw-select]", { hasText: `${driver} •` }).click();
+  return inspector;
+}
+
 /** Records each message that the IDE's toast shows from now on, in `window.toasts`. */
 async function recordToasts(page) {
   await page.evaluate(() => {
@@ -185,26 +226,16 @@ test("a standalone Settings save that the runtime refuses shows the refusal's me
 test("a standalone Hardware module's change saves the shown runtime's io.toml and keeps its drive out of service", async ({ page }) => {
   await openIde(page);
   await withTheDriveOutOfService(page, async (capping) => {
-    await page.locator("#ideTabBtn_hardware").click();
-    await page.waitForFunction(
-      () => typeof hwState === "object" && hwState.cy && !hwState.hydrating && hwState.workspaceRuntimes.length === 2,
-      null,
-      { timeout: 60_000 },
-    );
-    // The canvas draws each runtime of the workspace. Filling is made the runtime whose modules it
-    // shows, as a user does: a double-click on Filling's node opens its inspector, and Set Active
-    // Runtime chooses it. The canvas then shows Filling's modules, the broker and the drive.
-    const inspector = page.locator("#hwPropertyPanel");
-    const filling = await settledRuntimePoint(page, "Filling");
-    await page.mouse.dblclick(filling.x, filling.y);
-    await expect(inspector).toBeVisible();
-    await inspector.locator("#hwSetActiveRuntimeBtn").click();
-    await page.waitForFunction(() => hwState.activeRuntimeId === "Filling" && !hwState.hydrating, null, {
-      timeout: 60_000,
-    });
-    const corner = await settledCornerPoint(page);
-    await page.mouse.click(corner.x, corner.y);
-    await inspector.locator("[data-hw-select]", { hasText: "mqtt •" }).click();
+    const saves = recordIoSaves(page);
+    // The canvas draws each runtime of the workspace; Filling is made the runtime whose modules it
+    // shows, the broker and the drive. Choosing a runtime saves nothing: no save is sent, also after
+    // the canvas's save delay, and Filling's io.toml stays as it was (until G529b's review, drawing the
+    // chosen runtime's modules saved them, with each module's default values, 220 ms later).
+    await showRuntimeOnCanvas(page, "Filling");
+    await page.waitForTimeout(1_000);
+    expect(saves, "choosing Filling sent a save").toEqual([]);
+    expect((await workspaceFile(page, "filling/io.toml")).content).toBe(DRIVE_OUT_OF_SERVICE);
+    const inspector = await openModuleEditor(page, "mqtt");
 
     const answer = page.waitForResponse(
       (response) => new URL(response.url()).pathname.endsWith("/io/config") && response.request().method() === "POST",
@@ -218,5 +249,31 @@ test("a standalone Hardware module's change saves the shown runtime's io.toml an
     expect(saved.request().postDataJSON().runtime_id).toBe("Filling");
     await page.screenshot({ path: test.info().outputPath("standalone-hardware-saved.png") });
     await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1889", capping);
+    expect(saves, "one save, of the change").toEqual([["/api/config-ui/io/config", "Filling"]]);
+  });
+});
+
+test("a standalone Hardware change made as another runtime is chosen is saved to the runtime that it was made on", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async (capping) => {
+    await showRuntimeOnCanvas(page, "Filling");
+    const saves = recordIoSaves(page);
+    const inspector = await openModuleEditor(page, "mqtt");
+    await inspector.locator('[data-hw-param="broker"]').fill("127.0.0.1:1890");
+    // The user leaves the field, which queues the canvas's save, and at once Capping is chosen in
+    // Settings' runtime scope, which Hardware follows. The change is saved to Filling before the
+    // canvas shows Capping, and Capping, drawn as it is stored, is not saved.
+    await page.evaluate(() => {
+      document.activeElement.blur();
+      document.dispatchEvent(
+        new CustomEvent("ide-runtime-selection-changed", { detail: { runtimeId: "Capping", source: "settings" } }),
+      );
+    });
+    await page.waitForFunction(() => hwState.activeRuntimeId === "Capping" && !hwState.hydrating, null, {
+      timeout: 60_000,
+    });
+    await page.waitForTimeout(1_000);
+    expect(saves, "one save, of the change, to Filling").toEqual([["/api/config-ui/io/config", "Filling"]]);
+    await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1890", capping);
   });
 });

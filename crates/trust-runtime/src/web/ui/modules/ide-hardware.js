@@ -1087,6 +1087,8 @@ const hwState = {
   persistTimer: null,
   persistInFlight: false,
   persistQueued: false,
+  // Settles when the save under way ends; null while none is.
+  persistDone: null,
   lastPersistFingerprint: "",
 };
 
@@ -3616,9 +3618,7 @@ function hwRenderFabricNodePanel(meta) {
     const setActive = document.getElementById("hwSetActiveRuntimeBtn");
     if (setActive) {
       setActive.addEventListener("click", () => {
-        hwSetActiveRuntimeId(meta.runtimeId);
-        hwRenderRuntimeSelector();
-        hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+        void hwShowRuntime(meta.runtimeId);
       });
     }
     const openRuntimeSettingsBtn = document.getElementById("hwOpenRuntimeSettingsBtn");
@@ -4712,6 +4712,10 @@ async function hwPersistIoConfigNow() {
 
   hwState.persistInFlight = true;
   hwState.persistQueued = false;
+  let settle = () => {};
+  hwState.persistDone = new Promise((resolve) => {
+    settle = resolve;
+  });
   try {
     // The canvas names the revision of the configuration that it shows, and keeps the one that its
     // save gives. The link editor's copy keeps its own: it does not hold this change, so a save of
@@ -4743,11 +4747,39 @@ async function hwPersistIoConfigNow() {
     void hwHydrateFromProjectConfig(true);
   } finally {
     hwState.persistInFlight = false;
+    hwState.persistDone = null;
+    settle();
     if (hwState.persistQueued) {
       hwState.persistQueued = false;
       hwQueuePersistIoConfig();
     }
   }
+}
+
+// Saves the change that the canvas still holds at once and waits for the saves under way, so that a
+// change made on the canvas goes to the runtime that it was made on before the canvas shows another
+// one (specification 11, Unified Web IDE hardware and settings interaction contract).
+async function hwSaveCanvasChangesNow() {
+  while (hwState.persistTimer || hwState.persistInFlight) {
+    if (hwState.persistTimer) {
+      clearTimeout(hwState.persistTimer);
+      hwState.persistTimer = null;
+      await hwPersistIoConfigNow();
+    } else {
+      await hwState.persistDone;
+    }
+  }
+}
+
+// Shows the runtime `runtimeId` on the canvas as it is stored. Choosing a runtime saves nothing: the
+// canvas's own change is saved first, to the runtime that it was made on, and the canvas then reads the
+// workspace's runtimes again, as it does when it opens, so that drawing the chosen runtime's modules
+// queues no save (specification 11, Unified Web IDE hardware and settings interaction contract).
+async function hwShowRuntime(runtimeId, options) {
+  await hwSaveCanvasChangesNow();
+  hwSetActiveRuntimeId(runtimeId, options);
+  hwRenderRuntimeSelector();
+  await hwHydrateFromProjectConfig(true);
 }
 
 // ── Property Panel ─────────────────────────────────────
@@ -5567,8 +5599,7 @@ function hwInit() {
     el.hwRuntimeSelect.addEventListener("change", () => {
       const nextRuntime = String(el.hwRuntimeSelect.value || "").trim();
       if (!nextRuntime) return;
-      hwSetActiveRuntimeId(nextRuntime);
-      hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+      void hwShowRuntime(nextRuntime);
     });
   }
   if (el.hwCtxCreateLinkBtn) {
@@ -5812,15 +5843,14 @@ document.addEventListener(HW_RUNTIME_SELECTION_EVENT, (event) => {
     if (!exists) return;
   }
 
-  const changed = hwSetActiveRuntimeId(runtimeId, {
-    source: source || "external",
-    broadcast: false,
-  });
-  if (!changed) return;
-  if (hwState.workspaceRuntimes.length > 0) {
-    hwRenderRuntimeSelector();
-    hwApplyWorkspaceRuntimeModels(hwState.hydratedProject || "");
+  if (runtimeId === String(hwState.activeRuntimeId || "").trim()) return;
+  const options = { source: source || "external", broadcast: false };
+  if (hwState.workspaceRuntimes.length === 0) {
+    // Not read yet: the first read shows this runtime.
+    hwSetActiveRuntimeId(runtimeId, options);
+    return;
   }
+  void hwShowRuntime(runtimeId, options);
 });
 
 document.addEventListener("ide-session-ready", () => {

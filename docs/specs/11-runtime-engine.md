@@ -8505,7 +8505,10 @@ one over it. The revision is checked before the save's redacted secrets are
 restored from the stored text, so a stale save is a conflict even where they
 could no longer be restored. Saves of one runtime's `io.toml` are made one at a
 time, so of two saves that name the same revision only the first is written. A
-successful save gives the revision that it wrote. Settings and Hardware send the
+save replaces `io.toml` whole: it writes the new text to a temporary file beside
+it and renames that over `io.toml`, so that a stop leaves the old file or the
+whole new one (9 December 2026, from G529b's review: a structured save wrote
+`io.toml` in place). A successful save gives the revision that it wrote. Settings and Hardware send the
 revision that they read and keep the one that a save gives. Hardware's canvas
 and its link editor each keep the revision of the copy that they edit: a save
 from the canvas leaves the link editor's revision as it was, so a later link
@@ -8579,8 +8582,8 @@ without a stored driver is new, and enabled. A disabled driver is written as an
 driver is written in the `driver` and `params` form. Only enabled drivers are
 checked by their rules, as above. A save of text through `POST
 /api/config-ui/io/config` writes the drivers that its text holds, so it keeps an
-`enabled` where the text holds one; the standalone IDE's Settings and Hardware
-save structured drivers, as the paragraphs below describe. (8 December 2026,
+`enabled` where the text holds one; the standalone IDE's Settings and Hardware's
+canvas save structured drivers, as the paragraphs below describe. (8 December 2026,
 checklist G529: a
 read gave no `enabled` and every save wrote each driver enabled, so a save from
 Hardware or Settings started a disabled driver at the runtime's next start. Its
@@ -8590,9 +8593,13 @@ new driver, and so came back enabled.)
 `GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
 configuration as structured drivers, as `GET /api/io/config` gives it for that
 runtime: its secrets redacted and each driver with its `enabled`. A runtime
-without an `io.toml` has the default configuration, which has no drivers; an
-`io.toml` that is not a valid I/O configuration gives `config` as null, and its
-text can still be read and replaced. `POST /api/config-ui/io/config` takes the
+without an `io.toml` reads as the default configuration: the safe loopback
+driver in the `driver` form, with no `drivers`. An `io.toml` that is valid TOML
+but not a valid I/O configuration gives `config` as null, and its text can still
+be read and replaced. One that is not valid TOML is refused (400,
+`io_read_failed`) with a message that names no part of it, since its secrets
+cannot be told from the rest of its text, so the read gives neither its text nor
+a revision. `POST /api/config-ui/io/config` takes the
 configuration either as its text, `text`, or as structured drivers, `config`, in
 the form that `POST /api/io/config` takes; a request that gives both or neither
 is refused as malformed (400). A structured save is made as `POST
@@ -8606,8 +8613,14 @@ through `/api/ide/io/config`, and in the standalone IDE through
 `/api/config-ui/io/config` with the ID of the runtime whose configuration they
 show. In the standalone IDE, `/api/ide/io/config` holds the configuration of the
 folder that the IDE serves, which in a workspace of several runtimes no runtime
-reads, so neither tab reads or saves through it there. (8 December 2026,
-checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
+reads, so neither tab reads or saves through it there. Choosing the runtime
+that Hardware's canvas shows saves nothing: a change that the canvas holds is
+saved first, to the runtime that it was made on, and the canvas then reads the
+workspace's runtimes again and shows the chosen one as it is stored. (9 December
+2026, from G529b's review: a choice of runtime drew its modules as if each were
+added, so that the canvas saved them, with each module's default values, 220 ms
+later, and a change that the canvas held could go to the runtime chosen next.)
+(8 December 2026, checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
 wrote it in JavaScript, keeping only each driver's name and parameters, so each
 save wrote a disabled driver enabled, and Hardware's canvas, which showed a
 runtime's configuration, saved it through `/api/ide/io/config`. Their parser read
