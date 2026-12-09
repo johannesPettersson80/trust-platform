@@ -201,9 +201,9 @@ pub struct Topology {
     /// What the operator must be told about this round's reports.
     pub issues: Vec<TopologyIssue>,
     /// The host that stands for this computer: the one with the ID that this computer's runtimes
-    /// report, else the host of the project's configuration, else the host of the simulator's
-    /// own report. `None` when no report gives it; a host drawn for this computer then stands
-    /// for it.
+    /// report, else the host that the project's configuration was read on, which is not drawn while
+    /// the configuration joins its runtime on a board, else the host of the simulator's own report.
+    /// `None` when no report gives it; a host drawn for this computer then stands for it.
     pub this_computer: Option<String>,
 }
 
@@ -429,9 +429,10 @@ pub struct MergedReports {
 
 /// Merges the reports of one round (specification 25 §5.6): the project's own runtime and its
 /// configuration first, then every other configured runtime, each that did not answer drawn as the
-/// target it is. The host that stands for this computer is the one with the ID that this computer's
-/// runtimes report, else the host of the project's configuration, else the host of the simulator's
-/// own report.
+/// target it is. The configuration joins the project's own runtime that it describes on whatever
+/// computer it runs, a board as this computer. The host that stands for this computer is the one
+/// with the ID that this computer's runtimes report, else the host that the project's
+/// configuration was read on, else the host of the simulator's own report.
 #[must_use]
 pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
     let origin = |report: &RuntimeReport| {
@@ -454,9 +455,12 @@ pub fn merge_reports(inputs: &TopologyInputs) -> MergedReports {
     }
     if let Some(project) = &inputs.project {
         match wire::topology(project, RuntimeOrigin::Configured) {
-            Ok(snapshot) => {
+            Ok(mut snapshot) => {
                 if this_computer.is_none() {
                     this_computer = snapshot.hosts.first().map(|host| host.id.clone());
+                }
+                if let Some(live) = local.first() {
+                    merge::join_live_runtime(&mut snapshot, live);
                 }
                 local.push(snapshot);
             }
@@ -557,6 +561,17 @@ impl Topology {
         } else {
             host.runtimes.first_mut()
         }
+    }
+
+    /// The runtime that answered this report, as [`Self::own_runtime_mut`] finds it, with its host
+    /// and the container that it runs in, if any.
+    fn own_runtime_place(&self) -> Option<(&Host, Option<&Container>, &Runtime)> {
+        let host = self.hosts.first()?;
+        if let Some(runtime) = host.runtimes.first() {
+            return Some((host, None, runtime));
+        }
+        let container = host.containers.first()?;
+        Some((host, Some(container), container.runtimes.first()?))
     }
 }
 

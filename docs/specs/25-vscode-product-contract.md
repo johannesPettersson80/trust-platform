@@ -1234,13 +1234,24 @@ README that passes fails the check until it is taken off the list.
   removes an ambiguous runtime reference from shared-system `used_by`; unrelated
   links, external systems, and shared systems remain visible.
 - Merging fleet snapshots uses the highest input schema version, unions hosts
-  and runtimes by identity, deduplicates links and external systems by
-  identity, and unions each shared system's `used_by` set. A host keeps the
-  facts of the first snapshot that names it; the project's own runtime and its
-  configuration come before the other configured runtimes. Configured and live
-  endpoints for the same runtime remain on that runtime: the project's
-  configuration describes the project's own runtime when it answers under the
-  configured runtime ID, and the simulator while it runs the project.
+  and runtimes by identity, deduplicates links and external systems by identity,
+  and unions each shared system's `used_by` set. A host keeps the facts of the
+  first snapshot that names it; the project's own runtime and its configuration
+  come before the other configured runtimes. Configured and live endpoints for
+  the same runtime remain on that runtime: the project's configuration describes
+  the project's own runtime when it answers at the project's control endpoint
+  under the configured runtime ID, and the simulator while it runs the project.
+  The configuration joins that runtime where it runs, on a board's or another
+  computer's host as on this computer's, and in its container when it runs in
+  one, since the runtime works there exactly as on this computer (specification
+  34): the canvas draws one runtime, whose connections carry the parameters that
+  the project's files hold beside the live ones (§5.9), and the host that the
+  configuration was read on still stands for this computer (§5.5). (9 December
+  2026, checklist G557: the configuration joined only a runtime on the host that
+  it was read on, so the canvas drew a board that ran the project beside a
+  stopped copy of it on this computer, and the board's connections had no
+  parameters from the project's files, so that a Save of one, while the board
+  ran other settings, was refused as a changed connection.)
 - Each runtime's connector reports attach to the endpoints of that runtime's
   report with the same protocol; an ADS report of a supervisory server describes
   `ads_server`, and an OPC UA report of a supervisory client describes
@@ -1288,11 +1299,13 @@ README that passes fails the check until it is taken off the list.
   that has its protocol and its place in the configuration, which both
   topologies number in configuration order (specification 11, "Offline
   communication operation and fleet-topology truth").
-- Managed local runtimes share the existing `This computer` host. Selection is
-  projected as one run-target flag. A managed runtime already present in fleet
-  topology is not duplicated and retains managed ownership, lifecycle, and
-  log controls. A different live managed runtime does not erase the stopped
-  project runtime.
+- Managed local runtimes share the existing `This computer` host. While no
+  report draws that host, as while the project's runtime runs on a board, it is
+  drawn with the ID of the host that stands for this computer (§5.5), so that it
+  keeps one identity whether or not the board answers. Selection is projected as
+  one run-target flag. A managed runtime already present in fleet topology is
+  not duplicated and retains managed ownership, lifecycle, and log controls. A
+  different live managed runtime does not erase the stopped project runtime.
 
 ### 5.7 Link and counterpart truth
 
@@ -1419,17 +1432,17 @@ README that passes fails the check until it is taken off the list.
   Disable and Remove disable or remove the connection there, and `Apply to
   running runtime` applies them to the running runtime. While the running
   runtime runs other settings for that connection, as a runtime deployed from
-  another folder does until its next deploy, the form says so above its fields:
-  `The running runtime runs other settings for this connection than the
-  project's files hold. Save writes the settings below into the project's files;
-  Apply to running runtime applies them to the running runtime.` Two numbers of
-  one value, such as `2` and `2.0`, are the same setting. A connection that only
-  the running runtime reports shows the runtime's parameters. Rust gives the
-  canvas's node the parameters that its form shows and the sentence; the
-  inspector draws them. (9 December 2026, checklist G555: the form showed the
-  running runtime's parameters, so that a Save of one changed field wrote the
-  runtime's values of every other field over the project's changes not yet
-  deployed.)
+  another folder or to a board does until its next deploy, the form says so
+  above its fields: `The running runtime runs other settings for this connection
+  than the project's files hold. Save writes the settings below into the
+  project's files; Apply to running runtime applies them to the running
+  runtime.` Two numbers of one value, such as `2` and `2.0`, are the same
+  setting. A connection that only the running runtime reports shows the
+  runtime's parameters. Rust gives the canvas's node the parameters that its
+  form shows and the sentence; the inspector draws them. (9 December 2026,
+  checklist G555: the form showed the running runtime's parameters, so that a
+  Save of one changed field wrote the runtime's values of every other field over
+  the project's changes not yet deployed.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the

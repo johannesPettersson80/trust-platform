@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use serde_json::{json, Value};
 
 use super::save_tests::{form_values, project, save};
-use super::tests::{answered, endpoint, fleet_of, report, runtime as named};
+use super::tests::{answered, endpoint, fleet_of, report, runtime as named, runtimes};
 use super::CanvasFleet;
 use crate::test_project::{runtime_toml, TempFolder};
 use crate::texts::forms as form_texts;
@@ -84,6 +84,34 @@ fn canvas(project: &TempFolder, running: Option<&[Value]>) -> CanvasFleet {
             report(&this_computer, "10.0.0.2", "line", "connected", &endpoints)),
         "simulator_endpoint": "unix:///tmp/trust-sim.sock",
         "run_mode": "simulate",
+    }))
+}
+
+/// The canvas of `project` while a board, host `plc-01`, answers at the project's control endpoint
+/// under the project's runtime ID `line`, with a Modbus TCP connection that runs `running`.
+fn board_canvas(project: &TempFolder, running: Value) -> CanvasFleet {
+    let configured = trust_runtime::control::offline_fleet_topology_json(&project.path)
+        .expect("the project's topology");
+    let mut connection = endpoint(
+        "endpoint:line:modbus_tcp",
+        "modbus_tcp",
+        "Modbus 1",
+        "connected",
+        "Polling.",
+    );
+    connection["params"] = running;
+    let mut board = report(
+        "host:plc-01",
+        "10.0.0.5",
+        "line",
+        "connected",
+        &[connection],
+    );
+    board["hosts"][0]["runtimes"][0]["runtime_id"] = json!("line");
+    fleet_of(json!({
+        "project": configured,
+        "primary": answered("tcp://10.0.0.5:9901", "PLC 01", board),
+        "run_mode": "online",
     }))
 }
 
@@ -207,4 +235,53 @@ fn a_connection_that_the_projects_files_do_not_hold_shows_what_the_runtime_runs(
         form_of(&nodes[0]),
         (&coupler("10.0.0.1:502", 5), &Value::Null)
     );
+}
+
+#[test]
+fn a_board_that_runs_the_project_edits_the_settings_that_its_files_hold() {
+    // Specification 25 §5.6 and §5.9 (checklist G557). A board, host `plc-01`, answers at the
+    // project's control endpoint under the project's runtime ID `line` and runs the coupler with
+    // unit 7, while the project's files hold unit 5, as after a Save that is not deployed yet. The
+    // canvas draws the project's runtime once, the board's, and its coupler's form shows the files'
+    // unit 5 and says that the runtime runs other settings; the form, saved with a new address,
+    // keeps unit 5 in the project's files. The board's frame is headed by its address, never `This
+    // computer` (§5.5). A wrong implementation draws a stopped `line` on this computer beside the
+    // board's, heads the board `This computer`, or fills the board's form with the board's unit 7,
+    // whose Save is refused as a changed connection.
+    let project = project_of("canvas-form-board", &[5]);
+    let fleet = board_canvas(&project, coupler("10.0.0.1:502", 7));
+    let names: Vec<&str> = runtimes(&fleet)
+        .iter()
+        .map(|runtime| runtime.name.as_str())
+        .collect();
+    assert_eq!(names, ["line"]);
+    let headings: Vec<&str> = fleet
+        .hosts
+        .iter()
+        .map(|host| host.hostname.as_str())
+        .collect();
+    assert_eq!(headings, ["Computer 10.0.0.5"]);
+    let nodes = drawn(&fleet, "line");
+    assert_eq!(nodes.len(), 1, "{nodes:?}");
+    assert_eq!(nodes[0]["project"], json!(true));
+    assert_eq!(nodes[0]["params"], coupler("10.0.0.1:502", 7));
+    assert_eq!(
+        form_of(&nodes[0]),
+        (&coupler("10.0.0.1:502", 5), &json!(RUNS_OTHER_SETTINGS))
+    );
+
+    let unit = nodes[0]["formParams"]["unit_id"].to_string();
+    let saved = save(
+        &project,
+        json!({
+            "action": "upsert",
+            "values": form_values("modbus_tcp", &[("address", "10.0.0.9:502"), ("unit_id", &unit)]),
+            "connection": nodes[0]["id"],
+            "project": nodes[0]["project"],
+            "expected_params": nodes[0]["params"],
+            "project_params": nodes[0]["projectParams"],
+        }),
+    );
+    assert!(saved.applied, "{saved:?}");
+    assert_eq!(couplers(&project), [("10.0.0.9:502".to_owned(), 5)]);
 }
