@@ -62,6 +62,7 @@ pub(in crate::web::config_ui_routes) fn handle_io_edit_route(
             "revision": edited.revision,
             "message": "io.toml saved",
             "config": edited.config,
+            "driver": edited.driver,
         }))
     });
     let _ = request.respond(io_write_response(result));

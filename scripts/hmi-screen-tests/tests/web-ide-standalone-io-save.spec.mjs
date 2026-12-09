@@ -377,3 +377,47 @@ test("a standalone link save writes the io.toml of the link's runtime and keeps 
     expect(content).toContain("timeout_ms = 500");
   });
 });
+
+// The standalone IDE's canvas adds a module to the io.toml of the runtime that it shows, as an `add`
+// through the configuration route: the runtime writes the driver after the last one, and every other
+// line stays (specification 11, I/O configuration routes). Wrong behaviour caught: until checklist
+// G524b the add saved the whole configuration rebuilt from the canvas's modules, which dropped the
+// comment; an add sent to another runtime.
+test("a standalone Hardware module added from the palette writes its driver into the shown runtime's io.toml", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async (capping) => {
+    await showRuntimeOnCanvas(page, "Filling");
+    const saves = recordIoSaves(page);
+    const answer = page.waitForResponse(
+      (response) => /\/io\/(config|edit)$/.test(new URL(response.url()).pathname) && response.request().method() === "POST",
+    );
+    await page.locator('.hw-palette-item[data-hw-type="modbus-tcp"]').dblclick();
+    const saved = await answer;
+    expect(saved.status(), JSON.stringify(await saved.json())).toBe(200);
+    expect(new URL(saved.url()).pathname, "the add is an edit through the runtime's configuration route").toBe(
+      "/api/config-ui/io/edit",
+    );
+    expect(saved.request().postDataJSON().runtime_id).toBe("Filling");
+    expect(saved.request().postDataJSON().edit).toEqual({ add: { name: "modbus-tcp" } });
+    expect((await saved.json()).driver).toBe(2);
+    const safeState = DRIVE_OUT_OF_SERVICE.indexOf("\n[[io.safe_state]]");
+    expect((await workspaceFile(page, "filling/io.toml")).content).toBe(
+      `${DRIVE_OUT_OF_SERVICE.slice(0, safeState)}
+[[io.drivers]]
+name = "modbus-tcp"
+
+[io.drivers.params]
+address = "127.0.0.1:502"
+unit_id = 1
+input_start = 0
+output_start = 0
+timeout_ms = 500
+on_error = "fault"
+${DRIVE_OUT_OF_SERVICE.slice(safeState)}`,
+    );
+    await page.screenshot({ path: test.info().outputPath("standalone-module-added.png") });
+    expect((await workspaceFile(page, "capping/io.toml")).content).toBe(capping);
+    expect(await workspaceHasIoToml(page), "the workspace's folder got an io.toml").toBe(false);
+    expect(saves, "one edit, the add, to Filling").toEqual([["/api/config-ui/io/edit", "Filling"]]);
+  });
+});

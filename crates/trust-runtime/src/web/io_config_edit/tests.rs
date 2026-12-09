@@ -433,3 +433,5 @@ fn a_user_name_changes_with_the_password_that_goes_with_it() {
             .replace("password = \"s3cret\"", "password = \"n3w\"")
     );
 }
+
+mod driver_list;

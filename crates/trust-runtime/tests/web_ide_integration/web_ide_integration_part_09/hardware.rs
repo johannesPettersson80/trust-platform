@@ -89,19 +89,15 @@ fn unified_shell_hardware_module_exposes_runtime_cloud_link_transport_projection
         body.contains("Connection test is currently available for Modbus TCP and MQTT."),
         "hardware module should clearly communicate supported test drivers"
     );
+    // A module added on the canvas is an `add` of its driver, which the runtime writes with the
+    // values that the communication schema gives a new connection (specification 11, I/O
+    // configuration routes; checklist G524b), so the script keeps no copy of comm.schema's
+    // defaults for a new driver, which the canvas once wrote.
     assert!(
-        body.contains(
-            "return { address: \"127.0.0.1:502\", unit_id: 1, input_start: 0, output_start: 0, timeout_ms: 500, on_error: \"fault\" };"
-        ),
-        "web Modbus defaults must stay aligned with comm.schema"
-    );
-    assert!(
-        body.contains("broker: \"127.0.0.1:1883\"")
-            && body.contains("topic_in: \"trust/io/in\"")
-            && body.contains("topic_out: \"trust/io/out\"")
-            && body.contains("reconnect_ms: 500")
-            && body.contains("keep_alive_s: 5"),
-        "web MQTT defaults must stay aligned with comm.schema"
+        !body.contains("function hwDefaultParams")
+            && !body.contains("unit_id: 1, input_start: 0, output_start: 0, timeout_ms: 500")
+            && !body.contains("topic_in: \"trust/io/in\""),
+        "a new driver's values come from the runtime's add, not from a copy of comm.schema in the script"
     );
     assert!(
         body.contains("hwField(\"address\", \"Server Address\", p.address || \"127.0.0.1:502\")")

@@ -89,10 +89,20 @@ pub(super) fn apply_text(text: &str, stored: &str) -> Result<String, RuntimeErro
         }
     }
     let text = document.to_string();
-    let config = crate::config::io_config_from_text(&text)
-        .map_err(|_| super::io_secrets::invalid_io_config())?;
-    check_drivers(&config.drivers)?;
+    check_text(&text)?;
     Ok(text)
+}
+
+/// Checks `text`, an `io.toml`, as a save checks it: each enabled driver by its own rules.
+///
+/// # Errors
+///
+/// A text that is not an I/O configuration, refused without its source, which may hold
+/// credentials; and the first refusal of a driver's parameters.
+pub(super) fn check_text(text: &str) -> Result<(), RuntimeError> {
+    let config = crate::config::io_config_from_text(text)
+        .map_err(|_| super::io_secrets::invalid_io_config())?;
+    check_drivers(&config.drivers)
 }
 
 /// Removes from the parameter table `params` each parameter that a form leaves out, where the

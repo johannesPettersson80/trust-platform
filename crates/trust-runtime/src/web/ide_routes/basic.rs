@@ -283,6 +283,7 @@ pub(super) fn handle_basic_route(
                 "message": edited.message,
                 "revision": edited.revision,
                 "config": edited.config,
+                "driver": edited.driver,
             })
         });
         let _ = request.respond(io_write_response(result));

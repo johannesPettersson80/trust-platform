@@ -6,14 +6,26 @@
 // which wrote it whatever io.toml held: where Hardware could not read the configuration, its canvas
 // replaced the drivers and the safe state. Until 9 December 2026 (checklist G524) a change of a
 // module's field saved the whole configuration rebuilt from the canvas's modules; it is now an edit of
-// that value of the module's driver, through /api/ide/io/edit.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// that value of the module's driver, through /api/ide/io/edit. A module added or removed and a preset
+// are edits too since checklist G524b; their journeys are in web-ide-hardware-drivers.spec.mjs.
 import { expect, test } from "@playwright/test";
-import { settledCornerPoint, settledLinkPoint, settledNodePoint } from "./hardware-graph.mjs";
-
-const PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
-const BASE = `http://127.0.0.1:${PORT}`;
+import { settledLinkPoint } from "./hardware-graph.mjs";
+import {
+  anotherWriterWrites,
+  api,
+  expectToast,
+  holdRequests,
+  ioToml,
+  nextIoSave,
+  openIde,
+  openModuleEditor,
+  recordToasts,
+  restoreIoToml,
+  settingsSaved,
+  showHardware,
+  storedIoToml,
+  TWO_COUPLERS,
+} from "./hardware-io.mjs";
 
 /** Line 2's I/O configuration: an MQTT broker, a Modbus/TCP drive and the drive's safe state. */
 const STORED = `# Line 2's supervisory broker and drive.
@@ -39,33 +51,6 @@ address = "%QX0.0"
 value = "FALSE"
 `;
 
-/** Line A's I/O configuration as Devices & Connections writes it: two Modbus/TCP couplers of one name,
- * with comments, and a safe state. */
-const TWO_COUPLERS = `# Line A field devices
-
-# The filling station's coupler
-[[io.drivers]]
-name = "modbus-tcp"
-
-[io.drivers.params]
-address = "127.0.0.1:1502" # filling
-unit_id = 1
-timeout_ms = 500
-
-# The capping station's coupler
-[[io.drivers]]
-name = "modbus-tcp"
-
-[io.drivers.params]
-address = "127.0.0.1:1503" # capping
-unit_id = 2
-timeout_ms = 500
-
-[[io.safe_state]]
-address = "%QX0.0"
-value = "FALSE"
-`;
-
 /** The same configuration with the drive out of service: Devices & Connections' Disable left its
  * driver with `enabled = false`, so the runtime does not start it. */
 const DRIVE_OUT_OF_SERVICE = STORED.replace('name = "modbus-tcp"\n', 'name = "modbus-tcp"\nenabled = false\n');
@@ -76,104 +61,6 @@ const SCHEME_TLS_AND_UNIT_0 = STORED.replace(
   'broker = "127.0.0.1:1883"\n',
   'broker = "mqtts://127.0.0.1:8883"\ntls_ca_path = "certs/broker-ca.pem"\n',
 ).replace("unit_id = 1\n", "unit_id = 0\n");
-
-/** Calls the IDE server's `path` with the page's own session. */
-function api(page, path, body) {
-  return page.evaluate(
-    ([path, body]) =>
-      apiJson(path, body === undefined ? { headers: apiHeaders() } : { method: "POST", headers: apiHeaders(), body: JSON.stringify(body) }),
-    [path, body],
-  );
-}
-
-/** io.toml as the IDE server has it, `{ content, version }`, with a marker in place of each secret. */
-function ioToml(page) {
-  return api(page, "/api/ide/file?path=io.toml");
-}
-
-/** io.toml as it is stored, its secrets too, which the IDE's file route gives as markers: read from
- * the active project's folder, on the host that serves the IDE. */
-async function storedIoToml(page) {
-  const project = await api(page, "/api/ide/project");
-  return readFileSync(join(project.active_project, "io.toml"), "utf8");
-}
-
-/** Writes `content` to io.toml as another writer does: with the page's session, past the page's
- * routes, over the version that the server has now. */
-async function anotherWriterWrites(page, content) {
-  const current = await ioToml(page);
-  const headers = await page.evaluate(() => apiHeaders());
-  const response = await page.request.post(`${BASE}/api/ide/file`, {
-    headers,
-    data: { path: "io.toml", expected_version: current.version, content },
-  });
-  expect(response.status()).toBe(200);
-}
-
-/** Puts `content` back into io.toml over the version that the server has then. After a journey that
- * failed, a save that it left under way can write between the read of the version and the write, so
- * that a conflict is tried again rather than reported in place of the journey's own failure. */
-async function restoreIoToml(page, content) {
-  for (let attempt = 1; ; attempt += 1) {
-    const current = await ioToml(page);
-    if (current.content === content) return;
-    try {
-      await api(page, "/api/ide/file", { path: "io.toml", expected_version: current.version, content });
-      return;
-    } catch (error) {
-      if (attempt === 5 || !String(error).includes("conflict")) throw error;
-      await page.waitForTimeout(200);
-    }
-  }
-}
-
-/** Opens the IDE on its Code tab and waits until it has started. */
-async function openIde(page) {
-  await page.goto(`${BASE}/ide/code`, { waitUntil: "load" });
-  await page.waitForFunction(() => typeof state === "object" && state.ready === true, null, { timeout: 60_000 });
-}
-
-/** Shows the Hardware tab and waits until its graph shows the runtime and Hardware has read the
- * configuration. */
-async function showHardware(page) {
-  await page.locator("#ideTabBtn_hardware").click();
-  await page.waitForFunction(
-    () =>
-      typeof hwState === "object" &&
-      hwState.cy &&
-      !hwState.hydrating &&
-      hwState.workspaceRuntimes.length > 0 &&
-      [...hwState.fabricNodeMeta.values()].some((meta) => meta.type === "runtime"),
-    null,
-    { timeout: 60_000 },
-  );
-}
-
-/** Opens the inspector with the editor of the module whose driver is `driver`, or whose label is
- * `label`, as a user does: a double-click on the runtime opens the inspector, a click on the graph's
- * empty corner lists the modules, and a click chooses one. */
-async function openModuleEditor(page, driver, label) {
-  const inspector = page.locator("#hwPropertyPanel");
-  if (!(await inspector.isVisible())) {
-    const runtime = await settledNodePoint(page, "runtime");
-    await page.mouse.dblclick(runtime.x, runtime.y);
-    await expect(inspector).toBeVisible();
-  }
-  const corner = await settledCornerPoint(page);
-  await page.mouse.click(corner.x, corner.y);
-  await inspector.locator("[data-hw-select]", { hasText: label ?? `${driver} •` }).click();
-  return inspector;
-}
-
-/** Gives the answer to Hardware's next save of io.toml: an edit of a module's field, or a save of the
- * whole configuration, as the canvas made every save until checklist G524. */
-function nextIoSave(page) {
-  return page.waitForResponse(
-    (response) =>
-      ["/api/ide/io/edit", "/api/ide/io/config"].includes(new URL(response.url()).pathname) &&
-      response.request().method() === "POST",
-  );
-}
 
 /** Types `value` into the open module editor's Broker field and leaves it, as a user does, and gives
  * the answer to Hardware's save of io.toml. */
@@ -207,26 +94,6 @@ async function saveLink(page) {
   );
   await page.locator("#hwLinkSaveBtn").click();
   return answer;
-}
-
-/** Records each message that the IDE's toast shows from now on, in `window.toasts`. */
-async function recordToasts(page) {
-  await page.evaluate(() => {
-    window.toasts = [];
-    const toast = document.querySelector("#ideToast");
-    new MutationObserver(() => window.toasts.push(toast.textContent)).observe(toast, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-  });
-}
-
-/** Waits until the toast has shown a message that matches `expected`. */
-async function expectToast(page, expected) {
-  await expect
-    .poll(() => page.evaluate(() => window.toasts), { timeout: 20_000 })
-    .toContainEqual(expect.stringMatching(expected));
 }
 
 /** Expects io.toml to keep both drivers and the safe state, with the broker `broker` and the MQTT
@@ -401,14 +268,15 @@ test("Hardware saves nothing over an io.toml that it could not read", async ({ p
     );
     await showHardware(page);
     await recordToasts(page);
-    const answer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/ide/io/config" && response.request().method() === "POST",
-    );
+    const answer = nextIoSave(page);
     await page.locator('.hw-palette-item[data-hw-type="modbus-tcp"]').dblclick();
 
-    // The runtime refuses a save that names no revision, and io.toml keeps its text. Before
-    // checklist G519 the canvas's modules were written over the drivers and the safe state.
-    expect((await answer).status()).toBe(400);
+    // The runtime refuses the module's add, which names no revision, and io.toml keeps its text.
+    // Before checklist G519 the canvas's modules were written over the drivers and the safe state.
+    const refused = await answer;
+    expect(new URL(refused.url()).pathname, "the module's add is an edit of io.toml").toBe("/api/ide/io/edit");
+    expect(refused.request().postDataJSON().edit).toEqual({ add: { name: "modbus-tcp" } });
+    expect(refused.status()).toBe(400);
     await expectToast(page, /^Failed to save io\.toml: expected_revision is required/);
     await page.screenshot({ path: test.info().outputPath("hardware-refused-over-an-unread-io-toml.png") });
     expect((await ioToml(page)).content).toBe(STORED);
@@ -447,7 +315,8 @@ test("a module's field change edits that value of its driver, and every other li
   await anotherWriterWrites(page, TWO_COUPLERS);
   try {
     await showHardware(page);
-    const inspector = await openModuleEditor(page, "modbus-tcp");
+    // The filling station's coupler, the first of the two that the canvas draws.
+    const inspector = await openModuleEditor(page, "modbus-tcp", "Modbus TCP", 0);
     const unit = inspector.locator('[data-hw-param="unit_id"]');
     await expect(unit).toHaveValue("1");
     const answer = nextIoSave(page);
@@ -583,13 +452,15 @@ test("a user name changed after its new password is typed is saved with it", asy
   }
 });
 
-/** Makes Hardware read the configuration again, as a save in Settings does; gives whether the read
- * began. */
-function settingsSaved(page) {
-  return page.evaluate(() => {
-    document.dispatchEvent(new CustomEvent("ide-io-config-updated", { detail: { source: "settings" } }));
-    return hwState.hydrating;
-  });
+/** Gives the answer to Hardware's next edit of io.toml of the kind `kind`: set, add, remove or replace. */
+function nextIoEdit(page, kind) {
+  return page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/ide/io/edit" &&
+      response.request().method() === "POST" &&
+      Object.keys(response.request().postDataJSON()?.edit ?? {})[0] === kind,
+    { timeout: 30_000 },
+  );
 }
 
 /** Records the path of each save of io.toml that the page sends from now on. */
@@ -614,7 +485,8 @@ test("a field changed while Hardware reads the configuration again is not saved,
   try {
     await showHardware(page);
     await recordToasts(page);
-    const inspector = await openModuleEditor(page, "modbus-tcp");
+    // The filling station's coupler, the first of the two that the canvas draws.
+    const inspector = await openModuleEditor(page, "modbus-tcp", "Modbus TCP", 0);
     const release = await holdRequests(page, "/api/ide/io/config");
     const saves = recordIoSaves(page);
     await settingsSaved(page);
@@ -647,16 +519,11 @@ test("after an edit answered once Hardware has read the configuration again, the
   try {
     await showHardware(page);
     await recordToasts(page);
-    const inspector = await openModuleEditor(page, "modbus-tcp");
+    // The filling station's coupler, the first of the two that the canvas draws.
+    const inspector = await openModuleEditor(page, "modbus-tcp", "Modbus TCP", 0);
     const release = await holdRequests(page, "/api/ide/io/edit");
-    const editAnswer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/ide/io/edit" && response.request().method() === "POST",
-      { timeout: 30_000 },
-    );
-    const wholeAnswer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/ide/io/config" && response.request().method() === "POST",
-      { timeout: 30_000 },
-    );
+    const editAnswer = nextIoEdit(page, "set");
+    const addAnswer = nextIoEdit(page, "add");
     const unit = inspector.locator('[data-hw-param="unit_id"]');
     await unit.fill("4");
     await unit.press("Tab");
@@ -666,7 +533,7 @@ test("after an edit answered once Hardware has read the configuration again, the
     await page.locator('.hw-palette-item[data-hw-type="modbus-tcp"]').dblclick();
     release();
     expect((await editAnswer).status()).toBe(200);
-    expect((await wholeAnswer).status(), "the save names the revision that the canvas read").toBe(409);
+    expect((await addAnswer).status(), "the add names the revision that the canvas read").toBe(409);
     expect((await ioToml(page)).content).toBe(TWO_COUPLERS.replace("unit_id = 1\n", "unit_id = 4\n"));
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -674,27 +541,11 @@ test("after an edit answered once Hardware has read the configuration again, the
   }
 });
 
-/** Holds each request to `pathname` until the returned function is called, as a slow runtime would. */
-async function holdRequests(page, pathname) {
-  let release;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    (url) => url.pathname === pathname,
-    async (route) => {
-      await held;
-      await route.continue();
-    },
-  );
-  return release;
-}
-
 // The canvas saves one change at a time, in the order of the user's changes, each at the revision
 // that the save before it gave (specification 11, I/O configuration routes). Wrong behaviour caught:
-// a save of the whole configuration, as an added module makes, sent while a field's edit is still
-// being saved, at the revision that the edit replaces, so that one of the two is refused as a
-// conflict.
+// a module's add sent while a field's edit is still being saved, at the revision that the edit
+// replaces, so that one of the two is refused as a conflict; until checklist G524b the add was a save
+// of the whole configuration.
 test("a module added while a field's edit is being saved is saved after it, at the revision that the edit gave", async ({ page }) => {
   await openIde(page);
   const original = (await ioToml(page)).content;
@@ -704,33 +555,31 @@ test("a module added while a field's edit is being saved is saved after it, at t
     await recordToasts(page);
     const inspector = await openModuleEditor(page, "mqtt");
     const release = await holdRequests(page, "/api/ide/io/edit");
-    const wholeSaves = [];
+    const edits = [];
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/ide/io/config" && request.method() === "POST") {
-        wholeSaves.push(request.postDataJSON().expected_revision);
+      if (new URL(request.url()).pathname === "/api/ide/io/edit" && request.method() === "POST") {
+        edits.push(request.postDataJSON());
       }
     });
-    const editAnswer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/ide/io/edit" && response.request().method() === "POST",
-    );
-    const wholeAnswer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/ide/io/config" && response.request().method() === "POST",
-    );
+    const editAnswer = nextIoEdit(page, "set");
+    const addAnswer = nextIoEdit(page, "add");
     const field = inspector.locator('[data-hw-param="broker"]');
     await field.fill("127.0.0.1:1889");
     await field.press("Tab");
     await page.locator('.hw-palette-item[data-hw-type="modbus-tcp"]').dblclick();
 
-    // Past the canvas's save delay, the added module waits for the edit.
+    // The added module's add waits for the edit.
     await page.waitForTimeout(1_000);
-    expect(wholeSaves, "a save of the whole configuration sent while the edit was being saved").toEqual([]);
+    expect(edits.map((body) => Object.keys(body.edit)), "an add sent while the edit was being saved").toEqual([["set"]]);
     release();
     const edited = await editAnswer;
     expect(edited.status()).toBe(200);
-    const saved = await wholeAnswer;
+    const saved = await addAnswer;
     expect(saved.status()).toBe(200);
-    expect(wholeSaves).toEqual([(await edited.json()).result.revision]);
-    expect((await ioToml(page)).content).toContain('broker = "127.0.0.1:1889"');
+    expect(edits[1].expected_revision).toBe((await edited.json()).result.revision);
+    const { content } = await ioToml(page);
+    expect(content).toContain('broker = "127.0.0.1:1889"');
+    expect(content.match(/name = "modbus-tcp"/g), "the drive and the added coupler").toHaveLength(2);
     expect(await page.evaluate(() => window.toasts)).not.toContainEqual(expect.stringMatching(/^Failed to save/));
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
