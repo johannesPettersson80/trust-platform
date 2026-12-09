@@ -3,7 +3,6 @@ import * as vscode from "vscode";
 import {
   compactExampleDescription,
   controlLessonPositionLabel,
-  controlLessonProgressState,
   controlModuleId,
   controlModulesFromEntries,
   type ExampleEntry,
@@ -15,8 +14,7 @@ import {
   controlLessonPresentation,
   controlLessonDetail,
 } from "./examples/controlLesson";
-import { loadExampleCatalog, type ExampleCatalog } from "./examples/load";
-import { readControlLessonProjects } from "./examples/projectLocations";
+import { loadExampleCatalog, type ExampleCatalog, type LessonCopy } from "./examples/load";
 import { openRetainedControlLessonProject } from "./examples/projectReopening";
 import { renderExamplesGalleryHtml } from "./examples/galleryWebview";
 import { EXAMPLE_TOPICS, exampleDocumentationUrl, exampleTopicAction } from "./examples/topics";
@@ -30,7 +28,6 @@ import { renderLessonMarkup } from "./examples/lessonMarkup";
 
 export const START_FROM_EXAMPLE_COMMAND = "trust.examples.start";
 
-const COMPLETED_CONTROL_LESSONS_KEY = "trust.examples.completedControlLessons";
 let examplesPanel: ExamplesGalleryPanel | undefined;
 
 export function registerExamples(context: vscode.ExtensionContext): void {
@@ -46,15 +43,15 @@ export function registerExamples(context: vscode.ExtensionContext): void {
 async function openExamplesGallery(context: vscode.ExtensionContext, previews: BundledExamplePreviews): Promise<void> {
   let catalog: ExampleCatalog;
   try {
-    catalog = await loadExampleCatalog(
-      context,
-      context.globalState.get<string[]>(COMPLETED_CONTROL_LESSONS_KEY, [])
-    );
+    catalog = await loadExampleCatalog(context);
   } catch (error) {
     void vscode.window.showErrorMessage(
       `Could not load the examples list: ${String(error)}`
     );
     return;
+  }
+  if (catalog.copiesProblem) {
+    void vscode.window.showWarningMessage(catalog.copiesProblem);
   }
 
   if (!examplesPanel) {
@@ -66,8 +63,10 @@ async function openExamplesGallery(context: vscode.ExtensionContext, previews: B
 class ExamplesGalleryPanel {
   private readonly panel: vscode.WebviewPanel;
   private entries: ExampleEntry[] = [];
-  /** The lesson ids with a created project that the learner's progress keeps, as the language server answered. */
+  /** The lesson ids that count as opened in the learner's progress, as the language server answered. */
   private createdLessonIds: string[] = [];
+  /** Each lesson's copies that Copy to folder… made, as the language server answered. */
+  private lessonCopies: Readonly<Record<string, ReadonlyArray<LessonCopy>>> = {};
   private view: GalleryView = { kind: "landing" };
   private visibleFileTargets = new Set<string>();
   private previewGeneration = 0;
@@ -94,8 +93,7 @@ class ExamplesGalleryPanel {
   }
 
   reveal(catalog: ExampleCatalog): void {
-    this.entries = catalog.entries;
-    this.createdLessonIds = catalog.createdLessonIds;
+    this.show(catalog);
     this.view = { kind: "landing" };
     this.panel.reveal(vscode.ViewColumn.Beside);
     void this.postState();
@@ -152,11 +150,10 @@ class ExamplesGalleryPanel {
       case "openRetainedProject": {
         const entry = this.entries.find((candidate) => candidate.id === msg.id);
         if (!entry?.lesson) return;
-        const result = await openRetainedControlLessonProject(
-          this.context,
-          entry.id,
-          readControlLessonProjects(this.context.globalState),
-        );
+        // Asks the language server again, so that whether each copy still exists is current. Without its answer,
+        // nothing is offered or opened.
+        if (!(await this.reloadCatalog())) return;
+        const result = await openRetainedControlLessonProject(this.lessonCopies[entry.id] ?? []);
         if (result.kind === "missing") {
           const choice = await vscode.window.showWarningMessage(
             `Saved project ${result.projectPath} is missing. Locate moved folder or cancel.`,
@@ -218,39 +215,37 @@ class ExamplesGalleryPanel {
     }
   }
 
-  /** Copy to folder… of `entry` (specification 25 §3.1). */
+  /**
+   * Copy to folder… of `entry` (specification 25 §3.1). The language server records a lesson's copy before the window
+   * opens it, and counts the lesson as opened while the copy exists. The gallery asks it again whenever the window
+   * stays, also when the copy is made but the window did not open it.
+   */
   private async copyToFolder(entry: ExampleEntry): Promise<void> {
-    const copied = await copyExample(this.context, entry);
-    if (copied && entry.lesson) {
-      // Retained signal: a project folder now exists for this lesson. This is real, but
-      // it is not evidence of a finished Monitor -> Test run — see controlLessonProgressState
-      // (W-05), which is what turns this id list into the honest per-lesson label.
-      const created = new Set(this.completedLessonIds());
-      created.add(entry.id);
-      this.createdLessonIds = Array.from(created).sort();
-      await this.context.globalState.update(
-        COMPLETED_CONTROL_LESSONS_KEY,
-        this.createdLessonIds
-      );
-      await this.postState();
+    await copyExample(this.context, entry);
+    if (entry.lesson) {
+      await this.reloadCatalog();
     }
   }
 
-  /** Asks the language server for the gallery again and shows its answer in the current view. */
-  private async reloadCatalog(): Promise<void> {
+  /** Asks the language server for the gallery again and shows its answer in the current view; false without one. */
+  private async reloadCatalog(): Promise<boolean> {
     let catalog: ExampleCatalog;
     try {
-      catalog = await loadExampleCatalog(
-        this.context,
-        this.context.globalState.get<string[]>(COMPLETED_CONTROL_LESSONS_KEY, [])
-      );
+      catalog = await loadExampleCatalog(this.context);
     } catch (error) {
       void vscode.window.showErrorMessage(`Could not load the examples list: ${String(error)}`);
-      return;
+      return false;
     }
+    this.show(catalog);
+    await this.postState();
+    return true;
+  }
+
+  /** Takes the language server's answer as what the gallery shows. */
+  private show(catalog: ExampleCatalog): void {
     this.entries = catalog.entries;
     this.createdLessonIds = catalog.createdLessonIds;
-    await this.postState();
+    this.lessonCopies = catalog.lessonCopies;
   }
 
   private controlLessons(): ExampleEntry[] {
@@ -259,10 +254,6 @@ class ExamplesGalleryPanel {
       .sort((left, right) =>
         (left.lesson?.sequence ?? 0) - (right.lesson?.sequence ?? 0)
       );
-  }
-
-  private completedLessonIds(): string[] {
-    return this.createdLessonIds;
   }
 
   private parentView(): GalleryView {
@@ -281,15 +272,13 @@ class ExamplesGalleryPanel {
   private async postState(): Promise<void> {
     this.previewGeneration += 1;
     const controlLessonCount = this.controlLessons().length;
-    const createdProjectIds = this.completedLessonIds();
-    const retainedProjects = readControlLessonProjects(this.context.globalState);
     this.visibleFileTargets.clear();
     await this.panel.webview.postMessage({
       type: "state",
       view: this.view,
       courses: controlModulesFromEntries(this.entries),
       topics: EXAMPLE_TOPICS.map(({ id, title, description }) => ({ id, title, description })),
-      completedLessonIds: createdProjectIds,
+      completedLessonIds: this.createdLessonIds,
       examples: this.entries.map((entry) => ({
         id: entry.id,
         title: entry.title,
@@ -309,10 +298,7 @@ class ExamplesGalleryPanel {
               ),
               presentation: controlLessonPresentation(entry.lesson),
               detail: this.lessonDetail(entry),
-              progressState: controlLessonProgressState(entry.id, createdProjectIds),
-              retainedProjectPaths: retainedProjects
-                .filter((record) => record.lessonId === entry.id)
-                .map((record) => record.projectPath),
+              retainedProjectPaths: (this.lessonCopies[entry.id] ?? []).map((copy) => copy.folder),
             }
           : undefined,
         lessonAvailability: entry.lessonAvailability

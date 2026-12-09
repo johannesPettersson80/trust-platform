@@ -551,14 +551,16 @@ editors and webviews and then detaches and closes the DevTools sessions it
 opened, before VS Code exits, so that no webview is torn down and no DevTools
 client is attached while VS Code shuts down. A session's VS Code that still
 runs after the session's time limit (its journey's limit and five minutes, or
-ten minutes for the two sessions of `start-from-example`) is closed, and the
+ten minutes for the two sessions of `start-from-example` and the two of
+`copy-lesson-to-folder`) is closed, and the
 session fails with that reason while the later sessions run.
 Before it removes them, a run that includes `rust-service` builds the price
 service and the stand-in price source of `rust_service` from the checkout's
 workspace with the computer's own Rust, as that README's `cargo run` does with
 the user's own Rust (specification 48, RU-61), and fails when it cannot.
-Each session but the two of `start-from-example`, which start from the
-gallery, copies its project from the checkout's `examples/`, and every session
+Each session but the two of `start-from-example` and the two of
+`copy-lesson-to-folder`, which start from the gallery, copies its project from
+the checkout's `examples/`, and every session
 runs at 1×. A session that starts its runtime from the command line builds with
 the toolchain that an earlier session's Start installed in the run's truST data
 folder, so it runs after such a session, as in the list's order:
@@ -576,6 +578,21 @@ folder, so it runs after such a session, as in the list's order:
   the lesson's README, the gallery counts the lesson as opened, and Open lesson
   there keeps the window, whose folder the copy is, and lands on the README
   again;
+- `copy-lesson-to-folder` and `copy-lesson-to-folder-copy`: a lesson copied to
+  a folder of the learner's choice (specification 25 §3.1 and §11.6). In a
+  window without a project, the first module's lesson 2, whose progress shows
+  Not started, is copied with View lesson and Copy to folder… into the run's
+  examples folder, under a name that is not the lesson's own copy's (the
+  destination and name answers, `TRUST_UX_EXAMPLE_DESTINATION` and
+  `TRUST_UX_EXAMPLE_NAME`), so that only the language server's record of
+  copies counts it: the copy appears whole, nothing asks a question or reports
+  a failure, and the lesson's progress shows Opened with Open existing project
+  offered. The first session answers not to open the copy
+  (`TRUST_UX_EXAMPLE_OPEN_FOLDER=0`) and ends right after the copy, as the
+  reload ends the window, and the second opens the copy in a window with the
+  first one's profile, as the reload does: the window lands on the lesson's
+  README, the gallery counts the lesson as opened, and Open existing project
+  offers exactly the copy's folder;
 - `pid-commissioning`: the walkthrough of `control-pid-commissioning` on the
   unmodified example: Start, Identify plant, Tune PI to the README's
   requirements, Validate, Apply with the response read from Live Values, and

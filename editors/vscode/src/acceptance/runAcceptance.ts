@@ -71,6 +71,16 @@ const SESSIONS: Session[] = [
     name: "start-from-example-lesson", journey: "start-from-example", examplesHome: true, minutes: 10,
     opens: "control-lesson-01", profileOf: "start-from-example",
   },
+  // Copy to folder… of a lesson, which the learner's progress counts while the copy exists, in the same two sessions: the
+  // journey copies into the run's examples folder under the name that the second session opens.
+  {
+    name: "copy-lesson-to-folder", journey: "copy-lesson-to-folder", examplesHome: true, minutes: 10,
+    env: { TRUST_UX_EXAMPLE_OPEN_FOLDER: "0" },
+  },
+  {
+    name: "copy-lesson-to-folder-copy", journey: "copy-lesson-to-folder", examplesHome: true, minutes: 10,
+    opens: "my-on-off-lesson", profileOf: "copy-lesson-to-folder",
+  },
   { name: "pid-commissioning", journey: "pid-commissioning", example: PID_EXAMPLE },
   { name: "pid-try", journey: "pid-try", example: PID_EXAMPLE },
   { name: "pid-slow", journey: "pid-slow", example: PID_EXAMPLE, setup: slowerHeater },

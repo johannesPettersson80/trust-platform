@@ -1,41 +1,29 @@
 import * as vscode from "vscode";
 
 import { openExistingProjectFolder } from "../projectOpening";
-import {
-  controlLessonProjectRecovery,
-  type ControlLessonProjectLocation,
-} from "./projectLocations";
+import type { LessonCopy } from "./load";
 
 export type RetainedProjectReopenResult =
   | { readonly kind: "opened"; readonly projectPath: string }
   | { readonly kind: "missing"; readonly projectPath: string }
   | { readonly kind: "cancelled" };
 
+/**
+ * Open existing project of a lesson (specification 25 §11.6): a QuickPick of the exact folders of the lesson's copies
+ * that Copy to folder… made, as the language server answered them. A copy whose folder the language server found
+ * missing is reported for recovery, never opened or made again.
+ */
 export async function openRetainedControlLessonProject(
-  _context: unknown,
-  lessonId: string,
-  records: ReadonlyArray<ControlLessonProjectLocation>,
-  choose: (paths: ReadonlyArray<string>) => Promise<string | undefined> = async (paths) => {
-    const selected = await vscode.window.showQuickPick(paths, { placeHolder: "Choose a saved lesson project" });
-    return selected;
-  },
-  exists: (projectPath: string) => Promise<boolean> = async (projectPath) => {
-    try {
-      await vscode.workspace.fs.stat(vscode.Uri.file(projectPath));
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  copies: ReadonlyArray<LessonCopy>,
+  choose: (paths: ReadonlyArray<string>) => Promise<string | undefined> = async (paths) =>
+    vscode.window.showQuickPick(paths, { placeHolder: "Choose a saved lesson project" }),
   open: (projectPath: string) => Promise<boolean> = (projectPath) => openExistingProjectFolder(vscode.Uri.file(projectPath)),
 ): Promise<RetainedProjectReopenResult> {
-  const paths = records.filter((record) => record.lessonId === lessonId).map((record) => record.projectPath);
-  const selected = await choose(paths);
-  if (!selected) return { kind: "cancelled" };
-  if (!paths.includes(selected)) return { kind: "cancelled" };
-  const recovery = await controlLessonProjectRecovery({ lessonId, projectPath: selected }, exists);
-  if (recovery.kind === "missing") return recovery;
-  return (await open(selected))
-    ? { kind: "opened", projectPath: selected }
+  const selected = await choose(copies.map((copy) => copy.folder));
+  const copy = copies.find((candidate) => candidate.folder === selected);
+  if (!copy) return { kind: "cancelled" };
+  if (!copy.present) return { kind: "missing", projectPath: copy.folder };
+  return (await open(copy.folder))
+    ? { kind: "opened", projectPath: copy.folder }
     : { kind: "cancelled" };
 }

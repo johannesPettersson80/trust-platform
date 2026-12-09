@@ -6,7 +6,7 @@ import { openCreatedProjectFolder } from "../projectOpening";
 export { OPEN_LESSON_README_KEY } from "../projectLanding";
 import type { ExampleEntry } from "./model";
 import { adaptCopiedLessonReadme } from "./copiedLessonReadme";
-import { persistControlLessonProject } from "./projectLocations";
+import { galleryRoot } from "./load";
 import { projectRequest } from "../projectRequest";
 
 // Copy the selected example, then hand its intended destination to the shared
@@ -66,7 +66,7 @@ export async function copyExample(
     }
 
     if (entry.lesson) {
-      await persistControlLessonProject(context.globalState, entry.id, dest.fsPath);
+      await retainLessonCopy(context, entry, dest);
     }
 
     // Keep one landing handoff per copied project. Control lessons land on their
@@ -87,6 +87,28 @@ export async function copyExample(
       return true;
     }
     return openCreatedProjectFolder(dest);
+  }
+}
+
+/**
+ * Has the language server record the complete copy of a lesson, before the window opens it (specification 25 §3.1):
+ * a value written to `globalState` just before the reload can be lost, the record cannot (§11.6). A record that cannot
+ * be written is reported in a dialog that the learner closes before the window opens the copy, because opening the copy
+ * reloads the window, which would close a notification unread.
+ */
+async function retainLessonCopy(context: vscode.ExtensionContext, entry: ExampleEntry, dest: vscode.Uri): Promise<void> {
+  const answer = await projectRequest<{ recorded: boolean }>("trust-lsp.copyExample", {
+    action: "retain",
+    root: galleryRoot(context),
+    id: entry.id,
+    folder: dest.fsPath,
+    store: context.globalStorageUri.fsPath,
+  });
+  if (!answer.ok) {
+    await vscode.window.showWarningMessage(
+      `The lesson is copied to ${dest.fsPath}, but the gallery could not record the copy for your progress: ${answer.error}`,
+      { modal: true }
+    );
   }
 }
 

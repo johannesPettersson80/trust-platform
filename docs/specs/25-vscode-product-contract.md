@@ -390,9 +390,16 @@ package, or end-to-end evidence.
   contract), and answers each entry's availability with its reason, whether
   the entry can be copied (a starter always, a lesson only while available),
   each entry's program (§3.2), and which lesson ids the learner's progress
-  holds: the stored ids it keeps (every id the gallery still lists with a
-  lesson; ids it no longer lists are dropped), then every other lesson whose
-  own copy is in the examples folder (below). The gallery shows that answer.
+  holds: the lesson ids that an earlier version stored (every id the gallery
+  still lists with a lesson; ids it no longer lists are dropped), then every
+  other lesson whose
+  own copy is in the examples folder, or one of whose copies that Copy to
+  folder… made still exists (below). It also answers each control lesson's
+  copies that Copy to folder… made, in the order they were made, each with
+  whether its folder still exists. A record of copies that cannot be read
+  leaves its copies out of that answer, which names the problem, and is never
+  written over; the gallery shows the problem when it opens. The gallery shows
+  that answer.
 - Copying a control lesson adapts the copy's README through the language
   server (`trust-lsp.copyExample`): a link whose relative target resolves to a
   lesson of the manifest keeps its text and is followed by
@@ -460,7 +467,16 @@ package, or end-to-end evidence.
 - **Copy to folder…**, a secondary action of every entry that can be copied,
   on its card in Browse all examples and in a lesson's detail, makes a copy in
   a folder of the learner's choice: it uses native VS Code
-  folder and name prompts. Only acceptance automation may override the
+  folder and name prompts. Once a lesson's copy is complete, the language
+  server records it (`trust-lsp.copyExample`, action `retain`: the lesson's id
+  and the copy's absolute folder) before the window opens the copy, in the
+  record of copies that §11.6 describes. The lesson then counts as opened in
+  the learner's progress while that folder exists, whatever the window does
+  next, and a gallery that stays open shows it so, also when the window could
+  not open the copy. When the record cannot be written, the window says why in
+  a dialog, which the learner closes before the window opens the copy, because
+  the window's reload would close a notification unread; then it opens the
+  copy. Only acceptance automation may override the
   examples folder (`TRUST_UX_EXAMPLE_HOME`) and the copy's destination, name
   and open-folder answers (`TRUST_UX_EXAMPLE_*`).
 - The name of a copy's folder follows the rule of a new project's name (§3.2),
@@ -2609,14 +2625,23 @@ HMI authoring workflows are specified in `docs/specs/39-hmi-builder.md`.
   before using a nonempty target, produces parseable/buildable ST and TOML, and
   resolves single-root and multi-root workspace targets deterministically.
 - Created control-lesson projects MUST persist their lesson identity and exact
-  project location through the existing VS Code extension persistence. The
-  record is additive, so two copies of one lesson remain independently
+  project location. The language server keeps that record of copies, a file in
+  the extension's global storage, replaced whole, which reads back in every
+  window of the profile as §3.2 requires of the landing intent; VS Code's
+  `globalState` does not, and a value written there just before the window
+  reloads to open the copy can be lost. Windows of the profile that record
+  copies at the same time take turns, so that each copy is kept. Lesson ids
+  that an earlier version kept in `globalState` still count as opened, and the
+  copies it recorded there are still offered and count as the record's copies
+  do. The record is additive, so two copies of one lesson remain independently
   reopenable and creating a project MUST NOT imply that its lesson is complete.
   Continue may select only a retained location whose project still exists. A
   deleted or moved location remains a visible project record with explicit
   recovery guidance; it MUST NOT be silently replaced by another copy or by a
-  newly created project. A retained-copy action uses a QuickPick of the exact
-  saved locations; a missing location offers Locate moved folder or Cancel.
+  newly created project. A retained-copy action asks the language server for
+  the lesson's copies again and uses a QuickPick of their exact saved
+  locations; a missing location offers Locate moved folder or Cancel. Without
+  the language server's answer it says why and offers nothing.
   The generic Open existing folder picker remains separate from Create another
   copy.
 - Visual right-pane width persistence uses stable per-editor keys, clamps
