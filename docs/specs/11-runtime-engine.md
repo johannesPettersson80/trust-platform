@@ -8504,6 +8504,44 @@ not read the configuration, as when the runtime was busy, a save replaced
 `io.toml` with a default and the one value changed, which lost the other
 drivers and the safe state.)
 
+Every save of the I/O configuration through these routes (`POST
+/api/io/config`, `POST /api/ide/io/config`, the runtime-cloud I/O saves and
+`POST /api/config-ui/io/config`) writes only a configuration whose drivers the
+runtime accepts, and applies each driver as a connection form (`comm.apply`)
+does. A driver's empty optional values are left out: `client_id`, `username`,
+`password`, `tls_ca_path`, `tls_client_cert_path`, `tls_client_key_path`,
+`auth_token`, `host_group`, `note`, `vendor_name`, `product_code` and
+`revision`, each where its value is a blank string, but a `password` only where
+no `username` is given: beside a username the empty password is the password
+(specification 32 §3). An empty `client_id` stays where the stored driver that
+the save replaces, the one at the same position with the same name, holds
+`client_id = ""`: that value asks the broker for an identifier (specification
+32 §3), and a form cannot show it apart from a field left empty, so a save
+keeps it. The empty fields of the Hardware and Settings forms therefore write
+nothing new. An MQTT driver's authentication context is compared as the save
+writes it: a form's empty value, or one that an older save stored, is no
+change. Each enabled driver's parameters are then checked by the driver's own
+rules (section 6.5; specification 32 §2 for MQTT). A save that a rule refuses
+writes nothing and is refused as invalid (400) with the first refusal, which
+names the driver first, `<driver>: <reason>`, as `mqtt: keep_alive_s: must be
+at most 65535`. A proxy takes a remote runtime's refusal of the configuration,
+answered 400, or 200 by a runtime from before this rule, as a rejected
+configuration. The check reads the parameters as a chip does and
+opens no file that they name. The runtime reads an MQTT driver's TLS files where
+it runs, so `trust-runtime validate` and the driver's start report a file that
+cannot be read. A marker that stands for an empty stored secret keeps no
+credential, so it needs no unchanged authentication context; the stored empty
+value that it restores is then left out with the other empty values. (8 December
+2026, checklist G527: Hardware wrote an MQTT driver's empty `username` and
+`password`, which the driver's rules refuse, so `trust-runtime validate` refused
+the project, and every later save that kept the redacted password was refused as
+a changed authentication context. Its review found that Hardware's empty
+`client_id` then counted as a changed client identifier, so a driver with
+credentials could not be saved, that leaving out every empty `client_id` turned
+a broker's identifier into the runtime's own, that `POST /api/io/config`
+answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
+name their driver.)
+
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential
 projection. Directory moves retaining the `io.toml` filename remain supported.

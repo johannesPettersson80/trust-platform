@@ -192,6 +192,15 @@ pub fn validate_io_toml_text(text: &str) -> Result<(), RuntimeError> {
     parser::parse_io_toml_from_text(text, "io.toml").map(|_| ())
 }
 
+/// The I/O configuration that `text`, an `io.toml`, holds.
+///
+/// # Errors
+///
+/// The refusal of [`validate_io_toml_text`].
+pub(crate) fn io_config_from_text(text: &str) -> Result<IoConfig, RuntimeError> {
+    parser::parse_io_toml_from_text(text, "io.toml")
+}
+
 pub fn validate_opcua_client_toml_text(text: &str) -> Result<(), RuntimeError> {
     crate::opcua::parse_opcua_client_toml(text).map(|_| ())
 }

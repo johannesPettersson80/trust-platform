@@ -151,6 +151,53 @@ fn unknown_driver_requires_the_complete_original_projection() {
     check("custom", &modified, Some(&stored)).unwrap();
 }
 
+/// A marker that stands for an empty stored secret keeps no credential, so the save needs no
+/// unchanged authentication context (specification 11, I/O configuration routes): Hardware's
+/// MQTT driver without credentials, whose stored empty password every read gives as the marker,
+/// is saved with a changed topic, and with a changed broker. The driver's rules refuse its stored
+/// empty user name, and until checklist G527 the save was refused as a changed authentication
+/// context. For any driver, a marker for a stored secret that is not empty still needs the stored
+/// context.
+#[test]
+fn a_marker_for_an_empty_stored_secret_keeps_no_credential() {
+    let stored: toml::Value = toml::from_str(
+        "broker='127.0.0.1:1883'\nclient_id=''\nusername=''\npassword=''\ntopic_in='line2/in'",
+    )
+    .unwrap();
+    let mut requested = projected(&stored);
+    assert_eq!(
+        requested.get("password").and_then(toml::Value::as_str),
+        Some(SECRET_MARKER)
+    );
+    requested
+        .as_table_mut()
+        .unwrap()
+        .insert("topic_in".into(), toml::Value::String("line2/in-c".into()));
+    check("mqtt", &requested, Some(&stored)).unwrap();
+    requested.as_table_mut().unwrap().insert(
+        "broker".into(),
+        toml::Value::String("127.0.0.1:1884".into()),
+    );
+    check("mqtt", &requested, Some(&stored)).unwrap();
+
+    // Any driver: a marker for a token that is stored keeps it, so a changed broker is refused,
+    // and one for an empty stored token keeps nothing.
+    for (token, kept) in [("private-value", true), ("", false)] {
+        let stored: toml::Value =
+            toml::from_str(&format!("broker='original'\ntoken='{token}'")).unwrap();
+        let mut moved = projected(&stored);
+        moved
+            .as_table_mut()
+            .unwrap()
+            .insert("broker".into(), toml::Value::String("other".into()));
+        assert_eq!(
+            check("custom", &moved, Some(&stored)).is_err(),
+            kept,
+            "token '{token}'"
+        );
+    }
+}
+
 struct TempDirectory(std::path::PathBuf);
 
 impl TempDirectory {
@@ -175,4 +222,36 @@ impl Drop for TempDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A form's empty client identifier is no change of the authentication context (specification 11,
+/// I/O configuration routes): Hardware sends the field empty, as its defaults give it, for an MQTT
+/// driver whose stored file has none, and the save keeps the stored password. A stored empty
+/// identifier, which an older save wrote, stays the same context, while a filled identifier that
+/// the stored driver lacks is a changed one. Until the review of checklist G527 the empty field was
+/// compared as an identifier, so every such save was refused.
+#[test]
+fn a_forms_empty_client_id_is_no_change_of_context() {
+    let stored: toml::Value = toml::from_str(
+        "broker='127.0.0.1:1883'\nusername='plant'\npassword='secret'\ntopic_in='line2/in'",
+    )
+    .unwrap();
+    let mut requested = projected(&stored);
+    let table = requested.as_table_mut().unwrap();
+    table.insert("client_id".into(), toml::Value::String(String::new()));
+    table.insert("topic_in".into(), toml::Value::String("line2/in-c".into()));
+    check("mqtt", &requested, Some(&stored)).unwrap();
+
+    let mut older = stored.clone();
+    older
+        .as_table_mut()
+        .unwrap()
+        .insert("client_id".into(), toml::Value::String(String::new()));
+    check("mqtt", &requested, Some(&older)).unwrap();
+
+    requested
+        .as_table_mut()
+        .unwrap()
+        .insert("client_id".into(), toml::Value::String("plc-2".into()));
+    assert!(check("mqtt", &requested, Some(&stored)).is_err());
 }

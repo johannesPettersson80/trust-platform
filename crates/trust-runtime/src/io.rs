@@ -26,6 +26,7 @@ mod counter;
 mod declared_inputs;
 #[cfg(all(test, target_os = "linux"))]
 mod fake_sysfs;
+mod form_values;
 mod gpio;
 mod identify;
 mod input_overlap;
@@ -34,6 +35,7 @@ mod loopback;
 #[cfg(target_os = "linux")]
 mod pwm;
 mod registry;
+pub(crate) use form_values::{is_empty_optional, strip_empty_optional_values};
 pub use gpio::{discover_gpio_lines, GpioDriver, GpioIdentifyLine, GpioLine, GpioLineInfo};
 pub(crate) use identify::IdleOutput;
 pub use identify::{

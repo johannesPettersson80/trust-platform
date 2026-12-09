@@ -163,8 +163,7 @@ fn runtime_cloud_io_config_proxy_reads_remote_runtime_config() {
         "drivers": [{
             "name": "modbus-tcp",
             "params": {
-                "address": "192.168.10.5",
-                "port": 502,
+                "address": "192.168.10.5:502",
                 "unit_id": 1,
                 "timeout_ms": 350
             }
@@ -220,7 +219,7 @@ fn runtime_cloud_io_config_proxy_reads_remote_runtime_config() {
             .get("params")
             .and_then(|value| value.get("address"))
             .and_then(Value::as_str),
-        Some("192.168.10.5"),
+        Some("192.168.10.5:502"),
         "proxy read should surface remote driver params"
     );
 
