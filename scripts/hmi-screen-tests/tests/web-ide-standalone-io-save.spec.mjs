@@ -8,7 +8,9 @@
 // canvas saved through the IDE's own route, which holds no runtime's configuration, and a refusal of
 // the configuration route showed as "request failed". Until 9 December 2026 (G529b's review) a
 // choice of the canvas's runtime drew its modules as if each were added, so the canvas saved them
-// 220 ms later with each module's default values, and lost a change that it still held.
+// 220 ms later with each module's default values, and lost a change that it still held. Until 9
+// December 2026 (checklist G524) a change of a module's field saved the whole configuration rebuilt
+// from the canvas's modules; it is now an edit of that value through /api/config-ui/io/edit.
 import { expect, test } from "@playwright/test";
 import { settledCornerPoint, settledLinkPoint, settledRuntimePoint } from "./hardware-graph.mjs";
 
@@ -76,12 +78,13 @@ async function workspaceHasIoToml(page) {
   return response.ok();
 }
 
-/** Records each save of the I/O configuration that the page sends from now on, as `[route, runtime ID]`. */
+/** Records each save and each edit of the I/O configuration that the page sends from now on, as
+ * `[route, runtime ID]`. */
 function recordIoSaves(page) {
   const saves = [];
   page.on("request", (request) => {
     const route = new URL(request.url()).pathname;
-    if (request.method() === "POST" && route.endsWith("/io/config")) {
+    if (request.method() === "POST" && (route.endsWith("/io/config") || route.endsWith("/io/edit"))) {
       saves.push([route, request.postDataJSON()?.runtime_id ?? null]);
     }
   });
@@ -203,8 +206,24 @@ async function withTheDriveOutOfService(page, journey) {
   try {
     await journey(capping);
   } finally {
-    await anotherWriterWrites(page, "filling/io.toml", filling);
-    await anotherWriterWrites(page, "capping/io.toml", capping);
+    await putBack(page, "filling/io.toml", filling);
+    await putBack(page, "capping/io.toml", capping);
+  }
+}
+
+/** Puts `content` back into the workspace's file at `path` over the version that the server has
+ * then. After a journey that failed, a save that it left under way can write between the read of the
+ * version and the write, so that a conflict is tried again rather than reported in place of the
+ * journey's own failure. */
+async function putBack(page, path, content) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await anotherWriterWrites(page, path, content);
+      return;
+    } catch (error) {
+      if (attempt === 5 || !String(error).includes("conflict")) throw error;
+      await page.waitForTimeout(200);
+    }
   }
 }
 
@@ -252,18 +271,27 @@ test("a standalone Hardware module's change saves the shown runtime's io.toml an
     const inspector = await openModuleEditor(page, "mqtt");
 
     const answer = page.waitForResponse(
-      (response) => new URL(response.url()).pathname.endsWith("/io/config") && response.request().method() === "POST",
+      (response) => /\/io\/(config|edit)$/.test(new URL(response.url()).pathname) && response.request().method() === "POST",
     );
     const field = inspector.locator('[data-hw-param="broker"]');
     await field.fill("127.0.0.1:1889");
     await field.press("Tab");
     const saved = await answer;
-    expect(new URL(saved.url()).pathname, "the save goes to the runtime's configuration route").toBe("/api/config-ui/io/config");
+    expect(new URL(saved.url()).pathname, "the change is an edit through the runtime's configuration route").toBe(
+      "/api/config-ui/io/edit",
+    );
     expect(saved.status()).toBe(200);
     expect(saved.request().postDataJSON().runtime_id).toBe("Filling");
+    expect(saved.request().postDataJSON().edit).toEqual({
+      set: { driver: 0, name: "mqtt", params: { broker: "127.0.0.1:1889" } },
+    });
     await page.screenshot({ path: test.info().outputPath("standalone-hardware-saved.png") });
     await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1889", capping);
-    expect(saves, "one save, of the change").toEqual([["/api/config-ui/io/config", "Filling"]]);
+    // Every other line stays as it was written, the comment among them.
+    expect((await workspaceFile(page, "filling/io.toml")).content).toBe(
+      DRIVE_OUT_OF_SERVICE.replace('broker = "127.0.0.1:1883"', 'broker = "127.0.0.1:1889"'),
+    );
+    expect(saves, "one edit, of the change").toEqual([["/api/config-ui/io/edit", "Filling"]]);
   });
 });
 
@@ -275,23 +303,50 @@ test("a standalone Hardware change made as another runtime is chosen is saved to
   await withTheDriveOutOfService(page, async (capping) => {
     await showRuntimeOnCanvas(page, "Filling");
     const saves = recordIoSaves(page);
-    const inspector = await openModuleEditor(page, "mqtt");
-    await inspector.locator('[data-hw-param="broker"]').fill("127.0.0.1:1890");
-    // The user leaves the field, which queues the canvas's save, and at once Capping is chosen in
-    // Settings' runtime scope, which Hardware follows. The change is saved to Filling before the
-    // canvas shows Capping, and Capping, drawn as it is stored, is not saved.
-    await page.evaluate(() => {
-      document.activeElement.blur();
-      document.dispatchEvent(
-        new CustomEvent("ide-runtime-selection-changed", { detail: { runtimeId: "Capping", source: "settings" } }),
-      );
+    // Filling's edit is held, as a slow runtime would answer it, so that a canvas that showed Capping
+    // before the change was saved would be seen. Wrong behaviour caught (checklist G524): Capping drawn
+    // while Filling's edit is under way, whose answer then gives the canvas Filling's revision.
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
     });
-    await page.waitForFunction(() => hwState.activeRuntimeId === "Capping" && !hwState.hydrating, null, {
-      timeout: 60_000,
-    });
-    await page.waitForTimeout(1_000);
-    expect(saves, "one save, of the change, to Filling").toEqual([["/api/config-ui/io/config", "Filling"]]);
-    await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1890", capping);
+    await page.route(
+      (url) => url.pathname === "/api/config-ui/io/edit",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+    );
+    try {
+      const inspector = await openModuleEditor(page, "mqtt");
+      await inspector.locator('[data-hw-param="broker"]').fill("127.0.0.1:1890");
+      // The user leaves the field, which saves the change, and at once Capping is chosen in Settings'
+      // runtime scope, which Hardware follows. The change is saved to Filling before the canvas shows
+      // Capping, and Capping, drawn as it is stored, is not saved.
+      await page.evaluate(() => {
+        document.activeElement.blur();
+        document.dispatchEvent(
+          new CustomEvent("ide-runtime-selection-changed", { detail: { runtimeId: "Capping", source: "settings" } }),
+        );
+      });
+      await page.waitForTimeout(1_000);
+      expect(
+        await page.evaluate(() => hwState.activeRuntimeId),
+        "the canvas showed Capping before Filling's change was saved",
+      ).toBe("Filling");
+      release();
+      await page.waitForFunction(() => hwState.activeRuntimeId === "Capping" && !hwState.hydrating, null, {
+        timeout: 60_000,
+      });
+      await page.waitForTimeout(1_000);
+      expect(saves, "one edit, of the change, to Filling").toEqual([["/api/config-ui/io/edit", "Filling"]]);
+      await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1890", capping);
+      // The canvas holds Capping's revision, which its next save names.
+      const cappingRead = await api(page, "/api/config-ui/io/config?runtime_id=Capping");
+      expect(await page.evaluate(() => hwState.ioRevision)).toBe(cappingRead.revision);
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
   });
 });
 

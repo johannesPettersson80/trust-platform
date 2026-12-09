@@ -65,5 +65,9 @@ pub(super) fn handle_config_ui_route(
         ConfigUiRouteOutcome::Handled => return ConfigUiRouteOutcome::Handled,
         ConfigUiRouteOutcome::NotHandled(request) => request,
     };
+    let request = match routes::io_edit::handle_io_edit_route(request, method, url, &ctx) {
+        ConfigUiRouteOutcome::Handled => return ConfigUiRouteOutcome::Handled,
+        ConfigUiRouteOutcome::NotHandled(request) => request,
+    };
     routes::workspace::handle_workspace_routes(request, method, url, &ctx)
 }

@@ -5,7 +5,7 @@
 //! the project. A refusal names the file and the reason.
 
 #[cfg(unix)]
-use super::config_ui_io_saves_name_the_revision::EMPTY_TEXT_REVISION;
+use super::config_ui_io_saves_name_the_revision::{revision_of, EMPTY_TEXT_REVISION};
 use super::web_io_config_integration_part_21::{create_runtime_project, io_toml, runtime_toml};
 use super::web_io_config_integration_part_27::{post, JSON};
 use super::*;
@@ -271,6 +271,15 @@ fn every_project_file_route_answers_at_once_when_its_file_is_a_named_pipe() {
             }),
             "io.toml is not a regular file",
         ),
+        (
+            "/api/config-ui/io/edit",
+            json!({
+                "runtime_id": "runtime-a",
+                "expected_revision": EMPTY_TEXT_REVISION,
+                "edit": { "set": { "driver": 0, "name": "loopback", "params": { "note": "line A" } } },
+            }),
+            "io.toml is not a regular file",
+        ),
     ] {
         let base = config_base.clone();
         let answered = answer_within(&pipes, move || {
@@ -433,6 +442,18 @@ fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
             "expected_revision": EMPTY_TEXT_REVISION,
         }),
     );
+    // An edit of a module's field takes the same rules (checklist G524), at the linked file's own
+    // revision, at which an edit that followed the link would write the outside file.
+    let (edit_status, edit_answer) = post(
+        &base,
+        "/api/config-ui/io/edit",
+        &[JSON],
+        &json!({
+            "runtime_id": "runtime-a",
+            "expected_revision": revision_of(&outside_io),
+            "edit": { "set": { "driver": 0, "name": "mqtt", "params": { "keep_alive_s": 10 } } },
+        }),
+    );
     let io_still_linked =
         std::fs::symlink_metadata(&io_path).is_ok_and(|metadata| metadata.file_type().is_symlink());
 
@@ -502,6 +523,17 @@ fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
             .as_str()
             .is_some_and(|message| message.contains("io.toml is a symbolic link")),
         "{save_answer}"
+    );
+    assert_eq!(
+        (edit_status, edit_answer["error_code"].as_str()),
+        (400, Some("io_write_failed")),
+        "{edit_answer}"
+    );
+    assert!(
+        edit_answer["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("io.toml is a symbolic link")),
+        "{edit_answer}"
     );
     assert!(io_still_linked, "the save replaced the link with a file");
     assert_eq!(outside_after, outside_io, "the linked file stays as it was");

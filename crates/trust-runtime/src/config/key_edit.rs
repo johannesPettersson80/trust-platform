@@ -91,7 +91,7 @@ fn invalid(message: String) -> RuntimeError {
 
 /// Lays out an inline table that gained or lost a key as TOML writes one, `{ a = 1, b = 2 }`, so
 /// that no space that stood before its closing brace is left before a comma.
-fn format_inline(item: &mut Item) {
+pub(super) fn format_inline(item: &mut Item) {
     if let Some(table) = item.as_inline_table_mut() {
         table.fmt();
     }
@@ -164,7 +164,7 @@ fn not_a_table(section: &str, part: &str) -> RuntimeError {
 }
 
 /// `value` as a TOML value, or why TOML cannot hold it.
-fn toml_value(value: &serde_json::Value) -> Result<Value, String> {
+pub(super) fn toml_value(value: &serde_json::Value) -> Result<Value, String> {
     Ok(match value {
         serde_json::Value::Null => {
             return Err("a value cannot be null; remove the key instead".to_string());

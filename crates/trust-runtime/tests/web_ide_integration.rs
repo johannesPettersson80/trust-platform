@@ -2,6 +2,8 @@ include!("web_ide_integration/helpers.rs");
 
 #[path = "web_ide_integration/analysis_from_the_runtime.rs"]
 mod analysis_from_the_runtime;
+#[path = "web_ide_integration/io_config_edits_change_one_driver.rs"]
+mod io_config_edits_change_one_driver;
 #[path = "web_ide_integration/io_config_saves_apply_each_driver.rs"]
 mod io_config_saves_apply_each_driver;
 #[path = "web_ide_integration/io_config_saves_keep_disabled_drivers.rs"]

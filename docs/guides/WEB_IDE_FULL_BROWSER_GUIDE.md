@@ -95,10 +95,22 @@ Settings:
   communication link's fields this way and then writes the text with the version that it read, so
   a `runtime.toml` changed meanwhile is refused as a conflict instead of overwritten. An MQTT,
   Modbus/TCP or EtherCAT link is a driver of `io.toml`: Hardware saves it through the I/O
-  configuration route, as its canvas saves a module. Only the fields that you change are saved, and
-  a field that you empty takes the driver's default. The route keeps each driver's `enabled` and
-  stored secrets, and refuses an enabled driver whose values the runtime refuses, with the driver's
-  reason.
+  configuration route, as its canvas saves a module that you add or remove. Only the fields that you
+  change are saved, and a field that you empty takes the driver's default. The route keeps each
+  driver's `enabled` and stored secrets, and refuses an enabled driver whose values the runtime
+  refuses, with the driver's reason.
+- `POST /api/ide/io/edit` changes parameters of one driver of `io.toml` in place. Its body is
+  `{"expected_revision": …, "edit": {"set": {"driver": 1, "name": "modbus-tcp", "params":
+  {"unit_id": 5}}}}`: the driver at that place among the drivers that `GET /api/ide/io/config`
+  lists, the first at 0, with that name. A parameter set to `null` is left out, and one set to the
+  value that it holds stays as written. A table, an array or an array of tables, such as an EtherCAT
+  bus's `[[io.params.modules]]`, is set part by part and keeps its form. Every other line and
+  comment stays; a stale revision is refused as a conflict, and an enabled driver whose values the
+  runtime refuses is refused with the driver's reason. The answer gives the new `revision` and, as
+  `config`, the configuration that a read now gives. Hardware's canvas saves a change of a module's
+  field this way, with every field of that driver that you changed since it read the
+  configuration. The standalone IDE's route is `POST /api/config-ui/io/edit`, with the runtime's
+  `runtime_id`.
 
 Build/test/validation:
 
