@@ -7139,9 +7139,10 @@ are in view; it keeps at least 320 pixels, below which the tab scrolls. The
 sidebar's list of components scrolls within the window's height. Down to a
 window 1,161 pixels wide the inspector opens beside the graph; narrower, where
 the page scrolls, it opens below the graph, and the canvas keeps about two
-thirds of the window's height. Every layout of the graph first takes the
-canvas's present size, so that the graph is drawn fitted to the canvas from
-its first frame. (9 December 2026, checklist G523: the canvas was at least 980
+thirds of the window's height. The layouts that end a read of the
+configuration, and a preset's, first take the canvas's present size, so that
+the graph is drawn fitted to the canvas from its first frame. (9 December
+2026, checklist G523: the canvas was at least 980
 pixels tall and the components list made the page about 1,240 pixels tall, so
 that in a window of 1280 by 800 pixels the graph's runtime node and the status
 bar were below the window, and the inspector opened below the graph up to a
