@@ -2,6 +2,8 @@
 
 use smol_str::SmolStr;
 
+use crate::config::IoDriverConfig;
+
 /// Template for an io.toml file.
 #[derive(Debug, Clone)]
 pub struct IoConfigTemplate {
@@ -163,29 +165,50 @@ pub fn render_runtime_toml(resource_name: &SmolStr, cycle_ms: u64) -> String {
 /// Render an io.toml file from a template.
 #[must_use]
 pub fn render_io_toml(config: &IoConfigTemplate) -> String {
+    let drivers = config
+        .drivers
+        .iter()
+        .map(|driver| IoDriverConfig {
+            name: SmolStr::new(&driver.name),
+            params: driver.params.clone(),
+            enabled: true,
+        })
+        .collect::<Vec<_>>();
+    render_io_drivers(&drivers, &config.safe_state)
+}
+
+/// Renders `io.toml` for `drivers` and `safe_state`: one enabled driver as `driver` and `params`,
+/// every other set of drivers as `[[io.drivers]]` entries, where a disabled driver keeps
+/// `enabled = false` (specification 11, I/O configuration routes).
+pub(crate) fn render_io_drivers(
+    drivers: &[IoDriverConfig],
+    safe_state: &[(String, String)],
+) -> String {
     let mut root = toml::map::Map::new();
     let mut io = toml::map::Map::new();
-    if config.drivers.len() == 1 {
-        if let Some(driver) = config.drivers.first() {
-            io.insert("driver".into(), toml::Value::String(driver.name.clone()));
-            io.insert("params".into(), driver.params.clone());
-        }
+    if let [only] = drivers
+        && only.enabled
+    {
+        io.insert("driver".into(), toml::Value::String(only.name.to_string()));
+        io.insert("params".into(), only.params.clone());
     } else {
-        let drivers = config
-            .drivers
+        let drivers = drivers
             .iter()
             .map(|driver| {
-                toml::Value::Table(toml::map::Map::from_iter([
-                    ("name".into(), toml::Value::String(driver.name.clone())),
+                let mut entry = toml::map::Map::from_iter([
+                    ("name".into(), toml::Value::String(driver.name.to_string())),
                     ("params".into(), driver.params.clone()),
-                ]))
+                ]);
+                if !driver.enabled {
+                    entry.insert("enabled".into(), toml::Value::Boolean(false));
+                }
+                toml::Value::Table(entry)
             })
             .collect::<Vec<_>>();
         io.insert("drivers".into(), toml::Value::Array(drivers));
     }
-    if !config.safe_state.is_empty() {
-        let entries = config
-            .safe_state
+    if !safe_state.is_empty() {
+        let entries = safe_state
             .iter()
             .map(|(address, value)| {
                 toml::Value::Table(toml::map::Map::from_iter([

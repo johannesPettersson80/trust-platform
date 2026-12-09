@@ -62,12 +62,17 @@ fn agent_serve_supports_lsp_diagnostics_and_format_preview() {
                 .is_some_and(|message| message.contains("UnknownSymbol"))
         })
         .expect("UnknownSymbol diagnostic");
+    // The diagnostic covers `UnknownSymbol` and not the spaces beside it (specification 14 §6.2).
+    // Line 6 begins at offset 41 (13 + 4 + 15 + 8 + 1 bytes of the lines before it), and
+    // `Counter := ` holds 11 bytes, so the name spans offsets 52 to 65, columns 12 to 25 (the
+    // column after its last letter). Checklist G483: these were 51 to 66, columns 11 to 26, the
+    // space before the name and the one after it.
     assert_eq!(unknown_symbol["line"], json!(6));
-    assert_eq!(unknown_symbol["column"], json!(11));
+    assert_eq!(unknown_symbol["column"], json!(12));
     assert_eq!(unknown_symbol["endLine"], json!(6));
-    assert_eq!(unknown_symbol["endColumn"], json!(26));
-    assert_eq!(unknown_symbol["span"]["start"], json!(51));
-    assert_eq!(unknown_symbol["span"]["end"], json!(66));
+    assert_eq!(unknown_symbol["endColumn"], json!(25));
+    assert_eq!(unknown_symbol["span"]["start"], json!(52));
+    assert_eq!(unknown_symbol["span"]["end"], json!(65));
     assert!(
         diagnostics["result"]["issues"]
             .as_array()
@@ -208,4 +213,3 @@ fn agent_serve_supports_ast_canonicalize_and_similarity() {
 
     let _ = fs::remove_dir_all(project);
 }
-

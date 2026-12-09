@@ -21,9 +21,8 @@ It teaches how a program declares alarms with the Alarm library and how the disp
 
 ## Step by step
 
-1. In the truST side panel, choose **Start from example**, then **HMI tank level**. Pick a folder under **Select
-   destination folder** and keep the name: VS Code opens the copy. In a terminal in that folder, build the
-   project and run it, and leave it running:
+1. In the truST side panel, choose **Start from example**, then **Open example** on **HMI tank level**: VS Code opens
+   your copy of it. In a terminal in that folder, build the project and run it, and leave it running:
 
     ```bash
     trust-runtime build --project .

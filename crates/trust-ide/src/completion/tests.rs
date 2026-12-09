@@ -723,4 +723,110 @@ END_PROGRAM
             assert!(!labels.iter().any(|label| label == hidden), "{hidden} offered: {labels:?}");
         }
     }
+
+    /// A program whose statements take `counter`, with `body` as its statements; `|` marks the position.
+    fn in_program(body: &str) -> String {
+        format!(
+            "PROGRAM Main\nVAR\n    counter : INT;\n    message : STRING;\n    wide : WSTRING;\nEND_VAR\n{body}\nEND_PROGRAM\n"
+        )
+    }
+
+    /// Specification 14 §6.1.3: completion offers nothing in a comment, closed or not yet closed, of every form, nor in a
+    /// pragma written in a comment. Catches the list of the code around the comment offered there (G504: the statement
+    /// list in a body, the types after a `:` in a declaration's comment, the keywords at the top level), and an OpenOT
+    /// attribute's values offered in a declaration that is commented out.
+    #[test]
+    fn completion_offers_nothing_in_a_comment() {
+        let cases = [
+            in_program("    counter := counter + 1; (* the coun|ter counts *)"),
+            // VS Code asks on the trigger character `:`, typed in the comment.
+            in_program("    (* note:| *)"),
+            // The end of a line comment is still in it.
+            in_program("    counter := 1; // note:|"),
+            in_program("    /* the coun|ter */"),
+            in_program("    (* outer (* inner *) still coun|ter *)"),
+            "PROGRAM Main\nVAR\n    counter : INT; (* unit:| *)\nEND_VAR\nEND_PROGRAM\n".to_string(),
+            "(* header coun|ter *)\nPROGRAM Main\nVAR\n    counter : INT;\nEND_VAR\nEND_PROGRAM\n".to_string(),
+            // A block comment not closed yet runs to the end of the text, here or in the middle of the program.
+            "PROGRAM Main\nVAR\n    counter : INT;\nEND_VAR\n    counter := 1;\n    (* note: coun|".to_string(),
+            in_program("    (* note: coun|\n    counter := 1;"),
+            "/* header coun|\nPROGRAM Main\nEND_PROGRAM\n".to_string(),
+            // An OpenOT attribute of a declaration that is commented out.
+            "PROGRAM Main\nVAR\n    (* level : REAL {attribute 'oot' := '|'}; *)\nEND_VAR\nEND_PROGRAM\n".to_string(),
+            "PROGRAM Main\nVAR\n    // level : REAL {attribute 'oot' := 'val|ue'};\nEND_VAR\nEND_PROGRAM\n".to_string(),
+        ];
+        for source in cases {
+            let labels = labels_at(&source);
+            assert!(
+                labels.is_empty(),
+                "offered {labels:?} in the comment of:\n{source}"
+            );
+        }
+    }
+
+    /// Specification 14 §6.1.3: a position at a comment's first character is before it, and one right after a closed
+    /// comment, or on the line after a line comment, is after it, where the statement list is offered. Catches a
+    /// comment that takes in the position just before or after it. A statement comes first in each body: in a body with
+    /// none, the position right after `END_VAR` gets the list of a VAR block, comment or not (G516).
+    #[test]
+    fn completion_beside_a_comment_offers_what_the_place_takes() {
+        for source in [
+            in_program("    counter := 1;\n    |(* note *)"),
+            in_program("    counter := 1;\n    (* note *)|"),
+            in_program("    counter := 1;\n    |// note"),
+            in_program("    counter := 1; // note:\n    |"),
+            in_program("    (* note *) counter := 1;\n    |"),
+        ] {
+            let labels = labels_at(&source);
+            assert!(
+                labels.iter().any(|label| label == "counter"),
+                "counter missing beside the comment of:\n{source}\n{labels:?}"
+            );
+        }
+    }
+
+    /// Specification 14 §6.1.3: completion offers nothing in a string literal: narrow, wide, typed, empty, with a
+    /// malformed escape, or whose closing quote is not typed yet, which runs to the end of its line. Catches the list of
+    /// the expression around the literal offered in it (G504), and a typed literal's template offered over the text
+    /// that the literal holds.
+    #[test]
+    fn completion_offers_nothing_in_a_string_literal() {
+        for source in [
+            in_program("    message := 'the coun|ter';"),
+            in_program("    wide := \"the coun|ter\";"),
+            in_program("    message := STRING#'te|xt';"),
+            in_program("    message := 'time:|';"),
+            in_program("    message := '|';"),
+            in_program("    message := 'coun|ter $Q';"),
+            in_program("    message := 'the coun|\n    counter := 1;"),
+            in_program("    message := 'time:|\n    counter := 1;"),
+            in_program("    wide := \"the coun|\n    counter := 1;"),
+            in_program("    message := 'a' + 'the coun|\n    counter := 1;"),
+        ] {
+            let labels = labels_at(&source);
+            assert!(
+                labels.is_empty(),
+                "offered {labels:?} in the string literal of:\n{source}"
+            );
+        }
+    }
+
+    /// Specification 14 §6.1.3: a position at a literal's opening quote is before it, one right after its closing quote
+    /// is after it, and the line after a literal whose closing quote is not typed is code again. Catches a literal that
+    /// takes in the position before or after it, or an unclosed literal that runs on to the next lines.
+    #[test]
+    fn completion_beside_a_string_literal_offers_what_the_place_takes() {
+        for source in [
+            in_program("    message := |'abc';"),
+            in_program("    message := 'abc'|;"),
+            in_program("    message := 'abc\n    |"),
+            in_program("    wide := \"abc\n    |"),
+        ] {
+            let labels = labels_at(&source);
+            assert!(
+                labels.iter().any(|label| label == "counter"),
+                "counter missing beside the literal of:\n{source}\n{labels:?}"
+            );
+        }
+    }
 }

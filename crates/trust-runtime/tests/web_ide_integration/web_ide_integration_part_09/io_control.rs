@@ -120,16 +120,22 @@ fn unified_shell_ide_io_config_post_writes_active_workspace_io_file() {
         .expect("session token should exist")
         .to_string();
     let headers = [("X-Trust-Ide-Session", token.as_str())];
+    // A save names the revision of io.toml that it read (specification 11, I/O configuration
+    // routes).
+    let (read_status, read) =
+        request_json("GET", &format!("{base}/api/ide/io/config"), None, &headers);
+    assert_eq!(read_status, 200, "{read}");
 
     let (save_status, save_body) = request_json(
         "POST",
         &format!("{base}/api/ide/io/config"),
         Some(json!({
+            "expected_revision": read["result"]["revision"],
             "drivers": [
                 {
                     "name": "mqtt",
                     "params": {
-                        "broker": "10.0.0.10:1883",
+                        "broker": "127.0.0.1:1890",
                         "topic_in": "factory/in",
                         "topic_out": "factory/out"
                     }
@@ -157,7 +163,7 @@ fn unified_shell_ide_io_config_post_writes_active_workspace_io_file() {
         "saved io.toml should contain mqtt driver: {io_text}"
     );
     assert!(
-        io_text.contains("broker = \"10.0.0.10:1883\""),
+        io_text.contains("broker = \"127.0.0.1:1890\""),
         "saved io.toml should contain updated broker: {io_text}"
     );
     assert!(

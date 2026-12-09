@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import changelog_fragments  # noqa: E402
+import extract_changelog_section  # noqa: E402
 
 # Every Cargo lock of the repository. Each lists the workspace crates it builds at the workspace version, and the
 # supply chain gate reads each `--locked`, so a lock left out here fails the gate on the release pull request
@@ -147,6 +148,8 @@ def bump(root: Path, old: str, new: str, day: str) -> list[str]:
     fragments = [changelog_fragments.fragment(path) for path in newest_first]
     changelog = root / "CHANGELOG.md"
     files[changelog] = changelog_fragments.gather(changelog.read_text(encoding="utf-8"), fragments, new, day)
+    # The section becomes the release's text: one that GitHub would cut is refused before anything is written.
+    extract_changelog_section.release_text(files[changelog], new, f"v{new}")
     for path, text in files.items():
         path.write_text(text, encoding="utf-8")
     for path in paths:

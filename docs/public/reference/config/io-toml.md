@@ -5,6 +5,17 @@ driven to a safe value on fault/watchdog handling.
 
 Unknown fields are rejected.
 
+The Web IDE's Hardware and Settings tabs write this file for you, as Devices &
+Connections in VS Code does. Their saves leave out a driver's empty optional
+fields, such as an MQTT driver's empty client identifier, user name and
+password (an empty password beside a user name stays, and so does an empty
+client identifier that the file already holds), and check each enabled driver
+by its own rules. A save that a rule refuses writes nothing and shows the
+driver's message, which names the driver first, such as
+`mqtt: keep_alive_s: …`. A Web IDE save does not open the files that a driver
+names, such as an MQTT driver's certificates: `trust-runtime validate` and the
+runtime's start read them where the runtime runs.
+
 ## Two Supported Shapes
 
 ### `[io]`
@@ -31,6 +42,24 @@ drivers = [
   { name = "modbus-tcp", params = { address = "127.0.0.1:1502", unit_id = 1, input_start = 0, output_start = 0, timeout_ms = 500, on_error = "fault" } },
   { name = "mqtt", params = { broker = "127.0.0.1:1883", topic_in = "trust/examples/in", topic_out = "trust/examples/out", reconnect_ms = 500, keep_alive_s = 5, allow_insecure_remote = false } }
 ]
+```
+
+Each entry takes `name`, `params` and, optionally, `enabled`. An entry with
+`enabled = false` stays in the file, but the runtime does not start that
+driver, and neither its start nor `trust-runtime validate` checks the driver's
+parameters. Devices & Connections' **Disable** writes it. An entry without
+`enabled` is enabled. A save from a runtime's Web IDE, in its Hardware or
+Settings tab, keeps each driver's `enabled`, also where the save names the
+driver by another of its names, such as `mqtt` for a stored `mqtt-tcp`. The
+standalone IDE (`trust-runtime ide serve`) does not keep it yet: its Hardware
+and Settings tabs read only the `driver` and the inline `drivers` forms, without
+`enabled`.
+
+```toml
+[[io.drivers]]
+name = "modbus-tcp"
+enabled = false
+params = { address = "192.168.10.5:502", unit_id = 3 }
 ```
 
 Selection rules:
@@ -154,6 +183,16 @@ first message, is older; use it for a topic that publishes cyclically, such as
 a heartbeat. A
 stale input, a lost or refused session and a payload that does not convert
 follow `on_error` (`fault` by default, `warn` or `ignore`).
+
+A broker that requires a login takes `username` and `password`, which are given
+together: the user name is a non-empty text without U+0000, and each is at most
+65,535 bytes. A broker that takes a user name alone gets `password = ""`, and a
+broker without a login takes neither key. Without `client_id`
+the runtime names its session itself (`trust-runtime-<process id>` on a
+computer); an empty `client_id` written in the file asks the broker to assign
+one, which a broker may refuse (MQTT 3.1.1, MQTT-3.1.3-6). A save from the
+Hardware or Settings tab keeps that empty `client_id`, and writes none for an
+empty client identifier where the file has none.
 
 Remote plaintext brokers are rejected unless `allow_insecure_remote = true` is
 set explicitly for a test or development exception. Production remote brokers

@@ -34,7 +34,7 @@ impl WebIdeState {
         content: Option<String>,
         position: Position,
         include_declaration: bool,
-    ) -> Result<Vec<IdeLocation>, IdeError> {
+    ) -> Result<Vec<IdeReference>, IdeError> {
         let normalized = normalize_source_path(path)?;
         let context = self.analysis_context(session_token, &normalized, content)?;
         let Some(file_id) = context.file_id_by_path.get(&normalized).copied() else {
@@ -64,11 +64,14 @@ impl WebIdeState {
             .collect())
     }
 
+    /// Renames the symbol at `position` of `path` to `new_name` in every source file of the
+    /// project, as the files are saved, and writes each file that changes with a new version. A
+    /// rename that the analysis refuses writes nothing and names the reason (specification 11,
+    /// 6.8.1e; specification 14, 6.4.1 "Rename Conflict Safety").
     pub fn rename_symbol(
         &self,
         session_token: &str,
         path: &str,
-        content: Option<String>,
         position: Position,
         new_name: &str,
         write_enabled: bool,
@@ -92,7 +95,8 @@ impl WebIdeState {
             &mut guard,
             session_token,
             &normalized,
-            content.as_deref(),
+            None,
+            UnreadableFile::Refuse,
         )?;
         let Some(file_id) = context.file_id_by_path.get(&normalized).copied() else {
             return Err(IdeError::new(
@@ -108,14 +112,15 @@ impl WebIdeState {
         };
         let offset = position_to_text_size(source, &position);
         let rename_result =
-            trust_ide::rename(&context.db, file_id, offset, new_name).ok_or_else(|| {
-                IdeError::new(
-                    IdeErrorKind::InvalidInput,
-                    "rename failed for current symbol",
-                )
-            })?;
+            trust_ide::rename::rename_checked(&context.db, file_id, offset, new_name)
+                .map_err(|reason| IdeError::new(IdeErrorKind::InvalidInput, reason.to_string()))?;
 
-        let mut changed = Vec::new();
+        // Every file's new text is checked before the first is written, so that a refused rename
+        // changes no file (specification 14, 6.4.1: "Rename is atomic and fail-closed"). A file
+        // whose text the rename leaves as it is, as a rename to the symbol's own name does, is not
+        // written, and only the places whose text changes count.
+        let mut planned = Vec::new();
+        let mut edit_count = 0;
         for (file_id, edits) in &rename_result.edits {
             let Some(path) = context.path_by_file_id.get(file_id) else {
                 continue;
@@ -126,6 +131,9 @@ impl WebIdeState {
                 .cloned()
                 .unwrap_or_default();
             let updated = apply_text_edits(&original, edits)?;
+            if updated == original {
+                continue;
+            }
             if updated.len() > self.limits.max_file_bytes {
                 return Err(IdeError::new(
                     IdeErrorKind::TooLarge,
@@ -136,25 +144,40 @@ impl WebIdeState {
                     ),
                 ));
             }
-            let disk_path = self.resolve_source_path(path)?;
-            std::fs::write(&disk_path, &updated).map_err(|err| {
-                IdeError::new(
-                    IdeErrorKind::Internal,
-                    format!("rename write failed: {err}"),
-                )
-            })?;
+            edit_count += edits
+                .iter()
+                .filter(|edit| {
+                    let range = usize::from(edit.range.start())..usize::from(edit.range.end());
+                    original.get(range) != Some(edit.new_text.as_str())
+                })
+                .count();
+            planned.push(RenameWrite {
+                disk_path: self.resolve_source_path(path)?,
+                path: path.clone(),
+                original,
+                updated,
+            });
+        }
+        // The files are written, and answered, in the order of their paths. Each session's analysis
+        // reads them again, also after a write that fails part of the way.
+        planned.sort_by(|a, b| a.path.cmp(&b.path));
+        guard.analysis_cache.clear();
+        write_all_or_put_back(&planned)?;
+
+        // Every file is written: each takes its new version.
+        let mut changed = Vec::new();
+        for write in planned {
             let version = {
-                let entry =
-                    guard
-                        .documents
-                        .entry(path.clone())
-                        .or_insert_with(|| IdeDocumentEntry {
-                            content: updated.clone(),
-                            version: 1,
-                            opened_by: BTreeSet::new(),
-                            last_save: None,
-                        });
-                entry.content = updated;
+                let entry = guard
+                    .documents
+                    .entry(write.path.clone())
+                    .or_insert_with(|| IdeDocumentEntry {
+                        content: write.updated.clone(),
+                        version: 1,
+                        opened_by: BTreeSet::new(),
+                        last_save: None,
+                    });
+                entry.content = write.updated;
                 entry.version = entry.version.saturating_add(1);
                 entry.version
             };
@@ -162,19 +185,17 @@ impl WebIdeState {
                 &mut guard,
                 session_token,
                 "rename_symbol_write",
-                path.as_str(),
+                write.path.as_str(),
                 now,
             );
             changed.push(IdeWriteResult {
-                path: path.clone(),
+                path: write.path,
                 version,
             });
         }
-        changed.sort_by(|a, b| a.path.cmp(&b.path));
-        guard.analysis_cache.clear();
 
         Ok(IdeRenameResult {
-            edit_count: rename_result.edit_count(),
+            edit_count,
             changed_files: changed,
         })
     }
@@ -337,7 +358,10 @@ impl WebIdeState {
         let entry = guard.analysis_cache.get_mut(session_token).ok_or_else(|| {
             IdeError::new(IdeErrorKind::Internal, "analysis cache missing for session")
         })?;
-        let active_text = entry.docs.get(&normalized).cloned().unwrap_or_default();
+        // The relevance follows the text that the request analysed: its own, or the saved one.
+        let active_text = content
+            .or_else(|| entry.docs.get(&normalized).cloned())
+            .unwrap_or_default();
         let mut result = entry
             .engine
             .completion(CompletionRequest {
@@ -349,4 +373,71 @@ impl WebIdeState {
         apply_completion_relevance_contract(&mut result, &active_text, position, limit);
         Ok(result)
     }
+
+    /// The places of `path` that name the symbol at `position`, its declaration among them, each
+    /// marked as a read or a write, in the order of the text; the session's analysis of the
+    /// project, with `content` as the text of `path` when it is given (specification 11, checklist
+    /// G505).
+    pub fn document_highlight(
+        &self,
+        session_token: &str,
+        path: &str,
+        content: Option<String>,
+        position: Position,
+    ) -> Result<Vec<DocumentHighlightItem>, IdeError> {
+        let normalized = normalize_source_path(path)?;
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| IdeError::new(IdeErrorKind::Internal, "session state lock poisoned"))?;
+        self.ensure_analysis_cache(&mut guard, session_token, &normalized, content.as_deref())?;
+        let uri = format!("memory:///{normalized}");
+        let entry = guard.analysis_cache.get_mut(session_token).ok_or_else(|| {
+            IdeError::new(IdeErrorKind::Internal, "analysis cache missing for session")
+        })?;
+        entry
+            .engine
+            .document_highlight(DocumentHighlightRequest { uri, position })
+            .map_err(map_analysis_error)
+    }
+}
+
+/// One file that a rename writes: its project path and the path on disk, its text as the analysis
+/// read it and its renamed text.
+struct RenameWrite {
+    path: String,
+    disk_path: PathBuf,
+    original: String,
+    updated: String,
+}
+
+/// Writes each of `writes` in turn. A write that fails puts back the files written before it, and
+/// the failed file if the write changed it, as they were, so that the rename changes no file
+/// (specification 14, 6.4.1: "Rename is atomic and fail-closed"); the error names the failed file
+/// and says whether every file was put back.
+fn write_all_or_put_back(writes: &[RenameWrite]) -> Result<(), IdeError> {
+    for (index, write) in writes.iter().enumerate() {
+        let Err(error) = std::fs::write(&write.disk_path, &write.updated) else {
+            continue;
+        };
+        let not_put_back: Vec<&str> = writes[..=index]
+            .iter()
+            .filter(|done| {
+                let unchanged = std::fs::read_to_string(&done.disk_path)
+                    .is_ok_and(|text| text == done.original);
+                !unchanged && std::fs::write(&done.disk_path, &done.original).is_err()
+            })
+            .map(|done| done.path.as_str())
+            .collect();
+        let outcome = if not_put_back.is_empty() {
+            "no file was changed".to_string()
+        } else {
+            format!("{} could not be put back", not_put_back.join(", "))
+        };
+        return Err(IdeError::new(
+            IdeErrorKind::Internal,
+            format!("rename write failed for {}: {error}; {outcome}", write.path),
+        ));
+    }
+    Ok(())
 }

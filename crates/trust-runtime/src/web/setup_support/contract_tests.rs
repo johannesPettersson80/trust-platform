@@ -53,6 +53,7 @@ fn driver(name: &str, params: Option<serde_json::Value>) -> IoDriverConfigReques
     IoDriverConfigRequest {
         name: name.to_string(),
         params,
+        enabled: None,
     }
 }
 
@@ -112,7 +113,7 @@ fn explicit_driver_list_takes_precedence_over_legacy_driver() {
         Some(json!({"ignored": true})),
         Some(vec![driver("first", None), driver("second", None)]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(
         configs
             .iter()
@@ -125,7 +126,7 @@ fn explicit_driver_list_takes_precedence_over_legacy_driver() {
 #[test]
 fn empty_driver_list_is_rejected_even_when_legacy_driver_exists() {
     let payload = request(Some("legacy"), None, Some(Vec::new()));
-    assert!(driver_configs_from_payload(&payload)
+    assert!(driver_configs_from_payload(&payload, &[])
         .unwrap_err()
         .to_string()
         .contains("io.drivers must contain at least one driver"));
@@ -141,7 +142,7 @@ fn driver_names_are_trimmed_and_all_entries_are_enabled() {
             driver(" simulated ", None),
         ]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(configs[0].name.as_str(), "loopback");
     assert_eq!(configs[1].name.as_str(), "simulated");
     assert!(configs.iter().all(|config| config.enabled));
@@ -154,14 +155,14 @@ fn blank_driver_name_is_rejected_with_its_index() {
         None,
         Some(vec![driver("ok", None), driver(" \t ", None)]),
     );
-    let error = driver_configs_from_payload(&payload).expect_err("blank name");
+    let error = driver_configs_from_payload(&payload, &[]).expect_err("blank name");
     assert!(error.to_string().contains("io.drivers[1].name"));
 }
 
 #[test]
 fn omitted_driver_params_default_to_empty_table() {
     let payload = request(None, None, Some(vec![driver("loopback", None)]));
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert!(configs[0].params.as_table().expect("table").is_empty());
 }
 
@@ -175,7 +176,7 @@ fn driver_params_preserve_nested_object() {
             Some(json!({"mode": "sine", "nested": {"rate": 2}})),
         )]),
     );
-    let configs = driver_configs_from_payload(&payload).expect("drivers");
+    let configs = driver_configs_from_payload(&payload, &[]).expect("drivers");
     assert_eq!(configs[0].params["mode"].as_str(), Some("sine"));
     assert_eq!(configs[0].params["nested"]["rate"].as_integer(), Some(2));
 }
@@ -184,36 +185,41 @@ fn driver_params_preserve_nested_object() {
 fn non_object_driver_params_are_rejected() {
     for params in [json!(null), json!(17), json!("text"), json!([1, 2])] {
         let payload = request(None, None, Some(vec![driver("loopback", Some(params))]));
-        assert!(driver_configs_from_payload(&payload).is_err());
+        assert!(driver_configs_from_payload(&payload, &[]).is_err());
     }
 }
 
 #[test]
 fn legacy_driver_requires_trimmed_nonempty_name() {
-    assert!(driver_configs_from_payload(&request(None, None, None)).is_err());
-    assert!(driver_configs_from_payload(&request(Some(" \t "), None, None)).is_err());
+    assert!(driver_configs_from_payload(&request(None, None, None), &[]).is_err());
+    assert!(driver_configs_from_payload(&request(Some(" \t "), None, None), &[]).is_err());
     let configs =
-        driver_configs_from_payload(&request(Some(" loopback "), None, None)).expect("driver");
+        driver_configs_from_payload(&request(Some(" loopback "), None, None), &[]).expect("driver");
     assert_eq!(configs[0].name.as_str(), "loopback");
 }
 
 #[test]
 fn legacy_driver_params_must_be_object() {
-    assert!(
-        driver_configs_from_payload(&request(Some("loopback"), Some(json!([1, 2])), None)).is_err()
-    );
+    assert!(driver_configs_from_payload(
+        &request(Some("loopback"), Some(json!([1, 2])), None),
+        &[]
+    )
+    .is_err());
 }
 
 #[test]
 fn io_toml_renderer_preserves_driver_and_safe_state_order() {
-    let configs = driver_configs_from_payload(&request(
-        None,
-        None,
-        Some(vec![driver("loopback", None), driver("simulated", None)]),
-    ))
+    let configs = driver_configs_from_payload(
+        &request(
+            None,
+            None,
+            Some(vec![driver("loopback", None), driver("simulated", None)]),
+        ),
+        &[],
+    )
     .expect("drivers");
     let text = render_io_toml(
-        configs,
+        &configs,
         vec![
             IoSafeStateEntry {
                 address: "%QX0.0".to_string(),
@@ -256,14 +262,17 @@ fn safe_state_value_projection_covers_boolean_integer_and_bit_string_widths() {
 #[test]
 fn io_response_uses_first_driver_as_legacy_projection() {
     let text = render_io_toml(
-        driver_configs_from_payload(&request(
-            None,
-            None,
-            Some(vec![
-                driver("loopback", Some(json!({"first": true}))),
-                driver("simulated", Some(json!({"second": true}))),
-            ]),
-        ))
+        &driver_configs_from_payload(
+            &request(
+                None,
+                None,
+                Some(vec![
+                    driver("loopback", Some(json!({"first": true}))),
+                    driver("simulated", Some(json!({"second": true}))),
+                ]),
+            ),
+            &[],
+        )
         .expect("drivers"),
         Vec::new(),
     );
@@ -282,7 +291,7 @@ fn io_response_uses_first_driver_as_legacy_projection() {
 fn project_io_file_takes_precedence_in_load_response() {
     let fixture = TempProject::new("load-project");
     let text = render_io_toml(
-        driver_configs_from_payload(&request(Some("loopback"), None, None)).expect("driver"),
+        &driver_configs_from_payload(&request(Some("loopback"), None, None), &[]).expect("driver"),
         Vec::new(),
     );
     fixture.write("io.toml", &text);
@@ -328,6 +337,41 @@ fn selecting_system_io_removes_a_linked_io_toml_and_never_the_file_it_leads_to()
     assert_eq!(
         std::fs::read_to_string(outside.root.join("io.toml")).expect("the outside file"),
         "[io]\ndriver = \"loopback\"\n"
+    );
+}
+
+/// The revision that the Web IDE's I/O saves name is read by the web interface's rules
+/// (specification 11, 6.9.7): a linked `io.toml` has none, and the refusal names the file and the
+/// reason. Wrong behaviour caught (G489 with G519): the revision was read through the link, so that
+/// a save at another revision was a conflict that named the revision of a file outside the project.
+#[cfg(unix)]
+#[test]
+fn an_io_revision_is_never_read_through_a_link() {
+    let fixture = TempProject::new("io-revision-link");
+    let outside = TempProject::new("io-revision-link-outside");
+    outside.write("io.toml", "[io]\ndriver = \"loopback\"\n");
+    std::os::unix::fs::symlink(outside.root.join("io.toml"), fixture.root.join("io.toml"))
+        .expect("link io.toml");
+    let error = io_config_revision(&Some(fixture.root.clone())).expect_err("linked io.toml");
+    assert_eq!(
+        error.to_string(),
+        "invalid config 'io.toml is a symbolic link'"
+    );
+}
+
+/// An `io.toml` over the file limit of 262,144 bytes has no revision either: it is refused, here at
+/// 262,145 bytes, without being read (specification 11, 6.9.7). Wrong behaviour caught (G489 with
+/// G519): the revision was read from the whole file, however large, before the configuration's
+/// read refused it.
+#[test]
+fn an_io_revision_is_never_read_from_a_file_over_the_limit() {
+    let fixture = TempProject::new("io-revision-large");
+    fixture.write("io.toml", &"#".repeat(262_145));
+    let error =
+        io_config_revision(&Some(fixture.root.clone())).expect_err("io.toml over the limit");
+    assert_eq!(
+        error.to_string(),
+        "invalid config 'io.toml exceeds the file limit (262145 > 262144 bytes)'"
     );
 }
 
@@ -500,4 +544,61 @@ fn a_source_alias_cannot_read_io_configuration() {
     );
     std::os::unix::fs::symlink("io.toml", fixture.root.join("src/alias.st")).unwrap();
     assert!(read_source_file(&fixture.root, "alias.st").is_err());
+}
+
+/// The IDE's saves of the I/O configuration at one revision that arrive together are written one at
+/// a time: in every round exactly one of them is written, each other one is a conflict, and io.toml
+/// holds the one written (specification 11, I/O configuration routes). Wrong behaviour caught (G519
+/// review): saves that read the revision before any of them wrote were all written, each over the
+/// one before.
+#[test]
+fn io_saves_at_one_revision_are_written_one_at_a_time() {
+    const SAVES: usize = 8;
+    const ROUNDS: usize = 25;
+    let fixture = TempProject::new("io-concurrent-saves");
+    fixture.write("io.toml", "[io]\ndriver = \"simulated\"\nparams = {}\n");
+    let root = Some(fixture.root.clone());
+    for round in 0..ROUNDS {
+        let revision = io_config_revision(&root).expect("revision");
+        let start = std::sync::Arc::new(std::sync::Barrier::new(SAVES));
+        let saves: Vec<_> = (0..SAVES)
+            .map(|save| {
+                let root = root.clone();
+                let start = std::sync::Arc::clone(&start);
+                let revision = revision.clone();
+                std::thread::spawn(move || {
+                    // Each save keeps a safe state at its own address, %QX<round>.<save>.
+                    let mut payload = request(None, None, Some(vec![driver("simulated", None)]));
+                    payload.safe_state = Some(vec![IoSafeStateEntry {
+                        address: format!("%QX{round}.{save}"),
+                        value: "FALSE".to_string(),
+                    }]);
+                    start.wait();
+                    save_io_config_at_revision(&root, &payload, &revision)
+                })
+            })
+            .collect();
+        let results: Vec<_> = saves
+            .into_iter()
+            .map(|save| save.join().expect("save thread"))
+            .collect();
+        let written: Vec<usize> = (0..SAVES).filter(|&save| results[save].is_ok()).collect();
+        assert_eq!(written.len(), 1, "round {round}: saves written {written:?}");
+        for (save, result) in results.iter().enumerate() {
+            if let Err(error) = result {
+                assert!(
+                    error.to_string().contains("conflict:"),
+                    "round {round}, save {save}: {error}"
+                );
+            }
+        }
+        let stored = std::fs::read_to_string(fixture.root.join("io.toml")).expect("read io.toml");
+        for save in 0..SAVES {
+            assert_eq!(
+                stored.contains(&format!("\"%QX{round}.{save}\"")),
+                save == written[0],
+                "round {round}, save {save}:\n{stored}"
+            );
+        }
+    }
 }

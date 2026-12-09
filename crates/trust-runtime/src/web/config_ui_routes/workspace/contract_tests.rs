@@ -330,6 +330,42 @@ fn validation_failure_rejects_without_changing_the_file() {
     );
 }
 
+/// A stored text that cannot be read, here one that is not UTF-8, has no revision: a write that
+/// names the empty text's revision is refused and the file stays (specification 11, I/O
+/// configuration routes). Wrong behaviour caught (G519): a file that cannot be read counted as
+/// empty, so that a write at the empty text's revision replaces it.
+#[test]
+fn a_stored_text_that_cannot_be_read_is_never_written_over() {
+    let fixture = TempWorkspace::new("unreadable-stored-text");
+    let path = fixture.root.join("io.toml");
+    let unreadable: &[u8] = b"[io]\ndriver = \"simulated\"\n# \xff\xfe not UTF-8\n";
+    std::fs::write(&path, unreadable).expect("write unreadable");
+
+    let error = write_io_config_file(&fixture.root, "[io]\n", &text_revision(""))
+        .expect_err("unreadable stored text");
+    assert!(
+        error
+            .to_string()
+            .contains("io.toml cannot be read: its text is not UTF-8"),
+        "{error}"
+    );
+    let error = write_config_file(
+        &fixture.root,
+        "io.toml",
+        "[io]\n",
+        Some(&text_revision("")),
+        accept_text,
+    )
+    .expect_err("unreadable stored text");
+    assert!(
+        error
+            .to_string()
+            .contains("io.toml cannot be read: its text is not UTF-8"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).expect("read stored"), unreadable);
+}
+
 #[test]
 fn blank_expected_revision_means_no_precondition() {
     let fixture = TempWorkspace::new("blank-revision");
@@ -487,14 +523,97 @@ fn io_text_write_restores_secrets_and_uses_raw_disk_revision() {
     let edited = io_secrets::redact(original)
         .unwrap()
         .replace("before", "after");
-    write_io_config_file(&fixture.root, &edited, Some(&revision)).unwrap();
+    let written = write_io_config_file(&fixture.root, &edited, &revision).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("secret-value"));
     assert!(saved.contains("# retained"));
     assert!(saved.contains("after"));
+    // The save gives the revision of the text on disk, with the secret, not of the text it was sent.
     let revision = text_revision(&saved);
+    assert_eq!(written, revision);
+    assert_ne!(written, text_revision(&edited));
     std::fs::write(&path, saved.replace("secret-value", "rotated-secret")).unwrap();
-    let error = write_io_config_file(&fixture.root, &edited, Some(&revision)).unwrap_err();
+    let error = write_io_config_file(&fixture.root, &edited, &revision).unwrap_err();
     assert!(error.to_string().contains("conflict:"));
     assert!(!error.to_string().contains("rotated-secret"));
+}
+
+/// A save at a stale revision is a conflict that names the current revision, even where its
+/// redacted secret cannot be restored from the text stored since, and the file stays (specification
+/// 11, I/O configuration routes). Wrong behaviour caught (G519 review): the secret was restored
+/// before the revision was checked, so such a save was refused as an invalid configuration and not
+/// as the conflict that it is.
+#[test]
+fn a_stale_io_save_is_a_conflict_even_where_its_secret_cannot_be_restored() {
+    let fixture = TempWorkspace::new("io-stale-secret");
+    let path = fixture.root.join("io.toml");
+    let read = "[io]\ndriver = \"mqtt\"\n[io.params]\nbroker = \"localhost:1883\"\npassword = \"secret-value\"\n";
+    let edited = format!(
+        "{}topic_in = \"after\"\n",
+        io_secrets::redact(read).unwrap()
+    );
+    // Another writer removes the password after the read.
+    let stored = "[io]\ndriver = \"mqtt\"\n[io.params]\nbroker = \"localhost:1883\"\n";
+    std::fs::write(&path, stored).unwrap();
+
+    let error = write_io_config_file(&fixture.root, &edited, &text_revision(read)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("conflict: {}", text_revision(stored))),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), stored);
+}
+
+/// The text of save `save` in round `round` of the test below: each differs from every other.
+fn io_save_text(round: usize, save: usize) -> String {
+    format!("[io]\ndriver = \"simulated\"\nparams = {{}}\n# round {round}, save {save}\n")
+}
+
+/// Saves at one revision that arrive together are written one at a time: in every round exactly
+/// one of them is written, each other one is a conflict, and the file holds the one written
+/// (specification 11, I/O configuration routes). Wrong behaviour caught (G519 review): saves that
+/// read the stored text before any of them wrote were all written, each over the one before.
+#[test]
+fn io_saves_at_one_revision_are_written_one_at_a_time() {
+    const SAVES: usize = 8;
+    const ROUNDS: usize = 25;
+    let fixture = TempWorkspace::new("io-concurrent-saves");
+    let root = std::sync::Arc::new(fixture.root.clone());
+    let path = fixture.root.join("io.toml");
+    std::fs::write(&path, "[io]\ndriver = \"simulated\"\nparams = {}\n").unwrap();
+    for round in 0..ROUNDS {
+        let revision = text_revision(&std::fs::read_to_string(&path).unwrap());
+        let start = std::sync::Arc::new(std::sync::Barrier::new(SAVES));
+        let saves: Vec<_> = (0..SAVES)
+            .map(|save| {
+                let root = std::sync::Arc::clone(&root);
+                let start = std::sync::Arc::clone(&start);
+                let revision = revision.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    write_io_config_file(&root, &io_save_text(round, save), &revision)
+                })
+            })
+            .collect();
+        let results: Vec<_> = saves
+            .into_iter()
+            .map(|save| save.join().expect("save thread"))
+            .collect();
+        let written: Vec<usize> = (0..SAVES).filter(|&save| results[save].is_ok()).collect();
+        assert_eq!(written.len(), 1, "round {round}: saves written {written:?}");
+        for (save, result) in results.iter().enumerate() {
+            if let Err(error) = result {
+                assert!(
+                    error.to_string().contains("conflict:"),
+                    "round {round}, save {save}: {error}"
+                );
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            io_save_text(round, written[0])
+        );
+    }
 }

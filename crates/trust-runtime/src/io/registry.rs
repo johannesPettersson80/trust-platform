@@ -141,6 +141,15 @@ impl IoDriverRegistry {
         }
     }
 
+    /// The canonical name of the driver that `driver` names, read as every lookup of the registry
+    /// reads it: without surrounding spaces, ASCII-case-insensitively and with an alias resolved,
+    /// so `" MQTT-TCP"` gives `mqtt`. `None` where it names no registered driver.
+    pub(crate) fn canonical_name(&self, driver: &str) -> Option<SmolStr> {
+        self.entries
+            .get(&normalize_name(SmolStr::new(driver)))
+            .map(|entry| entry.canonical.clone())
+    }
+
     pub fn validate(&self, driver: &str, params: &toml::Value) -> Result<(), RuntimeError> {
         if is_none_driver(driver) {
             return Ok(());
@@ -153,6 +162,37 @@ impl IoDriverRegistry {
                 RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
             })?;
         (entry.validate)(params)
+    }
+
+    /// Checks `params` by the rules of the driver `driver` as [`IoDriverRegistry::validate`] does,
+    /// but opens no file that they name, as a chip reads them: the runtime reads an MQTT driver's
+    /// TLS files where it runs, with paths that may be relative to the folder it runs in
+    /// (specification 11, I/O configuration routes). Every other driver's check opens nothing.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported io.driver '<driver>'`, and the driver's refusal of `params`, which names the
+    /// driver first ([`named_refusal`]).
+    pub(crate) fn validate_text(
+        &self,
+        driver: &str,
+        params: &toml::Value,
+    ) -> Result<(), RuntimeError> {
+        if is_none_driver(driver) {
+            return Ok(());
+        }
+        let entry = self
+            .entries
+            .get(&normalize_name(SmolStr::new(driver)))
+            .ok_or_else(|| {
+                RuntimeError::InvalidConfig(format!("unsupported io.driver '{driver}'").into())
+            })?;
+        let checked = if entry.canonical == "mqtt" {
+            MqttIoDriver::read_params(params).map(drop)
+        } else {
+            (entry.validate)(params)
+        };
+        checked.map_err(|error| named_refusal(&entry.canonical, error))
     }
 
     pub fn build(
@@ -497,6 +537,19 @@ fn params_json(value: &toml::Value, key: &str) -> Result<serde_json::Value, Stri
 /// The refusal of the parameters of the driver `driver`: its name and `reason`.
 fn params_refused(driver: &str, reason: &dyn Display) -> RuntimeError {
     RuntimeError::InvalidConfig(format!("{driver}: {reason}").into())
+}
+
+/// `error`, a refusal of the parameters of the driver `canonical`, as `<driver>: <reason>`
+/// ([`params_refused`]): a refusal that does not name its driver first gets the driver's name in
+/// front, so that a save of several drivers says which one is refused (specification 11, I/O
+/// configuration routes).
+fn named_refusal(canonical: &str, error: RuntimeError) -> RuntimeError {
+    match error {
+        RuntimeError::InvalidConfig(text) if !text.starts_with(&format!("{canonical}: ")) => {
+            params_refused(canonical, &text)
+        }
+        other => other,
+    }
 }
 
 #[cfg(test)]

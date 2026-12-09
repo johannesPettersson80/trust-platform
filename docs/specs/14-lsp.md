@@ -210,6 +210,26 @@ before it (a variable's line, a POU's first line), nor the `VAR` locals of a POU
 `{attribute 'hide_all_locals'}`. Code may still name them, as the vendor's help says ("without restricting the
 access"), and every other service treats them as before.
 
+##### 6.1.3 Comments and String Literals
+
+Completion offers nothing in a comment or in a string literal. A comment has no syntactic or semantic significance in
+the program (IEC 61131-3 Ed.3 §6.1.5), and the characters of a string literal are its value (§6.3.3), so neither holds
+code to complete. Editors still ask there: VS Code on the trigger characters of §6.1.1 and on Ctrl+Space, the Web IDE
+as the user types. A pragma written inside a comment, such as the OpenOT attribute of a declaration that is commented
+out, is comment text and gets no item either. The quoted values inside an OpenOT attribute pragma are pragma text, not
+string literals, and offer the documented values (§6.6.6).
+
+- A line comment runs to the end of its line, so a position at its end is still in it.
+- A block comment that is not closed yet, as while it is typed, runs to the end of the text.
+- A string literal whose closing quote is not typed yet runs to the end of its line. The lexer ends every string
+  literal at the end of its line, and a line break in a string's value is written `$N` or `$L` (IEC 61131-3 Ed.3
+  Table 7).
+- A position at the first character of a comment or a literal is before it. A position right after a closed comment or
+  literal is after it, and completion there offers what the place takes.
+
+(8 December 2026, checklist G504: completion in a comment or a string offered what the code around it takes, such as
+the statement list.)
+
 #### 6.2 Diagnostics
 
 Diagnostics are delivered via both push (`textDocument/publishDiagnostics`) and pull (`textDocument/diagnostic`, `workspace/diagnostic`) APIs. Pull diagnostics return stable `resultId` values derived from content + diagnostic hashes, allowing unchanged responses when the client supplies the previous ID. On configuration/profile changes or workspace file updates, the server requests a refresh (`workspace/diagnostic/refresh`) when supported.
@@ -218,6 +238,15 @@ A workspace report (`workspace/diagnostic`) names each file of the analysis whos
 Warning diagnostics can be filtered via `[diagnostics]` configuration; rule packs can preconfigure defaults and severity overrides can promote warning codes to errors. Vendor profiles may adjust defaults to mirror tooling expectations (e.g., CASE/implicit conversion warnings per IEC 61131-3 Ed.3 §7.3.3.3.3 and §6.4.2).
 Project configuration diagnostics are reported for `trust-lsp.toml` to flag library dependency issues (missing libraries or version mismatches).
 External diagnostics can be merged from `[diagnostics].external_paths` JSON files, and optional fix payloads are exposed as quick-fix code actions.
+
+A diagnostic's range covers the code that it names, from that code's first token to its last,
+and never the whitespace, comment or pragma beside it: `undefined identifier 'Missing'` in
+`copied := Missing;` covers `Missing`. The editor marks that code, and a build or a check reports
+the line and column where it begins (specification 11 §6.8.1d). A range that holds no code, such
+as the empty range of a syntax error at the end of the text, stays as it is. (7 December 2026,
+checklist G483: a diagnostic took the range of the syntax node that it names, which holds the
+whitespace around the node's tokens, so a build reported the column of the space or the line end
+before the code.)
 
 ##### 6.2.1 Syntax Errors
 

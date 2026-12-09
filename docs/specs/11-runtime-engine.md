@@ -491,6 +491,11 @@ pub trait IoDriver: Send {
 
 Multiple drivers may be composed (e.g., fieldbus + simulated I/O). The resource scheduler owns the driver(s) and invokes them at cycle boundaries.
 
+An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
+configured, but the runtime does not start it, and neither its start nor
+`trust-runtime validate` checks the driver's parameters. An entry without
+`enabled` is enabled. The `driver` and `params` form names one enabled driver.
+
 Composed drivers retain their configured order. On a successful boundary, each
 driver reached by the composition receives exactly one input-read attempt
 before task execution and one output-write attempt after task execution. An
@@ -4278,9 +4283,20 @@ exposes length when present and null length when absent. Enum-like values use
 the same canonical lowercase or snake-case spelling accepted by configuration:
 watchdog actions, fault policy, retain mode, control mode, mesh role,
 runtime-cloud profile/transport, realtime scheduler, and execution backend.
-Derived startup/backend-source, simulation, observability, and credential
-presence fields are read-only observations rather than implicit authorization
-for `config.set`.
+Derived startup/backend-source, simulation, observability, served web address,
+and credential presence fields are read-only observations rather than implicit
+authorization for `config.set`.
+
+`web.url` is the URL at which the runtime serves its web interface, recorded
+when the web listener binds: the bound address (with a configured port 0, the
+port the operating system chose) after `https://` when the listener uses TLS and
+`http://` otherwise, with `localhost` for the unspecified IPv4 address `0.0.0.0`
+and an IPv6 address in brackets. It is null while no web listener is bound. A
+`config.set` of the `web.*` keys takes effect at the next start, so it does not
+change `web.url`, and `config.set` rejects `web.url` as an unknown key.
+(7 December 2026, checklist G484: the terminal console showed the configured
+`web.listen` as the web address, which names port 0 and `http` for a listener
+that serves another port or `https`.)
 
 `log.level` takes the level names of the configuration, `error`, `warn` or
 `warning`, `info`, `debug` and `trace`, trimmed and in any ASCII case, and
@@ -4619,6 +4635,15 @@ Response projection has closed fallback behavior:
 - settings require a result object and use the documented runtime defaults.
   Negative or unrepresentable cycle intervals and simulation scales are
   rejected as absent and defaulted rather than narrowed.
+
+The status panel's `Web` line and the `/status` answer show the `web.url` that
+`config.get` reports, the address that the runtime serves. Without one they show
+`disabled` when `web.enabled` is false or absent, as for a device without an
+operating system, which has no `web.*` keys (specification 34 TARGET-07), and
+otherwise the configured `web.listen` followed by `(configured)`, so that an
+address that no listener serves never passes for the web interface's URL. The
+settings menu's `Web listen` entry keeps the configured value, which is the one
+it changes.
 
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
@@ -5466,8 +5491,9 @@ configured value. Before the listener is bound, `address` is the configured
 `listen`. One answer never mixes the two: an answer that reports the endpoint
 `connected` names the bound address, even when the listener binds while the
 answer is being built. The `Open:` line of the start-up banner that
-`trust-runtime play` prints names the same bound address. A client that
-configured port 0 finds the web interface through the `fleet.topology` request.
+`trust-runtime play` prints names the same bound address, as the URL that
+`config.get` reports as `web.url`. A client that configured port 0 finds the web
+interface through the `fleet.topology` request or `config.get`.
 
 ###### Service clients
 
@@ -6727,6 +6753,91 @@ Frontend telemetry updates the same health snapshot; collaborative-presence
 functionality that is not implemented is reported explicitly as out of scope,
 not as an active collaboration session.
 
+The IDE in the browser takes its diagnostics, hover, completion, document
+highlights, go to definition and references from the runtime: `POST
+/api/ide/diagnostics`, `/api/ide/hover`, `/api/ide/completion`,
+`/api/ide/document-highlight`, `/api/ide/definition` and
+`/api/ide/references`. Each takes the open file's `path` and its text as the
+editor holds it, saved or not, as `content`, and, but for diagnostics, a
+`position`; the runtime analyses that text with the other source files of the
+project as they are saved, open in a tab or not, whatever text an earlier
+request carried for them. Such a request writes nothing: the version that the
+file's next save carries stays the one that the editor read. A position counts
+its line from 0 and its character in UTF-16 code units, as the editor does
+(specification 14, 7.6.2). The analysis takes the language rules that the
+project's `vendor_profile` selects, as the project's build does (specification
+14, 7.6). A source file of the project that the runtime cannot read, one over
+the file limit or not UTF-8, is left out of these analyses, and a request for
+that file itself is refused as its read is, `too_large` or `not_found`; a
+rename, which must change every file that names the symbol, is refused while
+such a file exists, with an error that names the file and why it cannot be
+read. The IDE has one of these requests under way at a time, since the runtime
+answers them one after another and admits only four requests with a body at
+once, saves and formats among them (section 6.9.7); a request that still waits
+when a newer one of its kind for the same file comes is not sent, and the
+newer one's answer serves both. A document highlight names a place of the open
+file that names the symbol at the position, and its access, `write` or `read`;
+a reference names its file, its range and `is_write` (specification 14,
+6.3.2).
+(7 December 2026, checklist G505: the browser asked an analysis engine of its
+own, compiled to WebAssembly, which no released runtime carried, so a released
+IDE had none of these features; where the engine was present, it knew only the
+files open in tabs. The runtime's routes recorded a request's text as the
+file's, so that the next save was refused as a conflict, and kept it for the
+analysis of the other files; and the IDE sent a completion request for each
+letter typed, so that a format or a save sent meanwhile could be refused as
+busy. The runtime also counted a position's characters in Unicode scalars, so
+that each character after one outside the Basic Multilingual Plane was one
+place off; its analysis for diagnostics, hover, completion and highlights took
+the IEC rules whatever the project's `vendor_profile`; and one file over the
+file limit stopped go to definition and references in the whole project.)
+
+Rename symbol runs on the saved files, as a task does (the task contract
+below). The browser first saves each open tab that holds unsaved changes, and
+sends `POST /api/ide/rename` the open file's `path`, the `position` of the
+symbol, its `new_name`, and, as `unsaved`, the text of each tab that still
+holds unsaved changes, `[{path, content}]`. The IDE server checks the session
+first, and then renames nothing while the text of one of those tabs is not its
+file's text: it answers 409 with the error
+
+`<n> open tab(s) hold(s) changes that are not saved: <path>, ...; Rename symbol runs on the saved files, so save or undo them first`
+
+as a task's request gets it. Otherwise it renames the symbol in every source
+file of the project that names it, open in a tab or not. It checks each
+changed file's new text before it writes the first: a rename that would make a
+file larger than the IDE's file limit answers `too_large` and writes nothing.
+A file whose text the rename leaves as it is, as a rename to the spelling that
+it already has does (IEC 61131-3 Ed.3 6.1.2: the case of letters is not
+significant in identifiers), is not written, and `edit_count` counts the
+places whose text changes. It writes each file that changes, in the order of
+the paths, and only when every write has succeeded does each written file take
+a new version; the answer is `edit_count` and, for each written file, its
+`path` and `version`, sorted by path. A write that fails puts back the files
+written before it, and the failed file if the write changed it, as they were,
+and answers `internal` with the error `rename write failed for <path>:
+<reason>; no file was changed`, or `...; <paths> could not be put back` when a
+file could not be put back. A rename that the analysis refuses writes nothing
+and answers `invalid_input` with the reason that the language service names
+(specification 14, 6.4.1 "Rename Conflict Safety"): no symbol at the position,
+a name that is not an IEC identifier or is reserved, or a name that another
+declaration of the scope already has or that would make a reference name
+another symbol. While the rename is under way the editor takes no keys; then
+each open tab of a written file shows the file's new text and version, so that
+its next save is taken. A tab that holds keys typed meanwhile in another tab
+keeps them, and its next save meets the rename's write as a conflict. The
+browser waits up to 30 seconds for the answer, as the rename reads and may
+write every source file. A rename that gets no answer, because the time ran
+out or the link was lost, may have been carried out: each open tab of a source
+file that holds no unsaved changes then shows its file as the runtime holds
+it, with its version. The status line names a tab whose file could not be read
+again. The browser has no analysis engine of its own. (7 December 2026,
+checklist G505b: the browser renamed with an analysis engine of its own,
+compiled to WebAssembly, which no released runtime carried, and changed only
+the open tabs, so that the files that no tab held kept the old name. The
+runtime's own rename route, which the browser did not use, left the files
+before a failed write renamed, and wrote, with new versions, the files whose
+text it left as it was.)
+
 Workspace path normalization trims outer whitespace, removes `.` components,
 uses `/` in returned paths, and rejects an empty non-root path, absolute or
 rooted input, every `..` component, and every component beginning with `.`.
@@ -6933,6 +7044,15 @@ formatted` or `Format skipped: <path> is no longer the active tab`. (7 December
 after a switch of tabs it replaced the text of the other tab, whose next save
 wrote it to that tab's file.)
 
+The IDE has a light and a dark theme, which the `Dark mode` and `Light mode`
+button and the command `Toggle dark/light mode` switch. In both, every entry of
+the completion list, the selected one too, reads: its label and the characters
+of it that match the typed text stand at a contrast of at least 4.5:1 against
+the entry's background (WCAG 2.2, success criterion 1.4.3). (7 December 2026,
+checklist G493: in the light theme the selected entry showed white text and
+light-blue matches on a light teal background, and in the dark theme the
+matches stood at 4.1:1 on the list and 2.8:1 on the selection.)
+
 A letter, digit, `_` or `.` typed in a Structured Text editor opens the
 completion list shortly after the key, and only while that editor still has the
 keyboard. The completion never takes the keyboard: keys typed meanwhile in the
@@ -6959,6 +7079,14 @@ expandable buttons with accurate `aria-expanded` state. Hydrated I/O and
 runtime communication drivers appear as labeled cards. Expanding and
 collapsing the driver region updates both the visible region and the
 controlling button's `aria-expanded` value.
+
+Hardware's inspector starts closed, so the communication graph takes the
+tab's width. Double-clicking a node in the graph opens the inspector with that
+node's details. While the graph shows runtimes and their endpoints it does not
+draw the modules: while the inspector is open, a click on the graph's
+background lists them, and choosing one shows that module's editor. (7 December
+2026, checklist G497: nothing opened the inspector, since its toggle button
+had left the page, so no node's details and no module's editor could be shown.)
 
 Hardware-tab activation and route changes remain browser-responsive while the
 communication graph is laid out. Canvas relayout requests made before the next
@@ -6993,7 +7121,10 @@ and normalized before any write. Saves are serialized in user-action order,
 use the current revision/version precondition, and dispatch the matching
 runtime- or I/O-config-updated event only after a successful write. A parse,
 authorization, conflict, transport, or backend failure is shown as a failure
-and must not be reported as saved.
+and must not be reported as saved. After a save of its canvas or of a
+communication link fails, Hardware reads the runtime and I/O configuration
+again, so that it shows what is stored and its next save names the stored
+version.
 
 A communication link's **Edit Link** action opens the inspector with that
 link's editor. The editor's **Save** and **Delete Link**, and the creation of a
@@ -8358,6 +8489,102 @@ are based on the original stored text, so even a secret-only concurrent change
 causes a stale-write conflict. Invalid configuration responses must not echo
 source snippets containing credentials. A proxy must project successful remote
 I/O responses and must not forward arbitrary remote error text.
+
+A save through the Web IDE's I/O configuration routes names the revision of
+`io.toml` that its caller read, as the hardware and settings interaction
+contract requires. `GET /api/ide/io/config` gives it as `revision`, as `GET
+/api/config-ui/io/config` does: the lowercase hexadecimal SHA-256 of the stored
+text, or of the empty text where the project has no `io.toml`. `POST
+/api/ide/io/config` and `POST /api/config-ui/io/config` require
+`expected_revision` and write only while the stored text still has that
+revision. A request that names no revision is refused as malformed (400), and
+one whose revision is stale is refused as a conflict (409) that names the
+current revision, so a client that could not read the configuration never saves
+one over it. The revision is checked before the save's redacted secrets are
+restored from the stored text, so a stale save is a conflict even where they
+could no longer be restored. Saves of one runtime's `io.toml` are made one at a
+time, so of two saves that name the same revision only the first is written. A
+successful save gives the revision that it wrote. Settings and Hardware send the
+revision that they read and keep the one that a save gives. Hardware's canvas
+and its link editor each keep the revision of the copy that they edit: a save
+from the canvas leaves the link editor's revision as it was, so a later link
+save, whose copy lacks the canvas's change, is refused as a conflict rather
+than written over it. After a save that failed or got no answer, Settings reads
+the configuration again before its next save, and Hardware reads it again at
+once, so that its canvas shows what is stored. After another tab saves the
+configuration, Settings reads it again before it is next shown and before its
+next save. A file that is there but cannot be read, or that a read refuses by
+the rules above, as a symbolic link or a file over the IDE's file limit, has no
+revision: a read is refused, and no save replaces it. (8
+December 2026, checklist G519: the IDE's route took no revision and config-ui's
+skipped the check when a request named none, so where Settings or Hardware could
+not read the configuration, as when the runtime was busy, a save replaced
+`io.toml` with a default and the one value changed, which lost the other
+drivers and the safe state.)
+
+Every save of the I/O configuration through these routes (`POST
+/api/io/config`, `POST /api/ide/io/config`, the runtime-cloud I/O saves and
+`POST /api/config-ui/io/config`) writes only a configuration whose drivers the
+runtime accepts, and applies each driver as a connection form (`comm.apply`)
+does. A driver's empty optional values are left out: `client_id`, `username`,
+`password`, `tls_ca_path`, `tls_client_cert_path`, `tls_client_key_path`,
+`auth_token`, `host_group`, `note`, `vendor_name`, `product_code` and
+`revision`, each where its value is a blank string, but a `password` only where
+no `username` is given: beside a username the empty password is the password
+(specification 32 §3). An empty `client_id` stays where the stored driver that
+the save replaces, the one at the same position with the same name, holds
+`client_id = ""`: that value asks the broker for an identifier (specification
+32 §3), and a form cannot show it apart from a field left empty, so a save
+keeps it. The empty fields of the Hardware and Settings forms therefore write
+nothing new. An MQTT driver's authentication context is compared as the save
+writes it: a form's empty value, or one that an older save stored, is no
+change. Each enabled driver's parameters are then checked by the driver's own
+rules (section 6.5; specification 32 §2 for MQTT). A save that a rule refuses
+writes nothing and is refused as invalid (400) with the first refusal, which
+names the driver first, `<driver>: <reason>`, as `mqtt: keep_alive_s: must be
+at most 65535`. A proxy takes a remote runtime's refusal of the configuration,
+answered 400, or 200 by a runtime from before this rule, as a rejected
+configuration. The check reads the parameters as a chip does and
+opens no file that they name. The runtime reads an MQTT driver's TLS files where
+it runs, so `trust-runtime validate` and the driver's start report a file that
+cannot be read. A marker that stands for an empty stored secret keeps no
+credential, so it needs no unchanged authentication context; the stored empty
+value that it restores is then left out with the other empty values. (8 December
+2026, checklist G527: Hardware wrote an MQTT driver's empty `username` and
+`password`, which the driver's rules refuse, so `trust-runtime validate` refused
+the project, and every later save that kept the redacted password was refused as
+a changed authentication context. Its review found that Hardware's empty
+`client_id` then counted as a changed client identifier, so a driver with
+credentials could not be saved, that leaving out every empty `client_id` turned
+a broker's identifier into the runtime's own, that `POST /api/io/config`
+answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
+name their driver.)
+
+A save through the routes that take the configuration as structured drivers
+(`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
+saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
+disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
+gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
+runtime's answer as it gives it, so a driver of a runtime that gives no
+`enabled` has none. A driver of a save that names `enabled` is written as it
+names it. A driver that names none keeps the `enabled` of its stored driver: the
+stored driver of the same driver, its name read as the driver registry reads it
+(without surrounding spaces, ASCII-case-insensitively and with an alias
+resolved, so a stored `mqtt-tcp` is a form's `mqtt`), at the same place among
+the stored drivers of that driver, the first with the first. A save in the
+`driver` and `params` form pairs its one driver in the same way. A driver
+without a stored driver is new, and enabled. A disabled driver is written as an
+`[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
+driver is written in the `driver` and `params` form. Only enabled drivers are
+checked by their rules, as above. The text route `POST /api/config-ui/io/config`
+writes the drivers that its text holds, so its saves keep an `enabled` where the
+text holds one; the standalone IDE's Settings and Hardware, which build that
+text, read only the `driver` and the inline `drivers` forms, without `enabled`,
+and do not keep it yet (checklist G529b). (8 December 2026, checklist G529: a
+read gave no `enabled` and every save wrote each driver enabled, so a save from
+Hardware or Settings started a disabled driver at the runtime's next start. Its
+review found that a driver saved under an alias of its stored name counted as a
+new driver, and so came back enabled.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

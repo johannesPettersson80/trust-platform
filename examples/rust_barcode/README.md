@@ -24,7 +24,7 @@ stopping the scan.
 The values below are those of the program run scan by scan: the test
 `crates/trust-runtime/tests/example_rust_barcode.rs` checks them.
 
-1. In the truST view, choose **Start from example**, pick **Rust barcode reader** and open the copy.
+1. In the truST view, choose **Start from example**, then **Open example** on **Rust barcode reader**.
 2. Open `rust/src/lib.rs`. `GS1_LABEL` takes `code`, the scanner's text, and gives `gtin`, `batch`,
    `expiry`, `gtin_ok` and `error`. Its `parse` reads the label's fields in any order: `01` and the
    GTIN's 14 digits, `17` and the expiry date as YYMMDD, `10` and the batch, up to 20 characters.

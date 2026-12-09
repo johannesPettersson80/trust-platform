@@ -566,13 +566,12 @@ pub fn run_runtime(
     }
 
     if show_banner {
-        // The address the web server bound: with a configured port 0, the port it was given.
-        let web_url = web_server
-            .as_ref()
-            .map(|server| format_web_url(server.listen.as_str(), web_config.tls));
+        // The URL the web server serves, as `config.get` reports it: with a configured port 0, the
+        // port it was given.
+        let web_url = web_server.as_ref().map(|server| server.url.as_str());
         print_trust_banner(
             bundle.as_ref(),
-            web_url.as_deref(),
+            web_url,
             simulation_enabled,
             simulation_time_scale,
             backend_source,

@@ -228,7 +228,11 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 (* The position from which MC_MoveRelative and MC_MoveContinuousRelative count their distance, both
-   when their block starts them and when the kernel runs them released: the actual position. *)
+   when their block starts them and when the kernel runs them released: PLCopen's set position at the
+   time of the execution (Part 1 v2.0 §3.6), which for the virtual axis is its actual position. The
+   virtual axis has no following error and moves at a move's end, so while a move is under way it
+   stands where that move began; the set position that the kernel reports holds the move's target
+   from the move's start (docs/PLCOPEN_DECISIONS.md, 2026-12-07). *)
 TRUST_MOTION_RelativeMoveReference := g_trust_motion_actual_position[AxisIndex];
 END_FUNCTION
 
@@ -237,8 +241,14 @@ VAR_INPUT
     AxisIndex : UINT;
 END_VAR
 (* The position from which MC_MoveAdditive counts its distance, both when its block starts it and
-   when the kernel runs it released: the commanded position. *)
-TRUST_MOTION_AdditiveMoveReference := g_trust_motion_commanded_position[AxisIndex];
+   when the kernel runs it released: the most recent commanded position, the last target whether the
+   axis reached it or not, and in ContinuousMotion the position from which MC_MoveRelative counts
+   (PLCopen Part 1 v2.0 §3.7; docs/PLCOPEN_DECISIONS.md, 2026-12-07). *)
+IF g_trust_motion_state[AxisIndex] = MC_AXIS_STATUS#mcContinuousMotion THEN
+    TRUST_MOTION_AdditiveMoveReference := TRUST_MOTION_RelativeMoveReference(AxisIndex := AxisIndex);
+ELSE
+    TRUST_MOTION_AdditiveMoveReference := g_trust_motion_commanded_position[AxisIndex];
+END_IF;
 END_FUNCTION
 
 FUNCTION TRUST_MOTION_RunReleasedCommand : BOOL
@@ -335,5 +345,39 @@ IF CommandID <> UINT#0 THEN
         g_trust_motion_queue1_released[AxisIndex] := TRUE;
         TRUST_MOTION_ReleaseCommand := TRUE;
     END_IF;
+END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_MOTION_PromoteBlockAxes : BOOL
+VAR_INPUT
+    AxisIndex : UINT; (* the axis of the block's call *)
+    CommandAxisIndex : UINT; (* the axis of the command that the block reports *)
+    CommandID : UINT; (* that command, UINT#0 for none *)
+END_VAR
+(* A block starts the commands buffered on the axis of its call, and on the axis of the command that
+   it reports: a command keeps the axis of its Execute, also when the block's Axis input changes while
+   the command waits or runs (docs/PLCOPEN_DECISIONS.md, G479). *)
+TRUST_MOTION_PromoteBlockAxes := TRUST_MOTION_PromoteQueuedCommand(AxisIndex := AxisIndex);
+IF (CommandID <> UINT#0) AND (CommandAxisIndex <> AxisIndex) THEN
+    TRUST_MOTION_PromoteQueuedCommand(AxisIndex := CommandAxisIndex);
+END_IF;
+END_FUNCTION
+
+FUNCTION TRUST_MOTION_FollowsOtherAxis : BOOL
+VAR_INPUT
+    AxisIndex : UINT; (* the axis of the block's new Execute *)
+    CommandAxisIndex : UINT; (* the axis of the block's previous command *)
+    CommandID : UINT; (* the block's previous command, UINT#0 for none *)
+END_VAR
+(* Whether a block that gets a new Execute on the axis AxisIndex still follows a command on another
+   axis: its previous command, active or buffered there. The block refuses that Execute with
+   mcERR_AxisChanged (16#0106, docs/PLCOPEN_DECISIONS.md, G479), as CODESYS SoftMotion refuses it with
+   SMC_AXIS_REF_CHANGED_DURING_OPERATION ("AXIS_REF variable has been exchanged while the module was
+   active") and Beckhoff with its diagnosis 44001, and it releases that command, which runs on there,
+   as at any refused Execute. A command that has ended, or that an abort has ended, holds no block. *)
+TRUST_MOTION_FollowsOtherAxis := FALSE;
+IF (CommandID <> UINT#0) AND (CommandAxisIndex <> AxisIndex) THEN
+    TRUST_MOTION_FollowsOtherAxis := (g_trust_motion_active_command_id[CommandAxisIndex] = CommandID) OR
+        TRUST_MOTION_CommandIsQueued(AxisIndex := CommandAxisIndex, CommandID := CommandID);
 END_IF;
 END_FUNCTION

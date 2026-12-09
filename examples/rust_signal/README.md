@@ -23,8 +23,8 @@ why loops, arrays and bit operations are plainer in Rust.
 The values below are those of the program run scan by scan: the test
 `crates/trust-runtime/tests/example_rust_signal.rs` checks them.
 
-1. In the truST view, choose **Start from example**, pick **Rust signal filter and CRC** and open the
-   copy.
+1. In the truST view, choose **Start from example**, then **Open example** on **Rust signal filter
+   and CRC**.
 2. Open `rust/src/lib.rs`. `MEDIAN5` keeps the last five readings of `x` in a ring and gives their
    median, `y`, and their average, `mean`. `MODBUS_CRC` works out the CRC of a frame's bytes and
    compares it with the frame's last two.

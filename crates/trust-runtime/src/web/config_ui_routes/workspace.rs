@@ -288,13 +288,6 @@ pub(super) fn delete_workspace_runtime(
     }))
 }
 
-pub(super) fn text_revision(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    let digest = hasher.finalize();
-    hex::encode(digest)
-}
-
 pub(super) fn atomic_write_text(path: &Path, text: &str) -> Result<(), RuntimeError> {
     let parent = path.parent().ok_or_else(|| {
         RuntimeError::InvalidConfig(
@@ -338,20 +331,28 @@ pub(super) fn read_runtime_toml(runtime_root: &Path) -> Result<String, RuntimeEr
         .ok_or_else(|| RuntimeError::InvalidConfig("runtime.toml does not exist".into()))
 }
 
-/// Writes `text` as the runtime project's `io.toml`, with the stored secrets that it names by the
-/// marker restored (specification 11, 6.9.7).
+/// Writes `text` as the runtime project's `io.toml` while its stored text, read by the web
+/// interface's rules, still has `expected_revision`, with its redacted secrets restored from the
+/// stored text, and gives the written text's revision (specification 11, 6.9.7 and I/O
+/// configuration routes). The revision is checked first: a save at a stale revision is a conflict,
+/// even where its secrets cannot be restored from the text stored since. Each driver is then
+/// applied as a connection form applies it: without its empty optional values, and checked by its
+/// own rules, so that nothing the runtime refuses is written.
 pub(super) fn write_io_config_file(
     runtime_root: &Path,
     text: &str,
-    expected_revision: Option<&str>,
+    expected_revision: &str,
 ) -> Result<String, RuntimeError> {
+    let _serialized = io_config_saves();
     let stored = project_files::read_project_text(runtime_root, "io.toml")?.unwrap_or_default();
+    check_revision(&stored, Some(expected_revision))?;
     let restored = io_secrets::restore(text, &stored)?;
+    let applied = io_form_save::apply_text(&restored, &stored)?;
     write_config_file(
         runtime_root,
         "io.toml",
-        &restored,
-        expected_revision,
+        &applied,
+        Some(expected_revision),
         |_| Ok(()),
     )
 }
@@ -367,7 +368,17 @@ pub(super) fn write_config_file(
     validator: fn(&str) -> Result<(), RuntimeError>,
 ) -> Result<String, RuntimeError> {
     let current_text = project_files::read_project_text(runtime_root, name)?.unwrap_or_default();
-    let current_revision = text_revision(current_text.as_str());
+    check_revision(&current_text, expected_revision)?;
+    project_files::check_written_size(name, text)?;
+    validator(text)?;
+    atomic_write_text(&runtime_root.join(name), text)?;
+    Ok(text_revision(text))
+}
+
+/// Refuses a write whose expected revision is not the revision of `current_text`, as a conflict
+/// that names the current revision. A blank or absent expected revision is not checked.
+fn check_revision(current_text: &str, expected_revision: Option<&str>) -> Result<(), RuntimeError> {
+    let current_revision = text_revision(current_text);
     if let Some(expected) = expected_revision
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -377,10 +388,7 @@ pub(super) fn write_config_file(
             format!("conflict: {current_revision}").into(),
         ));
     }
-    project_files::check_written_size(name, text)?;
-    validator(text)?;
-    atomic_write_text(&runtime_root.join(name), text)?;
-    Ok(text_revision(text))
+    Ok(())
 }
 
 pub(super) fn normalize_st_relative_path(path: &str) -> Result<PathBuf, RuntimeError> {

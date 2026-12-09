@@ -723,6 +723,7 @@ pub(super) fn analyze_query(
     }
     add_unused_symbol_warnings(symbols, file_id, project_used.as_ref(), &mut builder);
     diagnostics.extend(builder.finish());
+    crate::diagnostics::range_to_the_code(&root, &mut diagnostics);
 
     let declaration_catalog = symbols.declaration_catalog(file_id);
     Arc::new(FileAnalysis {

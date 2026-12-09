@@ -159,3 +159,45 @@ fn a_modbus_driver_keeps_the_expected_identity_it_states_and_writes_no_blank_one
     );
     fs::remove_dir_all(&root).ok();
 }
+
+/// The MQTT parameters that `io.toml` at `root` holds for its first driver.
+fn first_driver_params(root: &std::path::Path) -> toml::Value {
+    let written: toml::Table = fs::read_to_string(root.join("io.toml"))
+        .expect("read io.toml")
+        .parse()
+        .expect("io.toml is a TOML document");
+    written["io"]["drivers"][0]["params"].clone()
+}
+
+#[test]
+fn an_mqtt_user_name_alone_is_written_with_its_empty_password() {
+    // Specification 32 §3: a connection form's empty password field gives no password where no username is
+    // given, and beside a username the empty password stays, so a broker that takes a username alone is
+    // configured. A wrong implementation leaves the empty password out, and the driver's rules then refuse the
+    // username without its password; or it writes the empty username and password of a form without a login.
+    let root = project("mqtt-user-name-alone");
+    let params = json!({ "broker": "127.0.0.1:1883", "username": "device-7", "password": "" });
+    let alone = apply_request_with_project_root(
+        Some(root.as_path()),
+        request(json!({ "protocol": "mqtt", "action": "add", "params": params })),
+    );
+    assert!(alone.applied, "the driver is written: {alone:?}");
+    let driver = first_driver_params(&root);
+    assert_eq!(driver["username"].as_str(), Some("device-7"));
+    assert_eq!(driver["password"].as_str(), Some(""));
+
+    let params = json!({ "broker": "127.0.0.1:1883", "username": "", "password": "" });
+    let no_login = apply_request_with_project_root(
+        Some(root.as_path()),
+        request(json!({
+            "protocol": "mqtt", "action": "edit", "instance_id": "mqtt:0", "params": params
+        })),
+    );
+    assert!(no_login.applied, "the driver is written: {no_login:?}");
+    let driver = first_driver_params(&root);
+    assert!(
+        driver.get("username").is_none() && driver.get("password").is_none(),
+        "a form without a login writes neither key: {driver}"
+    );
+    fs::remove_dir_all(&root).ok();
+}

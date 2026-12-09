@@ -5,14 +5,6 @@ fn format_retain_mode(mode: trust_runtime::watchdog::RetainMode) -> &'static str
     }
 }
 
-fn format_web_url(listen: &str, tls: bool) -> String {
-    let host = listen.split(':').next().unwrap_or("localhost");
-    let port = listen.rsplit(':').next().unwrap_or("8080");
-    let host = if host == "0.0.0.0" { "localhost" } else { host };
-    let scheme = if tls { "https" } else { "http" };
-    format!("{scheme}://{host}:{port}")
-}
-
 fn simulation_warning_message(enabled: bool, time_scale: u32) -> Option<String> {
     if !enabled {
         return None;

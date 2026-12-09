@@ -105,7 +105,6 @@ fn web_ide_analysis_and_health_endpoints_contract() {
         Some(json!({
             "bootstrap_failures": 1,
             "analysis_timeouts": 2,
-            "worker_restarts": 3,
             "autosave_failures": 4
         })),
         &[("X-Trust-Ide-Session", token)],

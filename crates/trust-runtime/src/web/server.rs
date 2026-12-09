@@ -9,6 +9,8 @@ pub struct WebServer {
     #[allow(dead_code)]
     handle: thread::JoinHandle<()>,
     pub listen: String,
+    /// The URL at which the server serves the web interface: `listen` with the scheme of its TLS.
+    pub url: String,
 }
 
 pub fn start_web_server(
@@ -63,10 +65,11 @@ pub fn start_web_server_with_mode(
         Some(address) if listen.ends_with(":0") => address.to_string(),
         _ => listen,
     };
-    // The fleet topology reports the bound address (spec 11).
-    control_state.record_web_listener_bound(&listen);
-    let auth = config.auth;
+    // The fleet topology reports the bound address, and `config.get` the URL it serves (spec 11).
     let web_url = format_web_url(&listen, config.tls);
+    control_state.record_web_listener_bound(&listen, &web_url);
+    let url = web_url.clone();
+    let auth = config.auth;
     let auth_token = control_state.auth_token.clone();
     let discovery = discovery.unwrap_or_else(|| Arc::new(DiscoveryState::new()));
     let pairing = pairing.or_else(|| {
@@ -377,5 +380,9 @@ pub fn start_web_server_with_mode(
         }
     });
 
-    Ok(WebServer { handle, listen })
+    Ok(WebServer {
+        handle,
+        listen,
+        url,
+    })
 }

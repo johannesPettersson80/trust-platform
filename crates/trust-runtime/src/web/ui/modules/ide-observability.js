@@ -175,6 +175,54 @@ function noteAnalysisFailure(error, source) {
   }
 }
 
+// The runtime answers analysis requests one after another, and it admits at most four requests
+// with a body at once, saves and formats among them (specification 11, 6.9.7). So the IDE has one
+// analysis request under way at a time; one that still waits when a newer one of its kind for the
+// same file comes is not sent, and takes the newer one's answer (checklist G505).
+const analysisRequests = {busy: false, waiting: new Map()};
+
+/**
+ * Asks the runtime's analysis of the project `route` (`diagnostics`, `hover`, `completion`,
+ * `document-highlight`, `definition` or `references`) about `tab`, whose text the request carries;
+ * `fields` add the position and the like (specification 11, checklist G505).
+ */
+function askAnalysis(route, tab, fields = {}) {
+  const key = `${route} ${tab.path}`;
+  const body = JSON.stringify({path: tab.path, content: tab.content, ...fields});
+  return new Promise((resolve, reject) => {
+    const replaced = analysisRequests.waiting.get(key);
+    analysisRequests.waiting.delete(key);
+    analysisRequests.waiting.set(key, {route, body, callers: [...(replaced?.callers || []), {resolve, reject}]});
+    sendNextAnalysisRequest();
+  });
+}
+
+async function sendNextAnalysisRequest() {
+  if (analysisRequests.busy) {
+    return;
+  }
+  const next = analysisRequests.waiting.entries().next().value;
+  if (!next) {
+    return;
+  }
+  const [key, request] = next;
+  analysisRequests.waiting.delete(key);
+  analysisRequests.busy = true;
+  try {
+    const result = await apiJson(`/api/ide/${request.route}`, {
+      method: "POST",
+      headers: apiHeaders(),
+      body: request.body,
+    });
+    request.callers.forEach((caller) => caller.resolve(result));
+  } catch (error) {
+    request.callers.forEach((caller) => caller.reject(error));
+  } finally {
+    analysisRequests.busy = false;
+    sendNextAnalysisRequest();
+  }
+}
+
 async function fetchDiagnostics(docText) {
   const tab = activeTab();
   if (!tab) {
@@ -190,11 +238,7 @@ async function fetchDiagnostics(docText) {
 
   const started = performance.now();
   try {
-    syncDocumentsToWasm();
-    if (!wasmClient) {
-      return [];
-    }
-    const result = await wasmClient.diagnostics(tab.path);
+    const result = await askAnalysis("diagnostics", tab, {content: docText});
     resetAnalysisFailureState();
     const elapsed = performance.now() - started;
     state.latencySamples.push(elapsed);
@@ -218,11 +262,7 @@ async function fetchHover(position) {
     return null;
   }
   try {
-    syncDocumentsToWasm();
-    if (!wasmClient) {
-      return null;
-    }
-    const result = await wasmClient.hover(tab.path, position);
+    const result = await askAnalysis("hover", tab, {position});
     resetAnalysisFailureState();
     return result;
   } catch (error) {
@@ -240,11 +280,7 @@ async function fetchCompletion(position, limit = 40) {
     return [];
   }
   try {
-    syncDocumentsToWasm();
-    if (!wasmClient) {
-      return [];
-    }
-    const result = await wasmClient.completion(tab.path, position, limit);
+    const result = await askAnalysis("completion", tab, {position, limit});
     resetAnalysisFailureState();
     return Array.isArray(result) ? result : [];
   } catch (error) {

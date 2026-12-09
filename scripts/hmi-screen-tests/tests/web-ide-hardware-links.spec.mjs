@@ -3,6 +3,7 @@
 // web-ide) that serves the IDE itself. Each test edits the runtime's web link, as a user does, and
 // puts runtime.toml back as it found it.
 import { expect, test } from "@playwright/test";
+import { settledLinkPoint } from "./hardware-graph.mjs";
 
 const PORT = Number(process.env.HMI_SCREEN_WEB_IDE_PORT || 18488);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -44,16 +45,13 @@ async function writeRuntimeToml(page, content) {
   await api(page, "/api/ide/file", { path: "runtime.toml", expected_version: current.version, content });
 }
 
-/** Right-clicks the runtime's web link in the graph and chooses Edit Link, as a user does. */
+/** Right-clicks the runtime's web link in the graph once the graph has settled, and chooses Edit
+ * Link, as a user does. Until 8 December 2026 (checklist G521) the click came before the graph had
+ * its canvas's size, missed the link, and the test waited out its time for Edit Link. */
 async function editWebLink(page) {
-  const point = await page.evaluate(() => {
-    const [id] = [...hwState.fabricEdgeMeta.entries()].find(([, meta]) => meta.type === "web");
-    const middle = hwState.cy.getElementById(id).renderedMidpoint();
-    const box = hwState.cy.container().getBoundingClientRect();
-    return { x: box.left + middle.x, y: box.top + middle.y };
-  });
+  const point = await settledLinkPoint(page, "web");
   await page.mouse.click(point.x, point.y, { button: "right" });
-  await page.locator("#hwCtxEditLinkBtn").click();
+  await page.locator("#hwCtxEditLinkBtn").click({ timeout: 10_000 });
   // Until 7 December 2026 (checklist G491) opening the inspector put the empty module panel over
   // the link's editor, so Edit Link showed no editor.
   await expect(page.locator("#hwPropertyPanel")).toContainText("Communication Link");
@@ -126,7 +124,7 @@ test("a link Save whose runtime.toml would not be valid is refused, and runtime.
   await page.screenshot({ path: test.info().outputPath("hardware-link-refused.png") });
 });
 
-test("a link Save after runtime.toml changed since Hardware read it is refused as a conflict", async ({ page }) => {
+test("a link Save after runtime.toml changed since Hardware read it is refused as a conflict, and the next one is written", async ({ page }) => {
   await openHardware(page);
   const before = await runtimeToml(page);
   const changed = `${before.content}\n# Changed in another tab while the link was saved.\n`;
@@ -150,6 +148,31 @@ test("a link Save after runtime.toml changed since Hardware read it is refused a
     expect(toasts).not.toContain("Communication link updated.");
     // The other tab's change stays: the save wrote nothing over it.
     expect((await runtimeToml(page)).content).toBe(changed);
+
+    // Hardware reads runtime.toml again after the refused Save, so the next Save names the version
+    // that the other tab wrote: it is written and keeps the other tab's change. Until checklist
+    // G519's review Hardware kept the version that it had read, and refused every later Save of a
+    // link until the page was loaded again.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              !hwState.hydrating &&
+              hwState.workspaceRuntimes.some((model) => model.runtimeTomlText.includes("# Changed in another tab")),
+          ),
+        { timeout: 20_000, message: "Hardware reads runtime.toml again after the refused Save" },
+      )
+      .toBe(true);
+    await page.evaluate(() => {
+      window.toasts = [];
+    });
+    await editWebLink(page);
+    await page.locator('[data-hw-link-field="listen"]').fill(OTHER_LISTEN);
+    await page.locator("#hwLinkSaveBtn").click();
+    const next = await toastsOnceShown(page, "Communication link updated.");
+    expect(next.filter((text) => text.startsWith("Save failed"))).toEqual([]);
+    expect((await runtimeToml(page)).content).toBe(changed.replace(WEB_LISTEN, `listen = "${OTHER_LISTEN}"`));
   } finally {
     await writeRuntimeToml(page, before.content);
   }

@@ -4,6 +4,8 @@
 //! a named pipe. They follow no symbolic link, and a save never goes through a folder link out of
 //! the project. A refusal names the file and the reason.
 
+#[cfg(unix)]
+use super::config_ui_io_saves_name_the_revision::EMPTY_TEXT_REVISION;
 use super::web_io_config_integration_part_21::{create_runtime_project, io_toml, runtime_toml};
 use super::web_io_config_integration_part_27::{post, JSON};
 use super::*;
@@ -179,11 +181,13 @@ fn every_project_file_route_answers_at_once_when_its_file_is_a_named_pipe() {
             &json!({ "driver": "loopback", "params": {} }),
         )
     });
+    // A refused save is refused as invalid (400), as every I/O configuration route answers it
+    // (specification 11, I/O configuration routes).
     check(
         &mut failures,
         "POST /api/io/config",
         answered,
-        200,
+        400,
         "io.toml is not a regular file",
     );
     let base = runtime_base.clone();
@@ -260,7 +264,11 @@ fn every_project_file_route_answers_at_once_when_its_file_is_a_named_pipe() {
         ),
         (
             "/api/config-ui/io/config",
-            json!({ "runtime_id": "runtime-a", "text": io_toml("loopback", "{}") }),
+            json!({
+                "runtime_id": "runtime-a",
+                "text": io_toml("loopback", "{}"),
+                "expected_revision": EMPTY_TEXT_REVISION,
+            }),
             "io.toml is not a regular file",
         ),
     ] {
@@ -419,7 +427,11 @@ fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
         &base,
         "/api/config-ui/io/config",
         &[JSON],
-        &json!({ "runtime_id": "runtime-a", "text": io_toml("loopback", "{}") }),
+        &json!({
+            "runtime_id": "runtime-a",
+            "text": io_toml("loopback", "{}"),
+            "expected_revision": EMPTY_TEXT_REVISION,
+        }),
     );
     let io_still_linked =
         std::fs::symlink_metadata(&io_path).is_ok_and(|metadata| metadata.file_type().is_symlink());
@@ -526,7 +538,8 @@ fn the_project_file_routes_refuse_a_file_that_is_a_symbolic_link() {
             && !runtime_io_body.contains("10.99.0.7"),
         "the runtime's I/O read refuses the link and serves nothing of its file: {runtime_io_body}"
     );
-    assert_eq!(runtime_save_status, 200, "{runtime_save_body}");
+    // A refused save is refused as invalid (400) (specification 11, I/O configuration routes).
+    assert_eq!(runtime_save_status, 400, "{runtime_save_body}");
     assert!(
         runtime_save_body.contains("io.toml is a symbolic link"),
         "{runtime_save_body}"
