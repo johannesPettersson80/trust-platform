@@ -108,6 +108,30 @@ class FragmentTests(unittest.TestCase):
             write(root, {"CHANGELOG.md": bumped})
             self.assertEqual(check(root, CHANGELOG), [])
 
+    def test_check_refuses_fragments_that_make_a_release_text_github_would_cut(self) -> None:
+        # Specification 22, "Change and release workflow": the pending fragments make a release text that GitHub keeps
+        # whole, 125,000 characters, measured under the title `# v999.999.999`. One entry of n characters makes
+        # `# v999.999.999\n\n` (16) + `### Fixed\n\n` (11) + `- ` (2) + n + `\n` (1) = 30 + n characters, so
+        # n = 124,970 is exactly the limit and passes, and n = 124,971 is one over and is refused, naming the size and
+        # the fragment. A second fragment, `- Small.\n` (9), makes 125,010 characters, and the refusal names the largest
+        # first. Catches the 327 fragments pending for 0.45.0, a text of 206,449 characters that every pull request's
+        # check passed and only preparing the release found (checklist G534), a text measured under a shorter title,
+        # which passes one over, and the largest named in the order of their names.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write(root, {"CHANGELOG.md": CHANGELOG, "changelog.d/long-fix.md": "### Fixed\n\n- " + "x" * 124_970 + "\n"})
+            self.assertEqual(check(root), [])
+            write(root, {"changelog.d/long-fix.md": "### Fixed\n\n- " + "x" * 124_971 + "\n"})
+            problems = check(root)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("make a release text of 125001 characters, and GitHub keeps 125000", problems[0])
+            self.assertIn("The largest: long-fix.md (124985 characters)", problems[0])
+            write(root, {"changelog.d/a-small-fix.md": "### Fixed\n\n- Small.\n"})
+            problems = check(root)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("make a release text of 125010 characters", problems[0])
+            self.assertIn("The largest: long-fix.md (124985 characters), a-small-fix.md (20 characters)", problems[0])
+
 
 class GatherTests(unittest.TestCase):
     def test_the_release_section_takes_the_fragments_the_newest_first(self) -> None:
@@ -328,6 +352,23 @@ class BumpTests(unittest.TestCase):
                     bump(root, "0.28.0", "0.29.0", "2026-11-09")
                 self.assertIn('version = "0.28.0"', (root / "Cargo.toml").read_text())
                 self.assertIn('"version": "0.28.0"', (root / "editors/vscode/package.json").read_text())
+
+    def test_the_bump_refuses_a_release_text_github_would_cut_before_it_writes(self) -> None:
+        # Specification 22, "Change and release workflow": the bump refuses a release text longer than GitHub keeps,
+        # 125,000 characters, before it writes anything. The fragment's one entry of n characters makes `# v0.29.0\n\n`
+        # (11) + `### Fixed\n\n` (11) + `- ` (2) + n + `\n` (1) = 25 + n characters: n = 124,976 is one over, and
+        # n = 124,975 is exactly the limit and is bumped. Catches a bump that moves the versions and removes the
+        # fragments into a release that its own Release workflow refuses (checklist G534).
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_checkout_at_0_28_0(root)
+            write(root, {"changelog.d/a-fix.md": "### Fixed\n\n- " + "x" * 124_976 + "\n"})
+            with self.assertRaisesRegex(ValueError, "has 125001 characters; GitHub keeps 125000"):
+                bump(root, "0.28.0", "0.29.0", "2026-11-09")
+            self.assertIn('version = "0.28.0"', (root / "Cargo.toml").read_text())
+            self.assertTrue((root / "changelog.d/a-fix.md").is_file())
+            write(root, {"changelog.d/a-fix.md": "### Fixed\n\n- " + "x" * 124_975 + "\n"})
+            self.assertIn("1 changelog fragments gathered", bump(root, "0.28.0", "0.29.0", "2026-11-09")[-1])
 
 
 if __name__ == "__main__":
