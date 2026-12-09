@@ -105,45 +105,6 @@ function maybeTriggerCompletionOnEdit(event) {
   scheduleAutoCompletionTrigger();
 }
 
-function clearHoverPopupTimer() {
-  if (cursorHoverPopupTimer) {
-    clearTimeout(cursorHoverPopupTimer);
-    cursorHoverPopupTimer = null;
-  }
-}
-
-function scheduleHoverPopupOnMouse(event) {
-  clearHoverPopupTimer();
-  const tab = activeTab();
-  if (!tab || !isStructuredTextPath(tab.path) || !state.editorView) {
-    return;
-  }
-  const target = event?.target;
-  const position = target?.position;
-  if (!position) {
-    return;
-  }
-  if (monaco?.editor?.MouseTargetType && typeof target?.type === "number") {
-    const type = target.type;
-    const allowed = new Set([
-      monaco.editor.MouseTargetType.CONTENT_TEXT,
-      monaco.editor.MouseTargetType.CONTENT_EMPTY,
-    ]);
-    if (!allowed.has(type)) {
-      return;
-    }
-  }
-  cursorHoverPopupTimer = setTimeout(() => {
-    if (!state.editorView) {
-      return;
-    }
-    state.editorView.trigger("mouse", "editor.action.showHover", {
-      lineNumber: position.lineNumber,
-      column: position.column,
-    });
-  }, 260);
-}
-
 function scheduleDocumentHighlight(editor) {
   if (documentHighlightTimer) {
     clearTimeout(documentHighlightTimer);
@@ -263,14 +224,6 @@ function createEditor(initialContent, path) {
     updateCursorLabel();
     scheduleCursorInsights(fromMonacoPosition(event.position));
     scheduleDocumentHighlight(view);
-  }));
-
-  state.editorDisposables.push(view.onMouseMove((event) => {
-    scheduleHoverPopupOnMouse(event);
-  }));
-
-  state.editorDisposables.push(view.onMouseLeave(() => {
-    clearHoverPopupTimer();
   }));
 
   view.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
