@@ -181,6 +181,18 @@ pub const SECRET_FIELD_NOT_SENT: &str =
 /// Why a form of the canvas was not sent: some of its values do not fit their fields, which are
 /// highlighted with the reason (specification 25 §5.9).
 pub const FIX_HIGHLIGHTED_FIELDS: &str = "Fix the highlighted fields and try again.";
+/// A form of an I/O connection whose canvas node names no configured instance, so that nothing is
+/// written (specification 25 §5.9).
+pub const CONNECTION_NOT_IDENTIFIED: &str =
+    "This connection could not be identified. Refresh Devices & Connections and try again.";
+/// A form of a connection of another runtime than the open project's own, which the project's
+/// files do not hold, so that nothing is written (specification 25 §5.9).
+pub const CONNECTION_OF_ANOTHER_RUNTIME: &str =
+    "This connection belongs to another runtime, not to the open project. Open that runtime's project to change it.";
+/// Remove or Disable of a connection that is not saved yet, so that nothing is written
+/// (specification 25 §5.9).
+pub const CONNECTION_NOT_SAVED: &str =
+    "This connection is not saved yet, so there is nothing to remove or disable.";
 /// A form of a protocol that the catalog does not hold.
 pub const NO_NATIVE_SCHEMA: &str =
     "This runtime did not return a native setup schema for this protocol.";

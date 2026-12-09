@@ -35,18 +35,20 @@ export class NetworkCanvasConfigurationActions {
     );
   }
 
-  /** `Save`, `Remove` and `Disable`: the form written into the open project's files. */
+  /**
+   * `Save`, `Remove` and `Disable`: the form written into the open project's files. A Save sends
+   * the form's own action; the add form names none, and the server chooses it.
+   */
   async save(
     message: Record<string, unknown>,
-    action: "upsert" | "remove" | "disable"
+    action?: "remove" | "disable"
   ): Promise<void> {
     const project = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!project) {
       return;
     }
-    await this.show(
-      await requestCanvasAct("comm_save", { ...this.form(message), action }, { project })
-    );
+    const form = action ? { ...this.form(message), action } : this.form(message);
+    await this.show(await requestCanvasAct("comm_save", form, { project }));
   }
 
   /** `Test`: the form tested at the runtime target. */
@@ -58,12 +60,17 @@ export class NetworkCanvasConfigurationActions {
     );
   }
 
-  /** The form as the server reads it: the values typed into it, or saved parameters. */
+  /**
+   * The form as the server reads it: the values typed into it, or saved parameters, and the node
+   * of the connection that the inspector's form edits, with the view's word on whether it is the
+   * open project's.
+   */
   private form(message: Record<string, unknown>): Record<string, unknown> {
     return {
       protocol: typeof message.protocol === "string" ? message.protocol : "",
       action: typeof message.action === "string" ? message.action : "",
-      instance_id: typeof message.instanceId === "string" ? message.instanceId : undefined,
+      connection: typeof message.connection === "string" ? message.connection : undefined,
+      project: message.project === true,
       runtime_id: typeof message.runtimeId === "string" ? message.runtimeId : undefined,
       values: isRecord(message.values) ? message.values : undefined,
       params: isRecord(message.params) ? message.params : undefined,

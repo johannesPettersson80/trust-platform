@@ -173,7 +173,7 @@ suite("Network Canvas — language server commands", function () {
     // `a_saved_connection_is_selected_on_the_node_the_canvas_draws`.
     const commands = vscode.commands as unknown as Record<string, unknown>;
     const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
-    let sent: { op?: string; args?: { runtime_id?: string } } | undefined;
+    let sent: { op?: string; args?: { runtime_id?: string; action?: string } } | undefined;
     commands.executeCommand = async (command: unknown, ...rest: unknown[]) => {
       if (command === DEVICES_CANVAS_ACT_COMMAND) {
         sent = rest[0] as typeof sent;
@@ -202,12 +202,15 @@ suite("Network Canvas — language server commands", function () {
         commit: (_protocol, result) => committed.push(result),
         refresh: async () => undefined,
       });
-      await actions.save(
-        { type: "commSave", protocol: "gpio", values: {}, runtimeId: "trust-fleet-v1:runtime" },
-        "upsert"
-      );
+      await actions.save({
+        type: "commSave",
+        protocol: "gpio",
+        values: {},
+        runtimeId: "trust-fleet-v1:runtime",
+      });
       assert.strictEqual(sent?.op, "comm_save");
       assert.strictEqual(sent?.args?.runtime_id, "trust-fleet-v1:runtime");
+      assert.strictEqual(sent?.args?.action, "", "the add form names no action: the server chooses it");
       assert.strictEqual(committed[0]?.node_id, "trust-fleet-v1:saved");
     } finally {
       commands.executeCommand = original;
@@ -217,6 +220,58 @@ suite("Network Canvas — language server commands", function () {
       "utf8"
     );
     assert.ok(panel.includes("onSaved(applyResult.node_id)"), "the add form selects the server's node");
+  });
+
+  test("the inspector's form names its connection to the server, and the add form names none", async () => {
+    // Specification 25 §5.9: the server resolves the node to the configured connection, refuses a
+    // form on another runtime's connection, and chooses the add form's action (the Rust tests in
+    // `canvas::save_tests`). Would catch the host dropping the node, so that the server wrote the
+    // protocol's first connection (checklist G536), dropping the view's word that the connection is
+    // the open project's, so that every form was refused, or naming an action for the add form.
+    const commands = vscode.commands as unknown as Record<string, unknown>;
+    const original = commands.executeCommand as (...args: unknown[]) => Thenable<unknown>;
+    const sent: Array<{ op?: string; args?: Record<string, unknown> }> = [];
+    commands.executeCommand = async (command: unknown, ...rest: unknown[]) => {
+      if (command === DEVICES_CANVAS_ACT_COMMAND) {
+        sent.push(rest[0] as { op?: string; args?: Record<string, unknown> });
+        return { applied: false, refresh: false };
+      }
+      return original.call(vscode.commands, command, ...rest);
+    };
+    try {
+      const actions = new NetworkCanvasConfigurationActions({
+        schema: () => undefined,
+        commit: () => undefined,
+        refresh: async () => undefined,
+      });
+      const connection = "trust-fleet-v1:connection";
+      const form = { protocol: "modbus_tcp", values: {}, connection, project: true };
+      await actions.save({ type: "commSave", ...form, action: "upsert" });
+      await actions.save({ type: "commDisable", ...form, action: "disable" }, "disable");
+      await actions.save({ type: "commRemove", ...form }, "remove");
+      await actions.apply({ type: "commApplyLive", ...form, action: "upsert" });
+      await actions.save({ type: "commSave", ...form, project: false, action: "upsert" });
+      await actions.save({
+        type: "commSave",
+        protocol: "modbus_tcp",
+        values: {},
+        runtimeId: "trust-fleet-v1:runtime",
+        target: "trust-fleet-v1:runtime",
+      });
+      assert.deepStrictEqual(
+        sent.map(({ op, args }) => [op, args?.action, args?.connection, args?.project]),
+        [
+          ["comm_save", "upsert", connection, true],
+          ["comm_save", "disable", connection, true],
+          ["comm_save", "remove", connection, true],
+          ["comm_apply", "upsert", connection, true],
+          ["comm_save", "upsert", connection, false],
+          ["comm_save", "", undefined, false],
+        ]
+      );
+    } finally {
+      commands.executeCommand = original;
+    }
   });
 
   test("a typed ADS port is checked by the server and its answer goes back to the pane", async () => {

@@ -491,6 +491,11 @@ pub trait IoDriver: Send {
 
 Multiple drivers may be composed (e.g., fieldbus + simulated I/O). The resource scheduler owns the driver(s) and invokes them at cycle boundaries.
 
+An `[[io.drivers]]` entry may set `enabled = false`: the driver stays
+configured, but the runtime does not start it, and neither its start nor
+`trust-runtime validate` checks the driver's parameters. An entry without
+`enabled` is enabled. The `driver` and `params` form names one enabled driver.
+
 Composed drivers retain their configured order. On a successful boundary, each
 driver reached by the composition receives exactly one input-read attempt
 before task execution and one output-write attempt after task execution. An
@@ -5397,6 +5402,21 @@ one exact selected instance. Instance IDs are protocol-qualified; missing,
 stale, cross-protocol, and wrong-slot IDs fail closed. Repeating an identical
 edit is byte-identical. Disable retains the selected instance with
 `enabled = false` so topology can show it as disabled.
+For the I/O drivers in `io.toml`, edit changes the selected instance's
+parameters and keeps its `enabled`, so an edit of a disabled instance leaves it
+disabled. Add writes a new instance enabled, and upsert writes the instance
+that it adds or replaces enabled: Devices & Connections' **Enable** of a
+disabled instance is an upsert. Add, edit and upsert leave out a form's empty
+optional values as the I/O configuration routes do (section 6.9.7), with the
+stored values of the instance that the request replaces: the selected instance,
+or, for an upsert that selects none, the first instance of the driver; an add
+replaces none. A stored `client_id = ""` therefore stays where the form's
+client ID is empty (specification 32 §3). A protocol that `runtime.toml`
+configures writes its section from the request's parameters, `enabled` among
+them. (8 December 2026, checklist G533: an edit wrote the instance enabled, so
+an edit of a disabled instance started it at the runtime's next start, and a
+stored `client_id = ""` was left out, which turned the identifier that the
+broker assigns into the runtime's own.)
 
 A valid single-driver file may migrate to canonical multi-driver form when
 another driver is added. Empty, comment-only, and safe-state-only files are
@@ -6725,7 +6745,19 @@ parent traversal, escaping symbolic resolution, malformed include/exclude
 globs, and oversized JSON or file content reject before mutation. File writes
 use optimistic version authority: the caller supplies the expected version, a
 successful write increments it, and a stale expected version returns a conflict
-with the current version. Create, rename, and delete preserve project
+with the current version. The version is required. A caller that found no file
+sends `null`: the write creates the file. What is there is never written over:
+the write is refused as a conflict, which names the file's current version where
+the IDE can read the file, and no version for a folder or a file over the IDE's
+limit. This is the create-only precondition that `If-None-Match: *` states in
+HTTP (RFC 9110, §13.1.2), answered as this API answers every stale version, with
+`conflict` (409). A write with `null` takes no save id: a caller whose create
+got no answer reads the file. Whether through a write or `POST
+/api/ide/fs/create`, a create never writes over a file, not even one that
+appears while the create runs. (8 December 2026, checklist G490: the version was
+a required number, so a caller that found no file created it through
+`/api/ide/fs/create`, and a create wrote over a file that appeared after it had
+looked.) Create, rename, and delete preserve project
 containment, report collisions, and append the successful mutation to the
 filesystem audit log. Tree, file-list, and workspace-search results use stable
 relative paths and honor validated include/exclude globs.
@@ -7119,6 +7151,20 @@ and must not be reported as saved. After a save of its canvas or of a
 communication link fails, Hardware reads the runtime and I/O configuration
 again, so that it shows what is stored and its next save names the stored
 version.
+
+Settings writes `simulation.toml`, and in a runtime's IDE `runtime.toml`,
+through `POST /api/ide/file` with the version of the file that it read, and
+where it found no `simulation.toml`, with `null` (section 6.8.1e): the IDE
+server then creates the file and never writes over one. After a write that
+failed or got no answer, Settings reads the file again before its next write,
+which then starts from the file's text and version: the text of a write whose
+answer was lost, and a change by another writer, stay in the file, and neither
+makes the next write a conflict. (8 December 2026, checklist G490: where
+Settings could not read `simulation.toml`, as when the runtime was busy, it
+created the file, and when the create found the file there, Settings wrote its
+one setting over the whole file, which lost its plants and other settings; and
+after a write whose answer was lost, every later write of a simulation setting
+was refused as a conflict until Settings was loaded again.)
 
 A communication link's **Edit Link** action opens the inspector with that
 link's editor. The editor's **Save** and **Delete Link**, and the creation of a
@@ -8515,6 +8561,32 @@ credentials could not be saved, that leaving out every empty `client_id` turned
 a broker's identifier into the runtime's own, that `POST /api/io/config`
 answered a refusal with 200, and that the EtherCAT and GPIO refusals did not
 name their driver.)
+
+A save through the routes that take the configuration as structured drivers
+(`POST /api/io/config`, `POST /api/ide/io/config` and the runtime-cloud I/O
+saves) keeps each driver's `enabled` (section 6.5), so a driver that the user
+disabled, as Devices & Connections' Disable leaves one, stays disabled. A read
+gives each driver's `enabled`; the runtime-cloud proxy passes on a remote
+runtime's answer as it gives it, so a driver of a runtime that gives no
+`enabled` has none. A driver of a save that names `enabled` is written as it
+names it. A driver that names none keeps the `enabled` of its stored driver: the
+stored driver of the same driver, its name read as the driver registry reads it
+(without surrounding spaces, ASCII-case-insensitively and with an alias
+resolved, so a stored `mqtt-tcp` is a form's `mqtt`), at the same place among
+the stored drivers of that driver, the first with the first. A save in the
+`driver` and `params` form pairs its one driver in the same way. A driver
+without a stored driver is new, and enabled. A disabled driver is written as an
+`[[io.drivers]]` entry with `enabled = false`; a configuration of one enabled
+driver is written in the `driver` and `params` form. Only enabled drivers are
+checked by their rules, as above. The text route `POST /api/config-ui/io/config`
+writes the drivers that its text holds, so its saves keep an `enabled` where the
+text holds one; the standalone IDE's Settings and Hardware, which build that
+text, read only the `driver` and the inline `drivers` forms, without `enabled`,
+and do not keep it yet (checklist G529b). (8 December 2026, checklist G529: a
+read gave no `enabled` and every save wrote each driver enabled, so a save from
+Hardware or Settings started a disabled driver at the runtime's next start. Its
+review found that a driver saved under an alias of its stored name counted as a
+new driver, and so came back enabled.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

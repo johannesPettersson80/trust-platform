@@ -35,6 +35,10 @@ address = "%QX0.0"
 value = "FALSE"
 `;
 
+/** The same configuration with the drive out of service: Devices & Connections' Disable left its
+ * driver with `enabled = false`, so the runtime does not start it. */
+const DRIVE_OUT_OF_SERVICE = STORED.replace('name = "modbus-tcp"\n', 'name = "modbus-tcp"\nenabled = false\n');
+
 /** Calls the IDE server's `path` with the page's own session. */
 function api(page, path, body) {
   return page.evaluate(
@@ -148,6 +152,17 @@ async function expectBothDriversAndTheSafeState(page, broker, topicIn) {
   expect(content).toContain('name = "modbus-tcp"');
   expect(content).toContain('address = "127.0.0.1:1502"');
   expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);
+}
+
+/** Expects io.toml to keep the Modbus/TCP drive out of service, in its text and as the runtime
+ * reads it. Before checklist G529 every save wrote each driver enabled. */
+async function expectTheDriveOutOfService(page) {
+  expect((await ioToml(page)).content).toContain("enabled = false");
+  const config = await api(page, "/api/ide/io/config");
+  expect(config.drivers.map((driver) => [driver.name, driver.enabled])).toEqual([
+    ["mqtt", true],
+    ["modbus-tcp", false],
+  ]);
 }
 
 test("a module's change saves io.toml at the revision Hardware read and keeps the rest", async ({ page }) => {
@@ -312,6 +327,23 @@ test("Hardware saves nothing over an io.toml that it could not read", async ({ p
     expect((await ioToml(page)).content).toBe(STORED);
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
+    await restoreIoToml(page, original);
+  }
+});
+
+test("a module's change keeps the drive that Devices & Connections disabled out of service", async ({ page }) => {
+  await openIde(page);
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, DRIVE_OUT_OF_SERVICE);
+  try {
+    await showHardware(page);
+    const inspector = await openModuleEditor(page, "mqtt");
+    const answer = await setBroker(page, inspector, "127.0.0.1:1889");
+    expect(answer.status()).toBe(200);
+    await page.screenshot({ path: test.info().outputPath("module-saved-with-the-drive-out-of-service.png") });
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1889", "line2/in");
+    await expectTheDriveOutOfService(page);
+  } finally {
     await restoreIoToml(page, original);
   }
 });

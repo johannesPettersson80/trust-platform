@@ -141,6 +141,15 @@ impl IoDriverRegistry {
         }
     }
 
+    /// The canonical name of the driver that `driver` names, read as every lookup of the registry
+    /// reads it: without surrounding spaces, ASCII-case-insensitively and with an alias resolved,
+    /// so `" MQTT-TCP"` gives `mqtt`. `None` where it names no registered driver.
+    pub(crate) fn canonical_name(&self, driver: &str) -> Option<SmolStr> {
+        self.entries
+            .get(&normalize_name(SmolStr::new(driver)))
+            .map(|entry| entry.canonical.clone())
+    }
+
     pub fn validate(&self, driver: &str, params: &toml::Value) -> Result<(), RuntimeError> {
         if is_none_driver(driver) {
             return Ok(());

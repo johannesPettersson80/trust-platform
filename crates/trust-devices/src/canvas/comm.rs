@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::act::{CanvasActRequest, CanvasReply};
+use super::local;
 use crate::actions::config::test_message;
 use crate::actions::write;
 use crate::panes::forms::{coerce_submission, Catalog};
@@ -25,17 +26,22 @@ use crate::view::types::FieldError;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// The arguments of `comm_apply`, `comm_test` and `comm_save`: the form's protocol, its action, the
-/// configured instance it edits, and either the values typed into the form with the catalog that
-/// describes them, or parameters that already have their types (a connection's saved
-/// configuration).
+/// canvas node of the connection it edits and whether that connection is the open project's, and
+/// either the values typed into the form with the catalog that describes them, or parameters that
+/// already have their types (a connection's saved configuration).
 #[derive(Debug, Deserialize)]
 pub(super) struct FormArgs {
     #[serde(default)]
     protocol: String,
     #[serde(default)]
     action: String,
+    /// The canvas node of the connection that the inspector's form edits; none for the add form.
     #[serde(default)]
-    instance_id: Option<String>,
+    connection: Option<String>,
+    /// Whether that connection is one of the open project's own runtime, as the canvas's view says
+    /// (`FleetEndpointView::project`, specification 25 §5.9).
+    #[serde(default)]
+    project: bool,
     /// The values typed into the form, by field ID, as the form holds them.
     #[serde(default)]
     values: Option<Map<String, Value>>,
@@ -50,8 +56,10 @@ pub(super) struct FormArgs {
     runtime_id: Option<String>,
 }
 
-/// `comm_apply`: sends the form's `comm.apply` to the runtime that serves the live data and
-/// answers the runtime's result; a form without a protocol does nothing.
+/// `comm_apply`: sends the form's `comm.apply` to the runtime that serves the live data, for the
+/// configured connection that the form names or as the add form's ([`target`]), and answers the
+/// runtime's result. A form without a protocol does nothing; a form that [`target`] refuses sends
+/// nothing (specification 25 §5.9).
 pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(protocol) = protocol_id(&args.protocol) else {
         return CanvasReply::nothing();
@@ -59,22 +67,21 @@ pub(super) fn apply(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply 
     let Some(runtime) = request.live() else {
         return answered(blocked(&protocol, texts::APPLY_NEEDS_REACHABLE));
     };
+    let target = match target(args, &protocol) {
+        Ok(target) => target,
+        Err(reason) => return answered(blocked(&protocol, reason)),
+    };
     let params = match form_params(&protocol, args) {
         Ok(params) => params,
         Err(refused) => return answered(refused),
     };
     let mut payload = json!({
         "protocol": protocol,
-        "action": apply_action(&args.action, &protocol, args.schema.as_ref()),
+        "action": form_action(&args.action, &target, &protocol, args.schema.as_ref()),
         "params": params,
     });
-    if let Some(instance_id) = args
-        .instance_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        payload["instance_id"] = Value::from(instance_id);
+    if let Some(instance) = target.instance() {
+        payload["instance_id"] = Value::from(instance);
     }
     if let Some(field) = write::secret_refusal(&runtime.endpoint, &payload["params"]) {
         return answered(secret_blocked(&protocol, &field));
@@ -138,11 +145,12 @@ pub(super) fn test(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     answered(result)
 }
 
-/// `comm_save`: writes the form into the open project's files with `comm.apply` (`upsert`,
-/// `remove` or `disable`), which works while no runtime runs, and answers the result with the ID of
-/// the connection it wrote and, as `node_id`, the canvas node that draws it under the runtime the
-/// form saves to, which the canvas selects (specification 25 §5.3, §5.4 and §5.9). Without an open
-/// project or a protocol it does nothing.
+/// `comm_save`: writes the form into the open project's files with `comm.apply`, which works while
+/// no runtime runs: `upsert`, `remove` or `disable` of the configured connection that the form
+/// names, or the add form's `add` or `upsert` ([`target`]). It answers the result with the ID of
+/// the connection it wrote and, as `node_id`, the canvas node that draws it, which the canvas
+/// selects (specification 25 §5.4 and §5.9). Without an open project or a protocol it does
+/// nothing; a form that [`target`] refuses writes nothing.
 pub(super) fn save(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(protocol) = protocol_id(&args.protocol) else {
         return CanvasReply::nothing();
@@ -150,43 +158,189 @@ pub(super) fn save(request: &CanvasActRequest, args: &FormArgs) -> CanvasReply {
     let Some(project) = request.project() else {
         return CanvasReply::nothing();
     };
+    let target = match target(args, &protocol) {
+        Ok(target) => target,
+        Err(reason) => return answered(blocked(&protocol, reason)),
+    };
     let params = match form_params(&protocol, args) {
         Ok(params) => params,
         Err(refused) => return answered(refused),
     };
-    let action = save_action(&args.action);
-    let payload = json!({ "protocol": protocol, "action": action, "params": params });
+    let action = save_action(&form_action(
+        &args.action,
+        &target,
+        &protocol,
+        args.schema.as_ref(),
+    ));
+    let mut payload = json!({ "protocol": protocol, "action": action, "params": params });
+    if let Some(instance) = target.instance() {
+        payload["instance_id"] = Value::from(instance);
+    }
     let mut result = match trust_runtime::control::offline_comm_apply_json(project, payload) {
         Ok(answer) => answer,
         Err(reason) => blocked(&protocol, &reason),
     };
     let applied = result.get("applied").and_then(Value::as_bool) == Some(true);
-    let named = result
-        .get("instance_id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.trim().is_empty());
-    if applied
-        && action != "remove"
-        && !named
-        && let Some(id) = saved_connection(project, &protocol, &params)
-    {
-        result["instance_id"] = Value::String(id);
-    }
-    if applied
-        && action != "remove"
-        && let Some(node) = result
-            .get("instance_id")
-            .and_then(Value::as_str)
-            .zip(args.runtime_id.as_deref())
-            .and_then(|(instance, runtime)| saved_node(runtime, instance))
-    {
-        result["node_id"] = Value::String(node);
+    if applied && action != "remove" {
+        let saved = Saved {
+            project,
+            protocol: &protocol,
+            params: &params,
+            runtime: args.runtime_id.as_deref(),
+        };
+        saved.name(&mut result, &target);
     }
     CanvasReply {
         applied,
         refresh: true,
         result: Some(result),
         ..CanvasReply::nothing()
+    }
+}
+
+/// What a form acts on.
+enum Target {
+    /// A configured I/O connection of `io.toml`, which `comm.apply` selects by its instance ID,
+    /// `{protocol}:{index}` (specification 11, communication apply mutation), and the canvas node
+    /// that draws it.
+    Instance { instance: String, node: String },
+    /// A configured connection of a protocol that one section of the project's files configures
+    /// (`runtime.toml` and the others), which `comm.apply` finds by its protocol, and the canvas
+    /// node that draws it.
+    Section { node: String },
+    /// A connection that the form adds.
+    New,
+}
+
+impl Target {
+    /// The instance ID that the action names: an `io.toml` connection's.
+    fn instance(&self) -> Option<&str> {
+        match self {
+            Self::Instance { instance, .. } => Some(instance.as_str()),
+            Self::Section { .. } | Self::New => None,
+        }
+    }
+}
+
+/// What the form acts on (specification 25 §5.9; specification 11, communication apply mutation),
+/// or the reason it is refused, when nothing is written or sent:
+///
+/// - The add form names no connection, and a connection that the drawn simulator shows before it
+///   is saved is added as the add form adds it: a new connection, which cannot be removed or
+///   disabled.
+/// - A connection of another runtime than the open project's own is refused.
+/// - An `io.toml` connection is the instance that its node names: the connection key of its
+///   identity under a runtime or, on the drawn simulator, the instance ID that is its node. Any
+///   other node is refused.
+/// - A connection of a protocol that one section of the project's files configures is that
+///   section.
+fn target(args: &FormArgs, protocol: &str) -> Result<Target, &'static str> {
+    let saved = args
+        .connection
+        .as_deref()
+        .map(str::trim)
+        .filter(|node| !node.is_empty() && !local::unsaved(node));
+    let Some(node) = saved else {
+        return if removes_or_disables(&args.action) {
+            Err(texts::CONNECTION_NOT_SAVED)
+        } else {
+            Ok(Target::New)
+        };
+    };
+    if !args.project {
+        return Err(texts::CONNECTION_OF_ANOTHER_RUNTIME);
+    }
+    if !io_driver(protocol, args.schema.as_ref()) {
+        return Ok(Target::Section {
+            node: node.to_owned(),
+        });
+    }
+    let Some(instance) = topology::connection_instance_id(node).or_else(|| instance_id(node))
+    else {
+        return Err(texts::CONNECTION_NOT_IDENTIFIED);
+    };
+    Ok(Target::Instance {
+        instance,
+        node: node.to_owned(),
+    })
+}
+
+/// Whether `action` removes or disables a connection.
+fn removes_or_disables(action: &str) -> bool {
+    matches!(action.trim().to_lowercase().as_str(), "remove" | "disable")
+}
+
+/// Whether `comm.apply` writes `protocol` as an I/O driver of `io.toml`, whose connections it
+/// selects by their instance ID: as the catalog's `config_home` says, and also when the catalog
+/// does not say, so that a connection is never written without its instance on a guess.
+fn io_driver(protocol: &str, schema: Option<&Value>) -> bool {
+    described(protocol, schema)
+        .and_then(|entry| entry.get("config_home"))
+        .and_then(Value::as_str)
+        .is_none_or(|home| home == "io.toml")
+}
+
+/// The catalog's entry of `protocol` in the `comm.schema` answer `schema`.
+fn described<'a>(protocol: &str, schema: Option<&'a Value>) -> Option<&'a Value> {
+    schema?
+        .get("protocols")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(protocol))
+}
+
+/// `node` when it is an instance ID, `{protocol}:{index}`: the node of a connection on the drawn
+/// simulator, which the catalog names (`saved_node`).
+fn instance_id(node: &str) -> Option<String> {
+    let (protocol, index) = node.rsplit_once(':')?;
+    let protocol_like = !protocol.is_empty()
+        && protocol
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    (protocol_like && index.parse::<usize>().is_ok()).then(|| node.to_owned())
+}
+
+/// What names the connection that a save wrote: the project, the form's protocol and parameters,
+/// and the canvas node of the runtime that the add form saves to.
+struct Saved<'a> {
+    project: &'a Path,
+    protocol: &'a str,
+    params: &'a Map<String, Value>,
+    runtime: Option<&'a str>,
+}
+
+impl Saved<'_> {
+    /// Names in `result` the connection that the save wrote when the runtime's answer names none:
+    /// the `io.toml` instance that the form named, else the one that [`saved_connection`] finds.
+    /// Then names, as `node_id`, the node that draws it: the configured connection's own node, else
+    /// its node under the runtime that the add form saves to (specification 25 §5.4).
+    fn name(&self, result: &mut Value, target: &Target) {
+        let named = result
+            .get("instance_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty());
+        if !named {
+            let instance = match target {
+                Target::Instance { instance, .. } => Some(instance.clone()),
+                Target::Section { .. } | Target::New => {
+                    saved_connection(self.project, self.protocol, self.params)
+                }
+            };
+            if let Some(instance) = instance {
+                result["instance_id"] = Value::String(instance);
+            }
+        }
+        let node = match target {
+            Target::Instance { node, .. } | Target::Section { node } => Some(node.clone()),
+            Target::New => result
+                .get("instance_id")
+                .and_then(Value::as_str)
+                .zip(self.runtime)
+                .and_then(|(instance, runtime)| saved_node(runtime, instance)),
+        };
+        if let Some(node) = node {
+            result["node_id"] = Value::String(node);
+        }
     }
 }
 
@@ -350,12 +504,7 @@ pub(super) fn apply_action(action: &str, protocol: &str, schema: Option<&Value>)
     if !action.is_empty() {
         return action;
     }
-    let described = schema
-        .and_then(|schema| schema.get("protocols"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(protocol));
+    let described = described(protocol, schema);
     let several = described
         .and_then(|entry| entry.get("supports_multi_instance"))
         .and_then(Value::as_bool)
@@ -368,9 +517,27 @@ pub(super) fn apply_action(action: &str, protocol: &str, schema: Option<&Value>)
     action.to_owned()
 }
 
-/// The action of a save: `remove` and `disable` as named, any other `upsert`.
+/// The action that a form applies to `target` (specification 25 §5.9): for a new connection the
+/// add form's, which [`apply_action`] chooses; for a configured connection the action named, else
+/// `upsert`.
+fn form_action(action: &str, target: &Target, protocol: &str, schema: Option<&Value>) -> String {
+    match target {
+        Target::New => apply_action("", protocol, schema),
+        Target::Instance { .. } | Target::Section { .. } => {
+            let named = action.trim().to_lowercase();
+            if named.is_empty() {
+                "upsert".to_owned()
+            } else {
+                named
+            }
+        }
+    }
+}
+
+/// The action of a save: `add`, `remove` and `disable` as chosen, any other `upsert`.
 fn save_action(action: &str) -> &'static str {
-    match action.trim().to_lowercase().as_str() {
+    match action {
+        "add" => "add",
         "remove" => "remove",
         "disable" => "disable",
         _ => "upsert",

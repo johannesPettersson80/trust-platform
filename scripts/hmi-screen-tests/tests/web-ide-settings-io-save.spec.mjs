@@ -32,6 +32,10 @@ address = "%QX0.0"
 value = "FALSE"
 `;
 
+/** The same configuration with the drive out of service: Devices & Connections' Disable left its
+ * driver with `enabled = false`, so the runtime does not start it. */
+const DRIVE_OUT_OF_SERVICE = STORED.replace('name = "modbus-tcp"\n', 'name = "modbus-tcp"\nenabled = false\n');
+
 /** Opens the IDE on `tab` and waits until it has started. */
 async function openIde(page, tab) {
   await page.goto(`${BASE}/ide/${tab}`, { waitUntil: "load" });
@@ -130,6 +134,17 @@ async function expectBothDriversAndTheSafeState(page, broker, topicIn) {
   expect(content).toContain('name = "modbus-tcp"');
   expect(content).toContain('address = "127.0.0.1:1502"');
   expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);
+}
+
+/** Expects io.toml to keep the Modbus/TCP drive out of service, in its text and as the runtime
+ * reads it. Before checklist G529 every save wrote each driver enabled. */
+async function expectTheDriveOutOfService(page) {
+  expect((await ioToml(page)).content).toContain("enabled = false");
+  const config = await api(page, "/api/ide/io/config");
+  expect(config.drivers.map((driver) => [driver.name, driver.enabled])).toEqual([
+    ["mqtt", true],
+    ["modbus-tcp", false],
+  ]);
 }
 
 test("Settings saves nothing over an io.toml that it could not read", async ({ page }) => {
@@ -276,6 +291,23 @@ test("after a save whose answer was lost, the next save reads io.toml again and 
   } finally {
     letGo();
     await page.unrouteAll({ behavior: "ignoreErrors" });
+    await restoreIoToml(page, original);
+  }
+});
+
+test("a Settings save keeps the drive that Devices & Connections disabled out of service", async ({ page }) => {
+  await openIde(page, "code");
+  const original = (await ioToml(page)).content;
+  await anotherWriterWrites(page, DRIVE_OUT_OF_SERVICE);
+  try {
+    await recordToasts(page);
+    await openSettingsOnceConnected(page);
+    await setBroker(page, "127.0.0.1:1889");
+    await expectToast(page, /^Saved MQTT Broker$/);
+    await page.screenshot({ path: test.info().outputPath("saved-with-the-drive-out-of-service.png") });
+    await expectBothDriversAndTheSafeState(page, "127.0.0.1:1889", "line2/in");
+    await expectTheDriveOutOfService(page);
+  } finally {
     await restoreIoToml(page, original);
   }
 });

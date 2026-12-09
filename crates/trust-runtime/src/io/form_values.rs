@@ -57,6 +57,15 @@ pub(crate) fn strip_empty_optional_values(value: &mut toml::Value, stored: Optio
     for key in empty {
         table.remove(&key);
     }
+    // A blank client identifier that stays is the stored `client_id = ""` (specification 32 §3),
+    // not the blanks typed into the field, which would name the session with spaces.
+    if let Some(client_id) = table.get_mut("client_id")
+        && client_id
+            .as_str()
+            .is_some_and(|text| text.trim().is_empty())
+    {
+        *client_id = toml::Value::String(String::new());
+    }
 }
 
 #[cfg(test)]
@@ -160,6 +169,12 @@ mod tests {
         let mut kept = form.clone();
         strip_empty_optional_values(&mut kept, Some(&stored("client_id = \"\"\n")));
         assert_eq!(kept, form);
+        // Blanks typed over the stored empty identifier keep that identifier, not a client
+        // identifier of two spaces (checklist G533's review).
+        let mut spaces: toml::Value =
+            toml::from_str("broker = \"127.0.0.1:1883\"\nclient_id = \"  \"\n").unwrap();
+        strip_empty_optional_values(&mut spaces, Some(&stored("client_id = \"\"\n")));
+        assert_eq!(spaces, form);
 
         let without: toml::Value = toml::from_str("broker = \"127.0.0.1:1883\"\n").unwrap();
         for stored_text in ["", "client_id = \"plc-1\"\n"] {

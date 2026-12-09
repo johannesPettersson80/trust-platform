@@ -6156,7 +6156,8 @@ pub fn trust_runtime::web::ide::WebIdeState::create_session(&self, role: trust_r
 pub fn trust_runtime::web::ide::WebIdeState::project_selection(&self, session_token: &str) -> core::result::Result<trust_runtime::web::ide::IdeProjectSelection, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::set_active_project(&self, session_token: &str, path: &str) -> core::result::Result<trust_runtime::web::ide::IdeProjectSelection, trust_runtime::web::ide::IdeError>
 impl trust_runtime::web::ide::WebIdeState
-pub fn trust_runtime::web::ide::WebIdeState::apply_source(&self, session_token: &str, path: &str, expected_version: u64, content: alloc::string::String, write_enabled: bool) -> core::result::Result<trust_runtime::web::ide::IdeWriteResult, trust_runtime::web::ide::IdeError>
+pub fn trust_runtime::web::ide::WebIdeState::apply_source(&self, session_token: &str, path: &str, expected_version: u64, save_id: core::option::Option<&str>, content: alloc::string::String, write_enabled: bool) -> core::result::Result<trust_runtime::web::ide::IdeWriteResult, trust_runtime::web::ide::IdeError>
+pub fn trust_runtime::web::ide::WebIdeState::create_source(&self, session_token: &str, path: &str, save_id: core::option::Option<&str>, content: alloc::string::String, write_enabled: bool) -> core::result::Result<trust_runtime::web::ide::IdeWriteResult, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::format_source(&self, session_token: &str, path: &str, content: core::option::Option<alloc::string::String>) -> core::result::Result<trust_runtime::web::ide::IdeFormatResult, trust_runtime::web::ide::IdeError>
 pub fn trust_runtime::web::ide::WebIdeState::open_source(&self, session_token: &str, path: &str) -> core::result::Result<trust_runtime::web::ide::IdeFileSnapshot, trust_runtime::web::ide::IdeError>
 impl trust_runtime::web::ide::WebIdeState

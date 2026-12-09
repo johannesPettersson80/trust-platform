@@ -4,6 +4,8 @@ include!("web_ide_integration/helpers.rs");
 mod analysis_from_the_runtime;
 #[path = "web_ide_integration/io_config_saves_apply_each_driver.rs"]
 mod io_config_saves_apply_each_driver;
+#[path = "web_ide_integration/io_config_saves_keep_disabled_drivers.rs"]
+mod io_config_saves_keep_disabled_drivers;
 #[path = "web_ide_integration/io_config_saves_name_the_revision.rs"]
 mod io_config_saves_name_the_revision;
 #[path = "web_ide_integration/post_admission.rs"]
@@ -30,3 +32,5 @@ mod web_ide_integration_part_10;
 mod web_ide_integration_part_11;
 #[path = "web_ide_integration/web_ide_integration_part_12.rs"]
 mod web_ide_integration_part_12;
+#[path = "web_ide_integration/write_creates_a_missing_file.rs"]
+mod write_creates_a_missing_file;
