@@ -6,7 +6,9 @@
 // it as a user does, and puts the files back as it found them. Until 8 December 2026 (checklists
 // G529b and G525) both tabs wrote io.toml in JavaScript, which turned the drive back on, Hardware's
 // canvas saved through the IDE's own route, which holds no runtime's configuration, and a refusal of
-// the configuration route showed as "request failed".
+// the configuration route showed as "request failed". Until 9 December 2026 (G529b's review) a
+// choice of the canvas's runtime drew its modules as if each were added, so the canvas saved them
+// 220 ms later with each module's default values, and lost a change that it still held.
 import { expect, test } from "@playwright/test";
 import { settledCornerPoint, settledRuntimePoint } from "./hardware-graph.mjs";
 
@@ -253,6 +255,9 @@ test("a standalone Hardware module's change saves the shown runtime's io.toml an
   });
 });
 
+// Settings' runtime scope, which Hardware follows, chooses Capping while the canvas still holds a
+// change of Filling, inside its save delay. Wrong behaviour caught: Capping's modules replace the
+// change before its save, so that it is lost, or a save after the choice goes to Capping.
 test("a standalone Hardware change made as another runtime is chosen is saved to the runtime that it was made on", async ({ page }) => {
   await openIde(page);
   await withTheDriveOutOfService(page, async (capping) => {

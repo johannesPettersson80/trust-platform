@@ -15,9 +15,9 @@
   shows. It saved through the IDE's own route, which in a workspace of several runtimes holds no
   runtime's configuration.
 - Choosing a runtime in the Web IDE's Hardware tab no longer saves its I/O configuration. Drawing
-  the runtime's modules saved them, with each module's default values, 220 ms later. A change that
-  the canvas holds is now saved to the runtime that it was made on before the canvas shows another
-  one.
+  the runtime's modules saved them, with each module's default values, 220 ms later.
+- A change made on Hardware's canvas just before another runtime is chosen is no longer lost: it is
+  saved to the runtime that it was made on before the canvas shows the other one.
 - A save of the I/O configuration through the Web IDE's routes replaces `io.toml` whole, through a
   temporary file, so that a stop in the middle of a save no longer leaves the file cut short.
 - A refusal of a configuration route shows its message, such as `mqtt: allow_insecure_remote: …`,

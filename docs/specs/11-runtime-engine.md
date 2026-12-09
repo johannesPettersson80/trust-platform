@@ -8619,7 +8619,8 @@ saved first, to the runtime that it was made on, and the canvas then reads the
 workspace's runtimes again and shows the chosen one as it is stored. (9 December
 2026, from G529b's review: a choice of runtime drew its modules as if each were
 added, so that the canvas saved them, with each module's default values, 220 ms
-later, and a change that the canvas held could go to the runtime chosen next.)
+later, and a change that the canvas still held when another runtime was chosen
+was lost, since the chosen runtime's modules replaced it before its save.)
 (8 December 2026, checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
 wrote it in JavaScript, keeping only each driver's name and parameters, so each
 save wrote a disabled driver enabled, and Hardware's canvas, which showed a
