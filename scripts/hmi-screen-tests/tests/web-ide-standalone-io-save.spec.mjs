@@ -118,11 +118,15 @@ async function setSettingsBroker(page, value) {
   await field.blur();
 }
 
-/** Expects Filling's io.toml to hold the broker `broker` beside the drive, still out of service in its
- * text and as the runtime reads it, and Capping's io.toml and the workspace's folder untouched. */
+/** Expects Filling's io.toml to hold the broker `broker` with the MQTT driver's other settings, beside
+ * the drive, still out of service in its text and as the runtime reads it, and Capping's io.toml and
+ * the workspace's folder untouched. Before G529b a standalone Settings save wrote a `simulated` driver
+ * and the broker alone in place of the file's `[[io.drivers]]` tables. */
 async function expectOnlyFillingSavedWithTheDriveOutOfService(page, broker, capping) {
   const { content } = await workspaceFile(page, "filling/io.toml");
   expect(content).toContain(`broker = "${broker}"`);
+  expect(content).toContain('topic_in = "line2/in"');
+  expect(content).toContain('topic_out = "line2/out"');
   expect(content).toContain('address = "192.168.10.5:502"');
   expect(content).toContain("enabled = false");
   expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);

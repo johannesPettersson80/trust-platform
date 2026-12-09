@@ -8610,7 +8610,11 @@ reads, so neither tab reads or saves through it there. (8 December 2026,
 checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
 wrote it in JavaScript, keeping only each driver's name and parameters, so each
 save wrote a disabled driver enabled, and Hardware's canvas, which showed a
-runtime's configuration, saved it through `/api/ide/io/config`.)
+runtime's configuration, saved it through `/api/ide/io/config`. Their parser read
+only a single `driver` or a `drivers = [ … ]` list, so for an `io.toml` with
+`[[io.drivers]]` tables, as Devices & Connections writes it, Hardware showed no
+modules and a Settings save replaced the file's drivers with a `simulated` driver
+and the driver that it changed.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential
