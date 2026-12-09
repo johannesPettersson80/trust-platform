@@ -498,7 +498,14 @@ Work reaches `main` in small pull requests, and CI is the only gate:
   text and never changes: an entry written before a release, appended to the
   old `## [Unreleased]`, would otherwise merge cleanly into the section the
   release made of it. `scripts/changelog_fragments.py check` runs in CI and
-  compares the released sections with the pull request's base;
+  compares the released sections with the pull request's base. It also gathers
+  the pending fragments as the version bump does and refuses them when the
+  release text that they make, built as the Release workflow builds it under
+  the title `# v999.999.999`, is longer than GitHub keeps, 125,000 characters;
+  the refusal names the largest fragments. The bump refuses such a text before
+  it writes anything (8 December 2026, checklist G534: the 327 fragments
+  pending for 0.45.0 made a text of 206,449 characters, which every pull
+  request's check passed and only preparing the release found);
 - a release is a pull request that only bumps the version and moves the
   changelog: `scripts/bump_version.py` gathers the fragments into the
   version's section, the newest first; it merges like any other. When the merge
