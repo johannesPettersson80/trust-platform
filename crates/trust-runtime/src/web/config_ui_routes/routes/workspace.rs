@@ -260,12 +260,19 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             // The empty text where the runtime has no io.toml; a file that is there but cannot be
             // read has no revision (specification 11, I/O configuration routes).
             let text = read_stored_text(&path)?;
+            // The configuration as structured drivers too, which Settings and Hardware edit; none
+            // where the text is not a valid I/O configuration, whose text can still be replaced
+            // (specification 11, I/O configuration routes).
+            let config = load_project_io_config_response(runtime.root.as_path())
+                .ok()
+                .map(|config| redacted_io_config(&config));
             Ok(json!({
                 "ok": true,
                 "runtime_id": runtime.runtime_id,
                 "path": path.display().to_string(),
                 "text": io_secrets::redact(&text)?,
                 "revision": text_revision(text.as_str()),
+                "config": config,
             }))
         }) {
             Ok(body) => json_response(200, body),
@@ -299,7 +306,7 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             let _ = request.respond(response);
             return ConfigUiRouteOutcome::Handled;
         }
-        let payload: ConfigTextWriteRequest =
+        let payload: ConfigIoWriteRequest =
             match read_json_body(&mut request, MAX_JSON_REQUEST_BYTES) {
                 Ok(value) => value,
                 Err(error) => {
@@ -307,6 +314,22 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                     return ConfigUiRouteOutcome::Handled;
                 }
             };
+        // The configuration comes as its text or as structured drivers, one of the two
+        // (specification 11, I/O configuration routes).
+        if payload.text.is_some() == payload.config.is_some() {
+            let response = structured_error_response(
+                400,
+                "io_write_failed",
+                "give the I/O configuration as text or as config, one of the two",
+                vec![FieldErrorItem {
+                    path: "config".to_string(),
+                    hint: "send the text of io.toml or its drivers, not both".to_string(),
+                }],
+                None,
+            );
+            let _ = request.respond(response);
+            return ConfigUiRouteOutcome::Handled;
+        }
         // A save names the revision of `io.toml` that its caller read, so that a client that could
         // not read the configuration never saves one over it (specification 11, I/O
         // configuration routes).
@@ -335,19 +358,29 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                 payload.runtime_id.as_deref(),
                 ctx.control_state,
             )?;
-            write_io_config_file(
-                runtime.root.join("io.toml").as_path(),
-                payload.text.as_str(),
-                expected_revision,
-            )
-            .map(|revision| {
-                json!({
-                    "ok": true,
-                    "runtime_id": runtime.runtime_id,
-                    "revision": revision,
-                    "message": "io.toml saved",
-                })
-            })
+            // Structured drivers are saved as the IDE's route saves them, on the runtime's own
+            // `io.toml` (specification 11, I/O configuration routes).
+            let revision = match payload.config.as_ref() {
+                Some(config) => {
+                    save_io_config_at_revision(
+                        &Some(runtime.root.clone()),
+                        config,
+                        expected_revision,
+                    )?
+                    .1
+                }
+                None => write_io_config_file(
+                    runtime.root.join("io.toml").as_path(),
+                    payload.text.as_deref().unwrap_or_default(),
+                    expected_revision,
+                )?,
+            };
+            Ok(json!({
+                "ok": true,
+                "runtime_id": runtime.runtime_id,
+                "revision": revision,
+                "message": "io.toml saved",
+            }))
         }) {
             Ok(body) => json_response(200, body),
             Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {

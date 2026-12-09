@@ -2884,18 +2884,10 @@ function hwDriverModulesFromConfig(driverConfig, fullConfig) {
   return modules;
 }
 
+// The drivers that the canvas draws: those of the configuration as the runtime reads it, which lists
+// every driver, the `driver` and `params` form's too (specification 11, I/O configuration routes).
 function hwResolveIoDrivers(config) {
-  if (Array.isArray(config?.drivers) && config.drivers.length > 0) {
-    return config.drivers;
-  }
-  const legacyDriver = String(config?.driver || "").trim();
-  if (!legacyDriver) {
-    return [];
-  }
-  return [{
-    name: legacyDriver,
-    params: (config?.params && typeof config.params === "object") ? config.params : {},
-  }];
+  return Array.isArray(config?.drivers) ? config.drivers : [];
 }
 
 function hwApplyIoConfigToCanvas(config, projectPath, runtimeTomlText) {
@@ -3837,47 +3829,38 @@ async function hwFetchRuntimeTomlSnapshotForRuntime(runtimeId) {
   }
 }
 
-async function hwFetchIoTomlSnapshotForRuntime(runtimeId) {
-  const runtime = String(runtimeId || "").trim();
-  if (runtime && typeof state === "object" && state && state.standaloneMode) {
+// The I/O configuration of the runtime `runtimeId` as structured drivers, as the runtime reads them,
+// with the revision that a save of it names: in the standalone IDE that runtime's own io.toml through
+// the configuration route, in a runtime's IDE the project's through the IDE's route. A configuration
+// that could not be read is none, and has no revision, so that no save replaces it (specification
+// 11, I/O configuration routes).
+async function hwFetchIoConfigForRuntime(runtimeId) {
+  if (typeof state === "object" && state && state.standaloneMode) {
+    const runtime = String(runtimeId || "").trim();
+    if (!runtime) return { config: null, revision: null };
     try {
       const result = await apiJson(`/api/config-ui/io/config?runtime_id=${encodeURIComponent(runtime)}`, {
         method: "GET",
         headers: apiHeaders(),
         timeoutMs: 4000,
       });
+      const config = (result?.config && typeof result.config === "object") ? result.config : null;
       return {
-        text: typeof result?.text === "string" ? result.text : "",
-        revision: typeof result?.revision === "string" ? result.revision : null,
+        config,
+        revision: config && typeof result.revision === "string" ? result.revision : null,
       };
     } catch {
-      // Fall through.
+      return { config: null, revision: null };
     }
   }
-  try {
-    const fallback = await hwFetchWorkspaceIoConfig();
-    if (fallback && typeof fallback === "object" && fallback.ok !== false) {
-      const drivers = Array.isArray(fallback.drivers) ? fallback.drivers : [];
-      const safeState = Array.isArray(fallback.safe_state) ? fallback.safe_state : [];
-      const ioConfig = {
-        drivers: drivers.map((entry) => ({
-          name: String(entry?.name || "").trim(),
-          params: (entry && typeof entry.params === "object" && entry.params) ? entry.params : {},
-        })).filter((entry) => entry.name.length > 0),
-        safe_state: safeState,
-        use_system_io: !!fallback.use_system_io,
-      };
-      return {
-        text: hwRenderIoTomlText(ioConfig),
-        // The revision that a save of this configuration names (specification 11, I/O
-        // configuration routes).
-        revision: typeof fallback.revision === "string" ? fallback.revision : null,
-      };
-    }
-  } catch {
-    // handled by default below
+  const config = await hwFetchWorkspaceIoConfig();
+  if (!config || typeof config !== "object" || config.ok === false) {
+    return { config: null, revision: null };
   }
-  return { text: "", revision: null };
+  return {
+    config,
+    revision: typeof config.revision === "string" ? config.revision : null,
+  };
 }
 
 function hwFormatTomlString(value) {
@@ -3908,91 +3891,6 @@ function hwFormatTomlValue(value) {
       .join(", ")} }`;
   }
   return hwFormatTomlString(String(value));
-}
-
-function hwParseIoSafeStateBlocks(text) {
-  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
-  const entries = [];
-  let current = null;
-  for (const lineRaw of lines) {
-    const line = hwTomlStripComment(lineRaw);
-    if (!line) continue;
-    if (/^\s*\[\[io\.safe_state\]\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = {};
-      continue;
-    }
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      if (current && current.address) {
-        entries.push({
-          address: String(current.address),
-          value: current.value == null ? "FALSE" : String(current.value),
-        });
-      }
-      current = null;
-      continue;
-    }
-    if (!current) continue;
-    const eqIndex = line.indexOf("=");
-    if (eqIndex <= 0) continue;
-    const key = line.slice(0, eqIndex).trim();
-    const valueRaw = line.slice(eqIndex + 1).trim();
-    current[key] = hwParseTomlValue(valueRaw);
-  }
-  if (current && current.address) {
-    entries.push({
-      address: String(current.address),
-      value: current.value == null ? "FALSE" : String(current.value),
-    });
-  }
-  return entries;
-}
-
-function hwParseIoDriversFromText(text) {
-  const driversRaw = hwTomlReadRawAssignment(text, "io", "drivers");
-  if (driversRaw && driversRaw.startsWith("[") && driversRaw.endsWith("]")) {
-    const inner = driversRaw.slice(1, -1).trim();
-    if (!inner) return [];
-    return hwTomlSplitTopLevel(inner)
-      .map((entry) => hwTomlParseInlineTable(entry))
-      .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
-      .map((entry) => ({
-        name: String(entry.name || "").trim(),
-        params: (entry.params && typeof entry.params === "object" && !Array.isArray(entry.params))
-          ? entry.params
-          : {},
-      }))
-      .filter((entry) => entry.name.length > 0);
-  }
-
-  const sections = hwParseTomlSections(text);
-  const io = sections.io || {};
-  const driverName = String(io.driver || "").trim();
-  if (!driverName) return [];
-  const params = (sections["io.params"] && typeof sections["io.params"] === "object")
-    ? sections["io.params"]
-    : {};
-  return [{
-    name: driverName,
-    params,
-  }];
-}
-
-function hwParseIoTomlText(text) {
-  const sections = hwParseTomlSections(text);
-  const io = sections.io || {};
-  const drivers = hwParseIoDriversFromText(text);
-  const safeState = hwParseIoSafeStateBlocks(text);
-  return {
-    drivers,
-    safe_state: safeState,
-    use_system_io: !!io.use_system_io,
-  };
 }
 
 function hwRenderIoTomlText(ioConfig) {
@@ -4152,7 +4050,7 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
     }
     const [runtimeSnapshot, ioSnapshot] = await Promise.all([
       hwFetchRuntimeTomlSnapshotForRuntime(""),
-      hwFetchIoTomlSnapshotForRuntime(""),
+      hwFetchIoConfigForRuntime(""),
     ]);
     const runtimeId = hwRuntimeEntryFromToml(runtimeSnapshot.text);
     models.push({
@@ -4164,9 +4062,8 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       runtimeRevision: runtimeSnapshot.revision || null,
       runtimeFileVersion: runtimeSnapshot.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeSnapshot.text || ""),
-      ioTomlText: ioSnapshot.text || "",
       ioRevision: ioSnapshot.revision || null,
-      ioConfig: hwParseIoTomlText(ioSnapshot.text || ""),
+      ioConfig: ioSnapshot.config || { drivers: [], safe_state: [], use_system_io: false },
       runtimeCloudLinks: hwParseCloudLinkTransportSection(runtimeSnapshot.text || "").rules,
     });
     return models;
@@ -4177,10 +4074,9 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
     if (!runtimeId) continue;
     const [runtimeSnapshot, ioSnapshot] = await Promise.all([
       hwFetchRuntimeTomlSnapshotForRuntime(runtimeId),
-      hwFetchIoTomlSnapshotForRuntime(runtimeId),
+      hwFetchIoConfigForRuntime(runtimeId),
     ]);
     const runtimeTomlText = String(runtimeSnapshot?.text || "");
-    const ioTomlText = String(ioSnapshot?.text || "");
     models.push({
       runtimeId,
       runtimeRoot: String(item.runtimeRoot || ""),
@@ -4190,9 +4086,8 @@ async function hwBuildWorkspaceRuntimeModels(projectPath) {
       runtimeRevision: runtimeSnapshot?.revision || null,
       runtimeFileVersion: runtimeSnapshot?.fileVersion ?? null,
       runtimeSections: hwParseTomlSections(runtimeTomlText),
-      ioTomlText,
-      ioRevision: ioSnapshot?.revision || null,
-      ioConfig: hwParseIoTomlText(ioTomlText),
+      ioRevision: ioSnapshot.revision || null,
+      ioConfig: ioSnapshot.config || { drivers: [], safe_state: [], use_system_io: false },
       runtimeCloudLinks: hwParseCloudLinkTransportSection(runtimeTomlText).rules,
     });
   }
@@ -4396,7 +4291,6 @@ async function hwSaveFabricEdge(meta) {
       };
       const nextIoToml = hwRenderIoTomlText(model.ioConfig);
       const saveResult = await hwWriteIoTomlText(runtimeId, nextIoToml, model.ioRevision);
-      model.ioTomlText = nextIoToml;
       model.ioRevision = saveResult.revision;
     } else if (kind === "opcua") {
       const listen = String(hwInputValue('[data-hw-link-field="listen"]') || meta.listen || "").trim();
@@ -4762,9 +4656,24 @@ function hwBuildIoConfigPayload() {
   };
 }
 
-// Saves the canvas's I/O configuration with the revision of io.toml that Hardware read; the runtime
-// refuses a save that names none or a stale one (specification 11, I/O configuration routes).
+// Saves the canvas's I/O configuration as structured drivers with the revision of io.toml that
+// Hardware read; the runtime refuses a save that names none or a stale one. In the standalone IDE it
+// is the io.toml of the runtime that the canvas shows, saved through the configuration route; the
+// IDE's own route holds the configuration of the folder that the IDE serves (specification 11, I/O
+// configuration routes).
 async function hwSaveWorkspaceIoConfig(payload, expectedRevision) {
+  if (typeof state === "object" && state && state.standaloneMode) {
+    return await apiJson("/api/config-ui/io/config", {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify({
+        runtime_id: hwState.activeRuntimeId,
+        config: payload,
+        expected_revision: expectedRevision ?? null,
+      }),
+      timeoutMs: 6000,
+    });
+  }
   return await apiJson("/api/ide/io/config", {
     method: "POST",
     headers: apiHeaders(),

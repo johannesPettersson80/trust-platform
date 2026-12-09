@@ -7098,8 +7098,9 @@ retain their distinct persistence targets. Structured JSON fields are parsed
 and normalized before any write. Saves are serialized in user-action order,
 use the current revision/version precondition, and dispatch the matching
 runtime- or I/O-config-updated event only after a successful write. A parse,
-authorization, conflict, transport, or backend failure is shown as a failure
-and must not be reported as saved. After a save of its canvas or of a
+authorization, conflict, transport, or backend failure is shown as a failure,
+with the refusal's message where the server gives one, and must not be reported
+as saved. After a save of its canvas or of a
 communication link fails, Hardware reads the runtime and I/O configuration
 again, so that it shows what is stored and its next save names the stored
 version.
@@ -8504,6 +8505,31 @@ and enabled. A disabled driver is written as an `[[io.drivers]]` entry with
 above. (8 December 2026, checklist G529: a read gave no `enabled` and every save
 wrote each driver enabled, so a save from Hardware or Settings started a
 disabled driver at the runtime's next start.)
+
+`GET /api/config-ui/io/config` also gives `config`, the runtime's I/O
+configuration as structured drivers, as `GET /api/io/config` gives it for that
+runtime: its secrets redacted and each driver with its `enabled`. A runtime
+without an `io.toml` has the default configuration, which has no drivers; an
+`io.toml` that is not a valid I/O configuration gives `config` as null, and its
+text can still be read and replaced. `POST /api/config-ui/io/config` takes the
+configuration either as its text, `text`, or as structured drivers, `config`, in
+the form that `POST /api/io/config` takes; a request that gives both or neither
+is refused as malformed (400). A structured save is made as `POST
+/api/ide/io/config` makes one, at the revision that it names and on that
+runtime's own `io.toml`: it keeps each driver's `enabled` and stored secrets,
+and leaves out and checks each driver's values as above.
+
+Settings and Hardware's canvas read and save the I/O configuration as structured
+drivers, and neither parses or writes `io.toml` text for it: in a runtime's IDE
+through `/api/ide/io/config`, and in the standalone IDE through
+`/api/config-ui/io/config` with the ID of the runtime whose configuration they
+show. In the standalone IDE, `/api/ide/io/config` holds the configuration of the
+folder that the IDE serves, which in a workspace of several runtimes no runtime
+reads, so neither tab reads or saves through it there. (8 December 2026,
+checklists G529b and G525: in the standalone IDE both tabs read `io.toml` and
+wrote it in JavaScript, keeping only each driver's name and parameters, so each
+save wrote a disabled driver enabled, and Hardware's canvas, which showed a
+runtime's configuration, saved it through `/api/ide/io/config`.)
 
 The generic IDE cannot rename `io.toml` to another filename or follow a final
 symbolic link; these restrictions prevent aliases from bypassing the credential

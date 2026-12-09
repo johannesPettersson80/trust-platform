@@ -1,0 +1,221 @@
+// The standalone IDE (`trust-runtime ide serve`) saves a runtime's I/O configuration in that
+// runtime's own io.toml, as structured drivers through the configuration route, and keeps each
+// driver's `enabled` (specification 11, I/O configuration routes). It serves a workspace of two
+// runtimes of its own, Filling and Capping, whose folder holds no runtime (serve-standalone-ide.mjs).
+// Each test gives Filling's io.toml an MQTT broker beside a Modbus/TCP drive out of service, changes
+// it as a user does, and puts the files back as it found them. Until 8 December 2026 (checklists
+// G529b and G525) both tabs wrote io.toml in JavaScript, which turned the drive back on, Hardware's
+// canvas saved through the IDE's own route, which holds no runtime's configuration, and a refusal of
+// the configuration route showed as "request failed".
+import { expect, test } from "@playwright/test";
+import { settledCornerPoint, settledNodePoint } from "./hardware-graph.mjs";
+
+const BASE = `http://127.0.0.1:${Number(process.env.HMI_SCREEN_STANDALONE_IDE_PORT || 18489)}`;
+
+/** Filling's I/O configuration: its MQTT broker, and its capper's drive out of service, as Devices &
+ * Connections' Disable leaves it; the runtime does not start the drive. */
+const DRIVE_OUT_OF_SERVICE = `# Filling: the supervisory broker, and the capper's drive out of service.
+[[io.drivers]]
+name = "mqtt"
+
+[io.drivers.params]
+broker = "127.0.0.1:1883"
+topic_in = "line2/in"
+topic_out = "line2/out"
+
+[[io.drivers]]
+name = "modbus-tcp"
+enabled = false
+
+[io.drivers.params]
+address = "192.168.10.5:502"
+unit_id = 3
+timeout_ms = 500
+
+[[io.safe_state]]
+address = "%QX0.0"
+value = "FALSE"
+`;
+
+/** Opens the standalone IDE on its Code tab and waits until it has started. */
+async function openIde(page) {
+  await page.goto(`${BASE}/ide/code`, { waitUntil: "load" });
+  await page.waitForFunction(() => typeof state === "object" && state.ready === true, null, { timeout: 60_000 });
+  expect(await page.evaluate(() => !!state.standaloneMode), "the standalone IDE serves this page").toBe(true);
+}
+
+/** Calls the IDE server's `path` with the page's own session. */
+function api(page, path, body) {
+  return page.evaluate(
+    ([path, body]) =>
+      apiJson(path, body === undefined ? { headers: apiHeaders() } : { method: "POST", headers: apiHeaders(), body: JSON.stringify(body) }),
+    [path, body],
+  );
+}
+
+/** The file at `path` in the workspace, `{ content, version }`. */
+function workspaceFile(page, path) {
+  return api(page, `/api/ide/file?path=${encodeURIComponent(path)}`);
+}
+
+/** Writes `content` to the workspace's file at `path` as another writer does, over the version that
+ * the server has now. */
+async function anotherWriterWrites(page, path, content) {
+  const current = await workspaceFile(page, path);
+  if (current.content !== content) {
+    await api(page, "/api/ide/file", { path, expected_version: current.version, content });
+  }
+}
+
+/** Whether the workspace's own folder holds an io.toml, which no runtime of the workspace reads. */
+async function workspaceHasIoToml(page) {
+  const headers = await page.evaluate(() => apiHeaders());
+  const response = await page.request.get(`${BASE}/api/ide/file?path=io.toml`, { headers });
+  return response.ok();
+}
+
+/** Records each message that the IDE's toast shows from now on, in `window.toasts`. */
+async function recordToasts(page) {
+  await page.evaluate(() => {
+    window.toasts = [];
+    const toast = document.querySelector("#ideToast");
+    new MutationObserver(() => window.toasts.push(toast.textContent)).observe(toast, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+}
+
+/** Waits until the toast has shown a message that matches `expected`, and gives the messages shown. */
+async function expectToast(page, expected) {
+  await expect
+    .poll(() => page.evaluate(() => window.toasts), { timeout: 20_000 })
+    .toContainEqual(expect.stringMatching(expected));
+  return page.evaluate(() => window.toasts);
+}
+
+/** Shows Settings for the runtime `runtimeId`, chosen in its runtime scope as a user chooses it, and
+ * its Communication category, which holds the MQTT fields. */
+async function showMqttSettingsOf(page, runtimeId) {
+  await page.locator("#ideTabBtn_settings").click();
+  const loaded = () => typeof settingsState === "object" && settingsState.loaded === true;
+  await page.waitForFunction(loaded, null, { timeout: 60_000 });
+  await page.locator("#settingsRuntimeSelect").selectOption(runtimeId);
+  await page.waitForFunction(
+    (runtimeId) => settingsState.loaded === true && settingsState.selectedRuntimeId === runtimeId,
+    runtimeId,
+    { timeout: 60_000 },
+  );
+  await page.locator('.settings-category-btn[data-category="communication"]').click({ timeout: 10_000 });
+  await expect(page.locator('[data-settings-key="io.mqtt.broker"]')).toHaveValue("127.0.0.1:1883");
+}
+
+/** Types `value` into Settings' MQTT Broker field and leaves it, as a user does: Settings saves it. */
+async function setSettingsBroker(page, value) {
+  const field = page.locator('[data-settings-key="io.mqtt.broker"]');
+  await field.fill(value);
+  await field.blur();
+}
+
+/** Expects Filling's io.toml to hold the broker `broker` beside the drive, still out of service in its
+ * text and as the runtime reads it, and Capping's io.toml and the workspace's folder untouched. */
+async function expectOnlyFillingSavedWithTheDriveOutOfService(page, broker, capping) {
+  const { content } = await workspaceFile(page, "filling/io.toml");
+  expect(content).toContain(`broker = "${broker}"`);
+  expect(content).toContain('address = "192.168.10.5:502"');
+  expect(content).toContain("enabled = false");
+  expect(content).toMatch(/\[\[io\.safe_state\]\]\s*address = "%QX0\.0"/);
+  const read = await api(page, "/api/config-ui/io/config?runtime_id=Filling");
+  expect(read.config.drivers.map((driver) => [driver.name, driver.enabled])).toEqual([
+    ["mqtt", true],
+    ["modbus-tcp", false],
+  ]);
+  expect((await workspaceFile(page, "capping/io.toml")).content).toBe(capping);
+  expect(await workspaceHasIoToml(page), "the workspace's folder got an io.toml").toBe(false);
+}
+
+/** Runs `journey` with Filling's io.toml set to the drive out of service, and puts Filling's and
+ * Capping's io.toml back as they were. */
+async function withTheDriveOutOfService(page, journey) {
+  const filling = (await workspaceFile(page, "filling/io.toml")).content;
+  const capping = (await workspaceFile(page, "capping/io.toml")).content;
+  await anotherWriterWrites(page, "filling/io.toml", DRIVE_OUT_OF_SERVICE);
+  try {
+    await journey(capping);
+  } finally {
+    await anotherWriterWrites(page, "filling/io.toml", filling);
+    await anotherWriterWrites(page, "capping/io.toml", capping);
+  }
+}
+
+test("a standalone Settings save writes the chosen runtime's io.toml and keeps its drive out of service", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async (capping) => {
+    await recordToasts(page);
+    await showMqttSettingsOf(page, "Filling");
+    await setSettingsBroker(page, "127.0.0.1:1889");
+    await expectToast(page, /^Saved MQTT Broker$/);
+    await page.screenshot({ path: test.info().outputPath("standalone-settings-saved.png") });
+    await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1889", capping);
+  });
+});
+
+test("a standalone Settings save that the runtime refuses shows the refusal's message", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async () => {
+    await recordToasts(page);
+    await showMqttSettingsOf(page, "Filling");
+    // A remote broker without TLS needs `allow_insecure_remote` (specification 32 §2): the save is
+    // refused with the driver's reason, which the toast shows rather than "request failed (400)".
+    await setSettingsBroker(page, "10.24.10.50:1883");
+    await expectToast(
+      page,
+      /^Failed to save MQTT Broker: mqtt: allow_insecure_remote: must be true for the remote broker "10\.24\.10\.50" without TLS/,
+    );
+    await page.screenshot({ path: test.info().outputPath("standalone-settings-refused.png") });
+    expect((await workspaceFile(page, "filling/io.toml")).content).toBe(DRIVE_OUT_OF_SERVICE);
+  });
+});
+
+test("a standalone Hardware module's change saves the shown runtime's io.toml and keeps its drive out of service", async ({ page }) => {
+  await openIde(page);
+  await withTheDriveOutOfService(page, async (capping) => {
+    await page.locator("#ideTabBtn_hardware").click();
+    await page.waitForFunction(
+      () => typeof hwState === "object" && hwState.cy && !hwState.hydrating && hwState.workspaceRuntimes.length === 2,
+      null,
+      { timeout: 60_000 },
+    );
+    // The canvas shows Filling, chosen as a user chooses it, and its modules: the broker and the drive.
+    await page.locator("#hwRuntimeSelect").selectOption("Filling");
+    await page.waitForFunction(
+      () =>
+        hwState.activeRuntimeId === "Filling" &&
+        !hwState.hydrating &&
+        [...hwState.fabricNodeMeta.values()].some((meta) => meta.type === "runtime"),
+      null,
+      { timeout: 60_000 },
+    );
+    const inspector = page.locator("#hwPropertyPanel");
+    const runtime = await settledNodePoint(page, "runtime");
+    await page.mouse.dblclick(runtime.x, runtime.y);
+    await expect(inspector).toBeVisible();
+    const corner = await settledCornerPoint(page);
+    await page.mouse.click(corner.x, corner.y);
+    await inspector.locator("[data-hw-select]", { hasText: "mqtt •" }).click();
+
+    const answer = page.waitForResponse(
+      (response) => new URL(response.url()).pathname.endsWith("/io/config") && response.request().method() === "POST",
+    );
+    const field = inspector.locator('[data-hw-param="broker"]');
+    await field.fill("127.0.0.1:1889");
+    await field.press("Tab");
+    const saved = await answer;
+    expect(new URL(saved.url()).pathname, "the save goes to the runtime's configuration route").toBe("/api/config-ui/io/config");
+    expect(saved.status()).toBe(200);
+    expect(saved.request().postDataJSON().runtime_id).toBe("Filling");
+    await page.screenshot({ path: test.info().outputPath("standalone-hardware-saved.png") });
+    await expectOnlyFillingSavedWithTheDriveOutOfService(page, "127.0.0.1:1889", capping);
+  });
+});
