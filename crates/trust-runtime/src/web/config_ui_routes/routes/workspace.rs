@@ -141,9 +141,7 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             let runtime =
                 resolve_runtime_target(&workspace, runtime_id.as_deref(), ctx.control_state)?;
             let runtime_path = runtime.root.join("runtime.toml");
-            let text = fs::read_to_string(&runtime_path).map_err(|error| {
-                RuntimeError::InvalidConfig(format!("failed to read runtime.toml: {error}").into())
-            })?;
+            let text = read_runtime_toml(&runtime.root)?;
             Ok(json!({
                 "ok": true,
                 "runtime_id": runtime.runtime_id,
@@ -198,7 +196,8 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                 ctx.control_state,
             )?;
             write_config_file(
-                runtime.root.join("runtime.toml").as_path(),
+                &runtime.root,
+                "runtime.toml",
                 payload.text.as_str(),
                 payload.expected_revision.as_deref(),
                 crate::config::validate_runtime_toml_text,
@@ -257,9 +256,11 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
             let runtime =
                 resolve_runtime_target(&workspace, runtime_id.as_deref(), ctx.control_state)?;
             let path = runtime.root.join("io.toml");
-            // The empty text where the runtime has no io.toml; a file that is there but cannot be
-            // read has no revision (specification 11, I/O configuration routes).
-            let text = read_stored_text(&path)?;
+            // The empty text where the runtime has no io.toml; a file that is there but that a read
+            // refuses, or cannot read, has no revision (specification 11, 6.9.7 and I/O
+            // configuration routes).
+            let text =
+                project_files::read_project_text(&runtime.root, "io.toml")?.unwrap_or_default();
             Ok(json!({
                 "ok": true,
                 "runtime_id": runtime.runtime_id,
@@ -335,19 +336,16 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                 payload.runtime_id.as_deref(),
                 ctx.control_state,
             )?;
-            write_io_config_file(
-                runtime.root.join("io.toml").as_path(),
-                payload.text.as_str(),
-                expected_revision,
+            write_io_config_file(&runtime.root, payload.text.as_str(), expected_revision).map(
+                |revision| {
+                    json!({
+                        "ok": true,
+                        "runtime_id": runtime.runtime_id,
+                        "revision": revision,
+                        "message": "io.toml saved",
+                    })
+                },
             )
-            .map(|revision| {
-                json!({
-                    "ok": true,
-                    "runtime_id": runtime.runtime_id,
-                    "revision": revision,
-                    "message": "io.toml saved",
-                })
-            })
         }) {
             Ok(body) => json_response(200, body),
             Err(RuntimeError::ControlError(message)) if message.starts_with("conflict:") => {
@@ -393,17 +391,24 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
         let response = match load_workspace_model(ctx.bundle_root).and_then(|workspace| {
             let runtime =
                 resolve_runtime_target(&workspace, runtime_id.as_deref(), ctx.control_state)?;
+            // A source that a read refuses is listed with the reason (specification 11, 6.9.7).
             let files = list_sources(runtime.root.as_path())
                 .into_iter()
-                .map(|path| {
-                    let text =
-                        read_source_file(runtime.root.as_path(), path.as_str()).unwrap_or_default();
-                    json!({
-                        "path": path,
-                        "revision": text_revision(text.as_str()),
-                        "bytes": text.len(),
-                    })
-                })
+                .map(
+                    |path| match read_source_file(runtime.root.as_path(), path.as_str()) {
+                        Ok(text) => json!({
+                            "path": path,
+                            "revision": text_revision(text.as_str()),
+                            "bytes": text.len(),
+                        }),
+                        Err(error) => json!({
+                            "path": path,
+                            "revision": null,
+                            "bytes": null,
+                            "error": error.to_string(),
+                        }),
+                    },
+                )
                 .collect::<Vec<_>>();
             Ok(json!({
                 "ok": true,
@@ -505,8 +510,12 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                 ctx.control_state,
             )?;
             let path = normalize_st_relative_path(payload.path.as_str())?;
-            let absolute = runtime.root.join("src").join(&path);
-            let current_text = fs::read_to_string(&absolute).unwrap_or_default();
+            let name = path.display().to_string();
+            // The source is read, and written, by the web interface's rules: a file that a read
+            // refuses is not written, and no folder link takes the save out of the project
+            // (specification 11, 6.9.7).
+            let (absolute, current_text) = locate_source(runtime.root.as_path(), &name)?;
+            let current_text = current_text.unwrap_or_default();
             let current_revision = text_revision(current_text.as_str());
             if let Some(expected) = payload.expected_revision.as_deref()
                 && expected.trim() != current_revision
@@ -515,6 +524,7 @@ pub(in crate::web::config_ui_routes) fn handle_workspace_routes(
                     format!("conflict: {current_revision}").into(),
                 ));
             }
+            project_files::check_written_size(&name, payload.text.as_str())?;
             atomic_write_text(&absolute, payload.text.as_str())?;
             let revision = text_revision(payload.text.as_str());
             Ok(json!({

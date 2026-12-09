@@ -28,14 +28,13 @@ fn detect_default_driver() -> String {
 
 pub(super) fn setup_defaults(bundle_root: &Option<PathBuf>) -> SetupDefaultsResponse {
     let project_path = default_bundle_root(bundle_root);
-    let runtime_path = project_path.join("runtime.toml");
-    let io_path = project_path.join("io.toml");
 
-    let runtime_loaded = if runtime_path.exists() {
-        RuntimeConfig::load(&runtime_path).ok()
-    } else {
-        None
-    };
+    // The project's files are read by the web interface's rules (specification 11, 6.9.7): one
+    // that they refuse gives the defaults, as one that does not parse.
+    let runtime_loaded = project_files::read_project_text(&project_path, "runtime.toml")
+        .ok()
+        .flatten()
+        .and_then(|text| RuntimeConfig::from_text(&text).ok());
     let (resource_name, cycle_ms) = if let Some(runtime) = runtime_loaded.as_ref() {
         (
             runtime.resource_name.to_string(),
@@ -48,8 +47,11 @@ pub(super) fn setup_defaults(bundle_root: &Option<PathBuf>) -> SetupDefaultsResp
     let system_io = load_system_io_config().ok().flatten();
     let system_io_exists = system_io.is_some();
 
-    let (driver, use_system_io) = if io_path.exists() {
-        match IoConfig::load(&io_path) {
+    // `None` when the project has no `io.toml`.
+    let project_io = project_files::read_project_text(&project_path, "io.toml").transpose();
+    let project_io_exists = project_io.is_some();
+    let (driver, use_system_io) = if let Some(project_io) = project_io {
+        match project_io.and_then(|text| IoConfig::from_text(&text)) {
             Ok(io) => (
                 io.drivers
                     .first()
@@ -73,7 +75,7 @@ pub(super) fn setup_defaults(bundle_root: &Option<PathBuf>) -> SetupDefaultsResp
     };
 
     let write_system_io = !system_io_exists;
-    let needs_setup = runtime_loaded.is_none() || (!io_path.exists() && !system_io_exists);
+    let needs_setup = runtime_loaded.is_none() || (!project_io_exists && !system_io_exists);
 
     SetupDefaultsResponse {
         project_path: project_path.display().to_string(),
@@ -160,9 +162,10 @@ pub(super) fn load_io_config(
     bundle_root: &Option<PathBuf>,
 ) -> Result<IoConfigResponse, RuntimeError> {
     let project_root = default_bundle_root(bundle_root);
-    let project_io = project_root.join("io.toml");
-    if project_io.is_file() {
-        let config = IoConfig::load(&project_io).map_err(|_| io_secrets::invalid_io_config())?;
+    // A refused read names `io.toml` and the reason, and never the file's text (specification 11,
+    // 6.9.7).
+    if let Some(text) = project_files::read_project_text(&project_root, "io.toml")? {
+        let config = IoConfig::from_text(&text).map_err(|_| io_secrets::invalid_io_config())?;
         return Ok(io_config_to_response(config, "project", false));
     }
     if let Some(system) = load_system_io_config().ok().flatten() {
@@ -193,20 +196,12 @@ pub(super) fn text_revision(text: &str) -> String {
 }
 
 /// The revision of the I/O configuration of the project at `bundle_root`: the revision of its
-/// `io.toml` text, or of the empty text where it has none. A file that is there but cannot be read
-/// has no revision, so that no save names one and writes over it (specification 11, I/O
-/// configuration routes).
+/// `io.toml` text, read by the web interface's rules, or of the empty text where it has none. A file
+/// that is there but that those rules refuse or that cannot be read has no revision, so that no save
+/// names one and writes over it (specification 11, 6.9.7 and I/O configuration routes).
 pub(super) fn io_config_revision(bundle_root: &Option<PathBuf>) -> Result<String, RuntimeError> {
-    let io_path = default_bundle_root(bundle_root).join("io.toml");
-    let text = match std::fs::read_to_string(&io_path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => {
-            return Err(RuntimeError::InvalidConfig(
-                format!("failed to read io.toml: {error}").into(),
-            ));
-        }
-    };
+    let text = project_files::read_project_text(&default_bundle_root(bundle_root), "io.toml")?
+        .unwrap_or_default();
     Ok(text_revision(&text))
 }
 
@@ -370,6 +365,9 @@ fn write_io_config(
         ));
     }
 
+    // A project `io.toml` that a read refuses is not written, and one that does not parse is
+    // replaced (specification 11, 6.9.7).
+    project_files::read_project_text(&project_root, "io.toml")?;
     let mut payload = payload.clone();
     let stored = load_io_config(bundle_root).ok();
     keep_stored_secrets(&mut payload, stored.as_ref())?;
@@ -385,6 +383,7 @@ fn write_io_config(
     let safe_state = payload.safe_state.clone().unwrap_or_default();
     let io_text = render_io_toml(&drivers, safe_state);
     crate::config::validate_io_toml_text(&io_text).map_err(|_| io_secrets::invalid_io_config())?;
+    project_files::check_written_size("io.toml", &io_text)?;
     std::fs::write(&io_path, &io_text).map_err(|err| {
         RuntimeError::ControlError(format!("failed to write io.toml: {err}").into())
     })?;
@@ -563,20 +562,38 @@ pub(super) fn list_sources(bundle_root: &Path) -> Vec<String> {
     list
 }
 
-pub(super) fn read_source_file(bundle_root: &Path, name: &str) -> Result<String, RuntimeError> {
-    let sources_dir = bundle_root.join("src");
-    let requested = sources_dir.join(name);
-    let sources_dir = sources_dir
-        .canonicalize()
-        .map_err(|err| RuntimeError::InvalidConfig(format!("src dir unavailable: {err}").into()))?;
-    let requested = requested
-        .canonicalize()
-        .map_err(|err| RuntimeError::InvalidConfig(format!("source not found: {err}").into()))?;
-    if !requested.starts_with(&sources_dir) || io_secrets::is_io_config(&requested) {
-        return Err(RuntimeError::InvalidConfig("invalid source path".into()));
+/// The path of the source `name` in the project's `src` folder and its text, or `None` when
+/// nothing is there yet, read by the web interface's rules (specification 11, 6.9.7). A refusal
+/// names the source and the reason. The I/O configuration is no source, under its own name or any
+/// other that the file system takes for it, as Windows takes `io.toml.`.
+pub(super) fn locate_source(
+    bundle_root: &Path,
+    name: &str,
+) -> Result<(PathBuf, Option<String>), RuntimeError> {
+    let not_a_source = || RuntimeError::InvalidConfig("invalid source path".into());
+    if io_secrets::is_io_config(Path::new(name)) {
+        return Err(not_a_source());
     }
-    std::fs::read_to_string(&requested)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("failed to read source: {err}").into()))
+    let refused = |error: project_files::ProjectFileError| {
+        RuntimeError::InvalidConfig(format!("{name} {error}").into())
+    };
+    let path = project_files::source_path_within(bundle_root, Path::new(name)).map_err(refused)?;
+    if path
+        .canonicalize()
+        .is_ok_and(|canonical| io_secrets::is_io_config(&canonical))
+    {
+        return Err(not_a_source());
+    }
+    let text = project_files::read_text_if_present(&path, project_files::MAX_PROJECT_FILE_BYTES)
+        .map_err(refused)?;
+    Ok((path, text))
+}
+
+/// The text of the source `name` under the project's `src` folder (see [`locate_source`]).
+pub(super) fn read_source_file(bundle_root: &Path, name: &str) -> Result<String, RuntimeError> {
+    locate_source(bundle_root, name)?
+        .1
+        .ok_or_else(|| RuntimeError::InvalidConfig(format!("{name} does not exist").into()))
 }
 
 pub(super) fn apply_setup(

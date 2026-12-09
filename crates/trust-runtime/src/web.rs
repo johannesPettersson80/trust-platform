@@ -82,6 +82,7 @@ mod ide_tasks;
 mod models;
 mod ops_routes;
 mod peer_tls;
+mod project_files;
 mod request_dispatch;
 pub mod pairing {
     pub use crate::security::pairing::*;

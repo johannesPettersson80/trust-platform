@@ -6878,9 +6878,10 @@ configured limit; one byte over returns `too_large`. The IDE checks a project
 file before it opens it: a file over the limit returns `too_large` without
 being read, and a path that is not a regular file, such as a folder, a named
 pipe or a device, returns `not_found` without being opened, so that no request
-waits in the read of a pipe. The file then opens without waiting, and the open
-file is checked in the same way before it is read, so a path that becomes a
-named pipe after the check holds no request either. A read takes at most one
+waits in the read of a pipe. The file then opens without waiting and without
+following a symbolic link, and the open file is checked in the same way before
+it is read, so a path that becomes a named pipe or a link after the check holds
+no request and leads nowhere else either. A read takes at most one
 byte more than the limit, so a file that grows after the check is refused as
 well. Opening, formatting
 and analysing a file read it in this way, and so does a write, which reads the
@@ -8457,6 +8458,43 @@ files. (7 December 2026, checklist G482: opening and writing a file read it
 before they checked the session, so a request with any session token learned
 whether the file existed and whether it was over the limit.)
 
+The routes that read the project's sources and configuration outside the Web
+IDE's own file routes read a project file by the IDE's rules (section 6.8.1e):
+`GET /api/source`, `GET /api/setup/defaults`, the reads of the I/O
+configuration (`/api/io/config`, `/api/ide/io/config` and
+`/api/runtime-cloud/io/config`), and the standalone IDE's workspace routes,
+`/api/config-ui/project/state`, `runtime/config`, `io/config`, `st/files`,
+`st/file` and `st/validate`, which load every runtime's `runtime.toml` of the
+workspace. Such a route reads a file only when it is a regular file of at most
+262,144 bytes, the IDE's file limit. It checks the file before it opens it,
+opens it without waiting and without following a symbolic link, checks the open
+file again and reads at most one byte more than the limit, so that no request
+waits in the read of a named pipe or a device. It refuses a file that is a
+symbolic link, a path with a `..` component, and a file whose closest existing
+folder lies outside the project, as through a folder link; a source must also
+lie in `src`, so a folder link under `src` that leads elsewhere in the project
+is refused too. A project folder that does not exist holds no file. A refused
+read is the route's error, and its text names the file and the reason:
+`<file> does not exist`, `<file> is a symbolic link`, `<file> lies outside the
+project`, `<file> lies outside src`, `<file> is not a regular file`, `<file>
+exceeds the file limit (<size> > 262144 bytes)` or `<file> cannot be read:
+<cause>`. `GET /api/setup/defaults` answers the defaults instead, as for a file
+that does not parse. The writes of `runtime/config`, `io/config` and `st/file`,
+and of the I/O configuration (`POST /api/io/config`, `/api/ide/io/config` and
+`/api/runtime-cloud/io/config`), read the file's current text in the same way
+first, so a write to a file that a read refuses changes nothing, while an
+`io.toml` that does not parse is replaced; a text over the limit is refused
+unwritten (`<file> would exceed the file limit (<size> > 262144 bytes)`); and a
+source write creates missing folders only inside `src`. Selecting system I/O
+removes the project's `io.toml` whatever it holds; a symbolic link is removed,
+never the file that it leads to. `st/files` lists a source that a read refuses
+with a null `revision` and `bytes` and an `error` that gives the reason, and
+`st/validate` refuses a project that holds one. (7 December 2026, checklist
+G489: these routes read a file whole with no limit, a named pipe held such a
+request until a writer came, `runtime/config` and `io/config` read their files
+through a symbolic link, the runtime's I/O save wrote through one, and a source
+save through a folder link under `src` wrote outside the project.)
+
 The I/O configuration routes follow the same contract in every web server mode.
 `GET /api/io/config` requires Viewer and is an observation projection, not a
 credential retrieval surface: every driver parameter whose key is secret-valued
@@ -8516,8 +8554,9 @@ than written over it. After a save that failed or got no answer, Settings reads
 the configuration again before its next save, and Hardware reads it again at
 once, so that its canvas shows what is stored. After another tab saves the
 configuration, Settings reads it again before it is next shown and before its
-next save. A file that is there but cannot be read has no revision: a read is
-refused, and no save replaces it. (8
+next save. A file that is there but cannot be read, or that a read refuses by
+the rules above, as a symbolic link or a file over the IDE's file limit, has no
+revision: a read is refused, and no save replaces it. (8
 December 2026, checklist G519: the IDE's route took no revision and config-ui's
 skipped the check when a request named none, so where Settings or Hardware could
 not read the configuration, as when the runtime was busy, a save replaced
@@ -8798,8 +8837,10 @@ does not change system configuration. Setup validates and writes
 selected, and invokes system setup only when explicitly requested.
 
 Source listing inspects the direct `src/` directory, includes regular `.st`
-files case-insensitively, and sorts names. Source reads canonicalize both the
-`src/` root and requested path and reject traversal or symbolic escape.
+files case-insensitively, and sorts names. Source reads and writes stay in
+`src/` by the rules of section 6.9.7: a path with a `..` component, a symbolic
+link, and a path through a folder link that leads out of `src/` are refused,
+and the I/O configuration is no source under any name that leads to it.
 
 #### 6.11 Program Image (Overview)
 

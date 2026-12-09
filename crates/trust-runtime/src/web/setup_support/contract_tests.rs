@@ -316,6 +316,79 @@ fn saving_project_io_writes_validated_configuration() {
     assert!(text.contains("%QX0.0"));
 }
 
+#[cfg(unix)]
+#[test]
+fn selecting_system_io_removes_a_linked_io_toml_and_never_the_file_it_leads_to() {
+    // Specification 11, 6.9.7: "Selecting system I/O removes the project's `io.toml` whatever it
+    // holds; a symbolic link is removed, never the file that it leads to." Wrong behaviour: a
+    // removal that follows the link, or one that keeps the link because a read refuses it.
+    let fixture = TempProject::new("use-system-link");
+    let outside = TempProject::new("use-system-link-outside");
+    outside.write("io.toml", "[io]\ndriver = \"loopback\"\n");
+    std::os::unix::fs::symlink(outside.root.join("io.toml"), fixture.root.join("io.toml"))
+        .expect("link io.toml");
+    let mut payload = request(Some("loopback"), None, None);
+    payload.use_system_io = Some(true);
+    save_io_config(&Some(fixture.root.clone()), &payload).expect("use system");
+    assert!(
+        std::fs::symlink_metadata(fixture.root.join("io.toml")).is_err(),
+        "the link is removed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.root.join("io.toml")).expect("the outside file"),
+        "[io]\ndriver = \"loopback\"\n"
+    );
+}
+
+/// The revision that the Web IDE's I/O saves name is read by the web interface's rules
+/// (specification 11, 6.9.7): a linked `io.toml` has none, and the refusal names the file and the
+/// reason. Wrong behaviour caught (G489 with G519): the revision was read through the link, so that
+/// a save at another revision was a conflict that named the revision of a file outside the project.
+#[cfg(unix)]
+#[test]
+fn an_io_revision_is_never_read_through_a_link() {
+    let fixture = TempProject::new("io-revision-link");
+    let outside = TempProject::new("io-revision-link-outside");
+    outside.write("io.toml", "[io]\ndriver = \"loopback\"\n");
+    std::os::unix::fs::symlink(outside.root.join("io.toml"), fixture.root.join("io.toml"))
+        .expect("link io.toml");
+    let error = io_config_revision(&Some(fixture.root.clone())).expect_err("linked io.toml");
+    assert_eq!(
+        error.to_string(),
+        "invalid config 'io.toml is a symbolic link'"
+    );
+}
+
+/// An `io.toml` over the file limit of 262,144 bytes has no revision either: it is refused, here at
+/// 262,145 bytes, without being read (specification 11, 6.9.7). Wrong behaviour caught (G489 with
+/// G519): the revision was read from the whole file, however large, before the configuration's
+/// read refused it.
+#[test]
+fn an_io_revision_is_never_read_from_a_file_over_the_limit() {
+    let fixture = TempProject::new("io-revision-large");
+    fixture.write("io.toml", &"#".repeat(262_145));
+    let error =
+        io_config_revision(&Some(fixture.root.clone())).expect_err("io.toml over the limit");
+    assert_eq!(
+        error.to_string(),
+        "invalid config 'io.toml exceeds the file limit (262145 > 262144 bytes)'"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_source_name_that_windows_takes_for_the_io_configuration_is_refused() {
+    // Specification 11, 6.10: the I/O configuration is no source "under any name that leads to
+    // it". Windows drops a name's trailing dots, so `io.toml.` opens `src/io.toml`, whose stored
+    // secrets the source route would serve. Wrong behaviour: a check of the requested name alone.
+    let fixture = TempProject::new("io-source-windows-name");
+    fixture.write(
+        "src/io.toml",
+        "[io]\ndriver = 'mqtt'\n[io.params]\npassword = 'stored-secret'\n",
+    );
+    assert!(read_source_file(&fixture.root, "io.toml.").is_err());
+}
+
 #[test]
 fn selecting_system_io_removes_only_project_io_file() {
     let fixture = TempProject::new("use-system");

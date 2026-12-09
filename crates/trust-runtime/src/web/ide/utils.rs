@@ -13,7 +13,7 @@ pub(super) use analysis::{
 pub(super) use formatting::format_structured_text_document;
 pub(super) use fs::{collect_source_files, collect_workspace_files, collect_workspace_tree};
 pub(super) use paths::{
-    closest_existing_parent, compile_glob_pattern, normalize_project_root, normalize_source_path,
+    compile_glob_pattern, normalize_project_root, normalize_source_path,
     normalize_workspace_file_path, normalize_workspace_path, pathbuf_to_display,
     project_template_extra_sources, project_template_source, read_source_with_limit,
     source_fingerprint,

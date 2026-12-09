@@ -34,7 +34,7 @@ fn revision_of(text: &str) -> String {
 
 /// The revision of the empty text, which a runtime without `io.toml` has: the SHA-256 of no bytes
 /// (FIPS 180-4), as specification 11 defines a revision.
-const EMPTY_TEXT_REVISION: &str =
+pub(super) const EMPTY_TEXT_REVISION: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// A standalone IDE over a project of one runtime, `runtime-a`, whose `io.toml` is `io` (none where
