@@ -182,31 +182,45 @@ export interface BrowseSymbolsResponse {
   tree: SymbolNode[];
 }
 
+/**
+ * The `comm.browse_symbols` request that the language server names for a browse pane
+ * (`browse_request`, specification 25 §5.15).
+ */
+export interface BrowseSymbolsCommand {
+  readonly protocol: string;
+  readonly kind: string;
+  readonly target?: Record<string, unknown>;
+  readonly connection_name?: string;
+  readonly instance_id?: string;
+}
+
+/** Runs the browse `request` with the runtime's CLI in the project folder `projectDir`. */
 export async function offlineBrowseSymbols(
   context: vscode.ExtensionContext,
-  protocol: string,
-  target: Record<string, unknown>,
-  kind: "symbols" | "nodes" | "channels" = "symbols",
-  connectionName?: string,
+  request: BrowseSymbolsCommand,
   projectDir?: string
 ): Promise<BrowseSymbolsResponse | undefined> {
+  const { protocol } = request;
   const args = [
     "comm",
     "browse-symbols",
     "--protocol",
     protocol,
     "--kind",
-    kind,
+    request.kind,
     "--json",
   ];
   if (projectDir) {
     args.push("--project", projectDir);
   }
-  if (Object.keys(target).length > 0) {
-    args.push("--target", JSON.stringify(target));
+  if (request.target) {
+    args.push("--target", JSON.stringify(request.target));
   }
-  if (connectionName) {
-    args.push("--connection-name", connectionName);
+  if (request.connection_name) {
+    args.push("--connection-name", request.connection_name);
+  }
+  if (request.instance_id) {
+    args.push("--instance-id", request.instance_id);
   }
   const result = await runJsonCommand<BrowseSymbolsResponse>(
     runtimeBinary(context),

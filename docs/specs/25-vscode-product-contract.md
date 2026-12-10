@@ -1390,6 +1390,26 @@ README that passes fails the check until it is taken off the list.
   was refused for one that did not, wrote the running runtime's server over a
   stored disabled one that the canvas did not draw from the files, and wrote
   each default limit of the ADS server into the file.)
+- `Browse channels` of an EtherCAT bus lists the modules and channels that the
+  project's `io.toml` configures for that bus (specification 11,
+  `comm.browse_symbols`): its browse names the bus's `io.toml` instance
+  (`{protocol}:{index}`) and no target, since a bus's settings are no browse
+  target. The pane of a SubDevice that a search found lists the bus of the
+  project's files on that SubDevice's adapter, the bus that its `Add channels`
+  writes. Where the pane has no such bus, it lists nothing and says why: in the
+  words of `Add channels` for a bus of another runtime than the open project's
+  own, for a node that names no `io.toml` instance, for a bus or SubDevice
+  without settings or adapter, and for an adapter on which the project's files
+  configure no bus, or several; with the reason when no project folder is open
+  or the project's files cannot be read. The canvas asks for the browse that a
+  pane sends with `browse_request` (§5.15). A failed browse that the runtime
+  does not classify (specification 11) is titled with what was browsed:
+  `EtherCAT browse failed`, `OPC UA server browse failed` for the OPC UA
+  server's globals, `ADS server browse failed`, and `OPC UA browse failed` for
+  an OPC UA client connection. (10 December 2026, checklist
+  G566: the canvas sent the bus's settings as the browse's target, which
+  `comm.browse_symbols` refuses with `unknown field adapter`, so `Browse
+  channels` listed nothing, and a browse that names no bus lists the first.)
 
 ### 5.9 Forms and add-picker taxonomy
 
@@ -2000,8 +2020,11 @@ notices:
   `ads_tag_remove` (§5.4 and §5.8), `ads_port` (§5.4), `expose`,
   `ethercat_channels` and `opcua_add` (§5.8), `add_host` (§5.2), `identify`
   (a runtime node's `Identify`, §5.12, through the node's control endpoint or,
-  for the simulator, the simulator's own), `browse_error` (the recovery of a
-  failed browse, §5.4 and §11.2), and `discover_label` and `discover_failure`
+  for the simulator, the simulator's own), `browse_request` (the
+  `comm.browse_symbols` request that a browse pane sends: its protocol and kind,
+  then the target that the pane opened with, when it has one, and the name of
+  the connection that the target names, or for an EtherCAT pane the bus's
+  `io.toml` instance; or why it sends none, §5.8), `browse_error` (the recovery of a failed browse, §5.4 and §11.2), and `discover_label` and `discover_failure`
   (a search's progress label and the text of a search that failed at the
   selected runtime, §2). Its reply says whether the action changed anything,
   the notice to show (its tone, detail, whether it waits for the user, and the

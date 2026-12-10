@@ -47,6 +47,8 @@ export interface BrowseSymbolsRequest {
   readonly protocol: string;
   readonly target: Record<string, unknown>;
   readonly kind: "symbols" | "channels" | "nodes";
+  /** The connection whose node the pane came from: Rust names the bus that an EtherCAT pane lists (specification 25 §5.8). */
+  readonly source?: BrowseSource;
 }
 
 export interface BrowseMessageIdentity {
@@ -242,7 +244,12 @@ export function browseRequestFor(
 ): BrowseSymbolsRequest | undefined {
   const action = browseAction(panel.protocol);
   return action
-    ? { protocol: panel.protocol, target, kind: action.kind }
+    ? {
+        protocol: panel.protocol,
+        target,
+        kind: action.kind,
+        ...(panel.source ? { source: panel.source } : {}),
+      }
     : undefined;
 }
 

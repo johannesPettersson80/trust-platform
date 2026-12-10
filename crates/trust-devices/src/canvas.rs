@@ -19,6 +19,7 @@ mod act;
 mod add;
 mod ads;
 mod ads_tags;
+mod browse;
 mod catalog;
 mod comm;
 mod controls;
@@ -54,6 +55,8 @@ pub const CANVAS_SCHEMA_VERSION: u32 = 1;
 
 #[cfg(test)]
 mod add_tests;
+#[cfg(test)]
+mod browse_tests;
 #[cfg(test)]
 mod form_params_tests;
 #[cfg(test)]

@@ -69,6 +69,23 @@ function recordingPanel(): { panel: vscode.WebviewPanel; posted: unknown[] } {
   return { panel, posted };
 }
 
+/** The browse panes' actions of a canvas whose webview is `panel`, with the extension's own binaries. */
+function protocolActionsOf(panel: vscode.WebviewPanel): NetworkCanvasProtocolActions {
+  const context = {
+    extensionPath:
+      vscode.extensions.getExtension("trust-platform.trust-lsp")?.extensionPath ?? process.cwd(),
+    extensionMode: vscode.ExtensionMode.Test,
+    subscriptions: [],
+  } as unknown as vscode.ExtensionContext;
+  return new NetworkCanvasProtocolActions({
+    panel: () => panel,
+    extensionContext: () => context,
+    runtimeTarget: () => undefined,
+    refresh: async () => undefined,
+    startRuntime: async () => undefined,
+  });
+}
+
 suite("Network Canvas — language server commands", function () {
   this.timeout(60000);
   suiteSetup(languageServerReady);
@@ -471,6 +488,145 @@ suite("Network Canvas — language server commands", function () {
       windowLike.showWarningMessage = originalWarning;
       commands.executeCommand = original;
     }
+  });
+
+  test("Browse channels of an EtherCAT bus lists the bus that the server names", async () => {
+    // Specification 25 §5.8 (checklist G566): the host asks the server which browse a pane sends
+    // and runs it. A bus's browse names the bus's io.toml instance and no target, so the runtime
+    // lists that bus's modules (the Rust tests in `canvas::browse_tests`). Would catch the host
+    // sending the pane's target, the bus's settings, which the runtime refuses (`unknown field
+    // adapter`), dropping the instance that the server names, so that the runtime lists the
+    // packing line's EL1008, or dropping the pane's connection, so that the server lists the
+    // open project's bus for a bus of another runtime, which it refuses.
+    const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    assert.ok(workspace, "the suite opens a workspace folder");
+    const ioToml = path.join(workspace, "io.toml");
+    assert.ok(!fs.existsSync(ioToml), "the suite's workspace holds no io.toml");
+    // A loopback driver, then the packing line's bus on eth0 with an 8-channel EL1008 in slot 1,
+    // then the palletizer's bus on eth1, the third driver, with a 4-channel EL2004 in slot 3.
+    fs.writeFileSync(
+      ioToml,
+      [
+        "[[io.drivers]]",
+        'name = "loopback"',
+        "",
+        "[[io.drivers]]",
+        'name = "ethercat"',
+        'params = { adapter = "eth0", timeout_ms = 250, modules = [{ model = "EL1008", slot = 1, channels = 8 }] }',
+        "",
+        "[[io.drivers]]",
+        'name = "ethercat"',
+        'params = { adapter = "eth1", timeout_ms = 300, modules = [{ model = "EL2004", slot = 3, channels = 4 }] }',
+        "",
+      ].join("\n")
+    );
+    try {
+      const { panel, posted } = recordingPanel();
+      const actions = protocolActionsOf(panel);
+      // The canvas's identity of the palletizer's bus of the runtime `line`: `trust-fleet-v1:` and
+      // the unpadded base64url of its owner tuple (crates/trust-devices/src/topology/identity.rs).
+      const owner = ["endpoint", "host:line-pc", null, "line", "endpoint:line:ethercat:2"];
+      const palletizer = { adapter: "eth1", timeout_ms: 300 };
+      await actions.browseSymbols({
+        type: "browseSymbols",
+        browseSessionId: "browse-g566",
+        browseRequestId: 1,
+        protocol: "ethercat",
+        kind: "channels",
+        target: palletizer,
+        source: {
+          connection: `trust-fleet-v1:${Buffer.from(JSON.stringify(owner)).toString("base64url")}`,
+          project: true,
+          expectedParams: palletizer,
+          projectParams: palletizer,
+        },
+      });
+
+      assert.strictEqual(posted.length, 1);
+      const answer = posted[0] as {
+        type: string;
+        browseSessionId: string;
+        browseRequestId: number;
+        tree: Array<{ name: string; children?: unknown[] }>;
+        errorView?: unknown;
+      };
+      assert.strictEqual(answer.type, "symbolTree");
+      assert.strictEqual(answer.browseSessionId, "browse-g566");
+      assert.strictEqual(answer.browseRequestId, 1);
+      assert.deepStrictEqual(answer.errorView, undefined, JSON.stringify(answer.errorView));
+      assert.deepStrictEqual(
+        answer.tree.map((module) => [module.name, module.children?.length ?? 0]),
+        [["EL2004 (slot 3)", 4]]
+      );
+
+      // The same bus of the runtime `press` of another computer, which runs the same files.
+      const press = ["endpoint", "host:press-pc", null, "press", "endpoint:press:ethercat:2"];
+      await actions.browseSymbols({
+        type: "browseSymbols",
+        browseSessionId: "browse-g566",
+        browseRequestId: 2,
+        protocol: "ethercat",
+        kind: "channels",
+        target: palletizer,
+        source: {
+          connection: `trust-fleet-v1:${Buffer.from(JSON.stringify(press)).toString("base64url")}`,
+          project: false,
+          expectedParams: palletizer,
+        },
+      });
+
+      assert.strictEqual(posted.length, 2);
+      const refused = posted[1] as {
+        browseSessionId: string;
+        browseRequestId: number;
+        tree: unknown[];
+        errorView?: { title?: string; detail?: string };
+      };
+      assert.strictEqual(refused.browseSessionId, "browse-g566");
+      assert.strictEqual(refused.browseRequestId, 2);
+      assert.deepStrictEqual(refused.tree, []);
+      assert.deepStrictEqual(
+        [refused.errorView?.title, refused.errorView?.detail],
+        [
+          "EtherCAT browse failed",
+          "This connection belongs to another runtime, not to the open project. Open that runtime's project to change it.",
+        ]
+      );
+    } finally {
+      fs.rmSync(ioToml, { force: true });
+    }
+  });
+
+  test("a client pane's browse runs with the target that the server names", async () => {
+    // Specification 25 §5.15 (checklist G566): the host runs the browse that the server's
+    // `browse_request` names; an OPC UA client pane's names the endpoint that the pane opened
+    // with. Nothing listens on port 1 of this computer, so the runtime answers the transport
+    // failure `endpoint_unreachable` (specification 11, client error classification). Would catch
+    // the host dropping the target, for which the runtime answers `OPC UA client browse requires
+    // target endpoint settings`, a failure that it does not classify.
+    const { panel, posted } = recordingPanel();
+    await protocolActionsOf(panel).browseSymbols({
+      type: "browseSymbols",
+      browseSessionId: "browse-g566-client",
+      browseRequestId: 7,
+      protocol: "opcua_client",
+      kind: "nodes",
+      target: { endpoint_url: "opc.tcp://127.0.0.1:1", name: "Filler" },
+    });
+
+    assert.strictEqual(posted.length, 1);
+    const answer = posted[0] as {
+      type: string;
+      browseSessionId: string;
+      browseRequestId: number;
+      tree: unknown[];
+      errorView?: { code?: string };
+    };
+    assert.deepStrictEqual(
+      [answer.type, answer.browseSessionId, answer.browseRequestId, answer.tree],
+      ["symbolTree", "browse-g566-client", 7, []]
+    );
+    assert.strictEqual(answer.errorView?.code, "endpoint_unreachable", JSON.stringify(answer.errorView));
   });
 
   test("a typed ADS port is checked by the server and its answer goes back to the pane", async () => {
