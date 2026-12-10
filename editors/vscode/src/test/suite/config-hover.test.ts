@@ -1,0 +1,88 @@
+import * as assert from "assert";
+import * as vscode from "vscode";
+
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml shows the runtime's own
+// description of it, ending with a link to the file's reference page, and a value has no hover. The language server
+// registers runtime.toml's opening, changes, closing and hover with the client when the session starts, and VS Code's
+// language client honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server
+// whose registration the real client never acts on, so that VS Code never sends runtime.toml and no setting has a
+// hover.
+
+const REFERENCE =
+  "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The text of every hover at `position`, as VS Code gathers it from all hover providers. */
+async function hoverTexts(uri: vscode.Uri, position: vscode.Position): Promise<string[]> {
+  const hovers =
+    (await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", uri, position)) ?? [];
+  return hovers.flatMap((hover) =>
+    hover.contents.map((content) => (typeof content === "string" ? content : content.value))
+  );
+}
+
+/** The hover texts at `position` once one of them mentions `expected`, which the server sends once it has started. */
+async function waitForHover(uri: vscode.Uri, position: vscode.Position, expected: string): Promise<string[]> {
+  const deadline = Date.now() + 30000;
+  let texts: string[] = [];
+  while (Date.now() < deadline) {
+    texts = await hoverTexts(uri, position);
+    if (texts.some((text) => text.includes(expected))) {
+      return texts;
+    }
+    await delay(250);
+  }
+  assert.fail(`No hover mentions ${expected}; hovers: ${JSON.stringify(texts)}`);
+}
+
+suite("runtime.toml hover (VS Code)", function () {
+  this.timeout(60000);
+  let folder: vscode.Uri;
+
+  suiteSetup(async () => {
+    const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+    assert.ok(workspaceFolder, "Expected a workspace folder for tests.");
+    folder = vscode.Uri.joinPath(workspaceFolder.uri, "tmp", "config-hover");
+    await vscode.workspace.fs.createDirectory(folder);
+    const serverPath = process.env.ST_LSP_TEST_SERVER ?? "";
+    assert.ok(serverPath.length > 0, "ST_LSP_TEST_SERVER is not set.");
+    await vscode.workspace
+      .getConfiguration("trust")
+      .update("languageServer.executablePath", serverPath, vscode.ConfigurationTarget.Workspace);
+    await vscode.extensions.getExtension("trust-platform.trust-lsp")?.activate();
+  });
+
+  suiteTeardown(async () => {
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    try {
+      await vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false });
+    } catch {
+      // Ignore cleanup failures in test teardown.
+    }
+  });
+
+  test("hovering a setting shows the runtime's description and the reference link; a value has none", async () => {
+    const uri = vscode.Uri.joinPath(folder, "runtime.toml");
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('[runtime.mesh]\nconnect = ["tcp/10.0.0.2:5200"]\n'));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const texts = await waitForHover(uri, new vscode.Position(1, 2), "runtime.mesh.connect");
+    const hover = texts.find((text) => text.includes("runtime.mesh.connect")) ?? "";
+    assert.ok(
+      hover.startsWith("**`runtime.mesh.connect`** · list of texts · optional"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(hover.includes("The peers or routers to connect to"), `Expected the runtime's description: ${hover}`);
+    assert.ok(hover.endsWith(REFERENCE), `Expected the reference link last: ${hover}`);
+
+    const onValue = await hoverTexts(uri, new vscode.Position(1, 14));
+    assert.ok(
+      !onValue.some((text) => text.includes(REFERENCE)),
+      `Expected no hover on a value: ${JSON.stringify(onValue)}`
+    );
+  });
+});

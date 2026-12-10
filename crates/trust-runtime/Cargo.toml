@@ -45,6 +45,7 @@ tracing = { workspace = true, optional = true }
 crc32fast = { workspace = true, features = ["std"] , optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 toml_edit = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
@@ -211,6 +212,7 @@ full = [
     "dep:crc32fast",
     "dep:serde",
     "dep:serde_json",
+    "dep:schemars",
     "dep:toml",
     "dep:toml_edit",
     "dep:clap",

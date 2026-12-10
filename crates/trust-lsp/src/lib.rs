@@ -12,6 +12,7 @@
 pub mod check;
 pub mod command_line;
 mod config;
+mod config_documents;
 pub mod document_text;
 mod external_diagnostics;
 mod handlers;

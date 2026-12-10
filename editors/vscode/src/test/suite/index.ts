@@ -79,6 +79,7 @@ export function run(): Promise<void> {
   require("./check-program.integration.test");
   require("./toolchain.test");
   require("./toml-colours.test");
+  require("./config-hover.test");
   require("./debug-io.integration.test");
   require("./simulator-first-start.integration.test");
   require("./legacy-hmi-removed.test");

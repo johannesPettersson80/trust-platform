@@ -72,7 +72,8 @@ pub async fn did_change(client: &Client, state: &ServerState, params: DidChangeT
     }
 }
 
-fn apply_content_changes(
+/// `content` with the client's `changes` applied, positions counted in UTF-16.
+pub(crate) fn apply_content_changes(
     content: &str,
     changes: &[TextDocumentContentChangeEvent],
 ) -> Result<String, crate::document_text::ContentChangeError> {

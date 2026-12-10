@@ -12,6 +12,7 @@ use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
 use tracing::info;
 
+use crate::config_documents::{self, ConfigDocuments};
 use crate::handlers;
 use crate::handlers::HMI_BUILDER_COMMANDS;
 use crate::handlers::PROJECT_COMMANDS;
@@ -27,6 +28,8 @@ pub struct StLanguageServer {
     client: Client,
     /// Server state.
     state: Arc<ServerState>,
+    /// The open configuration documents, kept apart from the sources (specification 14 §6.6.12).
+    config_documents: ConfigDocuments,
 }
 
 impl StLanguageServer {
@@ -35,6 +38,7 @@ impl StLanguageServer {
         Self {
             client,
             state: Arc::new(ServerState::new()),
+            config_documents: ConfigDocuments::default(),
         }
     }
 }
@@ -354,6 +358,7 @@ impl LanguageServer for StLanguageServer {
             .await;
         handlers::register_file_watchers(&self.client).await;
         handlers::register_type_hierarchy(&self.client).await;
+        handlers::register_config_documents(&self.client).await;
         handlers::index_workspace_background_with_refresh(
             self.client.clone(),
             Arc::clone(&self.state),
@@ -378,6 +383,9 @@ impl LanguageServer for StLanguageServer {
     // =========================================================================
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        if self.config_documents.open(&params.text_document) {
+            return;
+        }
         let uri = params.text_document.uri.clone();
         handlers::did_open(&self.client, &self.state, params).await;
         // A project folder whose config file the file watcher missed forms when one of its
@@ -386,14 +394,23 @@ impl LanguageServer for StLanguageServer {
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        if self.config_documents.change(&params) {
+            return;
+        }
         handlers::did_change(&self.client, &self.state, params).await;
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
+        if config_documents::is_config_document(&params.text_document.uri) {
+            return;
+        }
         handlers::did_save(&self.client, &self.state, params).await;
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        if self.config_documents.close(&params.text_document.uri) {
+            return;
+        }
         handlers::did_close(&self.client, &self.state, params).await;
     }
 
@@ -450,12 +467,16 @@ impl LanguageServer for StLanguageServer {
     // =========================================================================
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
-        self.state.wait_for_index_first_pass().await;
         let uri = params
             .text_document_position_params
             .text_document
             .uri
             .clone();
+        if config_documents::is_config_document(&uri) {
+            let position = params.text_document_position_params.position;
+            return Ok(self.config_documents.hover(&uri, position));
+        }
+        self.state.wait_for_index_first_pass().await;
         let start = Instant::now();
         let result = handlers::hover(&self.state, params);
         self.state
@@ -825,6 +846,10 @@ impl LanguageServer for StLanguageServer {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+#[path = "server_config_documents_tests.rs"]
+mod config_documents_tests;
 
 #[cfg(test)]
 mod tests {

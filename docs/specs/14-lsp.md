@@ -629,6 +629,49 @@ program semantics and are not IEC 61131-3 deviations. The reviewed tests invoke
 the native Rust facades; they do not by themselves prove a `wasm32`,
 `wasm-bindgen`, JavaScript, or rendered-browser integration lane.
 
+##### 6.6.12 Project configuration files
+
+A truST project keeps its settings in TOML files, which specification 25 §12
+makes easy to read and to edit. The language server describes their settings
+(specification 25 §12.2). (10 December 2026, checklist G587.)
+
+- **Which documents.** A configuration document is one whose file name is
+  `runtime.toml`. When the session starts (`initialized`), the server registers,
+  through `client/registerCapability`, the opening, changes and closing of such
+  documents in any folder (`**/runtime.toml`), their changes sent as incremental
+  edits as the sources' are, and hover on them. It registers nothing else for
+  them, so a client offers none of truST's other features there, and another
+  extension's formatting or completion of TOML files works alone. The VS Code
+  client's own document selector names only the Structured Text documents.
+- **Kept apart.** The server tells a configuration document by its file name,
+  whatever language the client gives it, also in a request that it did not
+  register for the document. It keeps the document apart from the project's
+  sources:
+  - it never reads the document as Structured Text;
+  - it never adds the document to the analysis, also not when a diagnostics
+    pull or another request names it;
+  - every Structured Text feature answers nothing for it: diagnostics,
+    symbols, semantic tokens, completion, formatting and the rest.
+- **Hover.** Hover on a configuration document reads the document's text as it
+  is open, with TOML's own parser (`toml_parser`), which recovers from errors.
+  It finds the heading or key at the position and answers with its description
+  (specification 25 §12.2). Nothing else in the document has a hover. Two of the
+  parser's recoveries do not match what the user sees, and the server corrects
+  them:
+  - The parser reads every line after the opening of an array or inline table
+    that the document never closes as part of that value. The server reads the
+    document again from each line inside such a value that begins with `[`, as
+    the heading that the user sees there. A value that is closed is read whole,
+    so an array of arrays keeps the elements that begin its lines.
+  - From a `[` where an inline table expects a key, the parser recovers by
+    closing an array that it never opened. That close ends no value.
+- **The descriptions.** The program that reads a configuration file keeps the
+  description of each of its settings beside the field that it reads the
+  setting into, as the field's documentation, and gives them as a JSON Schema
+  (`schemars`). For `runtime.toml` that program is the runtime, through
+  `trust_runtime::config::runtime_toml_schema`. A test fails for a setting that
+  has no description, so every setting the file accepts has a hover.
+
 ---
 
 ### 7. LSP Protocol
@@ -637,13 +680,13 @@ the native Rust facades; they do not by themselves prove a `wasm32`,
 
 | Capability | Method | Status | Notes |
 |------------|--------|--------|-------|
-| Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback |
+| Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
 | Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
 | Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs |
-| Hover | `textDocument/hover` | ✅ | Shows type + qualifiers |
+| Hover | `textDocument/hover` | ✅ | Shows type + qualifiers; on a configuration document, the setting's description (§6.6.12) |
 | Signature Help | `textDocument/signatureHelp` | ✅ | Call signatures with active parameter |
 | Definition | `textDocument/definition` | ✅ | Project-wide (workspace indexed; file watching updates) |
 | Declaration | `textDocument/declaration` | ✅ | Same target as definition |

@@ -41,7 +41,7 @@ pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
-pub use parser::ControlMode;
+pub use parser::{runtime_toml_schema, ControlMode};
 
 #[cfg(unix)]
 pub const SYSTEM_IO_CONFIG_PATH: &str = "/etc/trust/io.toml";

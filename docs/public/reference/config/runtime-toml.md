@@ -63,7 +63,10 @@ version entry must remain nonempty after trimming. Lists and maps reject blank
 entries rather than silently dropping them, and an explicit blank scalar is
 not replaced by its default.
 
-Optional task overrides:
+`[[resource.tasks]]` entries are checked, but the runtime does not apply them:
+the program's tasks, with their intervals, priorities and programs, come from
+the `TASK` declarations of its `CONFIGURATION`. An entry that is given must
+still be valid:
 
 ```toml
 [[resource.tasks]]

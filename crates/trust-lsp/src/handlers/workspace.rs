@@ -55,6 +55,22 @@ pub async fn register_file_watchers(client: &Client) {
     }
 }
 
+/// Registers the opening, changes, closing and hover of the configuration documents, and nothing
+/// else for them (specification 14 §6.6.12).
+pub async fn register_config_documents(client: &Client) {
+    if let Err(err) = client
+        .register_capability(crate::config_documents::registrations())
+        .await
+    {
+        client
+            .log_message(
+                MessageType::WARNING,
+                format!("Failed to register the configuration documents: {err}"),
+            )
+            .await;
+    }
+}
+
 pub async fn register_type_hierarchy(client: &Client) {
     let registration = Registration {
         id: "trustlsp-type-hierarchy".to_string(),

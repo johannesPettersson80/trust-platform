@@ -10,44 +10,53 @@ use crate::hmi::member_paths::{MemberPath, PathSegment};
 use crate::security::AccessRole;
 
 /// The section as written.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HmiSection {
-    /// Minutes without a command or interaction before a session ends.
+    /// Minutes without a command or interaction before an HMI session ends. At least 1.
+    /// Absent: `15`.
     pub idle_minutes: Option<u64>,
-    /// Hours before a session ends in any case.
+    /// Hours after which an HMI session ends whatever its activity. At least 1. Absent: `12`.
     pub session_hours: Option<u64>,
-    /// `[[runtime.web.hmi.user]]` entries.
+    /// The users who may log in to the runtime HMI. Write one `[[runtime.web.hmi.user]]` table per
+    /// user. Absent: nobody can log in, so the display accepts no command.
     #[serde(default)]
     pub user: Vec<UserSection>,
-    /// `[[runtime.web.hmi.write]]` entries.
+    /// The write policy of the runtime HMI: one rule per point, or per `path.*` group of points. A
+    /// point that no rule covers cannot be written. The most specific rule applies: an exact path
+    /// first, then the longest `path.*`.
     #[serde(default)]
     pub write: Vec<WriteSection>,
 }
 
 /// A user as written.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UserSection {
-    /// The name the user logs in with.
+    /// The name the user logs in with. Not empty; two users may not have the same name, ignoring
+    /// case.
     pub name: String,
-    /// `viewer`, `operator` or `engineer`.
+    /// What the user may do: `viewer`, `operator` or `engineer`. An `engineer` may do whatever an
+    /// `operator` may.
     pub role: String,
-    /// The stored hash from `trust-runtime hmi-password`.
+    /// The hash of the password, written `pbkdf2-sha256:<iterations>:<salt>:<hash>` and made by
+    /// `trust-runtime hmi-password`. Never write the password itself.
     pub password: String,
 }
 
 /// A write-policy entry as written.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WriteSection {
-    /// A runtime instance path, or `path.*` for every member below it.
+    /// The point that the rule covers: a runtime instance path such as `Loop.Setpoint`, or
+    /// `Loop.Tuning.*` for every member below it. Identifiers are not case-sensitive.
     pub path: String,
-    /// The lowest role that may write: `operator` or `engineer`.
+    /// The lowest role that may write the point: `operator` or `engineer`.
     pub role: String,
-    /// The lowest number that may be written.
+    /// The lowest number that may be written. Must be a finite number, not above `max`. Absent: no
+    /// lower limit.
     pub min: Option<f64>,
-    /// The highest number that may be written.
+    /// The highest number that may be written. Must be a finite number. Absent: no upper limit.
     pub max: Option<f64>,
 }
 
