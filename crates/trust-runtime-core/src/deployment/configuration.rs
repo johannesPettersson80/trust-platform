@@ -250,7 +250,8 @@ pub struct GpioOutput {
     pub line: SmolStr,
     /// `invert`: whether the line's level is inverted.
     pub invert: bool,
-    /// `initial`: the level the line holds before the program writes it.
+    /// `initial`: the output's value before the program writes it, which `invert` inverts like
+    /// the image's bit.
     pub initial: bool,
 }
 
