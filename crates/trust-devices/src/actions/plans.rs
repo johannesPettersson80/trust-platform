@@ -9,7 +9,7 @@
 //! process into the open project's files. Its result is a notice in the pane that started it
 //! (specification 25 §5.8, §5.13 and §5.14).
 //!
-//! The planners (`expose_params`, `ethercat_selection`, `opcua_connection` and
+//! The planners (`expose_request`, `expose_params`, `ethercat_selection`, `opcua_connection` and
 //! `ads_device_connections`) are pure: they hold the ported TypeScript's rules and touch no socket
 //! (design §1.6).
 
@@ -31,18 +31,20 @@ const DERIVED_TOPOLOGY_PARAM_KEYS: [&str; 2] = ["clients_count", "clients_summar
 const NO_PROTOCOL: &str = "The action did not name the protocol.";
 
 /// What exposing globals through a server writes: the names as the server's own globals, and the
-/// connection's parameters with the exposure merged in (`NC/exposeConfig.ts:13-32`).
+/// `params` of its `comm.apply`: the names alone for an `expose` ([`expose_request`]), or the
+/// connection's parameters with the exposure merged in for an upsert ([`expose_params`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExposePlan {
     /// The chosen globals, without the `global.` prefix.
     pub(crate) names: Vec<String>,
-    /// The server's parameters with `expose` (and `writable`) merged in, and the derived
-    /// topology-only and secret-presence keys dropped (specification 25 §5.8).
+    /// The `params` of the `comm.apply` that exposes them.
     pub(crate) params: Map<String, Value>,
 }
 
-/// `connection.expose`: merges the chosen globals into the server that owns them, over the runtime
-/// the session resolves (`NC/protocolActions.ts:158-206`; specification 25 §5.8).
+/// `connection.expose`: adds the chosen globals to the lists of the server that owns them, over the
+/// runtime the session resolves, with `comm.apply` `expose`, which keeps the rest of the server's
+/// stored section (`NC/protocolActions.ts:158-206`; specification 25 §5.8; specification 11,
+/// "Communication apply mutation and security").
 #[must_use]
 pub(crate) fn expose(session: &Session, request: &ActRequest) -> ActReply {
     let pane = plan_pane(request);
@@ -53,17 +55,17 @@ pub(crate) fn expose(session: &Session, request: &ActRequest) -> ActReply {
         Ok(runtime) => runtime,
         Err(message) => return super::error(&pane, &message),
     };
-    let Some(current) = server_params(runtime, request) else {
+    if server_params(runtime, request).is_none() {
         return super::error(
             &pane,
             &plan_texts::expose_not_configured(&protocol_name(&protocol)),
         );
-    };
-    let plan = expose_params(&current, &paths_of(request), writable_of(request));
+    }
+    let plan = expose_request(&protocol, &paths_of(request), writable_of(request));
     match apply(
         runtime,
         request,
-        &apply_request(&protocol, "upsert", &plan.params),
+        &apply_request(&protocol, "expose", &plan.params),
     ) {
         Applied::Ok(answer) => super::reply(
             true,
@@ -307,11 +309,29 @@ fn failure(pane: &str, text: String) -> ActReply {
 
 // ---- the pure planners (design §1.6) ----
 
+/// The `comm.apply` `expose` of the globals that `paths` name through the server `protocol`: the
+/// names as `expose`, and for the ADS server, when the user allowed writes, as `writable` too; the
+/// OPC UA server has no list of writable globals. The runtime adds them to the server's lists in
+/// the section that `runtime.toml` stores and keeps the rest of it, the login and the client routes
+/// among them (specification 11, "Communication apply mutation and security"; checklist G567).
+#[must_use]
+pub(crate) fn expose_request(protocol: &str, paths: &[String], allow_writes: bool) -> ExposePlan {
+    let names: Vec<String> = paths.iter().map(|path| global_name(path)).collect();
+    let mut params = Map::new();
+    params.insert("expose".to_owned(), strings(&names));
+    if allow_writes && protocol == "ads_server" {
+        params.insert("writable".to_owned(), strings(&names));
+    }
+    ExposePlan { names, params }
+}
+
 /// Merges the chosen globals into `current`, the parameters of the server that owns them
 /// (`buildExposeApplyParams`, `NC/exposeConfig.ts:13-32`; specification 25 §5.8): every key that
 /// is not a derived topology-only or secret-presence key is kept as it is, `expose` gains each name
 /// once in today's order, and `writable` gains them too when the user opted in and the server
 /// holds the field. The returned `ExposePlan` carries both the names and the merged parameters.
+/// The canvas upserts them for a server that only the running runtime reports, whose section the
+/// project's files do not store (specification 25 §5.8).
 #[must_use]
 pub(crate) fn expose_params(
     current: &Map<String, Value>,

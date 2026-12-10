@@ -69,6 +69,9 @@ pub(super) enum CommApplyAction {
     Remove,
     Disable,
     Validate,
+    /// Adds globals to a server's lists and keeps the rest of its stored section
+    /// (`runtime_file::expose`).
+    Expose,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,6 +166,16 @@ fn apply_request_with_project_root(
     request: CommApplyRequest,
 ) -> CommApplyResponse {
     let protocol = normalize_protocol(request.protocol.as_str());
+    if request.action == CommApplyAction::Expose && !runtime_file::exposes_globals(&protocol) {
+        return blocked_response(
+            protocol,
+            String::new(),
+            request.action,
+            vec![runtime_file::not_a_server()],
+            None,
+            None,
+        );
+    }
     let Some(driver) = protocol_to_driver(protocol.as_str()) else {
         if supports_runtime_file_protocol(protocol.as_str()) {
             return runtime_file::apply_runtime_protocol(project_root, protocol, request);
@@ -242,6 +255,8 @@ fn apply_request_with_project_root(
                 field_errors.push(error);
             }
         }
+        // Refused at the entry: an I/O driver is no server of globals.
+        CommApplyAction::Expose => field_errors.push(runtime_file::not_a_server()),
         CommApplyAction::Validate
         | CommApplyAction::Add
         | CommApplyAction::Edit
@@ -343,7 +358,7 @@ fn applied_response(
         CommApplyAction::Disable => {
             parse_instance_id(request.instance_id.as_deref()).map(|(_, index)| index)
         }
-        CommApplyAction::Remove | CommApplyAction::Validate => None,
+        CommApplyAction::Remove | CommApplyAction::Validate | CommApplyAction::Expose => None,
     };
     let params = written
         .and_then(|index| loaded.drivers.get(index))
