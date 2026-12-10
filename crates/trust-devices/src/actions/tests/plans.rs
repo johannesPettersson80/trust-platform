@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use trust_runtime::control::offline_comm_schema_json;
 
 use crate::actions::act;
-use crate::actions::plans::{ads_device_connections, opcua_connection};
+use crate::actions::plans::{ads_device_connections, expose_params, opcua_connection};
 use crate::fake_runtime::{FakeRuntime, Reply, Script};
 use crate::gather::{ProjectInputs, TargetReport};
 use crate::request::{ActOp, ActRequest, HostFacts, RunMode, Token};
@@ -186,13 +186,14 @@ fn project_target(runtime: &FakeRuntime) -> TargetReport {
 }
 
 #[test]
-fn expose_merges_into_the_owning_server_and_keeps_clients() {
-    // Specification 25 §5.8 (its lines 525-528 in the design's checkout): re-applying a server's
-    // configuration MUST remove topology-only and secret-presence evidence such as `clients_count`,
-    // `clients_summary`, and `username_set`; it preserves configured exposure and adds reviewed
-    // writable names only. The ported `buildExposeApplyParams` test is `network-canvas.test.ts:2486`
-    // with its own numbers. A wrong implementation drops the server's existing `expose`, `writable`
-    // or `clients`, keeps the derived evidence, exposes a name twice, or writes another server.
+fn expose_sends_only_the_chosen_globals_to_the_owning_server() {
+    // Specification 25 §5.8 and specification 11 ("Communication apply mutation and security";
+    // checklist G567): Expose sends `comm.apply` `expose` with the chosen globals, and the runtime
+    // adds them to the server's lists in the section that it stores and keeps the rest of it. The
+    // OPC UA server has no list of writable globals, so the ticked Allow writes adds none. A wrong
+    // implementation upserts the server's parameters as the panel showed them, which carry no
+    // login, keeps the `global.` prefix, or sends `writable`, which the runtime refuses for the OPC
+    // UA server.
     let runtime = FakeRuntime::start(script());
     let (mut panel, view) = seen(None, vec![project_target(&runtime)]);
     let session = panel.session("dc-test", Instant::now());
@@ -231,16 +232,78 @@ fn expose_merges_into_the_owning_server_and_keeps_clients() {
     let sent = applied(&runtime);
     assert_eq!(sent.len(), 1, "one comm.apply reached the runtime");
     assert_eq!(sent[0]["params"]["protocol"], json!("opcua"));
-    assert_eq!(sent[0]["params"]["action"], json!("upsert"));
+    assert_eq!(sent[0]["params"]["action"], json!("expose"));
     assert_eq!(
         sent[0]["params"]["params"],
+        json!({ "expose": ["Setpoint"] })
+    );
+}
+
+#[test]
+fn expose_through_a_server_that_the_panel_did_not_show_sends_nothing() {
+    // Specification 25 §5.8: globals are exposed through the server whose pane they were chosen
+    // in, which the panel showed. A pane that names a connection the panel did not show is told
+    // to configure the server first, and nothing reaches the runtime. A wrong implementation sends
+    // the `expose`, which the runtime applies to whichever server of that protocol it stores.
+    let runtime = FakeRuntime::start(script());
+    let (mut panel, view) = seen(None, vec![project_target(&runtime)]);
+    let session = panel.session("dc-test", Instant::now());
+    let item = named(&view, "line").id.as_str().to_owned();
+    let mut expose = request(
+        "connection.expose",
+        json!({
+            "pane": "browse:opcua",
+            "protocol": "opcua",
+            "runtime": item,
+            "connection": "endpoint:line:opcua-not-shown",
+        }),
+    );
+    expose
+        .values
+        .insert("paths".to_owned(), json!(["global.Setpoint"]));
+    expose
+        .host
+        .tokens
+        .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+
+    let reply = act(session, expose);
+
+    assert!(!reply.ok);
+    assert_eq!(
+        reply.notice.as_ref().map(|notice| notice.text.as_str()),
+        Some("Configure the OPC UA server first, then choose globals to expose.")
+    );
+    assert_eq!(
+        applied(&runtime),
+        Vec::<Value>::new(),
+        "nothing reached the runtime"
+    );
+}
+
+#[test]
+fn a_reported_servers_parameters_drop_derived_evidence_and_gain_the_globals() {
+    // Specification 25 §5.8: re-applying a server's configuration MUST remove topology-only and
+    // secret-presence evidence such as `clients_count`, `clients_summary`, and `username_set`; it
+    // preserves configured exposure and adds reviewed writable names only. The canvas re-applies so
+    // a server that only the running runtime reports. The ported `buildExposeApplyParams` test is
+    // `network-canvas.test.ts:2486`, with TankLevel chosen again. A wrong implementation drops the
+    // server's existing `expose`, `writable` or `clients`, keeps the derived evidence, or lists
+    // TankLevel twice.
+    let current = expose_current();
+    let paths = ["global.Setpoint".to_owned(), "global.TankLevel".to_owned()];
+
+    let plan = expose_params(current.as_object().expect("an object"), &paths, true);
+
+    assert_eq!(plan.names, ["Setpoint", "TankLevel"]);
+    assert_eq!(
+        Value::Object(plan.params),
         json!({
             "enabled": true,
             "listen": "0.0.0.0",
             "ams_net_id": "127.0.0.1.1.1",
             "port": 48898,
             "expose": ["TankLevel", "Setpoint"],
-            "writable": ["Setpoint"],
+            "writable": ["Setpoint", "TankLevel"],
             "clients": [],
         })
     );
