@@ -329,7 +329,7 @@ fn described<'a>(protocol: &str, schema: Option<&'a Value>) -> Option<&'a Value>
 
 /// `node` when it is an instance ID, `{protocol}:{index}`: the node of a connection on the drawn
 /// simulator, which the catalog names (`saved_node`).
-fn instance_id(node: &str) -> Option<String> {
+pub(super) fn instance_id(node: &str) -> Option<String> {
     let (protocol, index) = node.rsplit_once(':')?;
     let protocol_like = !protocol.is_empty()
         && protocol

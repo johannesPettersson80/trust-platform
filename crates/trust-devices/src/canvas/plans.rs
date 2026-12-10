@@ -2,42 +2,100 @@
 //! `comm.apply` (specification 25 §5.2, §5.4 and §5.8): globals exposed through the server that
 //! owns them, the `EtherCAT` channel selection, and an OPC UA client connection built from the
 //! browsed nodes. The planners are the panel engine's own (`actions::plans`).
+//!
+//! Expose and the channel selection change the connection whose pane they came from, as its
+//! inspector's form does (specification 25 §5.8 and §5.9): a server's section as the project's
+//! files hold it, and a bus by its `io.toml` instance, with the parameters that the canvas showed
+//! of it, so that `comm.apply` writes that bus and refuses one that has changed since.
+
+use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::act::{CanvasActRequest, CanvasReply};
+use super::comm::{endpoints_of, instance_id, instance_of};
 use crate::actions::plans::{ethercat_selection, expose_params, opcua_connection};
 use crate::texts::connections::protocol_name;
+use crate::texts::forms as form_texts;
 use crate::texts::plans as texts;
+use crate::topology;
 
-/// The arguments of `expose`: the server's protocol, the project's topology that the canvas shows
-/// (the `local` answer of `trust-lsp.devicesTopology`), the chosen globals and whether they are
-/// writable.
+/// The connection whose browse pane a plan came from, as the canvas's view gave it to the pane
+/// (`FleetEndpointView`; specification 25 §5.8 and §5.9): the node that draws it, whether it is
+/// one of the open project's own runtime, and its parameters as the running runtime reported them
+/// and as the project's files held them. The pane of a `SubDevice` that a search found came from
+/// none.
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct Source {
+    /// The canvas node of the connection.
+    #[serde(default)]
+    connection: Option<String>,
+    /// Whether it is one of the open project's own runtime (`FleetEndpointView::project`).
+    #[serde(default)]
+    project: bool,
+    /// Its parameters as the canvas showed them (`FleetEndpointView::params`): while the project's
+    /// runtime runs, the ones that the runtime reported.
+    #[serde(default)]
+    expected_params: Option<Value>,
+    /// The parameters that the open project's files held of it when the canvas showed it
+    /// (`FleetEndpointView::project_params`).
+    #[serde(default)]
+    project_params: Option<Value>,
+}
+
+impl Source {
+    /// The node of the connection, when the pane came from one.
+    fn node(&self) -> Option<&str> {
+        self.connection
+            .as_deref()
+            .map(str::trim)
+            .filter(|node| !node.is_empty())
+    }
+
+    /// Whether the pane came from a connection of another runtime than the open project's own,
+    /// whose files a plan does not write (specification 25 §5.8).
+    fn of_another_runtime(&self) -> bool {
+        self.node().is_some() && !self.project
+    }
+
+    /// The parameters that the canvas showed of the connection as a write into the project's files
+    /// names them: the ones that the files held, else, for a connection that only the running
+    /// runtime reports, the runtime's (specification 25 §5.9).
+    fn shown(&self) -> Option<Map<String, Value>> {
+        self.project_params
+            .as_ref()
+            .or(self.expected_params.as_ref())
+            .and_then(Value::as_object)
+            .cloned()
+    }
+}
+
+/// The arguments of `expose`: the server's protocol, the chosen globals, whether they are writable,
+/// and the server whose pane they were chosen in.
 #[derive(Debug, Deserialize)]
 pub(super) struct ExposeArgs {
     #[serde(default)]
     protocol: String,
     #[serde(default)]
-    topology: Value,
-    #[serde(default)]
     paths: Vec<Value>,
     #[serde(default)]
     writable: bool,
+    #[serde(flatten)]
+    source: Source,
 }
 
-/// The arguments of `ethercat_channels`: the browsed bus's parameters (empty when the pane browsed
-/// none), the project's topology that the canvas shows, and the chosen channels.
+/// The arguments of `ethercat_channels`: the chosen channels, the bus whose pane they were chosen
+/// in, and the browsed target, whose `adapter` names the bus of a `SubDevice` that a search found.
 #[derive(Debug, Deserialize)]
 pub(super) struct EthercatArgs {
     #[serde(default)]
     target: Map<String, Value>,
     #[serde(default)]
-    topology: Value,
-    #[serde(default)]
     paths: Vec<Value>,
+    #[serde(flatten)]
+    source: Source,
 }
-
 /// The arguments of `opcua_add`: the browsed server, its label, the chosen nodes and whether they
 /// are writable.
 #[derive(Debug, Deserialize)]
@@ -52,8 +110,10 @@ pub(super) struct OpcuaArgs {
     writable: bool,
 }
 
-/// `expose`: merges the chosen globals into the configuration of the project's first server of the
-/// protocol and writes it.
+/// `expose`: merges the chosen globals into the configuration of the server whose pane they were
+/// chosen in, the one section of the open project's files for its protocol, and writes it
+/// (specification 25 §5.8). A server of another runtime than the open project's own is refused, and
+/// so is every server while the project's files cannot be read.
 pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasReply {
     let protocol = args.protocol.trim();
     let paths = strings(&args.paths, false);
@@ -63,7 +123,23 @@ pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasRep
     if protocol.is_empty() || paths.is_empty() {
         return CanvasReply::nothing();
     }
-    let Some(current) = endpoint_params(&args.topology, protocol) else {
+    if args.source.of_another_runtime() {
+        return CanvasReply::warning(form_texts::CONNECTION_OF_ANOTHER_RUNTIME);
+    }
+    // The section as the project's files hold it now, which the write replaces; else, for a server
+    // that only the running runtime reports, the parameters that the runtime reported. Files that
+    // cannot be read write nothing, so that the runtime's parameters never replace the section.
+    let current = match files_params(project, protocol) {
+        Ok(Some(params)) => Some(params),
+        Ok(None) => args
+            .source
+            .expected_params
+            .as_ref()
+            .and_then(Value::as_object)
+            .cloned(),
+        Err(reason) => return CanvasReply::warning(texts::expose_failed(Some(&reason))),
+    };
+    let Some(current) = current else {
         return CanvasReply::warning(texts::expose_not_configured(&protocol_name(protocol)));
     };
     let plan = expose_params(&current, &paths, args.writable);
@@ -77,8 +153,10 @@ pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasRep
     }
 }
 
-/// `ethercat_channels`: writes the chosen channels on the browsed `EtherCAT` bus, else on the
-/// project's first configured one.
+/// `ethercat_channels`: writes the chosen channels on the bus whose pane they were chosen in
+/// ([`Bus::of`]), from the parameters that the canvas showed of it, as an edit of its `io.toml`
+/// instance that keeps whether it is enabled and that `comm.apply` refuses once the bus no longer
+/// has those parameters (specification 25 §5.8).
 pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs) -> CanvasReply {
     let paths = strings(&args.paths, true);
     let Some(project) = request.project() else {
@@ -87,23 +165,101 @@ pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs)
     if paths.is_empty() {
         return CanvasReply::nothing();
     }
-    let current = if args.target.is_empty() {
-        endpoint_params(&args.topology, "ethercat").unwrap_or_default()
-    } else {
-        args.target.clone()
+    let bus = match Bus::of(project, args) {
+        Ok(bus) => bus,
+        Err(refusal) => return CanvasReply::warning(refusal),
     };
-    if current.is_empty() {
-        return CanvasReply::warning(texts::ETHERCAT_NOT_CONFIGURED);
-    }
     let selected = ethercat_selection(&paths);
-    let mut params = current;
+    let mut params = bus.params.clone();
     params.insert("selected_channels".to_owned(), json!(selected));
-    match apply_offline(project, "ethercat", "upsert", &params) {
+    let request = json!({
+        "protocol": "ethercat",
+        "action": "edit",
+        "instance_id": bus.instance,
+        "expected_params": bus.params,
+        "params": params,
+    });
+    match apply_request(project, request) {
         Applied::Ok(answer) => CanvasReply::done(texts::ethercat_selected(
             selected.len(),
             restart_required(&answer),
         )),
         Applied::Failed(reason) => CanvasReply::warning(texts::ethercat_failed(reason.as_deref())),
+    }
+}
+
+/// The `EtherCAT` bus that chosen channels are written on: its `io.toml` instance
+/// (`{protocol}:{index}`) and its parameters as the canvas showed them, from which the channels are
+/// written and which `comm.apply` checks that the bus still has.
+struct Bus {
+    instance: String,
+    params: Map<String, Value>,
+}
+
+impl Bus {
+    /// The bus whose pane the channels were chosen in: the connection that the pane came from, else
+    /// the bus of the project's files on the adapter of the `SubDevice` that a search found. The
+    /// refusal says why there is none, and nothing is written (specification 25 §5.8 and §5.9).
+    fn of(project: &Path, args: &EthercatArgs) -> Result<Self, String> {
+        match args.source.node() {
+            Some(node) => Self::drawn(node, &args.source),
+            None => Self::on_adapter(project, &args.target),
+        }
+    }
+
+    /// The bus that the canvas node `node` draws, with the parameters that the canvas showed of it:
+    /// refused when it is of another runtime than the open project's own, or when the node names no
+    /// `io.toml` instance.
+    fn drawn(node: &str, source: &Source) -> Result<Self, String> {
+        if !source.project {
+            return Err(form_texts::CONNECTION_OF_ANOTHER_RUNTIME.to_owned());
+        }
+        let instance = topology::connection_instance_id(node)
+            .or_else(|| instance_id(node))
+            .ok_or_else(|| form_texts::CONNECTION_NOT_IDENTIFIED.to_owned())?;
+        let params = source
+            .shown()
+            .ok_or_else(|| texts::ETHERCAT_NOT_CONFIGURED.to_owned())?;
+        Ok(Self { instance, params })
+    }
+
+    /// The one bus of the open project's files on the adapter of `target`, a `SubDevice` that a
+    /// search found, as the files hold it.
+    fn on_adapter(project: &Path, target: &Map<String, Value>) -> Result<Self, String> {
+        let adapter = target
+            .get("adapter")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|adapter| !adapter.is_empty())
+            .ok_or_else(|| texts::ETHERCAT_NOT_CONFIGURED.to_owned())?;
+        let topology = trust_runtime::control::offline_fleet_topology_json(project)
+            .map_err(|reason| texts::ethercat_failed(Some(&reason)))?;
+        let on_adapter: Vec<&Map<String, Value>> = endpoints_of(&topology, "ethercat")
+            .into_iter()
+            .filter(|bus| {
+                bus.get("params")
+                    .and_then(|params| params.get("adapter"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    == Some(adapter)
+            })
+            .collect();
+        let bus = match on_adapter.as_slice() {
+            [bus] => *bus,
+            [] => return Err(texts::ethercat_no_bus_on_adapter(adapter)),
+            _ => return Err(texts::ethercat_several_buses_on_adapter(adapter)),
+        };
+        let instance = bus
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|raw| instance_of(&topology, raw))
+            .ok_or_else(|| form_texts::CONNECTION_NOT_IDENTIFIED.to_owned())?;
+        let params = bus
+            .get("params")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        Ok(Self { instance, params })
     }
 }
 
@@ -142,14 +298,23 @@ pub(super) enum Applied {
     Failed(Option<String>),
 }
 
-/// Writes one `comm.apply` into the open project's files, as `trust-runtime comm apply` does.
+/// Writes one `comm.apply` of `action` with `params` into the open project's files, as
+/// `trust-runtime comm apply` does.
 pub(super) fn apply_offline(
-    project: &std::path::Path,
+    project: &Path,
     protocol: &str,
     action: &str,
     params: &Map<String, Value>,
 ) -> Applied {
-    let request = json!({ "protocol": protocol, "action": action, "params": params });
+    apply_request(
+        project,
+        json!({ "protocol": protocol, "action": action, "params": params }),
+    )
+}
+
+/// Writes the `comm.apply` request `request` into the open project's files, as
+/// `trust-runtime comm apply` does.
+fn apply_request(project: &Path, request: Value) -> Applied {
     match trust_runtime::control::offline_comm_apply_json(project, request) {
         Err(reason) => Applied::Failed(Some(reason)),
         Ok(answer) => {
@@ -186,10 +351,21 @@ pub(super) fn connections(connections: Vec<Value>) -> Map<String, Value> {
 
 /// The parameters of the first connection of `protocol` in `topology` (a `fleet.topology` report)
 /// that has parameters; see [`super::comm::endpoints_of`] for the order.
-pub(super) fn endpoint_params(topology: &Value, protocol: &str) -> Option<Map<String, Value>> {
+fn endpoint_params(topology: &Value, protocol: &str) -> Option<Map<String, Value>> {
     super::comm::endpoints_of(topology, protocol)
         .into_iter()
         .find_map(|endpoint| endpoint.get("params").and_then(Value::as_object).cloned())
+}
+
+/// The parameters that the open project's files hold for the connection of `protocol` that one
+/// section of them configures, as the project's topology reports them; `None` when they configure
+/// none.
+///
+/// # Errors
+/// The project's files could not be read: why.
+fn files_params(project: &Path, protocol: &str) -> Result<Option<Map<String, Value>>, String> {
+    let topology = trust_runtime::control::offline_fleet_topology_json(project)?;
+    Ok(endpoint_params(&topology, protocol))
 }
 
 /// Whether the runtime must restart to apply the change.

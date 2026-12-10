@@ -9,12 +9,15 @@ import type {
 } from "./types";
 import {
   EMPTY_BROWSE_SESSION,
+  browseAddMessage,
   browseRequestFor,
+  browseSourceOf,
   isCurrentBrowseMessage,
   planBrowseOpen,
   reduceBrowseSessionState,
   type BrowsePanelState,
   type BrowseSessionState,
+  type BrowseSource,
   type BrowseSymbolsRequest,
 } from "./browseSessionModel";
 import type { BrowseErrorView } from "./browseErrorModel";
@@ -22,7 +25,12 @@ import { selectedLeaves } from "./opcuaClientModel";
 import { withAdsTargetPort } from "./adsTargetPort";
 
 export interface BrowseSessionController extends BrowseSessionState {
-  open(protocol: string, target: Record<string, unknown>, label: string): void;
+  open(
+    protocol: string,
+    target: Record<string, unknown>,
+    label: string,
+    source?: BrowseSource
+  ): void;
   openNode(node: InspectorNode): void;
   handleMessage(message: unknown): boolean;
   browseTarget(target: Record<string, unknown>): void;
@@ -73,8 +81,13 @@ export function useBrowseSession(
   );
 
   const open = useCallback(
-    (protocol: string, target: Record<string, unknown>, label: string) => {
-      const plan = planBrowseOpen(protocol, target, label);
+    (
+      protocol: string,
+      target: Record<string, unknown>,
+      label: string,
+      source?: BrowseSource
+    ) => {
+      const plan = planBrowseOpen(protocol, target, label, source);
       if (!plan) {
         return;
       }
@@ -104,10 +117,12 @@ export function useBrowseSession(
         (node.data.browseTarget as Record<string, unknown> | undefined) ??
         (node.data.params as Record<string, unknown> | undefined) ??
         {};
+      // The pane's channels and globals name this connection.
       open(
         protocol,
         target,
-        String(node.data.name ?? node.data.label ?? protocol)
+        String(node.data.name ?? node.data.label ?? protocol),
+        browseSourceOf(node)
       );
     },
     [open]
@@ -272,29 +287,7 @@ export function useBrowseSession(
       const panel = panelRef.current;
       if (panel && keys.length > 0) {
         const nodes = selectedLeaves(treeRef.current, new Set(keys));
-        if (panel.protocol === "opcua_client") {
-          post({
-            type: "addOpcuaConnection",
-            target: panel.target,
-            label: panel.label,
-            nodes,
-            writable,
-          });
-        } else if (panel.protocol === "ethercat") {
-          post({
-            type: "addEthercatChannels",
-            target: panel.target,
-            paths: nodes.map((node) => node.path),
-          });
-        } else {
-          post({
-            type: panel.mode === "expose" ? "addExpose" : "addTags",
-            protocol: panel.protocol,
-            target: panel.target,
-            paths: nodes.map((node) => node.path),
-            writable,
-          });
-        }
+        post(browseAddMessage(panel, nodes, writable));
       }
       close();
     },
