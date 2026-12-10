@@ -400,6 +400,63 @@ fn a_forms_empty_client_id_keeps_the_replaced_instances_empty_client_id() {
     fs::remove_dir_all(&root).ok();
 }
 
+/// A refusal by the gpio or the ethercat driver's validator is marked on the parameter that it
+/// names first below `io.params` (specification 11 §6.5): an entry's unknown key on its list, and
+/// an unknown key of the root on itself, with the driver's words. Catches a refusal marked on a
+/// field that it only lists as taken, such as `address` for a gpio input's `debounce` or
+/// `timeout_ms` for the ethercat driver's `timeout`, which marks a correct setting as wrong.
+#[test]
+fn a_drivers_refusal_is_marked_on_the_parameter_that_it_names() {
+    let root = project("refusal-field");
+    for (protocol, params, field, refusal) in [
+        (
+            "gpio",
+            json!({ "inputs": [{ "address": "%IX0.0", "line": 17, "debounce": 5 }] }),
+            "inputs",
+            "io.params.inputs[0].debounce: unknown key; a gpio input takes address, debounce_ms, \
+             invert, line and pin",
+        ),
+        (
+            "gpio",
+            json!({ "chips": "/dev/gpiochip1" }),
+            "chips",
+            "io.params.chips: unknown key; the gpio driver takes backend, chip, inputs, outputs \
+             and sysfs_base",
+        ),
+        (
+            "ethercat",
+            json!({ "adapter": "mock", "timeout": 100 }),
+            "timeout",
+            "io.params.timeout: unknown key; the ethercat driver takes adapter, cycle_warn_ms, \
+             mock_fail_read, mock_fail_write, mock_inputs, mock_latency_ms, modules, on_error, \
+             selected_channels and timeout_ms",
+        ),
+        (
+            "ethercat",
+            json!({
+                "adapter": "mock",
+                "modules": [{ "model": "EK1100" }, { "model": "EL1008", "channel": 8 }],
+            }),
+            "modules",
+            "io.params.modules[1].channel: unknown key; an ethercat module takes channels, model \
+             and slot",
+        ),
+    ] {
+        let refused = apply_request_with_project_root(
+            Some(root.as_path()),
+            request(json!({ "protocol": protocol, "action": "validate", "params": params })),
+        );
+        assert!(!refused.applied, "{protocol}: {refused:?}");
+        let message = format!("invalid config '{refusal}'");
+        assert_eq!(
+            refusals(&refused),
+            [(field, message.as_str())],
+            "{protocol}"
+        );
+    }
+    fs::remove_dir_all(&root).ok();
+}
+
 /// The field errors of `response`, as `(field, message)`.
 fn refusals(response: &CommApplyResponse) -> Vec<(&str, &str)> {
     response

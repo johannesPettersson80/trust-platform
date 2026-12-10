@@ -12,7 +12,15 @@ use trust_runtime_core::deployment::{GpioInput as RecordInput, GpioOutput as Rec
 use super::{invalid_gpio, map_bit, GpioDriver};
 
 use crate::error::RuntimeError;
+use crate::io::param_keys::only;
 use crate::io::{IoAddress, IoSize};
+
+/// The keys of the driver's `io.params` (specification 11 §6.5).
+pub(super) const KEYS: [&str; 5] = ["backend", "chip", "inputs", "outputs", "sysfs_base"];
+/// The keys of an entry of `inputs`.
+pub(super) const INPUT_KEYS: [&str; 5] = ["address", "debounce_ms", "invert", "line", "pin"];
+/// The keys of an entry of `outputs`.
+pub(super) const OUTPUT_KEYS: [&str; 5] = ["address", "initial", "invert", "line", "pin"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GpioBackendKind {
@@ -47,40 +55,8 @@ pub(super) struct GpioOutputEntry {
 
 impl GpioConfig {
     pub(super) fn parse(params: &toml::Value) -> Result<Self, RuntimeError> {
-        let table = params
-            .as_table()
-            .ok_or_else(|| invalid_gpio("io.params must be a table"))?;
-        let backend = match table.get("backend") {
-            None => GpioBackendKind::Chardev,
-            Some(toml::Value::String(name)) if name.eq_ignore_ascii_case("sysfs") => {
-                GpioBackendKind::Sysfs
-            }
-            Some(toml::Value::String(name))
-                if name.eq_ignore_ascii_case("libgpiod")
-                    || name.eq_ignore_ascii_case("chardev") =>
-            {
-                GpioBackendKind::Chardev
-            }
-            Some(toml::Value::String(name)) => {
-                return Err(invalid_gpio(format!("unsupported gpio backend '{name}'")))
-            }
-            Some(_) => {
-                return Err(invalid_gpio(
-                    "unsupported gpio backend value; expected a string",
-                ))
-            }
-        };
-        let sysfs_base = table
-            .get("sysfs_base")
-            .and_then(|v| v.as_str())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/sys/class/gpio"));
-        let chip_path = table
-            .get("chip")
-            .and_then(|v| v.as_str())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/dev/gpiochip0"));
-
+        let table = root(params)?;
+        let (backend, sysfs_base, chip_path) = root_settings(table)?;
         let inputs = parse_gpio_inputs(table.get("inputs"))?;
         let outputs = parse_gpio_outputs(table.get("outputs"))?;
         ensure_unique_gpio_mappings(&inputs, &outputs)?;
@@ -95,6 +71,33 @@ impl GpioConfig {
     }
 }
 
+/// The settings of the driver's `io.params` that its entries do not carry, as the driver reads
+/// them: the backend, the sysfs folder and the character device (specification 11 §6.5).
+fn root_settings(table: &toml::Table) -> Result<(GpioBackendKind, PathBuf, PathBuf), RuntimeError> {
+    let backend = match table.get("backend") {
+        None => GpioBackendKind::Chardev,
+        Some(toml::Value::String(name)) if name.eq_ignore_ascii_case("sysfs") => {
+            GpioBackendKind::Sysfs
+        }
+        Some(toml::Value::String(name))
+            if name.eq_ignore_ascii_case("libgpiod") || name.eq_ignore_ascii_case("chardev") =>
+        {
+            GpioBackendKind::Chardev
+        }
+        Some(toml::Value::String(name)) => {
+            return Err(invalid_gpio(format!("unsupported gpio backend '{name}'")))
+        }
+        Some(_) => {
+            return Err(invalid_gpio(
+                "unsupported gpio backend value; expected a string",
+            ))
+        }
+    };
+    let sysfs_base = path_setting(table, "sysfs_base", "/sys/class/gpio")?;
+    let chip_path = path_setting(table, "chip", "/dev/gpiochip0")?;
+    Ok((backend, sysfs_base, chip_path))
+}
+
 impl GpioDriver {
     /// The `gpio` driver's inputs and outputs as the deployment record's configuration section
     /// carries them (specification 34 §5.1.1, section 7): the address, the line exactly as
@@ -102,7 +105,9 @@ impl GpioDriver {
     /// `PD12` (TARGET-01) — the invert flag, and the debounce interval or the initial level.
     ///
     /// The computer's own driver refuses a pin name; the record keeps it for a chip, so this
-    /// parse accepts both forms. The address checks are the driver's.
+    /// parse accepts both forms. The address checks are the driver's, and so are those of the
+    /// root's keys, the backend, `chip` and `sysfs_base`, which a chip does not read: a computer
+    /// and a chip refuse the same `io.toml`.
     ///
     /// # Errors
     ///
@@ -111,9 +116,8 @@ impl GpioDriver {
     pub(crate) fn configuration_lines(
         params: &toml::Value,
     ) -> Result<(Vec<RecordInput>, Vec<RecordOutput>), RuntimeError> {
-        let table = params
-            .as_table()
-            .ok_or_else(|| invalid_gpio("io.params must be a table"))?;
+        let table = root(params)?;
+        root_settings(table)?;
         Ok((
             configuration_inputs(table.get("inputs"))?,
             configuration_outputs(table.get("outputs"))?,
@@ -129,10 +133,16 @@ fn parse_gpio_inputs(value: Option<&toml::Value>) -> Result<Vec<GpioInputEntry>,
         .as_array()
         .ok_or_else(|| invalid_gpio("io.params.inputs must be an array"))?;
     let mut entries = Vec::new();
-    for entry in list {
+    for (index, entry) in list.iter().enumerate() {
         let table = entry
             .as_table()
             .ok_or_else(|| invalid_gpio("gpio input entry must be a table"))?;
+        only(
+            table,
+            &INPUT_KEYS,
+            &format!("inputs[{index}]."),
+            "a gpio input",
+        )?;
         let address = parse_address(table, "address")?;
         ensure_input_address(&address)?;
         let line = parse_line(table)?;
@@ -156,10 +166,16 @@ fn parse_gpio_outputs(value: Option<&toml::Value>) -> Result<Vec<GpioOutputEntry
         .as_array()
         .ok_or_else(|| invalid_gpio("io.params.outputs must be an array"))?;
     let mut entries = Vec::new();
-    for entry in list {
+    for (index, entry) in list.iter().enumerate() {
         let table = entry
             .as_table()
             .ok_or_else(|| invalid_gpio("gpio output entry must be a table"))?;
+        only(
+            table,
+            &OUTPUT_KEYS,
+            &format!("outputs[{index}]."),
+            "a gpio output",
+        )?;
         let address = parse_address(table, "address")?;
         ensure_output_address(&address)?;
         let line = parse_line(table)?;
@@ -239,10 +255,16 @@ fn configuration_inputs(value: Option<&toml::Value>) -> Result<Vec<RecordInput>,
         .as_array()
         .ok_or_else(|| invalid_gpio("io.params.inputs must be an array"))?;
     let mut entries = Vec::new();
-    for entry in list {
+    for (index, entry) in list.iter().enumerate() {
         let table = entry
             .as_table()
             .ok_or_else(|| invalid_gpio("gpio input entry must be a table"))?;
+        only(
+            table,
+            &INPUT_KEYS,
+            &format!("inputs[{index}]."),
+            "a gpio input",
+        )?;
         let address = parse_address(table, "address")?;
         ensure_input_address(&address)?;
         let line = parse_line_text(table)?;
@@ -270,10 +292,16 @@ fn configuration_outputs(value: Option<&toml::Value>) -> Result<Vec<RecordOutput
         .as_array()
         .ok_or_else(|| invalid_gpio("io.params.outputs must be an array"))?;
     let mut entries = Vec::new();
-    for entry in list {
+    for (index, entry) in list.iter().enumerate() {
         let table = entry
             .as_table()
             .ok_or_else(|| invalid_gpio("gpio output entry must be a table"))?;
+        only(
+            table,
+            &OUTPUT_KEYS,
+            &format!("outputs[{index}]."),
+            "a gpio output",
+        )?;
         let address = parse_address(table, "address")?;
         ensure_output_address(&address)?;
         let line = parse_line_text(table)?;
@@ -287,6 +315,25 @@ fn configuration_outputs(value: Option<&toml::Value>) -> Result<Vec<RecordOutput
         });
     }
     Ok(entries)
+}
+
+/// The driver's `io.params` table, refused when it is not a table or has a key that the driver does
+/// not take (specification 11 §6.5).
+fn root(params: &toml::Value) -> Result<&toml::Table, RuntimeError> {
+    let table = params
+        .as_table()
+        .ok_or_else(|| invalid_gpio("io.params must be a table"))?;
+    only(table, &KEYS, "", "the gpio driver")?;
+    Ok(table)
+}
+
+/// The path that `key` gives, `default` when it is absent; any value but a string is refused.
+fn path_setting(table: &toml::Table, key: &str, default: &str) -> Result<PathBuf, RuntimeError> {
+    match table.get(key) {
+        None => Ok(PathBuf::from(default)),
+        Some(toml::Value::String(path)) => Ok(PathBuf::from(path)),
+        Some(_) => Err(invalid_gpio(format!("io.params.{key} must be a string"))),
+    }
 }
 
 fn parse_bool(table: &toml::Table, key: &str) -> Result<Option<bool>, RuntimeError> {

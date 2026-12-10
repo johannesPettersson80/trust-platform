@@ -67,6 +67,80 @@ fn gpio_contract_rejects_wrong_collection_and_entry_shapes() {
     }
 }
 
+/// An unknown key at the root or in an entry is refused with its place and the keys that its table
+/// takes, and `chip` and `sysfs_base` that are not text and a backend that the driver does not have
+/// are refused, by the driver and by the deployment record alike (specification 11 §6.5). Each
+/// list is the constant's, written out by hand. Catches a misspelt setting dropped without a word,
+/// such as `debounce` for `debounce_ms`, which leaves an input without its debounce; an output's
+/// `debounce_ms`, which an output does not have, ignored; the wrong entry named; a chip's record
+/// that keeps what the computer refuses; and `chip = 0` read as `/dev/gpiochip0`.
+#[test]
+fn gpio_contract_refuses_unknown_keys_and_paths_that_are_not_text() {
+    for (text, expected) in [
+        (
+            "chips = \"/dev/gpiochip1\"",
+            "io.params.chips: unknown key; the gpio driver takes backend, chip, inputs, outputs \
+             and sysfs_base",
+        ),
+        (
+            "inputs = [{ address = \"%IX0.0\", line = 17, debounce = 5 }]",
+            "io.params.inputs[0].debounce: unknown key; a gpio input takes address, debounce_ms, \
+             invert, line and pin",
+        ),
+        (
+            "outputs = [{ address = \"%QX0.0\", line = 27 }, \
+             { address = \"%QX0.1\", line = 22, debounce_ms = 5 }]",
+            "io.params.outputs[1].debounce_ms: unknown key; a gpio output takes address, initial, \
+             invert, line and pin",
+        ),
+    ] {
+        let params = gpio_params(text);
+        let refused = Err(RuntimeError::InvalidConfig(expected.into()));
+        assert_eq!(GpioConfig::parse(&params).map(|_| ()), refused, "{text}");
+        assert_eq!(
+            GpioDriver::configuration_lines(&params).map(|_| ()),
+            refused,
+            "the record of {text}"
+        );
+    }
+    for (text, expected) in [
+        ("chip = 0", "io.params.chip must be a string"),
+        ("sysfs_base = true", "io.params.sysfs_base must be a string"),
+        ("backend = \"gpiod\"", "unsupported gpio backend 'gpiod'"),
+    ] {
+        let params = gpio_params(text);
+        let refused = Err(RuntimeError::InvalidConfig(expected.into()));
+        assert_eq!(GpioConfig::parse(&params).map(|_| ()), refused, "{text}");
+        assert_eq!(
+            GpioDriver::configuration_lines(&params).map(|_| ()),
+            refused,
+            "the record of {text}"
+        );
+    }
+    let config = GpioConfig::parse(&gpio_params(
+        "backend = \"sysfs\"\nchip = \"/dev/gpiochip1\"\nsysfs_base = \"/tmp/gpio\"\n\
+         inputs = [{ address = \"%IX0.0\", line = 17, invert = true, debounce_ms = 5 }, \
+         { address = \"%IX0.1\", pin = 18 }]\n\
+         outputs = [{ address = \"%QX0.0\", line = 27, invert = true, initial = true }, \
+         { address = \"%QX0.1\", pin = 22 }]\n",
+    ))
+    .expect("every key that the driver takes");
+    assert_eq!(config.chip_path, PathBuf::from("/dev/gpiochip1"));
+    assert_eq!(config.sysfs_base, PathBuf::from("/tmp/gpio"));
+    let inputs: Vec<_> = config
+        .inputs
+        .iter()
+        .map(|entry| (entry.line, entry.invert, entry.debounce_ms))
+        .collect();
+    assert_eq!(inputs, [(17, true, 5), (18, false, 0)]);
+    let outputs: Vec<_> = config
+        .outputs
+        .iter()
+        .map(|entry| (entry.line, entry.invert, entry.initial))
+        .collect();
+    assert_eq!(outputs, [(27, true, true), (22, false, false)]);
+}
+
 #[test]
 fn gpio_contract_requires_address_and_physical_line() {
     for (text, expected) in [

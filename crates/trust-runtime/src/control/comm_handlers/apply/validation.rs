@@ -225,7 +225,20 @@ fn shared_refusals(
     }
 }
 
+/// The form's field of a refusal by a driver's validator (specification 11 §6.5): the parameter
+/// that the refusal names first below `io.params`, such as `inputs` for an input's unknown key
+/// (`io.params.inputs[0].debounce: unknown key; …`), or else the first of the form's fields that
+/// the refusal names, or `_`.
 pub(super) fn field_from_error(message: &str) -> &str {
+    if let Some((_, path)) = message.split_once("io.params.") {
+        let key = path
+            .split(['[', '.', ':', ' ', '\''])
+            .next()
+            .unwrap_or_default();
+        if !key.is_empty() {
+            return key;
+        }
+    }
     for field in [
         // The computer's refusals of an MQTT driver's TLS files name the key first, before a path
         // that might hold another key's name.

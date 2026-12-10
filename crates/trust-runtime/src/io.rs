@@ -33,6 +33,7 @@ mod input_overlap;
 pub(crate) mod kept_secrets;
 mod link_names;
 mod loopback;
+mod param_keys;
 #[cfg(target_os = "linux")]
 mod pwm;
 mod registry;
