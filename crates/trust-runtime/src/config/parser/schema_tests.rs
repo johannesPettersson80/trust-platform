@@ -1,9 +1,9 @@
-//! The schema of `runtime.toml` describes every setting that the file accepts, for the language
-//! server's hover (specification 14 §6.6.12; specification 25 §12.2).
+//! The schemas of `runtime.toml` and `io.toml` describe every setting that the files accept, for
+//! the language server's hover (specification 14 §6.6.12; specification 25 §12.2).
 
 use serde_json::Value;
 
-use super::runtime_toml_schema;
+use super::{io_toml_schema, runtime_toml_schema};
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
 /// with its description.
@@ -139,5 +139,69 @@ fn each_backends_table_requires_the_keys_that_the_reference_lists() {
             .unwrap_or_default();
         required.sort_unstable();
         assert_eq!(required, keys, "runtime.openot.persistence.{backend}");
+    }
+}
+
+/// The keys of the table that `schema` describes, sorted, and those of them that it requires.
+fn keys_and_required(schema: &Value) -> (Vec<&str>, Vec<&str>) {
+    let mut keys: Vec<&str> = schema["properties"]
+        .as_object()
+        .map(|properties| properties.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    let mut required: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    required.sort_unstable();
+    (keys, required)
+}
+
+/// `io.toml`'s schema holds the file's one table and the keys that the reference lists for it, for
+/// an entry of `[[io.drivers]]` and for an entry of `[[io.safe_state]]`, with `driver`, the other
+/// key that the runtime reads an entry's `name` by; each of `[io]`'s forms is optional, so `[io]`
+/// requires none of its keys. Wrong behaviour caught: a key that the runtime reads, such as an
+/// entry's `driver`, unknown to the hover, or a safe-state entry's `value` shown as optional.
+#[test]
+fn io_toml_holds_the_keys_that_the_reference_lists() {
+    let schema = io_toml_schema();
+    let (root, root_required) = keys_and_required(&schema);
+    assert_eq!((root, root_required), (vec!["io"], vec!["io"]));
+    assert_eq!(
+        keys_and_required(section(&schema, &["io"])),
+        (vec!["driver", "drivers", "params", "safe_state"], vec![])
+    );
+    assert_eq!(
+        keys_and_required(entry(&schema, "drivers")),
+        (vec!["driver", "enabled", "name", "params"], vec!["name"])
+    );
+    assert_eq!(
+        keys_and_required(entry(&schema, "safe_state")),
+        (vec!["address", "value"], vec!["address", "value"])
+    );
+}
+
+/// The schema of an entry of the list `[io] <list>`.
+fn entry<'s>(schema: &'s Value, list: &str) -> &'s Value {
+    resolve(schema, &section(schema, &["io", list])["items"])
+}
+
+/// Every setting of `io.toml` has a description, and none points into truST's own documents.
+/// Wrong behaviour caught: an `io.toml` setting without hover text, or one that names a
+/// specification that the user does not have.
+#[test]
+fn every_io_toml_setting_has_a_description_for_the_user() {
+    let properties = properties(&io_toml_schema());
+    assert!(
+        properties.len() >= 11,
+        "the file's settings: {properties:?}"
+    );
+    for (name, description) in properties {
+        let text = description.unwrap_or_default();
+        assert!(!text.trim().is_empty(), "{name} has no description");
+        let lower = text.to_lowercase();
+        for internal in ["specification", "checklist", "§"] {
+            assert!(!lower.contains(internal), "{name} names {internal}: {text}");
+        }
     }
 }

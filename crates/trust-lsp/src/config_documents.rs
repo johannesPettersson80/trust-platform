@@ -1,5 +1,5 @@
-//! The project's configuration documents, such as `runtime.toml`. The server tells them by their
-//! file name and keeps them apart from the Structured Text sources: it never reads them as
+//! The project's configuration documents, `runtime.toml` and `io.toml`. The server tells them by
+//! their file name and keeps them apart from the Structured Text sources: it never reads them as
 //! Structured Text, and it answers hover on them from the settings' own descriptions
 //! (specification 14 §6.6.12).
 
@@ -29,12 +29,20 @@ struct ConfigFile {
     reference: &'static str,
 }
 
-static FILES: [ConfigFile; 1] = [ConfigFile {
-    name: "runtime.toml",
-    schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
-    reference:
-        "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
-}];
+static FILES: [ConfigFile; 2] = [
+    ConfigFile {
+        name: "runtime.toml",
+        schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
+        reference:
+            "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
+    },
+    ConfigFile {
+        name: "io.toml",
+        schema: LazyLock::new(trust_runtime::config::io_toml_schema),
+        reference:
+            "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
+    },
+];
 
 /// The configuration file that `uri` names, by its file name.
 fn file_of(uri: &Url) -> Option<&'static ConfigFile> {

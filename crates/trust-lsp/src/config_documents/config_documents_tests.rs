@@ -13,6 +13,9 @@ use super::{is_config_document, registrations, ConfigDocuments};
 const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.github.io/\
                          trust-platform/reference/config/runtime-toml/)";
 
+const IO_REFERENCE: &str = "[io.toml reference](https://johannespettersson80.github.io/\
+                            trust-platform/reference/config/io-toml/)";
+
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
 const DOCUMENT: &str = "[runtime.mesh]\n\
@@ -55,14 +58,17 @@ fn range(line: u32, start: u32, end: u32) -> Range {
     Range::new(Position::new(line, start), Position::new(line, end))
 }
 
-/// A document is a configuration document by its file name, `runtime.toml`, in any folder; a
-/// source, a copy with another name and a file inside a folder of that name are not. Wrong
-/// behaviour caught: a Structured Text source taken from the analysis, or `runtime.toml.bak`
-/// described as if the runtime read it.
+/// A document is a configuration document by its file name, `runtime.toml` or `io.toml`, in any
+/// folder; a source, a copy with another name and a file inside a folder of that name are not.
+/// Wrong behaviour caught: a Structured Text source taken from the analysis, `io.toml` read as
+/// Structured Text, or `runtime.toml.bak` described as if the runtime read it.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
     assert!(is_config_document(&uri("/runtime.toml")));
     assert!(is_config_document(&uri("/line%202/runtime.toml")));
+    assert!(is_config_document(&uri("/io.toml")));
+    assert!(!is_config_document(&uri("/io.toml.bak")));
+    assert!(!is_config_document(&uri("/my-io.toml")));
     assert!(!is_config_document(&uri("/src/Main.st")));
     assert!(!is_config_document(&uri("/runtime.toml.bak")));
     assert!(!is_config_document(&uri("/runtime.toml/Main.st")));
@@ -97,6 +103,34 @@ fn a_hover_describes_the_key_links_the_reference_and_covers_the_key() {
     );
     assert_eq!(hover_at(&documents, "/runtime.toml", 4, 31), None);
     assert_eq!(hover_at(&documents, "/runtime.toml", 1, 12), None);
+}
+
+/// An `io.toml` is described from `io.toml`'s own settings, and its hover links `io.toml`'s page of
+/// the reference. Wrong behaviour caught: `io.toml` described from `runtime.toml`'s settings, where
+/// `[io]` has no hover, or linked to the `runtime.toml` page.
+#[test]
+fn an_io_toml_is_described_from_its_own_settings_and_reference() {
+    let documents = ConfigDocuments::default();
+    assert!(opened(
+        &documents,
+        "/io.toml",
+        "[io]\ndriver = \"loopback\"\n"
+    ));
+    let hover = documents
+        .hover(&uri("/io.toml"), Position::new(1, 2))
+        .expect("a hover on `driver`");
+    let HoverContents::Markup(markup) = hover.contents else {
+        panic!("a Markdown hover");
+    };
+    assert!(
+        markup
+            .value
+            .starts_with("**`io.driver`** · text · optional\n\n"),
+        "{}",
+        markup.value
+    );
+    assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
+    assert_eq!(hover.range, Some(range(1, 0, 6)));
 }
 
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;
@@ -145,14 +179,17 @@ fn a_source_is_left_to_the_sources() {
 }
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
-/// else: the opening, changes and closing of each `runtime.toml`, its changes sent as incremental
-/// edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and hover on it, each
-/// under its own registration. Wrong behaviour caught: a `runtime.toml` that the client never
-/// sends, or one for which truST also offers formatting that does nothing, beside another
-/// extension's formatter.
+/// else: the opening, changes and closing of each `runtime.toml` and `io.toml`, their changes sent
+/// as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and
+/// hover on them, each under its own registration. Wrong behaviour caught: an `io.toml` that the
+/// client never sends, or a configuration document for which truST also offers formatting that
+/// does nothing, beside another extension's formatter.
 #[test]
 fn the_server_registers_the_documents_and_their_hover_only() {
-    let selector = json!([{ "scheme": "file", "pattern": "**/runtime.toml" }]);
+    let selector = json!([
+        { "scheme": "file", "pattern": "**/runtime.toml" },
+        { "scheme": "file", "pattern": "**/io.toml" }
+    ]);
     let registrations = registrations();
     let requested: Vec<(&str, Option<&Value>)> = registrations
         .iter()

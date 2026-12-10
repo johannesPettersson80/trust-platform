@@ -41,6 +41,15 @@ pub fn runtime_toml_schema() -> serde_json::Value {
     schemars::schema_for!(RuntimeToml).into()
 }
 
+/// The JSON Schema of `io.toml`: each section and setting that the runtime accepts, with the
+/// description that it keeps beside the field that it reads the setting into. The settings inside
+/// a driver's `params` are the driver's own, which this schema leaves open. The language server's
+/// hover reads it (specification 14 §6.6.12).
+#[must_use]
+pub fn io_toml_schema() -> serde_json::Value {
+    schemars::schema_for!(IoToml).into()
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RuntimeToml {
@@ -848,34 +857,79 @@ struct OpcUaSection {
     password: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct IoToml {
+    /// The project's I/O: the drivers that connect the program's inputs and outputs to devices,
+    /// and the safe values of outputs.
     io: IoSection,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct IoSection {
+    /// The project's one driver, in the single-driver form: its name, or another name of it, such
+    /// as `simulated`, `loopback`, `gpio`, `modbus-tcp` or `mqtt`; `none` runs the project without
+    /// a driver. Not together with `drivers`. Absent: the drivers come from `drivers`.
     driver: Option<String>,
+    /// The settings of `driver`, as a table. Which settings it takes depends on the driver. Only
+    /// with `driver`. Absent: an empty table.
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     params: Option<toml::Value>,
+    /// The project's drivers, in the multi-driver form: one entry for each, with its `name`, its
+    /// `params` and, optionally, `enabled`. Not together with `driver` or `params`. Absent: the
+    /// driver comes from `driver`.
     drivers: Option<Vec<IoDriverSection>>,
+    /// The outputs that the runtime drives to a safe value when the watchdog halts the resource,
+    /// and when a fault halts it under the fault policy `safe_halt`: each entry gives an output's
+    /// `address` and its `value`. Absent: none.
     safe_state: Option<Vec<IoSafeEntry>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = describe_driver_alias)]
 struct IoDriverSection {
+    /// The driver's name, or another name of it, such as `modbus-tcp`, `mqtt` or `gpio`. Must not
+    /// be empty. Also written `driver`.
     #[serde(alias = "driver")]
     name: String,
+    /// The driver's settings, as a table. Which settings it takes depends on the driver. Absent:
+    /// an empty table.
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     params: Option<toml::Value>,
+    /// Whether the runtime starts the driver. With `false` the entry stays in the file, but the
+    /// runtime does not start the driver, and neither its start nor `trust-runtime validate`
+    /// checks the driver's settings. Absent: `true`.
     enabled: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+/// Describes `driver`, the other name that an entry's `name` is read by, which the schema of the
+/// entry otherwise leaves out.
+fn describe_driver_alias(schema: &mut schemars::Schema) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(mut alias) = properties.get("name").cloned() else {
+        return;
+    };
+    alias["description"] = "The driver's name, written as `driver`, which the runtime reads as \
+                            `name`. An entry gives one of the two."
+        .into();
+    properties.insert("driver".to_owned(), alias);
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct IoSafeEntry {
+    /// The address of the output, such as `%QX0.0` for a bit or `%QW2` for a word.
     address: String,
+    /// The output's safe value, as text: `TRUE` or `FALSE` (or `1` or `0`) for a bit; for a byte,
+    /// word, double word or long word, a whole number that fits it, such as `0` to `255` for a
+    /// byte, in decimal or in hexadecimal after `0x`.
     value: String,
 }
 

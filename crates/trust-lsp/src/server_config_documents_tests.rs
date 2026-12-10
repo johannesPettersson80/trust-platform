@@ -15,6 +15,8 @@ const RUNTIME_TOML: &str = "[runtime.mesh]\nconnect = [\"tcp/10.0.0.2:5200\"]\n"
 
 const MAIN: &str = "PROGRAM Main\nEND_PROGRAM\n";
 
+const IO_TOML: &str = "[[io.drivers]]\nname = \"loopback\"\n";
+
 fn server() -> StLanguageServer {
     let server = StLanguageServer::new(test_client());
     server.state.mark_index_first_pass_done();
@@ -260,6 +262,28 @@ async fn changes_saves_and_close_of_a_runtime_toml_reach_its_hover() {
         })
         .await;
     assert_eq!(hover(&server, &runtime_toml, 1, 0).await, None);
+}
+
+/// An `io.toml` is a configuration document as `runtime.toml` is: a request that loads it from
+/// disk does not make it a source, it does not open as one, and its hover describes it from
+/// `io.toml`'s own settings. Wrong behaviour caught: `io.toml` parsed as Structured Text, so that
+/// its keys show as syntax errors, or described from `runtime.toml`'s settings.
+#[tokio::test]
+async fn an_open_io_toml_is_described_and_is_no_source() {
+    let server = server();
+    let folder = trust_test_support::unique_temp_path("config-documents-io");
+    fs::create_dir_all(&folder).expect("the project folder");
+    let path = folder.join("io.toml");
+    fs::write(&path, IO_TOML).expect("io.toml");
+    let io_toml = Url::from_file_path(&path).expect("a file URI");
+
+    assert!(server.state.ensure_document(&io_toml).is_none());
+    server.did_open(opened(&io_toml, "toml", IO_TOML)).await;
+    assert!(server.state.get_document(&io_toml).is_none());
+    assert_eq!(
+        hover(&server, &io_toml, 1, 0).await,
+        Some("**`io.drivers[].name`** · text · required".into())
+    );
 }
 
 /// A Structured Text source still opens as a source beside a configuration document. Wrong
