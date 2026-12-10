@@ -96,6 +96,30 @@ pub(super) fn opcua_client_params(config: &OpcUaClientConfig) -> serde_json::Val
     })
 }
 
+/// The parameters of the runtime's mesh as the fleet topology gives them, live and offline:
+/// `subscribe` and `plugin_versions` are the tables that `runtime.toml` stores, so that a form
+/// that shows the mesh saves them as it shows them (specification 11, "Service clients", fleet
+/// endpoint parameters; checklist G583).
+pub(super) fn mesh_params(mesh: &crate::settings::MeshSettings) -> serde_json::Value {
+    let table = |entries: &indexmap::IndexMap<smol_str::SmolStr, smol_str::SmolStr>| {
+        entries
+            .iter()
+            .map(|(key, value)| (key.to_string(), json!(value.as_str())))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    json!({
+        "enabled": mesh.enabled,
+        "role": mesh.role.as_str(),
+        "listen": mesh.listen.to_string(),
+        "connect": mesh.connect.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "tls": mesh.tls,
+        "publish": mesh.publish.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "subscribe": table(&mesh.subscribe),
+        "zenohd_version": mesh.zenohd_version.to_string(),
+        "plugin_versions": table(&mesh.plugin_versions),
+    })
+}
+
 pub(super) fn ads_server_params(
     config: &crate::ads::server::AdsServerRuntimeConfig,
 ) -> serde_json::Value {

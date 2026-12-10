@@ -5705,6 +5705,14 @@ redacted rather than exposed as editable topology data. A redacted value is the
 literal non-secret marker `<redacted>`; no sibling value or container shape may
 reveal the original credential.
 
+The mesh's parameters give `subscribe` and `plugin_versions` as the tables that
+`runtime.toml` stores, objects that map each remote topic to its local variable
+path and each plugin to its version, live and offline, so that a form that shows
+the mesh saves them as it shows them. (10 December 2026, checklist G583: they
+were lists of `{topic, target}` and `{plugin, version}` objects, which the
+mesh's form, whose fields are objects, refused on Save with `Enter a JSON
+object.`)
+
 ADS and OPC UA client endpoint projections retain the configured connection
 denominator and order. ADS parameters expose route name, target identity,
 host, AMS port, whether a local identity is set, transport class, automatic

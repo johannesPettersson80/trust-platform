@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 use super::plans_tests::{drawn, source_of};
-use super::save_tests::{form_values, project};
+use super::save_tests::{project, shown_form};
 use super::tests::{act_json, catalog, fleet_of};
 use crate::test_project::runtime_toml;
 
@@ -15,49 +15,6 @@ const SERVER_WITH_LOGIN: &str = "[runtime.opcua]\nenabled = true\n\
     publish_interval_ms = 250\nmax_nodes = 128\nexpose = [\"Level\"]\n\
     security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n\
     allow_anonymous = false\nusername = \"operator\"\npassword = \"stored-secret\"\n";
-
-/// The values that the inspector's form of `node` holds: for each field of the catalog's
-/// `protocol`, the text of the value that the node's form parameters give (an empty text for a
-/// null, compact JSON for a list), else the field's default (`valuesFor`, SchemaFields.tsx), with
-/// `changed` typed over them.
-fn shown_form(
-    node: &Value,
-    protocol: &str,
-    changed: &[(&str, &str)],
-) -> serde_json::Map<String, Value> {
-    let schema = catalog();
-    let fields: Vec<String> = schema["protocols"]
-        .as_array()
-        .and_then(|protocols| {
-            protocols
-                .iter()
-                .find(|entry| entry["id"] == json!(protocol))
-        })
-        .and_then(|entry| entry["fields"].as_array())
-        .expect("the catalog's fields")
-        .iter()
-        .map(|field| field["id"].as_str().expect("a field ID").to_owned())
-        .collect();
-    let mut given: Vec<(String, String)> = Vec::new();
-    for field in &fields {
-        let shown = match node["formParams"].get(field) {
-            None => continue,
-            Some(Value::Null) => String::new(),
-            Some(Value::String(text)) => text.clone(),
-            Some(other) => other.to_string(),
-        };
-        given.push((field.clone(), shown));
-    }
-    for (field, text) in changed {
-        given.retain(|(name, _)| name != field);
-        given.push(((*field).to_owned(), (*text).to_owned()));
-    }
-    let given: Vec<(&str, &str)> = given
-        .iter()
-        .map(|(field, text)| (field.as_str(), text.as_str()))
-        .collect();
-    form_values(protocol, &given)
-}
 
 #[test]
 fn the_opcua_servers_form_saved_as_it_was_shown_keeps_the_saved_login() {
