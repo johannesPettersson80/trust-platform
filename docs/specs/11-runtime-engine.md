@@ -5477,6 +5477,28 @@ December 2026, checklist G567: Expose upserted the server's section from the
 fleet topology's projection of it, which carries no login, so it deleted a
 stored login where anonymous access was on and was refused where it was off.)
 
+An add, edit or upsert of the OPC UA server (`opcua`), which writes its section
+from the request's parameters, and a validation of them keep each value of the
+login that `runtime.toml` stores for the server, its `username` and its
+`password`, that the request leaves out or blank; a stored value that is blank
+is no login, which the runtime refuses to load, and is not kept. The fleet
+topology gives of a stored login only that it is set (`username_set`), so a form
+that shows the server never holds it. The kept values count for the request's
+checks, so a server without anonymous access stays valid, and a new password
+alone changes only the password. Such a request whose `remove_login` is `true`
+keeps neither and writes only the login that it gives: without one, and without
+anonymous access, it is refused with `allow_anonymous` `Enable anonymous access
+for testing or set username/password.`, and nothing is written. `remove_login`
+is no setting of the server and is never written; in such a request a value
+other than `true` or `false` is refused with `remove_login` `Choose whether to
+remove the saved login.`, beside the request's other field errors, which are
+those of the request with the stored login kept. A disable, which changes only
+`enabled`, and a remove, which deletes the section, read no parameter,
+`remove_login` among them. No answer gives a kept value. (10 December 2026,
+checklist G570: a Save of any field of the OPC UA server's form deleted its
+stored login where anonymous access was on, and was refused where it was off
+until the user typed the login again.)
+
 A request that selects an `io.toml` instance by its ID may also name the
 parameters that its caller showed of that instance, `expected_params`: an
 object, the instance's parameters as the fleet topology reports them, each
