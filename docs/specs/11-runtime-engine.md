@@ -620,6 +620,15 @@ delay is accepted. On output handoff, the selected `%Q` bit is inverted when
 configured and sent only when it differs from the last successfully written
 level. Failed writes are not memoized and are retried on the next handoff.
 
+When the driver starts, it makes each output line an output at the level of its
+`initial` value, inverted when configured as a `%Q` bit is, so that an inverted
+line, such as one that switches an active-low relay, starts off when `initial`
+is false, its default, and on when it is true, as on a chip (specification 34
+STATE-01). The line takes that level as it becomes an output: the
+character-device backend requests it at that level, and the sysfs backend writes
+`high` or `low` to the line's `direction`, not `out` and then the value, because
+`out` drives the line low until the value is written.
+
 Any backend, process-image bounds, or malformed sysfs value failure
 short-circuits the handoff and records faulted health containing the original
 error. A later complete successful handoff restores healthy status. Sysfs input

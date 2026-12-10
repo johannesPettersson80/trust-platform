@@ -71,7 +71,7 @@ the same program can fit a chip without Wi-Fi settings and be refused by one wit
 - A line that names a kept pin, a pin the chip lacks, or a pin another line holds is refused:
   `GPIO12 is reserved by the firmware`, `GPIO31 is not a pin of this chip`,
   `GPIO18 is already claimed by another line`.
-- An output takes its `initial` level before it becomes an output.
+- An output takes its `initial` value, inverted by `invert`, before it becomes an output.
 
 On the ESP32-C6-DevKitC-1:
 
