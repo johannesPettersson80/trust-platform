@@ -538,13 +538,18 @@ Driver lookup trims surrounding whitespace and is ASCII-case-insensitive.
 Unknown and empty names are configuration errors. `none` is reserved and
 cannot be replaced by a registered driver.
 
-Registry validation and construction are separate boundaries. Validation
-invokes the selected driver's parameter validator only; it must not construct
-a driver, open a device/socket, start a worker, or perform a protocol
-connection. Construction runs only after successful validation and returns the
-canonical name in the built specification. A registered alias cannot shadow a
-canonical name, and an alias whose target is absent does not create a usable
-entry. Canonical enumeration never includes aliases, empty names, or `none`.
+Registry validation and construction are separate boundaries. Validation invokes
+the selected driver's parameter validator only; it must not construct a driver,
+open a device/socket, start a worker, or perform a protocol connection.
+Construction runs only after successful validation and returns the canonical
+name in the built specification. A connection form (`comm.apply`) marks a
+refusal of the validator on the parameter that the refusal names first below
+`io.params`, such as `inputs` for `io.params.inputs[0].debounce: unknown key; …`
+and `timeout` for `io.params.timeout: unknown key; …`; a refusal that names none
+there is marked on the first of the form's fields that it names. A registered
+alias cannot shadow a canonical name, and an alias whose target is absent does
+not create a usable entry. Canonical enumeration never includes aliases, empty
+names, or `none`.
 
 Operator-facing I/O provenance uses the same canonicalization and alias table
 as driver selection. Internal `%M` bindings always report `Internal memory`.
@@ -585,6 +590,10 @@ GPIO parameters themselves follow these fail-closed rules:
 - the backend name is ASCII-case-insensitive: absent, `chardev`, and
   `libgpiod` select the character-device backend, while `sysfs` selects the
   compatibility backend; no other name is accepted;
+- where a chip's deployment record reads the entries (specification 34
+  §5.1.1), the backend name, `chip` and `sysfs_base` are refused as here,
+  although a chip reads none of them, so that a computer and a chip refuse the
+  same `io.toml`;
 - every entry has a string `address` and a `line`: a nonnegative `u32` on a computer, while a
   chip's `io.toml` names a pin of the chip (specification 34 TARGET-01), such as `PD12` or a GPIO
   number, which a computer refuses when the driver starts because on this computer a line is a
@@ -1137,11 +1146,11 @@ product contracts into IEC language decisions or deviations.
     absent, and the chain is taken in slot order. Its `channels` are 1 for the
     coupler, which takes no other number, and 8 for a terminal when absent,
     with 0 read as 1;
-  - with `adapter = "mock"`: `mock_inputs`, the input frames as hex text, such
-    as `"01"`, which the reads take in turn and start again after the last;
-    `mock_latency_ms`, which delays each read and write, 0 when absent; and
-    `mock_fail_read` and `mock_fail_write`, which fail each read or each write,
-    `false` when absent;
+  - read only by the mock bus, `adapter = "mock"`, and accepted with any
+    adapter: `mock_inputs`, the input frames as hex text, such as `"01"`, which
+    the reads take in turn and start again after the last; `mock_latency_ms`,
+    which delays each read and write, 0 when absent; and `mock_fail_read` and
+    `mock_fail_write`, which fail each read or each write, `false` when absent;
   - `selected_channels`, the channels that Devices & Connections picked
     (specification 25 §5.2), which the driver does not read.
 

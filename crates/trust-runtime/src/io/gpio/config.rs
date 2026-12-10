@@ -56,29 +56,7 @@ pub(super) struct GpioOutputEntry {
 impl GpioConfig {
     pub(super) fn parse(params: &toml::Value) -> Result<Self, RuntimeError> {
         let table = root(params)?;
-        let backend = match table.get("backend") {
-            None => GpioBackendKind::Chardev,
-            Some(toml::Value::String(name)) if name.eq_ignore_ascii_case("sysfs") => {
-                GpioBackendKind::Sysfs
-            }
-            Some(toml::Value::String(name))
-                if name.eq_ignore_ascii_case("libgpiod")
-                    || name.eq_ignore_ascii_case("chardev") =>
-            {
-                GpioBackendKind::Chardev
-            }
-            Some(toml::Value::String(name)) => {
-                return Err(invalid_gpio(format!("unsupported gpio backend '{name}'")))
-            }
-            Some(_) => {
-                return Err(invalid_gpio(
-                    "unsupported gpio backend value; expected a string",
-                ))
-            }
-        };
-        let sysfs_base = path_setting(table, "sysfs_base", "/sys/class/gpio")?;
-        let chip_path = path_setting(table, "chip", "/dev/gpiochip0")?;
-
+        let (backend, sysfs_base, chip_path) = root_settings(table)?;
         let inputs = parse_gpio_inputs(table.get("inputs"))?;
         let outputs = parse_gpio_outputs(table.get("outputs"))?;
         ensure_unique_gpio_mappings(&inputs, &outputs)?;
@@ -93,6 +71,33 @@ impl GpioConfig {
     }
 }
 
+/// The settings of the driver's `io.params` that its entries do not carry, as the driver reads
+/// them: the backend, the sysfs folder and the character device (specification 11 §6.5).
+fn root_settings(table: &toml::Table) -> Result<(GpioBackendKind, PathBuf, PathBuf), RuntimeError> {
+    let backend = match table.get("backend") {
+        None => GpioBackendKind::Chardev,
+        Some(toml::Value::String(name)) if name.eq_ignore_ascii_case("sysfs") => {
+            GpioBackendKind::Sysfs
+        }
+        Some(toml::Value::String(name))
+            if name.eq_ignore_ascii_case("libgpiod") || name.eq_ignore_ascii_case("chardev") =>
+        {
+            GpioBackendKind::Chardev
+        }
+        Some(toml::Value::String(name)) => {
+            return Err(invalid_gpio(format!("unsupported gpio backend '{name}'")))
+        }
+        Some(_) => {
+            return Err(invalid_gpio(
+                "unsupported gpio backend value; expected a string",
+            ))
+        }
+    };
+    let sysfs_base = path_setting(table, "sysfs_base", "/sys/class/gpio")?;
+    let chip_path = path_setting(table, "chip", "/dev/gpiochip0")?;
+    Ok((backend, sysfs_base, chip_path))
+}
+
 impl GpioDriver {
     /// The `gpio` driver's inputs and outputs as the deployment record's configuration section
     /// carries them (specification 34 §5.1.1, section 7): the address, the line exactly as
@@ -100,7 +105,9 @@ impl GpioDriver {
     /// `PD12` (TARGET-01) — the invert flag, and the debounce interval or the initial level.
     ///
     /// The computer's own driver refuses a pin name; the record keeps it for a chip, so this
-    /// parse accepts both forms. The address checks are the driver's.
+    /// parse accepts both forms. The address checks are the driver's, and so are those of the
+    /// root's keys, the backend, `chip` and `sysfs_base`, which a chip does not read: a computer
+    /// and a chip refuse the same `io.toml`.
     ///
     /// # Errors
     ///
@@ -110,6 +117,7 @@ impl GpioDriver {
         params: &toml::Value,
     ) -> Result<(Vec<RecordInput>, Vec<RecordOutput>), RuntimeError> {
         let table = root(params)?;
+        root_settings(table)?;
         Ok((
             configuration_inputs(table.get("inputs"))?,
             configuration_outputs(table.get("outputs"))?,

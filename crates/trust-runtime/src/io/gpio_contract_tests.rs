@@ -68,12 +68,12 @@ fn gpio_contract_rejects_wrong_collection_and_entry_shapes() {
 }
 
 /// An unknown key at the root or in an entry is refused with its place and the keys that its table
-/// takes, by the driver and by the deployment record alike, and `chip` and `sysfs_base` are text
-/// (specification 11 §6.5). Each list is the constant's, written out by hand. Catches a misspelt
-/// setting dropped without a word, such as `debounce` for `debounce_ms`, which leaves an input
-/// without its debounce; an output's `debounce_ms`, which an output does not have, ignored; the
-/// wrong entry named; a chip's record that keeps what the computer refuses; and `chip = 0` read as
-/// `/dev/gpiochip0`.
+/// takes, and `chip` and `sysfs_base` that are not text and a backend that the driver does not have
+/// are refused, by the driver and by the deployment record alike (specification 11 §6.5). Each
+/// list is the constant's, written out by hand. Catches a misspelt setting dropped without a word,
+/// such as `debounce` for `debounce_ms`, which leaves an input without its debounce; an output's
+/// `debounce_ms`, which an output does not have, ignored; the wrong entry named; a chip's record
+/// that keeps what the computer refuses; and `chip = 0` read as `/dev/gpiochip0`.
 #[test]
 fn gpio_contract_refuses_unknown_keys_and_paths_that_are_not_text() {
     for (text, expected) in [
@@ -106,10 +106,15 @@ fn gpio_contract_refuses_unknown_keys_and_paths_that_are_not_text() {
     for (text, expected) in [
         ("chip = 0", "io.params.chip must be a string"),
         ("sysfs_base = true", "io.params.sysfs_base must be a string"),
+        ("backend = \"gpiod\"", "unsupported gpio backend 'gpiod'"),
     ] {
+        let params = gpio_params(text);
+        let refused = Err(RuntimeError::InvalidConfig(expected.into()));
+        assert_eq!(GpioConfig::parse(&params).map(|_| ()), refused, "{text}");
         assert_eq!(
-            GpioConfig::parse(&gpio_params(text)).map(|_| ()),
-            Err(RuntimeError::InvalidConfig(expected.into()))
+            GpioDriver::configuration_lines(&params).map(|_| ()),
+            refused,
+            "the record of {text}"
         );
     }
     let config = GpioConfig::parse(&gpio_params(

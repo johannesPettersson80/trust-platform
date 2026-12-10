@@ -65,41 +65,19 @@ value = "FALSE"
 # --------------------------
 # Alternative: GPIO (Raspberry Pi)
 # --------------------------
-# Uncomment this section to use GPIO instead of EtherCAT
+# To use GPIO instead of EtherCAT, replace the [io] and [io.params] sections above,
+# with their modules, by these two; the safe states above stay as they are.
 # [io]
 # driver = "gpio"
-# 
+#
 # [io.params]
-# pins = [17, 18, 27, 22, 23, 24, 25, 4]  # BCM numbering
-# 
-# [[io.safe_state]]
-# address = "%QX0.0"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.1"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.2"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.3"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.4"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.5"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.6"
-# value = "FALSE"
-# 
-# [[io.safe_state]]
-# address = "%QX0.7"
-# value = "FALSE"
+# outputs = [  # BCM line numbers
+#   { address = "%QX0.0", line = 17 },
+#   { address = "%QX0.1", line = 18 },
+#   { address = "%QX0.2", line = 27 },
+#   { address = "%QX0.3", line = 22 },
+#   { address = "%QX0.4", line = 23 },
+#   { address = "%QX0.5", line = 24 },
+#   { address = "%QX0.6", line = 25 },
+#   { address = "%QX0.7", line = 4 },
+# ]
