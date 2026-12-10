@@ -17,6 +17,9 @@ mod path_policy;
 #[path = "runtime_file/expose.rs"]
 mod expose;
 
+#[path = "runtime_file/kept_login.rs"]
+mod kept_login;
+
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(
@@ -63,7 +66,7 @@ pub(super) fn apply_runtime_protocol(
         Ok(doc) => doc,
         Err(response) => return *response,
     };
-    let params = match normalized_params(&request) {
+    let mut params = match normalized_params(&request) {
         Ok(params) => params,
         Err(field_errors) => {
             return blocked_response(
@@ -76,6 +79,24 @@ pub(super) fn apply_runtime_protocol(
             )
         }
     };
+    // The OPC UA server keeps the stored login that its form never holds, before the request's
+    // checks (specification 11, communication apply mutation).
+    if protocol == "opcua"
+        && !matches!(
+            request.action,
+            CommApplyAction::Remove | CommApplyAction::Disable
+        )
+        && let Err(error) = kept_login::keep_stored_login(&mut params, &doc)
+    {
+        return blocked_response(
+            protocol,
+            String::new(),
+            request.action,
+            vec![error],
+            Some(runtime_path.display().to_string()),
+            None,
+        );
+    }
 
     let mut field_errors = Vec::new();
     if !matches!(

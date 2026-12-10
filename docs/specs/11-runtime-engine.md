@@ -5445,6 +5445,23 @@ December 2026, checklist G567: Expose upserted the server's section from the
 fleet topology's projection of it, which carries no login, so it deleted a
 stored login where anonymous access was on and was refused where it was off.)
 
+A request that writes the OPC UA server's section (`opcua`), or validates it,
+keeps each value of the login that `runtime.toml` stores for the server, its
+`username` and its `password`, that the request leaves out or blank: the fleet
+topology gives of a stored login only that it is set (`username_set`), so a form
+that shows the server never holds it. The kept values count for the request's
+checks, so a server without anonymous access stays valid, and a new password
+alone changes only the password. A request whose `remove_login` is `true` keeps
+neither and writes only the login that it gives: without one, and without
+anonymous access, it is refused with `allow_anonymous` `Enable anonymous access
+for testing or set username/password.`, and nothing is written. `remove_login`
+is no setting of the server and is never written; a value other than `true` or
+`false` is refused with `remove_login` `Choose whether to remove the saved
+login.` No answer gives a kept value. (10 December 2026, checklist G570: a Save
+of any field of the OPC UA server's form deleted its stored login where
+anonymous access was on, and was refused where it was off until the user typed
+the login again.)
+
 A request that selects an `io.toml` instance by its ID may also name the
 parameters that its caller showed of that instance, `expected_params`: an
 object, the instance's parameters as the fleet topology reports them, each

@@ -42,6 +42,10 @@ previews the device until you save it.*
 Click **Save** to write the configuration. truST applies it to the project (`io.toml` or the relevant
 config), and the draft becomes a real endpoint node. If the runtime is running, you can also apply it live.
 
+The OPC UA server's form never shows the user name and password that the project saves for the
+server. Leave both fields empty and **Save** keeps the saved login; type a new value to replace it,
+or tick **Remove saved login** to save the server without it.
+
 ## Discover and browse
 
 Some protocols can find devices for you, instead of typing addresses:
