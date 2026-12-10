@@ -192,6 +192,52 @@ fn a_points_setting_in_a_list_heading_is_described_by_the_driver() {
     assert_eq!(hover.range, Some(range(5, 0, 12)));
 }
 
+/// The MQTT driver describes the settings of a table and of a list's entries below an entry's
+/// `params`, written as sections of their own: the `[io.drivers.params.sparkplug]` heading and its
+/// `group_id`, and `direction` in `[[io.drivers.params.mappings]]`, each in the entry that the
+/// `[[io.drivers]]` heading before it begins, not the `loopback` entry after it. Wrong behaviour
+/// caught: a table inside `params` or its setting without a hover, or a mapping's setting named
+/// without the `[]` of its list or described by another entry's driver.
+#[test]
+fn an_mqtt_drivers_sections_are_described_by_the_driver() {
+    let documents = ConfigDocuments::default();
+    let text = "[[io.drivers]]\nname = \"mqtt\"\n\n[io.drivers.params]\n\
+                broker = \"mqtt://127.0.0.1:1883\"\n\n[io.drivers.params.sparkplug]\n\
+                group_id = \"plant\"\n\n[[io.drivers.params.mappings]]\ndirection = \"write\"\n\n\
+                [[io.drivers]]\nname = \"loopback\"\n";
+    assert!(opened(&documents, "/io.toml", text));
+    for (position, starts, covers) in [
+        (
+            Position::new(6, 22),
+            "**`io.drivers[].params.sparkplug`** · section · optional\n\n\
+             The Sparkplug B edge node profile",
+            range(6, 19, 28),
+        ),
+        (
+            Position::new(7, 3),
+            "**`io.drivers[].params.sparkplug.group_id`** · text · required\n\n\
+             The Sparkplug group of the edge node",
+            range(7, 0, 8),
+        ),
+        (
+            Position::new(10, 3),
+            "**`io.drivers[].params.mappings[].direction`** · text · required\n\n\
+             `write` publishes the variable's value",
+            range(10, 0, 9),
+        ),
+    ] {
+        let hover = documents
+            .hover(&uri("/io.toml"), position)
+            .unwrap_or_else(|| panic!("a hover at {position:?}"));
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(markup.value.starts_with(starts), "{}", markup.value);
+        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
+        assert_eq!(hover.range, Some(covers));
+    }
+}
+
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;
 /// a change that does not fit the text leaves nothing to describe, and a closed document has no
 /// hover. Wrong behaviour caught: a hover that describes the text as it was opened.

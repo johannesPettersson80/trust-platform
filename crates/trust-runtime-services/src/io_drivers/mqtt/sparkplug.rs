@@ -53,6 +53,16 @@ const REBIRTH: &str = "Node Control/Rebirth";
 /// The largest `bdSeq`: it counts the connections from 0 to 255 and then from 0 again.
 const MAX_BD_SEQ: u64 = 255;
 
+/// The keys of the `sparkplug` table.
+pub(super) const SPARKPLUG_KEYS: [&str; 6] = [
+    "birth_death_seq",
+    "edge_node_id",
+    "enabled",
+    "group_id",
+    "namespace",
+    "spec_version",
+];
+
 /// The `sparkplug` table when its profile is enabled (specification 32 §9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SparkplugParams {
@@ -109,17 +119,7 @@ pub(super) fn params(root: &Table<'_>) -> Result<Option<SparkplugParams>, Params
         path: root.key("sparkplug"),
         map,
     };
-    table.only(
-        &[
-            "birth_death_seq",
-            "edge_node_id",
-            "enabled",
-            "group_id",
-            "namespace",
-            "spec_version",
-        ],
-        "the sparkplug table",
-    )?;
+    table.only(&SPARKPLUG_KEYS, "the sparkplug table")?;
     let enabled = table.boolean("enabled")?;
     let namespace = string(&table, "namespace")?;
     let spec_version = string(&table, "spec_version")?;

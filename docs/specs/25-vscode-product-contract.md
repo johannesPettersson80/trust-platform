@@ -2951,8 +2951,9 @@ that its easier to read them".)
     `modbus-tcp`). The setting is named below `params`, as the hover names
     `params`: `io.drivers[].params.unit_id`, `io.params.input_points[].scale`.
     Where no driver is named, or the driver describes no settings, a key inside
-    `params` has no hover. The `modbus-tcp` driver describes its settings;
-    `simulated` and `loopback` take none.
+    `params` has no hover. The `modbus-tcp` and `mqtt` drivers describe their
+    settings, also those of a table inside `params`, such as `mqtt`'s
+    `sparkplug`; `simulated` and `loopback` take none.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.

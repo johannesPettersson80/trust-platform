@@ -71,6 +71,27 @@ that the driver runs with: `reconnect_ms` from 0 to the largest TOML integer
 and `keep_alive_s` from 0 to 65,535, a given 0 of either read as 1, and
 `stale_after_ms` from 0 to the largest TOML integer, 0 meaning no limit (§8).
 
+The `params` table takes these keys, each with the value of an absent key:
+
+- `broker`, required: the broker's `host:port` after an optional `mqtt://` or
+  `tcp://` (plain) or `mqtts://` or `ssl://` (TLS) scheme, an IPv6 host in
+  brackets (§3);
+- `allow_insecure_remote`, `false` (§3);
+- `client_id`, the runtime's identifier (§8);
+- `username` and `password`, given together; no login without them (§3);
+- `topic_in` and `topic_out`, `trust/io/in` and `trust/io/out` (§4);
+- `reconnect_ms`, 500, `keep_alive_s`, 5, and `stale_after_ms`, 0 (§8);
+- `on_error`, `fault`; it is `fault`, `warn` (also `warning`) or `ignore`,
+  trimmed and in any case (§8);
+- `tls`, on with an `mqtts://` or `ssl://` broker and off otherwise;
+  `tls_ca_path`, `tls_client_cert_path` and `tls_client_key_path`, the paths of
+  PEM files; and `tls_alpn`, an array of protocol names, each not empty, none
+  when absent (§3);
+- `mappings`, whose presence selects mapped mode even when it is empty (§4,
+  §5);
+- `input_points` and `output_points`, none (§7);
+- `sparkplug`, without which the driver is no Sparkplug B edge node (§9).
+
 The shipped traffic-light mapping is:
 
 ```toml
@@ -219,7 +240,10 @@ access program storage or resolve symbols.
 The common MQTT scalar set is `bool`, `u16`, `i16`, `u32`, `i32`, and `f32`.
 Documented IEC-style and explicit-width aliases select the same scalar
 case-insensitively. Symbolic mappings infer the PLC scalar type and use text
-payloads. A subrange uses its declared base scalar representation.
+payloads. A subrange uses its declared base scalar representation. A mapping's
+tag is of type `BOOL`, `INT`, `UINT`, `WORD`, `DINT`, `UDINT`, `DWORD` or
+`REAL`, a subrange of one of them, or an enumeration of 16 or 32 bits; a tag of
+another type refuses the mapping (§5).
 
 An enumeration mapping carries the numeric value of its declared IEC member on
 the MQTT wire while preserving the declared enumeration TypeId in program
@@ -233,6 +257,16 @@ control and debug serialization consume this metadata without learning MQTT
 semantics.
 
 ## 7. Typed points and payload conversion
+
+A point of `input_points` or `output_points` takes `topic`, `image_offset`, the
+byte of its process image where its value starts, and `data_type`, each
+required, and `image_bit`, `payload_format`, `scale` and `offset`; an output
+point also takes `metric_name` (§9). `data_type` is `bool` (also `boolean`),
+`u16` (`uint16`, `word`), `i16` (`int16`, `int`), `u32` (`uint32`, `dword`),
+`i32` (`int32`, `dint`) or `f32` (`real`, `float`), trimmed and in any case.
+`payload_format` is `text` (also `string`), `json`, `binary_le`
+(`little_endian`, `le`) or `binary_be` (`big_endian`, `be`), trimmed, in any
+case and with `-` read as `_`. `scale` is 1 and `offset` 0 when absent.
 
 An MQTT point topic is trimmed, nonempty, contains no control character, and is
 an exact publish/delivery topic rather than a `+` or `#` subscription filter.
@@ -268,7 +302,10 @@ cannot block the scheduler indefinitely or hold the PLC at scan zero.
 
 When one raw-input worker operation drains multiple messages, the newest payload
 is the authoritative snapshot. Reconnection uses a nonzero bounded backoff and
-cannot busy-loop. Dropping the driver ends a running session in order: the
+cannot busy-loop. While a session is connected, the client sends a PINGREQ
+every `keep_alive_s` seconds, and a session whose broker has not answered the
+last PINGREQ by the next is lost (MQTT 3.1.1 §3.1.2.10, §3.12 and §3.13).
+Dropping the driver ends a running session in order: the
 worker sends the bytes that wait, among them the last output handoff, such as
 the safe state of a deliberate stop (specification 11), then with Sparkplug B
 the NDEATH (§9) and DISCONNECT, and closes the connection. The drop waits for
@@ -295,7 +332,8 @@ largest TOML integer and 0 when absent, limits that: 0 keeps the last value
 however old it is, and a larger value makes the input stale when the last
 accepted message, or the subscription when no message was accepted since, is
 more than `stale_after_ms` old, which suits a topic that publishes cyclically or
-a heartbeat. A read without a new message is also stale
+a heartbeat. The age is the driver's: a message accepted on any of its input
+topics renews it for all of them. A read without a new message is also stale
 while the broker has refused a subscription of the driver, and it keeps the
 condition of a message that did not convert until a message converts. Stale
 input is reported under the policy below, but a connected session stays
@@ -314,7 +352,9 @@ always healthy: a driver without outputs has nothing to deliver for a safe
 state, and a driver without inputs reports no input condition.
 
 The session is clean (MQTT 3.1.1 §3.1.2.4), with or without Sparkplug B, so a
-broker may also accept an empty `client_id` and assign one (MQTT-3.1.3-6). The
+broker may also accept an empty `client_id` and assign one (MQTT-3.1.3-6). A
+session without `client_id` connects as `trust-runtime-<process id>` on a
+computer, and as `trust-runtime-c6` on the ESP32-C6 (specification 34, D.2). The
 client subscribes at quality of service 0, and with Sparkplug B to its NCMD topic
 at 1; a PUBLISH that a broker delivers at quality of service 1 is acknowledged
 with PUBACK and taken as any message, and one at 2 is a protocol error that ends
@@ -345,10 +385,15 @@ The optional Sparkplug B profile makes the driver a Sparkplug edge node (Eclipse
 Sparkplug 3.0.0, namespace `spBv1.0`, specification version `3.0.0`) whose
 metrics are its typed `output_points`. `group_id` and `edge_node_id` are
 required; `birth_death_seq`, 0 to 255 and 0 by default, is the `bdSeq` of the
-first connection. The profile requires at least one output point and no input
-points. Topics are `<namespace>/<group_id>/<type>/<edge_node_id>` for the types
+first connection. The `sparkplug` table also takes `enabled`, `true` when
+absent, and `namespace` and `spec_version`, whose only values are `spBv1.0` and
+`3.0.0`, also when absent. `enabled = false` turns the profile off: the driver
+is no edge node, and the table needs neither `group_id` nor `edge_node_id`. The
+profile requires at least one output point and no input points. Topics are
+`<namespace>/<group_id>/<type>/<edge_node_id>` for the types
 `NBIRTH`, `NDATA`, `NDEATH` and `NCMD`. Metric names are trimmed, nonempty, and
-contain no control characters.
+contain no control characters; an output point's metric name is its
+`metric_name`, or its topic without one.
 
 The node follows these rules of Sparkplug 3.0, named by their conformance ids:
 

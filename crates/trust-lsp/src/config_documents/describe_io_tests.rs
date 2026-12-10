@@ -215,3 +215,47 @@ fn a_drivers_setting_is_named_below_its_params_and_described_by_the_driver() {
     );
     assert_eq!(below(&["unit"], "io.params"), None);
 }
+
+/// The MQTT driver's settings are named and described as Modbus/TCP's are, also those of a table
+/// inside `params` and of a list's entries: `sparkplug`, a section, and its `group_id`, which a
+/// file that has the table must give; a mapping's `direction`, which a mapping must give; and
+/// `tls_alpn`, a list of texts. Wrong behaviour caught: a setting of the `sparkplug` table
+/// without a hover or named without its table, a mapping's setting without the `[]` of its list,
+/// or `group_id` called optional although the driver refuses a profile without it.
+#[test]
+fn an_mqtt_drivers_tables_and_lists_are_named_below_their_params() {
+    let mqtt = trust_runtime::config::io_driver_settings_schema("mqtt")
+        .expect("the MQTT driver's settings");
+    let below =
+        |path: &[&str], parent: &str| describe_below(&mqtt, &names(path), parent).map(paragraphs);
+    assert_eq!(
+        below(&["sparkplug"], "io.params"),
+        shows(&[
+            "**`io.params.sparkplug`** · section · optional",
+            "The Sparkplug B edge node profile: the driver is an edge node whose metrics are its \
+             output points. It needs at least one output point and no input points. Absent: no \
+             Sparkplug B.",
+        ])
+    );
+    assert_eq!(
+        below(&["sparkplug", "group_id"], "io.params"),
+        shows(&[
+            "**`io.params.sparkplug.group_id`** · text · required",
+            "The Sparkplug group of the edge node: not empty, without `/`, `+`, `#` and control \
+             characters. Not needed where `enabled = false` turns the profile off.",
+        ])
+    );
+    assert_eq!(
+        below(&["mappings", "direction"], "io.drivers[].params"),
+        shows(&[
+            "**`io.drivers[].params.mappings[].direction`** · text · required",
+            "`write` publishes the variable's value to the broker, as an output point does; \
+             `read` sets the variable from the broker's messages, as an input point does, and is \
+             not taken with Sparkplug B.",
+        ])
+    );
+    assert_eq!(
+        below(&["tls_alpn"], "io.params").map(|hover| hover[0].clone()),
+        Some("**`io.params.tls_alpn`** · list of texts · optional".to_owned())
+    );
+}
