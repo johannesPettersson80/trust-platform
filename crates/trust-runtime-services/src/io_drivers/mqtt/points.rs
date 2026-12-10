@@ -16,6 +16,29 @@ use crate::io_drivers::{quoted, Once, ParamsError, Table};
 pub(super) const EXACT_TOPIC: &str = "an exact MQTT topic: not empty, at most 65535 bytes, \
                                       without the wildcards + and # and without control characters";
 
+/// The keys of an input point.
+pub(super) const INPUT_POINT_KEYS: [&str; 7] = [
+    "data_type",
+    "image_bit",
+    "image_offset",
+    "offset",
+    "payload_format",
+    "scale",
+    "topic",
+];
+
+/// The keys of an output point: an input point's and its Sparkplug B `metric_name`.
+pub(super) const OUTPUT_POINT_KEYS: [&str; 8] = [
+    "data_type",
+    "image_bit",
+    "image_offset",
+    "metric_name",
+    "offset",
+    "payload_format",
+    "scale",
+    "topic",
+];
+
 /// The scalar types, as a refusal lists them.
 const TYPES: &str = "bool, u16, i16, u32, i32 or f32, or an alias: boolean, uint16, word, int16, \
                      int, uint32, dword, int32, dint, float or real";
@@ -164,18 +187,7 @@ pub(super) fn input_points(root: &Table<'_>) -> Result<Vec<InputPoint>, ParamsEr
     let mut claims = Claims::new('I');
     let mut points = Vec::new();
     for entry in root.list("input_points")? {
-        entry.only(
-            &[
-                "data_type",
-                "image_bit",
-                "image_offset",
-                "offset",
-                "payload_format",
-                "scale",
-                "topic",
-            ],
-            "an input point",
-        )?;
+        entry.only(&INPUT_POINT_KEYS, "an input point")?;
         let shape = shape(&entry)?;
         claims.claim(&entry, &shape)?;
         points.push(InputPoint {
@@ -197,19 +209,7 @@ pub(super) fn output_points(root: &Table<'_>) -> Result<Vec<OutputPoint>, Params
     let mut claims = Claims::new('Q');
     let mut points = Vec::new();
     for entry in root.list("output_points")? {
-        entry.only(
-            &[
-                "data_type",
-                "image_bit",
-                "image_offset",
-                "metric_name",
-                "offset",
-                "payload_format",
-                "scale",
-                "topic",
-            ],
-            "an output point",
-        )?;
+        entry.only(&OUTPUT_POINT_KEYS, "an output point")?;
         let shape = shape(&entry)?;
         claims.claim(&entry, &shape)?;
         let metric_name = match entry.get("metric_name") {

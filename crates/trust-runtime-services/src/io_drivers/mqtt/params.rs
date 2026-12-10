@@ -33,7 +33,7 @@ pub(super) const MAX_JSON_INTEGER: u64 = 9_223_372_036_854_775_807;
 const MAX_STRING: usize = 65_535;
 
 /// The keys of the table, which a refusal of another key lists.
-const KEYS: [&str; 20] = [
+pub(super) const KEYS: [&str; 20] = [
     "allow_insecure_remote",
     "broker",
     "client_id",
@@ -55,6 +55,9 @@ const KEYS: [&str; 20] = [
     "topic_out",
     "username",
 ];
+
+/// The keys of a mapping (specification 32 §5).
+pub(super) const MAPPING_KEYS: [&str; 3] = ["direction", "tag", "topic"];
 
 /// What `broker` must be.
 const BROKER: &str = "the broker's host:port, such as \"mqtt://127.0.0.1:1883\"";
@@ -678,7 +681,7 @@ fn mappings(root: &Table<'_>) -> Result<Option<Vec<Mapping>>, ParamsError> {
     }
     let mut mappings = Vec::new();
     for entry in root.list("mappings")? {
-        entry.only(&["direction", "tag", "topic"], "a mapping")?;
+        entry.only(&MAPPING_KEYS, "a mapping")?;
         let tag = entry.text("tag", TAG)?;
         let tag = entry.required("tag", TAG, tag)?;
         let topic = points::exact_topic(&entry, "topic")?;

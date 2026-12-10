@@ -117,6 +117,34 @@ fn a_read_older_than_stale_after_ms_under_fault_fails_without_touching_the_image
     assert_eq!(exchange.health(), IoDriverHealth::Ok);
 }
 
+/// The age that `stale_after_ms` limits is the driver's (specification 32 §8): with two typed
+/// inputs and `stale_after_ms = 10`, the count's message accepted at 2 and the level's at 9 keep
+/// both inputs fresh at 15, 13 ms after the count's message, because the level's renewed the age;
+/// at 20, 11 ms after the last accepted message, a read is stale. Catches an age kept for each
+/// topic, which the specification does not give, or one that a message of another topic does not
+/// renew.
+#[test]
+fn a_message_on_any_input_topic_renews_the_age_that_stale_after_ms_limits() {
+    let mut exchange = exchange_of(concat!(
+        r#"{"broker":"127.0.0.1:1883","stale_after_ms":10,"input_points":["#,
+        r#"{"data_type":"u16","image_offset":0,"topic":"line/in/count"},"#,
+        r#"{"data_type":"u16","image_offset":2,"topic":"line/in/level"}]}"#
+    ));
+    connect(&mut exchange, 0);
+    let mut image = [0_u8; 4];
+    deliver(&mut exchange, 1, &[("line/in/count", b"7")]);
+    assert_eq!(exchange.read_inputs(2, &mut image), Ok(()));
+    deliver(&mut exchange, 8, &[("line/in/level", b"300")]);
+    assert_eq!(exchange.read_inputs(9, &mut image), Ok(()));
+    let mut held = [0x55_u8; 4];
+    assert_eq!(exchange.read_inputs(15, &mut held), Ok(()));
+    assert_eq!(held, [7, 0, 0x2C, 0x01]);
+    assert_eq!(exchange.health(), IoDriverHealth::Ok);
+    let mut stale = [0x55_u8; 4];
+    assert_eq!(exchange.read_inputs(20, &mut stale), Err(not_fresh()));
+    assert_eq!(stale, [0x55; 4]);
+}
+
 /// Without `stale_after_ms`, under the default `on_error = "fault"`, a connected input keeps the
 /// value of its last message however old it is: a read before the first message leaves the image
 /// as it is, and later reads without a new message copy the last one, all healthy (specification

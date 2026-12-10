@@ -25,6 +25,7 @@ mod exchange;
 mod params;
 mod payload;
 mod points;
+mod settings;
 mod sparkplug;
 
 pub use exchange::{
@@ -35,6 +36,7 @@ pub use params::{
     BrokerEndpoint, ClientAuth, Credentials, Mapping, MappingDirection, MqttParams, MqttTls,
 };
 pub use points::{InputPoint, OutputPoint, PayloadFormat, PointType};
+pub use settings::settings_schema;
 pub use sparkplug::SparkplugParams;
 
 #[cfg(test)]

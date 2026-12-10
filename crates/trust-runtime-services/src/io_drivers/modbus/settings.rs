@@ -48,8 +48,8 @@ pub fn settings_schema() -> Value {
             "on_error": {
                 "type": "string",
                 "description": "What a failed read or write does: `fault` faults the resource, \
-                    and `warn` and `ignore` keep it running with the driver's health degraded. \
-                    Absent: `fault`."
+                    and `warn` (also written `warning`) and `ignore` keep it running with the \
+                    driver's health degraded. Absent: `fault`."
             },
             "input_function": {
                 "type": "string",

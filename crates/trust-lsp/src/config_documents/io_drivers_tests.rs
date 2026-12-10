@@ -1,8 +1,8 @@
 //! The driver whose setting a key inside `params` in `io.toml` is (specification 25 §12.2): the
 //! one that the key's entry names, by `name` or `driver`, or the `[io]` table's `driver`. Of the
-//! drivers, `modbus-tcp` describes its settings and `loopback` takes none, so a key that finds the
-//! Modbus/TCP driver's settings found that driver. Each expected answer is read by hand from the
-//! document.
+//! drivers, `loopback` takes no settings and `modbus-tcp` describes its own, so a key that finds
+//! the Modbus/TCP driver's settings found that driver. Each expected answer is read by hand from
+//! the document.
 
 use super::settings_below;
 use crate::config_documents::key_path::read;

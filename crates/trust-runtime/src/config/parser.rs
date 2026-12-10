@@ -60,6 +60,7 @@ pub fn io_driver_settings_schema(driver: &str) -> Option<serde_json::Value> {
     let canonical = crate::io::IoDriverRegistry::default_registry().canonical_name(driver)?;
     match canonical.as_str() {
         "modbus-tcp" => Some(trust_runtime_services::io_drivers::modbus::settings_schema()),
+        "mqtt" => Some(trust_runtime_services::io_drivers::mqtt::settings_schema()),
         _ => None,
     }
 }
