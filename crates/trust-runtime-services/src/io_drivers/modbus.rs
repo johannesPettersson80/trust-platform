@@ -30,6 +30,7 @@ mod params;
 mod plan;
 mod point_map;
 mod requests;
+mod settings;
 
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ use crate::io_drivers::{ParamsError, Table};
 pub use exchange::{ModbusExchange, ModbusPoll, RECONNECT_BACKOFF_MS, SCAN_DEADLINE_MS};
 pub use params::{InputFunction, ModbusTcpAddress, ModbusTcpParams, OutputFunction};
 pub use point_map::{Endian, InputPoint, OutputPoint, Point, PointType};
+pub use settings::settings_schema;
 
 /// Why an input refresh or an output handoff failed: the text that the driver's health shows, and
 /// the kind of error that it is at the scan boundary under `on_error = "fault"`.

@@ -2,12 +2,13 @@
 //! key, as the names from the document's root. TOML's own parser reads the document and recovers
 //! from errors, so a line that is being typed elsewhere hides no other key, and a heading below an
 //! array or inline table that is not closed yet still heads the entries under it (specification
-//! 14 §6.6.12).
+//! 14 §6.6.12). The same reading gives the document's string values and where its list entries
+//! are, for a key whose description depends on another setting of its entry.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-use toml_parser::decoder::Encoding;
+use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::lexer::{Token, TokenKind};
 use toml_parser::parser::{parse_document, EventReceiver, RecursionGuard};
 use toml_parser::{ErrorSink, Raw, Source, Span};
@@ -27,16 +28,36 @@ pub(super) struct NamedKey {
     pub(super) end: usize,
 }
 
-/// The part of a key at byte `offset` of `text`; `None` where the offset is on no key: on a
-/// value, a comment, white space or punctuation.
-pub(super) fn key_at(text: &str, offset: usize) -> Option<NamedKey> {
+/// The string values of a document and where its list entries are: what a key whose description
+/// depends on another setting of its entry needs, such as a driver's setting in `io.toml`, which
+/// the driver that its entry names describes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Entries {
+    /// Each string that a key is given, with the key's names from the document's root and the
+    /// string's first byte.
+    pub(super) strings: Vec<(Vec<String>, usize, String)>,
+    /// The names and the first byte of each heading of a list of sections, `[[...]]`.
+    pub(super) list_headings: Vec<(Vec<String>, usize)>,
+    /// The names of the list and the bytes of each inline table that is an element of a list.
+    pub(super) inline_entries: Vec<(Vec<String>, Range<usize>)>,
+}
+
+/// The part of a key at byte `offset` of `text`, `None` where the offset is on no key (on a value,
+/// a comment, white space or punctuation), and the document's entries.
+pub(super) fn read(text: &str, offset: usize) -> (Option<NamedKey>, Entries) {
     let tokens: Vec<_> = Source::new(text).lex().collect();
     let mut finder = Finder::new(text, offset);
     for section in sections(&tokens) {
         let mut guard = RecursionGuard::new(&mut finder, MAX_DEPTH);
         parse_document(section, &mut guard, &mut ());
     }
-    finder.found
+    (finder.found, finder.entries)
+}
+
+/// The part of a key at byte `offset` of `text`; `None` where the offset is on no key.
+#[cfg(test)]
+pub(super) fn key_at(text: &str, offset: usize) -> Option<NamedKey> {
+    read(text, offset).0
 }
 
 /// The document's tokens in the sections that are read one after another. TOML's parser reads
@@ -139,6 +160,14 @@ impl EventReceiver for Unclosed {
     }
 }
 
+/// An array or inline table that the parser is in.
+struct Open {
+    /// The key of the value that it is.
+    key: Vec<String>,
+    /// For an inline table that is an element of a list, its place in `Entries::inline_entries`.
+    entry: Option<usize>,
+}
+
 /// Follows the parser's events to the key part at `offset`.
 struct Finder<'t> {
     text: &'t str,
@@ -146,15 +175,18 @@ struct Finder<'t> {
     found: Option<NamedKey>,
     /// The names of the heading being read, from its `[` or `[[` to its end.
     heading: Option<Vec<String>>,
+    /// The first byte of the heading being read, when it heads a list of sections.
+    list_heading: Option<usize>,
     /// The table that the document's entries belong to: the last heading's key.
     table: Vec<String>,
-    /// For each array and inline table that the parser is in, its bracket and the key of the value
-    /// that it is.
-    nesting: Vec<(Bracket, Vec<String>)>,
+    /// Each array and inline table that the parser is in, with its bracket.
+    nesting: Vec<(Bracket, Open)>,
     /// The names of the entry's key being read, up to its `=`.
     keys: Vec<String>,
     /// The key of the value after an entry's `=`, until the value begins.
     value: Option<Vec<String>>,
+    /// The document's string values and list entries.
+    entries: Entries,
 }
 
 impl<'t> Finder<'t> {
@@ -164,17 +196,21 @@ impl<'t> Finder<'t> {
             offset,
             found: None,
             heading: None,
+            list_heading: None,
             table: Vec::new(),
             nesting: Vec::new(),
             keys: Vec::new(),
             value: None,
+            entries: Entries::default(),
         }
     }
 
     /// The key that the entries being read belong to: the innermost array or inline table, or
     /// else the table of the last heading.
     fn base(&self) -> &[String] {
-        self.nesting.last().map_or(&self.table, |(_, key)| key)
+        self.nesting
+            .last()
+            .map_or(&self.table, |(_, open)| &open.key)
     }
 
     /// The name that the key part at `span` spells, quoted or bare.
@@ -185,8 +221,10 @@ impl<'t> Finder<'t> {
         name.into_owned()
     }
 
-    fn start_heading(&mut self) {
+    /// Starts a heading, at the first byte `list` of its `[[` when it heads a list of sections.
+    fn start_heading(&mut self, list: Option<usize>) {
         self.heading = Some(Vec::new());
+        self.list_heading = list;
         self.nesting.clear();
         self.keys.clear();
         self.value = None;
@@ -195,21 +233,42 @@ impl<'t> Finder<'t> {
     /// Ends the heading being read, at its `]` or, where it has none, at the end of its line.
     fn end_heading(&mut self) {
         if let Some(heading) = self.heading.take() {
+            if let Some(start) = self.list_heading.take() {
+                self.entries.list_headings.push((heading.clone(), start));
+            }
             self.table = heading;
         }
     }
 
-    /// Opens an array or an inline table: the value of the entry before it, or an element of the
-    /// array that holds it.
-    fn open(&mut self, bracket: Bracket) -> bool {
+    /// Opens an array or an inline table at byte `start`: the value of the entry before it, or an
+    /// element of the array that holds it.
+    fn open(&mut self, bracket: Bracket, start: usize) -> bool {
+        let element = self.value.is_none()
+            && self
+                .nesting
+                .last()
+                .is_some_and(|(outer, _)| *outer == Bracket::Array);
         let key = self.value.take().unwrap_or_else(|| self.base().to_vec());
-        self.nesting.push((bracket, key));
+        let entry = (bracket == Bracket::InlineTable && element).then(|| {
+            self.entries
+                .inline_entries
+                .push((key.clone(), start..start));
+            self.entries.inline_entries.len() - 1
+        });
+        self.nesting.push((bracket, Open { key, entry }));
         self.keys.clear();
         true
     }
 
-    fn close(&mut self, bracket: Bracket) {
-        close_innermost(&mut self.nesting, bracket);
+    /// Closes the innermost array or inline table, at the byte `end` after it.
+    fn close(&mut self, bracket: Bracket, end: usize) {
+        if let Some(Open {
+            entry: Some(entry), ..
+        }) = close_innermost(&mut self.nesting, bracket)
+            && let Some((_, bytes)) = self.entries.inline_entries.get_mut(entry)
+        {
+            bytes.end = end;
+        }
         self.keys.clear();
         self.value = None;
     }
@@ -217,35 +276,35 @@ impl<'t> Finder<'t> {
 
 impl EventReceiver for Finder<'_> {
     fn std_table_open(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
-        self.start_heading();
+        self.start_heading(None);
     }
 
     fn std_table_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
         self.end_heading();
     }
 
-    fn array_table_open(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
-        self.start_heading();
+    fn array_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
+        self.start_heading(Some(span.start()));
     }
 
     fn array_table_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
         self.end_heading();
     }
 
-    fn inline_table_open(&mut self, _span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.open(Bracket::InlineTable)
+    fn inline_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
+        self.open(Bracket::InlineTable, span.start())
     }
 
-    fn inline_table_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
-        self.close(Bracket::InlineTable);
+    fn inline_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
+        self.close(Bracket::InlineTable, span.end());
     }
 
-    fn array_open(&mut self, _span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.open(Bracket::Array)
+    fn array_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
+        self.open(Bracket::Array, span.start())
     }
 
-    fn array_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
-        self.close(Bracket::Array);
+    fn array_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
+        self.close(Bracket::Array, span.end());
     }
 
     fn simple_key(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
@@ -272,8 +331,17 @@ impl EventReceiver for Finder<'_> {
         self.value = Some([self.base(), keys.as_slice()].concat());
     }
 
-    fn scalar(&mut self, _span: Span, _encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        self.value = None;
+    fn scalar(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
+        let Some(key) = self.value.take() else {
+            return;
+        };
+        let raw = Raw::new_unchecked(&self.text[span.start()..span.end()], encoding, span);
+        let mut text = Cow::Borrowed("");
+        if raw.decode_scalar(&mut text, &mut ()) == ScalarKind::String {
+            self.entries
+                .strings
+                .push((key, span.start(), text.into_owned()));
+        }
     }
 
     fn value_sep(&mut self, _span: Span, _error: &mut dyn ErrorSink) {

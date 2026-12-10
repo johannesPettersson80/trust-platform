@@ -2944,8 +2944,15 @@ that its easier to read them".)
   - A key that the file accepts under a second name has a hover of its own,
     which names the other key: `driver` for the `name` of an entry of
     `io.toml`'s `[[io.drivers]]`.
-  - In `io.toml`, a driver's `params` is a section whose settings depend on the
-    driver: the hover of `params` says so, and a key inside it has no hover.
+  - In `io.toml`, a setting inside a driver's `params` is the driver's own, and
+    the driver describes it. The driver is the one that the setting's entry of
+    `[io] drivers` names, by `name` or `driver`, or in the single-driver form
+    the `[io]` table's `driver`, by any name of the driver (`modbus_tcp` names
+    `modbus-tcp`). The setting is named below `params`, as the hover names
+    `params`: `io.drivers[].params.unit_id`, `io.params.input_points[].scale`.
+    Where no driver is named, or the driver describes no settings, a key inside
+    `params` has no hover. The `modbus-tcp` driver describes its settings;
+    `simulated` and `loopback` take none.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.

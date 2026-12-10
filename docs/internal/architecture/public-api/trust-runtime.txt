@@ -2196,6 +2196,7 @@ pub trust_runtime::config::WebConfig::enabled: bool
 pub trust_runtime::config::WebConfig::listen: smol_str::SmolStr
 pub trust_runtime::config::WebConfig::tls: bool
 pub const trust_runtime::config::SYSTEM_IO_CONFIG_PATH: &str
+pub fn trust_runtime::config::io_driver_settings_schema(driver: &str) -> core::option::Option<serde_json::value::Value>
 pub fn trust_runtime::config::io_toml_schema() -> serde_json::value::Value
 pub fn trust_runtime::config::load_system_io_config() -> core::result::Result<core::option::Option<trust_runtime::config::IoConfig>, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::config::runtime_toml_schema() -> serde_json::value::Value

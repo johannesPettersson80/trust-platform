@@ -20,7 +20,7 @@ use super::{word, Failure};
 use crate::io_drivers::{ParamsError, Table};
 
 /// The keys of a point.
-const POINT_KEYS: [&str; 9] = [
+pub(super) const POINT_KEYS: [&str; 9] = [
     "address",
     "byte_order",
     "data_type",

@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::{io_toml_schema, runtime_toml_schema};
+use super::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema};
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
 /// with its description.
@@ -204,4 +204,24 @@ fn every_io_toml_setting_has_a_description_for_the_user() {
             assert!(!lower.contains(internal), "{name} names {internal}: {text}");
         }
     }
+}
+
+/// A driver's settings are found by each of its names, read as the runtime reads a driver's name:
+/// `modbus-tcp`, its other name `modbus_tcp`, and ` MODBUS-TCP ` with spaces and capitals give the
+/// Modbus/TCP driver's settings, which describe its `unit_id`; `loopback`, which takes no
+/// settings, `none` and a name of no driver give none. Wrong behaviour caught: an entry named
+/// `modbus_tcp` whose settings have no hover, or another driver's settings described as those of
+/// Modbus/TCP.
+#[test]
+fn a_drivers_settings_are_found_by_each_of_its_names() {
+    let modbus = io_driver_settings_schema("modbus-tcp").expect("the Modbus/TCP driver's settings");
+    assert!(modbus["properties"]["unit_id"]["description"].is_string());
+    assert_eq!(
+        io_driver_settings_schema("modbus_tcp"),
+        Some(modbus.clone())
+    );
+    assert_eq!(io_driver_settings_schema(" MODBUS-TCP "), Some(modbus));
+    assert_eq!(io_driver_settings_schema("loopback"), None);
+    assert_eq!(io_driver_settings_schema("none"), None);
+    assert_eq!(io_driver_settings_schema("modbus"), None);
 }

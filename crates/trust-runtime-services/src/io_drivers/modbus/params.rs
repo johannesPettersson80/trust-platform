@@ -16,7 +16,7 @@ use super::word;
 use crate::io_drivers::{kept, parse_root, OnError, ParamsError, Table};
 
 /// The keys of the parameter table.
-const KEYS: [&str; 13] = [
+pub(super) const KEYS: [&str; 13] = [
     "address",
     "input_function",
     "input_points",

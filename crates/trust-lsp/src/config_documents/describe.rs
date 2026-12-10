@@ -11,7 +11,37 @@ const MAX_STEPS: usize = 16;
 /// `None` where the file accepts no such key, also for a name that the user chooses, such as a
 /// topic in a table of names.
 pub(super) fn describe(root: &Value, path: &[String]) -> Option<String> {
-    let mut name = String::new();
+    describe_below(root, path, "")
+}
+
+/// The full name of the key `path` in a file whose settings `root` describes, as its hover names
+/// it, such as `io.drivers[].params`. `None` where the file accepts no such key.
+pub(super) fn full_name(root: &Value, path: &[String]) -> Option<String> {
+    walk(root, path, "").map(|(name, ..)| name)
+}
+
+/// The hover of the key `path` in a table that `root` describes and whose full name is `parent`,
+/// such as a driver's setting in `io.drivers[].params`, which the driver describes; `parent` is
+/// empty for the file itself.
+pub(super) fn describe_below(root: &Value, path: &[String], parent: &str) -> Option<String> {
+    let (name, property, required) = walk(root, path, parent)?;
+    let kind = Kind::of(root, property)?;
+    let mut hover = format!(
+        "**`{name}`** · {} · {}",
+        kind.singular(),
+        if required { "required" } else { "optional" }
+    );
+    if let Some(description) = property.get("description").and_then(Value::as_str) {
+        hover.push_str("\n\n");
+        hover.push_str(description);
+    }
+    Some(hover)
+}
+
+/// The full name of the key `path` below `parent` in the table that `root` describes, the schema
+/// of the setting that it names, and whether its table must give it.
+fn walk<'s>(root: &'s Value, path: &[String], parent: &str) -> Option<(String, &'s Value, bool)> {
+    let mut name = parent.to_owned();
     let mut found = None;
     let mut table = root;
     for part in path {
@@ -31,7 +61,7 @@ pub(super) fn describe(root: &Value, path: &[String]) -> Option<String> {
                     .iter()
                     .any(|name| name.as_str() == Some(part.as_str()))
             });
-        if found.is_some() {
+        if !name.is_empty() {
             name.push('.');
         }
         name.push_str(part);
@@ -39,17 +69,7 @@ pub(super) fn describe(root: &Value, path: &[String]) -> Option<String> {
         table = property;
     }
     let (property, required) = found?;
-    let kind = Kind::of(root, property)?;
-    let mut hover = format!(
-        "**`{name}`** · {} · {}",
-        kind.singular(),
-        if required { "required" } else { "optional" }
-    );
-    if let Some(description) = property.get("description").and_then(Value::as_str) {
-        hover.push_str("\n\n");
-        hover.push_str(description);
-    }
-    Some(hover)
+    Some((name, property, required))
 }
 
 /// The kind of value that a setting takes.

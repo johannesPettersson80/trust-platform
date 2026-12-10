@@ -20,6 +20,7 @@ Hover over a heading or a setting in `runtime.toml` or `io.toml` to see what it 
 of value it takes, whether the file must give it, what it does, its default and its allowed values, and a
 link to the file's page here. The descriptions come from the runtime itself, so they match what it reads. A
 value, a comment and a setting that the runtime does not accept, such as a misspelt one, have no hover. In
-`io.toml`, the settings inside a driver's `params` depend on the driver and have no hover: the driver's
-section of the [`io.toml` page](io-toml.md) lists them. truST adds nothing else to the file, so another
+`io.toml`, a setting inside a driver's `params` is described by the driver that its entry names, such as
+`unit_id` of a `modbus-tcp` driver; the settings of the drivers that do not describe them yet are listed in
+their section of the [`io.toml` page](io-toml.md). truST adds nothing else to the file, so another
 extension's formatting or completion of TOML files works as before.
