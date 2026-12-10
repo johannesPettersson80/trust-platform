@@ -877,8 +877,18 @@ enforced by the wire server before a client may read a node.
 Server construction and listener startup do not depend on the first runtime
 snapshot. Startup fails with a stable error, and reports no running server, when
 the configured listen address is already in use or the server stops before it
-serves requests; another process answering on the same port never counts as
-this server being ready. Before a snapshot exists, nodes have no fabricated ready value.
+serves requests; another process answering on the same port never counts as this
+server being ready. An address in use is refused as `OPC UA listen address
+<host>:<port> is unavailable: <reason>`, where `<reason>` is the operating
+system's refusal in its own words, such as `Address already in use (os error
+98)`, whether the runtime's check before startup or the server's own bind found
+the address taken; a bind error that carries no refusal of the operating system
+is given as the server library words it. A server that stops for another reason
+is refused as `OPC UA server stopped during startup: <reason>`. (10 December
+2026, checklist G581: when another process took the port between the check and
+the bind, the error gave the server library's internal form of the refusal, `Os
+{ code: 98, kind: AddrInUse, .. }`.)
+Before a snapshot exists, nodes have no fabricated ready value.
 After a snapshot becomes available, a reference client may read every exported
 supported scalar with CurrentRead access. Loopback/reference-client proof
 establishes interoperability for the exercised profile only; it does not

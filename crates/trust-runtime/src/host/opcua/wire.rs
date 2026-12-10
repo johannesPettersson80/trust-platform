@@ -545,15 +545,37 @@ fn panic_detail(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "the server thread panicked".to_string())
 }
 
-/// The stable startup error (spec 11). opcua panics when its own bind fails, which is the same
-/// refusal of an address in use that the check before startup reports.
+/// The stable startup error of a server thread that ended with `detail` (specification 11, "OPC UA
+/// server surface, security, and cold start"). opcua panics when its own bind fails, with the
+/// `Debug` form of the bind error (`Could not bind to socket Os { code: 98, .. }`), when another
+/// process took the address after the check before startup: that refusal is worded as the check
+/// words it, in the operating system's words.
 #[cfg(feature = "opcua-wire")]
 fn startup_failure_message(host: &str, port: u16, detail: &str) -> String {
-    if detail.starts_with("Could not bind to socket") {
-        format!("OPC UA listen address {host}:{port} is unavailable: {detail}")
-    } else {
-        format!("OPC UA server stopped during startup: {detail}")
-    }
+    let Some(bind_error) = detail.strip_prefix("Could not bind to socket") else {
+        return format!("OPC UA server stopped during startup: {detail}");
+    };
+    let reason = os_error_code(bind_error).map_or_else(
+        || detail.to_string(),
+        |code| std::io::Error::from_raw_os_error(code).to_string(),
+    );
+    format!("OPC UA listen address {host}:{port} is unavailable: {reason}")
+}
+
+/// The operating system's error code in the `Debug` form of an operating-system `io::Error`,
+/// `Os { code: 98, kind: AddrInUse, .. }`.
+#[cfg(feature = "opcua-wire")]
+fn os_error_code(debug: &str) -> Option<i32> {
+    let code = debug
+        .trim_start()
+        .strip_prefix("Os {")?
+        .trim_start()
+        .strip_prefix("code:")?
+        .trim_start();
+    let end = code
+        .find(|c: char| !c.is_ascii_digit() && c != '-')
+        .unwrap_or(code.len());
+    code[..end].parse().ok()
 }
 
 #[cfg(feature = "opcua-wire")]
@@ -641,26 +663,7 @@ fn opcua_status_error(status: ::opcua::types::StatusCode) -> RuntimeError {
 }
 
 #[cfg(all(test, feature = "opcua-wire"))]
-mod startup_tests {
-    use super::startup_failure_message;
-
-    #[test]
-    fn a_failed_server_bind_reports_the_same_refusal_as_the_check_before_startup() {
-        let message = startup_failure_message(
-            "127.0.0.1",
-            4840,
-            "Could not bind to socket Os { code: 48, kind: AddrInUse }",
-        );
-        assert!(
-            message.starts_with("OPC UA listen address 127.0.0.1:4840 is unavailable:"),
-            "{message}"
-        );
-        assert_eq!(
-            startup_failure_message("127.0.0.1", 4840, "the server exited"),
-            "OPC UA server stopped during startup: the server exited"
-        );
-    }
-}
+mod startup_tests;
 
 #[cfg(all(test, feature = "opcua-wire"))]
 mod compiled_exposure_tests;
