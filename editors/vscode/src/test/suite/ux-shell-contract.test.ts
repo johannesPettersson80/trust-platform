@@ -2290,9 +2290,13 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
   });
 
   test("EtherCAT channel browse saves through EtherCAT config, not ADS import", () => {
+    // The pane's message for each kind of browse is `browseAddMessage` (browseSessionModel.ts), whose
+    // messages the test `a pane opened from a connection names it in its channels and globals, and a
+    // found device's names none` (network-canvas-session-model.test.ts) proves.
     const app = readSrcSet(
       "networkCanvas/webview/NetworkCanvasApp.tsx",
-      "networkCanvas/webview/useBrowseSession.ts"
+      "networkCanvas/webview/useBrowseSession.ts",
+      "networkCanvas/webview/browseSessionModel.ts"
     );
     const host = readSrcSet(
       "networkCanvas/networkCanvasPanel.ts",
@@ -2311,8 +2315,9 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
         app.includes('type: "addEthercatChannels"'),
       "the webview must route selected EtherCAT channels to the dedicated save message"
     );
-    // The server saves the channels on the bus as its `selected_channels` (Rust test
-    // `ethercat_channels_are_saved_on_the_browsed_bus_sorted_and_once`, crates/trust-devices).
+    // The server saves the channels on the bus whose pane chose them as its `selected_channels`
+    // (Rust test `channels_chosen_on_the_second_bus_are_written_on_the_second_bus`,
+    // crates/trust-devices `canvas::plans_tests`).
     assert.ok(
       host.includes("async addEthercatChannels") &&
         host.includes('case "addEthercatChannels"') &&
@@ -2320,9 +2325,7 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       "the host must forward selected EtherCAT channels to the server's EtherCAT save"
     );
     const ethercatBranch =
-      /else if \(panel\.protocol === "ethercat"\) \{([\s\S]*?)\n\s*\} else \{/.exec(
-        app
-      )?.[1] ?? "";
+      /if \(panel\.protocol === "ethercat"\) \{([\s\S]*?)\n\s*\}/.exec(app)?.[1] ?? "";
     assert.ok(
       ethercatBranch.includes('type: "addEthercatChannels"') &&
         !ethercatBranch.includes('"addTags"'),

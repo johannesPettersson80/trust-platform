@@ -9,13 +9,11 @@ use std::path::Path;
 use super::ads::typed_port;
 use super::ads_tags::{batch_summary, offline_import_params, removal, remove_offline, Removal};
 use super::comm::{apply_action, endpoints_of, tested_params, unambiguous};
-use super::plans::endpoint_params;
 use super::{act, topology, CanvasActRequest, CanvasFleet, CanvasReply, CanvasTopologyRequest};
 use super::{FleetEndpointView, FleetRuntimeView};
 use crate::test_project::TempFolder;
 use crate::texts::forms as form_texts;
 use crate::texts::graph as graph_texts;
-use crate::texts::plans as plan_texts;
 use crate::topology::configured_runtime_id;
 
 // ---- fixtures ----
@@ -722,113 +720,6 @@ fn the_add_form_adds_to_a_protocol_of_several_instances() {
 }
 
 // ---- trust-lsp.devicesCanvasAct: plans, ADS and the fleet (specification 25 §5.2, §5.4, §5.8) ----
-
-#[test]
-fn expose_uses_the_projects_first_server_of_the_protocol() {
-    // Specification 25 §5.8: globals are exposed through the server that owns them; the canvas
-    // writes the first configured server of the protocol, and a server that is not configured asks
-    // to configure it first. A wrong implementation exposes through a server of another protocol,
-    // or writes a new server.
-    let topology = json!({
-        "hosts": [{ "runtimes": [{ "endpoints": [
-            { "id": "web", "protocol": "web", "params": { "listen": "0.0.0.0:8080" } },
-            { "id": "ua", "protocol": "opcua", "params": { "listen": "0.0.0.0:4840", "expose": ["A"] } },
-            { "id": "ua2", "protocol": "opcua", "params": { "listen": "0.0.0.0:4841" } },
-        ] }] }],
-    });
-    assert_eq!(
-        endpoint_params(&topology, "opcua"),
-        Some(object(json!({ "listen": "0.0.0.0:4840", "expose": ["A"] })))
-    );
-    let project = TempFolder::new("canvas-expose");
-    let reply = act_json(json!({
-        "op": "expose",
-        "project": project.path,
-        "args": { "protocol": "ads_server", "topology": topology, "paths": ["global.Level"] },
-    }));
-    assert!(!reply.applied);
-    assert_eq!(
-        reply.notice.map(|notice| (notice.tone, notice.text)),
-        Some((
-            "warning",
-            "Configure the ADS server first, then choose globals to expose.".to_owned()
-        ))
-    );
-}
-
-#[test]
-fn ethercat_channels_are_saved_on_the_browsed_bus_sorted_and_once() {
-    // Specification 25 §5.8: the channels chosen in an EtherCAT browse are saved on the browsed
-    // bus as its `selected_channels`, each trimmed, once and in sorted order; without a browsed bus
-    // the project's first configured one is used, and a project without one asks to configure the
-    // modules first. A wrong implementation saves the channels in the order chosen, keeps a
-    // duplicate or a blank, or writes a bus nobody configured.
-    let project = TempFolder::new("canvas-ethercat");
-    let not_configured = act_json(json!({
-        "op": "ethercat_channels",
-        "project": project.path,
-        "args": { "topology": { "hosts": [] }, "paths": ["ethercat.slot1.channel0"] },
-    }));
-    assert!(!not_configured.applied);
-    assert_eq!(
-        not_configured.notice.map(|notice| notice.text),
-        Some(plan_texts::ETHERCAT_NOT_CONFIGURED.to_owned())
-    );
-    assert!(!project.join("io.toml").exists(), "nothing was written");
-
-    let saved = act_json(json!({
-        "op": "ethercat_channels",
-        "project": project.path,
-        "args": {
-            "target": {
-                "adapter": "mock", "timeout_ms": 250, "cycle_warn_ms": 5, "on_error": "fault",
-                "modules": [
-                    { "model": "EK1100", "slot": 0, "channels": 1 },
-                    { "model": "EL1008", "slot": 1, "channels": 8 },
-                ],
-                "mock_inputs": [],
-            },
-            "paths": [
-                " ethercat.slot1.channel3 ",
-                "ethercat.slot1.channel0",
-                "ethercat.slot1.channel3",
-                "  ",
-            ],
-        },
-    }));
-    assert!(saved.applied, "{saved:?}");
-    assert!(saved.refresh);
-    let io: toml::Value =
-        toml::from_str(&std::fs::read_to_string(project.join("io.toml")).expect("io.toml"))
-            .expect("io.toml is TOML");
-    assert_eq!(
-        selected_channels(&io),
-        Some(vec![
-            "ethercat.slot1.channel0".to_owned(),
-            "ethercat.slot1.channel3".to_owned(),
-        ])
-    );
-}
-
-/// The `selected_channels` that a TOML document holds, at any depth.
-fn selected_channels(value: &toml::Value) -> Option<Vec<String>> {
-    match value {
-        toml::Value::Table(table) => table.iter().find_map(|(key, value)| {
-            if key == "selected_channels" {
-                value.as_array().map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_owned))
-                        .collect()
-                })
-            } else {
-                selected_channels(value)
-            }
-        }),
-        toml::Value::Array(items) => items.iter().find_map(selected_channels),
-        _ => None,
-    }
-}
 
 #[test]
 fn a_typed_ads_port_is_a_whole_number_from_1_to_65535() {

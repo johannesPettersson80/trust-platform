@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 
 import type { RuntimeTarget } from "../runtimeTarget";
-import type { FleetTopologyResponse } from "./fleetTopology";
 import {
   presentCanvasReply,
   requestCanvasAct,
@@ -13,7 +12,6 @@ import { offlineBrowseSymbols } from "./offlineComm";
 export interface ProtocolActionDependencies {
   readonly panel: () => vscode.WebviewPanel | undefined;
   readonly extensionContext: () => vscode.ExtensionContext | undefined;
-  readonly topology: () => FleetTopologyResponse | undefined;
   readonly runtimeTarget: () => RuntimeTarget | undefined;
   readonly refresh: () => Promise<void>;
   readonly startRuntime: () => Promise<void>;
@@ -97,9 +95,9 @@ export class NetworkCanvasProtocolActions {
   async addExpose(message: Record<string, unknown>): Promise<void> {
     await this.perform("expose", {
       protocol: typeof message.protocol === "string" ? message.protocol : "",
-      topology: this.dependencies.topology() ?? {},
       paths: Array.isArray(message.paths) ? message.paths : [],
       writable: Boolean(message.writable),
+      ...source(message),
     });
   }
 
@@ -115,8 +113,8 @@ export class NetworkCanvasProtocolActions {
   async addEthercatChannels(message: Record<string, unknown>): Promise<void> {
     await this.perform("ethercat_channels", {
       target: record(message.target),
-      topology: this.dependencies.topology() ?? {},
       paths: Array.isArray(message.paths) ? message.paths : [],
+      ...source(message),
     });
   }
 
@@ -234,6 +232,25 @@ export class NetworkCanvasProtocolActions {
           : undefined,
     };
   }
+}
+
+/**
+ * The connection whose node a browse pane came from, as the server's view gave it to that node: the
+ * node, the view's word on whether it is the open project's, and the parameters that the running
+ * runtime reported and that the project's files hold. Rust decides which connection the pane's
+ * channels or globals are written on and from which parameters (specification 25 §5.8).
+ */
+function source(message: Record<string, unknown>): Record<string, unknown> {
+  return {
+    connection: typeof message.connection === "string" ? message.connection : undefined,
+    project: message.project === true,
+    expected_params: isRecord(message.expectedParams) ? message.expectedParams : undefined,
+    project_params: isRecord(message.projectParams) ? message.projectParams : undefined,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> {

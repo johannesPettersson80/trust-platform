@@ -81,7 +81,9 @@ pub(crate) fn expose(session: &Session, request: &ActRequest) -> ActReply {
 }
 
 /// `connection.ethercat_channels`: writes the selected channels on the `EtherCAT` bus that the
-/// payload names (`NC/protocolActions.ts:248-295`).
+/// payload names (`NC/protocolActions.ts:248-295`), as an edit of its `io.toml` instance with its
+/// parameters as the session showed them, which keeps whether the bus is enabled and which the
+/// runtime refuses once the bus no longer has those parameters (specification 25 §5.8).
 #[must_use]
 pub(crate) fn ethercat_channels(session: &Session, request: &ActRequest) -> ActReply {
     let pane = plan_pane(request);
@@ -89,16 +91,23 @@ pub(crate) fn ethercat_channels(session: &Session, request: &ActRequest) -> ActR
         Ok(runtime) => runtime,
         Err(message) => return super::error(&pane, &message),
     };
-    let Some(mut params) = server_params(runtime, request) else {
+    let Some(shown) = server_params(runtime, request) else {
         return super::error(&pane, plan_texts::ETHERCAT_NOT_CONFIGURED);
     };
+    let Some(instance) = super::config::instance_id(runtime, request) else {
+        return super::error(&pane, form_texts::CONNECTION_NOT_IDENTIFIED);
+    };
     let selected = ethercat_selection(&paths_of(request));
+    let mut params = shown.clone();
     params.insert("selected_channels".to_owned(), strings(&selected));
-    match apply(
-        runtime,
-        request,
-        &apply_request("ethercat", "upsert", &params),
-    ) {
+    let edit = json!({
+        "protocol": "ethercat",
+        "action": "edit",
+        "instance_id": instance,
+        "expected_params": shown,
+        "params": params,
+    });
+    match apply(runtime, request, &edit) {
         Applied::Ok(answer) => super::reply(
             true,
             Some(super::notice(

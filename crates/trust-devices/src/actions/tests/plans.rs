@@ -249,8 +249,10 @@ fn expose_merges_into_the_owning_server_and_keeps_clients() {
 #[test]
 fn ethercat_selection_sorted_and_unique() {
     // `NC/protocolActions.ts:266-268`: each chosen channel path is trimmed, an empty one is
-    // dropped, a duplicate is kept once, and the result is sorted as today. A wrong implementation
-    // keeps a duplicate, an empty path, an untrimmed path, or today's order unsorted.
+    // dropped, a duplicate is kept once, and the result is sorted as today. Specification 25 §5.8:
+    // the selection is an edit of the bus's `io.toml` instance, `ethercat:0`, that names the bus's
+    // parameters as the panel showed them. A wrong implementation keeps a duplicate, an empty path,
+    // an untrimmed path, or today's order unsorted, or sends an upsert that names no instance.
     let runtime = FakeRuntime::start(script());
     let (mut panel, view) = seen(None, vec![project_target(&runtime)]);
     let session = panel.session("dc-test", Instant::now());
@@ -290,7 +292,9 @@ fn ethercat_selection_sorted_and_unique() {
     let sent = applied(&runtime);
     assert_eq!(sent.len(), 1, "one comm.apply reached the runtime");
     assert_eq!(sent[0]["params"]["protocol"], json!("ethercat"));
-    assert_eq!(sent[0]["params"]["action"], json!("upsert"));
+    assert_eq!(sent[0]["params"]["action"], json!("edit"));
+    assert_eq!(sent[0]["params"]["instance_id"], json!("ethercat:0"));
+    assert_eq!(sent[0]["params"]["expected_params"], ethercat_current());
     assert_eq!(
         sent[0]["params"]["params"],
         json!({
@@ -302,6 +306,103 @@ fn ethercat_selection_sorted_and_unique() {
                 "ethercat.slot3.channel0",
             ],
             "timeout_ms": 100,
+        })
+    );
+}
+
+/// A `fleet.topology` of the `line` runtime with a loopback driver and two `ethercat` buses, the
+/// packing bus on `eth0` and the palletizer's bus on `eth1`, its drivers at indexes 1 and 2.
+fn two_buses_topology() -> Value {
+    let mut packing = endpoint(
+        "ethercat",
+        "Packing bus",
+        "owned_driver",
+        &json!({ "adapter": "eth0", "timeout_ms": 250 }),
+    );
+    packing["id"] = json!("endpoint:line:ethercat:1");
+    let mut palletizer = endpoint(
+        "ethercat",
+        "Palletizer bus",
+        "owned_driver",
+        &json!({ "adapter": "eth1", "timeout_ms": 300 }),
+    );
+    palletizer["id"] = json!("endpoint:line:ethercat:2");
+    let mut topology = live_topology();
+    topology["hosts"][0]["runtimes"][0]["endpoints"] = json!([
+        endpoint("loopback", "Loopback", "owned_driver", &json!({})),
+        packing,
+        palletizer,
+    ]);
+    topology
+}
+
+#[test]
+fn the_channels_go_on_the_bus_whose_pane_chose_them() {
+    // Specification 25 §5.8 (checklist G556). The line runtime runs a loopback driver and two
+    // buses, the packing bus on eth0 and the palletizer's on eth1. Channels chosen in the
+    // palletizer bus's pane are an edit of its instance, `ethercat:2`, from its parameters as the
+    // panel showed them, which the runtime checks that the bus still has. A wrong implementation
+    // sends an upsert that names no instance, which the runtime writes on the first bus, or names
+    // the first bus or its parameters.
+    let topology = two_buses_topology();
+    let runtime = FakeRuntime::start(
+        Script::running()
+            .answer("status", Reply::Result(fx::status("running", "admin")))
+            .answer("fleet.topology", Reply::Result(topology.clone())),
+    );
+    let target = fx::answered(
+        TargetOrigin::Project,
+        &runtime.endpoint,
+        None,
+        fx::status("running", "admin"),
+        topology,
+    );
+    let (mut panel, view) = seen(None, vec![target]);
+    let session = panel.session("dc-test", Instant::now());
+    let line = named(&view, "line");
+    let bus = line
+        .connections
+        .iter()
+        .find(|connection| connection.name == "Palletizer bus")
+        .expect("the palletizer's bus")
+        .id
+        .as_str()
+        .to_owned();
+    let mut select = request(
+        "connection.ethercat_channels",
+        json!({
+            "pane": "browse:ethercat",
+            "runtime": line.id.as_str(),
+            "connection": bus,
+        }),
+    );
+    select
+        .values
+        .insert("paths".to_owned(), json!(["ethercat.slot2.channel0"]));
+    select
+        .host
+        .tokens
+        .insert(runtime.endpoint.clone(), Token::new(TOKEN));
+
+    let reply = act(session, select);
+
+    assert!(reply.ok, "{reply:?}");
+    let sent = applied(&runtime);
+    assert_eq!(sent.len(), 1, "one comm.apply reached the runtime");
+    let edit = &sent[0]["params"];
+    assert_eq!(edit["protocol"], json!("ethercat"));
+    assert_eq!(edit["action"], json!("edit"));
+    assert_eq!(edit["instance_id"], json!("ethercat:2"));
+    assert_eq!(
+        edit["expected_params"],
+        json!({ "adapter": "eth1", "timeout_ms": 300 })
+    );
+    assert_eq!(
+        edit["params"],
+        json!({
+            "adapter": "eth1",
+            "timeout_ms": 300,
+            "selected_channels": ["ethercat.slot2.channel0"],
         })
     );
 }

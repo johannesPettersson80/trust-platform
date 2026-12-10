@@ -3,6 +3,36 @@ import { browseAction } from "./browseActions";
 import type { BrowseErrorView } from "./browseErrorModel";
 import type { AdsTagBatchImportResult } from "./types";
 
+/**
+ * The connection whose node a browse pane was opened from, as the server's view gave it to that
+ * node: the pane's channels and globals name it, and Rust decides which connection they are
+ * written on and from which parameters (specification 25 §5.8). The pane of a device that a search
+ * found has none.
+ */
+export interface BrowseSource {
+  readonly connection: string;
+  readonly project: boolean;
+  readonly expectedParams?: Record<string, unknown>;
+  readonly projectParams?: Record<string, unknown>;
+}
+
+/**
+ * The connection that a browse pane opened from the canvas node `node` names: the node, the server's
+ * word on whether it is the open project's, and the parameters that the server's view gave it, the
+ * running runtime's and the project's files' (specification 25 §5.8).
+ */
+export function browseSourceOf(node: {
+  readonly id: string;
+  readonly data: Record<string, unknown>;
+}): BrowseSource {
+  return {
+    connection: node.id,
+    project: node.data.project === true,
+    expectedParams: isRecord(node.data.params) ? node.data.params : undefined,
+    projectParams: isRecord(node.data.projectParams) ? node.data.projectParams : undefined,
+  };
+}
+
 export interface BrowsePanelState {
   readonly label: string;
   readonly protocol: string;
@@ -10,6 +40,7 @@ export interface BrowsePanelState {
   readonly title: string;
   readonly actionLabel: string;
   readonly mode: "tags" | "expose";
+  readonly source?: BrowseSource;
 }
 
 export interface BrowseSymbolsRequest {
@@ -136,7 +167,8 @@ export function reduceBrowseSessionState(
 export function planBrowseOpen(
   protocol: string,
   target: Record<string, unknown>,
-  label: string
+  label: string,
+  source?: BrowseSource
 ): BrowseOpenPlan | undefined {
   const action = browseAction(protocol);
   if (!action) {
@@ -150,6 +182,7 @@ export function planBrowseOpen(
     title: action.title,
     actionLabel: action.actionLabel,
     mode: action.mode,
+    source,
   };
   // A search that already browsed the device's ports answered their trees with the target.
   const hasAdsDiscoveryEvidence =
@@ -164,6 +197,43 @@ export function planBrowseOpen(
         ? undefined
         : browseRequestFor(panel, normalizedTarget),
   };
+}
+
+/**
+ * The message that posts the leaves `nodes`, chosen in the browse pane `panel`, to the extension:
+ * an OPC UA client connection built from them, channels of an EtherCAT bus, globals to expose, or
+ * tags. The channels and the globals name the connection whose node the pane came from
+ * (specification 25 §5.8).
+ */
+export function browseAddMessage(
+  panel: BrowsePanelState,
+  nodes: readonly SymbolNode[],
+  writable: boolean
+): Record<string, unknown> {
+  const paths = nodes.map((node) => node.path);
+  if (panel.protocol === "opcua_client") {
+    return {
+      type: "addOpcuaConnection",
+      target: panel.target,
+      label: panel.label,
+      nodes,
+      writable,
+    };
+  }
+  if (panel.protocol === "ethercat") {
+    return { type: "addEthercatChannels", target: panel.target, paths, ...panel.source };
+  }
+  if (panel.mode === "expose") {
+    return {
+      type: "addExpose",
+      protocol: panel.protocol,
+      target: panel.target,
+      paths,
+      writable,
+      ...panel.source,
+    };
+  }
+  return { type: "addTags", protocol: panel.protocol, target: panel.target, paths, writable };
 }
 
 export function browseRequestFor(

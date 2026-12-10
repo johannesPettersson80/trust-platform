@@ -61,6 +61,8 @@ mod local_tests;
 #[cfg(test)]
 mod node_rows_tests;
 #[cfg(test)]
+mod plans_tests;
+#[cfg(test)]
 mod runtime_rows_tests;
 #[cfg(test)]
 mod save_tests;

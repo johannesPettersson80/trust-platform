@@ -584,7 +584,7 @@ fn protocol_of(request: &ActRequest) -> Option<String> {
 
 /// The `instance_id` of the connection the payload names: the session's own entry for that
 /// connection, else the item ID it names (design §4.3 B7, R4). `None` when it named none.
-fn instance_id(runtime: &KnownRuntime, request: &ActRequest) -> Option<String> {
+pub(super) fn instance_id(runtime: &KnownRuntime, request: &ActRequest) -> Option<String> {
     let connection = super::payload_text(&request.op.payload, "connection")?;
     runtime
         .connection(&connection)

@@ -1349,6 +1349,33 @@ README that passes fails the check until it is taken off the list.
   secret-presence evidence such as `clients_count`, `clients_summary`, and
   `username_set`; it preserves configured exposure and adds reviewed writable
   names only.
+- `Expose selected` of a server's `Choose globals` and `Add channels` of an
+  EtherCAT bus's `Browse channels` change the connection whose pane they came
+  from, as its inspector's form does (§5.9). The canvas writes them into the
+  open project's files, so a connection of another runtime than the open
+  project's own is refused with the reason, and nothing is written. Expose
+  starts from the server's section as the project's files hold it when the user
+  exposes, else, for a server that only the running runtime reports, from the
+  runtime's parameters; while the project's files cannot be read, it writes
+  nothing and the pane says why. `Add channels` names the bus's `io.toml`
+  instance (`{protocol}:{index}`) with the parameters that the canvas showed of
+  it, the ones that the files held, else the runtime's: `comm.apply` writes the
+  channels on that bus, from those parameters, and keeps whether the bus is
+  enabled; it refuses a bus that has changed since, with nothing written (`This
+  connection changed since it was shown; open it again.`). The channels of a
+  SubDevice that a search found go to the bus of the project's files on that
+  SubDevice's adapter, as its files hold it. Where the files configure no bus on
+  that adapter, nothing is written and the pane says `The project's files
+  configure no EtherCAT bus on the adapter {adapter}. Add the bus, then choose
+  its channels.`; where they configure several, it says `Several EtherCAT buses
+  of the project use the adapter {adapter}. Choose the channels from the bus on
+  the canvas.` The panel's `Add channels` names the bus's instance in the same
+  way, with the parameters of the bus as the panel showed it. (9 December 2026,
+  checklist G556: with two EtherCAT buses, `Add channels` on the second wrote
+  the second bus's settings and channels over the first; a found SubDevice's
+  channels wrote the SubDevice's identity over the first bus; and Expose and
+  `Add channels` on the canvas wrote the running runtime's settings over the
+  project's, while a runtime deployed from another folder ran other settings.)
 
 ### 5.9 Forms and add-picker taxonomy
 
