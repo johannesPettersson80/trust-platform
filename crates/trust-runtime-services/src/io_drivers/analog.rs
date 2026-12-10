@@ -10,6 +10,19 @@ use trust_runtime_core::memory::IoArea;
 
 use super::{parse_root, AddressKind, Once, ParamsError, Ranges, Table, LINE, LINE_ONCE};
 
+mod settings;
+
+pub use settings::settings_schema;
+
+/// The keys of the driver's table.
+const KEYS: [&str; 2] = ["inputs", "outputs"];
+
+/// The keys of an input.
+const INPUT_KEYS: [&str; 2] = ["address", "line"];
+
+/// The keys of an output.
+const OUTPUT_KEYS: [&str; 3] = ["address", "initial", "line"];
+
 /// The `analog` driver's parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalogParams {
@@ -66,12 +79,12 @@ impl AnalogParams {
     pub fn from_json(text: &str) -> Result<Self, ParamsError> {
         let map = parse_root(text)?;
         let root = Table::root(&map);
-        root.only(&["inputs", "outputs"], "the analog driver")?;
+        root.only(&KEYS, "the analog driver")?;
         let mut lines = Once::new(LINE_ONCE);
         let mut input_bytes = Ranges::new();
         let mut inputs = Vec::new();
         for entry in root.list("inputs")? {
-            entry.only(&["address", "line"], "an analog input")?;
+            entry.only(&INPUT_KEYS, "an analog input")?;
             let address = entry.address(&INPUT_ADDRESS)?;
             input_bytes.claim(&entry, &address, 2, INPUT_ADDRESS.prefix)?;
             let line = entry.required_line("line", LINE, &mut lines)?;
@@ -80,7 +93,7 @@ impl AnalogParams {
         let mut output_bytes = Ranges::new();
         let mut outputs = Vec::new();
         for entry in root.list("outputs")? {
-            entry.only(&["address", "initial", "line"], "an analog output")?;
+            entry.only(&OUTPUT_KEYS, "an analog output")?;
             let address = entry.address(&OUTPUT_ADDRESS)?;
             output_bytes.claim(&entry, &address, 2, OUTPUT_ADDRESS.prefix)?;
             let line = entry.required_line("line", LINE, &mut lines)?;

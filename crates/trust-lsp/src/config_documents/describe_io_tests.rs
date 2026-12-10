@@ -303,3 +303,55 @@ fn a_gpio_and_an_ethercat_drivers_entries_are_named_below_their_params() {
         Some("**`io.params.mock_inputs`** · list of texts · optional".to_owned())
     );
 }
+
+/// The `analog`, `pwm`, `counter` and `can` drivers' settings are named below their `params`
+/// too: a CAN receive's `id`, which a receive must give, with its whole description; the list of
+/// receives, a list of sections; a counter input's `line_b`, which the file may leave out; and a
+/// PWM output's `initial`. Wrong behaviour caught: these drivers' settings without a hover, or a
+/// list's setting named without the `[]` of its list.
+#[test]
+fn analog_pwm_counter_and_can_settings_are_named_below_their_params() {
+    let settings = |driver: &str| {
+        trust_runtime::config::io_driver_settings_schema(driver)
+            .unwrap_or_else(|| panic!("the {driver} driver's settings"))
+    };
+    let header = |hover: Option<Vec<String>>| hover.map(|paragraphs| paragraphs[0].clone());
+    let can = settings("can");
+    assert_eq!(
+        describe_below(&can, &names(&["receive", "id"]), "io.params").map(paragraphs),
+        shows(&[
+            "**`io.params.receive[].id`** · whole number · required",
+            "The frame's identifier: 0 to 0x7FF (2047), or to 0x1FFFFFFF (536870911) with \
+             `extended = true`, such as `0x181`, written in hexadecimal or in decimal.",
+        ])
+    );
+    assert_eq!(
+        header(describe_below(&can, &names(&["receive"]), "io.drivers[].params").map(paragraphs)),
+        Some("**`io.drivers[].params.receive`** · list of sections · optional".to_owned())
+    );
+    let counter = settings("counter");
+    assert_eq!(
+        header(
+            describe_below(&counter, &names(&["inputs", "line_b"]), "io.params").map(paragraphs)
+        ),
+        Some("**`io.params.inputs[].line_b`** · text · optional".to_owned())
+    );
+    let pwm = settings("pwm");
+    assert_eq!(
+        describe_below(&pwm, &names(&["outputs", "initial"]), "io.params").map(paragraphs),
+        shows(&[
+            "**`io.params.outputs[].initial`** · whole number · optional",
+            "The duty cycle, in hundredths of a percent, from the driver's start until the \
+             runtime first writes the outputs, at the end of the first cycle: a whole number \
+             from 0 to 10000. Absent: 0.",
+        ])
+    );
+    let analog = settings("analog");
+    assert_eq!(
+        header(
+            describe_below(&analog, &names(&["inputs", "line"]), "io.drivers[].params")
+                .map(paragraphs)
+        ),
+        Some("**`io.drivers[].params.inputs[].line`** · text · required".to_owned())
+    );
+}

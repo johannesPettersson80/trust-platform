@@ -9,6 +9,16 @@ use trust_runtime_core::memory::IoArea;
 
 use super::{parse_root, AddressKind, Once, ParamsError, Ranges, Table, LINE, LINE_ONCE};
 
+mod settings;
+
+pub use settings::settings_schema;
+
+/// The keys of the driver's table.
+const KEYS: [&str; 1] = ["inputs"];
+
+/// The keys of an input.
+const INPUT_KEYS: [&str; 5] = ["address", "edge", "line", "line_b", "mode"];
+
 /// An input's address: a `%ID` double word.
 const ADDRESS: AddressKind = AddressKind {
     area: IoArea::Input,
@@ -85,15 +95,12 @@ impl CounterParams {
     pub fn from_json(text: &str) -> Result<Self, ParamsError> {
         let map = parse_root(text)?;
         let root = Table::root(&map);
-        root.only(&["inputs"], "the counter driver")?;
+        root.only(&KEYS, "the counter driver")?;
         let mut lines = Once::new(LINE_ONCE);
         let mut bytes = Ranges::new();
         let mut inputs = Vec::new();
         for entry in root.list("inputs")? {
-            entry.only(
-                &["address", "edge", "line", "line_b", "mode"],
-                "a counter input",
-            )?;
+            entry.only(&INPUT_KEYS, "a counter input")?;
             let address = entry.address(&ADDRESS)?;
             bytes.claim(&entry, &address, 4, ADDRESS.prefix)?;
             let line = entry.required_line("line", LINE, &mut lines)?;

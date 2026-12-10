@@ -21,7 +21,6 @@ of value it takes, whether the file must give it, what it does, its default and 
 link to the file's page here. The descriptions come from the runtime itself, so they match what it reads. A
 value, a comment and a setting that the runtime does not accept, such as a misspelt one, have no hover. In
 `io.toml`, a setting inside a driver's `params` is described by the driver that its entry names, such as
-`unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a `gpio` input or `model`
-of an `ethercat` module. The `analog`, `can`, `counter` and `pwm` drivers do not describe their settings yet;
-[their page](../../connect/devices-and-fieldbus/analog-pwm-counter-can.md) lists them. truST adds nothing
+`unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a `gpio` input, `model`
+of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus. truST adds nothing
 else to the file, so another extension's formatting or completion of TOML files works as before.

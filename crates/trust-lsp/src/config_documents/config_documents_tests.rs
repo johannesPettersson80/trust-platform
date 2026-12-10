@@ -289,6 +289,69 @@ fn gpio_and_ethercat_settings_are_described_by_their_drivers() {
     }
 }
 
+/// Through the hover, the settings of an `analog`, a `pwm`, a `counter` and a `can` driver are
+/// described by each entry's own driver: an analog output's `initial`, a PWM output's
+/// `frequency_hz`, which an output must give, and a counter input's `edge`, each inside an inline
+/// list; the CAN bus's `bitrate` in its `[io.drivers.params]` section, and a receive's
+/// `timeout_ms` in a `[[io.drivers.params.receive]]` heading. Wrong behaviour caught: a key of
+/// one of these drivers without a hover, or described by another entry's driver.
+#[test]
+fn analog_pwm_counter_and_can_settings_are_described_by_their_drivers() {
+    let documents = ConfigDocuments::default();
+    let text = "[[io.drivers]]\nname = \"analog\"\nparams = { outputs = [{ address = \"%QW0\", \
+                line = \"DAC1\", initial = 1500 }] }\n\n\
+                [[io.drivers]]\nname = \"pwm\"\nparams = { outputs = [{ address = \"%QW2\", \
+                line = \"GPIO4\", frequency_hz = 1000 }] }\n\n\
+                [[io.drivers]]\nname = \"counter\"\nparams = { inputs = [{ address = \"%ID0\", \
+                line = \"GPIO5\", edge = \"both\" }] }\n\n\
+                [[io.drivers]]\nname = \"can\"\n\n[io.drivers.params]\nline = \"can0\"\n\
+                bitrate = 500000\n\n[[io.drivers.params.receive]]\nid = 0x181\n\
+                address = \"%IB0\"\nlength = 8\ntimeout_ms = 100\n";
+    assert!(opened(&documents, "/io.toml", text));
+    for (position, starts, covers) in [
+        (
+            Position::new(2, 59),
+            "**`io.drivers[].params.outputs[].initial`** · whole number · optional\n\n\
+             The millivolts that the line is driven to",
+            range(2, 57, 64),
+        ),
+        (
+            Position::new(6, 60),
+            "**`io.drivers[].params.outputs[].frequency_hz`** · whole number · required\n\n\
+             The output's frequency in hertz",
+            range(6, 58, 70),
+        ),
+        (
+            Position::new(10, 58),
+            "**`io.drivers[].params.inputs[].edge`** · text · optional\n\n\
+             The edges of `line` that a `pulse` counter counts",
+            range(10, 57, 61),
+        ),
+        (
+            Position::new(17, 3),
+            "**`io.drivers[].params.bitrate`** · whole number · required\n\n\
+             The bus's bit rate in bit/s",
+            range(17, 0, 7),
+        ),
+        (
+            Position::new(23, 2),
+            "**`io.drivers[].params.receive[].timeout_ms`** · whole number · optional\n\n\
+             The milliseconds without the frame",
+            range(23, 0, 10),
+        ),
+    ] {
+        let hover = documents
+            .hover(&uri("/io.toml"), position)
+            .unwrap_or_else(|| panic!("a hover at {position:?}"));
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(markup.value.starts_with(starts), "{}", markup.value);
+        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
+        assert_eq!(hover.range, Some(covers));
+    }
+}
+
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;
 /// a change that does not fit the text leaves nothing to describe, and a closed document has no
 /// hover. Wrong behaviour caught: a hover that describes the text as it was opened.

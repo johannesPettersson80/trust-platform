@@ -63,6 +63,10 @@ pub fn io_driver_settings_schema(driver: &str) -> Option<serde_json::Value> {
         "mqtt" => Some(trust_runtime_services::io_drivers::mqtt::settings_schema()),
         "gpio" => Some(crate::io::GpioDriver::settings_schema()),
         "ethercat" => Some(crate::io::EthercatIoDriver::settings_schema()),
+        "analog" => Some(trust_runtime_services::io_drivers::analog::settings_schema()),
+        "pwm" => Some(trust_runtime_services::io_drivers::pwm::settings_schema()),
+        "counter" => Some(trust_runtime_services::io_drivers::counter::settings_schema()),
+        "can" => Some(trust_runtime_services::io_drivers::can::settings_schema()),
         _ => None,
     }
 }

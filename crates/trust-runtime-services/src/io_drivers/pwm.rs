@@ -9,6 +9,16 @@ use trust_runtime_core::memory::IoArea;
 
 use super::{parse_root, AddressKind, Once, ParamsError, Ranges, Table, LINE, LINE_ONCE};
 
+mod settings;
+
+pub use settings::settings_schema;
+
+/// The keys of the driver's table.
+const KEYS: [&str; 1] = ["outputs"];
+
+/// The keys of an output.
+const OUTPUT_KEYS: [&str; 4] = ["address", "frequency_hz", "initial", "line"];
+
 /// The largest duty cycle, 100.00 %, in hundredths of a percent; a larger value drives 100 %.
 pub const FULL_DUTY: u16 = 10_000;
 
@@ -53,15 +63,12 @@ impl PwmParams {
     pub fn from_json(text: &str) -> Result<Self, ParamsError> {
         let map = parse_root(text)?;
         let root = Table::root(&map);
-        root.only(&["outputs"], "the pwm driver")?;
+        root.only(&KEYS, "the pwm driver")?;
         let mut lines = Once::new(LINE_ONCE);
         let mut bytes = Ranges::new();
         let mut outputs = Vec::new();
         for entry in root.list("outputs")? {
-            entry.only(
-                &["address", "frequency_hz", "initial", "line"],
-                "a pwm output",
-            )?;
+            entry.only(&OUTPUT_KEYS, "a pwm output")?;
             let address = entry.address(&ADDRESS)?;
             bytes.claim(&entry, &address, 2, ADDRESS.prefix)?;
             let line = entry.required_line("line", LINE, &mut lines)?;
