@@ -14,6 +14,11 @@ use crate::control::comm_handlers::contract::COMM_SCHEMA_VERSION;
 #[path = "runtime_file/path_policy.rs"]
 mod path_policy;
 
+#[path = "runtime_file/expose.rs"]
+mod expose;
+
+pub(super) use expose::{exposes_globals, not_a_server};
+
 pub(super) fn apply_runtime_protocol(
     project_root: Option<&Path>,
     protocol: String,
@@ -51,6 +56,9 @@ pub(super) fn apply_runtime_protocol(
         );
     };
     let runtime_path = project_root.join("runtime.toml");
+    if request.action == CommApplyAction::Expose {
+        return expose::apply(&runtime_path, protocol, &request);
+    }
     let mut doc = match load_runtime_doc(&runtime_path, &protocol, request.action) {
         Ok(doc) => doc,
         Err(response) => return *response,
@@ -87,20 +95,27 @@ pub(super) fn apply_runtime_protocol(
         );
     }
 
-    match patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action) {
-        Ok(()) => {}
-        Err(error) => {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![error],
-                Some(runtime_path.display().to_string()),
-                None,
-            )
-        }
+    if let Err(error) = patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action) {
+        return blocked_response(
+            protocol,
+            String::new(),
+            request.action,
+            vec![error],
+            Some(runtime_path.display().to_string()),
+            None,
+        );
     }
+    write_checked(doc, &runtime_path, protocol, &request)
+}
 
+/// Checks `doc` as the runtime loads `runtime.toml` and, unless `request` is a dry run or a
+/// `validate`, writes it to `runtime_path`: the end of every write of a `runtime.toml` section.
+fn write_checked(
+    doc: DocumentMut,
+    runtime_path: &Path,
+    protocol: String,
+    request: &CommApplyRequest,
+) -> CommApplyResponse {
     let patched = doc.to_string();
     if let Err(error) = crate::config::validate_runtime_toml_text(&patched) {
         return blocked_response(
@@ -130,10 +145,10 @@ pub(super) fn apply_runtime_protocol(
         };
     }
 
-    if let Err(response) = ensure_parent_dir(&runtime_path, protocol.as_str(), request.action) {
+    if let Err(response) = ensure_parent_dir(runtime_path, protocol.as_str(), request.action) {
         return *response;
     }
-    if let Err(error) = std::fs::write(&runtime_path, patched) {
+    if let Err(error) = std::fs::write(runtime_path, patched) {
         return blocked_response(
             protocol,
             String::new(),

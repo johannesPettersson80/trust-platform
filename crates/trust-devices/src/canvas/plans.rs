@@ -4,9 +4,11 @@
 //! browsed nodes. The planners are the panel engine's own (`actions::plans`).
 //!
 //! Expose and the channel selection change the connection whose pane they came from, as its
-//! inspector's form does (specification 25 §5.8 and §5.9): a server's section as the project's
-//! files hold it, and a bus by its `io.toml` instance, with the parameters that the canvas showed
-//! of it, so that `comm.apply` writes that bus and refuses one that has changed since.
+//! inspector's form does (specification 25 §5.8 and §5.9): Expose adds globals to the lists of the
+//! server's section as the project's files store it, with `comm.apply` `expose`, which keeps the
+//! rest of the section; the channel selection writes a bus by its `io.toml` instance, with the
+//! parameters that the canvas showed of it, so that `comm.apply` writes that bus and refuses one
+//! that has changed since.
 
 use std::path::Path;
 
@@ -15,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use super::act::{CanvasActRequest, CanvasReply};
 use super::comm::{endpoints_of, instance_id, instance_of};
-use crate::actions::plans::{ethercat_selection, expose_params, opcua_connection};
+use crate::actions::plans::{ethercat_selection, expose_params, expose_request, opcua_connection};
 use crate::texts::connections::protocol_name;
 use crate::texts::forms as form_texts;
 use crate::texts::plans as texts;
@@ -110,10 +112,13 @@ pub(super) struct OpcuaArgs {
     writable: bool,
 }
 
-/// `expose`: merges the chosen globals into the configuration of the server whose pane they were
-/// chosen in, the one section of the open project's files for its protocol, and writes it
-/// (specification 25 §5.8). A server of another runtime than the open project's own is refused, and
-/// so is every server while the project's files cannot be read.
+/// `expose`: adds the chosen globals to the lists of the server whose pane they were chosen in, in
+/// the section that the open project's files store for it, with `comm.apply` `expose`, which keeps
+/// the rest of the section, the server's login and client routes among them (specification 25
+/// §5.8; specification 11, "Communication apply mutation and security"). A server of another
+/// runtime than the open project's own is refused, and so is every server while the project's files
+/// cannot be read. A server that only the running runtime reports, whose section the files do not
+/// store, is written into them from the runtime's parameters.
 pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasReply {
     let protocol = args.protocol.trim();
     let paths = strings(&args.paths, false);
@@ -126,24 +131,34 @@ pub(super) fn expose(request: &CanvasActRequest, args: &ExposeArgs) -> CanvasRep
     if args.source.of_another_runtime() {
         return CanvasReply::warning(form_texts::CONNECTION_OF_ANOTHER_RUNTIME);
     }
-    // The section as the project's files hold it now, which the write replaces; else, for a server
-    // that only the running runtime reports, the parameters that the runtime reported. Files that
-    // cannot be read write nothing, so that the runtime's parameters never replace the section.
-    let current = match files_params(project, protocol) {
-        Ok(Some(params)) => Some(params),
-        Ok(None) => args
+    if let Err(reason) = trust_runtime::control::offline_fleet_topology_json(project) {
+        return CanvasReply::warning(texts::expose_failed(Some(&reason)));
+    }
+    let plan = expose_request(protocol, &paths, args.writable);
+    let answer = match trust_runtime::control::offline_comm_apply_json(
+        project,
+        json!({ "protocol": protocol, "action": "expose", "params": plan.params }),
+    ) {
+        Ok(answer) => answer,
+        Err(reason) => return CanvasReply::warning(texts::expose_failed(Some(&reason))),
+    };
+    // `comm.apply` refuses the `expose` of a server on `protocol` only where `runtime.toml` stores
+    // no section for it (specification 11).
+    let applied = if refuses_field(&answer, "protocol") {
+        let Some(current) = args
             .source
             .expected_params
             .as_ref()
             .and_then(Value::as_object)
-            .cloned(),
-        Err(reason) => return CanvasReply::warning(texts::expose_failed(Some(&reason))),
+        else {
+            return CanvasReply::warning(texts::expose_not_configured(&protocol_name(protocol)));
+        };
+        let reported = expose_params(current, &paths, args.writable);
+        apply_offline(project, protocol, "upsert", &reported.params)
+    } else {
+        outcome(answer)
     };
-    let Some(current) = current else {
-        return CanvasReply::warning(texts::expose_not_configured(&protocol_name(protocol)));
-    };
-    let plan = expose_params(&current, &paths, args.writable);
-    match apply_offline(project, protocol, "upsert", &plan.params) {
+    match applied {
         Applied::Ok(answer) => CanvasReply::done(texts::exposed(
             protocol,
             plan.names.len(),
@@ -338,28 +353,41 @@ pub(super) fn apply_offline(
 fn apply_request(project: &Path, request: Value) -> Applied {
     match trust_runtime::control::offline_comm_apply_json(project, request) {
         Err(reason) => Applied::Failed(Some(reason)),
-        Ok(answer) => {
-            let fields: Vec<&str> = answer
-                .get("field_errors")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|error| error.get("message").and_then(Value::as_str))
-                .collect();
-            if !fields.is_empty() {
-                Applied::Failed(Some(fields.join("; ")))
-            } else if answer.get("applied").and_then(Value::as_bool) == Some(true) {
-                Applied::Ok(answer)
-            } else {
-                Applied::Failed(
-                    answer
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                )
-            }
-        }
+        Ok(answer) => outcome(answer),
     }
+}
+
+/// What the `comm.apply` answer `answer` says was done.
+fn outcome(answer: Value) -> Applied {
+    let fields: Vec<&str> = answer
+        .get("field_errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|error| error.get("message").and_then(Value::as_str))
+        .collect();
+    if !fields.is_empty() {
+        Applied::Failed(Some(fields.join("; ")))
+    } else if answer.get("applied").and_then(Value::as_bool) == Some(true) {
+        Applied::Ok(answer)
+    } else {
+        Applied::Failed(
+            answer
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    }
+}
+
+/// Whether the `comm.apply` answer `answer` refuses the field `field` of its request.
+fn refuses_field(answer: &Value, field: &str) -> bool {
+    answer
+        .get("field_errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|error| error.get("field").and_then(Value::as_str) == Some(field))
 }
 
 /// The `params` of a client add: the new connections, enabled.
@@ -368,25 +396,6 @@ pub(super) fn connections(connections: Vec<Value>) -> Map<String, Value> {
     params.insert("enabled".to_owned(), Value::Bool(true));
     params.insert("connections".to_owned(), Value::Array(connections));
     params
-}
-
-/// The parameters of the first connection of `protocol` in `topology` (a `fleet.topology` report)
-/// that has parameters; see [`super::comm::endpoints_of`] for the order.
-fn endpoint_params(topology: &Value, protocol: &str) -> Option<Map<String, Value>> {
-    super::comm::endpoints_of(topology, protocol)
-        .into_iter()
-        .find_map(|endpoint| endpoint.get("params").and_then(Value::as_object).cloned())
-}
-
-/// The parameters that the open project's files hold for the connection of `protocol` that one
-/// section of them configures, as the project's topology reports them; `None` when they configure
-/// none.
-///
-/// # Errors
-/// The project's files could not be read: why.
-fn files_params(project: &Path, protocol: &str) -> Result<Option<Map<String, Value>>, String> {
-    let topology = trust_runtime::control::offline_fleet_topology_json(project)?;
-    Ok(endpoint_params(&topology, protocol))
 }
 
 /// Whether the runtime must restart to apply the change.

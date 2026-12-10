@@ -30,6 +30,34 @@ const OPCUA_SERVER: &str = "[runtime.opcua]\nenabled = true\nlisten = \"127.0.0.
     max_nodes = 128\nexpose = [\"Level\"]\nsecurity_policy = \"none\"\nsecurity_mode = \"none\"\n\
     allow_anonymous = true\n";
 
+/// An OPC UA server section that allows anonymous access and stores the login of an HMI panel.
+const OPCUA_SERVER_WITH_LOGIN: &str =
+    "[runtime.opcua]\nenabled = true\nlisten = \"127.0.0.1:4840\"\n\
+    endpoint_path = \"/\"\nnamespace_uri = \"urn:trust:runtime\"\npublish_interval_ms = 250\n\
+    max_nodes = 128\nexpose = [\"Level\"]\nsecurity_policy = \"none\"\nsecurity_mode = \"none\"\n\
+    allow_anonymous = true\nusername = \"operator\"\npassword = \"stored-secret\"\n";
+
+/// An OPC UA server section that only its stored login may use, over an encrypted channel.
+const OPCUA_SERVER_REQUIRING_LOGIN: &str = "[runtime.opcua]\nenabled = true\n\
+    listen = \"127.0.0.1:4840\"\nendpoint_path = \"/\"\nnamespace_uri = \"urn:trust:runtime\"\n\
+    publish_interval_ms = 250\nmax_nodes = 128\nexpose = [\"Level\"]\n\
+    security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n\
+    allow_anonymous = false\nusername = \"operator\"\npassword = \"stored-secret\"\n";
+
+/// The OPC UA server section of the product's template (`render_runtime_toml`): disabled, on
+/// port 4840, without anonymous access or a login, and exposing nothing, so that the project's
+/// topology does not list it.
+const TEMPLATE_OPCUA_SERVER: &str = "[runtime.opcua]\nenabled = false\nlisten = \"0.0.0.0:4840\"\n\
+    endpoint_path = \"/\"\nnamespace_uri = \"urn:trust:runtime\"\npublish_interval_ms = 250\n\
+    max_nodes = 128\nexpose = []\nsecurity_policy = \"basic256sha256\"\n\
+    security_mode = \"sign_and_encrypt\"\nallow_anonymous = false\n";
+
+/// An ADS server section with one exposed global, none writable, and the route of one client.
+const ADS_SERVER: &str = "[runtime.ads_server]\nenabled = true\nlisten = \"127.0.0.1\"\n\
+    ams_net_id = \"127.0.0.1.1.1\"\nads_port = 851\ninsecure_transport = true\n\
+    writes_enabled = true\nsymbol_namespace = \"\"\nexpose = [\"global.TankLevel\"]\nwritable = []\n\n\
+    [[runtime.ads_server.clients]]\nams_net_id = \"127.0.0.1.1.100\"\nsource_ip = \"127.0.0.1\"\n";
+
 /// The `runtime.toml` of the runtime `line` with the OPC UA server section [`OPCUA_SERVER`].
 fn runtime_with_opcua() -> String {
     format!(
@@ -163,6 +191,56 @@ fn drivers_of(text: &str) -> Vec<(String, bool, toml::Value)> {
 /// The text of the project's file `name`.
 fn read(project: &TempFolder, name: &str) -> String {
     std::fs::read_to_string(project.join(name)).expect("read the project's file")
+}
+
+/// A project of the runtime `line` whose `runtime.toml` holds the server section `server`.
+fn project_with_server(label: &str, server: &str) -> TempFolder {
+    let project = TempFolder::new(label);
+    project.write(
+        "runtime.toml",
+        &format!(
+            "{}\n{server}",
+            runtime_toml("line", "unix:///tmp/trust-canvas-plans.sock", None)
+        ),
+    );
+    project
+}
+
+/// `runtime.toml` of `project` as TOML.
+fn parsed(project: &TempFolder) -> toml::Table {
+    read(project, "runtime.toml")
+        .parse()
+        .expect("runtime.toml is TOML")
+}
+
+/// `table` with the list `list` of the section `[runtime.<section>]` set to `names`.
+fn with_list(mut table: toml::Table, section: &str, list: &str, names: &[&str]) -> toml::Table {
+    let names = names
+        .iter()
+        .map(|name| toml::Value::String((*name).to_owned()))
+        .collect();
+    table["runtime"][section]
+        .as_table_mut()
+        .expect("the server's section")
+        .insert(list.to_owned(), toml::Value::Array(names));
+    table
+}
+
+/// Expose of `paths`, with Allow writes `writable`, in the pane of the server of `protocol` that
+/// the canvas of the stopped project draws from its files.
+fn expose_on_stopped(
+    project: &TempFolder,
+    protocol: &str,
+    paths: &[&str],
+    writable: bool,
+) -> CanvasReply {
+    let servers = drawn(&stopped(project), "line", protocol);
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    let mut args = source_of(&servers[0]);
+    args["protocol"] = json!(protocol);
+    args["paths"] = json!(paths);
+    args["writable"] = json!(writable);
+    act_json(json!({ "op": "expose", "project": project.path, "args": args }))
 }
 
 /// The notice of `reply`: its tone and text.
@@ -530,6 +608,124 @@ fn expose_writes_nothing_while_the_projects_files_cannot_be_read() {
         read(&project, "runtime.toml"),
         runtime,
         "nothing was written"
+    );
+}
+
+#[test]
+fn expose_keeps_the_stored_login_of_a_server_that_allows_anonymous_access() {
+    // Specification 25 §5.8 and specification 11 ("Communication apply mutation and security";
+    // checklist G567). The project's OPC UA server allows anonymous access and stores an HMI
+    // panel's login; the canvas shows of it only that a login is set. Exposing Speed, with Allow
+    // writes ticked, adds Speed after Level and changes nothing else: the OPC UA server has no list
+    // of writable globals. A wrong implementation writes the section from what the canvas showed,
+    // which deletes the login, or sends `writable`, which the runtime refuses for this server.
+    let project = project_with_server("canvas-plans-anonymous-login", OPCUA_SERVER_WITH_LOGIN);
+    let before = parsed(&project);
+
+    let reply = expose_on_stopped(&project, "opcua", &["global.Speed"], true);
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(
+        notice(&reply),
+        Some(("info", "OPC UA server: exposed 1 global. Restart to apply."))
+    );
+    assert_eq!(
+        parsed(&project),
+        with_list(before, "opcua", "expose", &["Level", "Speed"])
+    );
+}
+
+#[test]
+fn expose_through_a_server_that_requires_its_login_keeps_the_login() {
+    // Specification 25 §5.8 and specification 11 (checklist G567). Only the stored login may use
+    // the project's OPC UA server. Exposing Speed adds it after Level and keeps the login. A wrong
+    // implementation writes the section from what the canvas showed, which carries no login, and
+    // the runtime refuses it: `Enable anonymous access for testing or set username/password.`
+    let project = project_with_server("canvas-plans-required-login", OPCUA_SERVER_REQUIRING_LOGIN);
+    let before = parsed(&project);
+
+    let reply = expose_on_stopped(&project, "opcua", &["global.Speed"], false);
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(
+        parsed(&project),
+        with_list(before, "opcua", "expose", &["Level", "Speed"])
+    );
+}
+
+#[test]
+fn expose_through_the_ads_server_keeps_its_client_routes() {
+    // Specification 25 §5.8 and specification 11 (checklist G567). The project's ADS server
+    // exposes global.TankLevel, none writable, to one client route, and leaves its limits at their
+    // defaults. Exposing Setpoint with Allow writes adds Setpoint to both lists, and then exposing
+    // Speed without it adds Speed to `expose` only; the route and every other setting stay as
+    // stored. A wrong implementation writes the section from what the canvas showed, which writes
+    // each default limit into the file, drops the route, leaves Setpoint read-only, makes Speed
+    // writable without the user's consent, or replaces global.TankLevel.
+    let project = project_with_server("canvas-plans-ads-routes", ADS_SERVER);
+    let before = parsed(&project);
+
+    let reply = expose_on_stopped(&project, "ads_server", &["global.Setpoint"], true);
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(
+        notice(&reply),
+        Some(("info", "ADS server: exposed 1 global. Restart to apply."))
+    );
+
+    let reply = expose_on_stopped(&project, "ads_server", &["global.Speed"], false);
+
+    assert!(reply.applied, "{reply:?}");
+    let expected = with_list(
+        with_list(
+            before,
+            "ads_server",
+            "expose",
+            &["global.TankLevel", "Setpoint", "Speed"],
+        ),
+        "ads_server",
+        "writable",
+        &["Setpoint"],
+    );
+    assert_eq!(parsed(&project), expected);
+}
+
+#[test]
+fn expose_writes_into_a_stored_server_that_the_canvas_drew_from_the_runtime() {
+    // Specification 25 §5.8 and specification 11 (checklist G567). The project's files store the
+    // template's OPC UA server: disabled, without anonymous access or a login, exposing nothing,
+    // so the canvas does not draw it from them. The simulator runs one that a deployment from
+    // another folder configured, on port 4841, with anonymous access. Exposing Speed in that
+    // server's pane adds Speed to the stored section, which stays disabled on port 4840 without
+    // anonymous access. A wrong implementation takes the section for missing and writes the
+    // running server's settings over it, or checks the section as the server's form is checked
+    // and refuses it for want of a login.
+    let project = project_with_server("canvas-plans-stored-template", TEMPLATE_OPCUA_SERVER);
+    let before = parsed(&project);
+    let deployed = TempFolder::new("canvas-plans-deployed-elsewhere");
+    deployed.write(
+        "runtime.toml",
+        &runtime_with_opcua().replace("127.0.0.1:4840", "127.0.0.1:4841"),
+    );
+    let running = configured_params(&deployed, "opcua").remove(0);
+    let fleet = simulated(
+        &project,
+        &[reported("endpoint:RESOURCE:opcua", "opcua", running)],
+    );
+    let servers = drawn(&fleet, "Simulator", "opcua");
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    assert_eq!(servers[0]["params"]["listen"], json!("127.0.0.1:4841"));
+    assert_eq!(servers[0]["projectParams"], Value::Null, "{servers:?}");
+    let mut args = source_of(&servers[0]);
+    args["protocol"] = json!("opcua");
+    args["paths"] = json!(["global.Speed"]);
+
+    let reply = act_json(json!({ "op": "expose", "project": project.path, "args": args }));
+
+    assert!(reply.applied, "{reply:?}");
+    assert_eq!(
+        parsed(&project),
+        with_list(before, "opcua", "expose", &["Speed"])
     );
 }
 

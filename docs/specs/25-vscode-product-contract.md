@@ -1354,10 +1354,18 @@ README that passes fails the check until it is taken off the list.
   from, as its inspector's form does (§5.9). The canvas writes them into the
   open project's files, so a connection of another runtime than the open
   project's own is refused with the reason, and nothing is written. Expose
-  starts from the server's section as the project's files hold it when the user
-  exposes, else, for a server that only the running runtime reports, from the
-  runtime's parameters; while the project's files cannot be read, it writes
-  nothing and the pane says why. `Add channels` names the bus's `io.toml`
+  adds the chosen globals, each without its `global.` prefix, to the server's
+  lists with `comm.apply` `expose`
+  (specification 11, "Communication apply mutation and security"): the
+  section that the project's files store for the server keeps every other
+  setting, its login, whether it is enabled and the ADS server's client
+  routes among them, and on the ADS server the globals are writable too when
+  the user allows writes. Where the files store no section for the server, a
+  server that only the running runtime reports is written into them from the
+  runtime's parameters, and the pane of any other says
+  `Configure the {server} first, then choose globals to expose.`; while the
+  project's files cannot be read, Expose writes nothing and the pane says why.
+  `Add channels` names the bus's `io.toml`
   instance (`{protocol}:{index}`) with the parameters that the canvas showed of
   it, the ones that the files held, else the runtime's: `comm.apply` writes the
   channels on that bus, from those parameters, and keeps whether the bus is
@@ -1376,6 +1384,12 @@ README that passes fails the check until it is taken off the list.
   channels wrote the SubDevice's identity over the first bus; and Expose and
   `Add channels` on the canvas wrote the running runtime's settings over the
   project's, while a runtime deployed from another folder ran other settings.)
+  (9 December 2026, checklist G567: Expose wrote the server's whole section
+  from the canvas's view of it, which shows of a login only that it is set: it
+  deleted the stored login of an OPC UA server that allowed anonymous access,
+  was refused for one that did not, wrote the running runtime's server over a
+  stored disabled one that the canvas did not draw from the files, and wrote
+  each default limit of the ADS server into the file.)
 - `Browse channels` of an EtherCAT bus lists the modules and channels that the
   project's `io.toml` configures for that bus (specification 11,
   `comm.browse_symbols`): its browse names the bus's `io.toml` instance
