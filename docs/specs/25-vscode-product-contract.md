@@ -1524,9 +1524,11 @@ README that passes fails the check until it is taken off the list.
   the authentication class `auth` and `username_set` but without its user name
   or password, and a Save or Enable writes the connections as the form shows
   them. A connection that keeps its `name`, its server (`endpoint_url`) and
-  `auth = "username"` keeps the saved login that its fields leave out; a
-  connection moved to another server, or renamed, needs its login again
-  (specification 11, communication apply mutation). (10 December 2026, checklist
+  `auth = "username"` keeps the saved user name that its fields leave out, and
+  its saved password while its security also stays the same; a connection moved
+  to another server, or renamed, needs its login again, and one whose security
+  changes needs its password again (specification 11, communication apply
+  mutation). (10 December 2026, checklist
   G584 and G570: a Save of the form was refused for the topology's
   `username_set`, and without it until the user typed each connection's login
   again.)
