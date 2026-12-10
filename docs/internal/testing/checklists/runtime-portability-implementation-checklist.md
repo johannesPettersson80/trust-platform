@@ -7,6 +7,16 @@ it does not create additional product requirements. Existing closed extraction b
 
 ## Current checkpoint
 
+**10 December 2026 (lead): the CAN safe state on a computer and on a chip (Rust-logic checklist
+G603).** Specification 11 §6.5 now has the safe state of a stop or a fault send a frame of every `can`
+transmit at once, and keep the safe frames at their periods while the resource stays stopped or faulted, on
+every runtime. trust-runtime does so from G603a. A chip still sends at the stop only the transmits that are due
+then, and no safe frame after it, until G603b gives the chips' runner the same turns and the C6's TWAI driver
+the burst; its bench run needs the owner's OK. Until G603b merges, this is a difference between the chips and
+trust-runtime against specification 34. A frame the controller does not take stays due on both: the shared
+exchange's `send_due` now asks whether each frame was taken; the C6 answers yes, as its queue keeps a refused
+frame for the TWAI, so the C6 behaves as before, and Linux sends it again at the next exchange.
+
 **6 November 2026 (lead): specification 34 v0.73, from the Rust-logic checklist's G5.** The bytecode
 engine's built-in import contracts are gone. A compiled image imports nothing (specification 44 §6.9), so
 `trust-runtime-core::stdlib::contracts`, its test `import_contracts.rs`, the admission's contract check,

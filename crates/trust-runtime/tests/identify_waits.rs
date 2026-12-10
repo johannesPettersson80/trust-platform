@@ -1,8 +1,15 @@
-//! `identify` in every state of the resource (specification 11, "Identify"). A resource that is
-//! paused, stopped or faulted scans nothing, so the scheduler's wait ticks the blink and hands the
-//! drivers the committed output image with the identify bit at each edge: the output image bit
-//! `%QX0.7`, which the program does not use. The blink is measured on the host's monotonic clock,
-//! so these tests run in real time and bound every wait.
+//! What the scheduler's waits hand the drivers while the resource scans nothing.
+//!
+//! - `identify` in every state of the resource (specification 11, "Identify"): a resource that is
+//!   paused, stopped or faulted scans nothing, so the scheduler's wait ticks the blink and hands
+//!   the drivers the committed output image with the identify bit at each edge: the output image
+//!   bit `%QX0.7`, which the program does not use.
+//! - The safe state's turns (specification 11 §6.5): while the safe state of a stop or a fault is
+//!   in force, the stopped and the faulted wait hand each driver the safe image at each pass, so
+//!   that a CAN transmit keeps sending the safe values at its period.
+//!
+//! The blink and the passes run on the host's monotonic clock, so these tests run in real time and
+//! bound every wait.
 
 mod concurrency_support;
 
@@ -15,12 +22,15 @@ use smol_str::SmolStr;
 use trust_runtime::config::{IdentifyOutputConfig, IoConfig};
 use trust_runtime::error::RuntimeError;
 use trust_runtime::harness::TestHarness;
-use trust_runtime::io::{host_identify, IdentifyHandle, IoAddress, IoDriver, IoSafeState};
+use trust_runtime::io::{
+    host_identify, IdentifyHandle, IoAddress, IoDriver, IoDriverHealth, IoDriverStatus, IoSafeState,
+};
 use trust_runtime::scheduler::{
     ResourceCommand, ResourceControl, ResourceHandle, ResourceRunner, ResourceState, StdClock,
 };
 use trust_runtime::value::{Duration, Value};
 use trust_runtime::watchdog::FaultPolicy;
+use trust_runtime::RestartMode;
 use trust_runtime_services::identify::IdentifyDuration;
 
 use concurrency_support::{stop_and_join, wait_until};
@@ -138,38 +148,18 @@ impl Fixture {
             .expect("the runtime has an identify output")
     }
 
-    /// Stops the program and waits until the resource is `Stopped`; the last scan's writes are in.
     fn stop(&self) {
-        self.control.stop_program();
-        self.wait_for_state(ResourceState::Stopped);
-        thread::sleep(HOLD);
+        stop_program(&self.control);
     }
 
     fn pause(&self) {
         self.control.pause().expect("command channel open");
-        self.wait_for_state(ResourceState::Paused);
+        wait_for_state(&self.control, ResourceState::Paused);
         thread::sleep(HOLD);
     }
 
-    /// Makes the next scan divide by zero and waits until the resource is `Faulted`.
     fn fault(&self) {
-        let mut updates = IndexMap::new();
-        updates.insert(SmolStr::new("divisor"), Value::DInt(0));
-        self.control
-            .send_command(ResourceCommand::MeshApply {
-                updates,
-                source: None,
-                sequence: None,
-            })
-            .expect("command channel open");
-        self.wait_for_state(ResourceState::Faulted);
-        thread::sleep(HOLD);
-    }
-
-    fn wait_for_state(&self, state: ResourceState) {
-        wait_until(&format!("the {state:?} state"), || {
-            self.control.state() == state
-        });
+        fault_program(&self.control);
     }
 
     fn finish(mut self) {
@@ -183,6 +173,32 @@ impl Drop for Fixture {
             handle.stop();
         }
     }
+}
+
+/// Stops the program and waits until the resource is `Stopped`; the last scan's writes are in.
+fn stop_program(control: &ResourceControl<StdClock>) {
+    control.stop_program();
+    wait_for_state(control, ResourceState::Stopped);
+    thread::sleep(HOLD);
+}
+
+/// Makes the next scan divide by zero and waits until the resource is `Faulted`.
+fn fault_program(control: &ResourceControl<StdClock>) {
+    let mut updates = IndexMap::new();
+    updates.insert(SmolStr::new("divisor"), Value::DInt(0));
+    control
+        .send_command(ResourceCommand::MeshApply {
+            updates,
+            source: None,
+            sequence: None,
+        })
+        .expect("command channel open");
+    wait_for_state(control, ResourceState::Faulted);
+    thread::sleep(HOLD);
+}
+
+fn wait_for_state(control: &ResourceControl<StdClock>, state: ResourceState) {
+    wait_until(&format!("the {state:?} state"), || control.state() == state);
 }
 
 /// A safe state that gives `address` the safe value FALSE.
@@ -396,4 +412,275 @@ fn a_halting_fault_leaves_the_output_to_identify_because_no_safe_state_is_in_for
         );
     }
     fixture.finish();
+}
+
+/// The output calls a driver got, by kind: `write` of a scan, `safe` of a safe state and `hold` of
+/// a wait's turn, each with its image.
+type Calls = Arc<Mutex<Vec<(&'static str, Vec<u8>)>>>;
+
+/// The error of a [`CallsDriver`] whose turns fail.
+const TURN_REFUSED: &str = "turn refused";
+
+/// A driver that records its output calls by kind; with `refuse_turns`, each turn fails, which
+/// its health then shows.
+struct CallsDriver {
+    calls: Calls,
+    refuse_turns: bool,
+    turn_failed: bool,
+}
+
+impl CallsDriver {
+    fn record(&self, kind: &'static str, outputs: &[u8]) {
+        self.calls
+            .lock()
+            .expect("calls lock")
+            .push((kind, outputs.to_vec()));
+    }
+}
+
+impl IoDriver for CallsDriver {
+    fn read_inputs(&mut self, _: &mut [u8]) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.record("write", outputs);
+        Ok(())
+    }
+
+    fn write_safe_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.record("safe", outputs);
+        Ok(())
+    }
+
+    fn hold_safe_outputs(&mut self, outputs: &[u8]) {
+        self.record("hold", outputs);
+        self.turn_failed = self.refuse_turns;
+    }
+
+    fn health(&self) -> IoDriverHealth {
+        if self.turn_failed {
+            IoDriverHealth::Faulted {
+                error: SmolStr::new(TURN_REFUSED),
+            }
+        } else {
+            IoDriverHealth::Ok
+        }
+    }
+}
+
+/// A resource thread that scans the program every millisecond with a [`CallsDriver`], `safe_state`
+/// as its `[[io.safe_state]]`, its drivers' health published, and the slot through which a test
+/// restarts it.
+struct Turns {
+    handle: Option<ResourceHandle<StdClock>>,
+    control: ResourceControl<StdClock>,
+    calls: Calls,
+    health: Arc<Mutex<Vec<IoDriverStatus>>>,
+    restart: Arc<Mutex<Option<RestartMode>>>,
+}
+
+impl Turns {
+    /// Starts the resource under `safe_halt` and waits for a scan.
+    fn start(safe_state: IoSafeState) -> Self {
+        Self::start_with(safe_state, FaultPolicy::SafeHalt, false)
+    }
+
+    /// [`Self::start`] with the fault policy `policy`, and with every turn of the driver failing
+    /// when `refuse_turns` is set.
+    fn start_with(safe_state: IoSafeState, policy: FaultPolicy, refuse_turns: bool) -> Self {
+        let mut runtime = TestHarness::from_source(PROGRAM)
+            .expect("the test program compiles")
+            .into_runtime();
+        let calls = Calls::default();
+        let driver = CallsDriver {
+            calls: Arc::clone(&calls),
+            refuse_turns,
+            turn_failed: false,
+        };
+        runtime.add_io_driver("calls", Box::new(driver));
+        runtime.set_io_safe_state(safe_state);
+        runtime.set_fault_policy(policy);
+        let health = Arc::new(Mutex::new(Vec::new()));
+        runtime.set_io_health_sink(Some(Arc::clone(&health)));
+        let restart = Arc::new(Mutex::new(None));
+        let handle = ResourceRunner::new(runtime, StdClock::new(), Duration::from_millis(1))
+            .with_restart_signal(Arc::clone(&restart))
+            .spawn("safe-state-turns")
+            .expect("spawn the resource");
+        let turns = Self {
+            control: handle.control(),
+            handle: Some(handle),
+            calls,
+            health,
+            restart,
+        };
+        wait_until("a scan", || !turns.calls().is_empty());
+        turns
+    }
+
+    fn calls(&self) -> Vec<(&'static str, Vec<u8>)> {
+        self.calls.lock().expect("calls lock").clone()
+    }
+
+    /// The drivers' health as the runtime last published it, each by its name.
+    fn health(&self) -> Vec<(SmolStr, IoDriverHealth)> {
+        self.health
+            .lock()
+            .expect("health lock")
+            .iter()
+            .map(|status| (status.name.clone(), status.health.clone()))
+            .collect()
+    }
+
+    /// The calls since the safe state, its write first; fails when the driver got no safe state.
+    fn since_the_safe_state(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let calls = self.calls();
+        let at = calls
+            .iter()
+            .position(|(kind, _)| *kind == "safe")
+            .expect("the safe state was handed to the driver");
+        calls[at..].to_vec()
+    }
+
+    fn finish(mut self) {
+        stop_and_join(self.handle.take().expect("the resource thread"));
+    }
+}
+
+impl Drop for Turns {
+    fn drop(&mut self) {
+        if let Some(handle) = &self.handle {
+            handle.stop();
+        }
+    }
+}
+
+/// Asserts that the calls since the safe state are its write of `0x00` and then at least 10 turns,
+/// each with `0x00`: the passes come about every 10 ms, and the 300 ms waited hold some 30 of them.
+fn assert_turns_with_the_safe_image(turns: &Turns) {
+    let calls = turns.since_the_safe_state();
+    assert_eq!(calls[0], ("safe", vec![0x00]), "the safe-state write");
+    let held = &calls[1..];
+    assert!(held.len() >= 10, "a turn at each pass: {held:?}");
+    assert!(
+        held.iter().all(|call| call == &("hold", vec![0x00])),
+        "each turn hands the safe image and no scan writes: {held:?}"
+    );
+}
+
+#[test]
+fn a_stopped_resource_hands_the_drivers_the_safe_image_at_each_pass() {
+    // Specification 11 §6.5: while the safe state of a stop is in force, the stopped wait gives
+    // each driver a turn with the safe image at each of its passes, about every 10 ms. The program
+    // writes `%QX0.0` TRUE, `0x01`, and the safe state FALSE, `0x00`: the stop hands the driver
+    // `0x00` by its safe-state write, and the 300 ms after it bring turns with `0x00` and no
+    // scan's write.
+    // Wrong behaviour: a wait that gives no turn, so a CAN transmit not due at the stop never
+    // carries the safe values and none follow (checklist G603); a turn with the running image; the
+    // plain write in place of the safe-state write.
+    let turns = Turns::start(safe_false("%QX0.0"));
+    stop_program(&turns.control);
+    thread::sleep(WallDuration::from_millis(300));
+
+    assert_turns_with_the_safe_image(&turns);
+    turns.finish();
+}
+
+#[test]
+fn a_faulted_resource_hands_the_drivers_the_safe_image_at_each_pass() {
+    // Specification 11 §6.5: the faulted wait gives the same turns while the safe state of the
+    // fault is in force. A divide-by-zero fault under `safe_halt` hands the driver `0x00` by its
+    // safe-state write, and the 300 ms after it bring turns with `0x00`. Wrong behaviour: a faulted
+    // wait that gives no turn.
+    let turns = Turns::start(safe_false("%QX0.0"));
+    fault_program(&turns.control);
+    thread::sleep(WallDuration::from_millis(300));
+
+    assert_turns_with_the_safe_image(&turns);
+    turns.finish();
+}
+
+#[test]
+fn a_stop_without_a_safe_state_hands_the_drivers_nothing_more() {
+    // Specification 11 §6.6: a stop without `[[io.safe_state]]` writes no output, so nothing is
+    // held: after the last scan's write the driver gets neither a safe-state write nor a turn in
+    // 300 ms, and a CAN bus goes quiet, so a receiver's own timeout sees the stop. Wrong behaviour:
+    // turns with the last running image, which would keep its frames on the bus and hide the stop
+    // from that timeout.
+    let turns = Turns::start(IoSafeState::default());
+    stop_program(&turns.control);
+    let at_the_stop = turns.calls().len();
+    thread::sleep(WallDuration::from_millis(300));
+
+    let calls = turns.calls();
+    assert_eq!(calls[at_the_stop..], [], "nothing after the stop");
+    assert!(
+        calls.iter().all(|(kind, _)| *kind == "write"),
+        "only the scans' writes: {calls:?}"
+    );
+    turns.finish();
+}
+
+#[test]
+fn a_halt_fault_after_a_restart_hands_the_drivers_no_old_safe_image() {
+    // Specification 11 §6.5 and §6.6: the safe state is in force from its write until the program
+    // scans again. A stop hands the driver the safe image `0x00` and turns with it; a cold restart
+    // scans again, `0x01`; a later divide-by-zero fault under `halt`, which writes no safe state,
+    // brings neither a safe-state write nor a turn in the 300 ms after it. Wrong behaviour: the
+    // stop's safe state still counted as in force after the restart's scans, so that the faulted
+    // wait puts its old image back on the bus over the values the program drove.
+    let turns = Turns::start_with(safe_false("%QX0.0"), FaultPolicy::Halt, false);
+    stop_program(&turns.control);
+    *turns.restart.lock().expect("restart slot") = Some(RestartMode::Cold);
+    wait_for_state(&turns.control, ResourceState::Running);
+    fault_program(&turns.control);
+    thread::sleep(WallDuration::from_millis(300));
+
+    let calls = turns.since_the_safe_state();
+    let restarted = calls
+        .iter()
+        .position(|(kind, _)| *kind == "write")
+        .expect("the restart scans again");
+    assert!(restarted > 1, "the stop's turns came first: {calls:?}");
+    assert!(
+        calls[1..restarted]
+            .iter()
+            .all(|call| call == &("hold", vec![0x00])),
+        "the stop's turns: {calls:?}"
+    );
+    assert!(
+        calls[restarted..]
+            .iter()
+            .all(|call| call == &("write", vec![0x01])),
+        "after the restart only the scans' writes, past the fault too: {calls:?}"
+    );
+    assert_eq!(turns.control.state(), ResourceState::Faulted);
+    turns.finish();
+}
+
+#[test]
+fn a_failing_turn_shows_in_the_drivers_health_and_the_resource_stays_stopped() {
+    // Specification 11, safe-state handoff confirmation: a failure in a turn is the driver's
+    // health alone, which the waits publish, and the resource's state stays. With a driver whose
+    // turns fail, the stop's safe-state write is confirmed and the resource is Stopped; in the
+    // 300 ms after it the published health shows the driver `Faulted` with its error, the turns go
+    // on and the resource stays Stopped. Wrong behaviour: a turn's health left unpublished, so the
+    // health keeps the `Ok` of the safe-state write while the safe values do not go out; a turn's
+    // failure that faults the resource or ends the turns.
+    let turns = Turns::start_with(safe_false("%QX0.0"), FaultPolicy::SafeHalt, true);
+    stop_program(&turns.control);
+    thread::sleep(WallDuration::from_millis(300));
+
+    let refused = IoDriverHealth::Faulted {
+        error: SmolStr::new(TURN_REFUSED),
+    };
+    assert_eq!(turns.health(), [(SmolStr::new("calls"), refused)]);
+    assert_eq!(turns.control.state(), ResourceState::Stopped);
+    assert!(
+        turns.since_the_safe_state().len() > 10,
+        "the turns go on: {:?}",
+        turns.since_the_safe_state()
+    );
+    turns.finish();
 }
