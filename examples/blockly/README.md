@@ -159,8 +159,9 @@ driver = "gpio"
 [io.params]
 chip = "/dev/gpiochip0"
 
-[[io.params.output]]
-line = 17  # Maps to %QX0.0
+[[io.params.outputs]]
+address = "%QX0.0"
+line = 17  # GPIO17
 ```
 
 ## Block Categories

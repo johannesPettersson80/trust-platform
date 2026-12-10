@@ -1,5 +1,24 @@
+/// The keys of the driver's `io.params` (specification 11 §6.5). `selected_channels` holds the
+/// channels that Devices & Connections picked (specification 25 §5.2), which the driver does not
+/// read.
+const KEYS: [&str; 10] = [
+    "adapter",
+    "cycle_warn_ms",
+    "mock_fail_read",
+    "mock_fail_write",
+    "mock_inputs",
+    "mock_latency_ms",
+    "modules",
+    "on_error",
+    "selected_channels",
+    "timeout_ms",
+];
+/// The keys of an entry of `modules`.
+const MODULE_KEYS: [&str; 3] = ["channels", "model", "slot"];
+
 impl EthercatConfig {
     pub fn from_params(value: &toml::Value) -> Result<Self, RuntimeError> {
+        refuse_unknown_keys(value)?;
         let parsed: EthercatToml = value
             .clone()
             .try_into()
@@ -43,6 +62,28 @@ impl EthercatConfig {
             mock_fail_write: parsed.mock_fail_write.unwrap_or(false),
         })
     }
+}
+
+/// Refuses a key of `io.params`, or of an entry of its `modules`, that the driver does not take
+/// (specification 11 §6.5). A value of another shape is left to the parse, which refuses it.
+fn refuse_unknown_keys(value: &toml::Value) -> Result<(), RuntimeError> {
+    let Some(table) = value.as_table() else {
+        return Ok(());
+    };
+    super::param_keys::only(table, &KEYS, "", "the ethercat driver")?;
+    if let Some(toml::Value::Array(modules)) = table.get("modules") {
+        for (index, module) in modules.iter().enumerate() {
+            if let toml::Value::Table(module) = module {
+                super::param_keys::only(
+                    module,
+                    &MODULE_KEYS,
+                    &format!("modules[{index}]."),
+                    "an ethercat module",
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_modules(

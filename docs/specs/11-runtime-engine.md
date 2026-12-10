@@ -574,6 +574,14 @@ GPIO parameters themselves follow these fail-closed rules:
 - the parameter root is a table; absent `inputs` or `outputs` means an empty
   list, while a present list and every list entry must have the declared TOML
   shape;
+- the root takes `backend`, `chip`, `sysfs_base`, `inputs` and `outputs`, an
+  input `address`, `line`, `pin`, `invert` and `debounce_ms`, and an output
+  `address`, `line`, `pin`, `invert` and `initial`; any other key is refused
+  with its place and the keys that its table takes, such as
+  `io.params.inputs[0].debounce: unknown key; a gpio input takes address,
+  debounce_ms, invert, line and pin`, also where a chip's deployment record
+  reads the entries (specification 34 §5.1.1);
+- `chip` and `sysfs_base` are strings;
 - the backend name is ASCII-case-insensitive: absent, `chardev`, and
   `libgpiod` select the character-device backend, while `sysfs` selects the
   compatibility backend; no other name is accepted;
@@ -1115,6 +1123,31 @@ product contracts into IEC language decisions or deviations.
 
 3. **EtherCAT (backend v1)**
 - Driver name: `ethercat`.
+- Parameters, each of them optional:
+  - `adapter`, the network adapter of the runtime's computer that the bus is
+    on, such as `eth0`, or `mock`; trimmed, not empty, and `mock` when absent;
+  - `timeout_ms`, 250 when absent, and `cycle_warn_ms`, 5 when absent, each
+    with 0 read as 1;
+  - `on_error`, `fault`, `warn` (also `warning`) or `ignore`, trimmed and in
+    any case, and `fault` when absent;
+  - `modules`, the chain: at least one module, and the default chain below when
+    absent. A module gives its `model`: `EK1100`, the coupler, or a terminal
+    whose model begins with `EL1`, a digital input, or `EL2`, a digital output,
+    trimmed and in any case. Its `slot` is its position in the list when
+    absent, and the chain is taken in slot order. Its `channels` are 1 for the
+    coupler, which takes no other number, and 8 for a terminal when absent,
+    with 0 read as 1;
+  - with `adapter = "mock"`: `mock_inputs`, the input frames as hex text, such
+    as `"01"`, which the reads take in turn and start again after the last;
+    `mock_latency_ms`, which delays each read and write, 0 when absent; and
+    `mock_fail_read` and `mock_fail_write`, which fail each read or each write,
+    `false` when absent;
+  - `selected_channels`, the channels that Devices & Connections picked
+    (specification 25 §5.2), which the driver does not read.
+
+  Any other key, at the root or in a module, is refused with its place and the
+  keys that its table takes, such as `io.params.modules[1].channel: unknown
+  key; an ethercat module takes channels, model and slot`.
 - Deterministic process-image mapping for module-chain profiles (including
   `EK1100` + digital I/O modules such as `EL1008` / `EL2008`).
 - The default reviewed module-chain profile is `EK1100`, `EL1008`, and

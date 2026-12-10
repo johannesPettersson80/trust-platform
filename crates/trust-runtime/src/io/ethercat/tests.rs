@@ -22,6 +22,64 @@ mod tests {
         assert_eq!(config.adapter.as_str(), "eth0");
     }
 
+    /// An unknown key at the root or in a module is refused with its place and the keys that its
+    /// table takes, and `selected_channels`, which Devices & Connections writes, is taken
+    /// (specification 11 §6.5; specification 25 §5.2). Each list is the constant's, written out
+    /// by hand. Catches a misspelt setting dropped without a word, such as `timeout` for
+    /// `timeout_ms`, which leaves the default of 250 ms, or a module's `channel` for `channels`,
+    /// which leaves 8 channels; the wrong module named; and a project that the panel wrote refused.
+    #[test]
+    fn ethercat_config_refuses_unknown_keys_and_takes_the_panels_channels() {
+        for (text, expected) in [
+            (
+                "timeout = 100",
+                "io.params.timeout: unknown key; the ethercat driver takes adapter, cycle_warn_ms, \
+                 mock_fail_read, mock_fail_write, mock_inputs, mock_latency_ms, modules, on_error, \
+                 selected_channels and timeout_ms",
+            ),
+            (
+                "[[modules]]\nmodel = \"EK1100\"\n[[modules]]\nmodel = \"EL1004\"\nchannel = 4\n",
+                "io.params.modules[1].channel: unknown key; an ethercat module takes channels, \
+                 model and slot",
+            ),
+        ] {
+            let params: toml::Value = toml::from_str(text).expect("parse params");
+            assert_eq!(
+                EthercatConfig::from_params(&params).map(|_| ()),
+                Err(RuntimeError::InvalidConfig(expected.into())),
+                "{text}"
+            );
+        }
+        let params: toml::Value = toml::from_str(
+            r#"
+adapter = "mock"
+timeout_ms = 100
+cycle_warn_ms = 10
+on_error = "warn"
+mock_inputs = ["0F"]
+mock_latency_ms = 1
+mock_fail_read = false
+mock_fail_write = false
+selected_channels = ["ethercat.slot1.channel0"]
+[[modules]]
+model = "EK1100"
+slot = 0
+channels = 1
+[[modules]]
+model = "EL1004"
+slot = 1
+channels = 4
+"#,
+        )
+        .expect("parse params");
+        let config = EthercatConfig::from_params(&params).expect("every key that the driver takes");
+        assert_eq!(config.timeout, StdDuration::from_millis(100));
+        assert_eq!(config.cycle_warn, StdDuration::from_millis(10));
+        assert_eq!(config.mock_latency, StdDuration::from_millis(1));
+        assert_eq!(config.expected_input_bytes, 1);
+        assert_eq!(config.mock_inputs, [vec![0x0F]]);
+    }
+
     #[test]
     fn ethercat_driver_mock_reads_and_writes_images() {
         let params: toml::Value = toml::from_str(
