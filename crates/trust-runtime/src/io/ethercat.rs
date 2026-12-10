@@ -33,6 +33,8 @@ include!("ethercat/tests.rs");
 #[cfg(all(test, feature = "ethercat-wire", unix))]
 #[path = "ethercat/identity_tests.rs"]
 mod identity_tests;
+#[path = "ethercat/settings.rs"]
+mod settings;
 #[cfg(all(test, feature = "ethercat-wire", unix))]
 include!("ethercat/trace_cases.rs");
 
