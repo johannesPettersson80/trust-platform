@@ -1148,10 +1148,14 @@ product contracts into IEC language decisions or deviations.
     coupler, which takes no other number, and 8 for a terminal when absent,
     with 0 read as 1;
   - read only by the mock bus, `adapter = "mock"`, and accepted with any
-    adapter: `mock_inputs`, the input frames as hex text, such as `"01"`, which
-    the reads take in turn and start again after the last; `mock_latency_ms`,
-    which delays each read and write, 0 when absent; and `mock_fail_read` and
-    `mock_fail_write`, which fail each read or each write, `false` when absent;
+    adapter: `mock_inputs`, the input frames, each as hex text of two digits a
+    byte with white space allowed, such as `"01"` or `"0A FF"`, which the reads
+    take in turn, an empty frame among them, and start again after the last,
+    each frame cut or filled with zeros to the input image's size; a frame of
+    other text, with a character that is not a hex digit or an odd number of
+    digits, is refused with its place; `mock_latency_ms`, which delays each read
+    and write, 0 when absent; and `mock_fail_read` and `mock_fail_write`, which
+    fail each read or each write, `false` when absent;
   - `selected_channels`, the channels that Devices & Connections picked
     (specification 25 §5.2), which the driver does not read.
 
