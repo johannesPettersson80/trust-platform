@@ -138,6 +138,17 @@
           ".POU"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "toml",
+        "aliases": [
+          "TOML",
+          "toml"
+        ],
+        "extensions": [
+          ".toml"
+        ],
+        "configuration": "./toml-language-configuration.json"
       }
     ],
     "grammars": [
@@ -145,6 +156,11 @@
         "language": "structured-text",
         "scopeName": "source.st",
         "path": "./syntaxes/st.tmLanguage.json"
+      },
+      {
+        "language": "toml",
+        "scopeName": "source.toml",
+        "path": "./syntaxes/toml.tmLanguage.json"
       }
     ],
     "configuration": {
