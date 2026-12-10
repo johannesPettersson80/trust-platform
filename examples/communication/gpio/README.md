@@ -55,9 +55,9 @@ Field intent:
 - `inputs[].line`: physical BCM line index.
 - `inputs[].debounce_ms`: minimum stable period before accepting edge change.
 - `outputs[].address`: IEC output bit mapped to line write.
-- `outputs[].initial`: the output's value from the start until the program first
-  writes it; `invert` inverts it like the program's values, so `false` keeps the
-  output off.
+- `outputs[].initial`: the output's value from the start until the runtime first
+  writes the outputs, at the end of the first cycle; `invert` inverts it like the
+  program's values, so `false` keeps the output off.
 - `io.safe_state`: fail-safe output fallback value.
 
 ## Step 3: Validate config before runtime boot
