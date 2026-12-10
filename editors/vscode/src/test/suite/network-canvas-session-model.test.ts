@@ -78,12 +78,13 @@ suite("Network Canvas session models", function () {
     });
   });
 
-  test("a pane opened from a connection names it in its channels and globals, and a found device's names none", () => {
-    // Specification 25 §5.8 (checklist G556): the channels and the globals that a pane posts name
-    // the connection whose node opened it, with the view's word on whether it is the open project's
-    // and the parameters that the view gave the node; Rust decides which connection they are
-    // written on. Would catch the pane dropping the node, so that the server wrote the project's
-    // first bus, or naming a connection for a found device's pane, for ADS tags or for OPC UA nodes.
+  test("a pane opened from a connection names it in its browse, channels and globals, and a found device's names none", () => {
+    // Specification 25 §5.8 (checklists G556 and G566): the browse, the channels and the globals
+    // that a pane posts name the connection whose node opened it, with the view's word on whether
+    // it is the open project's and the parameters that the view gave the node; Rust decides which
+    // bus a browse lists and which connection they are written on. Would catch the pane dropping
+    // the node, so that the server browsed or wrote the project's first bus, or naming a
+    // connection for a found device's pane, for ADS tags or for OPC UA nodes.
     const source = {
       connection: "trust-fleet-v1:bus",
       project: true,
@@ -118,6 +119,12 @@ suite("Network Canvas session models", function () {
     const bus = planBrowseOpen("ethercat", source.expectedParams, "EtherCAT", source);
     assert.ok(bus);
     assert.deepStrictEqual(bus.panel.source, source);
+    assert.deepStrictEqual(bus.request, {
+      protocol: "ethercat",
+      target: source.expectedParams,
+      kind: "channels",
+      source,
+    });
     assert.deepStrictEqual(browseAddMessage(bus.panel, [channel], false), {
       type: "addEthercatChannels",
       target: source.expectedParams,
@@ -128,6 +135,7 @@ suite("Network Canvas session models", function () {
     const subDevice = { adapter: "eth1", model: "EL1008", slot: 1 };
     const found = planBrowseOpen("ethercat", subDevice, "EL1008 (slot 1)");
     assert.ok(found);
+    assert.deepStrictEqual(found.request, { protocol: "ethercat", target: subDevice, kind: "channels" });
     assert.deepStrictEqual(browseAddMessage(found.panel, [channel], false), {
       type: "addEthercatChannels",
       target: subDevice,

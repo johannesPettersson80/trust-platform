@@ -165,9 +165,12 @@ pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs)
     if paths.is_empty() {
         return CanvasReply::nothing();
     }
-    let bus = match Bus::of(project, args) {
+    let bus = match Bus::of(project, &args.source, &args.target) {
         Ok(bus) => bus,
-        Err(refusal) => return CanvasReply::warning(refusal),
+        Err(NoBus::Refused(refusal)) => return CanvasReply::warning(refusal),
+        Err(NoBus::Unreadable(reason)) => {
+            return CanvasReply::warning(texts::ethercat_failed(Some(&reason)))
+        }
     };
     let selected = ethercat_selection(&paths);
     let mut params = bus.params.clone();
@@ -188,22 +191,39 @@ pub(super) fn ethercat_channels(request: &CanvasActRequest, args: &EthercatArgs)
     }
 }
 
-/// The `EtherCAT` bus that chosen channels are written on: its `io.toml` instance
-/// (`{protocol}:{index}`) and its parameters as the canvas showed them, from which the channels are
-/// written and which `comm.apply` checks that the bus still has.
-struct Bus {
-    instance: String,
+/// The `EtherCAT` bus of a pane, on which its chosen channels are written and whose channels its
+/// `Browse channels` lists: its `io.toml` instance (`{protocol}:{index}`) and its parameters as the
+/// canvas showed them, from which the channels are written and which `comm.apply` checks that the
+/// bus still has.
+pub(super) struct Bus {
+    pub(super) instance: String,
     params: Map<String, Value>,
 }
 
+/// Why a pane has no bus (specification 25 §5.8).
+pub(super) enum NoBus {
+    /// The pane's refusal, a sentence that says why.
+    Refused(String),
+    /// The project's files could not be read: the reason.
+    Unreadable(String),
+}
+
 impl Bus {
-    /// The bus whose pane the channels were chosen in: the connection that the pane came from, else
-    /// the bus of the project's files on the adapter of the `SubDevice` that a search found. The
-    /// refusal says why there is none, and nothing is written (specification 25 §5.8 and §5.9).
-    fn of(project: &Path, args: &EthercatArgs) -> Result<Self, String> {
-        match args.source.node() {
-            Some(node) => Self::drawn(node, &args.source),
-            None => Self::on_adapter(project, &args.target),
+    /// The bus of the pane that came from `source` with the target `target`: the connection that
+    /// the pane came from, else the bus of the project's files on the adapter of the `SubDevice`
+    /// that a search found (specification 25 §5.8 and §5.9).
+    ///
+    /// # Errors
+    ///
+    /// Why the pane has none; nothing is then written or browsed.
+    pub(super) fn of(
+        project: &Path,
+        source: &Source,
+        target: &Map<String, Value>,
+    ) -> Result<Self, NoBus> {
+        match source.node() {
+            Some(node) => Self::drawn(node, source).map_err(NoBus::Refused),
+            None => Self::on_adapter(project, target),
         }
     }
 
@@ -225,15 +245,16 @@ impl Bus {
 
     /// The one bus of the open project's files on the adapter of `target`, a `SubDevice` that a
     /// search found, as the files hold it.
-    fn on_adapter(project: &Path, target: &Map<String, Value>) -> Result<Self, String> {
+    fn on_adapter(project: &Path, target: &Map<String, Value>) -> Result<Self, NoBus> {
+        let refused = NoBus::Refused;
         let adapter = target
             .get("adapter")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|adapter| !adapter.is_empty())
-            .ok_or_else(|| texts::ETHERCAT_NOT_CONFIGURED.to_owned())?;
+            .ok_or_else(|| refused(texts::ETHERCAT_NOT_CONFIGURED.to_owned()))?;
         let topology = trust_runtime::control::offline_fleet_topology_json(project)
-            .map_err(|reason| texts::ethercat_failed(Some(&reason)))?;
+            .map_err(NoBus::Unreadable)?;
         let on_adapter: Vec<&Map<String, Value>> = endpoints_of(&topology, "ethercat")
             .into_iter()
             .filter(|bus| {
@@ -246,14 +267,14 @@ impl Bus {
             .collect();
         let bus = match on_adapter.as_slice() {
             [bus] => *bus,
-            [] => return Err(texts::ethercat_no_bus_on_adapter(adapter)),
-            _ => return Err(texts::ethercat_several_buses_on_adapter(adapter)),
+            [] => return Err(refused(texts::ethercat_no_bus_on_adapter(adapter))),
+            _ => return Err(refused(texts::ethercat_several_buses_on_adapter(adapter))),
         };
         let instance = bus
             .get("id")
             .and_then(Value::as_str)
             .and_then(|raw| instance_of(&topology, raw))
-            .ok_or_else(|| form_texts::CONNECTION_NOT_IDENTIFIED.to_owned())?;
+            .ok_or_else(|| refused(form_texts::CONNECTION_NOT_IDENTIFIED.to_owned()))?;
         let params = bus
             .get("params")
             .and_then(Value::as_object)

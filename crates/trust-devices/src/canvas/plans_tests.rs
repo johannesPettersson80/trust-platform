@@ -40,7 +40,7 @@ fn runtime_with_opcua() -> String {
 
 /// The parameters of each connection of `protocol` that the files of `project` configure, in their
 /// order: what a runtime started from those files reports of them.
-fn configured_params(project: &TempFolder, protocol: &str) -> Vec<Value> {
+pub(super) fn configured_params(project: &TempFolder, protocol: &str) -> Vec<Value> {
     let configured = trust_runtime::control::offline_fleet_topology_json(&project.path)
         .expect("the project's topology");
     let params: Vec<Value> = super::comm::endpoints_of(&configured, protocol)
@@ -51,7 +51,7 @@ fn configured_params(project: &TempFolder, protocol: &str) -> Vec<Value> {
 }
 
 /// A project of the runtime `line` whose `io.toml` is `io`.
-fn project_of(label: &str, io: &str) -> TempFolder {
+pub(super) fn project_of(label: &str, io: &str) -> TempFolder {
     let project = TempFolder::new(label);
     project.write("io.toml", io);
     project.write(
@@ -63,7 +63,7 @@ fn project_of(label: &str, io: &str) -> TempFolder {
 
 /// The canvas of `project` online with no runtime answering, which draws the project's stopped
 /// runtime `line` from its files.
-fn stopped(project: &TempFolder) -> CanvasFleet {
+pub(super) fn stopped(project: &TempFolder) -> CanvasFleet {
     let configured = trust_runtime::control::offline_fleet_topology_json(&project.path)
         .expect("the project's topology");
     fleet_of(json!({ "project": configured, "run_mode": "online" }))
@@ -87,7 +87,7 @@ fn simulated(project: &TempFolder, running: &[Value]) -> CanvasFleet {
 }
 
 /// A connection that the simulator reports, with its parameters.
-fn reported(id: &str, protocol: &str, params: Value) -> Value {
+pub(super) fn reported(id: &str, protocol: &str, params: Value) -> Value {
     let mut connection = endpoint(id, protocol, protocol, "connected", "Connected.");
     connection["params"] = params;
     connection
@@ -95,7 +95,7 @@ fn reported(id: &str, protocol: &str, params: Value) -> Value {
 
 /// The JSON of each connection of `protocol` of the runtime `runtime` on `fleet`, as the canvas
 /// sends it to the inspector, whose browse pane names it.
-fn drawn(fleet: &CanvasFleet, runtime: &str, protocol: &str) -> Vec<Value> {
+pub(super) fn drawn(fleet: &CanvasFleet, runtime: &str, protocol: &str) -> Vec<Value> {
     named(fleet, runtime)
         .endpoints
         .iter()
@@ -106,7 +106,7 @@ fn drawn(fleet: &CanvasFleet, runtime: &str, protocol: &str) -> Vec<Value> {
 
 /// What the canvas sends of the pane of `node`: its identity, the view's word on whether it is the
 /// open project's, and the parameters that the view gave it.
-fn source_of(node: &Value) -> Value {
+pub(super) fn source_of(node: &Value) -> Value {
     json!({
         "connection": node["id"],
         "project": node["project"],

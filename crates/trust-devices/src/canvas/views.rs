@@ -185,7 +185,7 @@ pub(super) fn browse_error(
             browse_texts::BROWSE_DENIED_DETAIL,
         ),
         _ => {
-            let title = browse_texts::browse_failed("opcua_client");
+            let title = browse_texts::browse_failed(protocol);
             BrowseErrorView {
                 code: if code.is_empty() { "unknown" } else { code }.to_owned(),
                 action: "none",

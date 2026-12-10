@@ -7,7 +7,7 @@ import {
   type CanvasLiveRuntime,
   type CanvasReply,
 } from "./canvasCommands";
-import { offlineBrowseSymbols } from "./offlineComm";
+import { offlineBrowseSymbols, type BrowseSymbolsCommand } from "./offlineComm";
 
 export interface ProtocolActionDependencies {
   readonly panel: () => vscode.WebviewPanel | undefined;
@@ -56,28 +56,31 @@ export class NetworkCanvasProtocolActions {
     if (!browseSessionId || browseRequestId === undefined) {
       return;
     }
-    const protocol =
-      typeof message.protocol === "string" ? message.protocol : "ads";
-    const target = record(message.target);
-    const kind =
-      message.kind === "channels" || message.kind === "nodes"
-        ? message.kind
-        : "symbols";
-    const connectionName =
-      typeof target.name === "string" ? target.name : undefined;
     const projectDir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const result = await offlineBrowseSymbols(
-      context,
-      protocol,
-      target,
-      kind,
-      connectionName,
-      projectDir
+    // The browse that the pane runs is the server's (specification 25 §5.8 and §5.15): its
+    // protocol, kind, target, connection name and EtherCAT bus, or why the pane lists nothing.
+    const decided = await requestCanvasAct(
+      "browse_request",
+      {
+        protocol: message.protocol,
+        kind: message.kind,
+        target: record(message.target),
+        ...source(record(message.source)),
+      },
+      { project: projectDir }
     );
-    // The recovery that a failed browse offers is the server's (specification 25 §5.4 and §11.2).
-    const errorView = result?.error
-      ? (await requestCanvasAct("browse_error", { protocol, error: result.error })).result
+    void presentCanvasReply(decided);
+    const answer = record(decided.result);
+    const request = isRecord(answer.request)
+      ? (answer.request as unknown as BrowseSymbolsCommand)
       : undefined;
+    const result = request ? await offlineBrowseSymbols(context, request, projectDir) : undefined;
+    // The recovery that a failed browse offers is the server's (specification 25 §5.4 and §11.2).
+    const errorView =
+      request && result?.error
+        ? (await requestCanvasAct("browse_error", { protocol: request.protocol, error: result.error }))
+            .result
+        : answer.error;
     if (this.dependencies.panel() !== panel || !panel.visible) {
       return;
     }
