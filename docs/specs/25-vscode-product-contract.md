@@ -2922,7 +2922,8 @@ that its easier to read them".)
 
 ### 12.2 Hover
 
-- Hovering a heading or a setting in `runtime.toml` shows what it is:
+- Hovering a heading or a setting in `runtime.toml` or `io.toml` shows what it
+  is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2940,6 +2941,11 @@ that its easier to read them".)
     file has the section around it: the file need not have
     `[runtime.openot.persistence.sqlite]`, but where it has it, it must give
     `path`.
+  - A key that the file accepts under a second name has a hover of its own,
+    which names the other key: `driver` for the `name` of an entry of
+    `io.toml`'s `[[io.drivers]]`.
+  - In `io.toml`, a driver's `params` is a section whose settings depend on the
+    driver: the hover of `params` says so, and a key inside it has no hover.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.

@@ -1,15 +1,18 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml shows the runtime's own
-// description of it, ending with a link to the file's reference page, and a value has no hover. The language server
-// registers runtime.toml's opening, changes, closing and hover with the client when the session starts, and VS Code's
-// language client honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server
-// whose registration the real client never acts on, so that VS Code never sends runtime.toml and no setting has a
-// hover.
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml or io.toml shows the
+// runtime's own description of it, ending with a link to the file's reference page, and a value has no hover. The
+// language server registers the opening, changes, closing and hover of both files with the client when the session
+// starts, and VS Code's language client honours that; the descriptions themselves are proven by trust-lsp's Rust
+// tests. Catches a server whose registration the real client never acts on, so that VS Code never sends the file and
+// no setting has a hover.
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
+
+const IO_REFERENCE =
+  "[io.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,7 +41,7 @@ async function waitForHover(uri: vscode.Uri, position: vscode.Position, expected
   assert.fail(`No hover mentions ${expected}; hovers: ${JSON.stringify(texts)}`);
 }
 
-suite("runtime.toml hover (VS Code)", function () {
+suite("Configuration file hover (VS Code)", function () {
   this.timeout(60000);
   let folder: vscode.Uri;
 
@@ -84,5 +87,24 @@ suite("runtime.toml hover (VS Code)", function () {
       !onValue.some((text) => text.includes(REFERENCE)),
       `Expected no hover on a value: ${JSON.stringify(onValue)}`
     );
+  });
+
+  test("hovering a setting in io.toml shows the runtime's description and io.toml's reference link", async () => {
+    const uri = vscode.Uri.joinPath(folder, "io.toml");
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('[[io.drivers]]\nname = "loopback"\n'));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const texts = await waitForHover(uri, new vscode.Position(1, 1), "io.drivers[].name");
+    const hover = texts.find((text) => text.includes("io.drivers[].name")) ?? "";
+    assert.ok(
+      hover.startsWith("**`io.drivers[].name`** · text · required"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes("The driver's name, or another name of it"),
+      `Expected the runtime's description: ${hover}`
+    );
+    assert.ok(hover.endsWith(IO_REFERENCE), `Expected io.toml's reference link last: ${hover}`);
   });
 });

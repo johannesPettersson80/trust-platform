@@ -636,10 +636,11 @@ makes easy to read and to edit. The language server describes their settings
 (specification 25 §12.2). (10 December 2026, checklist G587.)
 
 - **Which documents.** A configuration document is one whose file name is
-  `runtime.toml`. When the session starts (`initialized`), the server registers,
-  through `client/registerCapability`, the opening, changes and closing of such
-  documents in any folder (`**/runtime.toml`), their changes sent as incremental
-  edits as the sources' are, and hover on them. It registers nothing else for
+  `runtime.toml` or `io.toml`. When the session starts (`initialized`), the
+  server registers, through `client/registerCapability`, the opening, changes
+  and closing of such documents in any folder (`**/runtime.toml`,
+  `**/io.toml`), their changes sent as incremental edits as the sources' are,
+  and hover on them. It registers nothing else for
   them, so a client offers none of truST's other features there, and another
   extension's formatting or completion of TOML files works alone. The VS Code
   client's own document selector names only the Structured Text documents.
@@ -668,9 +669,14 @@ makes easy to read and to edit. The language server describes their settings
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
-  (`schemars`). For `runtime.toml` that program is the runtime, through
-  `trust_runtime::config::runtime_toml_schema`. A test fails for a setting that
-  has no description, so every setting the file accepts has a hover.
+  (`schemars`). For both files that program is the runtime, through
+  `trust_runtime::config::runtime_toml_schema` and
+  `trust_runtime::config::io_toml_schema`. A test fails for a setting that has
+  no description, so every setting the file accepts has a hover. A key that the
+  program also reads under a second name, such as `driver` for the `name` of an
+  entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
+  table whose keys the schema leaves open, a driver's `params`, is a section
+  whose keys the file's schema does not describe.
 
 ---
 

@@ -80,11 +80,17 @@ impl Kind {
             Self::List(Box::new(Self::of(root, schema.get("items")?)?))
         } else if schema.get("properties").is_some() {
             Self::Section
-        } else {
-            let values = schema
-                .get("additionalProperties")
-                .filter(|values| values.is_object())?;
+        } else if let Some(values) = schema
+            .get("additionalProperties")
+            .filter(|values| values.is_object())
+        {
             Self::Names(Box::new(Self::of(root, values)?))
+        } else if has_type(schema, "object") {
+            // A table whose keys the file's schema leaves open, such as a driver's `params` in
+            // `io.toml`, whose settings depend on the driver.
+            Self::Section
+        } else {
+            return None;
         };
         Some(kind)
     }
@@ -152,3 +158,7 @@ fn has_type(schema: &Value, name: &str) -> bool {
 #[cfg(test)]
 #[path = "describe_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "describe_io_tests.rs"]
+mod io_tests;
