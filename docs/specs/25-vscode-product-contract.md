@@ -2840,3 +2840,70 @@ HMI authoring workflows are specified in `docs/specs/39-hmi-builder.md`.
 - Live Values MAY retry a bounded transient-busy mutation. The retry does not
   authorize immediate success before a newer runtime state confirms the
   mutation.
+
+## 12. Project configuration files
+
+A truST project keeps its settings in TOML files: `runtime.toml`, `io.toml`,
+`trust-lsp.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml` and
+`trust.toml`, which `docs/public/reference/config/` describes. The extension
+makes them easy to read and to edit. (10 December 2026, checklist G587; the
+owner, after opening an example's `runtime.toml`: "how can a user know their
+options? how can they know what the different settings do and what they are
+for?", and "i want at least: hoover to work on all settings and the headings;
+comments in all examples and tuturials; different colors in the toml files so
+that its easier to read them".)
+
+### 12.1 Colours
+
+- VS Code has no support of its own for TOML, so the extension contributes the
+  language `toml` (`TOML`) for every file whose name ends in `.toml`: its line
+  comment is `#`, its brackets are `[]` and `{}`, and it closes a bracket and a
+  quote as they are typed, a quote not inside a string or a comment.
+- A TextMate grammar (`source.toml`) colours the parts of TOML 1.1, the version
+  that the runtime reads, each by the colour that the active theme gives its
+  scope:
+  - a table's heading `[a.b]`: the heading as `markup.heading.table.toml`,
+    which the themes set in bold, its name as `entity.name.type.table.toml` and
+    its brackets as `punctuation.definition.table.begin.toml` and
+    `punctuation.definition.table.end.toml`; an array of tables' heading
+    `[[a.b]]` the same with `array-table` in place of `table`; a `.` in a dotted
+    name or key as `punctuation.separator.dot.toml`;
+  - a key, bare, quoted or dotted, in a table or an inline table:
+    `support.type.property-name.toml`, as a key of a JSON file, and the `=`
+    after it as `keyword.operator.assignment.toml`;
+  - a string: `string.quoted.double.basic.toml`,
+    `string.quoted.single.literal.toml`,
+    `string.quoted.triple.basic.block.toml` or
+    `string.quoted.triple.literal.block.toml`, with its quotes as
+    `punctuation.definition.string.begin.toml` and
+    `punctuation.definition.string.end.toml`. In a basic string, an escape that
+    TOML 1.1 knows (`\b`, `\t`, `\n`, `\f`, `\r`, `\e`, `\"`, `\\`, `\xHH`,
+    `\uHHHH` and `\UHHHHHHHH`) is `constant.character.escape.toml`, a
+    multi-line basic string's line-ending `\` is
+    `constant.character.escape.line-ending.toml`, and any other escape is
+    `invalid.illegal.escape.toml`;
+  - an integer, with `_` between its digits:
+    `constant.numeric.integer.decimal.toml`,
+    `constant.numeric.integer.hex.toml`,
+    `constant.numeric.integer.octal.toml` or
+    `constant.numeric.integer.binary.toml`; a float, with a fraction or an
+    exponent, and `inf` and `nan`: `constant.numeric.float.toml`;
+  - an offset or local date-time, a local date and a local time:
+    `constant.numeric.datetime.toml`;
+  - `true` and `false`: `constant.language.boolean.toml`;
+  - an array's brackets and commas: `punctuation.definition.array.begin.toml`,
+    `punctuation.definition.array.end.toml` and
+    `punctuation.separator.array.toml`; an inline table's the same with
+    `inline-table` in place of `array`;
+  - a comment: `comment.line.number-sign.toml`, its `#` as
+    `punctuation.definition.comment.toml`.
+- Only an entry's value is coloured as a value. A line that is no heading,
+  entry or comment, such as a `[` just typed at the start of a line, leaves the
+  colours of the lines below it as they were.
+- In VS Code's default themes, Dark 2026, Light 2026 and High Contrast, and in
+  Dark Modern, Light Modern, Dark+ and Light+, a heading's name, a key, a
+  string, a number, a Boolean and a comment have six different colours. The
+  other built-in themes colour by their own design, as they colour a JSON file:
+  High Contrast Light, for one, gives a string and a Boolean one colour.
+- The colours decide nothing about a file's content: what a setting means and
+  whether it is right come from the language server.

@@ -9,3 +9,9 @@
 | `trust-lsp.toml` | project settings, include paths, dependencies, vendor profile | [trust-lsp.toml](trust-lsp-toml.md) |
 | runtime-cloud profile files | runtime-cloud fleet or site configuration | [Runtime Cloud Profiles](runtime-cloud.md) |
 | vendor profile reference | exact accepted vendor profile values | [Vendor Profiles](vendor-profiles.md) |
+
+## Editing them in VS Code
+
+The truST extension colours every `.toml` file, so a file reads at a glance: section headings such as
+`[runtime.mesh]` stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each
+have their own colour from your colour theme. `Ctrl+/` (`Cmd+/` on macOS) comments a line in or out with `#`.
