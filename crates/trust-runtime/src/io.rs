@@ -30,6 +30,7 @@ mod form_values;
 mod gpio;
 mod identify;
 mod input_overlap;
+pub(crate) mod kept_secrets;
 mod link_names;
 mod loopback;
 #[cfg(target_os = "linux")]

@@ -118,7 +118,7 @@ fn check_context(
         let value = item.clone().into_value().map_err(|_| invalid_io_config())?;
         toml::Value::deserialize(value.into_deserializer()).map_err(|_| invalid_io_config())
     };
-    super::io_secret_context::check(
+    crate::io::kept_secrets::check(
         name,
         &value(requested)?,
         stored.map(value).transpose()?.as_ref(),

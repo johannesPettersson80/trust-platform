@@ -1,14 +1,17 @@
 //! The inspector's form of a connection that the open project's files configure shows and edits
 //! the parameters that the files hold, and says so while the running runtime runs other settings
-//! for it (specification 25 §5.9; checklist G555). Every expected value is written out from the
-//! project's files and the runtime's reports below.
+//! for it (specification 25 §5.9; checklist G555); a secret that the files hold, which it shows as
+//! `<redacted>`, stays stored through its Save (checklist G578). Every expected value is written
+//! out from the project's files and the runtime's reports below.
 
 use std::fmt::Write as _;
 
 use serde_json::{json, Value};
 
 use super::save_tests::{form_values, project, save};
-use super::tests::{answered, endpoint, fleet_of, report, runtime as named, runtimes};
+use super::tests::{
+    act_json, answered, catalog, endpoint, fleet_of, report, result, runtime as named, runtimes,
+};
 use super::CanvasFleet;
 use crate::test_project::{runtime_toml, TempFolder};
 use crate::texts::forms as form_texts;
@@ -284,4 +287,100 @@ fn a_board_that_runs_the_project_edits_the_settings_that_its_files_hold() {
     );
     assert!(saved.applied, "{saved:?}");
     assert_eq!(couplers(&project), [("10.0.0.9:502".to_owned(), 5)]);
+}
+
+/// The project's MQTT connections, as the canvas draws them under the runtime `runtime` on `fleet`.
+fn drawn_mqtt(fleet: &CanvasFleet, runtime: &str) -> Vec<Value> {
+    named(fleet, runtime)
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.protocol == "mqtt")
+        .map(|endpoint| serde_json::to_value(endpoint).expect("the connection's JSON"))
+        .collect()
+}
+
+/// The text of each parameter that the form of `node` shows, as the inspector fills its fields with
+/// them over the catalog's defaults ([`form_values`]).
+fn shown_values(node: &Value) -> Vec<(String, String)> {
+    node["formParams"]
+        .as_object()
+        .expect("the form's parameters")
+        .iter()
+        .map(|(field, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (field.clone(), text)
+        })
+        .collect()
+}
+
+#[test]
+fn an_mqtt_connections_form_saved_as_it_was_shown_keeps_its_stored_password() {
+    // Specification 25 §5.9 and specification 11, communication apply mutation (checklist G578).
+    // The project's files hold an MQTT connection to 127.0.0.1:1883 as `plant` with the password
+    // `s3cret`. Its form shows the password as `<redacted>` and never the stored one; the form,
+    // saved with its reconnect time changed from 500 to 750 ms, keeps `s3cret` in `io.toml`, and
+    // the answer gives the password as `<redacted>`. A wrong implementation writes `<redacted>` as
+    // the password (until G578), so that the broker refuses the runtime's login, or shows the stored
+    // password in the form or the answer.
+    let project = project(
+        "canvas-form-mqtt-password",
+        "[[io.drivers]]\nname = \"mqtt\"\n\
+         params = { broker = \"127.0.0.1:1883\", username = \"plant\", password = \"s3cret\", reconnect_ms = 500 }\n",
+    );
+    project.write(
+        "runtime.toml",
+        &runtime_toml("line", "unix:///tmp/trust-canvas-form-mqtt.sock", None),
+    );
+    let stopped = canvas(&project, None);
+    let nodes = drawn_mqtt(&stopped, "line");
+    assert_eq!(nodes.len(), 1, "{nodes:?}");
+    assert_eq!(nodes[0]["formParams"]["password"], json!("<redacted>"));
+    assert!(
+        !nodes[0].to_string().contains("s3cret"),
+        "the canvas shows the password: {}",
+        nodes[0]
+    );
+
+    let mut shown = shown_values(&nodes[0]);
+    for (field, text) in &mut shown {
+        if field == "reconnect_ms" {
+            *text = "750".to_owned();
+        }
+    }
+    let given: Vec<(&str, &str)> = shown
+        .iter()
+        .map(|(field, text)| (field.as_str(), text.as_str()))
+        .collect();
+    let saved = act_json(json!({
+        "op": "comm_save",
+        "project": project.path,
+        "args": {
+            "protocol": "mqtt",
+            "schema": catalog(),
+            "action": "upsert",
+            "values": form_values("mqtt", &given),
+            "connection": nodes[0]["id"],
+            "project": true,
+            "expected_params": nodes[0]["params"],
+            "project_params": nodes[0]["projectParams"],
+        },
+    }));
+    assert!(saved.applied, "{saved:?}");
+    let io: toml::Table = std::fs::read_to_string(project.join("io.toml"))
+        .expect("read io.toml")
+        .parse()
+        .expect("io.toml is TOML");
+    let params = &io["io"]["drivers"][0]["params"];
+    assert_eq!(params["password"].as_str(), Some("s3cret"));
+    assert_eq!(params["username"].as_str(), Some("plant"));
+    assert_eq!(params["reconnect_ms"].as_integer(), Some(750));
+    assert_eq!(result(&saved)["params"]["password"], json!("<redacted>"));
+    let answer = serde_json::to_string(&saved).expect("the answer's JSON");
+    assert!(
+        !answer.contains("s3cret"),
+        "the answer gives the password: {answer}"
+    );
 }

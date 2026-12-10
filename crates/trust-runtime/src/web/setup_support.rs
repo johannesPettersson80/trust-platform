@@ -233,8 +233,8 @@ pub(super) fn save_io_config_at_revision(
     Ok((message, text_revision(&written)))
 }
 
-/// The marker that stands for a stored secret in an I/O configuration answer (spec 11, §6.9.7).
-pub(super) const SECRET_MARKER: &str = "<redacted>";
+// The marker that stands for a stored secret in an I/O configuration answer (spec 11, §6.9.7).
+pub(super) use crate::io::kept_secrets::SECRET_MARKER;
 
 /// The I/O configuration as a read route answers it: every secret-valued parameter, at any depth,
 /// replaced with the marker (spec 11, §6.9.7).
@@ -281,7 +281,7 @@ fn keep_stored_secrets(
                 .filter(|stored| stored.name == driver.name)
                 .map(|stored| &stored.params);
             if let Some(params) = driver.params.as_mut() {
-                io_secret_context::check(
+                crate::io::kept_secrets::check(
                     &driver.name,
                     &json_to_toml(params),
                     same.map(json_to_toml).as_ref(),
@@ -294,7 +294,7 @@ fn keep_stored_secrets(
         let same = stored
             .filter(|config| payload.driver.as_deref() == Some(config.driver.as_str()))
             .map(|config| &config.params);
-        io_secret_context::check(
+        crate::io::kept_secrets::check(
             payload.driver.as_deref().unwrap_or(""),
             &json_to_toml(params),
             same.map(json_to_toml).as_ref(),
