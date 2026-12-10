@@ -50,6 +50,20 @@ pub fn io_toml_schema() -> serde_json::Value {
     schemars::schema_for!(IoToml).into()
 }
 
+/// The JSON Schema of the settings in `params` of the I/O driver that `driver` names, by any of
+/// its names, as the runtime reads a driver's name (`modbus_tcp` names `modbus-tcp`): each setting
+/// that the driver reads, with its description. The language server's hover reads it
+/// (specification 14 §6.6.12). `None` for a name of no driver, and for a driver that describes no
+/// settings.
+#[must_use]
+pub fn io_driver_settings_schema(driver: &str) -> Option<serde_json::Value> {
+    let canonical = crate::io::IoDriverRegistry::default_registry().canonical_name(driver)?;
+    match canonical.as_str() {
+        "modbus-tcp" => Some(trust_runtime_services::io_drivers::modbus::settings_schema()),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RuntimeToml {

@@ -676,7 +676,15 @@ makes easy to read and to edit. The language server describes their settings
   program also reads under a second name, such as `driver` for the `name` of an
   entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
   table whose keys the schema leaves open, a driver's `params`, is a section
-  whose keys the file's schema does not describe.
+  whose keys the file's schema does not describe: the driver describes them.
+  `trust_runtime::config::io_driver_settings_schema` gives the schema of a
+  driver's settings by any name of the driver, as the runtime reads a driver's
+  name, and the driver keeps it beside the rules that read its settings, with a
+  test that ties its keys to the keys that the driver reads. The reading that
+  finds the key at the position also gives the document's string values and
+  where each entry of a list is, a `[[...]]` heading up to the next one of the
+  same list or an inline table in the list, so that the server finds the
+  driver that the key's entry names (specification 25 §12.2).
 
 ---
 

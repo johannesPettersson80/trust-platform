@@ -1,12 +1,12 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml or io.toml shows the
-// runtime's own description of it, ending with a link to the file's reference page, and a value has no hover. The
-// language server registers the opening, changes, closing and hover of both files with the client when the session
-// starts, and VS Code's language client honours that; the descriptions themselves are proven by trust-lsp's Rust
-// tests. Catches a server whose registration the real client never acts on, so that VS Code never sends the file and
-// no setting has a hover.
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml or io.toml, also a driver's
+// setting in io.toml, shows the runtime's own description of it, ending with a link to the file's reference page, and
+// a value has no hover. The language server registers the opening, changes, closing and hover of both files with the
+// client when the session starts, and VS Code's language client honours that; the descriptions themselves are proven
+// by trust-lsp's Rust tests. Catches a server whose registration the real client never acts on, so that VS Code never
+// sends the file and no setting has a hover.
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
@@ -91,7 +91,10 @@ suite("Configuration file hover (VS Code)", function () {
 
   test("hovering a setting in io.toml shows the runtime's description and io.toml's reference link", async () => {
     const uri = vscode.Uri.joinPath(folder, "io.toml");
-    await vscode.workspace.fs.writeFile(uri, Buffer.from('[[io.drivers]]\nname = "loopback"\n'));
+    await vscode.workspace.fs.writeFile(
+      uri,
+      Buffer.from('[[io.drivers]]\nname = "modbus-tcp"\nparams = { unit_id = 2 }\n')
+    );
     const document = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(document);
 
@@ -106,5 +109,16 @@ suite("Configuration file hover (VS Code)", function () {
       `Expected the runtime's description: ${hover}`
     );
     assert.ok(hover.endsWith(IO_REFERENCE), `Expected io.toml's reference link last: ${hover}`);
+
+    const driverTexts = await waitForHover(uri, new vscode.Position(2, 12), "io.drivers[].params.unit_id");
+    const driverHover = driverTexts.find((text) => text.includes("io.drivers[].params.unit_id")) ?? "";
+    assert.ok(
+      driverHover.startsWith("**`io.drivers[].params.unit_id`** · whole number · optional"),
+      `Expected the driver's setting below its params: ${driverHover}`
+    );
+    assert.ok(
+      driverHover.includes("The unit identifier that every request carries"),
+      `Expected the driver's description: ${driverHover}`
+    );
   });
 });

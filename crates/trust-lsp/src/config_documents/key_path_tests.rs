@@ -1,7 +1,7 @@
 //! The key part that a position names in a configuration document (specification 14 §6.6.12;
 //! specification 25 §12.2). Each expected path is worked out by hand from the TOML below.
 
-use super::{key_at, NamedKey};
+use super::{key_at, read, Entries, NamedKey};
 
 /// A `runtime.toml` with every form of key: headings, an array of tables, bare, quoted and dotted
 /// keys, an inline table, an array of inline tables, values and comments.
@@ -232,5 +232,78 @@ fn a_stray_bracket_in_an_inline_table_ends_no_value() {
     assert_eq!(
         key_in(stray, "name", 1, 0).map(|key| key.path),
         names(&["runtime", "observability", "alerts", "name"])
+    );
+}
+
+/// The names `names` as a key path.
+fn path_of(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// The reading gives each string that a key is given, with the key's names and the string's first
+/// byte, the first byte of each `[[...]]` heading, and the bytes of each inline table that is an
+/// element of a list, whether the document writes a list's entries as headings or inline. A
+/// number, a table that is a value and an element that is no table are none of these. Wrong
+/// behaviour caught: a driver's name read from another entry, or an entry that ends before its
+/// last key, so that the hover of a driver's setting asks the wrong driver.
+#[test]
+fn the_reading_gives_the_strings_and_the_list_entries() {
+    let at = |text: &str, needle: &str| text.find(needle).expect(needle);
+    let headings = "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { unit_id = 2 }\n\n\
+                    [[io.drivers]]\ndriver = 'mqtt'\n";
+    assert_eq!(
+        read(headings, 0).1,
+        Entries {
+            strings: vec![
+                (
+                    path_of(&["io", "drivers", "name"]),
+                    at(headings, "\"modbus"),
+                    "modbus-tcp".into()
+                ),
+                (
+                    path_of(&["io", "drivers", "driver"]),
+                    at(headings, "'mqtt'"),
+                    "mqtt".into()
+                ),
+            ],
+            list_headings: vec![
+                (path_of(&["io", "drivers"]), 0),
+                (
+                    path_of(&["io", "drivers"]),
+                    at(headings, "[[io.drivers]]\ndriver")
+                ),
+            ],
+            inline_entries: vec![],
+        }
+    );
+    let inline =
+        "[io]\ndrivers = [{ name = \"loopback\" }, { driver = \"gpio\", params = {} }, \"x\"]\n";
+    assert_eq!(
+        read(inline, 0).1,
+        Entries {
+            strings: vec![
+                (
+                    path_of(&["io", "drivers", "name"]),
+                    at(inline, "\"loopback"),
+                    "loopback".into()
+                ),
+                (
+                    path_of(&["io", "drivers", "driver"]),
+                    at(inline, "\"gpio"),
+                    "gpio".into()
+                ),
+            ],
+            list_headings: vec![],
+            inline_entries: vec![
+                (
+                    path_of(&["io", "drivers"]),
+                    at(inline, "{ name")..at(inline, ", { driver")
+                ),
+                (
+                    path_of(&["io", "drivers"]),
+                    at(inline, "{ driver")..at(inline, ", \"x\"")
+                ),
+            ],
+        }
     );
 }

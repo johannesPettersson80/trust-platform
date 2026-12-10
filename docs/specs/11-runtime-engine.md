@@ -938,9 +938,11 @@ in-process IEC arithmetic, `IS_VALID`, subnormal, or signed-zero semantics.
   `[addr]:port` literal, port 1 to 65535; a chip whose network is IPv4 refuses
   an IPv6 server), `unit_id` (default 1), `input_start` and `output_start`
   (default 0), `timeout_ms` (default 500, at least 1), `on_error`,
-  `input_function`, `output_function`, `input_points` and `output_points`. An
-  unknown key is refused, as for every driver of §6.5, with the key and the
-  reason (`modbus-tcp: <key>: <reason>`).
+  `input_function`, `output_function`, `input_points` and `output_points`, and
+  the optional `vendor_name`, `product_code` and `revision` that the project
+  expects of the device ("Compare with the project" below). An unknown key is
+  refused, as for every driver of §6.5, with the key and the reason
+  (`modbus-tcp: <key>: <reason>`).
 - One set of rules, shared by every runtime, checks these parameters; a runtime
   refuses the driver with the first refusal. A connection form (`comm.apply`)
   marks every key that a rule refuses at once, each with that refusal, in the
@@ -960,6 +962,18 @@ in-process IEC arithmetic, `IS_VALID`, subnormal, or signed-zero semantics.
 - Optional `input_points` and `output_points` map individual coil/register
   addresses to process-image offsets with `bool`, `u16`, `i16`, `u32`, `i32`,
   or `f32` types, linear `scale`/`offset`, and Modbus `byte_order`/`word_order`.
+- A point's keys: `address` (required: its coil, discrete input or first
+  register, 0 to 65535; a 32-bit point takes two registers, so at most 65534),
+  `image_offset` (required: the image byte where its value starts), `image_bit`
+  (the bit of a `bool` point in its byte, 0 to 7, default 0), `function` (one
+  of its direction's functions, default the driver's `input_function` or
+  `output_function`), `data_type` (default `bool` for a coil or a discrete
+  input and `u16` for a register; `boolean` and `coil` name `bool`, `uint16`
+  and `word` name `u16`, `int16` and `int` name `i16`, `uint32` and `dword`
+  name `u32`, `int32` and `dint` name `i32`, and `real` and `float` name
+  `f32`), `scale` (default 1), `offset` (default 0), and `byte_order` and
+  `word_order` (`big` or `little`, default `big`). The points of one list share
+  no address of one Modbus table and no bit of the image.
 - Register payloads are big‑endian (high byte first).
 - Coil payloads are Modbus-packed with the first process-image bit in the
   least-significant bit of the first byte.
@@ -967,6 +981,9 @@ in-process IEC arithmetic, `IS_VALID`, subnormal, or signed-zero semantics.
   little-endian bytes after scaling so `%IW`/`%ID` bindings read the same value
   that the map produced.
 - Register quantity is derived from the process image size (`ceil(bytes / 2)`).
+  Without points, `write_single_register` writes only the image's first two
+  bytes to the register at `output_start`, and `write_single_coil` only its
+  first bit to the coil there.
 - The protocol is one implementation on every runtime, the `trust-modbus` crate
   (Modbus Application Protocol V1.1b3, Modbus Messaging on TCP/IP V1.0b and
   Modbus over Serial Line V1.02; checklist S7 and S9). A request keeps the

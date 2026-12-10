@@ -133,6 +133,65 @@ fn an_io_toml_is_described_from_its_own_settings_and_reference() {
     assert_eq!(hover.range, Some(range(1, 0, 6)));
 }
 
+/// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
+/// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
+/// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's
+/// settings without a hover, or one entry's driver describing another entry's settings.
+#[test]
+fn a_drivers_setting_in_io_toml_is_described_by_its_entrys_driver() {
+    let documents = ConfigDocuments::default();
+    let text = "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { unit_id = 2 }\n\n\
+                [[io.drivers]]\nname = \"loopback\"\nparams = { unit_id = 3 }\n";
+    assert!(opened(&documents, "/io.toml", text));
+    let hover = documents
+        .hover(&uri("/io.toml"), Position::new(2, 12))
+        .expect("a hover on the Modbus/TCP driver's `unit_id`");
+    let HoverContents::Markup(markup) = hover.contents else {
+        panic!("a Markdown hover");
+    };
+    assert!(
+        markup.value.starts_with(
+            "**`io.drivers[].params.unit_id`** · whole number · optional\n\n\
+             The unit identifier that every request carries"
+        ),
+        "{}",
+        markup.value
+    );
+    assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
+    assert_eq!(hover.range, Some(range(2, 11, 18)));
+    assert_eq!(
+        documents.hover(&uri("/io.toml"), Position::new(6, 12)),
+        None
+    );
+}
+
+/// A point's setting in a list of sections below the single driver's `params` is named below the
+/// list and described by the driver, with whether a point must give it. Wrong behaviour caught: a
+/// point's `image_offset` in `[[io.params.input_points]]` without a hover, named without the `[]`
+/// of its list, or shown as optional although a point without it is refused.
+#[test]
+fn a_points_setting_in_a_list_heading_is_described_by_the_driver() {
+    let documents = ConfigDocuments::default();
+    let text = "[io]\ndriver = \"modbus-tcp\"\n\n[[io.params.input_points]]\naddress = 4\n\
+                image_offset = 0\n";
+    assert!(opened(&documents, "/io.toml", text));
+    let hover = documents
+        .hover(&uri("/io.toml"), Position::new(5, 3))
+        .expect("a hover on the point's `image_offset`");
+    let HoverContents::Markup(markup) = hover.contents else {
+        panic!("a Markdown hover");
+    };
+    assert!(
+        markup.value.starts_with(
+            "**`io.params.input_points[].image_offset`** · whole number · required\n\n\
+             The byte of the input image where the point's value starts."
+        ),
+        "{}",
+        markup.value
+    );
+    assert_eq!(hover.range, Some(range(5, 0, 12)));
+}
+
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;
 /// a change that does not fit the text leaves nothing to describe, and a closed document has no
 /// hover. Wrong behaviour caught: a hover that describes the text as it was opened.

@@ -7,20 +7,26 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use super::describe;
+use super::{describe, describe_below, full_name};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(trust_runtime::config::io_toml_schema);
 
-/// The hover of `path` as its reader sees it: its paragraphs, each with its line breaks read as
-/// spaces, as Markdown shows them.
+fn names(path: &[&str]) -> Vec<String> {
+    path.iter().map(|part| (*part).to_owned()).collect()
+}
+
+/// A hover as its reader sees it: its paragraphs, each with its line breaks read as spaces, as
+/// Markdown shows them.
+fn paragraphs(hover: String) -> Vec<String> {
+    hover
+        .split("\n\n")
+        .map(|paragraph| paragraph.split('\n').collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+/// The hover of `path` in `io.toml`.
 fn hover(path: &[&str]) -> Option<Vec<String>> {
-    let path: Vec<String> = path.iter().map(|part| (*part).to_owned()).collect();
-    describe(&SCHEMA, &path).map(|hover| {
-        hover
-            .split("\n\n")
-            .map(|paragraph| paragraph.split('\n').collect::<Vec<_>>().join(" "))
-            .collect()
-    })
+    describe(&SCHEMA, &names(path)).map(paragraphs)
 }
 
 fn shows(lines: &[&str]) -> Option<Vec<String>> {
@@ -153,4 +159,59 @@ fn a_key_that_io_toml_does_not_list_has_no_hover() {
     assert_eq!(hover(&["io", "safe_state", "line"]), None);
     assert_eq!(hover(&["io", "drivr"]), None);
     assert_eq!(hover(&["runtime"]), None);
+}
+
+/// A driver's setting is named below the `params` that holds it, as the hover names `params`, and
+/// described by the driver: the Modbus/TCP driver's `unit_id` in an entry of the drivers, its
+/// `address` in the single-driver form, and a point's `scale` and `offset` below their list, each
+/// with the scaling of its direction. Wrong behaviour caught: a driver's setting named as if it
+/// stood at the file's root, a point's setting without the `[]` of its list, or an output point
+/// described with the input's scaling.
+#[test]
+fn a_drivers_setting_is_named_below_its_params_and_described_by_the_driver() {
+    let modbus = trust_runtime::config::io_driver_settings_schema("modbus-tcp")
+        .expect("the Modbus/TCP driver's settings");
+    assert_eq!(
+        full_name(&SCHEMA, &names(&["io", "drivers", "params"])).as_deref(),
+        Some("io.drivers[].params")
+    );
+    assert_eq!(
+        full_name(&SCHEMA, &names(&["io", "params"])).as_deref(),
+        Some("io.params")
+    );
+    let below =
+        |path: &[&str], parent: &str| describe_below(&modbus, &names(path), parent).map(paragraphs);
+    assert_eq!(
+        below(&["unit_id"], "io.drivers[].params"),
+        shows(&[
+            "**`io.drivers[].params.unit_id`** · whole number · optional",
+            "The unit identifier that every request carries, 0 to 255. Absent: 1.",
+        ])
+    );
+    assert_eq!(
+        below(&["address"], "io.params"),
+        shows(&[
+            "**`io.params.address`** · text · required",
+            "The Modbus TCP server's IP address and port: an IPv4 address such as \
+             `192.168.1.10:502`, or an IPv6 address in brackets such as `[fd00::10]:502`. The \
+             port is 1 to 65535; 502 is the port of Modbus.",
+        ])
+    );
+    assert_eq!(
+        below(&["input_points", "scale"], "io.params"),
+        shows(&[
+            "**`io.params.input_points[].scale`** · number · optional",
+            "The factor of the point's value: the image holds the device's value × `scale` + \
+             `offset`. Finite and not 0, and not for a `bool` point. Absent: 1.",
+        ])
+    );
+    assert_eq!(
+        below(&["output_points", "offset"], "io.drivers[].params"),
+        shows(&[
+            "**`io.drivers[].params.output_points[].offset`** · number · optional",
+            "The offset of the point's value: the device gets (the image's value − `offset`) / \
+             `scale`. Finite, and not for a `bool` point. Absent: 0.",
+        ])
+    );
+    assert_eq!(below(&["unit"], "io.params"), None);
 }

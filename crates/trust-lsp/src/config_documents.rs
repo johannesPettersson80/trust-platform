@@ -4,6 +4,7 @@
 //! (specification 14 §6.6.12).
 
 mod describe;
+mod io_drivers;
 mod key_path;
 
 use std::sync::LazyLock;
@@ -18,6 +19,7 @@ use tower_lsp::lsp_types::{
 use tracing::warn;
 
 use crate::document_text::{DocumentPosition, LineIndex};
+use key_path::{Entries, NamedKey};
 
 /// A configuration file that the server describes.
 struct ConfigFile {
@@ -27,6 +29,16 @@ struct ConfigFile {
     schema: LazyLock<Value>,
     /// The file's page of the configuration reference.
     reference: &'static str,
+    /// For a key inside a table whose keys the file's schema leaves open, and which another
+    /// setting of the document describes: how many of the key's names reach that table, and the
+    /// table's schema. In `io.toml`, a driver's `params`, described by the driver that the entry
+    /// names.
+    settings_below: fn(&NamedKey, &Entries) -> Option<(usize, Value)>,
+}
+
+/// No key of the file is described by another setting of the document.
+fn no_settings_below(_key: &NamedKey, _entries: &Entries) -> Option<(usize, Value)> {
+    None
 }
 
 static FILES: [ConfigFile; 2] = [
@@ -35,12 +47,14 @@ static FILES: [ConfigFile; 2] = [
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
+        settings_below: no_settings_below,
     },
     ConfigFile {
         name: "io.toml",
         schema: LazyLock::new(trust_runtime::config::io_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
+        settings_below: io_drivers::settings_below,
     },
 ];
 
@@ -154,8 +168,15 @@ impl ConfigDocuments {
             line: position.line,
             character: position.character,
         })?;
-        let key = key_path::key_at(text, offset)?;
-        let description = describe::describe(&file.schema, &key.path)?;
+        let (key, entries) = key_path::read(text, offset);
+        let key = key?;
+        let description = match (file.settings_below)(&key, &entries) {
+            Some((parent, schema)) => {
+                let name = describe::full_name(&file.schema, &key.path[..parent])?;
+                describe::describe_below(&schema, &key.path[parent..], &name)?
+            }
+            None => describe::describe(&file.schema, &key.path)?,
+        };
         let (start_line, start_character) = lines.offset_to_line_col(key.start);
         let (end_line, end_character) = lines.offset_to_line_col(key.end);
         Some(Hover {
