@@ -498,7 +498,7 @@ pub(super) fn opcua_client_fields() -> Vec<CommFieldSchema> {
             "json_array",
             json!([]),
             false,
-            "OPC UA client connection entries. Enabling the client requires at least one connection with selected nodes.",
+            "OPC UA client connection entries. Enabling the client requires at least one connection with selected nodes. A connection's saved user name and password are not shown here; left out, they are kept while its name and server stay the same, and its password while its security does too.",
         ),
     ]
 }
