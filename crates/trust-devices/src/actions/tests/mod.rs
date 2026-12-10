@@ -5,6 +5,7 @@ mod ads_tags;
 mod config;
 mod identify;
 mod identity;
+mod live_add;
 mod plans;
 mod runtimes;
 mod shown;
