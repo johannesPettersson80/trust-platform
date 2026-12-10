@@ -1515,10 +1515,11 @@ README that passes fails the check until it is taken off the list.
   the server neither its user name nor its password, of which the topology gives
   only `username_set`. A Save or Enable keeps each of the two that its fields
   leave empty, so that a new password alone changes only the password, and
-  `Remove saved login` saves the server without the saved login (specification
-  11, communication apply mutation). (10 December 2026, checklist G570: a Save
-  of the form deleted the saved login, or was refused until the user typed it
-  again.)
+  `Remove saved login` saves the server without the saved login, which a server
+  without anonymous access allows only with a new user name and password
+  (specification 11, communication apply mutation). (10 December 2026, checklist
+  G570: a Save of the form deleted the saved login, or was refused until the
+  user typed it again.)
 - Within the tested canonical taxonomy, `Devices and I/O` orders Modbus TCP
   before GPIO; client choices belong to `Read tags from another PLC or
   server`, server choices belong to `Share truST values`, MQTT belongs to

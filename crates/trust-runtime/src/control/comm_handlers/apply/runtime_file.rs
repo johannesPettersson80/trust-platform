@@ -79,30 +79,16 @@ pub(super) fn apply_runtime_protocol(
             )
         }
     };
-    // The OPC UA server keeps the stored login that its form never holds, before the request's
-    // checks (specification 11, communication apply mutation).
-    if protocol == "opcua"
-        && !matches!(
-            request.action,
-            CommApplyAction::Remove | CommApplyAction::Disable
-        )
-        && let Err(error) = kept_login::keep_stored_login(&mut params, &doc)
-    {
-        return blocked_response(
-            protocol,
-            String::new(),
-            request.action,
-            vec![error],
-            Some(runtime_path.display().to_string()),
-            None,
-        );
-    }
-
     let mut field_errors = Vec::new();
     if !matches!(
         request.action,
         CommApplyAction::Remove | CommApplyAction::Disable
     ) {
+        // The OPC UA server keeps the stored login that its form never holds, before the
+        // request's checks (specification 11, communication apply mutation).
+        if protocol == "opcua" {
+            field_errors.extend(kept_login::keep_stored_login(&mut params, &doc));
+        }
         field_errors.extend(validate_runtime_protocol_fields(protocol.as_str(), &params));
     }
     if !field_errors.is_empty() {

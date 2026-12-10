@@ -144,18 +144,24 @@ fn refusal((field, message): (&str, &str)) -> Vec<(String, String)> {
     vec![(field.to_owned(), message.to_owned())]
 }
 
-/// A Save or Enable (an upsert) and an edit of the OPC UA server's form, whose user name and
-/// password fields are empty since the form never shows a saved login, keep the stored login with
-/// anonymous access off and on; a dry run and a validation of that form pass and write nothing;
-/// no answer gives the password (specification 11, communication apply mutation). Wrong
-/// behaviour caught: the login deleted where anonymous access is on, and the Save refused with
-/// `Enable anonymous access for testing or set username/password.` where it is off (until
-/// checklist G570).
+/// Whether `answer` gives no value of the stored login [`STORED`].
+fn gives_no_stored_login(answer: &Value) -> bool {
+    let text = answer.to_string();
+    !text.contains(STORED.0) && !text.contains(STORED.1)
+}
+
+/// A Save or Enable (an upsert), an edit and an add of the OPC UA server's form, whose user name
+/// and password fields are empty since the form never shows a saved login, keep the stored login
+/// with anonymous access off and on; a dry run and a validation of that form pass and write
+/// nothing; no answer gives a value of the login (specification 11, communication apply
+/// mutation). Wrong behaviour caught: the login deleted where anonymous access is on, and the Save
+/// refused with `Enable anonymous access for testing or set username/password.` where it is off
+/// (until checklist G570).
 #[test]
 fn a_save_of_the_opcua_servers_form_keeps_its_stored_login() {
     for anonymous in [false, true] {
         let project = Project::new("keeps", anonymous, Some(STORED));
-        for (action, interval) in [("upsert", 500), ("edit", 750)] {
+        for (action, interval) in [("upsert", 500), ("edit", 750), ("add", 800)] {
             let saved = project.apply(
                 action,
                 form(anonymous, interval, ("", ""), json!(false)),
@@ -163,7 +169,7 @@ fn a_save_of_the_opcua_servers_form_keeps_its_stored_login() {
             );
             assert_eq!(saved["applied"], json!(true), "{saved}");
             assert_eq!(project.server(), written(anonymous, interval, Some(STORED)));
-            assert!(!saved.to_string().contains("s3cret"), "{saved}");
+            assert!(gives_no_stored_login(&saved), "{saved}");
         }
         let before = project.runtime_toml();
         for (action, dry_run) in [("upsert", true), ("validate", false)] {
@@ -173,8 +179,13 @@ fn a_save_of_the_opcua_servers_form_keeps_its_stored_login() {
                 dry_run,
             );
             assert_eq!(checked["applied"], json!(false), "{checked}");
+            assert_eq!(
+                checked["lifecycle_effect"],
+                json!("validate_only"),
+                "{checked}"
+            );
             assert_eq!(refusals(&checked), Vec::new(), "{checked}");
-            assert!(!checked.to_string().contains("s3cret"), "{checked}");
+            assert!(gives_no_stored_login(&checked), "{checked}");
         }
         assert_eq!(project.runtime_toml(), before);
     }
@@ -206,10 +217,11 @@ fn a_login_value_that_the_form_gives_replaces_only_itself() {
 /// `Remove saved login` saves the server without its stored login: with anonymous access on the
 /// section keeps no login; with it off, a request without a new login is refused and writes
 /// nothing, and one with a new login writes only that login. A `remove_login` that is no boolean
-/// is refused and writes nothing (specification 11, communication apply mutation). Wrong
+/// is refused and writes nothing, beside the request's other field errors, which are those of the
+/// request with the stored login kept (specification 11, communication apply mutation). Wrong
 /// behaviour caught: a login that cannot be removed from the form, a stored login written beside
-/// the removal, and `remove_login` written into `runtime.toml`, which the runtime then refuses to
-/// load.
+/// the removal, `remove_login` written into `runtime.toml`, which the runtime then refuses to
+/// load, and a refused `remove_login` that hides the request's other field errors.
 #[test]
 fn remove_saved_login_saves_the_server_without_it() {
     let anonymous = Project::new("remove-anonymous", true, Some(STORED));
@@ -229,8 +241,20 @@ fn remove_saved_login_saves_the_server_without_it() {
         let refused = secured.apply("upsert", form(false, 250, ("", ""), remove_login), false);
         assert_eq!(refused["applied"], json!(false), "{refused}");
         assert_eq!(refusals(&refused), expected, "{refused}");
-        assert!(!refused.to_string().contains("s3cret"), "{refused}");
+        assert!(gives_no_stored_login(&refused), "{refused}");
     }
+    let mut misnamed = form(false, 250, ("", ""), json!("yes"));
+    misnamed["endpoint_path"] = json!("opcua");
+    let refused = secured.apply("upsert", misnamed, false);
+    assert_eq!(
+        refusals(&refused),
+        [
+            refusal(("remove_login", "Choose whether to remove the saved login.")),
+            refusal(("endpoint_path", "Endpoint path must start with '/'.")),
+        ]
+        .concat(),
+        "{refused}"
+    );
     assert_eq!(secured.runtime_toml(), before);
 
     let replaced = secured.apply(
@@ -257,4 +281,35 @@ fn a_server_without_a_stored_login_keeps_none() {
     let saved = project.apply("upsert", form(true, 250, ("", ""), json!(false)), false);
     assert_eq!(saved["applied"], json!(true), "{saved}");
     assert_eq!(project.server(), written(true, 250, None));
+}
+
+/// A stored login whose values are blank is no login, which the runtime refuses to load, so a Save
+/// with anonymous access on writes the server without it (specification 11, communication apply
+/// mutation). Wrong behaviour caught: the blank values kept, so that the Save, which repaired such
+/// a file before checklist G570, is refused with `runtime.opcua.username must not be empty`.
+#[test]
+fn a_stored_login_that_is_blank_is_not_kept() {
+    let project = Project::new("blank", true, Some(("", "")));
+    let saved = project.apply("upsert", form(true, 250, ("", ""), json!(false)), false);
+    assert_eq!(saved["applied"], json!(true), "{saved}");
+    assert_eq!(project.server(), written(true, 250, None));
+}
+
+/// A disable changes only `enabled` and a remove deletes the server's section; neither reads a
+/// parameter, `remove_login` among them, so a disable keeps the stored login and a `remove_login`
+/// that is no boolean refuses neither (specification 11, communication apply mutation). Wrong
+/// behaviour caught: a disable that deletes the stored login, or that refuses the form's values.
+#[test]
+fn a_disable_and_a_remove_read_no_parameter() {
+    let project = Project::new("disable", false, Some(STORED));
+    let disabled = project.apply("disable", form(false, 250, ("", ""), json!("yes")), false);
+    assert_eq!(disabled["applied"], json!(true), "{disabled}");
+    let mut expected = written(false, 250, Some(STORED));
+    expected.insert("enabled".to_owned(), false.into());
+    assert_eq!(project.server(), expected);
+
+    let removed = project.apply("remove", form(false, 250, ("", ""), json!("yes")), false);
+    assert_eq!(removed["applied"], json!(true), "{removed}");
+    let parsed: toml::Table = toml::from_str(&project.runtime_toml()).expect("runtime.toml parses");
+    assert!(parsed["runtime"].get("opcua").is_none(), "{parsed}");
 }

@@ -16,27 +16,29 @@ const LOGIN: [&str; 2] = ["username", "password"];
 
 /// Puts in `params`, the parameters of the OPC UA server that a request writes, each value of the
 /// login that `doc`, the stored `runtime.toml`, holds for the server where `params` leave it out or
-/// blank, unless `params` set `remove_login`, which this takes out of `params`.
+/// blank, unless `params` set `remove_login`, which this takes out of `params`. A stored value that
+/// is blank is no login, which the runtime refuses to load, so it is not kept.
 ///
-/// # Errors
-///
-/// The field error of a `remove_login` that is no boolean.
+/// Returns the field error of a `remove_login` that is no boolean, which the request reports beside
+/// its other field errors; the stored login is then kept, as without a `remove_login`, so that the
+/// other errors are the request's own.
 pub(super) fn keep_stored_login(
     params: &mut toml::map::Map<String, toml::Value>,
     doc: &DocumentMut,
-) -> Result<(), CommFieldError> {
-    let remove = match params.remove(REMOVE_LOGIN) {
-        None => false,
-        Some(toml::Value::Boolean(remove)) => remove,
-        Some(_) => {
-            return Err(field_error(
+) -> Option<CommFieldError> {
+    let (remove, refused) = match params.remove(REMOVE_LOGIN) {
+        None => (false, None),
+        Some(toml::Value::Boolean(remove)) => (remove, None),
+        Some(_) => (
+            false,
+            Some(field_error(
                 REMOVE_LOGIN,
                 "Choose whether to remove the saved login.",
-            ));
-        }
+            )),
+        ),
     };
     if remove {
-        return Ok(());
+        return refused;
     }
     let stored = doc
         .get("runtime")
@@ -53,11 +55,12 @@ pub(super) fn keep_stored_login(
         if let Some(value) = stored
             .and_then(|section| section.get(key))
             .and_then(Item::as_str)
+            .filter(|value| !value.trim().is_empty())
         {
             params.insert(key.to_owned(), toml::Value::String(value.to_owned()));
         }
     }
-    Ok(())
+    refused
 }
 
 #[cfg(test)]

@@ -44,7 +44,8 @@ config), and the draft becomes a real endpoint node. If the runtime is running, 
 
 The OPC UA server's form never shows the user name and password that the project saves for the
 server. Leave both fields empty and **Save** keeps the saved login; type a new value to replace it,
-or tick **Remove saved login** to save the server without it.
+or tick **Remove saved login** to save the server without it. A server without anonymous access
+needs a login, so it then takes a new user name and password.
 
 ## Discover and browse
 
