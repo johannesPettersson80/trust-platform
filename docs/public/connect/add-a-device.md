@@ -47,6 +47,13 @@ server. Leave both fields empty and **Save** keeps the saved login; type a new v
 or tick **Remove saved login** to save the server without it. A server without anonymous access
 needs a login, so it then takes a new user name and password.
 
+The OPC UA client's form shows each connection without the user name and password that the
+project saves for it: `auth` says whether it signs in with a user name, and `username_set` whether
+one is saved. **Save** keeps a connection's saved login while the connection keeps its `name` and
+its server (`endpoint_url`); give a new `username` or `password` in the connection to replace it.
+A connection that you move to another server, or rename, needs its login again, so that a saved
+login is never sent to a server it was not saved for.
+
 ## Discover and browse
 
 Some protocols can find devices for you, instead of typing addresses:

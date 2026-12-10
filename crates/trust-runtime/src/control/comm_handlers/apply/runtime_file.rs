@@ -20,6 +20,9 @@ mod expose;
 #[path = "runtime_file/kept_login.rs"]
 mod kept_login;
 
+#[path = "runtime_file/client_connections.rs"]
+mod client_connections;
+
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(
@@ -268,6 +271,23 @@ fn apply_opcua_client_protocol(
         "config_path".to_string(),
         toml::Value::String(normalized_config_path),
     );
+    // The connections as the client file holds them, with each stored login that the topology
+    // never gives, from the file that runtime.toml names (specification 11, communication apply
+    // mutation).
+    let stored = path_policy::project_sidecar_path(
+        project_root,
+        existing_config_path
+            .as_deref()
+            .unwrap_or("opcua_client.toml"),
+    )
+    .ok()
+    .and_then(|path| std::fs::read_to_string(path).ok());
+    if let Some(connections) = params
+        .get_mut("connections")
+        .and_then(toml::Value::as_array_mut)
+    {
+        client_connections::as_file_connections(connections, stored.as_deref());
+    }
     let connections = params.get("connections");
     let mut field_errors = Vec::new();
     if enabled

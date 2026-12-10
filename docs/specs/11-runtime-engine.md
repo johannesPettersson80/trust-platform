@@ -5467,6 +5467,26 @@ checklist G570: a Save of any field of the OPC UA server's form deleted its
 stored login where anonymous access was on, and was refused where it was off
 until the user typed the login again.)
 
+A request for the OPC UA client (`opcua_client`) that gives `connections` writes
+each connection as the fleet topology gives it, without the facts that the
+topology derives for it: the connection's `username_set`, and a point's
+`writable` that follows the point's `access` (`false` for `read`, `true` for
+`write` and `read_write`). A `writable` that contradicts its `access` stays, and
+the client file refuses the point, as it refuses a point that gives both. A
+connection whose `auth` is `username` and that leaves its `username` or
+`password` out or blank keeps the value stored for the connection with the same
+`name` in the client file that `runtime.toml` names, while the request keeps
+that connection's `endpoint_url`; the stored password is kept only beside the
+stored user name. The topology gives of a connection's login only its authentication class and
+whether a user name is set, so a form that shows the client never holds it, and
+a stored login is never sent to a server other than the one that it was saved
+for. A value that is not kept stays missing, and the client file refuses the
+connection that lacks it (`OPC UA connection '<name>' username is required`, or
+its password). No answer gives a kept value. (10 December 2026, checklist G584
+and G570: a Save of the OPC UA client's form was refused with ``unknown field
+`username_set` ``, and without that fact until the user typed each connection's
+login again.)
+
 A request that selects an `io.toml` instance by its ID may also name the
 parameters that its caller showed of that instance, `expected_params`: an
 object, the instance's parameters as the fleet topology reports them, each
