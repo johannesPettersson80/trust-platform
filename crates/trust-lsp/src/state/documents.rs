@@ -498,6 +498,10 @@ pub(super) fn ensure_document(state: &ServerState, uri: &Url) -> Option<Document
     if let Some(doc) = get_document(state, uri) {
         return Some(doc);
     }
+    // A configuration document is never read as Structured Text (specification 14 §6.6.12).
+    if crate::config_documents::is_config_document(uri) {
+        return None;
+    }
     let path = uri_to_path(uri)?;
     let content = std::fs::read_to_string(&path).ok()?;
     index_document(state, uri.clone(), content);

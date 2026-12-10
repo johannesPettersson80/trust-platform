@@ -1,0 +1,192 @@
+//! The configuration documents that the server keeps apart from the sources, and their hover
+//! (specification 14 §6.6.12; specification 25 §12.2).
+
+use rustc_hash::FxHashSet;
+use serde_json::{json, Value};
+use tower_lsp::lsp_types::{
+    DidChangeTextDocumentParams, HoverContents, Position, Range, TextDocumentContentChangeEvent,
+    TextDocumentItem, Url, VersionedTextDocumentIdentifier,
+};
+
+use super::{is_config_document, registrations, ConfigDocuments};
+
+const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.github.io/\
+                         trust-platform/reference/config/runtime-toml/)";
+
+/// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
+/// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
+const DOCUMENT: &str = "[runtime.mesh]\n\
+                        connect = [\"tcp/10.0.0.2:5200\"]\n\
+                        \n\
+                        [runtime.observability]\n\
+                        alerts = [{ name = \"Värme hög\", variable = \"P1.Temp\", \
+                        above = 80.0 }]\n";
+
+fn uri(path: &str) -> Url {
+    Url::parse(&format!("file:///plant{path}")).expect("a file URI")
+}
+
+fn opened(documents: &ConfigDocuments, path: &str, text: &str) -> bool {
+    documents.open(&TextDocumentItem {
+        uri: uri(path),
+        language_id: "toml".into(),
+        version: 1,
+        text: text.into(),
+    })
+}
+
+/// The hover at `line`, `character` of the document at `path`: its first line, whether it ends
+/// with the reference link, and its range.
+fn hover_at(
+    documents: &ConfigDocuments,
+    path: &str,
+    line: u32,
+    character: u32,
+) -> Option<(String, bool, Range)> {
+    let hover = documents.hover(&uri(path), Position::new(line, character))?;
+    let HoverContents::Markup(markup) = hover.contents else {
+        panic!("a Markdown hover");
+    };
+    let first = markup.value.lines().next().unwrap_or_default().to_owned();
+    Some((first, markup.value.ends_with(REFERENCE), hover.range?))
+}
+
+fn range(line: u32, start: u32, end: u32) -> Range {
+    Range::new(Position::new(line, start), Position::new(line, end))
+}
+
+/// A document is a configuration document by its file name, `runtime.toml`, in any folder; a
+/// source, a copy with another name and a file inside a folder of that name are not. Wrong
+/// behaviour caught: a Structured Text source taken from the analysis, or `runtime.toml.bak`
+/// described as if the runtime read it.
+#[test]
+fn a_configuration_document_is_told_by_its_file_name() {
+    assert!(is_config_document(&uri("/runtime.toml")));
+    assert!(is_config_document(&uri("/line%202/runtime.toml")));
+    assert!(!is_config_document(&uri("/src/Main.st")));
+    assert!(!is_config_document(&uri("/runtime.toml.bak")));
+    assert!(!is_config_document(&uri("/runtime.toml/Main.st")));
+    assert!(!is_config_document(
+        &Url::parse("untitled:Untitled-1").expect("a URI")
+    ));
+}
+
+/// The hover of a key gives the key's description, ends with the link to the file's reference
+/// page, and covers the key's own characters, counted in UTF-16 as the client counts them, also
+/// after letters that take more bytes. Wrong behaviour caught: a byte offset used as a column, so
+/// that the hover misses the key or highlights the wrong characters.
+#[test]
+fn a_hover_describes_the_key_links_the_reference_and_covers_the_key() {
+    let documents = ConfigDocuments::default();
+    assert!(opened(&documents, "/runtime.toml", DOCUMENT));
+    assert_eq!(
+        hover_at(&documents, "/runtime.toml", 1, 3),
+        Some((
+            "**`runtime.mesh.connect`** · list of texts · optional".into(),
+            true,
+            range(1, 0, 7)
+        ))
+    );
+    assert_eq!(
+        hover_at(&documents, "/runtime.toml", 4, 32),
+        Some((
+            "**`runtime.observability.alerts[].variable`** · text · required".into(),
+            true,
+            range(4, 32, 40)
+        ))
+    );
+    assert_eq!(hover_at(&documents, "/runtime.toml", 4, 31), None);
+    assert_eq!(hover_at(&documents, "/runtime.toml", 1, 12), None);
+}
+
+/// The client's changes reach the kept text, so a key typed after the document opened has a hover;
+/// a change that does not fit the text leaves nothing to describe, and a closed document has no
+/// hover. Wrong behaviour caught: a hover that describes the text as it was opened.
+#[test]
+fn changes_and_close_reach_the_hover() {
+    let documents = ConfigDocuments::default();
+    assert!(opened(&documents, "/runtime.toml", DOCUMENT));
+    let change = |range: Option<Range>, text: &str| DidChangeTextDocumentParams {
+        text_document: VersionedTextDocumentIdentifier {
+            uri: uri("/runtime.toml"),
+            version: 2,
+        },
+        content_changes: vec![TextDocumentContentChangeEvent {
+            range,
+            range_length: None,
+            text: text.into(),
+        }],
+    };
+    assert!(documents.change(&change(Some(range(1, 0, 0)), "enabled = true\n")));
+    assert_eq!(
+        hover_at(&documents, "/runtime.toml", 1, 0).map(|hover| hover.0),
+        Some("**`runtime.mesh.enabled`** · `true` or `false` · optional".into())
+    );
+    assert_eq!(
+        hover_at(&documents, "/runtime.toml", 2, 0).map(|hover| hover.0),
+        Some("**`runtime.mesh.connect`** · list of texts · optional".into())
+    );
+    assert!(documents.change(&change(Some(range(40, 0, 0)), "x")));
+    assert_eq!(hover_at(&documents, "/runtime.toml", 2, 0), None);
+
+    assert!(opened(&documents, "/runtime.toml", DOCUMENT));
+    assert!(documents.close(&uri("/runtime.toml")));
+    assert_eq!(hover_at(&documents, "/runtime.toml", 1, 0), None);
+}
+
+/// A Structured Text source is left to the sources: the store does not take it, keeps no text of
+/// it, and gives it no hover. Wrong behaviour caught: every document routed away from the analysis.
+#[test]
+fn a_source_is_left_to_the_sources() {
+    let documents = ConfigDocuments::default();
+    assert!(!opened(&documents, "/src/Main.st", "connect = 1\n"));
+    assert_eq!(hover_at(&documents, "/src/Main.st", 0, 0), None);
+    assert!(!documents.close(&uri("/src/Main.st")));
+}
+
+/// The server asks the client for what it serves on the configuration documents and for nothing
+/// else: the opening, changes and closing of each `runtime.toml`, its changes sent as incremental
+/// edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and hover on it, each
+/// under its own registration. Wrong behaviour caught: a `runtime.toml` that the client never
+/// sends, or one for which truST also offers formatting that does nothing, beside another
+/// extension's formatter.
+#[test]
+fn the_server_registers_the_documents_and_their_hover_only() {
+    let selector = json!([{ "scheme": "file", "pattern": "**/runtime.toml" }]);
+    let registrations = registrations();
+    let requested: Vec<(&str, Option<&Value>)> = registrations
+        .iter()
+        .map(|registration| {
+            (
+                registration.method.as_str(),
+                registration.register_options.as_ref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        requested,
+        [
+            (
+                "textDocument/didOpen",
+                Some(&json!({ "documentSelector": selector }))
+            ),
+            (
+                "textDocument/didChange",
+                Some(&json!({ "documentSelector": selector, "syncKind": 2 }))
+            ),
+            (
+                "textDocument/didClose",
+                Some(&json!({ "documentSelector": selector }))
+            ),
+            (
+                "textDocument/hover",
+                Some(&json!({ "documentSelector": selector }))
+            ),
+        ]
+    );
+    let ids: FxHashSet<&str> = registrations
+        .iter()
+        .map(|registration| registration.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), registrations.len());
+}

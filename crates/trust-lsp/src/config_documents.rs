@@ -1,0 +1,171 @@
+//! The project's configuration documents, such as `runtime.toml`. The server tells them by their
+//! file name and keeps them apart from the Structured Text sources: it never reads them as
+//! Structured Text, and it answers hover on them from the settings' own descriptions
+//! (specification 14 §6.6.12).
+
+mod describe;
+mod key_path;
+
+use std::sync::LazyLock;
+
+use parking_lot::RwLock;
+use rustc_hash::FxHashMap;
+use serde_json::{json, Value};
+use tower_lsp::lsp_types::{
+    DidChangeTextDocumentParams, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range,
+    Registration, TextDocumentItem, TextDocumentSyncKind, Url,
+};
+use tracing::warn;
+
+use crate::document_text::{DocumentPosition, LineIndex};
+
+/// A configuration file that the server describes.
+struct ConfigFile {
+    /// The file name that tells the file.
+    name: &'static str,
+    /// The JSON Schema of the file's settings, from the program that reads the file.
+    schema: LazyLock<Value>,
+    /// The file's page of the configuration reference.
+    reference: &'static str,
+}
+
+static FILES: [ConfigFile; 1] = [ConfigFile {
+    name: "runtime.toml",
+    schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
+    reference:
+        "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
+}];
+
+/// The configuration file that `uri` names, by its file name.
+fn file_of(uri: &Url) -> Option<&'static ConfigFile> {
+    let name = uri.path_segments()?.next_back()?;
+    FILES.iter().find(|file| file.name == name)
+}
+
+/// Whether `uri` names a configuration document, which the server never reads as Structured
+/// Text.
+pub(crate) fn is_config_document(uri: &Url) -> bool {
+    file_of(uri).is_some()
+}
+
+/// What the server asks the client for, at the start of the session, about the configuration
+/// documents: their opening, their changes, sent as the sources' are, and their closing, and hover
+/// on them, each for the files by name in any folder. It asks for no other feature, so the client
+/// offers none of truST's others on these files.
+pub(crate) fn registrations() -> Vec<Registration> {
+    let selector: Vec<Value> = FILES
+        .iter()
+        .map(|file| json!({ "scheme": "file", "pattern": format!("**/{}", file.name) }))
+        .collect();
+    let register = |id: &str, method: &str, options: Value| Registration {
+        id: format!("trustlsp-config-documents-{id}"),
+        method: method.to_owned(),
+        register_options: Some(options),
+    };
+    vec![
+        register(
+            "open",
+            "textDocument/didOpen",
+            json!({ "documentSelector": selector }),
+        ),
+        register(
+            "change",
+            "textDocument/didChange",
+            json!({ "documentSelector": selector, "syncKind": TextDocumentSyncKind::INCREMENTAL }),
+        ),
+        register(
+            "close",
+            "textDocument/didClose",
+            json!({ "documentSelector": selector }),
+        ),
+        register(
+            "hover",
+            "textDocument/hover",
+            json!({ "documentSelector": selector }),
+        ),
+    ]
+}
+
+/// The text of each configuration document that the client has open.
+#[derive(Default)]
+pub(crate) struct ConfigDocuments {
+    texts: RwLock<FxHashMap<Url, String>>,
+}
+
+impl ConfigDocuments {
+    /// Keeps the text of a configuration document that opens. `false` for any other document,
+    /// which this store leaves to the Structured Text sources.
+    pub(crate) fn open(&self, document: &TextDocumentItem) -> bool {
+        if !is_config_document(&document.uri) {
+            return false;
+        }
+        self.texts
+            .write()
+            .insert(document.uri.clone(), document.text.clone());
+        true
+    }
+
+    /// Applies the client's changes to a configuration document. `false` for any other document.
+    pub(crate) fn change(&self, params: &DidChangeTextDocumentParams) -> bool {
+        let uri = &params.text_document.uri;
+        if !is_config_document(uri) {
+            return false;
+        }
+        let mut texts = self.texts.write();
+        if let Some(text) = texts.get_mut(uri) {
+            match crate::handlers::apply_content_changes(text, &params.content_changes) {
+                Ok(updated) => *text = updated,
+                Err(error) => {
+                    // A change that does not fit the kept text leaves no text to describe until
+                    // the document opens again.
+                    warn!("Failed to apply changes to {uri}: {error}");
+                    texts.remove(uri);
+                }
+            }
+        }
+        true
+    }
+
+    /// Forgets a configuration document that closes. `false` for any other document.
+    pub(crate) fn close(&self, uri: &Url) -> bool {
+        if !is_config_document(uri) {
+            return false;
+        }
+        self.texts.write().remove(uri);
+        true
+    }
+
+    /// The hover at `position` of an open configuration document: the description of the heading
+    /// or key there, ending with a link to the file's reference page. `None` elsewhere.
+    pub(crate) fn hover(&self, uri: &Url, position: Position) -> Option<Hover> {
+        let file = file_of(uri)?;
+        let texts = self.texts.read();
+        let text = texts.get(uri)?;
+        let lines = LineIndex::new(text);
+        let offset = lines.position_to_offset(DocumentPosition {
+            line: position.line,
+            character: position.character,
+        })?;
+        let key = key_path::key_at(text, offset)?;
+        let description = describe::describe(&file.schema, &key.path)?;
+        let (start_line, start_character) = lines.offset_to_line_col(key.start);
+        let (end_line, end_character) = lines.offset_to_line_col(key.end);
+        Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: format!(
+                    "{description}\n\n[{} reference]({})",
+                    file.name, file.reference
+                ),
+            }),
+            range: Some(Range::new(
+                Position::new(start_line, start_character),
+                Position::new(end_line, end_character),
+            )),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "config_documents/config_documents_tests.rs"]
+mod tests;

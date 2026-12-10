@@ -15,3 +15,9 @@
 The truST extension colours every `.toml` file, so a file reads at a glance: section headings such as
 `[runtime.mesh]` stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each
 have their own colour from your colour theme. `Ctrl+/` (`Cmd+/` on macOS) comments a line in or out with `#`.
+
+Hover over a heading or a setting in `runtime.toml` to see what it is: its full name, the kind of value it
+takes, whether the file must give it, what it does, its default and its allowed values, and a link to the
+file's page here. The descriptions come from the runtime itself, so they match what it reads. A value, a
+comment and a setting that the runtime does not accept, such as a misspelt one, have no hover. truST adds
+nothing else to the file, so another extension's formatting or completion of TOML files works as before.

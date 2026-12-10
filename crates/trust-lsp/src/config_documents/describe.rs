@@ -1,0 +1,154 @@
+//! The hover text of a key in a configuration document: what the file's JSON Schema says about the
+//! section or setting that the key names (specification 25 §12.2).
+
+use serde_json::Value;
+
+/// The most `$ref` and optional-value steps followed from one schema to the one it stands for.
+const MAX_STEPS: usize = 16;
+
+/// The hover of the key `path` in a file whose settings `root` describes, as Markdown: the key's
+/// full name, the kind of value it takes, whether the file must give it, and its description.
+/// `None` where the file accepts no such key, also for a name that the user chooses, such as a
+/// topic in a table of names.
+pub(super) fn describe(root: &Value, path: &[String]) -> Option<String> {
+    let mut name = String::new();
+    let mut found = None;
+    let mut table = root;
+    for part in path {
+        let mut section = resolved(root, table);
+        // The entries of a list of sections, `[[resource.tasks]]` or an array of inline tables,
+        // are named below the list, as the runtime's own messages name them.
+        if found.is_some() && has_type(section, "array") {
+            section = resolved(root, section.get("items")?);
+            name.push_str("[]");
+        }
+        let property = section.get("properties")?.get(part)?;
+        let required = section
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name.as_str() == Some(part.as_str()))
+            });
+        if found.is_some() {
+            name.push('.');
+        }
+        name.push_str(part);
+        found = Some((property, required));
+        table = property;
+    }
+    let (property, required) = found?;
+    let kind = Kind::of(root, property)?;
+    let mut hover = format!(
+        "**`{name}`** · {} · {}",
+        kind.singular(),
+        if required { "required" } else { "optional" }
+    );
+    if let Some(description) = property.get("description").and_then(Value::as_str) {
+        hover.push_str("\n\n");
+        hover.push_str(description);
+    }
+    Some(hover)
+}
+
+/// The kind of value that a setting takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    Text,
+    WholeNumber,
+    Number,
+    Boolean,
+    Section,
+    List(Box<Kind>),
+    /// A table whose keys the user names, such as the mesh's `subscribe`, with values of a kind.
+    Names(Box<Kind>),
+}
+
+impl Kind {
+    fn of(root: &Value, schema: &Value) -> Option<Self> {
+        let schema = resolved(root, schema);
+        let kind = if has_type(schema, "string") {
+            Self::Text
+        } else if has_type(schema, "integer") {
+            Self::WholeNumber
+        } else if has_type(schema, "number") {
+            Self::Number
+        } else if has_type(schema, "boolean") {
+            Self::Boolean
+        } else if has_type(schema, "array") {
+            Self::List(Box::new(Self::of(root, schema.get("items")?)?))
+        } else if schema.get("properties").is_some() {
+            Self::Section
+        } else {
+            let values = schema
+                .get("additionalProperties")
+                .filter(|values| values.is_object())?;
+            Self::Names(Box::new(Self::of(root, values)?))
+        };
+        Some(kind)
+    }
+
+    fn singular(&self) -> String {
+        match self {
+            Self::Text => "text".into(),
+            Self::WholeNumber => "whole number".into(),
+            Self::Number => "number".into(),
+            Self::Boolean => "`true` or `false`".into(),
+            Self::Section => "section".into(),
+            Self::List(item) => format!("list of {}", item.plural()),
+            Self::Names(value) => format!("table of names and {}", value.plural()),
+        }
+    }
+
+    fn plural(&self) -> String {
+        match self {
+            Self::Text => "texts".into(),
+            Self::WholeNumber => "whole numbers".into(),
+            Self::Number => "numbers".into(),
+            Self::Boolean => "`true` or `false` values".into(),
+            Self::Section => "sections".into(),
+            Self::List(item) => format!("lists of {}", item.plural()),
+            Self::Names(value) => format!("tables of names and {}", value.plural()),
+        }
+    }
+}
+
+/// The schema that `schema` stands for: the definition that its `$ref` names, or the one branch of
+/// its `anyOf` that is not null, which is how an optional setting reads.
+fn resolved<'s>(root: &'s Value, mut schema: &'s Value) -> &'s Value {
+    for _ in 0..MAX_STEPS {
+        let next = if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            reference
+                .strip_prefix("#/$defs/")
+                .and_then(|name| root.get("$defs")?.get(name))
+        } else if let Some(branches) = schema.get("anyOf").and_then(Value::as_array) {
+            let mut others = branches.iter().filter(|branch| !has_type(branch, "null"));
+            match (others.next(), others.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        match next {
+            Some(next) => schema = next,
+            None => break,
+        }
+    }
+    schema
+}
+
+/// Whether `schema` allows values of the JSON type `name`, alone or beside others, such as the
+/// `null` of an optional setting.
+fn has_type(schema: &Value, name: &str) -> bool {
+    match schema.get("type") {
+        Some(Value::String(only)) => only == name,
+        Some(Value::Array(types)) => types.iter().any(|kind| kind.as_str() == Some(name)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "describe_tests.rs"]
+mod tests;
