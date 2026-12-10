@@ -14,6 +14,11 @@ use crate::control::comm_handlers::contract::COMM_SCHEMA_VERSION;
 #[path = "runtime_file/path_policy.rs"]
 mod path_policy;
 
+#[path = "runtime_file/expose.rs"]
+mod expose;
+
+pub(super) use expose::{exposes_globals, not_a_server};
+
 pub(super) fn apply_runtime_protocol(
     project_root: Option<&Path>,
     protocol: String,
@@ -55,7 +60,14 @@ pub(super) fn apply_runtime_protocol(
         Ok(doc) => doc,
         Err(response) => return *response,
     };
-    let params = match normalized_params(&request) {
+    // An `expose` adds its names to the stored section in place, and checks the section as it then
+    // stands (`expose::add_names`).
+    let params = if request.action == CommApplyAction::Expose {
+        expose::add_names(&mut doc, protocol.as_str(), &request.params)
+    } else {
+        normalized_params(&request)
+    };
+    let params = match params {
         Ok(params) => params,
         Err(field_errors) => {
             return blocked_response(
@@ -87,18 +99,17 @@ pub(super) fn apply_runtime_protocol(
         );
     }
 
-    match patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action) {
-        Ok(()) => {}
-        Err(error) => {
-            return blocked_response(
-                protocol,
-                String::new(),
-                request.action,
-                vec![error],
-                Some(runtime_path.display().to_string()),
-                None,
-            )
-        }
+    if request.action != CommApplyAction::Expose
+        && let Err(error) = patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action)
+    {
+        return blocked_response(
+            protocol,
+            String::new(),
+            request.action,
+            vec![error],
+            Some(runtime_path.display().to_string()),
+            None,
+        );
     }
 
     let patched = doc.to_string();

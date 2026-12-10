@@ -5418,6 +5418,28 @@ an edit of a disabled instance started it at the runtime's next start, and a
 stored `client_id = ""` was left out, which turned the identifier that the
 broker assigns into the runtime's own.)
 
+An `expose` adds globals to a server's lists and leaves the rest of its section
+as stored. It applies to the OPC UA server (`opcua`) and the ADS server
+(`ads_server`), whose sections `runtime.toml` holds. Its `params` give the names
+of the globals as `expose`, at least one, and for the ADS server the names that
+its clients may write as `writable`; each name is a non-empty string. The
+runtime reads the server's section from `runtime.toml`, appends to each list
+every name that the list does not hold yet, after the names that it holds, and
+keeps every other stored key, the server's login and `enabled` among them. It
+then checks and writes the section as an upsert of the section is checked and
+written. An `expose` is refused, and nothing is written, for another protocol
+(`action`
+`Only the OPC UA server and the ADS server expose globals.`), with another
+parameter (`Expose adds only to this server's lists of globals.`), without a
+global (`expose` `Choose at least one global to expose.`), and for a
+`runtime.toml` without the server's section (`protocol`
+`The OPC UA server is not configured in runtime.toml. Add it first.`, or the
+ADS server's). Devices & Connections' Expose of chosen globals sends an
+`expose` (specification 25 §5.8). (9 December 2026, checklist G567: Expose
+upserted the server's section from the fleet topology's projection of it, which
+carries no login, so it deleted a stored login where anonymous access was on
+and was refused where it was off.)
+
 A request that selects an `io.toml` instance by its ID may also name the
 parameters that its caller showed of that instance, `expected_params`: an
 object, the instance's parameters as the fleet topology reports them, each
