@@ -209,10 +209,12 @@ fn every_io_toml_setting_has_a_description_for_the_user() {
 /// A driver's settings are found by each of its names, read as the runtime reads a driver's name:
 /// `modbus-tcp`, its other name `modbus_tcp`, and ` MODBUS-TCP ` with spaces and capitals give the
 /// Modbus/TCP driver's settings, which describe its `unit_id`; `mqtt`, its other name `mqtt-tcp`,
-/// and ` Mqtt ` give the MQTT driver's, which describe its `broker` and not `unit_id`;
-/// `loopback`, which takes no settings, `none` and a name of no driver give none. Wrong behaviour
-/// caught: an entry named `modbus_tcp` or `mqtt-tcp` whose settings have no hover, or one
-/// driver's settings described as those of another.
+/// and ` Mqtt ` give the MQTT driver's, which describe its `broker` and not `unit_id`; `gpio` and
+/// ` GPIO ` give the gpio driver's, which describe its `backend`; `ethercat`, its other names
+/// `ecat` and `ether-cat`, and ` EtherCAT ` give the EtherCAT driver's, which describe its
+/// `adapter` and not `backend`; `loopback`, which takes no settings, `none` and a name of no
+/// driver give none. Wrong behaviour caught: an entry named `modbus_tcp`, `mqtt-tcp` or `ecat`
+/// whose settings have no hover, or one driver's settings described as those of another.
 #[test]
 fn a_drivers_settings_are_found_by_each_of_its_names() {
     let modbus = io_driver_settings_schema("modbus-tcp").expect("the Modbus/TCP driver's settings");
@@ -227,6 +229,19 @@ fn a_drivers_settings_are_found_by_each_of_its_names() {
     assert!(mqtt["properties"]["unit_id"].is_null());
     assert_eq!(io_driver_settings_schema("mqtt-tcp"), Some(mqtt.clone()));
     assert_eq!(io_driver_settings_schema(" Mqtt "), Some(mqtt));
+    let gpio = io_driver_settings_schema("gpio").expect("the gpio driver's settings");
+    assert!(gpio["properties"]["backend"]["description"].is_string());
+    assert_eq!(io_driver_settings_schema(" GPIO "), Some(gpio));
+    let ethercat = io_driver_settings_schema("ethercat").expect("the EtherCAT driver's settings");
+    assert!(ethercat["properties"]["adapter"]["description"].is_string());
+    assert!(ethercat["properties"]["backend"].is_null());
+    for name in ["ecat", "ether-cat", " EtherCAT "] {
+        assert_eq!(
+            io_driver_settings_schema(name),
+            Some(ethercat.clone()),
+            "{name}"
+        );
+    }
     assert_eq!(io_driver_settings_schema("loopback"), None);
     assert_eq!(io_driver_settings_schema("none"), None);
     assert_eq!(io_driver_settings_schema("modbus"), None);

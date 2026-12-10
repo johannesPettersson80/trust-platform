@@ -259,3 +259,47 @@ fn an_mqtt_drivers_tables_and_lists_are_named_below_their_params() {
         Some("**`io.params.tls_alpn`** · list of texts · optional".to_owned())
     );
 }
+
+/// The `gpio` and `ethercat` drivers' settings are named below their `params` too, with their
+/// lists' entries: a GPIO input's `debounce_ms`, which the file may leave out, and an output's
+/// `line`, which an entry must give; an EtherCAT module's `model`, which a module must give, and
+/// `mock_inputs`, a list of texts. Wrong behaviour caught: either driver's settings without a
+/// hover, or a list's setting named without the `[]` of its list.
+#[test]
+fn a_gpio_and_an_ethercat_drivers_entries_are_named_below_their_params() {
+    let settings = |driver: &str| {
+        trust_runtime::config::io_driver_settings_schema(driver)
+            .unwrap_or_else(|| panic!("the {driver} driver's settings"))
+    };
+    let (gpio, ethercat) = (settings("gpio"), settings("ethercat"));
+    let header = |hover: Option<Vec<String>>| hover.map(|paragraphs| paragraphs[0].clone());
+    assert_eq!(
+        describe_below(&gpio, &names(&["inputs", "debounce_ms"]), "io.params").map(paragraphs),
+        shows(&[
+            "**`io.params.inputs[].debounce_ms`** · whole number · optional",
+            "How long, in milliseconds, the input keeps a level that it took before it takes \
+             another: a different level read sooner is not taken, so a bouncing contact gives one \
+             change. 0 takes each change at once. Absent: 0.",
+        ])
+    );
+    assert_eq!(
+        header(
+            describe_below(&gpio, &names(&["outputs", "line"]), "io.drivers[].params")
+                .map(paragraphs)
+        ),
+        Some("**`io.drivers[].params.outputs[].line`** · whole number · required".to_owned())
+    );
+    assert_eq!(
+        describe_below(&ethercat, &names(&["modules", "model"]), "io.params").map(paragraphs),
+        shows(&[
+            "**`io.params.modules[].model`** · text · required",
+            "The terminal's model, in any case: `EK1100`, the bus coupler, or one that begins \
+             with `EL1`, a digital input terminal such as `EL1008`, or `EL2`, a digital output \
+             terminal such as `EL2008`.",
+        ])
+    );
+    assert_eq!(
+        header(describe_below(&ethercat, &names(&["mock_inputs"]), "io.params").map(paragraphs)),
+        Some("**`io.params.mock_inputs`** · list of texts · optional".to_owned())
+    );
+}

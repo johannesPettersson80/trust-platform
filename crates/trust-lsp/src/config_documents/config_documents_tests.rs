@@ -238,6 +238,57 @@ fn an_mqtt_drivers_sections_are_described_by_the_driver() {
     }
 }
 
+/// Through the hover, a `gpio` entry's settings, also in an `[[...inputs]]` heading, and the
+/// settings of an entry that names its driver `ecat`, another name of `ethercat`, also inside an
+/// inline list of modules, are described by each entry's own driver. Wrong behaviour caught: the
+/// second entry's keys described by the first entry's driver, an alias that finds no settings, or
+/// a key inside an inline list without a hover.
+#[test]
+fn gpio_and_ethercat_settings_are_described_by_their_drivers() {
+    let documents = ConfigDocuments::default();
+    let text = "[[io.drivers]]\nname = \"gpio\"\n\n[io.drivers.params]\nbackend = \"sysfs\"\n\n\
+                [[io.drivers.params.inputs]]\naddress = \"%IX0.0\"\nline = 17\n\n\
+                [[io.drivers]]\nname = \"ecat\"\n\
+                params = { adapter = \"eth0\", modules = [{ model = \"EL2008\" }] }\n";
+    assert!(opened(&documents, "/io.toml", text));
+    for (position, starts, covers) in [
+        (
+            Position::new(4, 2),
+            "**`io.drivers[].params.backend`** · text · optional\n\n\
+             How the driver reaches the lines",
+            range(4, 0, 7),
+        ),
+        (
+            Position::new(8, 1),
+            "**`io.drivers[].params.inputs[].line`** · whole number · required\n\n\
+             The line's number, 0 to 4294967295",
+            range(8, 0, 4),
+        ),
+        (
+            Position::new(12, 13),
+            "**`io.drivers[].params.adapter`** · text · optional\n\n\
+             The network adapter that the EtherCAT bus is on",
+            range(12, 11, 18),
+        ),
+        (
+            Position::new(12, 44),
+            "**`io.drivers[].params.modules[].model`** · text · required\n\n\
+             The terminal's model",
+            range(12, 42, 47),
+        ),
+    ] {
+        let hover = documents
+            .hover(&uri("/io.toml"), position)
+            .unwrap_or_else(|| panic!("a hover at {position:?}"));
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(markup.value.starts_with(starts), "{}", markup.value);
+        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
+        assert_eq!(hover.range, Some(covers));
+    }
+}
+
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;
 /// a change that does not fit the text leaves nothing to describe, and a closed document has no
 /// hover. Wrong behaviour caught: a hover that describes the text as it was opened.

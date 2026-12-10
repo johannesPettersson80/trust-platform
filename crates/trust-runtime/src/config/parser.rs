@@ -61,6 +61,8 @@ pub fn io_driver_settings_schema(driver: &str) -> Option<serde_json::Value> {
     match canonical.as_str() {
         "modbus-tcp" => Some(trust_runtime_services::io_drivers::modbus::settings_schema()),
         "mqtt" => Some(trust_runtime_services::io_drivers::mqtt::settings_schema()),
+        "gpio" => Some(crate::io::GpioDriver::settings_schema()),
+        "ethercat" => Some(crate::io::EthercatIoDriver::settings_schema()),
         _ => None,
     }
 }

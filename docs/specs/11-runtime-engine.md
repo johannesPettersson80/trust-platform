@@ -599,9 +599,10 @@ GPIO parameters themselves follow these fail-closed rules:
   number, which a computer refuses when the driver starts because on this computer a line is a
   number; `pin` is a compatibility alias used only when `line` is absent;
 - `invert` and output `initial` default to false and accept booleans, integer
-  zero/nonzero, or strings `true`/`false`/`1`/`0`;
-- input `debounce_ms` defaults to zero and accepts a nonnegative integer or
-  unsigned decimal string; and
+  zero/nonzero, or strings `true`/`false`/`1`/`0`, trimmed and in any letter
+  case;
+- input `debounce_ms` defaults to zero and accepts a nonnegative integer or a
+  trimmed unsigned decimal string; and
 - one physical line may appear only once across all inputs and outputs, and one
   process-image bit may appear only once within its input or output list.
 
