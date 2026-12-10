@@ -1354,7 +1354,8 @@ README that passes fails the check until it is taken off the list.
   from, as its inspector's form does (§5.9). The canvas writes them into the
   open project's files, so a connection of another runtime than the open
   project's own is refused with the reason, and nothing is written. Expose
-  adds the chosen globals to the server's lists with `comm.apply` `expose`
+  adds the chosen globals, each without its `global.` prefix, to the server's
+  lists with `comm.apply` `expose`
   (specification 11, "Communication apply mutation and security"): the
   section that the project's files store for the server keeps every other
   setting, its login, whether it is enabled and the ADS server's client

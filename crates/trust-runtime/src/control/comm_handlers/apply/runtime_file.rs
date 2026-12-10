@@ -56,18 +56,14 @@ pub(super) fn apply_runtime_protocol(
         );
     };
     let runtime_path = project_root.join("runtime.toml");
+    if request.action == CommApplyAction::Expose {
+        return expose::apply(&runtime_path, protocol, &request);
+    }
     let mut doc = match load_runtime_doc(&runtime_path, &protocol, request.action) {
         Ok(doc) => doc,
         Err(response) => return *response,
     };
-    // An `expose` adds its names to the stored section in place, and checks the section as it then
-    // stands (`expose::add_names`).
-    let params = if request.action == CommApplyAction::Expose {
-        expose::add_names(&mut doc, protocol.as_str(), &request.params)
-    } else {
-        normalized_params(&request)
-    };
-    let params = match params {
+    let params = match normalized_params(&request) {
         Ok(params) => params,
         Err(field_errors) => {
             return blocked_response(
@@ -99,9 +95,7 @@ pub(super) fn apply_runtime_protocol(
         );
     }
 
-    if request.action != CommApplyAction::Expose
-        && let Err(error) = patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action)
-    {
+    if let Err(error) = patch_runtime_doc(&mut doc, protocol.as_str(), &params, request.action) {
         return blocked_response(
             protocol,
             String::new(),
@@ -111,7 +105,17 @@ pub(super) fn apply_runtime_protocol(
             None,
         );
     }
+    write_checked(doc, &runtime_path, protocol, &request)
+}
 
+/// Checks `doc` as the runtime loads `runtime.toml` and, unless `request` is a dry run or a
+/// `validate`, writes it to `runtime_path`: the end of every write of a `runtime.toml` section.
+fn write_checked(
+    doc: DocumentMut,
+    runtime_path: &Path,
+    protocol: String,
+    request: &CommApplyRequest,
+) -> CommApplyResponse {
     let patched = doc.to_string();
     if let Err(error) = crate::config::validate_runtime_toml_text(&patched) {
         return blocked_response(
@@ -141,10 +145,10 @@ pub(super) fn apply_runtime_protocol(
         };
     }
 
-    if let Err(response) = ensure_parent_dir(&runtime_path, protocol.as_str(), request.action) {
+    if let Err(response) = ensure_parent_dir(runtime_path, protocol.as_str(), request.action) {
         return *response;
     }
-    if let Err(error) = std::fs::write(&runtime_path, patched) {
+    if let Err(error) = std::fs::write(runtime_path, patched) {
         return blocked_response(
             protocol,
             String::new(),

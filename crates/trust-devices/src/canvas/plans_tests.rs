@@ -44,13 +44,13 @@ const OPCUA_SERVER_REQUIRING_LOGIN: &str = "[runtime.opcua]\nenabled = true\n\
     security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n\
     allow_anonymous = false\nusername = \"operator\"\npassword = \"stored-secret\"\n";
 
-/// A disabled OPC UA server section on port 4842 with a stored login, which exposes nothing yet,
-/// so that the project's topology does not list it.
-const DISABLED_OPCUA_SERVER: &str =
-    "[runtime.opcua]\nenabled = false\nlisten = \"127.0.0.1:4842\"\n\
-    endpoint_path = \"/plant\"\nnamespace_uri = \"urn:trust:runtime\"\npublish_interval_ms = 500\n\
-    max_nodes = 64\nexpose = []\nsecurity_policy = \"none\"\nsecurity_mode = \"none\"\n\
-    allow_anonymous = true\nusername = \"operator\"\npassword = \"stored-secret\"\n";
+/// The OPC UA server section of the product's template (`render_runtime_toml`): disabled, on
+/// port 4840, without anonymous access or a login, and exposing nothing, so that the project's
+/// topology does not list it.
+const TEMPLATE_OPCUA_SERVER: &str = "[runtime.opcua]\nenabled = false\nlisten = \"0.0.0.0:4840\"\n\
+    endpoint_path = \"/\"\nnamespace_uri = \"urn:trust:runtime\"\npublish_interval_ms = 250\n\
+    max_nodes = 128\nexpose = []\nsecurity_policy = \"basic256sha256\"\n\
+    security_mode = \"sign_and_encrypt\"\nallow_anonymous = false\n";
 
 /// An ADS server section with one exposed global, none writable, and the route of one client.
 const ADS_SERVER: &str = "[runtime.ads_server]\nenabled = true\nlisten = \"127.0.0.1\"\n\
@@ -657,10 +657,11 @@ fn expose_through_a_server_that_requires_its_login_keeps_the_login() {
 fn expose_through_the_ads_server_keeps_its_client_routes() {
     // Specification 25 §5.8 and specification 11 (checklist G567). The project's ADS server
     // exposes global.TankLevel, none writable, to one client route, and leaves its limits at their
-    // defaults. Exposing Setpoint with Allow writes adds Setpoint to both lists and keeps the route
-    // and every other setting as stored. A wrong implementation writes the section from what the
-    // canvas showed, which writes each default limit into the file, drops the route, leaves
-    // Setpoint read-only, or replaces global.TankLevel.
+    // defaults. Exposing Setpoint with Allow writes adds Setpoint to both lists, and then exposing
+    // Speed without it adds Speed to `expose` only; the route and every other setting stay as
+    // stored. A wrong implementation writes the section from what the canvas showed, which writes
+    // each default limit into the file, drops the route, leaves Setpoint read-only, makes Speed
+    // writable without the user's consent, or replaces global.TankLevel.
     let project = project_with_server("canvas-plans-ads-routes", ADS_SERVER);
     let before = parsed(&project);
 
@@ -671,12 +672,16 @@ fn expose_through_the_ads_server_keeps_its_client_routes() {
         notice(&reply),
         Some(("info", "ADS server: exposed 1 global. Restart to apply."))
     );
+
+    let reply = expose_on_stopped(&project, "ads_server", &["global.Speed"], false);
+
+    assert!(reply.applied, "{reply:?}");
     let expected = with_list(
         with_list(
             before,
             "ads_server",
             "expose",
-            &["global.TankLevel", "Setpoint"],
+            &["global.TankLevel", "Setpoint", "Speed"],
         ),
         "ads_server",
         "writable",
@@ -687,14 +692,15 @@ fn expose_through_the_ads_server_keeps_its_client_routes() {
 
 #[test]
 fn expose_writes_into_a_stored_server_that_the_canvas_drew_from_the_runtime() {
-    // Specification 25 §5.8 and specification 11 (checklist G567). The project's files store a
-    // disabled OPC UA server on port 4842 with a login, which exposes nothing, so the canvas does
-    // not draw it from them; the simulator runs one that a deployment from another folder
-    // configured, on port 4841. Exposing Speed in that server's pane adds Speed to the stored
-    // section, which stays disabled on port 4842 with its login. A wrong implementation takes the
-    // section for missing and writes the running server's port, `enabled` and missing login over
-    // it.
-    let project = project_with_server("canvas-plans-stored-disabled", DISABLED_OPCUA_SERVER);
+    // Specification 25 §5.8 and specification 11 (checklist G567). The project's files store the
+    // template's OPC UA server: disabled, without anonymous access or a login, exposing nothing,
+    // so the canvas does not draw it from them. The simulator runs one that a deployment from
+    // another folder configured, on port 4841, with anonymous access. Exposing Speed in that
+    // server's pane adds Speed to the stored section, which stays disabled on port 4840 without
+    // anonymous access. A wrong implementation takes the section for missing and writes the
+    // running server's settings over it, or checks the section as the server's form is checked
+    // and refuses it for want of a login.
+    let project = project_with_server("canvas-plans-stored-template", TEMPLATE_OPCUA_SERVER);
     let before = parsed(&project);
     let deployed = TempFolder::new("canvas-plans-deployed-elsewhere");
     deployed.write(

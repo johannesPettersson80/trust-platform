@@ -4,9 +4,14 @@
 //! checklist G567: Expose wrote the whole section from the fleet topology's projection, which
 //! carries no login).
 
+use std::path::Path;
+
 use toml_edit::{Array, DocumentMut, Item, Value as EditValue};
 
-use super::{field_error, runtime_section, CommFieldError};
+use super::{
+    blocked_response, field_error, load_runtime_doc, runtime_section, write_checked,
+    CommApplyRequest, CommApplyResponse, CommFieldError,
+};
 
 /// The lists of globals that an `expose` of `protocol` adds to; none for a protocol that is no
 /// server of globals.
@@ -31,47 +36,87 @@ pub(in crate::control::comm_handlers::apply) fn not_a_server() -> CommFieldError
     )
 }
 
+/// The `expose` of `request` into the `runtime.toml` at `runtime_path`: the names added to the
+/// server's section as the file stores it ([`add_names`]), then checked as the runtime loads the
+/// file and written. A missing `runtime.toml` stores no server, so the template that stands in for
+/// it when another action writes a section is never exposed into.
+pub(super) fn apply(
+    runtime_path: &Path,
+    protocol: String,
+    request: &CommApplyRequest,
+) -> CommApplyResponse {
+    let refused = |protocol: String, field_errors: Vec<CommFieldError>| {
+        blocked_response(
+            protocol,
+            String::new(),
+            request.action,
+            field_errors,
+            Some(runtime_path.display().to_string()),
+            None,
+        )
+    };
+    if matches!(runtime_path.try_exists(), Ok(false)) {
+        let refusal = not_configured(&protocol);
+        return refused(protocol, vec![refusal]);
+    }
+    let mut doc = match load_runtime_doc(runtime_path, &protocol, request.action) {
+        Ok(doc) => doc,
+        Err(response) => return *response,
+    };
+    if let Err(field_errors) = add_names(&mut doc, &protocol, &request.params) {
+        return refused(protocol, field_errors);
+    }
+    write_checked(doc, runtime_path, protocol, request)
+}
+
 /// Adds the globals that `params` names to the lists of the section that `doc` stores for the
 /// server `protocol`: each name that a list does not hold yet, after the names that it holds.
-/// Nothing else of the section changes. Gives the section as it then stands, which the caller
-/// checks and writes as an upsert of the section is checked and written.
+/// Nothing else of the section changes. A stored section that is no table, or a stored list that
+/// is no list, stays as stored, for the check of `runtime.toml` to refuse.
 ///
 /// # Errors
 ///
-/// The field errors of a request that names no global, a parameter that is none of the server's
-/// lists or a value that is no list of names, and of a `runtime.toml` without the server's
-/// section. The caller then writes nothing.
-pub(super) fn add_names(
+/// The field errors of `params` that are no object, name no global, give a parameter that is none
+/// of the server's lists or a value that is no list of names, and of a `runtime.toml` without the
+/// server's section. The caller then writes nothing.
+fn add_names(
     doc: &mut DocumentMut,
     protocol: &str,
     params: &serde_json::Value,
-) -> Result<toml::map::Map<String, toml::Value>, Vec<CommFieldError>> {
+) -> Result<(), Vec<CommFieldError>> {
     let names = requested_names(protocol, params)?;
     let section = runtime_section(protocol).ok_or_else(|| vec![not_a_server()])?;
+    let stored = doc.get("runtime").and_then(|runtime| runtime.get(section));
+    if stored.is_none_or(Item::is_none) {
+        return Err(vec![not_configured(protocol)]);
+    }
     let Some(stored) = doc
         .get_mut("runtime")
         .and_then(|runtime| runtime.get_mut(section))
         .and_then(Item::as_table_like_mut)
     else {
-        return Err(vec![field_error("protocol", not_configured(protocol))]);
+        return Ok(());
     };
     for (list, list_names) in names {
+        if list_names.is_empty() {
+            continue;
+        }
         let item = stored
             .entry(list)
             .or_insert(Item::Value(EditValue::Array(Array::new())));
         let Some(stored_names) = item.as_array_mut() else {
-            return Err(vec![field_error(list, NOT_A_LIST)]);
+            continue;
         };
         for name in list_names {
             if !stored_names
                 .iter()
-                .any(|stored_name| stored_name.as_str() == Some(name.as_str()))
+                .any(|stored_name| stored_name.as_str().map(str::trim) == Some(name.as_str()))
             {
                 stored_names.push(name);
             }
         }
     }
-    stored_section(doc, section)
+    Ok(())
 }
 
 const NOT_A_LIST: &str = "Give the globals as a list of names.";
@@ -86,7 +131,11 @@ fn requested_names(
         return Err(vec![not_a_server()]);
     }
     let none = serde_json::Map::new();
-    let params = params.as_object().unwrap_or(&none);
+    let params = match params {
+        serde_json::Value::Null => &none,
+        serde_json::Value::Object(params) => params,
+        _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
+    };
     let mut errors: Vec<CommFieldError> = params
         .keys()
         .filter(|key| !lists.contains(&key.as_str()))
@@ -123,41 +172,31 @@ fn requested_names(
     }
 }
 
-/// `value`'s names, or `None` when it is no list of non-empty strings.
+/// `value`'s names without their surrounding blanks, or `None` when it is no list of non-blank
+/// strings.
 fn list_of_names(value: &serde_json::Value) -> Option<Vec<String>> {
     value
         .as_array()?
         .iter()
         .map(|item| {
             item.as_str()
-                .filter(|name| !name.trim().is_empty())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
                 .map(str::to_owned)
         })
         .collect()
 }
 
 /// The refusal of an `expose` for a `runtime.toml` without the server's section.
-fn not_configured(protocol: &str) -> &'static str {
-    if protocol == "ads_server" {
-        "The ADS server is not configured in runtime.toml. Add it first."
-    } else {
-        "The OPC UA server is not configured in runtime.toml. Add it first."
-    }
-}
-
-/// The section `[runtime.<section>]` of `doc` as the configuration parser reads it.
-fn stored_section(
-    doc: &DocumentMut,
-    section: &str,
-) -> Result<toml::map::Map<String, toml::Value>, Vec<CommFieldError>> {
-    let parsed: toml::Table = toml::from_str(&doc.to_string())
-        .map_err(|error| vec![field_error("_", error.to_string())])?;
-    Ok(parsed
-        .get("runtime")
-        .and_then(|runtime| runtime.get(section))
-        .and_then(toml::Value::as_table)
-        .cloned()
-        .unwrap_or_default())
+fn not_configured(protocol: &str) -> CommFieldError {
+    field_error(
+        "protocol",
+        if protocol == "ads_server" {
+            "The ADS server is not configured in runtime.toml. Add it first."
+        } else {
+            "The OPC UA server is not configured in runtime.toml. Add it first."
+        },
+    )
 }
 
 #[cfg(test)]

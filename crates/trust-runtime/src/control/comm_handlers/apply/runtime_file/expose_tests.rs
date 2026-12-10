@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
+use smol_str::SmolStr;
 
+use crate::bundle_template::render_runtime_toml;
 use crate::control::comm_handlers::apply::apply_project_value;
 
 static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
@@ -120,14 +122,18 @@ struct Project {
 
 impl Project {
     fn new(label: &str, servers: &str) -> Self {
+        Self::with_runtime_toml(label, &format!("{BASE}{servers}"))
+    }
+
+    /// A project folder whose runtime.toml is `text`.
+    fn with_runtime_toml(label: &str, text: &str) -> Self {
         let id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
         let root = trust_test_support::unique_temp_path(&format!(
             "trust-comm-expose-{}-{label}-{id}",
             std::process::id()
         ));
         fs::create_dir_all(&root).expect("create the project");
-        fs::write(root.join("runtime.toml"), format!("{BASE}{servers}"))
-            .expect("write runtime.toml");
+        fs::write(root.join("runtime.toml"), text).expect("write runtime.toml");
         Self { root }
     }
 
@@ -195,15 +201,15 @@ fn refusal(field: &str, message: &str) -> (String, String) {
 
 #[test]
 fn an_anonymous_servers_stored_login_stays_when_globals_are_exposed() {
-    // Specification 11: an `expose` appends each name that the list does not hold yet and keeps
-    // every other stored key, the server's login among them. The server allows anonymous access
-    // and stores an HMI panel's login. A wrong implementation writes the section from the
-    // request, as an upsert does, which deletes the stored login (G567), or lists `Main.Level`
-    // twice.
+    // Specification 11: an `expose` appends each name that the list does not hold yet, taken
+    // without its surrounding blanks, and keeps every other stored key, the server's login among
+    // them. The server allows anonymous access and stores an HMI panel's login. A wrong
+    // implementation writes the section from the request, as an upsert does, which deletes the
+    // stored login (G567), lists `Main.Level` twice, or stores a name with its blanks.
     let project = Project::new("anonymous", ANONYMOUS_SERVER_WITH_LOGIN);
     let before = project.parsed();
 
-    let answer = project.expose("opcua", json!({ "expose": ["Main.Level", "Main.Pump"] }));
+    let answer = project.expose("opcua", json!({ "expose": [" Main.Level", "Main.Pump "] }));
 
     assert_eq!(answer["applied"], json!(true), "{answer}");
     assert_eq!(answer["action"], json!("expose"));
@@ -286,23 +292,172 @@ fn an_ads_server_gains_exposed_and_writable_globals_and_keeps_its_client_routes(
 
 #[test]
 fn an_expose_for_a_runtime_toml_without_the_server_writes_nothing() {
-    // Specification 11: a `runtime.toml` without the server's section is refused, and nothing is
-    // written. A wrong implementation writes a section that holds only the names, a server that
-    // the user never configured.
-    let project = Project::new("no-server", "");
-    let before = project.runtime_toml();
+    // Specification 11: where runtime.toml stores no section for the server or does not exist,
+    // an `expose` is refused on `protocol`, and nothing is written. A wrong implementation writes
+    // a section that holds only the names, a server that the user never configured, or, for a
+    // missing runtime.toml, the template that stands in for it when another action writes.
+    for (protocol, refused) in [
+        (
+            "opcua",
+            "The OPC UA server is not configured in runtime.toml. Add it first.",
+        ),
+        (
+            "ads_server",
+            "The ADS server is not configured in runtime.toml. Add it first.",
+        ),
+    ] {
+        let project = Project::new("no-server", "");
+        let before = project.runtime_toml();
+
+        let answer = project.expose(protocol, json!({ "expose": ["Main.Level"] }));
+
+        assert_eq!(answer["applied"], json!(false), "{protocol}: {answer}");
+        assert_eq!(refusals(&answer), vec![refusal("protocol", refused)]);
+        assert_eq!(project.runtime_toml(), before, "{protocol}");
+
+        fs::remove_file(project.root.join("runtime.toml")).expect("remove runtime.toml");
+        let answer = project.expose(protocol, json!({ "expose": ["Main.Level"] }));
+
+        assert_eq!(answer["applied"], json!(false), "{protocol}: {answer}");
+        assert_eq!(refusals(&answer), vec![refusal("protocol", refused)]);
+        assert!(
+            !project.root.join("runtime.toml").exists(),
+            "{protocol}: no runtime.toml is written"
+        );
+    }
+}
+
+#[test]
+fn the_products_template_server_gains_the_names_and_stays_disabled() {
+    // Specification 11: the runtime checks runtime.toml as it loads it, not as a form's fields
+    // are checked, since an `expose` changes no setting. The product's template stores a disabled
+    // OPC UA server without anonymous access or a login, which the runtime loads. A wrong
+    // implementation checks the section as the server's form is checked and refuses it with
+    // `Enable anonymous access for testing or set username/password.`
+    let project = Project::with_runtime_toml(
+        "template",
+        &render_runtime_toml(&SmolStr::new("expose-runtime"), 10),
+    );
+    let before = project.parsed();
 
     let answer = project.expose("opcua", json!({ "expose": ["Main.Level"] }));
 
-    assert_eq!(answer["applied"], json!(false), "{answer}");
+    assert_eq!(answer["applied"], json!(true), "{answer}");
     assert_eq!(
-        refusals(&answer),
-        vec![refusal(
-            "protocol",
-            "The OPC UA server is not configured in runtime.toml. Add it first."
-        )]
+        project.parsed(),
+        with_list(before, "opcua", "expose", &["Main.Level"])
     );
+}
+
+#[test]
+fn a_server_that_leaves_its_address_to_the_defaults_gains_the_names() {
+    // Specification 11 and the runtime.toml reference's defaults: a server section may leave
+    // `listen`, `endpoint_path` and `namespace_uri` out, and the runtime loads it with their
+    // defaults. A wrong implementation checks the section as the server's form is checked, which
+    // requires each of them, and refuses the `expose`.
+    let project = Project::new(
+        "defaults",
+        "\n[runtime.opcua]\nenabled = true\nallow_anonymous = true\n\
+         security_policy = \"none\"\nsecurity_mode = \"none\"\n",
+    );
+    let before = project.parsed();
+
+    let answer = project.expose("opcua", json!({ "expose": ["Main.Level"] }));
+
+    assert_eq!(answer["applied"], json!(true), "{answer}");
+    assert_eq!(
+        project.parsed(),
+        with_list(before, "opcua", "expose", &["Main.Level"])
+    );
+}
+
+#[test]
+fn a_dry_run_expose_writes_nothing() {
+    // Specification 11: a dry run performs the same validation without writing. A wrong
+    // implementation writes the names.
+    let project = Project::new("dry-run", ANONYMOUS_SERVER_WITH_LOGIN);
+    let before = project.runtime_toml();
+
+    let answer = apply_project_value(
+        &project.root,
+        json!({
+            "protocol": "opcua",
+            "action": "expose",
+            "dry_run": true,
+            "params": { "expose": ["Main.Pump"] },
+        }),
+    )
+    .expect("comm.apply answers");
+
+    assert_eq!(answer["applied"], json!(false), "{answer}");
+    assert_eq!(answer["lifecycle_effect"], json!("validate_only"));
     assert_eq!(project.runtime_toml(), before);
+}
+
+#[test]
+fn a_runtime_toml_that_the_runtime_does_not_load_is_refused_and_kept() {
+    // Specification 11: a file that the runtime does not load is refused, and nothing is
+    // written. The stored `expose` is a name, not a list, so the runtime does not load the file;
+    // for the ADS server, the runtime.toml reference requires every writable global to be
+    // exposed. A wrong implementation replaces the stored value with a list, or writes a writable
+    // global that the server does not expose.
+    let broken = Project::new(
+        "stored-name",
+        &ANONYMOUS_SERVER_WITH_LOGIN
+            .replace("expose = [\"Main.Level\"]", "expose = \"Main.Level\""),
+    );
+    assert!(broken.runtime_toml().contains("expose = \"Main.Level\""));
+    let ads = Project::new("ads-not-covered", ADS_SERVER);
+    for (project, protocol, params) in [
+        (&broken, "opcua", json!({ "expose": ["Main.Pump"] })),
+        (
+            &ads,
+            "ads_server",
+            json!({ "expose": ["global.Setpoint"], "writable": ["global.Flow"] }),
+        ),
+    ] {
+        let before = project.runtime_toml();
+
+        let answer = project.expose(protocol, params);
+
+        assert_eq!(answer["applied"], json!(false), "{protocol}: {answer}");
+        let fields: Vec<String> = refusals(&answer)
+            .into_iter()
+            .map(|(field, _)| field)
+            .collect();
+        assert_eq!(fields, ["_"], "{protocol}: {answer}");
+        assert_eq!(project.runtime_toml(), before, "{protocol}");
+    }
+}
+
+#[test]
+fn an_empty_list_of_writable_globals_adds_no_list() {
+    // Specification 11: an `expose` appends to a list the names that it does not hold yet and
+    // leaves the rest of the section as stored. This ADS server stores no `writable` list, and
+    // the request names no writable global. A wrong implementation writes an empty `writable`.
+    let without_writable = ADS_SERVER.replace("writable = []\n", "");
+    assert_ne!(
+        without_writable, ADS_SERVER,
+        "the fixture stores `writable = []`"
+    );
+    let project = Project::new("ads-no-writable", &without_writable);
+    let before = project.parsed();
+
+    let answer = project.expose(
+        "ads_server",
+        json!({ "expose": ["global.Setpoint"], "writable": [] }),
+    );
+
+    assert_eq!(answer["applied"], json!(true), "{answer}");
+    assert_eq!(
+        project.parsed(),
+        with_list(
+            before,
+            "ads_server",
+            "expose",
+            &["global.TankLevel", "global.Setpoint"]
+        )
+    );
 }
 
 #[test]
@@ -342,13 +497,18 @@ fn an_expose_of_another_protocol_or_of_another_setting_is_refused_and_writes_not
         ),
         (
             "opcua",
+            json!(["Main.Pump"]),
+            vec![refusal("params", "Parameters must be an object.")],
+        ),
+        (
+            "opcua",
             json!({ "expose": ["Main.Pump"], "password": "replaced" }),
             vec![refusal("password", only_lists)],
         ),
         (
             "opcua",
             json!({ "writable": ["Main.Pump"] }),
-            vec![refusal("writable", only_lists), refusal("expose", choose)],
+            vec![refusal("expose", choose), refusal("writable", only_lists)],
         ),
         (
             "opcua",
@@ -373,7 +533,10 @@ fn an_expose_of_another_protocol_or_of_another_setting_is_refused_and_writes_not
             json!(false),
             "{protocol} {params}: {answer}"
         );
-        assert_eq!(refusals(&answer), expected, "{protocol} {params}");
+        // The specification gives no order of the refusals.
+        let mut refused = refusals(&answer);
+        refused.sort();
+        assert_eq!(refused, expected, "{protocol} {params}");
         assert_eq!(project.runtime_toml(), before, "{protocol} {params}");
     }
     for sidecar in ["io.toml", "opcua_client.toml", "ads.toml"] {
