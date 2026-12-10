@@ -46,6 +46,11 @@ impl Project {
 
     /// The project whose `runtime.toml` names the client file `path`, which is [`CLIENT_FILE`].
     fn at(label: &str, path: &str) -> Self {
+        Self::storing(label, path, CLIENT_FILE)
+    }
+
+    /// The project whose `runtime.toml` names the client file `path`, which is `file`.
+    fn storing(label: &str, path: &str, file: &str) -> Self {
         let mut doc: toml_edit::DocumentMut =
             render_runtime_toml(&SmolStr::new("client-runtime"), 10)
                 .parse()
@@ -59,10 +64,10 @@ impl Project {
         ));
         fs::create_dir_all(&root).expect("create the project");
         fs::write(root.join("runtime.toml"), doc.to_string()).expect("write runtime.toml");
-        let file = root.join(path);
-        fs::create_dir_all(file.parent().expect("the client file's folder"))
+        let client = root.join(path);
+        fs::create_dir_all(client.parent().expect("the client file's folder"))
             .expect("create the client file's folder");
-        fs::write(file, CLIENT_FILE).expect("write the client file");
+        fs::write(client, file).expect("write the client file");
         Self { root }
     }
 
@@ -310,6 +315,103 @@ fn a_login_value_that_the_form_gives_replaces_only_itself() {
         project.connections(),
         [written("", Some(("engineer", "n3w")))]
     );
+}
+
+/// A form that gives the stored user name, or a blank password, keeps the stored password beside
+/// it, with the user name and `auth` written as the form gives them, which the client file reads
+/// without their surrounding blanks and the case of `auth`; `user_name` and `user` sign in with a
+/// user name as `username` does (specification 11, communication apply mutation). Wrong behaviour
+/// caught: the stored password kept only where the form leaves the user name out, so a form that
+/// shows the user name is refused with `OPC UA connection 'plant-a' password is required`.
+#[test]
+fn a_form_that_gives_the_stored_user_name_keeps_the_stored_password() {
+    for (changes, expected) in [
+        (json!({ "username": "operator" }), "username = \"operator\""),
+        (
+            json!({ "username": " operator ", "password": "" }),
+            "username = \" operator \"",
+        ),
+        (json!({ "auth": "User_Name" }), "auth = \"User_Name\""),
+        (json!({ "auth": " user " }), "auth = \" user \""),
+    ] {
+        let project = Project::new("same-user");
+        let saved = project.apply("upsert", form(250, &[changed(changes.clone())]), false);
+        assert_eq!(saved["applied"], json!(true), "{changes}: {saved}");
+        assert!(gives_no_stored_login(&saved), "{saved}");
+        let mut connection = written("", Some(STORED));
+        connection.extend(toml::from_str::<toml::Table>(expected).expect("the changes"));
+        assert_eq!(project.connections(), [connection], "{changes}");
+    }
+}
+
+/// A connection whose security changes keeps its stored user name but not its stored password,
+/// which was saved for the connection's security: without a typed password the Save is refused
+/// and writes nothing, and with one it writes the typed password. The same security written
+/// otherwise, as the client file reads it, keeps the password, also where both leave it out
+/// (specification 11, communication apply mutation). Wrong behaviour caught: a stored password sent
+/// without encryption, or to a server whose certificate is not checked, by a request that never
+/// gives it; and a connection without security that loses its password at every Save.
+#[test]
+fn a_connection_whose_security_changes_keeps_no_stored_password() {
+    for change in [
+        json!({ "security_policy": "none", "security_mode": "none" }),
+        json!({ "security_mode": "sign" }),
+        json!({ "trust_server_certificate": true }),
+    ] {
+        let project = Project::new("security");
+        let refused = project.apply("upsert", form(250, &[changed(change.clone())]), false);
+        assert_eq!(
+            refusals(&refused),
+            missing("password"),
+            "{change}: {refused}"
+        );
+        assert!(gives_no_stored_login(&refused), "{refused}");
+        assert_eq!(project.client_file(), CLIENT_FILE, "{change}");
+
+        let mut typed = change.clone();
+        typed["password"] = json!("n3w");
+        let saved = project.apply("upsert", form(250, &[changed(typed)]), false);
+        assert_eq!(saved["applied"], json!(true), "{change}: {saved}");
+        let mut connection = written("", Some(("operator", "n3w")));
+        connection.extend(
+            toml::Value::try_from(&change)
+                .expect("the change")
+                .as_table()
+                .cloned()
+                .expect("a table"),
+        );
+        assert_eq!(project.connections(), [connection], "{change}");
+    }
+
+    let project = Project::new("same-security");
+    let same = json!({
+        "security_policy": "Basic256Sha256",
+        "security_mode": "sign-and-encrypt",
+        "trust_server_certificate": null,
+    });
+    let saved = project.apply("upsert", form(250, &[changed(same)]), false);
+    assert_eq!(saved["applied"], json!(true), "{saved}");
+    let mut connection = written(
+        "security_policy = \"Basic256Sha256\"\nsecurity_mode = \"sign-and-encrypt\"",
+        Some(STORED),
+    );
+    connection.remove("trust_server_certificate");
+    assert_eq!(project.connections(), [connection]);
+
+    // A connection without security, whose stored file and form both leave it out (`none`).
+    let without_security = CLIENT_FILE.replace(
+        "security_policy = \"basic256sha256\"\nsecurity_mode = \"sign_and_encrypt\"\n",
+        "",
+    );
+    assert_ne!(without_security, CLIENT_FILE);
+    let project = Project::storing("no-security", "opcua_client.toml", &without_security);
+    let left_out = json!({ "security_policy": null, "security_mode": null });
+    let saved = project.apply("upsert", form(250, &[changed(left_out)]), false);
+    assert_eq!(saved["applied"], json!(true), "{saved}");
+    let mut connection = written("", Some(STORED));
+    connection.remove("security_policy");
+    connection.remove("security_mode");
+    assert_eq!(project.connections(), [connection]);
 }
 
 /// A connection moved to another server, or renamed, keeps no stored login, which was saved for

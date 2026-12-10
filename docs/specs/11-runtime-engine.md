@@ -5476,11 +5476,18 @@ the client file refuses the point, as it refuses a point that gives both. A
 connection whose `auth` is `username` and that leaves its `username` or
 `password` out or blank keeps the value stored for the connection with the same
 `name` in the client file that `runtime.toml` names, while the request keeps
-that connection's `endpoint_url`; the stored password is kept only beside the
-stored user name. The topology gives of a connection's login only its authentication class and
-whether a user name is set, so a form that shows the client never holds it, and
-a stored login is never sent to a server other than the one that it was saved
-for. A value that is not kept stays missing, and the client file refuses the
+that connection's `endpoint_url`. The stored password is kept only beside the
+stored user name, and only while the request keeps the connection's security as
+the client file reads it: its `security_policy` and `security_mode`, each `none`
+where it is left out and in any spelling that the client file accepts, and its
+`trust_server_certificate`, `false` where it is left out. The topology gives of
+a connection's login only its authentication class and whether a user name is
+set, so a form that shows the client never holds it, a stored login is never
+sent to a server other than the one that it was saved for, and a stored
+password never goes over weaker security than it was saved for, without
+encryption or to a server whose certificate is not checked: a request that
+changes the security gives the password again. A value that is not kept stays
+missing, and the client file refuses the
 connection that lacks it (`OPC UA connection '<name>' username is required`, or
 its password). No answer gives a kept value. (10 December 2026, checklist G584
 and G570: a Save of the OPC UA client's form was refused with ``unknown field
