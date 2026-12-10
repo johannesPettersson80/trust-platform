@@ -18,6 +18,7 @@ use super::{ControlResponse, ControlState};
 
 mod io_file;
 mod runtime_file;
+mod stored_secrets;
 mod validation;
 
 pub(super) mod ads_runtime;
@@ -603,63 +604,78 @@ fn write_driver(
     request: &CommApplyRequest,
     field_errors: &mut Vec<CommFieldError>,
 ) -> Option<usize> {
-    let slot = instance_slot(drivers, driver, protocol, request);
-    let replaced = slot
-        .as_ref()
-        .ok()
-        .copied()
-        .flatten()
-        .and_then(|index| drivers.get(index));
-    let driver_config = match build_driver_config(driver, &request.params, replaced, request.action)
-    {
-        Ok(driver_config) => driver_config,
-        Err(errors) => {
-            field_errors.extend(errors);
+    // A refused selection answers the request alone: a stale or missing instance has no parameters
+    // to keep or to check (specification 11, communication apply mutation).
+    let slot = match instance_slot(drivers, driver, protocol, request) {
+        Ok(slot) => slot,
+        Err(error) => {
+            field_errors.push(error);
             return None;
         }
     };
+    let replaced = slot.and_then(|index| drivers.get(index));
+    let (driver_config, requested) =
+        match build_driver_config(driver, &request.params, replaced, request.action) {
+            Ok(built) => built,
+            Err(errors) => {
+                field_errors.extend(errors);
+                return None;
+            }
+        };
     field_errors.extend(validate_driver_config(protocol, &driver_config));
+    // The destination of a kept secret is checked once the parameters pass their rules, so that a
+    // refused parameter is answered for itself.
+    if field_errors.is_empty()
+        && let Err(error) = stored_secrets::check_destination(
+            driver,
+            &requested,
+            replaced.map(|stored| &stored.params),
+        )
+    {
+        field_errors.push(error);
+    }
     if !field_errors.is_empty() || request.action == CommApplyAction::Validate {
         return None;
     }
-    match slot {
-        Ok(slot) => Some(upsert_instance(drivers, driver_config, slot)),
-        Err(error) => {
-            field_errors.push(error);
-            None
-        }
-    }
+    Some(upsert_instance(drivers, driver_config, slot))
 }
 
-/// The driver `driver` with the form's `params`, as an apply of `action` writes it in place of
-/// `replaced`, the instance that it replaces, if any (specification 11, communication apply
-/// mutation): without the form's empty optional values, which keeps an empty `client_id` that
-/// `replaced` holds (specification 32 §3), and enabled, except that an edit keeps the `enabled` of
-/// the instance that it edits.
+/// The driver `driver` with the request's `params`, as an apply of `action` writes it in place of
+/// `replaced`, the instance that it replaces, if any, and those parameters as the request sent them,
+/// with their markers (specification 11, communication apply mutation). Each secret that comes as
+/// `<redacted>` takes the value that `replaced` stores at its place; the form's empty optional
+/// values are then left out, as the I/O configuration routes leave them out, which keeps an empty
+/// `client_id` that `replaced` holds (specification 32 §3); and the driver is enabled, except that
+/// an edit keeps the `enabled` of the instance that it edits.
 fn build_driver_config(
     driver: &str,
     params: &serde_json::Value,
     replaced: Option<&IoDriverConfig>,
     action: CommApplyAction,
-) -> Result<IoDriverConfig, Vec<CommFieldError>> {
+) -> Result<(IoDriverConfig, toml::Value), Vec<CommFieldError>> {
     let params = match params {
         serde_json::Value::Null => serde_json::Value::Object(Default::default()),
         serde_json::Value::Object(_) => params.clone(),
         _ => return Err(vec![field_error("params", "Parameters must be an object.")]),
     };
-    let mut params_toml = json_to_toml(&params);
-    strip_empty_optional_values(&mut params_toml, replaced.map(|stored| &stored.params));
+    let stored = replaced.map(|stored| &stored.params);
+    let requested = json_to_toml(&params);
+    let mut params_toml = requested.clone();
+    stored_secrets::restore_stored_secrets(&mut params_toml, stored)
+        .map_err(|error| vec![error])?;
+    strip_empty_optional_values(&mut params_toml, stored);
     if !params_toml.is_table() {
         return Err(vec![field_error(
             "params",
             "Parameters must be a table/object.",
         )]);
     }
-    Ok(IoDriverConfig {
+    let driver_config = IoDriverConfig {
         name: SmolStr::new(driver),
         params: params_toml,
         enabled: action != CommApplyAction::Edit || replaced.is_none_or(|stored| stored.enabled),
-    })
+    };
+    Ok((driver_config, requested))
 }
 
 fn validate_driver_config(protocol: &str, driver: &IoDriverConfig) -> Vec<CommFieldError> {

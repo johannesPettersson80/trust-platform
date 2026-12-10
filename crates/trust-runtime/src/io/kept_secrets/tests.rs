@@ -255,3 +255,54 @@ fn a_forms_empty_client_id_is_no_change_of_context() {
         .insert("client_id".into(), toml::Value::String("plc-2".into()));
     assert!(check("mqtt", &requested, Some(&stored)).is_err());
 }
+
+/// [`restore`] puts back the stored value of each secret-valued parameter that comes as the
+/// marker, at any depth and by its key in any case, in a table within a list by the table's place;
+/// a stored secret that is itself the marker, or empty, comes back as it is, and a marker of a
+/// parameter that is not secret-valued stays. It names the parameters that held a marker, and
+/// refuses a marker that has nothing stored at its place by the parameter that holds it
+/// (specification 11, I/O configuration routes and communication apply mutation). Wrong behaviour
+/// caught: a restore of the top level only, by a key's exact case, or from another place of a list;
+/// one that replaces a value that is not secret; and one that keeps a marker with nothing stored.
+#[test]
+fn restore_puts_back_each_stored_secret_at_its_place() {
+    let stored: toml::Value = toml::from_str(
+        "Password = 'top'\nnote = 'plain'\ntoken = ''\n\
+         [[connections]]\nendpoint = 'a'\nauth = { password = 'first' }\n\
+         [[connections]]\nendpoint = 'b'\nauth = { password = '<redacted>' }\n",
+    )
+    .unwrap();
+    let mut requested: toml::Value = toml::from_str(
+        "Password = '<redacted>'\nnote = '<redacted>'\ntoken = '<redacted>'\n\
+         [[connections]]\nendpoint = 'a'\nauth = { password = '<redacted>' }\n\
+         [[connections]]\nendpoint = 'b'\nauth = { password = '<redacted>' }\n",
+    )
+    .unwrap();
+    let mut kept = restore(&mut requested, Some(&stored)).unwrap();
+    kept.sort();
+    assert_eq!(kept, ["Password", "connections", "token"]);
+    let expected: toml::Value = toml::from_str(
+        "Password = 'top'\nnote = '<redacted>'\ntoken = ''\n\
+         [[connections]]\nendpoint = 'a'\nauth = { password = 'first' }\n\
+         [[connections]]\nendpoint = 'b'\nauth = { password = '<redacted>' }\n",
+    )
+    .unwrap();
+    assert_eq!(requested, expected);
+
+    let mut typed: toml::Value = toml::from_str("Password = 'n3w'\nnote = 'plain'").unwrap();
+    assert_eq!(restore(&mut typed, Some(&stored)), Ok(Vec::new()));
+    assert_eq!(typed["Password"].as_str(), Some("n3w"));
+
+    let mut third: toml::Value = toml::from_str(
+        "[[connections]]\nendpoint = 'a'\nauth = { password = 'typed' }\n\
+         [[connections]]\nendpoint = 'b'\nauth = { password = 'typed' }\n\
+         [[connections]]\nendpoint = 'c'\nauth = { password = '<redacted>' }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        restore(&mut third, Some(&stored)),
+        Err("connections".to_owned())
+    );
+    let mut added: toml::Value = toml::from_str("password = '<redacted>'").unwrap();
+    assert_eq!(restore(&mut added, None), Err("password".to_owned()));
+}

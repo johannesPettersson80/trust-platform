@@ -1504,6 +1504,16 @@ README that passes fails the check until it is taken off the list.
   checklist G555: the form showed the running runtime's parameters, so that a
   Save of one changed field wrote the runtime's values of every other field over
   the project's changes not yet deployed.)
+- A secret that the project's files hold for a connection of `io.toml`, such as
+  an MQTT connection's password, comes to the form as `<redacted>`
+  (specification 11, "Fleet endpoint parameters"), which its secret field shows
+  masked; the stored value never reaches the canvas. A Save or Enable that
+  leaves the field as it came keeps the stored secret, and one whose field was
+  typed over writes the typed one. Where the connection's destination or login
+  changed, such as its broker or user name, or where nothing is stored to keep,
+  the field is refused with the reason, and nothing is written (specification
+  11, communication apply mutation). (10 December 2026, checklist G578: a Save
+  of an MQTT connection's form wrote `<redacted>` over its stored password.)
 - The form writes into the open project's files and applies at its run target,
   so it changes only a connection of the open project's own runtime: the
   project's configured runtime, the simulator that runs the project, or the

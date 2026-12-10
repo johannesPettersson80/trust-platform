@@ -5428,6 +5428,28 @@ an edit of a disabled instance started it at the runtime's next start, and a
 stored `client_id = ""` was left out, which turned the identifier that the
 broker assigns into the runtime's own.)
 
+Add, edit, upsert and validate take a secret-valued parameter of an `io.toml`
+instance that arrives as the marker `<redacted>` as the I/O configuration routes
+take it (section 6.9.7): it keeps the value stored at the same place in the
+instance that the request replaces, before the form's empty optional values are
+left out, while the request keeps that instance's authentication destination by
+the routes' rules, such as an MQTT driver's broker, TLS settings, user name and
+client ID. A form that is saved with the parameters that the fleet topology gave
+it ("Fleet endpoint parameters" below) therefore keeps the connection's
+password, and a password typed over the marker is written. Such a request is
+answered with the first of these refusals that applies, and nothing is written:
+the refusal of its selected instance; `<parameter>` `No value is stored here to
+keep. Enter it.`, for a marker with no stored value at its place, as in an add;
+the refusals of its parameters by the protocol's fields and the driver's rules;
+and `<parameter>` `The connection's destination or login changed, so its stored
+value is not kept. Enter it again.`, for a marker beside a changed destination.
+`<parameter>` is the request's parameter that holds the marker. A validation of
+a selected instance that is refused gives that refusal as well. Neither an
+answer nor an error gives a stored value. (10 December 2026, checklist G578: a
+Save of an MQTT connection's form wrote `password = "<redacted>"` over its
+stored password, so the broker refused the runtime's login at its next start,
+and the password was lost.)
+
 An `expose` adds globals to a server's lists and leaves the rest of its section
 as stored. It applies to the OPC UA server (`opcua`) and the ADS server
 (`ads_server`), whose sections `runtime.toml` holds. Its `params`, an object,
