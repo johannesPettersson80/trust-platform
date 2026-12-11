@@ -101,9 +101,12 @@ params = { line = "can0", bitrate = 500000, receive = [{ id = 0x181, address = "
 ## Errors
 
 `on_error` (`fault`, the default, `warn` or `ignore`) decides what a CAN
-receive that times out or a bus-off does, as for Modbus. A failed reading or
-write of the other drivers faults the driver until the next good one, as for
-GPIO. `trust-runtime ctl status` shows each driver's health.
+receive that times out, a bus-off and, on Linux, a send or a receive that the
+interface fails do, as for Modbus: `fault` faults the driver's health and the
+resource, `warn` and `ignore` keep the resource running with the health
+degraded. A failed reading or write of the other drivers faults the driver
+until the next good one, as for GPIO. `trust-runtime ctl status` shows each
+driver's health.
 
 ## Related
 

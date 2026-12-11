@@ -11,6 +11,8 @@ pub mod counter;
 pub mod modbus;
 pub mod mqtt;
 pub mod pwm;
+#[cfg(test)]
+mod settings_support;
 
 use alloc::format;
 use alloc::string::{String, ToString};

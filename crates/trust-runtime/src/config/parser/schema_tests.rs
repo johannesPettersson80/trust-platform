@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use trust_runtime_services::io_drivers;
+
 use super::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema};
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
@@ -212,9 +214,11 @@ fn every_io_toml_setting_has_a_description_for_the_user() {
 /// and ` Mqtt ` give the MQTT driver's, which describe its `broker` and not `unit_id`; `gpio` and
 /// ` GPIO ` give the gpio driver's, which describe its `backend`; `ethercat`, its other names
 /// `ecat` and `ether-cat`, and ` EtherCAT ` give the EtherCAT driver's, which describe its
-/// `adapter` and not `backend`; `loopback`, which takes no settings, `none` and a name of no
-/// driver give none. Wrong behaviour caught: an entry named `modbus_tcp`, `mqtt-tcp` or `ecat`
-/// whose settings have no hover, or one driver's settings described as those of another.
+/// `adapter` and not `backend`; `analog`, `pwm`, `counter` and `can`, also with spaces and
+/// capitals, give each of these drivers' own; `loopback`, which takes no settings, `none` and a
+/// name of no driver give none. Wrong behaviour caught: an entry named `modbus_tcp`, `mqtt-tcp`
+/// or `ecat` whose settings have no hover, or one driver's settings described as those of
+/// another.
 #[test]
 fn a_drivers_settings_are_found_by_each_of_its_names() {
     let modbus = io_driver_settings_schema("modbus-tcp").expect("the Modbus/TCP driver's settings");
@@ -240,6 +244,27 @@ fn a_drivers_settings_are_found_by_each_of_its_names() {
             io_driver_settings_schema(name),
             Some(ethercat.clone()),
             "{name}"
+        );
+    }
+    for (name, written, settings) in [
+        ("analog", " ANALOG ", io_drivers::analog::settings_schema()),
+        ("pwm", " Pwm ", io_drivers::pwm::settings_schema()),
+        (
+            "counter",
+            " COUNTER ",
+            io_drivers::counter::settings_schema(),
+        ),
+        ("can", " CAN ", io_drivers::can::settings_schema()),
+    ] {
+        assert_eq!(
+            io_driver_settings_schema(name),
+            Some(settings.clone()),
+            "{name}"
+        );
+        assert_eq!(
+            io_driver_settings_schema(written),
+            Some(settings),
+            "{written}"
         );
     }
     assert_eq!(io_driver_settings_schema("loopback"), None);

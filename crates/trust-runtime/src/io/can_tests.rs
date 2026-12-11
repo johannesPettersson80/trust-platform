@@ -199,11 +199,46 @@ fn under_warn_a_timeout_degrades_the_driver_and_the_resource_runs_on() {
     assert_eq!(driver.health(), degraded("no frame 0x181 for 100 ms"));
 }
 
-/// Specification 11 §6.5: a controller that goes bus-off makes the driver's health faulted
-/// with `bus off`, on its output path too, as nothing can be sent, and it rejoins after the bus
-/// recovery without a restart of the driver; the kernel reports the restart with
-/// `CAN_ERR_RESTARTED`. Catches a bus-off ignored, one reported for the inputs alone (a
-/// safe-state handoff confirmed while nothing can be sent), and one kept until a restart.
+/// Specification 11 §6.5, `on_error` as for Modbus: `ignore` keeps the resource running with the
+/// driver's health degraded, as `warn` does, for each error of the driver: a receive's timeout, a
+/// send that the interface fails and a bus-off. Catches a resource faulted under `ignore`, and an
+/// error under `ignore` hidden from the driver's health.
+#[test]
+fn under_ignore_each_error_degrades_the_driver_and_the_resource_runs_on() {
+    let (mut driver, bus) = driver(OnError::Ignore);
+    let mut inputs = [0; 4];
+
+    driver
+        .exchange_inputs(&mut inputs, 150)
+        .expect("ignore keeps the resource running");
+    assert_eq!(driver.health(), degraded("no frame 0x181 for 100 ms"));
+
+    let failure = "No buffer space available (os error 105)";
+    bus.lock().expect("bus").send_failure = Some(failure.to_owned());
+    driver
+        .exchange_outputs(&[0; 2], 150)
+        .expect("ignore keeps the resource running");
+    assert_eq!(driver.output_health(), degraded(failure));
+
+    arrive(
+        &bus,
+        Received::Error {
+            bits: 0x40,
+            data: [0; 8],
+        },
+    );
+    driver
+        .exchange_inputs(&mut inputs, 160)
+        .expect("ignore keeps the resource running");
+    assert_eq!(driver.health(), degraded("bus off"));
+}
+
+/// Specification 11 §6.5: under `on_error = "fault"` a controller that goes bus-off faults the
+/// driver's health with `bus off`, on its output path too, as nothing can be sent, and it
+/// rejoins after the bus recovery without a restart of the driver; the kernel reports the
+/// restart with `CAN_ERR_RESTARTED`. Catches a bus-off ignored, one reported for the inputs
+/// alone (a safe-state handoff confirmed while nothing can be sent), and one kept until a
+/// restart.
 #[test]
 fn bus_off_faults_the_driver_until_the_controller_restarts() {
     let (mut driver, bus) = driver(OnError::Fault);

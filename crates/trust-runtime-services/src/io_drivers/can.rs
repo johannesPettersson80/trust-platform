@@ -15,6 +15,21 @@ use super::{
     listing, parse_root, AddressKind, OnError, Once, ParamsError, Ranges, Table, LINE_ONCE,
 };
 
+mod settings;
+
+pub use settings::settings_schema;
+
+/// The keys of the driver's table.
+const KEYS: [&str; 7] = [
+    "bitrate", "line", "on_error", "receive", "rx", "transmit", "tx",
+];
+
+/// The keys of a receive.
+const RECEIVE_KEYS: [&str; 5] = ["address", "extended", "id", "length", "timeout_ms"];
+
+/// The keys of a transmit.
+const TRANSMIT_KEYS: [&str; 5] = ["address", "extended", "id", "length", "period_ms"];
+
 /// The bit rates a `can` driver takes, those of `CiA 301`, in bit/s.
 pub const BIT_RATES: [u32; 9] = [
     10_000, 20_000, 50_000, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000,
@@ -131,12 +146,7 @@ impl CanParams {
     pub fn from_json(text: &str) -> Result<Self, ParamsError> {
         let map = parse_root(text)?;
         let root = Table::root(&map);
-        root.only(
-            &[
-                "bitrate", "line", "on_error", "receive", "rx", "transmit", "tx",
-            ],
-            "the can driver",
-        )?;
+        root.only(&KEYS, "the can driver")?;
         let mut lines = Once::new(LINE_ONCE);
         let line = root.required_line("line", CONTROLLER, &mut lines)?;
         let tx = root.line("tx", PIN, &mut lines)?;
@@ -211,10 +221,7 @@ fn receives(root: &Table<'_>) -> Result<Vec<CanReceive>, ParamsError> {
     let mut bytes = Ranges::new();
     let mut receive = Vec::new();
     for entry in root.list("receive")? {
-        entry.only(
-            &["address", "extended", "id", "length", "timeout_ms"],
-            "a receive",
-        )?;
+        entry.only(&RECEIVE_KEYS, "a receive")?;
         let id = can_id(&entry, &mut ids)?;
         let address = entry.address(&RECEIVE_ADDRESS)?;
         let length = entry.required_integer("length", 0, MAX_LENGTH)?;
@@ -236,10 +243,7 @@ fn transmits(root: &Table<'_>) -> Result<Vec<CanTransmit>, ParamsError> {
     let mut bytes = Ranges::new();
     let mut transmit = Vec::new();
     for entry in root.list("transmit")? {
-        entry.only(
-            &["address", "extended", "id", "length", "period_ms"],
-            "a transmit",
-        )?;
+        entry.only(&TRANSMIT_KEYS, "a transmit")?;
         let id = can_id(&entry, &mut ids)?;
         let address = entry.address(&TRANSMIT_ADDRESS)?;
         let length = entry.required_integer("length", 0, MAX_LENGTH)?;

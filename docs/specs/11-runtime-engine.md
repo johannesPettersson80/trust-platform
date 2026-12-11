@@ -674,10 +674,13 @@ each output to its safe value and otherwise to 0 (specification 34 TARGET-08).
   when the driver starts and rounded to the nearest millivolt. A differential
   channel (`in_voltage0-voltage1`) is refused.
 - `outputs = [{ address, line, initial }]`: `address` is a `%QW` word, the
-  millivolts the line is driven to as an `INT`, from `initial` (default 0)
-  until the program writes it. On Linux the line is an IIO output channel,
-  `iio:device0/out_voltage0`, written as `round(mV / scale) − offset`. A chip
-  without a digital-to-analog converter refuses an output, with the reason.
+  millivolts the line is driven to as an `INT`, from `initial` (default 0) until
+  the runtime first writes the outputs, at the end of the first cycle. On Linux
+  the line is an IIO output channel, `iio:device0/out_voltage0`, written as
+  `round(mV / scale) − offset` with the channel's `_scale` and `_offset` or,
+  where it has none, the device's shared `out_voltage_scale` and
+  `out_voltage_offset`, as for an input. A chip without a digital-to-analog
+  converter refuses an output, with the reason.
 - A value outside what the hardware converts is limited to its range; on Linux
   the range of an output is its channel's `_raw_available`, and without that
   file a code the converter refuses faults the driver.
@@ -687,12 +690,13 @@ each output to its safe value and otherwise to 0 (specification 34 TARGET-08).
 - `outputs = [{ address, line, frequency_hz, initial }]`: `address` is a `%QW`
   word, the duty cycle in hundredths of a percent as a `UINT` from 0 to 10,000,
   where a larger value drives 100 %; `frequency_hz` is required, an integer from
-  1 to 1,000,000; `initial` is the duty cycle before the program writes it,
-  default 0. The driver makes the frequency with the finest duty resolution the
-  hardware has at it and refuses a frequency the hardware cannot make, with both
-  numbers. On a chip, outputs of one frequency share a timer, and specification
-  34 Appendix D names how many timers and outputs each chip has. On Linux the line is a sysfs PWM
-  channel, `pwmchip0/pwm1`, which the driver exports and sets through `period`
+  1 to 1,000,000; `initial` is the duty cycle until the runtime first writes the
+  outputs, at the end of the first cycle, default 0. The driver makes the
+  frequency with the finest duty resolution the hardware has at it and refuses a
+  frequency the hardware cannot make, with both numbers. On a chip, outputs of
+  one frequency share a timer, and specification 34 Appendix D names how many
+  timers and outputs each chip has. On Linux the line is a sysfs PWM channel,
+  `pwmchip0/pwm1`, which the driver exports and sets through `period`
   (1,000,000,000 / `frequency_hz` nanoseconds, rounded down), `duty_cycle` and
   `enable`.
 
@@ -743,11 +747,14 @@ each output to its safe value and otherwise to 0 (specification 34 TARGET-08).
   `length` bytes of the output image from `address`, a `%QB` byte; the safe
   state's values are sent the same way.
 - `on_error` is `fault` (the default), `warn` or `ignore`, as for Modbus.
-- A controller that goes bus-off makes the driver's health faulted with `bus
-  off` and rejoins after the bus recovery of ISO 11898-1, without a restart. On
-  Linux the interface rejoins by itself only with its `restart-ms` set (`ip link
-  set can0 type can restart-ms 100`); with 0 it stays bus-off, as the driver
-  reports, until the interface is restarted.
+- A controller that goes bus-off is the error `bus off`, and on Linux a send or
+  a receive that the interface fails is an error too, each under `on_error` as a
+  receive's timeout is: `fault` faults the driver's health and the resource,
+  `warn` and `ignore` degrade the health. The controller rejoins after the bus
+  recovery of ISO 11898-1, without a restart. On Linux the interface rejoins by
+  itself only with its `restart-ms` set
+  (`ip link set can0 type can restart-ms 100`); with 0 it stays bus-off, as the
+  driver reports, until the interface is restarted.
 - Two receives, or two transmits, with one `id` and `extended` are refused; a
   receive and a transmit may share one.
 
