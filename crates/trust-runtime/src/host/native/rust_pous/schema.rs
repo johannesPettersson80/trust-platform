@@ -19,9 +19,11 @@ pub(super) const PROFILE: [Choice; 2] = [
     ),
     Choice::new(
         "production",
-        "Such a task stops the build of an image without test programs, and so does a Rust POU \
-         that the image's tasks run without a current measurement in `[timing.measured]`. The \
-         count takes the larger of each POU's budget and its measured time.",
+        "A task whose Rust work may take longer than its interval, or that calls a Rust POU in a \
+         loop without a bound, stops the build of an image without test programs, and so does a \
+         Rust POU that the image's tasks run without a current measurement in \
+         `[timing.measured]`. The count takes the larger of each POU's budget and its measured \
+         time.",
     ),
 ];
 

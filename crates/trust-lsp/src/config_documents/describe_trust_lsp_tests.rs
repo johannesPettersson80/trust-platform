@@ -310,3 +310,37 @@ fn the_runtimes_keys_say_what_the_build_does_with_them() {
         ])
     );
 }
+
+/// A diagnostic's code in `[diagnostics.severity_overrides]`, a name that the user chooses, is
+/// described by the severities that it may take, which the table lists for each entry
+/// (specification 25 §12.2, item 3). Wrong behaviour caught: the file's own schema not giving the
+/// table's entries the severities, which leaves `W003` without a hover while a schema written for a
+/// test still passes.
+#[test]
+fn a_diagnostics_code_is_described_by_the_severities_that_it_may_take() {
+    let severities = [
+        "- **`\"error\"`**: Shown as an error. Also written `err`.",
+        "- **`\"warning\"`**: Shown as a warning. Also written `warn`.",
+        "- **`\"info\"`**: Shown as information. Also written `information`.",
+        "- **`\"hint\"`**: Shown as a hint, the least of them.",
+    ];
+    let mut table = vec![
+        "**`diagnostics.severity_overrides`** · table of names and texts · optional",
+        "The severity of the diagnostics with a code, such as `W003 = \"error\"`. It holds for any \
+         code, after the `warn_*` settings, so it does not bring back a warning that they switch \
+         off. A blank code or an unknown severity warns (`C005`), and the entry is ignored.",
+        "**Values of each entry**",
+    ];
+    table.extend(severities);
+    assert_eq!(hover(&["diagnostics", "severity_overrides"]), shows(&table));
+    let mut code = vec![
+        "**`diagnostics.severity_overrides.W003`** · text · optional",
+        "The severity of the diagnostics with this code. The case does not matter.",
+        "**Values**",
+    ];
+    code.extend(severities);
+    assert_eq!(
+        hover(&["diagnostics", "severity_overrides", "W003"]),
+        shows(&code)
+    );
+}
