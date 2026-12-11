@@ -3,7 +3,9 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::config::choices::one_of;
 use crate::error::RuntimeError;
+use crate::simulation::values;
 
 #[derive(Debug, Clone)]
 pub(super) struct ActuatorConfig {
@@ -65,10 +67,8 @@ pub(super) struct ActuatorSection {
     /// Where the actuator starts: a finite number within `minimum` and `maximum`, and for an
     /// `on-off` actuator one of the two. Absent: the command's `initial_input`.
     initial_applied: Option<f64>,
-    /// `"continuous"` follows the command; `"on-off"` switches between `minimum` and `maximum`:
-    /// a command at or above their midpoint asks for `maximum` and a lower one for `minimum`, and
-    /// the actuator changes level only after it has held `maximum` for `minimum_on_s` or
-    /// `minimum` for `minimum_off_s`. Absent: `"continuous"`.
+    /// How the actuator follows the command. Absent: `continuous`.
+    #[schemars(extend("oneOf" = one_of(&values::ACTUATOR_KIND)))]
     kind: Option<String>,
     /// For an `on-off` actuator, the least time in seconds that it stays at `maximum`, from its
     /// switch there or from the start, before it may switch to `minimum`, such as a compressor's

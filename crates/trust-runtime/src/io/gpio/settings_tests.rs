@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::super::config::{GpioBackendKind, GpioConfig, INPUT_KEYS, KEYS, OUTPUT_KEYS};
-use super::GpioDriver;
+use super::{GpioDriver, BACKEND};
+use crate::config::choices::{one_of, tie_mismatch};
 use crate::error::RuntimeError;
 
 /// The keys of the table that `schema` describes and those that it requires, each sorted.
@@ -182,7 +183,7 @@ fn each_default_that_a_description_states_is_the_drivers() {
         (&["inputs"], "Absent: none."),
         (&["outputs"], "Absent: none."),
         (&["inputs", "[]", "invert"], "Absent: `false`."),
-        (&["inputs", "[]", "debounce_ms"], "Absent: 0."),
+        (&["inputs", "[]", "debounce_ms"], "Absent: `0`."),
         (&["outputs", "[]", "invert"], "Absent: `false`."),
         (&["outputs", "[]", "initial"], "Absent: `false`."),
     ] {
@@ -191,24 +192,24 @@ fn each_default_that_a_description_states_is_the_drivers() {
 }
 
 /// Each word and bound that a description names is the driver's (specification 11 §6.5): the
-/// backends `chardev`, `libgpiod` and `sysfs` in any case; a line from 0 to 4294967295; an
-/// address's bit from 0 to 7; and `invert` as a number, `true` unless 0, or as the text `true`,
-/// `false`, `1` or `0` in any case. Wrong behaviour caught: a description that names a word the
-/// driver refuses or a bound it does not keep.
+/// backends that the hover lists, as written and in capitals, and no other word; a line from 0 to
+/// 4294967295; an address's bit from 0 to 7; and `invert` as a number, `true` unless 0, or as the
+/// text `true`, `false`, `1` or `0` in any case. Wrong behaviour caught: a description that names a
+/// word the driver refuses or a bound it does not keep.
 #[test]
 fn each_word_and_bound_that_a_description_names_is_the_drivers() {
     let schema = GpioDriver::settings_schema();
-    let backend = described(&schema, &["backend"]);
-    for (word, kind) in [
-        ("chardev", GpioBackendKind::Chardev),
-        ("libgpiod", GpioBackendKind::Chardev),
-        ("sysfs", GpioBackendKind::Sysfs),
-    ] {
-        assert!(backend.contains(&format!("`{word}`")), "{word}");
-        for written in [word.to_owned(), word.to_ascii_uppercase()] {
-            let config = parsed(&format!("backend = \"{written}\"")).expect("a backend");
-            assert_eq!(config.backend, kind, "{written}");
-        }
+    assert_eq!(schema["properties"]["backend"]["oneOf"], one_of(&BACKEND));
+    let _ = |kind: GpioBackendKind| match kind {
+        GpioBackendKind::Chardev | GpioBackendKind::Sysfs => (),
+    };
+    let forms: [fn(&str) -> String; 2] = [str::to_owned, str::to_ascii_uppercase];
+    for written in forms {
+        let backend = |text: &str| {
+            parsed(&format!("backend = \"{}\"", written(text))).map(|config| config.backend)
+        };
+        let kinds = [GpioBackendKind::Chardev, GpioBackendKind::Sysfs];
+        assert_eq!(tie_mismatch(&BACKEND, backend, &kinds), None);
     }
     let line = described(&schema, &["inputs", "[]", "line"]);
     assert!(line.contains("0 to 4294967295"), "{line}");

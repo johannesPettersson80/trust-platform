@@ -1,3 +1,6 @@
+use crate::config::choices::one_of;
+use crate::config::values::{OPCUA_SECURITY_MODE, OPCUA_SECURITY_POLICY};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpcUaSecurityPolicy {
     None,
@@ -185,17 +188,16 @@ struct OpcUaClientConnectionSection {
     /// The server's endpoint: `opc.tcp://` followed by its host and, usually, its port, such as
     /// `opc.tcp://192.168.10.20:4840`.
     endpoint_url: String,
-    /// The security policy of the connection's messages: `none`, `basic256sha256` or
-    /// `aes128sha256rsaoaep`. `none` goes with `security_mode = "none"`, the other two with `sign`
-    /// or `sign_and_encrypt`. The case, `-` and `_` do not matter. Absent: `none`.
+    /// The security policy of the connection's messages. The case, `-` and `_` do not matter.
+    /// Absent: `none`.
+    #[schemars(extend("oneOf" = one_of(&OPCUA_SECURITY_POLICY)))]
     security_policy: Option<String>,
-    /// How the connection's messages are protected: `none`, `sign`, or `sign_and_encrypt`, which
-    /// also encrypts them. `none` goes with `security_policy = "none"`, the other two with
-    /// `basic256sha256` or `aes128sha256rsaoaep`. The case, `-` and `_` do not matter. Absent:
+    /// How the connection's messages are protected. The case, `-` and `_` do not matter. Absent:
     /// `none`.
+    #[schemars(extend("oneOf" = one_of(&OPCUA_SECURITY_MODE)))]
     security_mode: Option<String>,
-    /// How the runtime logs in to the server: `anonymous`, or `username` (also written `user_name`
-    /// or `user`) with `username` and `password`. The case does not matter. Absent: `anonymous`.
+    /// How the runtime logs in to the server. The case does not matter. Absent: `anonymous`.
+    #[schemars(extend("oneOf" = one_of(&client_values::AUTH)))]
     auth: Option<String>,
     /// The user name that the runtime logs in with, for `auth = "username"`, which needs it.
     /// `anonymous` takes none.
@@ -228,21 +230,15 @@ struct OpcUaClientPointSection {
     var: String,
     /// The node's ID on the server, such as `ns=2;s=Line1.Temperature` or `ns=3;i=1001`.
     node_id: String,
-    /// The node's data type, in any case:
-    ///
-    /// - `bool` or `boolean`;
-    /// - `int` or `int16`, `dint` or `int32`, `lint` or `int64`;
-    /// - `uint` or `uint16`, `udint` or `uint32`, `ulint` or `uint64`;
-    /// - `real`, `float` or `float32`, `lreal`, `double` or `float64`;
-    /// - `string`.
-    ///
-    /// The variable that `var` names has the matching IEC type, such as `REAL` for `real`.
+    /// The node's data type, which matches the IEC type of the variable that `var` names. The case
+    /// does not matter.
     #[serde(rename = "type")]
+    #[schemars(extend("oneOf" = one_of(&client_values::POINT_TYPE)))]
     type_name: String,
-    /// Which way the value goes: `read`, from the node into the variable, or `read_write`, which
-    /// also writes the variable's value to the node. A point that only writes is refused, as the
-    /// runtime reads a node before it reports it good. Not together with `writable`. Absent:
+    /// Which way the value goes. A point that only writes is refused, as the runtime reads a node
+    /// before it reports it good. Not together with `writable`. The case does not matter. Absent:
     /// `read`.
+    #[schemars(extend("oneOf" = one_of(&client_values::POINT_ACCESS)))]
     access: Option<String>,
     /// The older form of `access`: `true` is `read_write` and `false` is `read`. Not together with
     /// `access`.

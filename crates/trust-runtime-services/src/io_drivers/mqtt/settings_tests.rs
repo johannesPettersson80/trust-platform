@@ -10,9 +10,10 @@ use serde_json::Value;
 use super::super::params::{KEYS, MAPPING_KEYS};
 use super::super::points::{INPUT_POINT_KEYS, OUTPUT_POINT_KEYS};
 use super::super::sparkplug::SPARKPLUG_KEYS;
-use super::settings_schema;
-use crate::io_drivers::mqtt::{MqttParams, PayloadFormat, PointType};
-use crate::io_drivers::OnError;
+use super::{settings_schema, DATA_TYPE, DIRECTION, NAMESPACE, PAYLOAD_FORMAT, SPEC_VERSION};
+use crate::io_drivers::mqtt::{MappingDirection, MqttParams, PayloadFormat, PointType};
+use crate::io_drivers::settings_support::{assert_offered, forms, setting};
+use crate::io_drivers::{OnError, ParamsError, ON_ERROR};
 
 /// The keys of the table that `schema` describes and those that it requires, each sorted.
 fn keys_and_required(schema: &Value) -> (Vec<&str>, Vec<&str>) {
@@ -321,11 +322,11 @@ fn each_default_of_the_table_is_the_drivers() {
     );
     assert_eq!(
         (params.reconnect_ms, absent(&schema, "reconnect_ms")),
-        (500, "500.")
+        (500, "`500`.")
     );
     assert_eq!(
         (params.keep_alive_s, absent(&schema, "keep_alive_s")),
-        (5, "5.")
+        (5, "`5`.")
     );
     let zero = taken(r#"{"broker": "mqtt://127.0.0.1:1883", "stale_after_ms": 0}"#);
     assert_eq!(
@@ -334,7 +335,7 @@ fn each_default_of_the_table_is_the_drivers() {
             zero.stale_after_ms,
             absent(&schema, "stale_after_ms")
         ),
-        (None, None, "0.")
+        (None, None, "`0`.")
     );
     assert_eq!(
         (params.on_error, absent(&schema, "on_error")),
@@ -402,8 +403,8 @@ fn each_default_of_a_point_and_of_the_profile_is_the_drivers() {
     let (level, valve) = (&points.input_points[0], &points.output_points[0]);
     for table in [input, output] {
         assert_eq!(absent(table, "payload_format"), "`text`.");
-        assert_eq!(absent(table, "scale"), "1.");
-        assert_eq!(absent(table, "offset"), "0.");
+        assert_eq!(absent(table, "scale"), "`1`.");
+        assert_eq!(absent(table, "offset"), "`0`.");
     }
     assert_eq!(
         (level.payload_format, valve.payload_format),
@@ -432,7 +433,7 @@ fn each_default_of_a_point_and_of_the_profile_is_the_drivers() {
     assert_eq!(absent(sparkplug, "enabled"), "`true`.");
     assert_eq!(
         (node.birth_death_seq, absent(sparkplug, "birth_death_seq")),
-        (0, "0.")
+        (0, "`0`.")
     );
     assert_eq!(
         (node.ncmd_topic().as_str(), absent(sparkplug, "namespace")),
@@ -458,89 +459,132 @@ fn described<'s>(table: &'s Value, key: &str) -> &'s str {
         .unwrap_or_default()
 }
 
-/// Each word that the descriptions of `data_type`, `payload_format` and `on_error` name, written
-/// out by hand from specification 32 (§2, §7), is in the description, and the driver reads it as
-/// the type, the format or the policy that the description gives it, also in capitals and, for a
-/// payload format, with `-` for `_`. Wrong behaviour caught: a hover that lists a word that the
-/// driver refuses or reads as something else, such as `float` for another type than `f32`.
+/// The driver's reading of a table with a `broker` and `fields`, keys of a JSON object.
+fn params(fields: &str) -> Result<MqttParams, ParamsError> {
+    MqttParams::from_json(&format!(
+        r#"{{"broker": "mqtt://127.0.0.1:1883", {fields}}}"#
+    ))
+}
+
+/// Each value that the hover of `on_error` and of a point's `data_type` and `payload_format` lists
+/// is one that the driver takes, by the name that specification 32 gives it and by each other name
+/// of it (§2, §7), in each of the [`forms`] that the descriptions name; an output point offers the
+/// same as an input point. The driver refuses a word of none of them. Wrong behaviour caught: a
+/// hover that lists a word that the driver refuses or reads as something else, such as `float` for
+/// another type than `f32`, or one that leaves out a word that it takes.
 #[test]
-fn each_word_that_a_description_names_is_the_drivers() {
+fn each_value_that_the_hover_of_a_policy_or_a_point_lists_is_one_that_the_driver_takes() {
     let schema = settings_schema();
-    let point = &schema["properties"]["input_points"]["items"];
-    let read_point = |fields: &str| {
-        taken(&format!(
-            r#"{{"broker": "mqtt://127.0.0.1:1883",
-                "input_points": [{{"topic": "plant/level", "image_offset": 0, {fields}}}]}}"#
+    let point = |fields: String| {
+        params(&format!(
+            r#""input_points": [{{"topic": "plant/level", "image_offset": 0, {fields}}}]"#
         ))
-        .input_points
-        .remove(0)
+        .map(|mut params| params.input_points.remove(0))
     };
     let types = [
-        ("bool", PointType::Bool),
-        ("boolean", PointType::Bool),
-        ("u16", PointType::U16),
-        ("uint16", PointType::U16),
-        ("word", PointType::U16),
-        ("i16", PointType::I16),
-        ("int16", PointType::I16),
-        ("int", PointType::I16),
-        ("u32", PointType::U32),
-        ("uint32", PointType::U32),
-        ("dword", PointType::U32),
-        ("i32", PointType::I32),
-        ("int32", PointType::I32),
-        ("dint", PointType::I32),
-        ("f32", PointType::F32),
-        ("real", PointType::F32),
-        ("float", PointType::F32),
+        PointType::Bool,
+        PointType::U16,
+        PointType::I16,
+        PointType::U32,
+        PointType::I32,
+        PointType::F32,
     ];
-    for (word, expected) in types {
-        let named = format!("`{word}`");
-        assert!(described(point, "data_type").contains(&named), "{word}");
-        let bit = if expected == PointType::Bool {
-            r#", "image_bit": 0"#
-        } else {
-            ""
-        };
-        for written in [String::from(word), word.to_uppercase()] {
-            let read = read_point(&format!(r#""data_type": "{written}"{bit}"#)).data_type;
-            assert_eq!(read, expected, "{written}");
-        }
-    }
     let formats = [
-        ("text", PayloadFormat::Text),
-        ("string", PayloadFormat::Text),
-        ("json", PayloadFormat::Json),
-        ("binary_le", PayloadFormat::BinaryLe),
-        ("little_endian", PayloadFormat::BinaryLe),
-        ("le", PayloadFormat::BinaryLe),
-        ("binary_be", PayloadFormat::BinaryBe),
-        ("big_endian", PayloadFormat::BinaryBe),
-        ("be", PayloadFormat::BinaryBe),
+        PayloadFormat::Text,
+        PayloadFormat::Json,
+        PayloadFormat::BinaryLe,
+        PayloadFormat::BinaryBe,
     ];
-    for (word, expected) in formats {
-        let named = format!("`{word}`");
-        assert!(
-            described(point, "payload_format").contains(&named),
-            "{word}"
+    for form in forms() {
+        assert_offered(
+            &schema,
+            &["on_error"],
+            &ON_ERROR,
+            |text| {
+                params(&format!(r#""on_error": "{}""#, form(text))).map(|params| params.on_error)
+            },
+            &[OnError::Fault, OnError::Warn, OnError::Ignore],
         );
-        for written in [String::from(word), word.to_uppercase().replace('_', "-")] {
-            let fields = format!(r#""data_type": "u16", "payload_format": "{written}""#);
-            assert_eq!(read_point(&fields).payload_format, expected, "{written}");
-        }
+        // `image_bit` is required for a `bool` point and refused for any other.
+        assert_offered(
+            &schema,
+            &["input_points", "[]", "data_type"],
+            &DATA_TYPE,
+            |text| {
+                let written = form(text);
+                point(format!(r#""data_type": "{written}", "image_bit": 0"#))
+                    .or_else(|_| point(format!(r#""data_type": "{written}""#)))
+                    .map(|point| point.data_type)
+            },
+            &types,
+        );
+        assert_offered(
+            &schema,
+            &["input_points", "[]", "payload_format"],
+            &PAYLOAD_FORMAT,
+            |text| {
+                point(format!(
+                    r#""data_type": "u16", "payload_format": "{}""#,
+                    form(text)
+                ))
+                .map(|point| point.payload_format)
+            },
+            &formats,
+        );
     }
-    let policies = [
-        ("fault", OnError::Fault),
-        ("warn", OnError::Warn),
-        ("warning", OnError::Warn),
-        ("ignore", OnError::Ignore),
-    ];
-    for (word, expected) in policies {
-        let named = format!("`{word}`");
-        assert!(described(&schema, "on_error").contains(&named), "{word}");
-        let table = format!(r#"{{"broker": "mqtt://127.0.0.1:1883", "on_error": "{word}"}}"#);
-        assert_eq!(taken(&table).on_error, expected, "{word}");
+    for key in ["data_type", "payload_format"] {
+        assert_eq!(
+            setting(&schema, &["output_points", "[]", key])["oneOf"],
+            setting(&schema, &["input_points", "[]", key])["oneOf"],
+            "{key}"
+        );
     }
+}
+
+/// Each direction that the hover of a mapping lists, and the one namespace and version that the
+/// hover of the Sparkplug profile lists, is one that the driver takes as written (§5, §9); it
+/// refuses a word of none of them, and a direction in capitals. Wrong behaviour caught: a hover
+/// that offers `Read` or a namespace that the driver refuses.
+#[test]
+fn each_direction_and_profile_value_that_the_hover_lists_is_one_that_the_driver_takes() {
+    let schema = settings_schema();
+    let mapping = |direction: &str| {
+        params(&format!(
+            r#""mappings": [{{"tag": "Main.Run", "topic": "plant/run", "direction": "{direction}"}}]"#
+        ))
+        .map(|params| params.mappings.expect("the mapping")[0].direction)
+    };
+    assert_offered(
+        &schema,
+        &["mappings", "[]", "direction"],
+        &DIRECTION,
+        mapping,
+        &[MappingDirection::Read, MappingDirection::Write],
+    );
+    for written in ["Read", "WRITE"] {
+        assert!(mapping(written).is_err(), "{written}");
+    }
+    let profile = |key: &str, value: &str| {
+        params(&format!(
+            r#""output_points": [{{"topic": "plant/valve", "image_offset": 0, "data_type": "u16"}}],
+                "sparkplug": {{"group_id": "plant", "edge_node_id": "line1", "{key}": "{value}"}}"#
+        ))
+        .map(|_| ())
+    };
+    assert_offered(
+        &schema,
+        &["sparkplug", "namespace"],
+        &NAMESPACE,
+        |text| profile("namespace", text),
+        &[()],
+    );
+    assert_offered(
+        &schema,
+        &["sparkplug", "spec_version"],
+        &SPEC_VERSION,
+        |text| profile("spec_version", text),
+        &[()],
+    );
 }
 
 /// Each bound that a description names is the driver's (§2, §3, §7, §9): `keep_alive_s` takes

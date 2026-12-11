@@ -2,17 +2,19 @@
 //! 25 §12.2) against the keys and the rules of specification 11 §6.5, which the driver reads.
 
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use serde_json::Value;
 
 use super::super::params::KEYS;
 use super::super::point_map::POINT_KEYS;
-use super::settings_schema;
+use super::{settings_schema, BYTE_ORDER, DATA_TYPE, INPUT_FUNCTION, OUTPUT_FUNCTION, WORD_ORDER};
 use crate::io_drivers::modbus::{
-    Endian, InputFunction, ModbusTcpParams, OutputFunction, PointType,
+    Endian, InputFunction, InputPoint, ModbusTcpParams, OutputFunction, PointType,
 };
-use crate::io_drivers::OnError;
+use crate::io_drivers::settings_support::{assert_offered, forms, setting};
+use crate::io_drivers::{OnError, ParamsError, ON_ERROR};
 
 /// The keys of the table that `schema` describes and those that it requires, each sorted.
 fn keys_and_required(schema: &Value) -> (Vec<&str>, Vec<&str>) {
@@ -172,18 +174,18 @@ fn each_default_that_a_description_states_is_the_drivers() {
             "output_points": [{"address": 7, "image_offset": 0}]}"#,
     )
     .expect("a table with only the keys that it needs");
-    assert_eq!((params.unit_id, absent(&schema, "unit_id")), (1, "1."));
+    assert_eq!((params.unit_id, absent(&schema, "unit_id")), (1, "`1`."));
     assert_eq!(
         (params.input_start, absent(&schema, "input_start")),
-        (0, "0.")
+        (0, "`0`.")
     );
     assert_eq!(
         (params.output_start, absent(&schema, "output_start")),
-        (0, "0.")
+        (0, "`0`.")
     );
     assert_eq!(
         (params.timeout_ms, absent(&schema, "timeout_ms")),
-        (500, "500.")
+        (500, "`500`.")
     );
     assert_eq!(
         (params.on_error, absent(&schema, "on_error")),
@@ -204,7 +206,10 @@ fn each_default_that_a_description_states_is_the_drivers() {
     let output = &schema["properties"]["output_points"]["items"];
     let register = &params.input_points[0];
     let coil = &params.input_points[1];
-    assert_eq!((register.image_bit, absent(point, "image_bit")), (0, "0."));
+    assert_eq!(
+        (register.image_bit, absent(point, "image_bit")),
+        (0, "`0`.")
+    );
     assert_eq!(
         (register.function, absent(point, "function")),
         (InputFunction::InputRegisters, "`input_function`.")
@@ -225,8 +230,8 @@ fn each_default_that_a_description_states_is_the_drivers() {
             "`bool` for a coil or a discrete input, `u16` for a register."
         )
     );
-    assert_eq!((register.scale, absent(point, "scale")), (1.0, "1."));
-    assert_eq!((register.offset, absent(point, "offset")), (0.0, "0."));
+    assert_eq!((register.scale, absent(point, "scale")), (1.0, "`1`."));
+    assert_eq!((register.offset, absent(point, "offset")), (0.0, "`0`."));
     assert_eq!(
         (register.byte_order, absent(point, "byte_order")),
         (Endian::Big, "`big`.")
@@ -235,4 +240,189 @@ fn each_default_that_a_description_states_is_the_drivers() {
         (register.word_order, absent(point, "word_order")),
         (Endian::Big, "`big`.")
     );
+}
+
+/// The input functions, in the order of their codes.
+const INPUTS: [InputFunction; 4] = [
+    InputFunction::Coils,
+    InputFunction::DiscreteInputs,
+    InputFunction::HoldingRegisters,
+    InputFunction::InputRegisters,
+];
+
+/// The output functions, in the order of their codes.
+const OUTPUTS: [OutputFunction; 4] = [
+    OutputFunction::SingleCoil,
+    OutputFunction::SingleRegister,
+    OutputFunction::MultipleCoils,
+    OutputFunction::MultipleRegisters,
+];
+
+/// The driver's reading of a table with an `address` and `fields`, keys of a JSON object.
+fn table(fields: &str) -> Result<ModbusTcpParams, ParamsError> {
+    ModbusTcpParams::from_json(&format!(r#"{{"address": "10.0.0.5:502", {fields}}}"#))
+}
+
+/// The driver's reading of the one input point with an `address`, an `image_offset` and `fields`.
+fn input(fields: &str) -> Result<InputPoint, ParamsError> {
+    table(&format!(
+        r#""input_points": [{{"address": 4, "image_offset": 0, {fields}}}]"#
+    ))
+    .map(|mut params| params.input_points.remove(0))
+}
+
+/// Each value that the hover of the table's `on_error`, `input_function` and `output_function`
+/// lists is one that the driver takes, by the name that specification 11 §6.5 gives it and by each
+/// other name that the driver's tables give it, in each of the [`forms`] that the descriptions
+/// name, and the driver refuses a word of none of them. A match on each function fails to compile
+/// when a function is added, so that the hover lists it too. Wrong behaviour caught: a hover that
+/// offers a name that the driver refuses or reads as another function, or that leaves one out.
+#[test]
+fn each_value_that_the_hover_of_a_table_setting_lists_is_one_that_the_driver_takes() {
+    let _ = |function: InputFunction| match function {
+        InputFunction::Coils
+        | InputFunction::DiscreteInputs
+        | InputFunction::HoldingRegisters
+        | InputFunction::InputRegisters => (),
+    };
+    let _ = |function: OutputFunction| match function {
+        OutputFunction::SingleCoil
+        | OutputFunction::SingleRegister
+        | OutputFunction::MultipleCoils
+        | OutputFunction::MultipleRegisters => (),
+    };
+    let schema = settings_schema();
+    for form in forms() {
+        assert_offered(
+            &schema,
+            &["on_error"],
+            &ON_ERROR,
+            |text| table(&format!(r#""on_error": "{}""#, form(text))).map(|params| params.on_error),
+            &[OnError::Fault, OnError::Warn, OnError::Ignore],
+        );
+        assert_offered(
+            &schema,
+            &["input_function"],
+            &INPUT_FUNCTION,
+            |text| {
+                table(&format!(r#""input_function": "{}""#, form(text)))
+                    .map(|params| params.input_function)
+            },
+            &INPUTS,
+        );
+        assert_offered(
+            &schema,
+            &["output_function"],
+            &OUTPUT_FUNCTION,
+            |text| {
+                table(&format!(r#""output_function": "{}""#, form(text)))
+                    .map(|params| params.output_function)
+            },
+            &OUTPUTS,
+        );
+    }
+}
+
+/// Each function that the hover of a point's `function` lists is one that the driver takes for a
+/// point of its direction, in each of the [`forms`]: `coils` of an input reads coils and of an
+/// output writes several. Wrong behaviour caught: a hover that offers an output's function for an
+/// input, or `coils` of an output as writing one coil.
+#[test]
+fn each_function_that_the_hover_of_a_point_lists_is_one_that_the_driver_takes() {
+    let schema = settings_schema();
+    let output = |fields: String| {
+        table(&format!(
+            r#""output_points": [{{"address": 7, "image_offset": 0, {fields}}}]"#
+        ))
+        .map(|mut params| params.output_points.remove(0))
+    };
+    for form in forms() {
+        assert_offered(
+            &schema,
+            &["input_points", "[]", "function"],
+            &INPUT_FUNCTION,
+            |text| input(&format!(r#""function": "{}""#, form(text))).map(|point| point.function),
+            &INPUTS,
+        );
+        assert_offered(
+            &schema,
+            &["output_points", "[]", "function"],
+            &OUTPUT_FUNCTION,
+            |text| output(format!(r#""function": "{}""#, form(text))).map(|point| point.function),
+            &OUTPUTS,
+        );
+    }
+}
+
+/// Each type and order that the hover of a point's `data_type`, `byte_order` and `word_order`
+/// lists is one that the driver takes, in each of the [`forms`], a type with a coil's function for
+/// `bool` and with a register's for a number; an output point offers the same as an input point.
+/// A match on the types fails to compile when a type is added. Wrong behaviour caught: a hover
+/// that offers a type or an order that the driver refuses, or that leaves one out.
+#[test]
+fn each_type_and_order_that_the_hover_of_a_point_lists_is_one_that_the_driver_takes() {
+    let _ = |data_type: PointType| match data_type {
+        PointType::Bool
+        | PointType::U16
+        | PointType::I16
+        | PointType::U32
+        | PointType::I32
+        | PointType::F32 => (),
+    };
+    let types = [
+        PointType::Bool,
+        PointType::U16,
+        PointType::I16,
+        PointType::U32,
+        PointType::I32,
+        PointType::F32,
+    ];
+    let schema = settings_schema();
+    for form in forms() {
+        assert_offered(
+            &schema,
+            &["input_points", "[]", "data_type"],
+            &DATA_TYPE,
+            |text| {
+                let with_function = |function: &str| {
+                    input(&format!(
+                        r#""function": "{function}", "data_type": "{}""#,
+                        form(text)
+                    ))
+                };
+                with_function("read_coils")
+                    .or_else(|_| with_function("read_holding_registers"))
+                    .map(|point| point.data_type)
+            },
+            &types,
+        );
+        for (key, list) in [("byte_order", &BYTE_ORDER), ("word_order", &WORD_ORDER)] {
+            assert_offered(
+                &schema,
+                &["input_points", "[]", key],
+                list,
+                |text| {
+                    input(&format!(
+                        r#""function": "read_holding_registers", "data_type": "u32", "{key}": "{}""#,
+                        form(text)
+                    ))
+                    .map(|point| {
+                        if key == "byte_order" {
+                            point.byte_order
+                        } else {
+                            point.word_order
+                        }
+                    })
+                },
+                &[Endian::Big, Endian::Little],
+            );
+        }
+    }
+    for key in ["data_type", "byte_order", "word_order"] {
+        assert_eq!(
+            setting(&schema, &["output_points", "[]", key])["oneOf"],
+            setting(&schema, &["input_points", "[]", key])["oneOf"],
+            "{key}"
+        );
+    }
 }

@@ -4,7 +4,9 @@ import * as vscode from "vscode";
 // Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
 // ads.toml, opcua_client.toml, fleet.toml or trust.toml, also a driver's setting in io.toml, shows the runtime's own
 // description of it, and hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's
-// own; each ends with a link to the file's reference page, and a value has no hover. The language server registers the
+// own; each ends with a link to the file's reference page, and a value has no hover. A heading lists its settings
+// and a setting of fixed choices its values, each on a line of its own, with the default on a line of its own.
+// The language server registers the
 // opening, changes, closing and hover of the files with the client when the session starts, and VS Code's language
 // client honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose
 // registration the real client never acts on, so that VS Code never sends the file and no setting has a hover. While
@@ -125,6 +127,32 @@ suite("Configuration file hover (VS Code)", function () {
     );
   });
 
+  test("hovering a heading lists its settings, and a setting of fixed choices lists its values", async () => {
+    const uri = vscode.Uri.joinPath(folder, "runtime.toml");
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('[runtime.web]\nauth = "token"\n'));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const headingTexts = await waitForHover(uri, new vscode.Position(0, 10), "**`runtime.web`**");
+    const heading = headingTexts.find((text) => text.startsWith("**`runtime.web`**")) ?? "";
+    assert.ok(
+      heading.includes('\n\n**Settings**\n- **`auth`** · text: `"local"` or `"token"`. Default: `"local"`.\n'),
+      `Expected the section's settings, one line each: ${heading}`
+    );
+    assert.ok(heading.endsWith(REFERENCE), `Expected the reference link last: ${heading}`);
+
+    const settingTexts = await waitForHover(uri, new vscode.Position(1, 1), "**`runtime.web.auth`**");
+    const setting = settingTexts.find((text) => text.startsWith("**`runtime.web.auth`**")) ?? "";
+    assert.ok(
+      setting.includes('\n\n**Values**\n- **`"local"`**: Admits a browser on the runtime\'s own computer'),
+      `Expected the values, one line each with what it means: ${setting}`
+    );
+    assert.ok(
+      setting.includes('\n\n**Default:** `"local"`\n'),
+      `Expected the default on a line of its own: ${setting}`
+    );
+  });
+
   test("hovering a setting in io.toml shows the runtime's description and io.toml's reference link", async () => {
     const uri = vscode.Uri.joinPath(folder, "io.toml");
     await vscode.workspace.fs.writeFile(
@@ -228,9 +256,13 @@ suite("Configuration file hover (VS Code)", function () {
       `Expected the key's name, kind and requirement first: ${hover}`
     );
     assert.ok(
-      hover.includes('`"on-off"` switches between `minimum` and `maximum`'),
-      `Expected what the actuator's kind does: ${hover}`
+      hover.includes(
+        '\n\n**Values**\n- **`"continuous"`**: Follows the command.\n' +
+          '- **`"on-off"`**: Switches between `minimum` and `maximum`'
+      ),
+      `Expected the actuator's kinds listed, each with what it does: ${hover}`
     );
+    assert.ok(hover.includes('\n\n**Default:** `"continuous"`\n'), `Expected the default on its own line: ${hover}`);
     assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
   });
 

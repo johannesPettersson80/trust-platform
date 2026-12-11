@@ -6,6 +6,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{invalid, ActuatorSection, RuntimeError, UncertaintySection, ValiditySection};
+use crate::config::choices::one_of;
+use crate::simulation::values;
 
 /// One entry of a plant's `actuator_feedback_targets`: the input that gets one command's applied
 /// value, or none.
@@ -36,20 +38,8 @@ pub(crate) struct PlantSection {
     /// simulation. Absent: none.
     pub(super) description: Option<String>,
     /// The model of the process, which sets the keys that `[plants.parameters]` takes and how many
-    /// commands, measurements and states the plant has:
-    ///
-    /// - `static_gain`: an instant gain, without state;
-    /// - `first_order`: a first-order lag;
-    /// - `first_order_dead_time`: a first-order lag after a dead time;
-    /// - `integrator`: an integrating process, such as a level that a flow fills;
-    /// - `integrator_dead_time`: an integrator after a dead time;
-    /// - `gravity_tank`: a tank that drains through its outlet by gravity;
-    /// - `gravity_tank_cascade`: two such tanks, the first draining into the second;
-    /// - `piecewise_linear`: a curve through points, such as a valve's, without state;
-    /// - `robot_joint`: a rotary joint that a torque drives against gravity and friction;
-    /// - `second_order`: a second-order process with damping;
-    /// - `state_space`: a linear model of any size in continuous time, with input delays;
-    /// - `discrete_state_space`: a linear model of any size that steps once per `step_ms`.
+    /// commands, measurements and states the plant has.
+    #[schemars(extend("oneOf" = one_of(&values::PLANT_MODEL)))]
     pub(super) model: String,
     /// The program's commands that the plant reads after each scan, in the order of the model's
     /// inputs: one, or for `state_space` and `discrete_state_space` one for each column of `b`.

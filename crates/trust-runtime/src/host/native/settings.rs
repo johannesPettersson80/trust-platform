@@ -33,11 +33,9 @@ struct SettingsFile {
 #[derive(Default, Deserialize, JsonSchema)]
 struct ProjectSection {
     /// The rules that `trust-runtime build` compiles the program with, and that the runtime, the
-    /// debugger and the runtime's web IDE take: CODESYS's language and conversion rules for
-    /// `codesys`, `beckhoff` and `twincat`; IEC 61131-3's for `iec`, `siemens`, `mitsubishi` and
-    /// `gxworks3`, and when the name is absent or empty. Another name is refused, with the names
-    /// that it may take, by `trust-runtime`, `trust-dev test`, a debug session and
-    /// `trust-harness --project`.
+    /// debugger and the runtime's web IDE take: those of the name, and IEC 61131-3's when the name
+    /// is absent or empty. Another name is refused, with the names that it may take, by
+    /// `trust-runtime`, `trust-dev test`, a debug session and `trust-harness --project`.
     vendor_profile: Option<String>,
 }
 

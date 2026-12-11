@@ -5,6 +5,28 @@
 
 use serde_json::{json, Value};
 
+use crate::choices::{one_of, Choice};
+
+/// The ways of counting of an entry's `mode`, written exactly so.
+pub(super) const MODE: [Choice; 2] = [
+    Choice::new(
+        "pulse",
+        "Counts the edges of `line` that `edge` names, upward.",
+    ),
+    Choice::new(
+        "quadrature",
+        "An encoder's A at `line` and B at `line_b`: one count at each edge of either line, up \
+         while A leads B and down while B leads A, so four counts for each cycle of A.",
+    ),
+];
+
+/// The edges of an entry's `edge`, written exactly so.
+pub(super) const EDGE: [Choice; 3] = [
+    Choice::new("rising", "Counts each rising edge."),
+    Choice::new("falling", "Counts each falling edge."),
+    Choice::new("both", "Counts every edge."),
+];
+
 /// The JSON Schema of the `counter` driver's settings: each key that the driver reads, the kind of
 /// value it takes, whether a table must give it, and what it does.
 #[must_use]
@@ -48,16 +70,15 @@ fn input() -> Value {
             },
             "mode": {
                 "type": "string",
-                "description": "What the input counts: `pulse`, the edges of `line` that `edge` \
-                    names, upward; or `quadrature`, an encoder's A at `line` and B at `line_b`, \
-                    one count at each edge of either line, up while A leads B and down while B \
-                    leads A, so four counts for each cycle of A. Absent: `pulse`."
+                "oneOf": one_of(&MODE),
+                "description": "What the input counts. Absent: `pulse`."
             },
             "edge": {
                 "type": "string",
-                "description": "The edges of `line` that a `pulse` counter counts: `rising`, \
-                    `falling` or `both`. A `quadrature` counter counts every edge of both lines \
-                    and refuses this setting. Absent: `rising`."
+                "oneOf": one_of(&EDGE),
+                "description": "The edges of `line` that a `pulse` counter counts. A `quadrature` \
+                    counter counts every edge of both lines and refuses this setting. Absent: \
+                    `rising`."
             },
             "line_b": {
                 "type": "string",

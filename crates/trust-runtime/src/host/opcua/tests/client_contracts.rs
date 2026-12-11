@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::choices::tie_mismatch;
 
 #[cfg(unix)]
 static PKI_PATH_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -378,5 +379,109 @@ fn client_error_classification_is_stable() {
             OpcUaClientErrorCode::BrowseDenied,
             "{message}"
         );
+    }
+}
+
+/// The client file's one connection with `connection`, lines of its table, and one point with
+/// `point`, lines of the point's table, as the runtime reads it.
+fn read_connection(
+    connection: &str,
+    point: &str,
+) -> Result<OpcUaClientConnectionConfig, RuntimeError> {
+    parse_opcua_client_toml(&format!(
+        "[[connections]]\nname = \"line\"\nendpoint_url = \"opc.tcp://127.0.0.1:4840\"\n{connection}\n\
+         [[connections.points]]\nvar = \"first\"\nnode_id = \"ns=2;i=1\"\n{point}\n"
+    ))
+    .map(|mut config| config.connections.remove(0))
+}
+
+/// Each value that the hover of a connection's `auth` and of a point's `type` and `access` lists is
+/// one that the runtime takes when it reads the file, as written and in capitals with spaces around
+/// it; it refuses a value of none of them, and a point that only writes. A match on each
+/// enumeration fails to compile when a value is added, so that the hover lists it too. Wrong
+/// behaviour caught: a hover that offers `write`, which the runtime refuses, or that leaves out a
+/// type that the runtime takes.
+#[test]
+fn each_value_that_a_hover_lists_is_one_that_the_file_takes() {
+    let _ = |data_type: OpcUaDataType| match data_type {
+        OpcUaDataType::Boolean
+        | OpcUaDataType::Int16
+        | OpcUaDataType::Int32
+        | OpcUaDataType::Int64
+        | OpcUaDataType::UInt16
+        | OpcUaDataType::UInt32
+        | OpcUaDataType::UInt64
+        | OpcUaDataType::Float
+        | OpcUaDataType::Double
+        | OpcUaDataType::String => (),
+    };
+    let _ = |access: OpcUaClientPointAccess| match access {
+        OpcUaClientPointAccess::Read
+        | OpcUaClientPointAccess::Write
+        | OpcUaClientPointAccess::ReadWrite => (),
+    };
+    let user = OpcUaClientAuthConfig::UserName {
+        username: SmolStr::default(),
+        password: SmolStr::default(),
+    };
+    let logins = [
+        std::mem::discriminant(&OpcUaClientAuthConfig::Anonymous),
+        std::mem::discriminant(&user),
+    ];
+    let types = [
+        OpcUaDataType::Boolean,
+        OpcUaDataType::Int16,
+        OpcUaDataType::Int32,
+        OpcUaDataType::Int64,
+        OpcUaDataType::UInt16,
+        OpcUaDataType::UInt32,
+        OpcUaDataType::UInt64,
+        OpcUaDataType::Float,
+        OpcUaDataType::Double,
+        OpcUaDataType::String,
+    ];
+    let accesses = [
+        OpcUaClientPointAccess::Read,
+        OpcUaClientPointAccess::ReadWrite,
+    ];
+    let forms: [fn(&str) -> String; 2] = [str::to_owned, |text| {
+        format!(" {} ", text.to_ascii_uppercase())
+    }];
+    for written in forms {
+        // `username` needs a user name and a password, which `anonymous` refuses.
+        let auth = |text: &str| {
+            let auth = format!("auth = \"{}\"", written(text));
+            read_connection(
+                &format!("{auth}\nusername = \"op\"\npassword = \"pw\""),
+                "type = \"bool\"",
+            )
+            .or_else(|_| read_connection(&auth, "type = \"bool\""))
+            .map(|connection| std::mem::discriminant(&connection.auth))
+        };
+        assert_eq!(tie_mismatch(&client_values::AUTH, auth, &logins), None);
+        let data_type = |text: &str| {
+            read_connection("", &format!("type = \"{}\"", written(text)))
+                .map(|connection| connection.points[0].data_type)
+        };
+        assert_eq!(
+            tie_mismatch(&client_values::POINT_TYPE, data_type, &types),
+            None
+        );
+        let access = |text: &str| {
+            read_connection(
+                "",
+                &format!("type = \"bool\"\naccess = \"{}\"", written(text)),
+            )
+            .map(|connection| connection.points[0].access)
+        };
+        assert_eq!(
+            tie_mismatch(&client_values::POINT_ACCESS, access, &accesses),
+            None
+        );
+        assert!(read_connection(
+            "",
+            &format!("type = \"bool\"\naccess = \"{}\"", written("write"))
+        )
+        .is_err());
     }
 }
