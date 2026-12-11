@@ -5974,6 +5974,7 @@ pub fn trust_runtime::simulation::SimulationController::time_scale(&self) -> u32
 pub struct trust_runtime::simulation::SimulationDisturbance
 pub trust_runtime::simulation::SimulationDisturbance::at: trust_runtime_core::value::datetime::Duration
 pub trust_runtime::simulation::SimulationDisturbance::kind: trust_runtime::simulation::SimulationDisturbanceKind
+pub fn trust_runtime::simulation::simulation_toml_schema() -> serde_json::value::Value
 pub mod trust_runtime::stdlib
 pub use trust_runtime::stdlib::StandardLibrary
 pub use trust_runtime::stdlib::StdFunc

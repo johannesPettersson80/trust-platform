@@ -1,7 +1,7 @@
-//! The project's configuration documents, `runtime.toml` and `io.toml`. The server tells them by
-//! their file name and keeps them apart from the Structured Text sources: it never reads them as
-//! Structured Text, and it answers hover on them from the settings' own descriptions
-//! (specification 14 §6.6.12).
+//! The project's configuration documents, `runtime.toml`, `io.toml` and `simulation.toml`. The
+//! server tells them by their file name and keeps them apart from the Structured Text sources: it
+//! never reads them as Structured Text, and it answers hover on them from the settings' own
+//! descriptions (specification 14 §6.6.12).
 
 mod describe;
 mod io_drivers;
@@ -41,7 +41,7 @@ fn no_settings_below(_key: &NamedKey, _entries: &Entries) -> Option<(usize, Valu
     None
 }
 
-static FILES: [ConfigFile; 2] = [
+static FILES: [ConfigFile; 3] = [
     ConfigFile {
         name: "runtime.toml",
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
@@ -55,6 +55,15 @@ static FILES: [ConfigFile; 2] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
         settings_below: io_drivers::settings_below,
+    },
+    ConfigFile {
+        name: "simulation.toml",
+        schema: LazyLock::new(trust_runtime::simulation::simulation_toml_schema),
+        reference: concat!(
+            "https://johannespettersson80.github.io/trust-platform/",
+            "reference/config/simulation-toml/"
+        ),
+        settings_below: no_settings_below,
     },
 ];
 

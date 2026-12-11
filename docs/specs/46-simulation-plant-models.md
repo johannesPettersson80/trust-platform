@@ -57,8 +57,10 @@ Plant models are an additional simulation producer alongside existing
 couplings, scripted disturbances, and physics joints. Existing behavior remains
 unchanged unless a project declares at least one `[[plants]]` entry.
 
-`simulation.toml` continues to own all simulation configuration. A nonempty
-plant list infers simulation activation when `[simulation].enabled` is omitted.
+`simulation.toml` continues to own all simulation configuration. A plant list
+with at least one enabled plant infers simulation activation when
+`[simulation].enabled` is omitted; a list whose plants are all disabled does
+not, as disabled physics does not (specification 11 §6.9.4).
 An explicit `enabled = false` disables plants together with couplings,
 disturbances, and physics.
 
@@ -110,7 +112,7 @@ Every plant defines:
 
 | Field | Type | Required | Purpose |
 |---|---|---:|---|
-| `id` | string | yes | Stable, case-sensitive identity within the project. |
+| `id` | string | yes | Stable, case-sensitive identity within the project: an ASCII letter, then ASCII letters, digits, `_`, or `-`. |
 | `name` | string | no | Human-readable display name; defaults to `id` when omitted. |
 | `description` | string | no | Optional project documentation for the simulated process. |
 | `model` | closed string enum | yes | Selects a built-in model from Section 7. |
@@ -871,6 +873,25 @@ scaling/actuator ordering, omitted/zero-delay behavior, independent history
 bounds, reset and failed-substep rollback. Invalid vector dimensions,
 negative/nonfinite/unrepresentable delays, and use on a noncontinuous model
 shall reject configuration before activation.
+
+#### 7.6.2 `discrete_state_space`
+
+`discrete_state_space` represents a linear time-invariant model in discrete
+time, such as one identified from sampled data. Its matrices `a`, `b`, `c` and
+`d`, its `initial_state` and its channel counts have the dimensions of Section
+7.6, and every entry shall be finite. Each fixed plant step performs exactly one
+update with the held input, without treating `A` and `B` as derivatives:
+
+```text
+x[k+1] = A*x[k] + B*u[k]
+y[k+1] = C*x[k+1] + D*u[k]
+```
+
+The matrices describe one plant step whatever its length: the same matrices
+with another `step_ms` make the same updates at another rate. Output is
+evaluated from the completed state and the held input, and matrix-vector
+products iterate rows and columns in increasing index order, as in Section 7.6.
+The model takes no `input_delays_s` (Section 7.6.1).
 
 ### 7.7 `piecewise_linear`
 

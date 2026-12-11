@@ -2097,13 +2097,6 @@
         "split_plan": "Split stages into transfer/{commit,confirm,restore}.rs; tracking already has its module."
       },
       {
-        "path": "crates/trust-runtime/src/host/simulation.rs",
-        "owner": "runtime/simulation",
-        "rationale": "the simulation coupling root owns the plant step, time scaling and the shared state",
-        "review_date": "2026-10-23",
-        "split_plan": "Move time scaling into simulation/time.rs and the coupling step into simulation/coupling.rs."
-      },
-      {
         "path": "crates/trust-runtime/src/scheduler/runner_loop.rs",
         "owner": "runtime/scheduler",
         "rationale": "the runner loop keeps task release, lateness and the cycle's observation in one loop",
@@ -2123,13 +2116,6 @@
         "rationale": "the compiled runtime's one impl block holds start, restart, reload and process-image access; its feature modules (identify, methods, services, tags) are already split out",
         "review_date": "2026-10-26",
         "split_plan": "move the start/restart/reload methods into compiled/lifecycle.rs and the process-image reads and writes into compiled/io_access.rs"
-      },
-      {
-        "path": "crates/trust-runtime/src/host/simulation/plant.rs",
-        "owner": "runtime/simulation",
-        "rationale": "the plant system's root keeps the cross-module helpers its many test modules share",
-        "review_date": "2026-10-26",
-        "split_plan": "move the shared test helpers into plant/test_support.rs"
       }
     ],
     "module_size_allowlist": [

@@ -8293,7 +8293,8 @@ construction or source-value admission.
 
 An explicit `[simulation].enabled` value controls activation. When that field
 is omitted, the loader enables simulation if the file contains at least one
-coupling or disturbance, or enabled physics with at least one joint. An
+coupling or disturbance, enabled physics with at least one joint, or at least
+one enabled plant (specification 46 §2). An
 explicit `enabled = false` remains authoritative even when model entries are
 present. The loader preserves the configured seed and positive time scale,
 sorts file-backed disturbances by due time, and preserves the declared
@@ -8349,10 +8350,10 @@ strings must fit their configured byte count.
 
 File-backed set disturbances default to kind `set`, require a concrete `%I`
 target and a width-valid value, and require `at_ms` to fit the signed runtime
-duration range. Fault kind is ASCII-case-insensitive and defaults its message
-when omitted. Unknown kinds and missing set fields are rejected. Disturbances
-are stably sorted by due time: declarations with equal due times retain file
-order.
+duration range. The kind is ASCII-case-insensitive, and a fault defaults its
+message when omitted. Unknown kinds and missing set fields are rejected.
+Disturbances are stably sorted by due time: declarations with equal due times
+retain file order.
 
 Physics configuration defaults to the in-tree Rapier backend, a 10 ms fixed
 step, and 1000 encoder counts per radian. The step is within

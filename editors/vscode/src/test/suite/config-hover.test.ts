@@ -1,18 +1,21 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml or io.toml, also a driver's
-// setting in io.toml, shows the runtime's own description of it, ending with a link to the file's reference page, and
-// a value has no hover. The language server registers the opening, changes, closing and hover of both files with the
-// client when the session starts, and VS Code's language client honours that; the descriptions themselves are proven
-// by trust-lsp's Rust tests. Catches a server whose registration the real client never acts on, so that VS Code never
-// sends the file and no setting has a hover.
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml or simulation.toml,
+// also a driver's setting in io.toml, shows the runtime's own description of it, ending with a link to the file's
+// reference page, and a value has no hover. The language server registers the opening, changes, closing and hover of
+// the three files with the client when the session starts, and VS Code's language client honours that; the
+// descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration the real client
+// never acts on, so that VS Code never sends the file and no setting has a hover.
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
 
 const IO_REFERENCE =
   "[io.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/)";
+
+const SIMULATION_REFERENCE =
+  "[simulation.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -120,5 +123,56 @@ suite("Configuration file hover (VS Code)", function () {
       driverHover.includes("The unit identifier that every request carries"),
       `Expected the driver's description: ${driverHover}`
     );
+  });
+
+  test("hovering a setting in simulation.toml shows the runtime's description and the file's reference", async () => {
+    const uri = vscode.Uri.joinPath(folder, "simulation.toml");
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('[simulation]\nseed = "random"\ntime_scale = 8\n'));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const texts = await waitForHover(uri, new vscode.Position(2, 3), "simulation.time_scale");
+    const hover = texts.find((text) => text.includes("simulation.time_scale")) ?? "";
+    assert.ok(
+      hover.startsWith("**`simulation.time_scale`** · whole number · optional"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes("How many times faster than real time the simulation runs"),
+      `Expected the runtime's description: ${hover}`
+    );
+    assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
+
+    const seedTexts = await waitForHover(uri, new vscode.Position(1, 1), "simulation.seed");
+    const seedHover = seedTexts.find((text) => text.includes("simulation.seed")) ?? "";
+    assert.ok(
+      seedHover.startsWith("**`simulation.seed`** · whole number or text · optional"),
+      `Expected both kinds of the seed: ${seedHover}`
+    );
+  });
+
+  test("hovering a plant's parameter in simulation.toml names it below the list of plants", async () => {
+    const plants = vscode.Uri.joinPath(folder, "plants");
+    await vscode.workspace.fs.createDirectory(plants);
+    const uri = vscode.Uri.joinPath(plants, "simulation.toml");
+    const text =
+      '[[plants]]\nid = "tank"\nmodel = "first_order"\ncommand_sources = ["%QL0"]\n' +
+      'feedback_targets = ["%IL0"]\n[plants.parameters]\ntime_constant_s = 5.0\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "plants[].parameters.time_constant_s";
+    const texts = await waitForHover(uri, new vscode.Position(6, 3), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`plants[].parameters.time_constant_s`** · number · optional"),
+      `Expected the parameter's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes("`first_order` and `first_order_dead_time` need it"),
+      `Expected the models that take the parameter: ${hover}`
+    );
+    assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
   });
 });

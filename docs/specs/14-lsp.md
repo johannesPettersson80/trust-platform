@@ -636,14 +636,15 @@ makes easy to read and to edit. The language server describes their settings
 (specification 25 §12.2). (10 December 2026, checklist G587.)
 
 - **Which documents.** A configuration document is one whose file name is
-  `runtime.toml` or `io.toml`. When the session starts (`initialized`), the
-  server registers, through `client/registerCapability`, the opening, changes
-  and closing of such documents in any folder (`**/runtime.toml`,
-  `**/io.toml`), their changes sent as incremental edits as the sources' are,
-  and hover on them. It registers nothing else for
-  them, so a client offers none of truST's other features there, and another
-  extension's formatting or completion of TOML files works alone. The VS Code
-  client's own document selector names only the Structured Text documents.
+  `runtime.toml`, `io.toml` or `simulation.toml`. When the session starts
+  (`initialized`), the server registers, through `client/registerCapability`,
+  the opening, changes and closing of such documents in any folder
+  (`**/runtime.toml`, `**/io.toml`, `**/simulation.toml`), their changes sent
+  as incremental edits as the sources' are, and hover on them. It registers
+  nothing else for them, so a client offers none of truST's other features
+  there, and another extension's formatting or completion of TOML files works
+  alone. The VS Code client's own document selector names only the Structured
+  Text documents.
 - **Kept apart.** The server tells a configuration document by its file name,
   whatever language the client gives it, also in a request that it did not
   register for the document. It keeps the document apart from the project's
@@ -669,14 +670,24 @@ makes easy to read and to edit. The language server describes their settings
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
-  (`schemars`). For both files that program is the runtime, through
-  `trust_runtime::config::runtime_toml_schema` and
-  `trust_runtime::config::io_toml_schema`. A test fails for a setting that has
-  no description, so every setting the file accepts has a hover. A key that the
+  (`schemars`). For the three files that program is the runtime, through
+  `trust_runtime::config::runtime_toml_schema`,
+  `trust_runtime::config::io_toml_schema` and
+  `trust_runtime::simulation::simulation_toml_schema`. A test fails for a
+  setting that has no description, so every setting that the file's schema
+  describes has a hover. A setting that takes values of more than one kind,
+  such as the `seed` of `simulation.toml`, a whole number or the text
+  `"random"`, is a choice of those kinds in the schema (`anyOf`), and its hover
+  names each. A key that the
   program also reads under a second name, such as `driver` for the `name` of an
   entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
   table whose keys the schema leaves open, a driver's `params`, is a section
   whose keys the file's schema does not describe: the driver describes them.
+  The schema of `simulation.toml` describes the settings of a `[[plants]]`
+  entry, of its `[plants.parameters]`, where each key names the models that
+  take it (specification 46 §7), and of a `[[plant_events]]` entry. It leaves
+  the tables of a plant's actuators, uncertainties and validity range open for
+  now, so a key inside one of them has no hover.
   `trust_runtime::config::io_driver_settings_schema` gives the schema of a
   driver's settings by any name of the driver, as the runtime reads a driver's
   name, and the driver keeps it beside the rules that read its settings, with a

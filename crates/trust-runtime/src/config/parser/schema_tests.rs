@@ -1,16 +1,18 @@
-//! The schemas of `runtime.toml` and `io.toml` describe every setting that the files accept, for
-//! the language server's hover (specification 14 §6.6.12; specification 25 §12.2).
+//! The schemas of `runtime.toml`, `io.toml` and `simulation.toml` describe every setting that the
+//! files accept, for the language server's hover (specification 14 §6.6.12; specification 25
+//! §12.2).
 
 use serde_json::Value;
 
 use trust_runtime_services::io_drivers;
 
 use super::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema};
+use crate::simulation::simulation_toml_schema;
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
 /// with its description.
 fn properties(schema: &Value) -> Vec<(String, Option<String>)> {
-    let mut tables = vec![("runtime.toml".to_owned(), schema)];
+    let mut tables = vec![("root".to_owned(), schema)];
     if let Some(definitions) = schema.get("$defs").and_then(Value::as_object) {
         tables.extend(
             definitions
@@ -270,4 +272,173 @@ fn a_drivers_settings_are_found_by_each_of_its_names() {
     assert_eq!(io_driver_settings_schema("loopback"), None);
     assert_eq!(io_driver_settings_schema("none"), None);
     assert_eq!(io_driver_settings_schema("modbus"), None);
+}
+
+/// The schema of an entry of the list at `path` from the file's root.
+fn list_entry<'s>(schema: &'s Value, path: &[&str]) -> &'s Value {
+    resolve(schema, &section(schema, path)["items"])
+}
+
+/// `simulation.toml`'s schema holds the file's tables and the keys that the reference lists for
+/// each, and requires only what the runtime refuses to read the file without: a coupling's
+/// `source` and `target`, a disturbance's `at_ms`, and a joint's `id`, `kind`, `enable_source` and
+/// `feedback_target`. Every table may be left out, and a disturbance without `kind` is a `set`
+/// (specification 11 §6.9.4.1). Wrong behaviour caught: a key that the runtime reads unknown to the
+/// hover, or a key that the runtime gives a default shown as required.
+#[test]
+fn simulation_toml_holds_the_keys_that_the_reference_lists() {
+    let schema = simulation_toml_schema();
+    assert_eq!(
+        keys_and_required(&schema),
+        (
+            vec![
+                "couplings",
+                "disturbances",
+                "physics",
+                "plant_events",
+                "plants",
+                "simulation"
+            ],
+            vec![]
+        )
+    );
+    assert_eq!(
+        keys_and_required(section(&schema, &["simulation"])),
+        (
+            vec![
+                "enabled",
+                "max_plant_substeps_per_cycle",
+                "plant_step_ms",
+                "plant_trace_capacity",
+                "seed",
+                "time_scale"
+            ],
+            vec![]
+        )
+    );
+    assert_eq!(
+        keys_and_required(list_entry(&schema, &["couplings"])),
+        (
+            vec![
+                "delay_ms",
+                "on_false",
+                "on_true",
+                "source",
+                "target",
+                "threshold"
+            ],
+            vec!["source", "target"]
+        )
+    );
+    assert_eq!(
+        keys_and_required(list_entry(&schema, &["disturbances"])),
+        (
+            vec!["at_ms", "kind", "message", "target", "value"],
+            vec!["at_ms"]
+        )
+    );
+    assert_eq!(
+        keys_and_required(section(&schema, &["physics"])),
+        (
+            vec![
+                "backend",
+                "enabled",
+                "encoder_counts_per_radian",
+                "joints",
+                "step_ms"
+            ],
+            vec![]
+        )
+    );
+    assert_eq!(
+        keys_and_required(list_entry(&schema, &["physics", "joints"])),
+        (
+            vec![
+                "enable_source",
+                "encoder_counts_per_radian",
+                "feedback_target",
+                "id",
+                "kind",
+                "lower_rad",
+                "upper_rad",
+                "velocity_rad_per_s"
+            ],
+            vec!["enable_source", "feedback_target", "id", "kind"]
+        )
+    );
+}
+
+/// Specification 46 §3.2, §3.2.1, §3.3 and §3.6: a `[[plants]]` entry holds the keys of the plant
+/// table, its parameters, actuators, uncertainties and validity range, and requires `id`, `model`,
+/// `command_sources`, `feedback_targets` and the `[plants.parameters]` table; an entry of its
+/// `actuator_feedback_targets` holds an optional `address`; a `[[plant_events]]` entry requires
+/// `at_ms`, `plant` and `kind`, and its other keys depend on the kind. Wrong behaviour caught: a
+/// plant's key unknown to the hover, or one that the runtime refuses to do without shown as
+/// optional.
+#[test]
+fn a_plant_and_a_plant_event_hold_the_keys_that_specification_46_lists() {
+    let schema = simulation_toml_schema();
+    let plant = list_entry(&schema, &["plants"]);
+    assert_eq!(
+        keys_and_required(plant),
+        (
+            vec![
+                "actuator",
+                "actuator_feedback_targets",
+                "actuators",
+                "command_sources",
+                "description",
+                "enabled",
+                "feedback_targets",
+                "id",
+                "initial_input",
+                "initial_state",
+                "input_offset",
+                "input_scale",
+                "model",
+                "name",
+                "output_offset",
+                "output_scale",
+                "parameters",
+                "step_ms",
+                "uncertainties",
+                "validity"
+            ],
+            vec![
+                "command_sources",
+                "feedback_targets",
+                "id",
+                "model",
+                "parameters"
+            ]
+        )
+    );
+    let actuator_feedback = &plant["properties"]["actuator_feedback_targets"];
+    let entry = resolve(&schema, &resolve(&schema, actuator_feedback)["items"]);
+    assert_eq!(keys_and_required(entry), (vec!["address"], vec![]));
+    assert_eq!(
+        keys_and_required(list_entry(&schema, &["plant_events"])),
+        (
+            vec!["at_ms", "channel", "kind", "parameter", "plant", "value"],
+            vec!["at_ms", "kind", "plant"]
+        )
+    );
+}
+
+/// Every setting that `simulation.toml`'s schema describes, the 36 of its six tables and the 49 of
+/// a plant's entry, its actuator feedback, its parameters and a plant event, has a description,
+/// and none points into truST's own documents. Wrong behaviour caught: a setting
+/// without hover text, or one that names a specification that the user does not have.
+#[test]
+fn every_simulation_toml_setting_has_a_description_for_the_user() {
+    let properties = properties(&simulation_toml_schema());
+    assert_eq!(properties.len(), 85, "the file's settings: {properties:?}");
+    for (name, description) in properties {
+        let text = description.unwrap_or_default();
+        assert!(!text.trim().is_empty(), "{name} has no description");
+        let lower = text.to_lowercase();
+        for internal in ["specification", "checklist", "§"] {
+            assert!(!lower.contains(internal), "{name} names {internal}: {text}");
+        }
+    }
 }

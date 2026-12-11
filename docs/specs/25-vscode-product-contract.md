@@ -2922,8 +2922,8 @@ that its easier to read them".)
 
 ### 12.2 Hover
 
-- Hovering a heading or a setting in `runtime.toml` or `io.toml` shows what it
-  is:
+- Hovering a heading or a setting in `runtime.toml`, `io.toml` or
+  `simulation.toml` shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2931,7 +2931,9 @@ that its easier to read them".)
     must give it, and what it does. The kinds are text, whole number, number,
     `true` or `false`, section, a list of one of these, and a table of names
     and texts, whose names the user chooses, such as the mesh's `subscribe`. A
-    setting that has a default and allowed values states them.
+    setting that takes more than one kind names each: `simulation.toml`'s
+    `seed` is a whole number or text. A setting that has a default and allowed
+    values states them.
   - Hovering one part of a dotted name describes the name up to that part: in
     `[runtime.mesh]`, `runtime` describes `[runtime]`.
   - A setting in an entry of a list of sections, a `[[resource.tasks]]` table
@@ -2956,6 +2958,9 @@ that its easier to read them".)
     those of a table inside `params`, such as `mqtt`'s `sparkplug`, and those
     of a list's entries, such as an `ethercat` module's `model` or a `can`
     receive's `id`; `simulated` and `loopback` take none.
+  - In `simulation.toml`, a plant's settings have a hover, also its
+    parameters, each naming the models that take it, and a plant event's; a
+    key inside a plant's actuator, uncertainty or validity table has none yet.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.
@@ -2966,4 +2971,5 @@ that its easier to read them".)
   completion or outline of TOML files works as it does without truST.
 - The descriptions are the runtime's own: each is kept beside the field that the
   runtime reads the setting into, and a test fails for a setting without one, so
-  every setting that the runtime accepts has a hover (specification 14 §6.6.12).
+  every setting that the runtime describes has a hover (specification 14
+  §6.6.12).

@@ -83,6 +83,9 @@ enum Kind {
     List(Box<Kind>),
     /// A table whose keys the user names, such as the mesh's `subscribe`, with values of a kind.
     Names(Box<Kind>),
+    /// A value of one of several kinds, such as the seed of `simulation.toml`, a whole number or
+    /// the text `"random"`.
+    Either(Vec<Kind>),
 }
 
 impl Kind {
@@ -110,7 +113,18 @@ impl Kind {
             // `io.toml`, whose settings depend on the driver.
             Self::Section
         } else {
-            return None;
+            // `resolved` stops at a choice of more than one kind besides the null of an optional
+            // setting.
+            let branches = schema.get("anyOf").and_then(Value::as_array)?;
+            let kinds = branches
+                .iter()
+                .filter(|branch| !has_type(branch, "null"))
+                .map(|branch| Self::of(root, branch))
+                .collect::<Option<Vec<_>>>()?;
+            if kinds.is_empty() {
+                return None;
+            }
+            Self::Either(kinds)
         };
         Some(kind)
     }
@@ -124,6 +138,11 @@ impl Kind {
             Self::Section => "section".into(),
             Self::List(item) => format!("list of {}", item.plural()),
             Self::Names(value) => format!("table of names and {}", value.plural()),
+            Self::Either(kinds) => kinds
+                .iter()
+                .map(Self::singular)
+                .collect::<Vec<_>>()
+                .join(" or "),
         }
     }
 
@@ -136,6 +155,11 @@ impl Kind {
             Self::Section => "sections".into(),
             Self::List(item) => format!("lists of {}", item.plural()),
             Self::Names(value) => format!("tables of names and {}", value.plural()),
+            Self::Either(kinds) => kinds
+                .iter()
+                .map(Self::plural)
+                .collect::<Vec<_>>()
+                .join(" or "),
         }
     }
 }
@@ -182,3 +206,7 @@ mod tests;
 #[cfg(test)]
 #[path = "describe_io_tests.rs"]
 mod io_tests;
+
+#[cfg(test)]
+#[path = "describe_simulation_tests.rs"]
+mod simulation_tests;
