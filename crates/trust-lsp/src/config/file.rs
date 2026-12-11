@@ -87,14 +87,13 @@ pub(super) struct ProjectSection {
     #[serde(default)]
     pub(super) stdlib: StdlibSelection,
     /// The PLC whose dialect the project follows: `codesys`, `beckhoff`, `twincat`, `siemens`,
-    /// `mitsubishi`, `gxworks3` or `iec`, in any case. `codesys`, `beckhoff` and `twincat` choose
-    /// CODESYS's language rules for the editor's checks and its conversion rules for the program
-    /// that `trust-runtime` compiles; the others, IEC 61131-3's. The name also chooses the
-    /// formatter's style, the default warnings (`siemens` switches `W004` and `W005` off) and the
-    /// standard functions offered (`stdlib`).
+    /// `mitsubishi`, `gxworks3` or `iec`, in any case. In the editor, `codesys`, `beckhoff` and
+    /// `twincat` choose CODESYS's language rules for the checks, and the others IEC 61131-3's; the
+    /// name also chooses the formatter's style, the default warnings (`siemens` switches `W004` and
+    /// `W005` off) and the standard functions offered (`stdlib`).
     ///
-    /// Absent: IEC 61131-3, with no style or warnings of a vendor. An unknown name warns (`C006`),
-    /// and `trust-runtime`, `trust-dev test` and `trust-harness` refuse the project.
+    /// Absent: IEC 61131-3, with no style or warnings of a vendor. An unknown name warns (`C006`)
+    /// and keeps IEC 61131-3 in the editor.
     pub(super) vendor_profile: Option<String>,
 }
 

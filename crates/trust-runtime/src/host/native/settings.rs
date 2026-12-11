@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::NativeError;
@@ -13,30 +14,60 @@ use crate::bundle_builder::PROJECT_SETTINGS_FILES;
 use crate::stdlib::conversions::{ConversionProfile, VENDOR_PROFILES};
 
 /// The part of the settings file this reads; every other section and key is the language server's.
-#[derive(Default, Deserialize)]
+/// Each setting's description is the hover of the key in the file, after the language server's
+/// own description of a key that both read (specification 14 §6.6.12).
+#[derive(Default, Deserialize, JsonSchema)]
 struct SettingsFile {
+    /// How `trust-runtime build` compiles the project's program image: with the debugger's hooks
+    /// or without, and with the text of the sources or without.
     #[serde(default)]
     build: BuildSection,
+    /// The key that the tools sign the project's program images with.
     #[serde(default)]
     signing: SigningSection,
+    /// The PLC whose rules `trust-runtime build` compiles the program with.
     #[serde(default)]
     project: ProjectSection,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct ProjectSection {
+    /// The rules that `trust-runtime build` compiles the program with, and that the runtime, the
+    /// debugger and the runtime's web IDE take: CODESYS's language and conversion rules for
+    /// `codesys`, `beckhoff` and `twincat`; IEC 61131-3's for `iec`, `siemens`, `mitsubishi` and
+    /// `gxworks3`, and when the name is absent or empty. Another name is refused, with the names
+    /// that it may take, by `trust-runtime`, `trust-dev test`, a debug session and
+    /// `trust-harness --project`.
     vendor_profile: Option<String>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct BuildSection {
+    /// Whether `trust-runtime build` compiles a debug image, with the debugger's hooks at each
+    /// statement, or, for `false`, a release image without them; `trust-dev test` and
+    /// `trust-runtime bench` compile as it chooses. Absent: `true`.
     debug: Option<bool>,
+    /// Whether the program image holds the text of the project's sources, so that a tool can tell
+    /// which files differ from the program that a runtime runs. Absent: `true` for a computer,
+    /// `false` for a chip, whose flash the text would take.
     embed_source: Option<bool>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct SigningSection {
+    /// The file of the project's signing key, relative to the project folder, that the tools sign
+    /// the project's program images with: an Ed25519 key in PKCS#8 PEM, alone or with an
+    /// SLH-DSA-SHA2-128s key in PKCS#8 PEM, which they then sign with too. The file must exist.
+    /// Absent: the user's own key in truST's configuration folder, which the first signing creates.
     key: Option<PathBuf>,
+}
+
+/// The JSON Schema of the settings that the runtime reads from the project's settings file,
+/// `trust-lsp.toml`, with their descriptions, which the language server's hover on the file merges
+/// with its own (specification 14 §6.6.12).
+#[must_use]
+pub fn settings_file_schema() -> serde_json::Value {
+    schemars::schema_for!(SettingsFile).into()
 }
 
 /// The settings file of the project in folder `root`, the first of its names that is a file.
@@ -132,6 +163,57 @@ pub fn signing_key_setting(root: &Path) -> Result<Option<PathBuf>, NativeError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The schema describes each key that this module reads from the settings file, `[build]
+    /// debug` and `embed_source`, `[signing] key` and `[project] vendor_profile`, and each of its
+    /// three sections, all optional, each with a description that names no internal document.
+    /// Wrong behaviour caught: a key that the build reads but the hover of `trust-lsp.toml` does
+    /// not describe, or one shown as required, though the build takes a default for each.
+    #[test]
+    fn the_schema_describes_every_key_that_the_runtime_reads_from_the_settings_file() {
+        let schema = settings_file_schema();
+        let definition = |property: &serde_json::Value| {
+            let name = property["$ref"].as_str().expect("a section's definition");
+            schema["$defs"][name.trim_start_matches("#/$defs/")].clone()
+        };
+        let mut found = Vec::new();
+        for (section, property) in schema["properties"].as_object().expect("the sections") {
+            found.push(section.clone());
+            let table = definition(property);
+            assert!(
+                table.get("required").is_none(),
+                "[{section}] requires a key"
+            );
+            for (key, setting) in table["properties"].as_object().expect("the keys") {
+                found.push(format!("{section}.{key}"));
+                for described in [property, setting] {
+                    let text = described["description"].as_str().unwrap_or_default();
+                    assert!(
+                        !text.trim().is_empty(),
+                        "{section}.{key} has no description"
+                    );
+                    assert!(!text.contains('§'), "{section}.{key}: {text}");
+                }
+            }
+        }
+        assert!(
+            schema.get("required").is_none(),
+            "the file requires a section"
+        );
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "build",
+                "build.debug",
+                "build.embed_source",
+                "project",
+                "project.vendor_profile",
+                "signing",
+                "signing.key",
+            ]
+        );
+    }
 
     /// A folder of its own with `text` as its `trust-lsp.toml`, or none for `None`.
     fn project(name: &str, text: Option<&str>) -> std::path::PathBuf {

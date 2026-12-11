@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use super::describe;
 
-static SCHEMA: LazyLock<Value> = LazyLock::new(crate::config::trust_lsp_toml_schema);
+static SCHEMA: LazyLock<Value> =
+    LazyLock::new(crate::config_documents::settings_file::settings_file_schema);
 
 /// The hover of `path` as its reader sees it: its paragraphs, each with its line breaks read as
 /// spaces, as Markdown shows them.
@@ -170,4 +171,71 @@ fn a_packages_version_and_the_runtimes_token_say_how_they_are_used() {
     );
     assert_eq!(hover(&["runtime", "control_token"]), None);
     assert_eq!(hover(&["projekt", "stdlib"]), None);
+}
+
+/// The runtime's keys of the file are described by the runtime: `[build] debug` and `[signing]
+/// key`, which only the runtime reads, and `[signing]`, a section that only it reads. A section or
+/// key that both read, `[build]` and `[project] vendor_profile`, shows the language server's
+/// description, then the runtime's. Wrong behaviour caught: a key that the build reads without a
+/// hover, or a key that both read described by one reader alone, which hides what the other does
+/// with it, such as the rules that the build compiles a CODESYS project with.
+#[test]
+fn the_runtimes_keys_say_what_the_build_does_with_them() {
+    assert_eq!(
+        hover(&["build", "debug"]),
+        shows(&[
+            "**`build.debug`** · `true` or `false` · optional",
+            "Whether `trust-runtime build` compiles a debug image, with the debugger's hooks at \
+             each statement, or, for `false`, a release image without them; `trust-dev test` and \
+             `trust-runtime bench` compile as it chooses. Absent: `true`.",
+        ])
+    );
+    assert_eq!(
+        hover(&["signing"]),
+        shows(&[
+            "**`signing`** · section · optional",
+            "The key that the tools sign the project's program images with.",
+        ])
+    );
+    assert_eq!(
+        hover(&["signing", "key"]),
+        shows(&[
+            "**`signing.key`** · text · optional",
+            "The file of the project's signing key, relative to the project folder, that the \
+             tools sign the project's program images with: an Ed25519 key in PKCS#8 PEM, alone \
+             or with an SLH-DSA-SHA2-128s key in PKCS#8 PEM, which they then sign with too. The \
+             file must exist. Absent: the user's own key in truST's configuration folder, which \
+             the first signing creates.",
+        ])
+    );
+    assert_eq!(
+        hover(&["build"]),
+        shows(&[
+            "**`build`** · section · optional",
+            "How the language server resolves the project's dependencies, and build settings \
+             that the `trust-lsp.projectInfo` command reports to tools.",
+            "How `trust-runtime build` compiles the project's program image: with the debugger's \
+             hooks or without, and with the text of the sources or without.",
+        ])
+    );
+    assert_eq!(
+        hover(&["project", "vendor_profile"]),
+        shows(&[
+            "**`project.vendor_profile`** · text · optional",
+            "The PLC whose dialect the project follows: `codesys`, `beckhoff`, `twincat`, \
+             `siemens`, `mitsubishi`, `gxworks3` or `iec`, in any case. In the editor, \
+             `codesys`, `beckhoff` and `twincat` choose CODESYS's language rules for the checks, \
+             and the others IEC 61131-3's; the name also chooses the formatter's style, the \
+             default warnings (`siemens` switches `W004` and `W005` off) and the standard \
+             functions offered (`stdlib`).",
+            "Absent: IEC 61131-3, with no style or warnings of a vendor. An unknown name warns \
+             (`C006`) and keeps IEC 61131-3 in the editor.",
+            "The rules that `trust-runtime build` compiles the program with, and that the \
+             runtime, the debugger and the runtime's web IDE take: CODESYS's language and \
+             conversion rules for `codesys`, `beckhoff` and `twincat`; IEC 61131-3's for `iec`, \
+             `siemens`, `mitsubishi` and `gxworks3`, and when the name is absent or empty. Another \
+             name is refused, with the names that it may take, by `trust-runtime`, \
+             `trust-dev test`, a debug session and `trust-harness --project`.",
+        ])
+    );
 }

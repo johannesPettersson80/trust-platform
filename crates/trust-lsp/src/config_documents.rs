@@ -8,6 +8,7 @@
 mod describe;
 mod io_drivers;
 mod key_path;
+mod settings_file;
 
 use std::sync::LazyLock;
 
@@ -85,7 +86,7 @@ static FILES: [ConfigFile; 6] = [
     },
     ConfigFile {
         names: crate::config::CONFIG_FILES,
-        schema: LazyLock::new(crate::config::trust_lsp_toml_schema),
+        schema: LazyLock::new(settings_file::settings_file_schema),
         reference: concat!(
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/trust-lsp-toml/"
