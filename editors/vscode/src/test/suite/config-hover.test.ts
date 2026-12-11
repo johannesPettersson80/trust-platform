@@ -2,14 +2,14 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 // Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
-// ads.toml, opcua_client.toml or fleet.toml, also a driver's setting in io.toml, shows the runtime's own description of
-// it, and hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's own; each ends
-// with a link to the file's reference page, and a value has no hover. The language server registers the opening,
-// changes, closing and hover of the files with the client when the session starts, and VS Code's language client
-// honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration
-// the real client never acts on, so that VS Code never sends the file and no setting has a hover. While trust-lsp.toml
-// is open, Problems shows its warnings, and closing it takes them away; catches a warning that outlives the open file
-// and keeps the gates of Start and Debug shut (specification 25 §6.6).
+// ads.toml, opcua_client.toml, fleet.toml or trust.toml, also a driver's setting in io.toml, shows the runtime's own
+// description of it, and hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's
+// own; each ends with a link to the file's reference page, and a value has no hover. The language server registers the
+// opening, changes, closing and hover of the files with the client when the session starts, and VS Code's language
+// client honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose
+// registration the real client never acts on, so that VS Code never sends the file and no setting has a hover. While
+// trust-lsp.toml is open, Problems shows its warnings, and closing it takes them away; catches a warning that outlives
+// the open file and keeps the gates of Start and Debug shut (specification 25 §6.6).
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
@@ -32,6 +32,9 @@ const TRUST_LSP_REFERENCE =
 
 const FLEET_REFERENCE =
   "[fleet.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/fleet-toml/)";
+
+const TRUST_REFERENCE =
+  "[trust.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -293,6 +296,23 @@ suite("Configuration file hover (VS Code)", function () {
       `Expected the setting's name, kind and requirement first: ${hover}`
     );
     assert.ok(hover.endsWith(FLEET_REFERENCE), `Expected fleet.toml's reference link last: ${hover}`);
+  });
+
+  test("hovering a service's setting in trust.toml names it below the service's name", async () => {
+    const uri = vscode.Uri.joinPath(folder, "trust.toml");
+    const text = '[services.recipe]\nheartbeat = "500ms"\ncredentials = "secrets/recipe.token"\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "services.recipe.heartbeat";
+    const texts = await waitForHover(uri, new vscode.Position(1, 3), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`services.recipe.heartbeat`** · text · required"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(hover.endsWith(TRUST_REFERENCE), `Expected trust.toml's reference link last: ${hover}`);
   });
 
   test("hovering a package's setting in trust-lsp.toml names it below the package's name", async function () {

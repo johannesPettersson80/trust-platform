@@ -637,14 +637,15 @@ makes easy to read and to edit. The language server describes their settings
 
 - **Which documents.** A configuration document is one whose file name is
   `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`,
-  `opcua_client.toml`, a fleet root's `fleet.toml` (specification 25 §5.1), or
-  one of the three names of the project's settings file, `trust-lsp.toml`,
-  `.trust-lsp.toml` and `trustlsp.toml` (§7.6). When the
+  `opcua_client.toml`, a fleet root's `fleet.toml` (specification 25 §5.1), a
+  project's `trust.toml` (specification 48 Appendix B), or one of the three
+  names of the project's settings file, `trust-lsp.toml`, `.trust-lsp.toml` and
+  `trustlsp.toml` (§7.6). When the
   session starts (`initialized`), the server registers, through
   `client/registerCapability`, the opening, changes and closing of such
   documents in any folder (`**/runtime.toml`, `**/io.toml`,
   `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`,
-  `**/fleet.toml`, `**/trust-lsp.toml`, `**/.trust-lsp.toml`,
+  `**/fleet.toml`, `**/trust.toml`, `**/trust-lsp.toml`, `**/.trust-lsp.toml`,
   `**/trustlsp.toml`), their changes
   sent as incremental edits as the sources' are, and hover on them. It registers
   nothing else for them, so a client offers none of truST's other features
@@ -696,6 +697,12 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::ads::ads_toml_schema`,
   `trust_runtime::opcua::opcua_client_toml_schema` and, for `fleet.toml`, which
   the fleet commands read, `trust_runtime::config::fleet_manifest::fleet_toml_schema`.
+  `trust.toml`'s readers, the build, a service through `trust-service` and
+  `trust-dev service install`, take each key by its name, not into a struct,
+  so the build keeps the file's schema beside its readers, as a driver keeps
+  its settings' (`trust_runtime::native::rust_pous::trust_toml_schema`), with
+  tests that tie its keys to specification 48 Appendix B, RU-63 and RU-66 and
+  a service's settings to the list that the build accepts.
   The settings file has two
   readers, and each describes what it reads. The language server, through
   `crate::config::trust_lsp_toml_schema`, describes the structs that it reads
