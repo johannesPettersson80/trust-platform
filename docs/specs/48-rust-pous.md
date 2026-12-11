@@ -2111,9 +2111,12 @@ A change's kind and data:
 | 5 | a force set on an address | as 4 |
 | 6 | a force released on an address | the area (1), the bit (1), reserved (2), the byte offset (4), the size (4) |
 | 7 | a method call | the instance's path, the interface's qualified name and the method's name (texts), the number of inputs (2), each input's name and Structured Text literal (texts), the number of the wall clock's readings the call made (2), and each reading: the UTC time in milliseconds, as `CURRENT_DT` encodes it (8) |
+| 8 | a write of part of a variable (specification 49 §11) | its path (text), its type's name (text), the offset within the variable of the first byte written (4), and the bytes written (a length of 4, then the bytes); a replay writes those bytes there and leaves the rest of the variable as it is |
 
 A change's source: 1 the control link (the debugger, Live Values and `ctl` among its clients), 2 a
-screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant. A variable's path is
+screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant, 8 a link (the
+runtime's own writes into the Comm library's blocks and the buffers they name, specification 49
+§11). A variable's path is
 the path the debugger names it by, a member of an instance included, whatever form the request named
 it in.
 
