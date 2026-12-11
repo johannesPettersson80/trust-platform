@@ -10,7 +10,8 @@ Each public platform is assigned one evidence tier:
 
 - **native CI**: tests run on that operating-system and architecture;
 - **emulated CI**: tests run on that operating system and architecture under
-  QEMU's user emulation on another CPU, where no runner has that architecture;
+  QEMU's user emulation of the platform's baseline CPU (the Cortex-A8 for Linux
+  ARMv7) on another CPU, where no runner has that architecture;
 - **artifact only**: a release artifact is built, checksummed, and inspected,
   but native execution is not established;
 - **hardware qualified**: a named hardware model has dated device-in-loop
@@ -19,8 +20,9 @@ Each public platform is assigned one evidence tier:
 
 Linux x86-64, Linux AArch64, Linux ARMv7, macOS x86-64, macOS AArch64, and
 Windows x86-64 must map to the actual CI jobs and release assets. Linux ARMv7
-(32-bit ARM with hardware floating point, `armhf`, the platform `linux-armhf`;
-owner, 10 December 2026, issue #1128) has emulated CI, since GitHub has no
+(32-bit ARM with hardware floating point, `armhf`, the platform `linux-armhf`,
+on an ARMv7-A CPU with VFPv3-D32, specification 44 §4.4; owner, 10 December
+2026, issue #1128) has emulated CI, since GitHub has no
 ARMv7 runner, and a named board of it, such as a TI AM335x (Cortex-A8) board,
 is hardware qualified with its dated device-in-loop evidence. Raspberry Pi is Linux
 AArch64 artifact support unless a named model has hardware-qualified evidence.
