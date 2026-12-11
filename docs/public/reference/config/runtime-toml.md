@@ -792,6 +792,40 @@ the server has read the program's variables, with the event
 `opcua_expose_unmatched`, and `trust-runtime validate` prints a `warning:` line
 for it before `Project ok`. The project still starts.
 
+### `[runtime.opcua_client]`
+
+This optional section enables the OPC UA client, which reads nodes of OPC UA
+servers into the program's global variables and writes those that it may. The
+connections and their nodes live in [`opcua_client.toml`](opcua-client-toml.md);
+`runtime.toml` only controls whether that project source file is loaded and how
+often each connection's background worker wakes.
+
+Defaults when omitted:
+
+```toml
+[runtime.opcua_client]
+enabled = false
+config_path = "opcua_client.toml"
+poll_interval_ms = 250
+```
+
+Accepted keys:
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Loads `opcua_client.toml` and starts a worker for each of its connections at runtime startup. |
+| `config_path` | string | `opcua_client.toml` | Path to the OPC UA client file. A relative path is in the project folder. |
+| `poll_interval_ms` | integer | `250` | How often the background worker of each connection wakes. Must be `>= 10`. The scan cycle does no network I/O. |
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| `enabled = true` | `config_path` must point at a readable, valid OPC UA client file | `config_path = "opcua_client.toml"` |
+| `enabled = true` at startup | the runtime has the OPC UA client, feature `opcua-wire` | every released `trust-runtime` (on by default) |
+| always | `config_path`, when given, must not be blank | `config_path = "opcua_client.toml"` |
+| always | `poll_interval_ms >= 10` | `poll_interval_ms = 250` |
+
 ## Validation Workflow
 
 Use this loop whenever you edit `runtime.toml`:

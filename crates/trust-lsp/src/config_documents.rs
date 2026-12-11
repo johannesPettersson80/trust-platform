@@ -1,7 +1,7 @@
-//! The project's configuration documents, `runtime.toml`, `io.toml`, `simulation.toml` and
-//! `ads.toml`. The server tells them by their file name and keeps them apart from the Structured
-//! Text sources: it never reads them as Structured Text, and it answers hover on them from the
-//! settings' own descriptions (specification 14 §6.6.12).
+//! The project's configuration documents, `runtime.toml`, `io.toml`, `simulation.toml`,
+//! `ads.toml` and `opcua_client.toml`. The server tells them by their file name and keeps them
+//! apart from the Structured Text sources: it never reads them as Structured Text, and it answers
+//! hover on them from the settings' own descriptions (specification 14 §6.6.12).
 
 mod describe;
 mod io_drivers;
@@ -41,7 +41,7 @@ fn no_settings_below(_key: &NamedKey, _entries: &Entries) -> Option<(usize, Valu
     None
 }
 
-static FILES: [ConfigFile; 4] = [
+static FILES: [ConfigFile; 5] = [
     ConfigFile {
         name: "runtime.toml",
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
@@ -70,6 +70,15 @@ static FILES: [ConfigFile; 4] = [
         schema: LazyLock::new(trust_runtime::ads::ads_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/",
+        settings_below: no_settings_below,
+    },
+    ConfigFile {
+        name: "opcua_client.toml",
+        schema: LazyLock::new(trust_runtime::opcua::opcua_client_toml_schema),
+        reference: concat!(
+            "https://johannespettersson80.github.io/trust-platform/",
+            "reference/config/opcua-client-toml/"
+        ),
         settings_below: no_settings_below,
     },
 ];

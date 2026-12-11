@@ -2923,7 +2923,7 @@ that its easier to read them".)
 ### 12.2 Hover
 
 - Hovering a heading or a setting in `runtime.toml`, `io.toml`,
-  `simulation.toml` or `ads.toml` shows what it is:
+  `simulation.toml`, `ads.toml` or `opcua_client.toml` shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2964,6 +2964,8 @@ that its easier to read them".)
   - In `ads.toml`, a connection's settings, its points' and an array
     dimension's have a hover, named below their lists:
     `connections[].points[].dimensions[].upper`.
+  - In `opcua_client.toml`, a connection's settings and its points' have a
+    hover, named below their lists: `connections[].points[].node_id`.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.

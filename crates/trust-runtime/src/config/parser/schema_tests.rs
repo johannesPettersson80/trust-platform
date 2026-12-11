@@ -1,6 +1,6 @@
-//! The schemas of `runtime.toml`, `io.toml`, `simulation.toml` and `ads.toml` describe every
-//! setting that the files accept, for the language server's hover (specification 14 §6.6.12;
-//! specification 25 §12.2).
+//! The schemas of `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` and
+//! `opcua_client.toml` describe every setting that the files accept, for the language server's
+//! hover (specification 14 §6.6.12; specification 25 §12.2).
 
 use serde_json::Value;
 
@@ -8,6 +8,7 @@ use trust_runtime_services::io_drivers;
 
 use super::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema};
 use crate::ads::ads_toml_schema;
+use crate::opcua::opcua_client_toml_schema;
 use crate::simulation::simulation_toml_schema;
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
@@ -611,6 +612,70 @@ fn ads_toml_holds_the_keys_that_the_reference_lists() {
 fn every_ads_toml_setting_has_a_description_for_the_user() {
     let properties = properties(&ads_toml_schema());
     assert_eq!(properties.len(), 24, "the file's settings: {properties:?}");
+    for (name, description) in properties {
+        let text = description.unwrap_or_default();
+        assert!(!text.trim().is_empty(), "{name} has no description");
+        let lower = text.to_lowercase();
+        for internal in ["specification", "checklist", "§"] {
+            assert!(!lower.contains(internal), "{name} names {internal}: {text}");
+        }
+    }
+}
+
+/// `opcua_client.toml` holds the keys that specification 11 ("OPC UA client configuration,
+/// trust, and one-shot operation integrity") and the file's reference list: a list of
+/// connections, each with its 10 keys and its points, each point with its 5 keys. The file must
+/// give its connections, a connection its name, endpoint and points, and a point its variable,
+/// node and type. Wrong behaviour caught: a key that the runtime reads but the hover does not
+/// know, or a list called optional, though the runtime refuses a file without connections and a
+/// connection without points.
+#[test]
+fn opcua_client_toml_holds_the_keys_that_the_reference_lists() {
+    let schema = opcua_client_toml_schema();
+    assert_eq!(
+        keys_and_required(&schema),
+        (vec!["connections"], vec!["connections"])
+    );
+    let connection = list_entry(&schema, &["connections"]);
+    assert_eq!(
+        keys_and_required(connection),
+        (
+            vec![
+                "auth",
+                "endpoint_url",
+                "name",
+                "password",
+                "points",
+                "poll_interval_ms",
+                "security_mode",
+                "security_policy",
+                "timeout_ms",
+                "trust_server_certificate",
+                "username",
+            ],
+            vec!["endpoint_url", "name", "points"],
+        )
+    );
+    let point = resolve(
+        &schema,
+        &resolve(&schema, &connection["properties"]["points"])["items"],
+    );
+    assert_eq!(
+        keys_and_required(point),
+        (
+            vec!["access", "node_id", "type", "var", "writable"],
+            vec!["node_id", "type", "var"],
+        )
+    );
+}
+
+/// Each of `opcua_client.toml`'s 17 settings, 1 at the root, 11 of a connection and 5 of a
+/// point, has a description, and none points into truST's own documents. Wrong behaviour caught:
+/// a setting without hover text, or one that names a specification that the user does not have.
+#[test]
+fn every_opcua_client_toml_setting_has_a_description_for_the_user() {
+    let properties = properties(&opcua_client_toml_schema());
+    assert_eq!(properties.len(), 17, "the file's settings: {properties:?}");
     for (name, description) in properties {
         let text = description.unwrap_or_default();
         assert!(!text.trim().is_empty(), "{name} has no description");

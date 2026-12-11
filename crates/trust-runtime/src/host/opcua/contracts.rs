@@ -163,37 +163,98 @@ pub struct OpcUaClientPointConfig {
     pub access: OpcUaClientPointAccess,
 }
 
-#[derive(Debug, serde::Deserialize)]
+/// `opcua_client.toml`: the OPC UA client's connections, each with the nodes that the runtime
+/// reads from its server and, where allowed, writes to it (specification 11, "OPC UA client
+/// configuration, trust, and one-shot operation integrity"). `[runtime.opcua_client]` in
+/// `runtime.toml` loads it.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct OpcUaClientToml {
+    /// The OPC UA servers that the runtime connects to, one entry for each, with the nodes that it
+    /// binds there. The file has at least one.
     connections: Vec<OpcUaClientConnectionSection>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+/// One OPC UA server and the nodes that the runtime reads from it, and where allowed writes to it.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct OpcUaClientConnectionSection {
+    /// The connection's name, unique in the file, by which the runtime's status and messages name
+    /// it.
     name: String,
+    /// The server's endpoint: `opc.tcp://` followed by its host and, usually, its port, such as
+    /// `opc.tcp://192.168.10.20:4840`.
     endpoint_url: String,
+    /// The security policy of the connection's messages: `none`, `basic256sha256` or
+    /// `aes128sha256rsaoaep`. `none` goes with `security_mode = "none"`, the other two with `sign`
+    /// or `sign_and_encrypt`. The case, `-` and `_` do not matter. Absent: `none`.
     security_policy: Option<String>,
+    /// How the connection's messages are protected: `none`, `sign`, or `sign_and_encrypt`, which
+    /// also encrypts them. `none` goes with `security_policy = "none"`, the other two with
+    /// `basic256sha256` or `aes128sha256rsaoaep`. The case, `-` and `_` do not matter. Absent:
+    /// `none`.
     security_mode: Option<String>,
+    /// How the runtime logs in to the server: `anonymous`, or `username` (also written `user_name`
+    /// or `user`) with `username` and `password`. The case does not matter. Absent: `anonymous`.
     auth: Option<String>,
+    /// The user name that the runtime logs in with, for `auth = "username"`, which needs it.
+    /// `anonymous` takes none.
     username: Option<String>,
+    /// The password for `username`, for `auth = "username"`, which needs it. The file holds it as
+    /// plain text. `anonymous` takes none.
     password: Option<String>,
+    /// `true` trusts the server's certificate without checking it, and moves a server certificate
+    /// that the client rejected before into its trusted certificates. Use it only for a server
+    /// that you know. Absent: `false`: the server's certificate must already be trusted.
     trust_server_certificate: Option<bool>,
+    /// How often, in milliseconds, the server sends the connection's changed values and samples
+    /// them: the publishing interval of the connection's subscription. At least 10. Absent: `250`.
     poll_interval_ms: Option<u64>,
+    /// How long, in milliseconds, the connection may hear nothing from the server, neither a
+    /// changed value nor its clock, before its values count as stale; never less than three
+    /// publishing intervals. From 1 to 60000. Absent: `2000`.
     timeout_ms: Option<u64>,
+    /// The nodes that the connection reads, and where allowed writes, each bound to a global
+    /// variable of the program. A connection has at least one.
     points: Vec<OpcUaClientPointSection>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+/// One node of the server, bound to a global variable of the program.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct OpcUaClientPointSection {
+    /// The global variable of the program that the node binds, which the program declares with a
+    /// type that fits `type`. Each variable is bound once in the file.
     var: String,
+    /// The node's ID on the server, such as `ns=2;s=Line1.Temperature` or `ns=3;i=1001`.
     node_id: String,
+    /// The node's data type, in any case:
+    ///
+    /// - `bool` or `boolean`;
+    /// - `int` or `int16`, `dint` or `int32`, `lint` or `int64`;
+    /// - `uint` or `uint16`, `udint` or `uint32`, `ulint` or `uint64`;
+    /// - `real`, `float` or `float32`, `lreal`, `double` or `float64`;
+    /// - `string`.
+    ///
+    /// The variable that `var` names has the matching IEC type, such as `REAL` for `real`.
     #[serde(rename = "type")]
     type_name: String,
+    /// Which way the value goes: `read`, from the node into the variable, or `read_write`, which
+    /// also writes the variable's value to the node. A point that only writes is refused, as the
+    /// runtime reads a node before it reports it good. Not together with `writable`. Absent:
+    /// `read`.
     access: Option<String>,
+    /// The older form of `access`: `true` is `read_write` and `false` is `read`. Not together with
+    /// `access`.
     writable: Option<bool>,
+}
+
+/// The JSON Schema of `opcua_client.toml`: each section and setting that the runtime accepts, with
+/// the description that it keeps beside the field that it reads the setting into. The language
+/// server's hover reads it (specification 14 §6.6.12).
+#[must_use]
+pub fn opcua_client_toml_schema() -> serde_json::Value {
+    schemars::schema_for!(OpcUaClientToml).into()
 }
 
 pub fn parse_opcua_client_toml(text: &str) -> Result<OpcUaClientConfig, RuntimeError> {

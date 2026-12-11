@@ -5,6 +5,7 @@
 | `runtime.toml` | runtime timing, web, control, ADS server, mesh, observability, retain | [runtime.toml](runtime-toml.md) |
 | `io.toml` | I/O driver/backend and safe-state behavior | [io.toml](io-toml.md) |
 | `ads.toml` | Beckhoff ADS client import of TwinCAT symbols into generated ST globals | [ads.toml](ads-toml.md) |
+| `opcua_client.toml` | OPC UA client: nodes of OPC UA servers read into, and written from, ST globals | [opcua_client.toml](opcua-client-toml.md) |
 | `simulation.toml` | disturbances, couplings, injected faults, timing experiments | [simulation.toml](simulation-toml.md) |
 | `trust-lsp.toml` | project settings, include paths, dependencies, vendor profile | [trust-lsp.toml](trust-lsp-toml.md) |
 | runtime-cloud profile files | runtime-cloud fleet or site configuration | [Runtime Cloud Profiles](runtime-cloud.md) |
@@ -16,7 +17,8 @@ The truST extension colours every `.toml` file, so a file reads at a glance: sec
 `[runtime.mesh]` stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each
 have their own colour from your colour theme. `Ctrl+/` (`Cmd+/` on macOS) comments a line in or out with `#`.
 
-Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml` or `ads.toml` to see what it is: its
+Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or `opcua_client.toml`
+to see what it is: its
 full name, the kind of value it takes, whether the file must give it, what it does, its default and its
 allowed values, and a link to the file's page here. The descriptions come from the runtime itself, so they
 match what it reads. A value, a comment and a setting that the runtime does not accept, such as a misspelt

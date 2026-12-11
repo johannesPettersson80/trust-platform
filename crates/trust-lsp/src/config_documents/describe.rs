@@ -214,3 +214,7 @@ mod simulation_tests;
 #[cfg(test)]
 #[path = "describe_ads_tests.rs"]
 mod ads_tests;
+
+#[cfg(test)]
+#[path = "describe_opcua_client_tests.rs"]
+mod opcua_client_tests;

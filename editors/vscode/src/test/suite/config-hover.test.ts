@@ -1,12 +1,12 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml or
-// ads.toml, also a driver's setting in io.toml, shows the runtime's own description of it, ending with a link to the
-// file's reference page, and a value has no hover. The language server registers the opening, changes, closing and
-// hover of the files with the client when the session starts, and VS Code's language client honours that; the
-// descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration the real client
-// never acts on, so that VS Code never sends the file and no setting has a hover.
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
+// ads.toml or opcua_client.toml, also a driver's setting in io.toml, shows the runtime's own description of it, ending
+// with a link to the file's reference page, and a value has no hover. The language server registers the opening,
+// changes, closing and hover of the files with the client when the session starts, and VS Code's language client
+// honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration
+// the real client never acts on, so that VS Code never sends the file and no setting has a hover.
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
@@ -19,6 +19,10 @@ const SIMULATION_REFERENCE =
 
 const ADS_REFERENCE =
   "[ads.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/)";
+
+const OPCUA_CLIENT_REFERENCE =
+  "[opcua_client.toml reference](https://johannespettersson80.github.io/trust-platform/" +
+  "reference/config/opcua-client-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -222,5 +226,31 @@ suite("Configuration file hover (VS Code)", function () {
     );
     assert.ok(hover.includes("Secure ADS, which is reserved"), `Expected the runtime's description: ${hover}`);
     assert.ok(hover.endsWith(ADS_REFERENCE), `Expected ads.toml's reference link last: ${hover}`);
+  });
+
+  test("hovering a setting in opcua_client.toml shows the runtime's description and the file's reference", async () => {
+    const uri = vscode.Uri.joinPath(folder, "opcua_client.toml");
+    const text =
+      '[[connections]]\nname = "line1"\nendpoint_url = "opc.tcp://192.168.10.20:4840"\n' +
+      'security_policy = "basic256sha256"\nsecurity_mode = "sign_and_encrypt"\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "connections[].security_mode";
+    const texts = await waitForHover(uri, new vscode.Position(4, 2), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`connections[].security_mode`** · text · optional"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes("How the connection's messages are protected"),
+      `Expected the runtime's description: ${hover}`
+    );
+    assert.ok(
+      hover.endsWith(OPCUA_CLIENT_REFERENCE),
+      `Expected opcua_client.toml's reference link last: ${hover}`
+    );
   });
 });
