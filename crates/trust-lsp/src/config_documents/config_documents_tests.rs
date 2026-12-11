@@ -32,6 +32,9 @@ const TRUST_LSP_REFERENCE: &str = "[trust-lsp.toml reference](https://johannespe
 const FLEET_REFERENCE: &str = "[fleet.toml reference](https://johannespettersson80.github.io/\
                                trust-platform/reference/config/fleet-toml/)";
 
+const TRUST_REFERENCE: &str = "[trust.toml reference](https://johannespettersson80.github.io/\
+                               trust-platform/reference/config/trust-toml/)";
+
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
 const DOCUMENT: &str = "[runtime.mesh]\n\
@@ -75,13 +78,13 @@ fn range(line: u32, start: u32, end: u32) -> Range {
 }
 
 /// A document is a configuration document by its file name, `runtime.toml`, `io.toml`,
-/// `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml` or the project's settings file
-/// by any of its three names, `trust-lsp.toml`, `.trust-lsp.toml` and `trustlsp.toml`, in any
-/// folder; a source, a copy with another name and a file inside a folder of that name are not.
-/// Only the settings file is the settings file. Wrong behaviour caught: a Structured Text source
-/// taken from the analysis, `io.toml` or `.trust-lsp.toml` read as Structured Text,
-/// `runtime.toml.bak` described as if the runtime read it, or `runtime.toml` or `fleet.toml` given
-/// the settings file's links and warnings.
+/// `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml`, `trust.toml` or the project's
+/// settings file by any of its three names, `trust-lsp.toml`, `.trust-lsp.toml` and
+/// `trustlsp.toml`, in any folder; a source, a copy with another name and a file inside a folder of
+/// that name are not. Only the settings file is the settings file. Wrong behaviour caught: a
+/// Structured Text source taken from the analysis, `io.toml` or `.trust-lsp.toml` read as
+/// Structured Text, `runtime.toml.bak` described as if the runtime read it, or `runtime.toml`,
+/// `fleet.toml` or `trust.toml` given the settings file's links and warnings.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
     for name in ["trust-lsp.toml", ".trust-lsp.toml", "trustlsp.toml"] {
@@ -104,6 +107,8 @@ fn a_configuration_document_is_told_by_its_file_name() {
     for name in ["fleet.toml.bak", "my-fleet.toml"] {
         assert!(!is_config_document(&uri(&format!("/{name}"))), "{name}");
     }
+    assert!(is_config_document(&uri("/line%202/trust.toml")));
+    assert!(!is_settings_file(&uri("/trust.toml")));
     assert!(!is_settings_file(&uri("/trust-lsp.toml/Main.st")));
     assert!(is_config_document(&uri("/runtime.toml")));
     assert!(is_config_document(&uri("/line%202/runtime.toml")));
@@ -533,6 +538,99 @@ fn the_runtimes_of_fleet_toml_are_described_below_their_list() {
     );
 }
 
+/// In a real Rust-first `trust.toml`, a setting below a name that the user gives, a service's, a
+/// task's, a global's or a measurement's, is named below that name, each with whether its table
+/// must give it, and the hover links `trust.toml`'s page; the names themselves and a binding, whose
+/// key is a variable's path, have none. Wrong behaviour caught: `trust.toml` not described, a
+/// service's setting read as a key of `[services]`, a required key shown as optional, or a hover
+/// on a name that the user chose.
+#[test]
+fn the_settings_of_trust_toml_are_named_below_the_names_that_the_user_gives() {
+    let documents = ConfigDocuments::default();
+    let text = "[rust]\n\
+                crate = \".\"\n\
+                [services.recipe]\n\
+                heartbeat = \"500ms\"\n\
+                [tasks.Fast]\n\
+                interval = \"10ms\"\n\
+                priority = 1\n\
+                [globals]\n\
+                LineSpeed = { type = \"REAL\", init = \"1.5\" }\n\
+                [bindings]\n\
+                \"Pal1.part_present\" = \"%IX0.0\"\n\
+                [timing.measured]\n\
+                \"FILTER_EMA\" = { \"x86_64\" = { longest = 31250, code = \"9c41\" } }\n";
+    assert!(opened(&documents, "/cell/trust.toml", text));
+    for (line, character, heading, start, end) in [
+        (1, 2, "**`rust.crate`** · text · optional", 0, 5),
+        (
+            3,
+            4,
+            "**`services.recipe.heartbeat`** · text · required",
+            0,
+            9,
+        ),
+        (
+            6,
+            3,
+            "**`tasks.Fast.priority`** · whole number · required",
+            0,
+            8,
+        ),
+        (
+            8,
+            15,
+            "**`globals.LineSpeed.type`** · text · required",
+            14,
+            18,
+        ),
+        (
+            9,
+            3,
+            "**`bindings`** · table of names and texts · optional",
+            1,
+            9,
+        ),
+        (
+            12,
+            32,
+            "**`timing.measured.FILTER_EMA.x86_64.longest`** · whole number · required",
+            30,
+            37,
+        ),
+    ] {
+        let hover = documents
+            .hover(&uri("/cell/trust.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(
+            markup.value.starts_with(&format!("{heading}\n\n")),
+            "line {line}: {}",
+            markup.value
+        );
+        assert!(
+            markup.value.ends_with(TRUST_REFERENCE),
+            "line {line}: {}",
+            markup.value
+        );
+        assert_eq!(hover.range, Some(range(line, start, end)), "line {line}");
+    }
+    for (line, character, what) in [
+        (2, 12, "a service's name"),
+        (4, 8, "a task's name"),
+        (8, 2, "a global's name"),
+        (10, 3, "a binding's variable"),
+    ] {
+        assert_eq!(
+            documents.hover(&uri("/cell/trust.toml"), Position::new(line, character)),
+            None,
+            "{what}"
+        );
+    }
+}
+
 /// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
 /// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
 /// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's
@@ -799,7 +897,8 @@ fn a_source_is_left_to_the_sources() {
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
 /// else: the opening, changes and closing of each `runtime.toml`, `io.toml`, `simulation.toml`,
-/// `ads.toml`, `opcua_client.toml`, `fleet.toml` and settings file, by each of its three names,
+/// `ads.toml`, `opcua_client.toml`, `fleet.toml`, `trust.toml` and settings file, by each of its
+/// three names,
 /// their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the
 /// sources' are, and hover on them, each under its own registration. Wrong behaviour caught: an
 /// `io.toml`, a `simulation.toml`, an `ads.toml`, an `opcua_client.toml`, a `fleet.toml` or a
@@ -814,6 +913,7 @@ fn the_server_registers_the_documents_and_their_hover_only() {
         { "scheme": "file", "pattern": "**/ads.toml" },
         { "scheme": "file", "pattern": "**/opcua_client.toml" },
         { "scheme": "file", "pattern": "**/fleet.toml" },
+        { "scheme": "file", "pattern": "**/trust.toml" },
         { "scheme": "file", "pattern": "**/trust-lsp.toml" },
         { "scheme": "file", "pattern": "**/.trust-lsp.toml" },
         { "scheme": "file", "pattern": "**/trustlsp.toml" }

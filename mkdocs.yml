@@ -263,6 +263,7 @@ nav:
           - simulation.toml: reference/config/simulation-toml.md
           - trust-lsp.toml: reference/config/trust-lsp-toml.md
           - fleet.toml: reference/config/fleet-toml.md
+          - trust.toml: reference/config/trust-toml.md
           - Runtime Cloud Profiles: reference/config/runtime-cloud.md
           - Vendor Profiles: reference/config/vendor-profiles.md
       - Agent API:

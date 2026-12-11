@@ -2924,9 +2924,9 @@ that its easier to read them".)
 ### 12.2 Hover
 
 - Hovering a heading or a setting in `runtime.toml`, `io.toml`,
-  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml` or the
-  project's settings file, `trust-lsp.toml` (also named `.trust-lsp.toml` or
-  `trustlsp.toml`), shows what it is:
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml`,
+  `trust.toml` or the project's settings file, `trust-lsp.toml` (also named
+  `.trust-lsp.toml` or `trustlsp.toml`), shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2971,6 +2971,11 @@ that its easier to read them".)
     hover, named below their lists: `connections[].points[].node_id`.
   - In `fleet.toml`, a runtime's settings have a hover, named below their
     list: `runtime[].control_endpoint`.
+  - In `trust.toml`, the settings of a service, a task, a program instance and
+    a global have a hover, named below the name that the user gives:
+    `services.recipe.heartbeat`; so do a measurement's in `[timing.measured]`,
+    below its POU's and its target's names. A binding's key, a variable's path,
+    is a name that the user chooses.
   - In `trust-lsp.toml`, a package's settings in `[dependencies]` have a
     hover, named below the name that the user gives the package:
     `dependencies.MyLib.path`. So do a library's settings and those of its

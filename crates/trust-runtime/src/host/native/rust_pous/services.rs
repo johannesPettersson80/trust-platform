@@ -11,8 +11,10 @@ use toml_edit::DocumentMut;
 
 use super::configuration::is_name;
 
-/// The settings of a `[services.<name>]` (specification 48 Appendix B), in its order.
-const SETTINGS: [&str; 5] = ["package", "heartbeat", "writes", "endpoint", "credentials"];
+/// The settings of a `[services.<name>]` (specification 48 Appendix B), in its order, which the
+/// description of `trust.toml` describes (`schema.rs`).
+pub(super) const SETTINGS: [&str; 5] =
+    ["package", "heartbeat", "writes", "endpoint", "credentials"];
 
 /// The text of the generated file of the services the `trust.toml` of the project in `project`
 /// declares, and their number; `None` for a project without `trust.toml` or whose `trust.toml`

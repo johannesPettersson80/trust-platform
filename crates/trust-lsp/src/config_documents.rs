@@ -44,7 +44,7 @@ fn no_settings_below(_key: &NamedKey, _entries: &Entries) -> Option<(usize, Valu
     None
 }
 
-static FILES: [ConfigFile; 7] = [
+static FILES: [ConfigFile; 8] = [
     ConfigFile {
         names: &["runtime.toml"],
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
@@ -89,6 +89,13 @@ static FILES: [ConfigFile; 7] = [
         schema: LazyLock::new(trust_runtime::config::fleet_manifest::fleet_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/fleet-toml/",
+        settings_below: no_settings_below,
+    },
+    ConfigFile {
+        names: &["trust.toml"],
+        schema: LazyLock::new(trust_runtime::native::rust_pous::trust_toml_schema),
+        reference:
+            "https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/",
         settings_below: no_settings_below,
     },
     ConfigFile {

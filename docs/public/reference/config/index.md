@@ -9,6 +9,7 @@
 | `simulation.toml` | disturbances, couplings, injected faults, timing experiments | [simulation.toml](simulation-toml.md) |
 | `trust-lsp.toml` | project settings, include paths, dependencies, vendor profile | [trust-lsp.toml](trust-lsp-toml.md) |
 | `fleet.toml` | the runtimes that this computer manages under a fleet root | [fleet.toml](fleet-toml.md) |
+| `trust.toml` | a project's Rust crate, time budgets, services, and a Rust-first project's configuration | [trust.toml](trust-toml.md) |
 | runtime-cloud profile files | runtime-cloud fleet or site configuration | [Runtime Cloud Profiles](runtime-cloud.md) |
 | vendor profile reference | exact accepted vendor profile values | [Vendor Profiles](vendor-profiles.md) |
 
@@ -19,7 +20,7 @@ The truST extension colours every `.toml` file, so a file reads at a glance: sec
 have their own colour from your colour theme. `Ctrl+/` (`Cmd+/` on macOS) comments a line in or out with `#`.
 
 Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml`,
-`fleet.toml` or `trust-lsp.toml` to see what it is: its
+`fleet.toml`, `trust.toml` or `trust-lsp.toml` to see what it is: its
 full name, the kind of value it takes, whether the file must give it, what it does, its default and its
 allowed values, and a link to the file's page here. The descriptions come from the program that reads the
 file, the runtime or, for `trust-lsp.toml`, the language server and the runtime, each saying what it does with a
