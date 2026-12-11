@@ -354,6 +354,100 @@ fn a_transmit_goes_out_at_once_and_then_every_period() {
     assert_eq!(bus.lock().expect("bus").sent, [expected, expected]);
 }
 
+/// Specification 11 §6.5: the safe state of a stop or a fault sends the transmit at once with the
+/// safe bytes at 40 ms, although it is not due until 100, and its period starts anew then, so the
+/// next frame goes at 140 and not at 100. Catches a safe frame left for the transmit's next time,
+/// which may be a minute away while the running values stay on the bus, and the old phase kept.
+#[test]
+fn the_safe_state_goes_out_at_once_and_then_every_period() {
+    let (mut driver, bus) = driver(OnError::Fault);
+    let safe = [0x00, 0x01];
+
+    driver
+        .exchange_outputs(&[0xAA, 0xBB], 0)
+        .expect("send at once");
+    driver
+        .exchange_safe_outputs(&safe, 40)
+        .expect("the safe frame at once");
+    driver
+        .exchange_outputs(&safe, 100)
+        .expect("not due until 140");
+    driver
+        .exchange_outputs(&safe, 139)
+        .expect("not due until 140");
+    driver
+        .exchange_outputs(&safe, 140)
+        .expect("the next period");
+
+    let running = frame(TX, &[0xAA, 0xBB]);
+    let safe = frame(TX, &safe);
+    assert_eq!(bus.lock().expect("bus").sent, [running, safe, safe]);
+    assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+}
+
+/// Specification 11 §6.5, the driver's safe-state calls on its own clock: `write_safe_outputs`
+/// right after a write sends the safe frame at once, well inside the 100 ms period, and the
+/// waits' turn 120 ms later, past the period, sends it again. Catches `write_outputs` in place of
+/// either, which would hold the safe frame back for a period, and a turn that sends nothing,
+/// which leaves the bus quiet after the first safe frame.
+#[test]
+fn the_safe_state_calls_send_at_once_and_then_when_due() {
+    let (mut driver, bus) = driver(OnError::Fault);
+    let safe = [0x00, 0x01];
+
+    driver.write_outputs(&[0xAA, 0xBB]).expect("send at once");
+    driver
+        .write_safe_outputs(&safe)
+        .expect("the safe frame at once");
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    driver.hold_safe_outputs(&safe);
+
+    let running = frame(TX, &[0xAA, 0xBB]);
+    let safe = frame(TX, &safe);
+    assert_eq!(bus.lock().expect("bus").sent, [running, safe, safe]);
+}
+
+/// Specification 11 §6.5 and the safe-state handoff confirmation: a safe frame that the interface
+/// does not take stays due, so the next turn sends it again, and the output path stays faulted
+/// until it went out. The interface refuses the safe frame at 40 ms and again at the turn at 50,
+/// and takes it at 60; the next frame then goes at 140, one period after the safe state. Catches a
+/// refused safe frame left for the transmit's next period, which may be a minute away, and an
+/// output path reported healthy at the next turn while the safe values never went out.
+#[test]
+fn a_refused_safe_frame_goes_again_at_each_turn_until_it_is_taken() {
+    let (mut driver, bus) = driver(OnError::Fault);
+    let safe = [0x00, 0x01];
+    let failure = "No buffer space available (os error 105)";
+    driver
+        .exchange_outputs(&[0xAA, 0xBB], 0)
+        .expect("send at once");
+
+    bus.lock().expect("bus").send_failure = Some(failure.to_owned());
+    driver
+        .exchange_safe_outputs(&safe, 40)
+        .expect_err("the interface refuses the safe frame");
+    driver
+        .exchange_outputs(&safe, 50)
+        .expect_err("refused again at the next turn");
+    assert_eq!(driver.output_health(), faulted(failure));
+
+    bus.lock().expect("bus").send_failure = None;
+    driver
+        .exchange_outputs(&safe, 60)
+        .expect("the next turn sends it");
+    assert_eq!(driver.output_health(), IoDriverHealth::Ok);
+    driver
+        .exchange_outputs(&safe, 139)
+        .expect("not due until 140");
+    driver
+        .exchange_outputs(&safe, 140)
+        .expect("the next period");
+
+    let running = frame(TX, &[0xAA, 0xBB]);
+    let safe = frame(TX, &safe);
+    assert_eq!(bus.lock().expect("bus").sent, [running, safe, safe]);
+}
+
 /// Specification 11 §6.5 and the safe-state handoff confirmation: a frame the controller does
 /// not take faults the output path under `on_error = "fault"`, so the write fails and a
 /// safe-state handoff is not confirmed; a later handoff whose frames all go out makes it

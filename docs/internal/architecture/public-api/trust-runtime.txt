@@ -3710,9 +3710,11 @@ pub fn trust_runtime::io::SimulatedIoDriver::read_inputs(&mut self, _inputs: &mu
 pub fn trust_runtime::io::SimulatedIoDriver::write_outputs(&mut self, _outputs: &[u8]) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub trait trust_runtime::io::IoDriver: core::marker::Send
 pub fn trust_runtime::io::IoDriver::health(&self) -> trust_runtime_services::status::IoDriverHealth
+pub fn trust_runtime::io::IoDriver::hold_safe_outputs(&mut self, outputs: &[u8])
 pub fn trust_runtime::io::IoDriver::output_health(&self) -> trust_runtime_services::status::IoDriverHealth
 pub fn trust_runtime::io::IoDriver::read_inputs(&mut self, inputs: &mut [u8]) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::io::IoDriver::write_outputs(&mut self, outputs: &[u8]) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
+pub fn trust_runtime::io::IoDriver::write_safe_outputs(&mut self, outputs: &[u8]) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 impl trust_runtime::io::IoDriver for trust_runtime::io::EthercatIoDriver
 pub fn trust_runtime::io::EthercatIoDriver::health(&self) -> trust_runtime_services::status::IoDriverHealth
 pub fn trust_runtime::io::EthercatIoDriver::output_health(&self) -> trust_runtime_services::status::IoDriverHealth

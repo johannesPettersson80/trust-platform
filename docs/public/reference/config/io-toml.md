@@ -284,6 +284,13 @@ value = "FALSE"
 | `address` | IEC output address | yes | Uses `%Q...` addressing. |
 | `value` | string | yes | Parsed as a typed value for the target output. |
 
+A stop or a fault writes these values into the output image and hands it to
+every driver; an output without an entry keeps the last value the program wrote,
+and without any entry a stop or a fault writes nothing. A driver that sends its
+outputs at periods of its own, the `can` driver, sends all of them at once and
+then keeps sending them at their periods while the runtime stays stopped or
+faulted.
+
 ## Validation Rules
 
 | Condition | Requirement |

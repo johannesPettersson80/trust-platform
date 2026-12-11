@@ -447,7 +447,8 @@ pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
             "string",
             json!(""),
             false,
-            "Username for authenticated OPC UA clients.",
+            "Username for authenticated OPC UA clients. A saved user name is not shown here. Left \
+             empty, the saved one is kept.",
         )),
         optional(secret(field(
             "password",
@@ -455,8 +456,15 @@ pub(super) fn opcua_fields() -> Vec<CommFieldSchema> {
             "secret",
             serde_json::Value::Null,
             false,
-            "Password for authenticated OPC UA clients. Existing saved passwords are not shown here.",
+            "Password for authenticated OPC UA clients. Existing saved passwords are not shown here. \
+             Left empty, the saved one is kept.",
         ))),
+        boolean_field(
+            "remove_login",
+            "Remove saved login",
+            false,
+            "Save the server without the user name and password that the project saves for it.",
+        ),
     ]
 }
 
@@ -490,7 +498,7 @@ pub(super) fn opcua_client_fields() -> Vec<CommFieldSchema> {
             "json_array",
             json!([]),
             false,
-            "OPC UA client connection entries. Enabling the client requires at least one connection with selected nodes.",
+            "OPC UA client connection entries. Enabling the client requires at least one connection with selected nodes. A connection's saved user name and password are not shown here; left out, they are kept while its name and server stay the same, and its password while its security does too.",
         ),
     ]
 }

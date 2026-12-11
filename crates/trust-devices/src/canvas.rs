@@ -58,9 +58,13 @@ mod add_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod client_form_tests;
+#[cfg(test)]
 mod form_params_tests;
 #[cfg(test)]
 mod local_tests;
+#[cfg(test)]
+mod mesh_form_tests;
 #[cfg(test)]
 mod node_rows_tests;
 #[cfg(test)]
@@ -69,6 +73,8 @@ mod plans_tests;
 mod runtime_rows_tests;
 #[cfg(test)]
 mod save_tests;
+#[cfg(test)]
+mod server_login_tests;
 #[cfg(test)]
 mod summary_tests;
 #[cfg(test)]

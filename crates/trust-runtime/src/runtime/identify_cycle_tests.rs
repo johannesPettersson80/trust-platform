@@ -292,10 +292,11 @@ fn a_gpio_identify_line_is_driven_at_the_publication_and_goes_off_when_the_proce
         enabled: true,
     };
     let value = || std::fs::read_to_string(line.join("value")).expect("the value file");
+    let direction = || std::fs::read_to_string(line.join("direction")).expect("the direction");
     let (mut runtime, handle, recorded) = board_probe_in_project(Some("gpio:17"), vec![gpio]);
 
     start_identify(&handle);
-    assert_eq!(value(), "0", "the line is requested low");
+    assert_eq!(direction(), "low", "the line is requested low, in one step");
     runtime.execute_cycle().expect("the cycle runs");
     assert_eq!(value(), "1", "the publication turns the line on");
     assert_eq!(writes(&recorded), vec![vec![0x01]]);
