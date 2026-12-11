@@ -1,5 +1,6 @@
 //! Enforced operating-region bounds for local plant models.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::error::RuntimeError;
@@ -17,15 +18,36 @@ struct Bounds {
     maximum: Vec<f64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// `[plants.validity]`: the ranges in which the plant's model holds, in the model's units
+/// (specification 46 §3.7). A value outside one faults the plant and undoes its step; a range is
+/// evidence for the simulation, not a safety interlock. Each minimum comes with its maximum.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ValiditySection {
+    /// The lowest input that the model holds for, one finite number for each command: the input
+    /// after `input_scale`, the actuator and any `process_input` uncertainty. The value that the
+    /// actuator applies at the start, from `initial_applied` or else `initial_input`, must lie in
+    /// the range. Needs `input_maximum`. Absent: no input range.
     input_minimum: Option<Vec<f64>>,
+    /// The highest input that the model holds for, one finite number for each command, not below
+    /// its `input_minimum`. Needs `input_minimum`. Absent: no input range.
     input_maximum: Option<Vec<f64>>,
+    /// The lowest value of each of the model's states, one finite number for each, checked after
+    /// each step and any `state` uncertainty; `initial_state` must lie in the range. Needs
+    /// `state_maximum`. Absent: no state range.
     state_minimum: Option<Vec<f64>>,
+    /// The highest value of each of the model's states, one finite number for each, not below its
+    /// `state_minimum`. Needs `state_minimum`. Absent: no state range.
     state_maximum: Option<Vec<f64>>,
+    /// The lowest output of the model, one finite number for each feedback target, checked after
+    /// any `process_output` uncertainty and before any sensor bias, `measurement` uncertainty and
+    /// `output_scale`. Needs `output_maximum`. Absent: no output range.
     output_minimum: Option<Vec<f64>>,
+    /// The highest output of the model, one finite number for each feedback target, not below its
+    /// `output_minimum`. Needs `output_minimum`. Absent: no output range.
     output_maximum: Option<Vec<f64>>,
+    /// What a value outside a range does: only `"fault"`, which faults the plant with the range,
+    /// the channel and the value, and undoes the step. Absent: `"fault"`.
     out_of_range: Option<String>,
 }
 
@@ -161,3 +183,7 @@ fn outside(bounds: &Option<Bounds>, values: &[f64]) -> Option<(usize, f64, f64, 
 fn invalid<T>(message: impl Into<String>) -> Result<T, RuntimeError> {
     Err(RuntimeError::InvalidConfig(message.into().into()))
 }
+
+#[cfg(test)]
+#[path = "validity_tests.rs"]
+mod validity_tests;

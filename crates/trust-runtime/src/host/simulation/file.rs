@@ -19,9 +19,8 @@ use crate::memory::IoArea;
 
 /// The JSON Schema of `simulation.toml`: each table and setting that the runtime accepts, with the
 /// description that it keeps beside the field that it reads the setting into. The settings inside
-/// a plant's `[plants.actuator]`, `[[plants.actuators]]`, `[[plants.uncertainties]]` and
-/// `[plants.validity]` are left open. The language server's hover reads it (specification 14
-/// §6.6.12).
+/// a plant's `[[plants.uncertainties]]` are left open. The language server's hover reads it
+/// (specification 14 §6.6.12).
 #[must_use]
 pub fn simulation_toml_schema() -> serde_json::Value {
     schemars::schema_for!(SimulationToml).into()

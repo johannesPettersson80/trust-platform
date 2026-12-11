@@ -218,6 +218,58 @@ fn a_plants_settings_in_simulation_toml_are_described_below_the_list() {
     assert_eq!(address_range, Some(range(5, 31, 38)));
 }
 
+/// In a real `simulation.toml`, a key under `[plants.actuator]` or `[plants.validity]` is named
+/// below its plant, and a key of an entry of a plant's per-command actuators, written inline as the
+/// examples write it or under `[[plants.actuators]]`, here in the file's later plants, is named as
+/// a key of an entry of that list, each with its range. Wrong behaviour caught: a key of a table
+/// nested in a plant that has no hover, or an entry of the per-command actuators taken for a
+/// table of the file's first plant.
+#[test]
+fn a_plants_actuator_and_validity_keys_in_simulation_toml_are_described_below_the_plant() {
+    let documents = ConfigDocuments::default();
+    let text = "[[plants]]\n\
+                id = \"valve\"\n\
+                [plants.actuator]\n\
+                rate_up_per_s = 2.0\n\
+                [plants.validity]\n\
+                out_of_range = \"fault\"\n\
+                [[plants]]\n\
+                id = \"mixer\"\n\
+                actuators = [{ minimum = 0.0 }, {}]\n\
+                [[plants]]\n\
+                id = \"pump\"\n\
+                [[plants.actuators]]\n\
+                kind = \"on-off\"\n\
+                [[plants.actuators]]\n\
+                lag_s = 1.0\n";
+    assert!(opened(&documents, "/simulation.toml", text));
+    let described = |line, character| {
+        let hover = documents
+            .hover(&uri("/simulation.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        (markup.value, hover.range)
+    };
+    for (line, character, name, kind, start, end) in [
+        (3, 3, "actuator.rate_up_per_s", "number", 0, 13),
+        (5, 3, "validity.out_of_range", "text", 0, 12),
+        (8, 16, "actuators[].minimum", "number", 15, 22),
+        (12, 1, "actuators[].kind", "text", 0, 4),
+        (14, 2, "actuators[].lag_s", "number", 0, 5),
+    ] {
+        let (hover, hover_range) = described(line, character);
+        let heading = format!("**`plants[].{name}`** · {kind} · optional\n\n");
+        assert!(hover.starts_with(&heading), "line {line}: {hover}");
+        assert!(
+            hover.ends_with(SIMULATION_REFERENCE),
+            "line {line}: {hover}"
+        );
+        assert_eq!(hover_range, Some(range(line, start, end)), "line {line}");
+    }
+}
+
 /// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
 /// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
 /// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's

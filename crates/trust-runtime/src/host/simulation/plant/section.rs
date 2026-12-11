@@ -110,12 +110,10 @@ pub(crate) struct PlantSection {
     /// The actuator between the command and the model's input, for a plant with one command: its
     /// limits and rate limits, deadband, stiction, lag, characteristic and kind. Not together with
     /// `[[plants.actuators]]`. Absent: none, so the command reaches the model as it is.
-    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub(super) actuator: Option<ActuatorSection>,
     /// One actuator for each command, in order, each with the settings of `[plants.actuator]`.
     /// Not together with `[plants.actuator]`. Absent: none, so the commands reach the model as
     /// they are.
-    #[schemars(with = "Option<Vec<serde_json::Map<String, serde_json::Value>>>")]
     pub(super) actuators: Option<Vec<ActuatorSection>>,
     /// Effects that make the plant imperfect, as a real process is: noise, drift, quantisation,
     /// dropouts and changing parameters, each on an input, a state, a measurement or a parameter,
@@ -127,7 +125,6 @@ pub(crate) struct PlantSection {
     /// outside them faults the plant and undoes its step. An output is checked before any sensor
     /// bias, measurement effect and `output_scale`. It is evidence for the simulation, not a
     /// safety interlock. Absent: no range.
-    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub(super) validity: Option<ValiditySection>,
 }
 

@@ -168,6 +168,50 @@ For normal interactive authoring, use **truST: Open Devices & Connections**, add
 See the [simulation-first workflow](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/guides/PLC_SIMULATION_WORKFLOW.md)
 for the Tank example, model field summary, restart behavior, and safety limits.
 
+#### `[plants.actuator]` and `[[plants.actuators]]`
+
+The actuator is the device between a command and the model's input, such as a
+valve, a drive or a heater. It works in model units, on the command after
+`input_scale` and `input_offset`. A plant with one command may give
+`[plants.actuator]`; any plant may instead give one `[[plants.actuators]]`
+entry per command, in the order of `command_sources`, such as
+`actuators = [{ minimum = 0.0, maximum = 100.0 }, {}]`, but not both. On each
+step the actuator applies, in order, the on-off switching, the deadband, the
+limits, stiction, the rate limits, the lag and the installed characteristic.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `minimum`, `maximum` | float | none | The lowest and highest value that the actuator applies; `minimum` ≤ `maximum`. |
+| `rate_up_per_s`, `rate_down_per_s` | float | none | The fastest rise and fall, in model units per second, ≥ 0; `0` holds that direction. |
+| `deadband` | float | `0` | A change of the command no larger than this from the last one taken is ignored. |
+| `stiction_band` | float | `0` | The actuator holds until the command is more than this away, then breaks away. |
+| `slip_jump` | float | `0` | The jump toward the command on breakaway, at most `stiction_band`. |
+| `characteristic_exponent` | float | `1` | The installed characteristic, `minimum` + (`maximum` − `minimum`) × z^exponent for the position z from 0 to 1; > 0, and a value other than `1` needs `minimum` < `maximum`. |
+| `lag_s` | float | `0` | The time constant of a first-order lag, ≥ 0. |
+| `initial_applied` | float | the command's `initial_input` | Where the actuator starts, within the limits. |
+| `kind` | string | `continuous` | `continuous` follows the command; `on-off` switches between `minimum` and `maximum`. |
+| `minimum_on_s`, `minimum_off_s` | float | `0` | For `on-off`: the least time at `maximum`, or at `minimum`, before it may switch. |
+
+An `on-off` actuator needs `minimum` < `maximum` and starts at the level that
+`initial_applied` names. A command at or above the midpoint of the two levels
+asks for `maximum` and a lower one for `minimum`; the actuator switches only
+after it has held its level for `minimum_on_s` or `minimum_off_s`, counted
+from its last switch or from the start.
+
+#### `[plants.validity]`
+
+The ranges in which the plant's model holds, in model units. A value outside
+one faults the plant and undoes its step; the ranges are evidence for the
+simulation, not a safety interlock. Each minimum comes with its maximum: one
+finite number per channel, the minimum not above the maximum.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `input_minimum`, `input_maximum` | array of floats | One per command: the input after `input_scale`, the actuator and any `process_input` uncertainty. The actuator's start must lie inside. |
+| `state_minimum`, `state_maximum` | array of floats | One per state, after each step and any `state` uncertainty; `initial_state` must lie inside. |
+| `output_minimum`, `output_maximum` | array of floats | One per feedback target, after any `process_output` uncertainty and before sensor bias, `measurement` uncertainty and `output_scale`. |
+| `out_of_range` | string | Only `fault`, the default. |
+
 ### `[[plant_events]]`
 
 Plant events change one plant at a set simulation time. An event acts before

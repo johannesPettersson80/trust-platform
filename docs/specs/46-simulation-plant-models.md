@@ -210,12 +210,33 @@ other final control elements without changing the controller program.
 | `characteristic_exponent` | positive finite number | `1` | Power-law installed characteristic from actuator position to applied process input. |
 | `lag_s` | nonnegative number | `0` | First-order actuator lag time constant. |
 | `initial_applied` | finite number | plant `initial_input[0]` | Initial actuator output. |
+| `kind` | `"continuous"` or `"on-off"` | `"continuous"` | `on-off` switches the command between `minimum` and `maximum`. |
+| `minimum_on_s` | nonnegative number | `0` | For `on-off`: the least time at `maximum` before the actuator may switch to `minimum`. |
+| `minimum_off_s` | nonnegative number | `0` | For `on-off`: the least time at `minimum` before the actuator may switch to `maximum`. |
 
-The first version supports this actuator only for scalar-input models. Minimum
-shall not exceed maximum. A zero rate means no movement in that direction; an
-omitted rate is unbounded. A zero lag means no lag.
-Supplying an actuator table for a model with more than one command source shall
-reject configuration.
+`[plants.actuator]` belongs to a plant with one command source; for a model with
+more than one command source it shall reject configuration. A plant may instead
+give `[[plants.actuators]]`: one entry per command source, in the order of
+`command_sources`, each with the fields of this table, whose `initial_applied`
+defaults to that command's `initial_input`. Its entry count shall equal the
+number of command sources, and a plant that gives both forms shall reject
+configuration. Minimum shall not exceed maximum. A zero rate means no movement
+in that direction; an omitted rate is unbounded. A zero lag means no lag. A
+`characteristic_exponent` other than `1` needs both `minimum` and `maximum`,
+with `minimum < maximum`.
+
+An `on-off` actuator switches between two levels, `minimum` and `maximum`, which
+shall both be given with `minimum < maximum`, and its `initial_applied` shall be
+one of them; the actuator starts at that level. At each substep, a command at or
+above the midpoint `(minimum + maximum) / 2` requests `maximum`, and a lower
+command requests `minimum`. The actuator changes level only once it has held its
+current level for at least `minimum_on_s` (at `maximum`) or `minimum_off_s` (at
+`minimum`). That time counts in simulation time from its last change of level,
+from activation or from `reset_plant`, and leaves out the substeps in which the
+actuator is stuck. The selected level then passes through the rest of §8 as a
+command.
+A `continuous` actuator with a nonzero `minimum_on_s` or `minimum_off_s` shall
+reject configuration, as shall any other `kind`.
 
 `deadband` and stiction are distinct. Deadband ignores a small change relative
 to the last accepted command. Stiction accepts the command but holds physical
@@ -994,20 +1015,23 @@ and last applied value.
 
 For scalar command `u`, the order is:
 
-1. If stuck, retain the applied value captured by `stick_actuator`.
-2. Otherwise, compare `u` with the last accepted command. If the absolute
+1. If stuck, retain the applied value captured by `stick_actuator` and skip the
+   remaining steps.
+2. For an `on-off` actuator, replace `u` with the level that the switching rule
+   of §3.4 selects.
+3. Compare `u` with the last accepted command. If the absolute
    difference is less than or equal to `deadband`, retain the last accepted
    command; otherwise accept `u`.
-3. Clamp the accepted command to `[minimum, maximum]` when bounds exist.
-4. If stiction is enabled and the actuator is not already sliding, hold applied
+4. Clamp the accepted command to `[minimum, maximum]` when bounds exist.
+5. If stiction is enabled and the actuator is not already sliding, hold applied
    position while target displacement is at most `stiction_band`. When the
    displacement exceeds the band, apply the bounded `slip_jump` and enter the
    sliding state.
-5. Limit movement from the previous applied value to
+6. Limit movement from the previous applied value to
    `[-rate_down_per_s*h, rate_up_per_s*h]` when rates exist.
-6. If `lag_s` is zero, use the slew-limited position. Otherwise apply the exact
+7. If `lag_s` is zero, use the slew-limited position. Otherwise apply the exact
    first-order update with coefficient `exp(-h/lag_s)`.
-7. Map completed actuator position through the installed characteristic to
+8. Map completed actuator position through the installed characteristic to
    obtain the process input.
 
 The actuator's physical position, applied process input, saturation state,
