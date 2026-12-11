@@ -2097,13 +2097,6 @@
         "split_plan": "Split stages into transfer/{commit,confirm,restore}.rs; tracking already has its module."
       },
       {
-        "path": "crates/trust-runtime/src/host/simulation.rs",
-        "owner": "runtime/simulation",
-        "rationale": "the simulation coupling root owns the plant step, time scaling and the shared state",
-        "review_date": "2026-10-23",
-        "split_plan": "Move time scaling into simulation/time.rs and the coupling step into simulation/coupling.rs."
-      },
-      {
         "path": "crates/trust-runtime/src/scheduler/runner_loop.rs",
         "owner": "runtime/scheduler",
         "rationale": "the runner loop keeps task release, lateness and the cycle's observation in one loop",

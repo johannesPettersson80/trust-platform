@@ -16,6 +16,9 @@ const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.g
 const IO_REFERENCE: &str = "[io.toml reference](https://johannespettersson80.github.io/\
                             trust-platform/reference/config/io-toml/)";
 
+const SIMULATION_REFERENCE: &str = "[simulation.toml reference](https://johannespettersson80.\
+                                    github.io/trust-platform/reference/config/simulation-toml/)";
+
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
 const DOCUMENT: &str = "[runtime.mesh]\n\
@@ -58,15 +61,17 @@ fn range(line: u32, start: u32, end: u32) -> Range {
     Range::new(Position::new(line, start), Position::new(line, end))
 }
 
-/// A document is a configuration document by its file name, `runtime.toml` or `io.toml`, in any
-/// folder; a source, a copy with another name and a file inside a folder of that name are not.
-/// Wrong behaviour caught: a Structured Text source taken from the analysis, `io.toml` read as
-/// Structured Text, or `runtime.toml.bak` described as if the runtime read it.
+/// A document is a configuration document by its file name, `runtime.toml`, `io.toml` or
+/// `simulation.toml`, in any folder; a source, a copy with another name and a file inside a folder
+/// of that name are not. Wrong behaviour caught: a Structured Text source taken from the analysis,
+/// `io.toml` read as Structured Text, or `runtime.toml.bak` described as if the runtime read it.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
     assert!(is_config_document(&uri("/runtime.toml")));
     assert!(is_config_document(&uri("/line%202/runtime.toml")));
     assert!(is_config_document(&uri("/io.toml")));
+    assert!(is_config_document(&uri("/simulation.toml")));
+    assert!(!is_config_document(&uri("/simulation.toml.orig")));
     assert!(!is_config_document(&uri("/io.toml.bak")));
     assert!(!is_config_document(&uri("/my-io.toml")));
     assert!(!is_config_document(&uri("/src/Main.st")));
@@ -131,6 +136,40 @@ fn an_io_toml_is_described_from_its_own_settings_and_reference() {
     );
     assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
     assert_eq!(hover.range, Some(range(1, 0, 6)));
+}
+
+/// A `simulation.toml` is described from its own settings, and its hover links its page of the
+/// reference: `time_scale` under `[simulation]`, and the heading `[[physics.joints]]`, which names
+/// the list. Wrong behaviour caught: `simulation.toml` left undescribed, described from another
+/// file's settings, or linked to another file's page.
+#[test]
+fn a_simulation_toml_is_described_from_its_own_settings_and_reference() {
+    let documents = ConfigDocuments::default();
+    let text = "[simulation]\ntime_scale = 8\n\n[[physics.joints]]\nid = \"axis-1\"\n";
+    assert!(opened(&documents, "/simulation.toml", text));
+    let described = |line, character| {
+        let hover = documents
+            .hover(&uri("/simulation.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        (markup.value, hover.range)
+    };
+    let (time_scale, time_scale_range) = described(1, 3);
+    assert!(
+        time_scale.starts_with("**`simulation.time_scale`** · whole number · optional\n\n"),
+        "{time_scale}"
+    );
+    assert!(time_scale.ends_with(SIMULATION_REFERENCE), "{time_scale}");
+    assert_eq!(time_scale_range, Some(range(1, 0, 10)));
+    let (joints, joints_range) = described(3, 12);
+    assert!(
+        joints.starts_with("**`physics.joints`** · list of sections · optional\n\n"),
+        "{joints}"
+    );
+    assert!(joints.ends_with(SIMULATION_REFERENCE), "{joints}");
+    assert_eq!(joints_range, Some(range(3, 10, 16)));
 }
 
 /// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
@@ -398,16 +437,17 @@ fn a_source_is_left_to_the_sources() {
 }
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
-/// else: the opening, changes and closing of each `runtime.toml` and `io.toml`, their changes sent
-/// as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and
-/// hover on them, each under its own registration. Wrong behaviour caught: an `io.toml` that the
-/// client never sends, or a configuration document for which truST also offers formatting that
-/// does nothing, beside another extension's formatter.
+/// else: the opening, changes and closing of each `runtime.toml`, `io.toml` and `simulation.toml`,
+/// their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the
+/// sources' are, and hover on them, each under its own registration. Wrong behaviour caught: an
+/// `io.toml` or a `simulation.toml` that the client never sends, or a configuration document for
+/// which truST also offers formatting that does nothing, beside another extension's formatter.
 #[test]
 fn the_server_registers_the_documents_and_their_hover_only() {
     let selector = json!([
         { "scheme": "file", "pattern": "**/runtime.toml" },
-        { "scheme": "file", "pattern": "**/io.toml" }
+        { "scheme": "file", "pattern": "**/io.toml" },
+        { "scheme": "file", "pattern": "**/simulation.toml" }
     ]);
     let registrations = registrations();
     let requested: Vec<(&str, Option<&Value>)> = registrations

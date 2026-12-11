@@ -57,8 +57,10 @@ Plant models are an additional simulation producer alongside existing
 couplings, scripted disturbances, and physics joints. Existing behavior remains
 unchanged unless a project declares at least one `[[plants]]` entry.
 
-`simulation.toml` continues to own all simulation configuration. A nonempty
-plant list infers simulation activation when `[simulation].enabled` is omitted.
+`simulation.toml` continues to own all simulation configuration. A plant list
+with at least one enabled plant infers simulation activation when
+`[simulation].enabled` is omitted; a list whose plants are all disabled does
+not, as disabled physics does not (specification 11 §6.9.4).
 An explicit `enabled = false` disables plants together with couplings,
 disturbances, and physics.
 

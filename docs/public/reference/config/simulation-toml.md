@@ -89,11 +89,11 @@ upper_rad = 1.570796
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Enables scripted simulation behavior. |
+| `enabled` | bool | inferred | Whether the simulation runs. Absent: it runs when the file has a coupling, a disturbance, an enabled plant, or enabled physics with at least one joint. `false` turns all of them off. |
 | `seed` | integer or `"random"` | `0` | Replay seed. `"random"` resolves to an exposed concrete OS-derived integer. |
-| `time_scale` | integer | `1` | Simulation time acceleration factor. |
-| `plant_step_ms` | integer | `10` | Default fixed plant integration step. |
-| `max_plant_substeps_per_cycle` | integer | `10000` | Catch-up bound before a visible simulation fault. |
+| `time_scale` | integer | `1` | Simulation time acceleration factor, from `1` to `100`. |
+| `plant_step_ms` | integer | `10` | Default fixed plant integration step; at least `1`. |
+| `max_plant_substeps_per_cycle` | integer | `10000` | Catch-up bound before a visible simulation fault; at least `1`. |
 | `plant_trace_capacity` | integer | `0` | Bounded completed-substep rows retained per plant; maximum `100000`. |
 
 `trust-runtime run` with the simulation enabled rejects enabled physical I/O
@@ -109,8 +109,9 @@ one, such as a chip's project, as any other.
 Each enabled plant reads numeric PLC outputs after a scan, advances only on its
 fixed simulation-time step, and queues numeric PLC inputs for the next
 pre-cycle boundary. Supported models are `static_gain`, `first_order`,
-`first_order_dead_time`, `integrator`, `gravity_tank`, `piecewise_linear`,
-`robot_joint`, `second_order`, and `state_space`. Optional
+`first_order_dead_time`, `integrator`, `integrator_dead_time`, `gravity_tank`,
+`gravity_tank_cascade`, `piecewise_linear`, `robot_joint`, `second_order`,
+`state_space`, and `discrete_state_space`. Optional
 `[plants.validity]` input, state, and output bounds fault and roll back the
 complete substep when a local model leaves its declared engineering region;
 they are simulation evidence, not a physical safety interlock.
@@ -131,10 +132,10 @@ Couplings copy or transform one I/O point into another after a delay.
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `source` | IEC address | yes | Source I/O address. |
-| `target` | IEC address | yes | Target I/O address. |
-| `threshold` | float | no | Optional finite decision threshold; NaN and infinities are rejected. With it, `source >= threshold` writes `on_true`, a lower value `on_false`. |
-| `delay_ms` | integer | no | Delay before the effect is applied. |
+| `source` | IEC address | yes | Source output address, `%Q`. |
+| `target` | IEC address | yes | Target input address, `%I`. |
+| `threshold` | float | no | Optional finite decision threshold; NaN and infinities are rejected. With it, `source >= threshold` writes `on_true`, a lower value `on_false`. Without it, a source value that does not fit the target, such as 256 for a byte, faults the runtime. |
+| `delay_ms` | integer | no | Delay before the effect is applied; default `0`. |
 | `on_true` | string | no | Value written when `source >= threshold`; needs `threshold`. |
 | `on_false` | string | no | Value written when `source < threshold`; needs `threshold`. Without a threshold, the source's value is copied to the target, a bit by zero or nonzero. |
 
@@ -144,22 +145,22 @@ Disturbances schedule explicit events on the simulated plant.
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `at_ms` | integer | yes | Simulation time when the event fires. |
-| `kind` | string | yes | `set` or `fault`. |
-| `target` | IEC address | for `set` | I/O target written by the disturbance. |
+| `at_ms` | integer | yes | Simulation time when the event fires. Events at the same time fire in file order. |
+| `kind` | string | no | `set` (default) or `fault`, in upper or lower case. |
+| `target` | IEC address | for `set` | Input address, `%I`, written by the disturbance. |
 | `value` | string | for `set` | Typed value to write. |
-| `message` | string | for `fault` | Fault text injected into the runtime. |
+| `message` | string | no | Fault text injected into the runtime; default `simulated fault injection`. |
 
 ### `[physics]`
 
 Physics runs deterministic virtual plant motion behind `SimulationController`.
-P2 supports the in-tree Rapier backend only.
+Only the in-tree Rapier backend is supported.
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` when `[physics]` exists | Enables physics stepping. |
 | `backend` | string | `in_tree_rapier` | Only `in_tree_rapier` is supported. |
-| `step_ms` | integer | `10` | Fixed physics step duration. |
+| `step_ms` | integer | `10` | How far the joints advance on each scan, whatever the time between scans; at least `1`. |
 | `encoder_counts_per_radian` | float | `1000.0` | Default encoder scale for joints. |
 
 ### `[[physics.joints]]`
@@ -170,17 +171,18 @@ pre-cycle input write. Encoder feedback must use a word input such as `%IW0`;
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `id` | string | yes | Stable joint identifier. |
-| `kind` | string | yes | P2 supports `revolute`. |
+| `id` | string | yes | Stable joint identifier, unique among the joints. |
+| `kind` | string | yes | Only `revolute` is supported. |
 | `enable_source` | IEC address | yes | PLC output bit, for example `%QX0.0`. |
-| `feedback_target` | IEC address | yes | PLC input word, for example `%IW0`. |
-| `velocity_rad_per_s` | float | no | Constant enabled joint velocity. |
-| `lower_rad` | float | no | Lower angle clamp. |
-| `upper_rad` | float | no | Upper angle clamp. |
-| `encoder_counts_per_radian` | float | no | Per-joint encoder scale override. |
+| `feedback_target` | IEC address | yes | PLC input word, for example `%IW0`, written on each scan in which the joint is enabled. |
+| `velocity_rad_per_s` | float | no | Joint velocity while enabled: each scan turns the joint by this times `step_ms`; default `0.0`. |
+| `lower_rad` | float | no | Lower angle clamp; default `0.0`. |
+| `upper_rad` | float | no | Upper angle clamp; default a quarter turn, π/2 ≈ `1.5708`. |
+| `encoder_counts_per_radian` | float | no | Per-joint encoder scale override; default the `[physics]` value. |
 
-Physics feedback targets cannot conflict with coupling targets or another
-physics feedback target. Couplings may still stack on the same target.
+A joint's feedback target cannot overlap a coupling target or another joint's
+feedback target, nor, while physics is enabled, a plant's feedback target.
+Couplings may still stack on the same target.
 
 ## Typical Use Cases
 
