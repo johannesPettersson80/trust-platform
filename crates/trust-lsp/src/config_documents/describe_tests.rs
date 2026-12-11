@@ -74,6 +74,9 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
             "- **`realtime`** · section: Linux real-time settings. Default: no real-time checks.",
             "- **`retain`** · section · required: How the values of `RETAIN` variables are kept \
              across a restart or a power loss.",
+            "- **`sockets`** · section: What the program's TCP and UDP blocks may reach: the \
+             hosts and ports they may connect and send to, and the local ports they may listen and \
+             receive on. Default: the blocks reach nothing.",
             "- **`tls`** · section: The certificate set that the web server and the mesh use for \
              TLS. Default: TLS is off.",
             "- **`trace`** · section: The flight recorder, which keeps the most recent cycles so \
@@ -115,6 +118,32 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
             "- **`zenohd_version`** · text: The Zenoh version that you deploy, such as `1.7.2`. \
              Default: `1.7.2`.",
             "**Default:** the mesh is off.",
+        ])
+    );
+}
+
+/// `[runtime.sockets]` lists its two lists, and `listen`, whose entries are port numbers or texts
+/// that name a port on one interface, says that it takes both kinds. Wrong behaviour caught: a list
+/// of entries of two kinds shown without the kind of its entries, or a heading without the
+/// settings it takes.
+#[test]
+fn the_sockets_heading_lists_its_lists_and_listen_takes_both_kinds() {
+    assert_eq!(
+        hover(&["runtime", "sockets"]),
+        shows(&[
+            "**`runtime.sockets`** · section · optional",
+            "What the program's TCP and UDP blocks may reach: the hosts and ports they may connect \
+             and send to, and the local ports they may listen and receive on. Anything else is \
+             refused.",
+            "**Settings**",
+            "- **`connect`** · list of texts: The hosts and ports that the program's TCP clients \
+             may connect to and its UDP sockets may send to, each written `\"<host>:<port>\"`. \
+             Default: none.",
+            "- **`listen`** · list of whole numbers or texts: The local ports that the program's \
+             TCP servers may listen on and its UDP sockets may receive on: a port alone allows it \
+             on every interface, and `\"<IPv4 address>:<port>\"` only on the interface with that \
+             address. Default: none.",
+            "**Default:** the blocks reach nothing.",
         ])
     );
 }

@@ -1,0 +1,366 @@
+//! Specification 49 §3: every expected value is worked out by hand from the section's text and
+//! its example lists. Each test names the wrong behaviour it catches.
+
+use super::*;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// The example lists of §3.
+fn example() -> SocketAllowList {
+    let connect = [
+        "10.0.0.5:44818",
+        "10.0.1.0/24:102",
+        "plc7.plant.local:48898",
+        "10.0.1.255:2222",
+    ]
+    .iter()
+    .map(|entry| entry.parse().expect("an entry of the example"))
+    .collect();
+    let listen = vec![
+        ListenEntry::every_interface(2000).expect("a port"),
+        "192.168.10.5:2222"
+            .parse()
+            .expect("a port on one interface"),
+    ];
+    SocketAllowList::new(connect, listen)
+}
+
+fn ip(text: &str) -> Ipv4Addr {
+    text.parse().expect("an IPv4 address")
+}
+
+fn list(connect: &[&str]) -> SocketAllowList {
+    let connect = connect
+        .iter()
+        .map(|entry| entry.parse().expect("an entry"))
+        .collect();
+    SocketAllowList::new(connect, Vec::new())
+}
+
+/// Catches matching an address entry's address without its port, or its port without its address.
+#[test]
+fn an_address_entry_allows_its_address_at_its_port_only() {
+    let list = example();
+    assert!(list.allows_address(ip("10.0.0.5"), 44818));
+    assert!(!list.allows_address(ip("10.0.0.5"), 502));
+    assert!(!list.allows_address(ip("10.0.0.6"), 44818));
+}
+
+/// `10.0.1.0/24` holds 10.0.1.0 to 10.0.1.255, whose last is its broadcast address. Catches a mask
+/// one bit off, or a network entry that lets its broadcast address through.
+#[test]
+fn a_network_entry_allows_its_addresses_but_its_last() {
+    let list = example();
+    assert!(list.allows_address(ip("10.0.1.0"), 102));
+    assert!(list.allows_address(ip("10.0.1.7"), 102));
+    assert!(list.allows_address(ip("10.0.1.254"), 102));
+    assert!(!list.allows_address(ip("10.0.1.255"), 102));
+    assert!(!list.allows_address(ip("10.0.2.1"), 102));
+    assert!(!list.allows_address(ip("10.0.0.255"), 102));
+}
+
+/// The example names `10.0.1.255:2222` itself, which allows that broadcast; only an address entry
+/// naming `255.255.255.255` allows the limited broadcast. `255.255.255.254/31` has two addresses,
+/// so it keeps its last, but that last is `255.255.255.255`, which no network allows. Catches the
+/// network rule applied to address entries, and a network that lets the limited broadcast through.
+#[test]
+fn a_broadcast_goes_only_to_an_address_an_address_entry_names() {
+    assert!(example().allows_address(ip("10.0.1.255"), 2222));
+    assert!(!example().allows_address(ip("255.255.255.255"), 2222));
+    assert!(list(&["255.255.255.255:2222"]).allows_address(ip("255.255.255.255"), 2222));
+    let pair = list(&["255.255.255.254/31:2222"]);
+    assert!(pair.allows_address(ip("255.255.255.254"), 2222));
+    assert!(!pair.allows_address(ip("255.255.255.255"), 2222));
+}
+
+/// `/30` holds 10.0.2.4 to 10.0.2.7 and loses its last; `/31` (10.0.2.8 and .9) and `/32` have fewer
+/// than four addresses and keep every one. Catches dropping the last address of every network.
+#[test]
+fn a_network_of_fewer_than_four_addresses_keeps_its_last() {
+    let list = list(&["10.0.2.4/30:502", "10.0.2.8/31:502", "10.0.2.10/32:502"]);
+    assert!(list.allows_address(ip("10.0.2.6"), 502));
+    assert!(!list.allows_address(ip("10.0.2.7"), 502));
+    assert!(list.allows_address(ip("10.0.2.8"), 502));
+    assert!(list.allows_address(ip("10.0.2.9"), 502));
+    assert!(list.allows_address(ip("10.0.2.10"), 502));
+    assert!(!list.allows_address(ip("10.0.2.11"), 502));
+}
+
+/// `0.0.0.0/0` holds every address. Catches a prefix of 0 whose mask overflows or matches nothing,
+/// and a network that lets the limited broadcast or `0.0.0.0` through.
+#[test]
+fn the_network_of_every_address_still_refuses_what_is_no_destination() {
+    let list = list(&["0.0.0.0/0:502"]);
+    assert!(list.allows_address(ip("192.168.1.20"), 502));
+    assert!(!list.allows_address(ip("255.255.255.255"), 502));
+    assert!(!list.allows_address(ip("0.0.0.0"), 502));
+}
+
+/// §3 item 1: multicast (224.0.0.0 to 239.255.255.255) is refused until it is specified, even in a
+/// network that holds it, and even when an entry built in code, not read from text, names it.
+/// Catches a network or an address entry letting a multicast address through.
+#[test]
+fn a_multicast_address_is_refused_even_when_an_entry_names_it() {
+    let every = list(&["0.0.0.0/0:5000"]);
+    assert!(every.allows_address(ip("223.255.255.254"), 5000));
+    assert!(!every.allows_address(ip("224.0.0.251"), 5000));
+    assert!(!every.allows_address(ip("239.255.255.255"), 5000));
+    assert!(every.allows_address(ip("240.0.0.1"), 5000));
+    let named = SocketAllowList::new(
+        vec![ConnectEntry {
+            host: ConnectHost::Address(ip("224.0.0.251")),
+            port: 5353,
+        }],
+        Vec::new(),
+    );
+    assert!(!named.allows_address(ip("224.0.0.251"), 5353));
+}
+
+/// A network entry built in code with a prefix past 32 counts as one address. Catches a mask that
+/// overflows to nothing and so allows every address.
+#[test]
+fn a_prefix_past_32_allows_one_address_only() {
+    let list = SocketAllowList::new(
+        vec![ConnectEntry {
+            host: ConnectHost::Network {
+                first: ip("10.0.0.7"),
+                prefix: 40,
+            },
+            port: 502,
+        }],
+        Vec::new(),
+    );
+    assert!(list.allows_address(ip("10.0.0.7"), 502));
+    assert!(!list.allows_address(ip("10.0.0.8"), 502));
+}
+
+/// Catches a name match that minds case or the final dot, or that ignores the port.
+#[test]
+fn a_name_entry_allows_its_name_in_any_case() {
+    let list = example();
+    assert_eq!(
+        list.check_name("plc7.plant.local", 48898),
+        NameCheck::Allowed
+    );
+    assert_eq!(
+        list.check_name("PLC7.Plant.Local", 48898),
+        NameCheck::Allowed
+    );
+    assert_eq!(
+        list.check_name("plc7.plant.local.", 48898),
+        NameCheck::Allowed
+    );
+    assert_eq!(list.check_name("plc7.plant.local", 102), NameCheck::Resolve);
+}
+
+/// §3 item 2: port 102 has the network entry, 9999 no entry, 48898 only a name entry. Catches
+/// resolving every name, a lookup for what nothing can allow.
+#[test]
+fn a_name_is_resolved_only_when_an_address_entry_names_its_port() {
+    let list = example();
+    assert_eq!(
+        list.check_name("scanner.plant.local", 102),
+        NameCheck::Resolve
+    );
+    assert_eq!(
+        list.check_name("scanner.plant.local", 9999),
+        NameCheck::Refused
+    );
+    assert_eq!(
+        list.check_name("scanner.plant.local", 48898),
+        NameCheck::Refused
+    );
+}
+
+/// Catches a resolved name reaching an address that its check does not allow, and a name entry
+/// letting a multicast, `0.0.0.0` or the limited broadcast through.
+#[test]
+fn a_resolved_name_reaches_only_what_its_check_allows() {
+    let list = example();
+    assert!(list.allows_resolved(NameCheck::Resolve, ip("10.0.1.20"), 102));
+    assert!(!list.allows_resolved(NameCheck::Resolve, ip("10.9.9.9"), 102));
+    assert!(list.allows_resolved(NameCheck::Allowed, ip("10.9.9.9"), 48898));
+    assert!(!list.allows_resolved(NameCheck::Allowed, ip("224.0.0.1"), 48898));
+    assert!(!list.allows_resolved(NameCheck::Allowed, ip("255.255.255.255"), 48898));
+    assert!(!list.allows_resolved(NameCheck::Allowed, ip("0.0.0.0"), 48898));
+    assert!(!list.allows_resolved(NameCheck::Refused, ip("10.0.1.20"), 102));
+}
+
+/// Catches resolving a `Host` that is no host name, such as a mistyped address.
+#[test]
+fn a_text_that_is_no_host_name_is_refused_without_resolving() {
+    let list = example();
+    assert_eq!(list.check_name("plc 7", 102), NameCheck::Refused);
+    assert_eq!(list.check_name("", 102), NameCheck::Refused);
+    assert_eq!(list.check_name("10.0.0.256", 102), NameCheck::Refused);
+}
+
+/// §3 item 4. Catches an empty list read as no restriction.
+#[test]
+fn an_empty_list_allows_nothing() {
+    let list = SocketAllowList::default();
+    assert!(!list.allows_address(ip("10.0.0.5"), 44818));
+    assert_eq!(
+        list.check_name("plc7.plant.local", 48898),
+        NameCheck::Refused
+    );
+    assert!(!list.allows_listen(None, 2000));
+}
+
+/// §3 item 3 and its example: 2000 on every interface, 2222 only on 192.168.10.5. Catches an
+/// interface entry allowing every interface, or a port entry refusing a named interface.
+#[test]
+fn a_port_entry_allows_every_interface_and_an_address_entry_one() {
+    let list = example();
+    assert!(list.allows_listen(None, 2000));
+    assert!(list.allows_listen(Some(ip("192.168.10.5")), 2000));
+    assert!(list.allows_listen(Some(ip("192.168.10.5")), 2222));
+    assert!(!list.allows_listen(None, 2222));
+    assert!(!list.allows_listen(Some(ip("10.0.0.1")), 2222));
+    assert!(!list.allows_listen(None, 2001));
+}
+
+/// Catches a host read as the wrong kind, a name kept in its given case, or an entry written back
+/// differently from how the section writes it.
+#[test]
+fn connect_entries_read_and_write_as_the_section_writes_them() {
+    let entry = |text: &str| text.parse::<ConnectEntry>().expect("an entry");
+    assert_eq!(
+        entry("10.0.0.5:44818").host,
+        ConnectHost::Address(ip("10.0.0.5"))
+    );
+    assert_eq!(
+        entry("10.0.1.0/24:102").host,
+        ConnectHost::Network {
+            first: ip("10.0.1.0"),
+            prefix: 24
+        }
+    );
+    assert_eq!(
+        entry("PLC7.plant.local:48898"),
+        ConnectEntry {
+            host: ConnectHost::Name("plc7.plant.local".into()),
+            port: 48898
+        }
+    );
+    assert_eq!(
+        entry("192.0.0.0/2:5000").host,
+        ConnectHost::Network {
+            first: ip("192.0.0.0"),
+            prefix: 2
+        }
+    );
+    assert_eq!(entry("10.0.1.0/24:102").to_string(), "10.0.1.0/24:102");
+    assert_eq!(
+        entry("Scanner-1.local:9100").to_string(),
+        "scanner-1.local:9100"
+    );
+}
+
+/// §3 items 1 and 4: a malformed entry is refused, and its text says what to write. Catches an
+/// entry that reads as something it does not say: a port of 0 or past 65,535, a signed port, an
+/// IPv6 host, a network written with an address in it, a mistyped address taken as a name, or
+/// `0.0.0.0` or a multicast address or network, which can allow nothing. A network inside
+/// 224.0.0.0/4 is refused as multicast before its first address is checked.
+#[test]
+fn malformed_connect_entries_are_refused() {
+    let refused = |text: &str| text.parse::<ConnectEntry>().expect_err(text);
+    assert_eq!(refused("0.0.0.0:502"), EntryError::Unspecified);
+    assert_eq!(
+        EntryError::Unspecified.to_string(),
+        "0.0.0.0 is no address to reach; write 0.0.0.0/0 to allow every address"
+    );
+    assert_eq!(refused("224.0.0.251:5353"), EntryError::Multicast);
+    assert_eq!(refused("239.255.255.255:5000"), EntryError::Multicast);
+    assert_eq!(refused("224.0.0.0/4:5000"), EntryError::Multicast);
+    assert_eq!(refused("239.1.0.0/16:5000"), EntryError::Multicast);
+    assert_eq!(refused("224.0.0.5/8:5000"), EntryError::Multicast);
+    assert_eq!(refused("10.0.0.5"), EntryError::MissingPort);
+    assert_eq!(refused("10.0.0.5:0"), EntryError::BadPort);
+    assert_eq!(refused("10.0.0.5:65536"), EntryError::BadPort);
+    assert_eq!(refused("10.0.0.5:+502"), EntryError::BadPort);
+    assert_eq!(refused("10.0.0.5:http"), EntryError::BadPort);
+    assert_eq!(refused("10.0.0.5:"), EntryError::BadPort);
+    assert_eq!(refused("[::1]:502"), EntryError::NotIpv4);
+    assert_eq!(refused("fe80::1:502"), EntryError::NotIpv4);
+    assert_eq!(refused("10.0.1.0/33:102"), EntryError::BadPrefix);
+    assert_eq!(refused("10.0.1.0/:102"), EntryError::BadPrefix);
+    assert_eq!(
+        refused("10.0.1.5/24:102"),
+        EntryError::NotFirstAddress(ip("10.0.1.0"), 24)
+    );
+    assert_eq!(refused("10.0.0.256:502"), EntryError::BadHost);
+    assert_eq!(refused("-plc.local:502"), EntryError::BadHost);
+    assert_eq!(refused("plc..local:502"), EntryError::BadHost);
+    assert_eq!(refused(":502"), EntryError::BadHost);
+    assert_eq!(refused(" 10.0.0.5:502"), EntryError::BadHost);
+    assert_eq!(refused("plc.local/24:502"), EntryError::BadHost);
+    assert_eq!(
+        EntryError::NotFirstAddress(ip("10.0.1.0"), 24).to_string(),
+        "write the network with its first address, 10.0.1.0/24"
+    );
+}
+
+/// §3 item 3: a `listen` entry is a port from 1 to 65,535, or `<IPv4 address>:<port>`. Catches a
+/// port out of range taken, or a name or a bare port in text taken as an interface.
+#[test]
+fn listen_entries_are_a_port_or_a_port_on_one_interface() {
+    assert_eq!(
+        ListenEntry::every_interface(2000),
+        Ok(ListenEntry {
+            address: None,
+            port: 2000
+        })
+    );
+    assert_eq!(
+        ListenEntry::every_interface(65535).map(|entry| entry.port),
+        Ok(65535)
+    );
+    assert_eq!(ListenEntry::every_interface(0), Err(EntryError::BadPort));
+    assert_eq!(
+        ListenEntry::every_interface(65536),
+        Err(EntryError::BadPort)
+    );
+    assert_eq!(ListenEntry::every_interface(-1), Err(EntryError::BadPort));
+    let entry = "192.168.10.5:2222".parse::<ListenEntry>();
+    assert_eq!(
+        entry,
+        Ok(ListenEntry {
+            address: Some(ip("192.168.10.5")),
+            port: 2222
+        })
+    );
+    assert_eq!(
+        entry.map(|entry| entry.to_string()),
+        Ok("192.168.10.5:2222".into())
+    );
+    assert_eq!("2222".parse::<ListenEntry>(), Err(EntryError::BadListen));
+    assert_eq!(
+        "plc.local:2222".parse::<ListenEntry>(),
+        Err(EntryError::BadListen)
+    );
+    assert_eq!(
+        "192.168.10.5:0".parse::<ListenEntry>(),
+        Err(EntryError::BadPort)
+    );
+}
+
+/// §3 item 3: an entry `<address>:<port>` names one of the computer's own interfaces, which
+/// `0.0.0.0`, the limited broadcast and a multicast address cannot be; a port alone is every
+/// interface. Catches `0.0.0.0:2222` read as one interface, which no block names, so that it
+/// allows nothing while it looks like every interface.
+#[test]
+fn a_listen_address_that_is_no_interface_is_refused() {
+    for text in ["0.0.0.0:2222", "255.255.255.255:2222", "224.0.0.1:2222"] {
+        assert_eq!(
+            text.parse::<ListenEntry>(),
+            Err(EntryError::NotAnInterface),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        EntryError::NotAnInterface.to_string(),
+        "the address must be one of the computer's own; write the port alone to allow it on every interface"
+    );
+}

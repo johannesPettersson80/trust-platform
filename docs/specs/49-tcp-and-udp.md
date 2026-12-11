@@ -18,6 +18,8 @@ specification:
 - the causes and their texts (§7);
 - the events and the traffic each link keeps, and who reads them (§8);
 - the 45 seconds in which a dead connection shows (§8 item 6);
+- the entries refused when `runtime.toml` is read, because they would allow nothing or something
+  other than they seem to (§3 items 1 and 3);
 - the Admin role for changing what a program may reach (§3 item 5).
 
 They are built in this order, each step its own pull request with its part of the guide and its
@@ -107,8 +109,15 @@ listen = [2000, "192.168.10.5:2222"]
 ```
 
 1. **`connect`** lists the hosts and ports a `TcpClient` may connect to and a `UdpSocket` may send
-   to. An entry is `<host>:<port>`. The host is an IPv4 address, a network given as an address and
-   a prefix length (`10.0.1.0/24`), or a host name. The port is a number from 1 to 65,535.
+   to. An entry is `<host>:<port>`, and the port is a number from 1 to 65,535. The host is one of:
+   - an IPv4 address;
+   - a network, given as its first address and a prefix length from 0 to 32 (`10.0.1.0/24`;
+     `0.0.0.0/0` is every address);
+   - a host name such as `plc7.plant.local`: labels of letters, digits, hyphens and underscores
+     joined by dots, as RFC 1123 has them with the underscore added. Its last label is not all
+     digits, so that a mistyped address such as `10.0.0.256` is refused, not taken as a name.
+
+   What the entries allow:
    - A host-name entry allows that name as a block gives it, letters in any case, whatever
      addresses it resolves to.
    - An address entry allows that address, and a network entry the addresses in it. Either
@@ -116,8 +125,10 @@ listen = [2000, "192.168.10.5:2222"]
    - A broadcast goes only to an address that an address entry names, such as `10.0.1.255:2222`
      above. A network entry allows neither `255.255.255.255` nor its own last address, when it has
      four addresses or more: that address is the network's broadcast address.
+   - `0.0.0.0` is no address a block can reach. No entry allows it, and an entry that names it is
+     refused (item 4), since a reader of the file could take it for every address.
    - A multicast address (224.0.0.0 to 239.255.255.255) is refused until multicast is specified
-     (§13).
+     (§13). An entry that names one, or a network inside 224.0.0.0/4, is refused (item 4).
 2. **How a name is checked:** the runtime checks it against the name entries first.
    - It resolves a name only when no name entry allows it and an address or a network entry
      names the same port.
@@ -126,6 +137,9 @@ listen = [2000, "192.168.10.5:2222"]
 3. **`listen`** lists the local ports a `TcpServer` may listen on and a `UdpSocket` may receive on.
    An entry is a port, which allows it on every interface. An entry `<address>:<port>` allows the
    port only on the interface with that address, which the block names as `LocalHost` (§5, §6).
+   - That address is one of the computer's own, so an entry with `0.0.0.0`, `255.255.255.255` or
+     a multicast address is refused (item 4). A port alone is how the list allows every
+     interface.
    - A `TcpServer` accepts any client that reaches a port `listen` allows. A `UdpSocket` on such
      a port takes datagrams from any host.
    - A `UdpSocket` with `LocalPort` 0 sends from a port the network chooses, and needs no entry.
@@ -133,11 +147,11 @@ listen = [2000, "192.168.10.5:2222"]
      counts them (§8 item 7).
 4. **An absent or empty list allows nothing.** Every block that needs it reports the refusal and
    the entry to add (§7). A malformed entry is refused when `runtime.toml` is read, naming the
-   entry, as any error of that file is (specification 11).
+   list, the entry and what to write instead, as any error of that file is (specification 11).
+   Spaces around an entry are dropped, as in the file's other lists.
 5. **Who may change the lists:** they are what keeps a program from reaching other systems. So
-   changing either over the control protocol (`config.set` with `runtime.sockets.connect` or
-   `runtime.sockets.listen`) needs the Admin role, as the other security settings do
-   (specification 11).
+   changing either over the control protocol (`config.set` with `sockets.connect` or
+   `sockets.listen`) needs the Admin role, as the other security settings do (specification 11).
 6. **A chip** never reads `runtime.toml`, so it takes both lists from its deployment record (§10).
 
 ## 4. `Comm.TcpClient`
@@ -313,7 +327,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
-| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect` | the entry to add to `runtime.toml`, which the text names |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
 | `CannotResolve` | 2 | `cannot resolve <host>` | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
