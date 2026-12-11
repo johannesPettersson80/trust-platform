@@ -744,8 +744,17 @@ each output to its safe value and otherwise to 0 (specification 34 TARGET-08).
   handoff unconfirmed.
 - `transmit = [{ id, extended, address, length, period_ms }]`: every
   `period_ms` (1 to 60,000) the driver sends a data frame with `id` and the
-  `length` bytes of the output image from `address`, a `%QB` byte; the safe
-  state's values are sent the same way.
+  `length` bytes of the output image from `address`, a `%QB` byte. A frame
+  that the controller does not take stays due, so the next exchange sends it
+  again, and its period keeps the phase of the time it was due. The safe
+  state of a stop or a fault sends a frame of every transmit at once, with the
+  safe output image, and each period starts anew then; it is confirmed only
+  when the controller took every frame. While the safe state is in force, the
+  frames carry the safe image at their periods, sent in the waits' turns
+  (safe-state handoff confirmation), so a period shorter than the time between
+  two turns is sent at each turn. A stop or a fault without `[[io.safe_state]]`
+  writes no output (§6.6): the frames stop, and a receiver's own timeout sees
+  it.
 - `on_error` is `fault` (the default), `warn` or `ignore`, as for Modbus.
 - A controller that goes bus-off is the error `bus off`, and on Linux a send or
   a receive that the interface fails is an error too, each under `on_error` as a
@@ -822,9 +831,13 @@ state has a stronger success boundary:
 
 - The runtime first applies the configured safe values to the output process
   image and then attempts the resulting output image on every configured I/O
-  driver.
-- A driver's safe-state attempt is confirmed only when `write_outputs` returns
-  successfully and the driver's immediately observed output-path health is `Ok`.
+  driver, which hands all of it over at once: a driver that sends its outputs
+  at periods of its own sends every part now, as the CAN driver sends a frame
+  of every transmit (§6.5).
+- A driver's safe-state attempt is confirmed only when its safe-state write
+  (`write_safe_outputs`, which is `write_outputs` unless the driver sends its
+  outputs at periods of its own) returns successfully and the driver's
+  immediately observed output-path health is `Ok`.
   `Degraded` or `Faulted` output-path health means the physical handoff is
   unconfirmed, even when `on_error = "warn"` or `"ignore"` made the ordinary
   driver call return successfully. Output-path health is the driver's health,
@@ -845,6 +858,18 @@ state has a stronger success boundary:
   `Faulted`, not `Stopped`, and exposes the failure through `last_error`. When
   safe-state application is part of fault handling, the original root fault is
   retained and the reported error/event identifies the safe-state failure.
+- While the safe state of a stop or a fault is in force, from its write until
+  the program scans again, the drivers get a turn in every pass of the wait of
+  the stopped or the faulted resource, with the output image they got last: on
+  a computer the stopped and the faulted wait poll every 10 ms, and on a chip
+  the pass of the runner's loop gives the turn, the loop waking for it at least
+  every 10 ms. A driver that sends its outputs at periods of its own sends what
+  is due, so the safe values keep their periods (the CAN driver, §6.5); a driver
+  whose outputs keep their value by themselves does nothing with the turn. A
+  driver whose link the program switched off (specification 42, §4 item 6)
+  gets no turn, as it gets no scan's write. A failure in a turn is the
+  driver's health and leaves the resource's state as it is. A stop or a fault
+  without a configured safe state writes nothing (§6.6), so nothing is held.
 
 This confirmation rule does not add an unbounded protocol wait. Worker-backed
 drivers retain their existing bounded handoff deadline; exceeding that deadline
@@ -2192,7 +2217,10 @@ is exactly when someone needs to find it.
   edge falls about one poll (10 ms) after its mark. Without a scan an image
   output is handed to the drivers as the committed output image (the image the
   drivers got last, after the safe state of a stop or a fault) with the bit set,
-  and only when the bit changes, not at every pass. A failure to drive the output
+  by their ordinary output write, as a scan hands it (a CAN transmit goes out
+  when it is due), and only when the bit changes, not at every pass. While the
+  safe state is in force, the waits' turns then hand the drivers that image
+  (safe-state handoff confirmation). A failure to drive the output
   ends `identify`, is logged, and never changes the state of the resource.
 - **Ending.** `identifying` is `true` from the accepted request until the duration
   has passed, and the output is off from the first of those points at or after

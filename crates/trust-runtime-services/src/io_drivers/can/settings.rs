@@ -70,9 +70,11 @@ pub fn settings_schema() -> Value {
                 "type": "array",
                 "items": transmit(),
                 "description": "The frames that the runtime sends from the output image, each \
-                    every `period_ms` with its entry's bytes. No two transmits have the same \
-                    `id` and `extended`, and no two share a byte, while a receive may have the \
-                    same `id`. Absent: none."
+                    every `period_ms` with its entry's bytes. The safe state of a stop or a fault \
+                    sends every frame at once with the safe values, and then every `period_ms` \
+                    while the resource stays stopped or faulted; without `[[io.safe_state]]` the \
+                    frames stop. No two transmits have the same `id` and `extended`, and no two \
+                    share a byte, while a receive may have the same `id`. Absent: none."
             }
         }
     })

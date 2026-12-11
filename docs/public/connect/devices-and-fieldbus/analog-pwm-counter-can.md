@@ -98,6 +98,21 @@ params = { line = "can0", bitrate = 500000, receive = [{ id = 0x181, address = "
   `restart-ms` so that it rejoins after bus-off:
   `ip link set can0 type can bitrate 500000 restart-ms 100`.
 
+## Safe state
+
+A stop or a fault writes the `[[io.safe_state]]` values to these drivers as to
+every driver. A CAN transmit then sends its frame at once with the safe values,
+whether or not it is due, and keeps sending it every `period_ms` while the
+runtime stays stopped or faulted, so a receiver keeps getting the safe values.
+While stopped or faulted the runtime sends the frames in turns about every
+10 ms, so a transmit with a shorter period goes out once a turn; give a
+receiver's own timeout more than that. A frame the interface does not take is
+sent again at the next turn. Give each transmit byte that drives something a
+safe value: a byte without one keeps the last value the program wrote. Without
+`[[io.safe_state]]` a stop writes nothing and the CAN frames stop, so a
+receiver's own timeout sees it. A link the program switched off with
+`Comm.Link` gets the safe state's frames once, and none after them.
+
 ## Errors
 
 `on_error` (`fault`, the default, `warn` or `ignore`) decides what a CAN

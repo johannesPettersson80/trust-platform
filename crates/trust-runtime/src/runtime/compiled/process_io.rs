@@ -47,6 +47,10 @@ pub(crate) struct HostIo {
     identify: IdentifyHandle,
     /// The output image with the identify bit set, as the drivers get it while the bit is on.
     with_identify: Vec<u8>,
+    /// The image the drivers got last from the safe state or from identify while no scan ran,
+    /// with the extra bytes after it: what the waits hand them again while the safe state is in
+    /// force (specification 11 §6.5).
+    held: Vec<u8>,
 }
 
 impl HostIo {
@@ -147,9 +151,9 @@ impl ProcessIo for HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with the safe image and the extra
-    /// output bytes after it, and the first failure is reported.
+    /// output bytes after it, by its safe-state write, and the first failure is reported.
     fn write_safe_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
-        self.write_safe_image(image)
+        self.hand_every_driver(image, write_safe_outputs)
     }
 
     fn driver_health(&self) -> Vec<IoDriverStatus> {
@@ -190,6 +194,16 @@ impl CompiledRuntime {
     pub(super) fn driver_output_len(&self) -> usize {
         self.cycle.program().outputs.len() + lock(&self.cycle.process_io().extra).outputs.len()
     }
+
+    /// Gives the drivers their turn to keep the safe state while it is in force, from the safe
+    /// state of a stop or a fault until the next scan (specification 11 §6.5): the waits of the
+    /// stopped and the faulted resource call it at each pass. A stop or a fault without
+    /// `[[io.safe_state]]` wrote nothing, so nothing is held.
+    pub(crate) fn hold_safe_state(&mut self) {
+        if self.safe_state_delivered {
+            self.cycle.process_io_mut().hold_safe_outputs();
+        }
+    }
 }
 
 impl HostIo {
@@ -207,7 +221,7 @@ impl HostIo {
         if let Some(bit) = bit {
             bit.set_bit(&mut outputs);
         }
-        if let Err(error) = self.write_safe_image(&outputs) {
+        if let Err(error) = self.hand_every_driver(&outputs, io_subsystem::republish_outputs) {
             tracing::warn!("a driver did not take the output image of identify: {error}");
         }
     }
@@ -232,21 +246,32 @@ impl HostIo {
     }
 
     /// Every driver, a switched-off link's too, is attempted with `image` and the extra output
-    /// bytes after it, and the first failure is reported.
-    fn write_safe_image(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
+    /// bytes after it by `hand`, the safe state's write or identify's, and the first failure is
+    /// reported; the image is kept as the one the drivers got last, for the waits' turns.
+    fn hand_every_driver(
+        &mut self,
+        image: &[u8],
+        hand: fn(&mut [IoDriverEntry], &[u8]) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
         let result = {
             let drivers = Arc::clone(&self.drivers);
             let mut drivers = lock_drivers(&drivers);
             let extra = Arc::clone(&self.extra);
             let extra = lock(&extra);
-            if extra.outputs.is_empty() {
-                write_safe_outputs(&mut drivers, image)
-            } else {
-                self.join(image, &extra.outputs);
-                write_safe_outputs(&mut drivers, &self.joined)
-            }
+            self.held.clear();
+            self.held.extend_from_slice(image);
+            self.held.extend_from_slice(&extra.outputs);
+            hand(&mut drivers, &self.held)
         };
         self.update_health();
         result
+    }
+
+    /// Hands every driver the image it got last from the safe state, or from identify while no
+    /// scan ran, for its turn while the safe state is in force (specification 11 §6.5), and
+    /// publishes their health.
+    pub(crate) fn hold_safe_outputs(&mut self) {
+        io_subsystem::hold_safe_outputs(&mut lock_drivers(&self.drivers), &self.held);
+        self.update_health();
     }
 }
