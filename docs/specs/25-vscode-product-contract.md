@@ -2972,7 +2972,8 @@ that its easier to read them".)
     hover, named below the name that the user gives the package:
     `dependencies.MyLib.path`. So do a library's settings and those of its
     dependencies, named below their lists, `libraries[].dependencies[].name`,
-    a target's, and `[package]`, which a package's own settings file gives.
+    a target's, `[package]`, which a package's own settings file gives, and the
+    runtime's own keys, `[build] debug` and `embed_source` and `[signing] key`.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.
@@ -2983,7 +2984,10 @@ that its easier to read them".)
   `trust-lsp.toml` (specification 14 §6.6.12): another extension's formatting,
   completion or outline of TOML files works as it does without truST.
 - The descriptions are those of the program that reads the file, the runtime,
-  or the language server for `trust-lsp.toml`: each is kept beside the field
-  that the program reads the setting into, and a test fails for a setting
-  without one, so every setting that the program describes has a hover
-  (specification 14 §6.6.12).
+  or for `trust-lsp.toml` the language server and, for the keys that the
+  runtime reads when it builds and runs the project, the runtime too: a
+  setting that both read shows what each does with it, the language server's
+  description first. Each description is kept beside the field that its
+  program reads the setting into, and a test fails for a setting without one,
+  so every setting that a program describes has a hover (specification 14
+  §6.6.12).

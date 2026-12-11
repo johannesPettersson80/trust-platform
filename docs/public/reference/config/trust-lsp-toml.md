@@ -157,6 +157,14 @@ project.
 `profile`, `flags` and `defines`. The `trust-lsp.projectInfo` command reports them with the `[build]` settings,
 for a tool to choose a toolchain; truST's own build does not read them.
 
+## `[signing]`
+
+The key that the tools sign the project's program images with.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `key` | string | the user's own key | The file of the project's signing key, relative to the project folder: an Ed25519 key in PKCS#8 PEM, alone or with an SLH-DSA-SHA2-128s key in PKCS#8 PEM, which the tools then sign with too. The file must exist. Without it, the tools sign with the user's own key in truST's configuration folder, which the first signing creates. |
+
 ## `[indexing]`
 
 | Key | Type | Default |

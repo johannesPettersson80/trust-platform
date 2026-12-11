@@ -21,7 +21,8 @@ Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml
 or `trust-lsp.toml` to see what it is: its
 full name, the kind of value it takes, whether the file must give it, what it does, its default and its
 allowed values, and a link to the file's page here. The descriptions come from the program that reads the
-file, the runtime or, for `trust-lsp.toml`, the language server, so they match what it reads. A value, a
+file, the runtime or, for `trust-lsp.toml`, the language server and the runtime, each saying what it does with a
+setting, so they match what each reads. A value, a
 comment and a setting that the file does not take, such as a misspelt one, have no hover. In `trust-lsp.toml`,
 a package's setting is named below the name that you give the package, such as `dependencies.MyLib.path`. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a

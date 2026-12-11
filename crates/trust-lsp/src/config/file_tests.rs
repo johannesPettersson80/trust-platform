@@ -77,7 +77,7 @@ fn properties(schema: &Value) -> Vec<(String, Option<String>)> {
     found
 }
 
-/// `trust-lsp.toml`'s schema holds the file's tables that the reference page lists, none of which
+/// `trust-lsp.toml`'s schema holds the file's tables that the language server reads, none of which
 /// the file must give, and in each the keys that the language server reads: `[[targets]]` and
 /// `[[libraries]]` entries must give their `name` and `path`, a library's dependency in table form
 /// its `name`, and a package in `[dependencies]` in table form none of its keys, as the language

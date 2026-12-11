@@ -692,10 +692,18 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::config::io_toml_schema`,
   `trust_runtime::simulation::simulation_toml_schema`,
   `trust_runtime::ads::ads_toml_schema` and
-  `trust_runtime::opcua::opcua_client_toml_schema`. For the settings file it is
-  the language server, through `crate::config::trust_lsp_toml_schema`, from the
-  structs that it reads the file into, with `[package]`, which it reads from
-  the settings file of a package that another project uses. A test fails for a
+  `trust_runtime::opcua::opcua_client_toml_schema`. The settings file has two
+  readers, and each describes what it reads. The language server, through
+  `crate::config::trust_lsp_toml_schema`, describes the structs that it reads
+  the file into, with `[package]`, which it reads from the settings file of a
+  package that another project uses. The runtime, through
+  `trust_runtime::native::settings_file_schema`, describes the keys that it
+  reads when it builds and runs the project: `[build] debug` and
+  `embed_source`, `[signing] key` and `[project] vendor_profile`. The hover's
+  schema holds both: a section or setting that one reader reads has that
+  reader's description, and one that both read, such as `[build]` and
+  `vendor_profile`, the language server's description and then the
+  runtime's. A test fails for a
   setting that has no description, so every setting that the file's schema
   describes has a hover. A setting that takes values of more than one kind,
   such as the `seed` of `simulation.toml`, a whole number or the text
