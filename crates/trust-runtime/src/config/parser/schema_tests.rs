@@ -1,12 +1,13 @@
-//! The schemas of `runtime.toml`, `io.toml` and `simulation.toml` describe every setting that the
-//! files accept, for the language server's hover (specification 14 §6.6.12; specification 25
-//! §12.2).
+//! The schemas of `runtime.toml`, `io.toml`, `simulation.toml` and `ads.toml` describe every
+//! setting that the files accept, for the language server's hover (specification 14 §6.6.12;
+//! specification 25 §12.2).
 
 use serde_json::Value;
 
 use trust_runtime_services::io_drivers;
 
 use super::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema};
+use crate::ads::ads_toml_schema;
 use crate::simulation::simulation_toml_schema;
 
 /// Each property of the schema's root and of each of its definitions, named `table.property`,
@@ -530,6 +531,86 @@ fn an_uncertainty_holds_the_keys_that_specification_46_lists() {
 fn every_simulation_toml_setting_has_a_description_for_the_user() {
     let properties = properties(&simulation_toml_schema());
     assert_eq!(properties.len(), 132, "the file's settings: {properties:?}");
+    for (name, description) in properties {
+        let text = description.unwrap_or_default();
+        assert!(!text.trim().is_empty(), "{name} has no description");
+        let lower = text.to_lowercase();
+        for internal in ["specification", "checklist", "§"] {
+            assert!(!lower.contains(internal), "{name} names {internal}: {text}");
+        }
+    }
+}
+
+/// `ads.toml` holds the keys that specification 11 ("ADS client configuration and activation")
+/// and the file's reference list: a list of connections, each with its route's 8 keys and its
+/// points, each point with its 12 keys, and a point's array dimensions. A connection must give
+/// its name, target, host and points, a point its variable and type, a dimension both bounds.
+/// Wrong behaviour caught: a key that the runtime reads but the hover does not know, or `points`
+/// called optional, though the runtime refuses a connection without them.
+#[test]
+fn ads_toml_holds_the_keys_that_the_reference_lists() {
+    let schema = ads_toml_schema();
+    assert_eq!(keys_and_required(&schema), (vec!["connections"], vec![]));
+    let connection = list_entry(&schema, &["connections"]);
+    assert_eq!(
+        keys_and_required(connection),
+        (
+            vec![
+                "ams_port",
+                "auto_add_route",
+                "host",
+                "insecure_transport",
+                "local_net_id",
+                "name",
+                "points",
+                "target_net_id",
+                "transport",
+            ],
+            vec!["host", "name", "points", "target_net_id"],
+        )
+    );
+    let point = resolve(
+        &schema,
+        &resolve(&schema, &connection["properties"]["points"])["items"],
+    );
+    assert_eq!(
+        keys_and_required(point),
+        (
+            vec![
+                "access",
+                "allow_retain_read",
+                "dimensions",
+                "index_group",
+                "index_offset",
+                "mode",
+                "notification_mode",
+                "size",
+                "string_len",
+                "symbol",
+                "type",
+                "var",
+            ],
+            vec!["type", "var"],
+        )
+    );
+    let dimension = resolve(
+        &schema,
+        &resolve(&schema, &point["properties"]["dimensions"])["items"],
+    );
+    assert_eq!(
+        keys_and_required(dimension),
+        (vec!["lower", "upper"], vec!["lower", "upper"])
+    );
+}
+
+/// Each of `ads.toml`'s 24 settings, 1 at the root, 9 of a connection, 12 of a point and 2 of a
+/// dimension, has a description, and none points into truST's own documents. Wrong behaviour
+/// caught: a setting without hover text, or one that names a specification that the user does not
+/// have.
+#[test]
+fn every_ads_toml_setting_has_a_description_for_the_user() {
+    let properties = properties(&ads_toml_schema());
+    assert_eq!(properties.len(), 24, "the file's settings: {properties:?}");
     for (name, description) in properties {
         let text = description.unwrap_or_default();
         assert!(!text.trim().is_empty(), "{name} has no description");

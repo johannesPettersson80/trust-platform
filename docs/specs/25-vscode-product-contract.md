@@ -2922,8 +2922,8 @@ that its easier to read them".)
 
 ### 12.2 Hover
 
-- Hovering a heading or a setting in `runtime.toml`, `io.toml` or
-  `simulation.toml` shows what it is:
+- Hovering a heading or a setting in `runtime.toml`, `io.toml`,
+  `simulation.toml` or `ads.toml` shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2961,6 +2961,9 @@ that its easier to read them".)
   - In `simulation.toml`, a plant's settings have a hover, also its
     parameters, each naming the models that take it, its actuator's, its
     uncertainties' and its validity range's, and a plant event's.
+  - In `ads.toml`, a connection's settings, its points' and an array
+    dimension's have a hover, named below their lists:
+    `connections[].points[].dimensions[].upper`.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.

@@ -19,6 +19,9 @@ const IO_REFERENCE: &str = "[io.toml reference](https://johannespettersson80.git
 const SIMULATION_REFERENCE: &str = "[simulation.toml reference](https://johannespettersson80.\
                                     github.io/trust-platform/reference/config/simulation-toml/)";
 
+const ADS_REFERENCE: &str = "[ads.toml reference](https://johannespettersson80.github.io/\
+                             trust-platform/reference/config/ads-toml/)";
+
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
 const DOCUMENT: &str = "[runtime.mesh]\n\
@@ -61,16 +64,19 @@ fn range(line: u32, start: u32, end: u32) -> Range {
     Range::new(Position::new(line, start), Position::new(line, end))
 }
 
-/// A document is a configuration document by its file name, `runtime.toml`, `io.toml` or
-/// `simulation.toml`, in any folder; a source, a copy with another name and a file inside a folder
-/// of that name are not. Wrong behaviour caught: a Structured Text source taken from the analysis,
-/// `io.toml` read as Structured Text, or `runtime.toml.bak` described as if the runtime read it.
+/// A document is a configuration document by its file name, `runtime.toml`, `io.toml`,
+/// `simulation.toml` or `ads.toml`, in any folder; a source, a copy with another name and a file
+/// inside a folder of that name are not. Wrong behaviour caught: a Structured Text source taken
+/// from the analysis, `io.toml` read as Structured Text, or `runtime.toml.bak` described as if the
+/// runtime read it.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
     assert!(is_config_document(&uri("/runtime.toml")));
     assert!(is_config_document(&uri("/line%202/runtime.toml")));
     assert!(is_config_document(&uri("/io.toml")));
     assert!(is_config_document(&uri("/simulation.toml")));
+    assert!(is_config_document(&uri("/line%202/ads.toml")));
+    assert!(!is_config_document(&uri("/ads.toml.bak")));
     assert!(!is_config_document(&uri("/simulation.toml.orig")));
     assert!(!is_config_document(&uri("/io.toml.bak")));
     assert!(!is_config_document(&uri("/my-io.toml")));
@@ -271,6 +277,57 @@ fn the_keys_of_a_plants_tables_in_simulation_toml_are_described_below_the_plant(
             "line {line}: {hover}"
         );
         assert_eq!(hover_range, Some(range(line, start, end)), "line {line}");
+    }
+}
+
+/// In a real `ads.toml`, a connection's key, a key of its `[[connections.points]]` entries, that
+/// list's name in the heading, and a key of a point's inline `dimensions` are each named below
+/// their list, with whether the entry must give them, and the hover links `ads.toml`'s page.
+/// Wrong behaviour caught: `ads.toml` not described, a point's key taken for a key of the
+/// connection, or a hover that links another file's page.
+#[test]
+fn the_keys_of_ads_toml_are_described_below_their_lists() {
+    let documents = ConfigDocuments::default();
+    let text = "[[connections]]\n\
+                name = \"line1\"\n\
+                target_net_id = \"5.23.91.12.1.1\"\n\
+                transport = \"plain\"\n\
+                [[connections.points]]\n\
+                symbol = \"GVL.Temperatures\"\n\
+                type = \"REAL\"\n\
+                dimensions = [{ lower = 1, upper = 8 }]\n";
+    assert!(opened(&documents, "/ads.toml", text));
+    for (line, character, name, kind, start, end) in [
+        (3, 2, "transport", "text · optional", 0, 9),
+        (4, 15, "points", "list of sections · required", 14, 20),
+        (6, 1, "points[].type", "text · required", 0, 4),
+        (
+            7,
+            28,
+            "points[].dimensions[].upper",
+            "whole number · required",
+            27,
+            32,
+        ),
+    ] {
+        let hover = documents
+            .hover(&uri("/ads.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        let heading = format!("**`connections[].{name}`** · {kind}\n\n");
+        assert!(
+            markup.value.starts_with(&heading),
+            "line {line}: {}",
+            markup.value
+        );
+        assert!(
+            markup.value.ends_with(ADS_REFERENCE),
+            "line {line}: {}",
+            markup.value
+        );
+        assert_eq!(hover.range, Some(range(line, start, end)), "line {line}");
     }
 }
 
@@ -539,17 +596,19 @@ fn a_source_is_left_to_the_sources() {
 }
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
-/// else: the opening, changes and closing of each `runtime.toml`, `io.toml` and `simulation.toml`,
-/// their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the
-/// sources' are, and hover on them, each under its own registration. Wrong behaviour caught: an
-/// `io.toml` or a `simulation.toml` that the client never sends, or a configuration document for
-/// which truST also offers formatting that does nothing, beside another extension's formatter.
+/// else: the opening, changes and closing of each `runtime.toml`, `io.toml`, `simulation.toml` and
+/// `ads.toml`, their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`,
+/// 2) as the sources' are, and hover on them, each under its own registration. Wrong behaviour
+/// caught: an `io.toml`, a `simulation.toml` or an `ads.toml` that the client never sends, or a
+/// configuration document for which truST also offers formatting that does nothing, beside
+/// another extension's formatter.
 #[test]
 fn the_server_registers_the_documents_and_their_hover_only() {
     let selector = json!([
         { "scheme": "file", "pattern": "**/runtime.toml" },
         { "scheme": "file", "pattern": "**/io.toml" },
-        { "scheme": "file", "pattern": "**/simulation.toml" }
+        { "scheme": "file", "pattern": "**/simulation.toml" },
+        { "scheme": "file", "pattern": "**/ads.toml" }
     ]);
     let registrations = registrations();
     let requested: Vec<(&str, Option<&Value>)> = registrations

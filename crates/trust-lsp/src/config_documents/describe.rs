@@ -210,3 +210,7 @@ mod io_tests;
 #[cfg(test)]
 #[path = "describe_simulation_tests.rs"]
 mod simulation_tests;
+
+#[cfg(test)]
+#[path = "describe_ads_tests.rs"]
+mod ads_tests;

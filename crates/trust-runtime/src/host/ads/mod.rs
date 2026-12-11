@@ -35,8 +35,8 @@ pub use client::{
     AdsConnectionWorker, AdsLiveValue, AdsWorkerThread,
 };
 pub use contracts::{
-    parse_ads_toml, validate_ads_config_local_identity, AdsClientConfig, AdsConnectionConfig,
-    AdsPointConfig,
+    ads_toml_schema, parse_ads_toml, validate_ads_config_local_identity, AdsClientConfig,
+    AdsConnectionConfig, AdsPointConfig,
 };
 pub use generate::{generate_ads_interface, AdsGeneratedInterface, AdsInterfaceError};
 pub use mock::MockAdsTransport;
