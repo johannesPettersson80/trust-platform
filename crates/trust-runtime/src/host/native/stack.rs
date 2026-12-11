@@ -36,6 +36,9 @@ pub(super) fn calls(target: Target) -> (&'static [u32], i64) {
         Target::ThumbV8mMainHf => (&[10, 30], 0),
         // R_AARCH64_JUMP26, R_AARCH64_CALL26.
         Target::Aarch64 => (&[282, 283], 0),
+        // R_ARM_CALL, R_ARM_JUMP24, and the Thumb forms of the builtins that the target's
+        // compiler_builtins assembles as Thumb-2, R_ARM_THM_CALL and R_ARM_THM_JUMP24.
+        Target::Armv7 => (&[28, 29, 10, 30], 0),
     }
 }
 
@@ -321,6 +324,7 @@ mod tests {
             end: index * 16 + 16,
             raw: name.to_string(),
             name: name.to_string(),
+            thumb: false,
         };
         let graph = CallGraph {
             functions: vec![

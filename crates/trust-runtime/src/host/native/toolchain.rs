@@ -23,13 +23,17 @@ pub fn triple(target: Target) -> &'static str {
 /// The CPU and features of a module for `target`, fixed so that every device computes the same
 /// bits (specification 44 §9). The AArch64 module reserves `x18` and makes its atomic operations
 /// its own instructions: the compiler's outline atomics ask the C library (`getauxval`) which
-/// instructions the CPU has, which a freestanding module cannot call (§4.4).
+/// instructions the CPU has, which a freestanding module cannot call (§4.4). The ARMv7 module
+/// takes its target's own baseline and adds nothing, so that it runs on every ARMv7-A CPU with
+/// hardware floating point: ARM instructions, VFPv3 with 16 double-precision registers, no NEON
+/// and no integer divide instruction (§4.4).
 pub(super) fn cpu(target: Target) -> (&'static str, &'static str) {
     match target {
         Target::Rv32imac => ("generic-rv32", "+m,+a,+c"),
         Target::ThumbV8mMainHf => ("cortex-m33", "+fp-armv8d16sp"),
         Target::X86_64 => ("x86-64", "+sse2"),
         Target::Aarch64 => ("generic", "+reserve-x18,-outline-atomics"),
+        Target::Armv7 => ("generic", ""),
     }
 }
 
@@ -37,7 +41,9 @@ pub(super) fn cpu(target: Target) -> (&'static str, &'static str) {
 /// sections for data a module must not have, so that their presence is seen and refused. The tables
 /// a position-independent executable has (the dynamic symbols and the dynamic section, which the
 /// image does not carry) are placed after them: left to the linker, they go before the code of a
-/// module without read-only data.
+/// module without read-only data. The tables that unwind a function, which a module that aborts on
+/// a panic never reads, are left out: the ARM unwind tables (`.ARM.exidx`, `.ARM.extab`) of the
+/// ARMv7 `compiler_builtins`, built to unwind, name a personality routine that no module has.
 pub(super) const LINKER_SCRIPT: &str = "SECTIONS
 {
   . = 0;
@@ -50,7 +56,10 @@ pub(super) const LINKER_SCRIPT: &str = "SECTIONS
   .hash : { *(.hash) }
   .dynstr : { *(.dynstr) }
   .dynamic : { *(.dynamic) }
-  /DISCARD/ : { *(.eh_frame .eh_frame_hdr .comment .note .note.*) }
+  /DISCARD/ : {
+    *(.eh_frame .eh_frame_hdr .comment .note .note.*)
+    *(.ARM.exidx .ARM.exidx.* .ARM.extab .ARM.extab.*)
+  }
 }
 ";
 

@@ -35,7 +35,7 @@ pub(super) fn extract(
         object::File::parse(elf).map_err(|error| refuse(format!("not an ELF module: {error}")))?;
     let architecture = match target {
         Target::Rv32imac => object::Architecture::Riscv32,
-        Target::ThumbV8mMainHf => object::Architecture::Arm,
+        Target::ThumbV8mMainHf | Target::Armv7 => object::Architecture::Arm,
         Target::X86_64 => object::Architecture::X86_64,
         Target::Aarch64 => object::Architecture::Aarch64,
     };

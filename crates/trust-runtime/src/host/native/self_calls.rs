@@ -5,9 +5,12 @@
 use trust_runtime_core::native::image::Target;
 
 /// Whether the code `bytes` of a function, whose start is its first byte, holds a direct call of
-/// that start: x86-64's `call`, AArch64's and Thumb's `bl`, RISC-V's `jal`, `c.jal` and `auipc`
-/// with `jalr`, each with a link register. A jump back to the start, a loop, is no call.
-pub(super) fn calls_itself(bytes: &[u8], target: Target) -> bool {
+/// that start: x86-64's `call`, AArch64's, ARM's and Thumb's `bl`, RISC-V's `jal`, `c.jal` and
+/// `auipc` with `jalr`, each with a link register. A jump back to the start, a loop, is no call.
+/// `thumb` says whether the function is Thumb code, as its symbol's lowest bit does: every function
+/// of the U5A9's module is; an ARMv7 module's are ARM code, but for the builtins that its
+/// `compiler_builtins` assembles as Thumb-2.
+pub(super) fn calls_itself(bytes: &[u8], target: Target, thumb: bool) -> bool {
     match target {
         Target::X86_64 => x86_64(bytes),
         Target::Aarch64 => (0..bytes.len()).step_by(4).any(|at| {
@@ -15,15 +18,34 @@ pub(super) fn calls_itself(bytes: &[u8], target: Target) -> bool {
                 word >> 26 == 0b10_0101 && lands(at, sign_extend(word & 0x03FF_FFFF, 26) * 4)
             })
         }),
-        // A function's constant pool lies inside its code, so every halfword is read as a possible
-        // `bl`; only one whose offset leads exactly to the start counts.
-        Target::ThumbV8mMainHf => (0..bytes.len()).step_by(2).any(|at| {
-            half(bytes, at)
-                .zip(half(bytes, at + 2))
-                .is_some_and(|(first, second)| thumb_call_of(at, first, second))
-        }),
+        Target::ThumbV8mMainHf => thumb_calls_start(bytes),
+        Target::Armv7 if thumb => thumb_calls_start(bytes),
+        Target::Armv7 => (0..bytes.len())
+            .step_by(4)
+            .any(|at| word(bytes, at).is_some_and(|word| arm_call_of(at, word))),
         Target::Rv32imac => risc_v(bytes),
     }
+}
+
+/// Whether the Thumb code `bytes` holds a `bl` of its start. A function's constant pool lies inside
+/// its code, so every halfword is read as a possible `bl`; only one whose offset leads exactly to
+/// the start counts.
+fn thumb_calls_start(bytes: &[u8]) -> bool {
+    (0..bytes.len()).step_by(2).any(|at| {
+        half(bytes, at)
+            .zip(half(bytes, at + 2))
+            .is_some_and(|(first, second)| thumb_call_of(at, first, second))
+    })
+}
+
+/// Whether the ARM word `word` at `at` is a `bl` of the start: `cond 1011 imm24`, under any
+/// condition but `1111`, which makes it `blx`, a call into Thumb code and never of an ARM
+/// function's own start. Its offset, `imm24` words, counts from the instruction's address and 8.
+/// As in Thumb code, every word of the function, its constant pool too, is read as a possible `bl`.
+fn arm_call_of(at: usize, word: u32) -> bool {
+    word >> 28 != 0b1111
+        && (word >> 24) & 0b1111 == 0b1011
+        && lands(at + 8, sign_extend(word & 0x00FF_FFFF, 24) * 4)
 }
 
 /// x86-64: the instructions are read one after the other from the start, so that a byte inside

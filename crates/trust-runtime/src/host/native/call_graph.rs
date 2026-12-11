@@ -19,6 +19,8 @@ pub(super) struct Function {
     pub(super) raw: String,
     /// Its name as Rust writes it, without the hash of its crate.
     pub(super) name: String,
+    /// Whether it is Thumb code, which its symbol's lowest bit says on an ARM target.
+    pub(super) thumb: bool,
 }
 
 /// The functions of a module, by their addresses, and the direct calls between them, each once.
@@ -52,6 +54,7 @@ pub(super) fn read(elf: &[u8], target: Target) -> Result<CallGraph, NativeError>
                 end: start + symbol.size(),
                 raw,
                 name,
+                thumb: symbol.address() & 1 == 1,
             })
         })
         .collect();
@@ -110,7 +113,7 @@ pub(super) fn read(elf: &[u8], target: Target) -> Result<CallGraph, NativeError>
             .ok()
             .zip(usize::try_from(function.end.saturating_sub(base)).ok())
             .and_then(|(first, end)| code.get(first..end));
-        if bytes.is_some_and(|bytes| super::self_calls::calls_itself(bytes, target))
+        if bytes.is_some_and(|bytes| super::self_calls::calls_itself(bytes, target, function.thumb))
             && !edges.contains(&(index, index))
         {
             edges.push((index, index));

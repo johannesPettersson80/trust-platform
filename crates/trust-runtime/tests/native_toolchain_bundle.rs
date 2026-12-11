@@ -270,6 +270,7 @@ fn an_installed_bundle_builds_for_every_module_target() {
         "thumbv8m.main-none-eabihf",
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
     ] {
         succeeded(&fixture.run(
             &[

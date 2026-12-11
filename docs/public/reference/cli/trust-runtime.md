@@ -184,7 +184,7 @@ The default source root is `<project>/src`; relative `--sources` values are
 resolved from the project. A successful build writes the program image
 `program.tpi` and its deployment record `deployment-record.bin` into the
 project, and its report to `build/build.json`. `--target` builds for a device
-(`esp32c6`, `stm32u5a9`), a CPU (`x86_64`, `aarch64`, `riscv32imac`,
+(`esp32c6`, `stm32u5a9`), a CPU (`x86_64`, `aarch64`, `armv7`, `riscv32imac`,
 `thumbv8m`) or a Rust target triple instead, and writes
 `build/program.<triple>.tpi` and `build/deployment-record.<triple>.bin`;
 `--emit-source` keeps the generated Rust crate in the build folder. The first
