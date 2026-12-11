@@ -9,15 +9,31 @@ It is a product release contract, not an IEC 61131-3 semantic rule.
 Each public platform is assigned one evidence tier:
 
 - **native CI**: tests run on that operating-system and architecture;
+- **emulated CI**: tests run on that operating system and architecture under
+  QEMU's user emulation of the platform's baseline CPU on another CPU, where no
+  runner has that architecture. For Linux ARMv7 the CPU is the Cortex-A8
+  (`qemu-arm -cpu cortex-a8`, since QEMU's default CPU has the integer divide
+  instructions that the Cortex-A8 lacks), and the tests are the kernel's
+  (`trust-plc-abi`), the runtime's check of the CPU at its start and the
+  runtime's vertical ones. QEMU's instruction fetches always see what was
+  written, so the loader's cache maintenance (specification 44 §10.3) is shown
+  on a real CPU only;
 - **artifact only**: a release artifact is built, checksummed, and inspected,
   but native execution is not established;
 - **hardware qualified**: a named hardware model has dated device-in-loop
   evidence;
 - **unsupported**: no support claim is made.
 
-Linux x86-64, Linux AArch64, macOS x86-64, macOS AArch64, and Windows x86-64
-must map to the actual CI jobs and release assets. Raspberry Pi is Linux
-AArch64 artifact support unless a named model has hardware-qualified evidence.
+Linux x86-64, Linux AArch64, Linux ARMv7, macOS x86-64, macOS AArch64, and
+Windows x86-64 must map to the actual CI jobs and release assets. Linux ARMv7
+(32-bit ARM with hardware floating point, `armhf`, the platform `linux-armhf`,
+on an ARMv7-A CPU with VFPv3-D32 or an ARMv8-A in its 32-bit state,
+specification 44 §4.4; owner, 10 December 2026, issue #1128) has emulated CI,
+since GitHub has no ARMv7 runner; a board of it is hardware qualified only by
+its model's dated device-in-loop evidence (Hardware And Conformance Claims). A
+Raspberry Pi is Linux AArch64 artifact support under a 64-bit Linux and Linux
+ARMv7 artifact support under a 32-bit one (the Raspberry Pi 1, Zero and Zero W,
+ARMv6, are neither), unless a named model has hardware-qualified evidence.
 PREEMPT_RT is Linux compatibility evidence; it is not deterministic-latency
 certification without a recorded kernel, hardware topology, workload, and
 threshold result.
@@ -28,8 +44,8 @@ diagnostic rather than borrowing another platform's claim.
 
 The Linux packages run on every Linux with glibc 2.28 or newer. A binary binds
 each glibc function it calls to the newest version of it in the glibc it was
-built against, and does not start where that version is missing, so both Linux
-platforms build in the images of `cross`, whose glibc is older than 2.28,
+built against, and does not start where that version is missing, so the three
+Linux platforms build in the images of `cross`, whose glibc is older than 2.28,
 never on the runner's own Ubuntu. Before a release or a rehearsal keeps or
 publishes anything, it refuses a Linux binary that the packages ship
 (`trust-lsp`, `trust-debug`, `trust-runtime`, `trust-control-studio`,
@@ -39,9 +55,11 @@ publishes anything, it refuses a Linux binary that the packages ship
 binary starts without it. The Linux toolchain bundles' procedural macro library
 (`macros/libtrust_plc_macros.so`, specification 48 RU-74), which the bundle's
 compiler loads, keeps the same baseline: cargo builds a procedural macro for
-the computer it runs on, so each Linux platform's bundle job builds it on its
-own runner in the `manylinux_2_28` image of that architecture (glibc 2.28),
-pinned by digest, and refuses it as the binaries are refused before it writes
+the computer it runs on, so the linux-x64 and linux-arm64 bundle jobs build it
+on their own runners in the `manylinux_2_28` image of that architecture (glibc
+2.28), and linux-armhf's, which has neither such a runner nor such an image, in
+the ARMv7 image of Debian 10 (glibc 2.28) under QEMU's user emulation, each
+pinned by digest; each refuses it as the binaries are refused before it writes
 the bundle. Until 0.41.1 linux-x64 was built on the runner's own
 Ubuntu: from 0.35.0 its `trust-runtime` and `trust-dev` needed glibc 2.43
 (`asinf`) and did not start on Ubuntu 24.04 or Debian 13, and its `trust-lsp`
@@ -202,7 +220,7 @@ bundle and package, the platform of the hosted runners, and runs the
 acceptance journeys on that package (specification 22, "Acceptance journeys on
 the packaged extension"); it skips the runtime validation, which CI's tests
 hold. Any other pull request skips the jobs after the workflow's plan. The plan
-names the platforms that the toolchain-bundle and build jobs build: the five of
+names the platforms that the toolchain-bundle and build jobs build: the six of
 the platform support matrix for a rehearsal or a release, linux-x64 for a
 package. Each build starts beside the toolchain-bundle jobs and takes its own
 platform's bundle when it packages the extension, once that platform's bundle
