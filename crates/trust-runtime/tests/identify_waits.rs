@@ -533,6 +533,15 @@ impl Turns {
             .collect()
     }
 
+    /// How many calls came after the safe state's write: 0 until the driver gets it.
+    fn after_the_safe_state(&self) -> usize {
+        let calls = self.calls();
+        calls
+            .iter()
+            .position(|(kind, _)| *kind == "safe")
+            .map_or(0, |at| calls.len() - at - 1)
+    }
+
     /// The calls since the safe state, its write first; fails when the driver got no safe state.
     fn since_the_safe_state(&self) -> Vec<(&'static str, Vec<u8>)> {
         let calls = self.calls();
@@ -556,13 +565,17 @@ impl Drop for Turns {
     }
 }
 
-/// Asserts that the calls since the safe state are its write of `0x00` and then at least 10 turns,
-/// each with `0x00`: the passes come about every 10 ms, and the 300 ms waited hold some 30 of them.
+/// Waits for 10 turns after the safe state, then asserts that the calls since it are its write of
+/// `0x00` and turns, each with `0x00`. The passes come about every 10 ms, but a loaded machine
+/// stretches them (a CI runner gave 8 in 300 ms), so the test waits for the turns, within `WAIT`,
+/// rather than counting them in a set time.
 fn assert_turns_with_the_safe_image(turns: &Turns) {
+    wait_until("10 turns after the safe state", || {
+        turns.after_the_safe_state() >= 10
+    });
     let calls = turns.since_the_safe_state();
     assert_eq!(calls[0], ("safe", vec![0x00]), "the safe-state write");
     let held = &calls[1..];
-    assert!(held.len() >= 10, "a turn at each pass: {held:?}");
     assert!(
         held.iter().all(|call| call == &("hold", vec![0x00])),
         "each turn hands the safe image and no scan writes: {held:?}"
@@ -574,14 +587,12 @@ fn a_stopped_resource_hands_the_drivers_the_safe_image_at_each_pass() {
     // Specification 11 §6.5: while the safe state of a stop is in force, the stopped wait gives
     // each driver a turn with the safe image at each of its passes, about every 10 ms. The program
     // writes `%QX0.0` TRUE, `0x01`, and the safe state FALSE, `0x00`: the stop hands the driver
-    // `0x00` by its safe-state write, and the 300 ms after it bring turns with `0x00` and no
-    // scan's write.
+    // `0x00` by its safe-state write, and turns with `0x00` and no scan's write follow it.
     // Wrong behaviour: a wait that gives no turn, so a CAN transmit not due at the stop never
     // carries the safe values and none follow (checklist G603); a turn with the running image; the
     // plain write in place of the safe-state write.
     let turns = Turns::start(safe_false("%QX0.0"));
     stop_program(&turns.control);
-    thread::sleep(WallDuration::from_millis(300));
 
     assert_turns_with_the_safe_image(&turns);
     turns.finish();
@@ -591,11 +602,10 @@ fn a_stopped_resource_hands_the_drivers_the_safe_image_at_each_pass() {
 fn a_faulted_resource_hands_the_drivers_the_safe_image_at_each_pass() {
     // Specification 11 §6.5: the faulted wait gives the same turns while the safe state of the
     // fault is in force. A divide-by-zero fault under `safe_halt` hands the driver `0x00` by its
-    // safe-state write, and the 300 ms after it bring turns with `0x00`. Wrong behaviour: a faulted
-    // wait that gives no turn.
+    // safe-state write, and turns with `0x00` follow it. Wrong behaviour: a faulted wait that
+    // gives no turn.
     let turns = Turns::start(safe_false("%QX0.0"));
     fault_program(&turns.control);
-    thread::sleep(WallDuration::from_millis(300));
 
     assert_turns_with_the_safe_image(&turns);
     turns.finish();
@@ -632,6 +642,7 @@ fn a_halt_fault_after_a_restart_hands_the_drivers_no_old_safe_image() {
     // wait puts its old image back on the bus over the values the program drove.
     let turns = Turns::start_with(safe_false("%QX0.0"), FaultPolicy::Halt, false);
     stop_program(&turns.control);
+    wait_until("a turn of the stop", || turns.after_the_safe_state() >= 1);
     *turns.restart.lock().expect("restart slot") = Some(RestartMode::Cold);
     wait_for_state(&turns.control, ResourceState::Running);
     fault_program(&turns.control);
@@ -663,24 +674,21 @@ fn a_halt_fault_after_a_restart_hands_the_drivers_no_old_safe_image() {
 fn a_failing_turn_shows_in_the_drivers_health_and_the_resource_stays_stopped() {
     // Specification 11, safe-state handoff confirmation: a failure in a turn is the driver's
     // health alone, which the waits publish, and the resource's state stays. With a driver whose
-    // turns fail, the stop's safe-state write is confirmed and the resource is Stopped; in the
-    // 300 ms after it the published health shows the driver `Faulted` with its error, the turns go
-    // on and the resource stays Stopped. Wrong behaviour: a turn's health left unpublished, so the
+    // turns fail, the stop's safe-state write is confirmed and the resource is Stopped; the turns
+    // go on, and after 10 of them the published health shows the driver `Faulted` with its error
+    // and the resource stays Stopped. Wrong behaviour: a turn's health left unpublished, so the
     // health keeps the `Ok` of the safe-state write while the safe values do not go out; a turn's
     // failure that faults the resource or ends the turns.
     let turns = Turns::start_with(safe_false("%QX0.0"), FaultPolicy::SafeHalt, true);
     stop_program(&turns.control);
-    thread::sleep(WallDuration::from_millis(300));
+    wait_until("10 failing turns after the safe state", || {
+        turns.after_the_safe_state() >= 10
+    });
 
     let refused = IoDriverHealth::Faulted {
         error: SmolStr::new(TURN_REFUSED),
     };
     assert_eq!(turns.health(), [(SmolStr::new("calls"), refused)]);
     assert_eq!(turns.control.state(), ResourceState::Stopped);
-    assert!(
-        turns.since_the_safe_state().len() > 10,
-        "the turns go on: {:?}",
-        turns.since_the_safe_state()
-    );
     turns.finish();
 }
