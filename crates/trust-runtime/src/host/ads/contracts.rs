@@ -10,7 +10,9 @@ use trust_ads_core::{
 use super::diagnostics::LocalIdentity;
 use super::identity::is_canonical_ams_net_id;
 use super::transport::{AdsNotificationMode, AdsPointAddress};
+use super::values;
 use super::RuntimeError;
+use crate::config::choices;
 
 #[cfg(test)]
 mod tests;
@@ -76,12 +78,8 @@ struct ConnectionSection {
     /// to the AMS Net ID of the runtime's host. Absent: one that the runtime derives, such as the
     /// connection's local IP address followed by `.1.1`.
     local_net_id: Option<String>,
-    /// How ADS is carried:
-    ///
-    /// - `plain`: classic ADS over TCP, unencrypted, which needs `insecure_transport = true`;
-    /// - `secure`: Secure ADS, which is reserved: a connection over it does not connect yet.
-    ///
-    /// Absent: `secure`.
+    /// How ADS is carried. The case does not matter. Absent: `secure`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::TRANSPORT)))]
     transport: Option<String>,
     /// `true` acknowledges that `transport = "plain"` sends ADS unencrypted, as `plain` needs; only
     /// `plain` takes it. Absent: `false`.
@@ -135,25 +133,16 @@ struct PointSection {
     /// The dimensions of an array, each `{ lower = 1, upper = 8 }` with both bounds included, as
     /// IEC writes `ARRAY[1..8]`. Absent: a single value.
     dimensions: Option<Vec<DimensionSection>>,
-    /// Which way the value goes:
-    ///
-    /// - `read`: from TwinCAT into the variable, at each scan's input phase;
-    /// - `write`: from the variable to TwinCAT, taken at each scan's output phase;
-    /// - `read_write`: both.
-    ///
-    /// The ADS worker does the reading and the sending, so that the scan waits for no device.
-    ///
-    /// Absent: `read`.
+    /// Which way the value goes. The ADS worker does the reading and the sending, so that the scan
+    /// waits for no device. The case does not matter. Absent: `read`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::ACCESS)))]
     access: Option<String>,
-    /// How a read value arrives:
-    ///
-    /// - `poll`: the ADS worker reads it at each of its ticks;
-    /// - `notify`: TwinCAT sends it by an ADS notification, as `notification_mode` says.
-    ///
-    /// Absent: `poll`.
+    /// How a read value arrives. The case does not matter. Absent: `poll`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::MODE)))]
     mode: Option<String>,
-    /// For `mode = "notify"`, which it needs: `on_change` sends the value when it changes, and
-    /// `cyclic` at each cycle, changed or not. Absent: `on_change`.
+    /// When TwinCAT sends the value, for `mode = "notify"`, which needs it. The case does not
+    /// matter. Absent: `on_change`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::NOTIFICATION_MODE)))]
     notification_mode: Option<String>,
     /// `true` lets a read point bind a `RETAIN` or `PERSISTENT` variable, here or on TwinCAT, and
     /// acknowledges that its quality is `Stale` after a cold start until the first read. Absent:

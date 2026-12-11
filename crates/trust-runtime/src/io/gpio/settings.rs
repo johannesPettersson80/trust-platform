@@ -6,6 +6,17 @@
 use serde_json::{json, Value};
 
 use super::GpioDriver;
+use crate::config::choices::{one_of, Choice};
+
+/// The backends of `backend`, which the driver reads in any case.
+pub(super) const BACKEND: [Choice; 2] = [
+    Choice::new(
+        "chardev",
+        "The Linux GPIO character device that `chip` names.",
+    )
+    .also(&["libgpiod"]),
+    Choice::new("sysfs", "The older interface below `sysfs_base`."),
+];
 
 /// What a line of an entry is (specification 11 §6.5; specification 34 TARGET-01).
 const LINE: &str = "The line's number, 0 to 4294967295, such as `17` for GPIO17 on a Raspberry \
@@ -26,10 +37,9 @@ impl GpioDriver {
             "properties": {
                 "backend": {
                     "type": "string",
-                    "description": "How the driver reaches the lines, in any case: `chardev`, \
-                        also written `libgpiod`, the Linux GPIO character device that `chip` \
-                        names, or `sysfs`, the older interface below `sysfs_base`. Absent: \
-                        `chardev`."
+                    "oneOf": one_of(&BACKEND),
+                    "description": "How the driver reaches the lines. The case does not matter. \
+                        Absent: `chardev`."
                 },
                 "chip": {
                     "type": "string",
@@ -78,7 +88,7 @@ fn entry(direction: &str) -> Value {
                     "description": "How long, in milliseconds, the input keeps a level that it \
                         took before it takes another: a different level read sooner is not \
                         taken, so a bouncing contact gives one change. 0 takes each change at \
-                        once. Absent: 0."
+                        once. Absent: `0`."
                 }),
             ),
         )

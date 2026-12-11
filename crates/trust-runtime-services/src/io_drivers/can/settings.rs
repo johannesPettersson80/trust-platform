@@ -5,6 +5,10 @@
 
 use serde_json::{json, Value};
 
+use super::BIT_RATES;
+use crate::choices::one_of;
+use crate::io_drivers::ON_ERROR;
+
 /// What a frame's `id` is (CAN 2.0, ISO 11898-1).
 const ID: &str = "The frame's identifier: 0 to 0x7FF (2047), or to 0x1FFFFFFF (536870911) with \
                   `extended = true`, such as `0x181`, written in hexadecimal or in decimal.";
@@ -42,8 +46,8 @@ pub fn settings_schema() -> Value {
             },
             "bitrate": {
                 "type": "integer",
-                "description": "The bus's bit rate in bit/s: 10000, 20000, 50000, 100000, \
-                    125000, 250000, 500000, 800000 or 1000000, the rates of CiA 301. A \
+                "enum": BIT_RATES,
+                "description": "The bus's bit rate in bit/s, one of the rates of CiA 301. A \
                     microcontroller refuses a rate that its clock cannot make. On Linux the \
                     interface's rate is the operating system's, set with `ip link`: the driver \
                     refuses another rate and an interface that is down, and takes an interface \
@@ -51,12 +55,10 @@ pub fn settings_schema() -> Value {
             },
             "on_error": {
                 "type": "string",
-                "description": "What an error does: `fault`, `warn` (also written `warning`) \
-                    or `ignore`, in any case. An error is a bus-off, a receive whose frame did \
-                    not come within its `timeout_ms` and, on Linux, a send or a receive that the \
-                    interface fails. `fault` faults the driver's health and the resource, while \
-                    `warn` and `ignore` keep the resource running with the driver's health \
-                    degraded. Absent: `fault`."
+                "oneOf": one_of(&ON_ERROR),
+                "description": "What an error does. The case does not matter. An error is a \
+                    bus-off, a receive whose frame did not come within its `timeout_ms` and, on \
+                    Linux, a send or a receive that the interface fails. Absent: `fault`."
             },
             "receive": {
                 "type": "array",

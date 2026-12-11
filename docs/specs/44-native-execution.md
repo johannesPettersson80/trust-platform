@@ -221,7 +221,7 @@ Beyond trust-hir's diagnostics, the build refuses with a diagnostic naming the c
 | STM32U5A9 | Cortex-M33, 160 MHz | `thumbv8m.main-none-eabihf` | hardware single (`REAL`), software `LREAL` | position-independent, Thumb |
 | Linux, Windows x86-64 | x86-64 | `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` | SSE2 | position-independent |
 | Linux, macOS ARM64 | AArch64 | `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` | hardware | position-independent |
-| Linux ARMv7, 32-bit | ARMv7-A with VFPv3-D32: Cortex-A7, A8, A15, A17, the A9 with NEON | `armv7-unknown-linux-gnueabihf` | hardware VFPv3 (`REAL` and `LREAL`) | position-independent, ARM (A32) |
+| Linux ARMv7, 32-bit | ARMv7-A with VFPv3-D32: Cortex-A7, A8, A15, A17, the A9 with NEON; ARMv8-A in its 32-bit state | `armv7-unknown-linux-gnueabihf` | hardware VFPv3 (`REAL` and `LREAL`) | position-independent, ARM (A32) with the builtins' Thumb-2 divisions |
 
 On the computer targets the module is built `#![no_std]`, with `panic = "abort"`, without the
 operating system's C library, and linked by rust-lld into a freestanding position-independent
@@ -243,21 +243,34 @@ Rust POU's `AtomicU32` on macOS, 15 November 2026).
 
 The ARMv7 module, for Linux on a 32-bit ARM CPU with hardware floating point (owner, 10 December
 2026, issue #1128: "this year but finish the hover work first"; checklist G553), is built for
-`armv7-unknown-linux-gnueabihf` with that target's own baseline and nothing added: ARMv7-A in the
-ARM (A32) instruction set, VFPv3 floating point, no NEON instruction and no integer divide
-instruction, which the Cortex-A8 lacks. Its divisions call the compiler's own functions
-(`__aeabi_idiv`, `__aeabi_uidiv`, `__aeabi_ldivmod`, `__aeabi_uldivmod`), which it links from
-`compiler_builtins`. The target's code, the module's own and that of the `core` and
-`compiler_builtins` that the bundle carries, uses all 32 double-precision registers of VFPv3-D32,
-so the module runs on an ARMv7-A CPU that has them, as each one with NEON does: the Cortex-A7, A8,
-A15 and A17, and the A9 with NEON. A CPU with only 16 of them (VFPv3-D16), such as NVIDIA's Tegra 2
-or Marvell's Armada 370, runs no truST, whose own programs are built for the same target:
-`trust-runtime` started on one ends at once with an error that names the missing registers, which
-Linux lists as the CPU feature `vfpd32`, rather than at the first instruction that uses them.
-Its interface is `extern "C"`, on this target the ARM procedure call standard's variant that
-passes floating-point values in VFP registers; its addresses take 4 bytes, as the chips' do; and
-its 64-bit atomic operations are the CPU's own exclusive pair of instructions (`LDREXD`,
-`STREXD`). No Windows or macOS release runs on this CPU, so the module serves Linux alone.
+`armv7-unknown-linux-gnueabihf` with that target's own features and nothing added
+(`+v7,+vfp3d16,+thumb2,-neon` in rustc 1.99): ARMv7-A in the ARM (A32) instruction set, VFPv3
+floating point, no NEON instruction and no integer divide instruction, which the Cortex-A8 lacks.
+Its divisions call the compiler's own functions (`__aeabi_idiv`, `__aeabi_uidiv`,
+`__aeabi_ldivmod`, `__aeabi_uldivmod`), which it links from `compiler_builtins`. That library
+assembles its 32-bit divisions as Thumb-2 code, which the linker makes the module's ARM code call
+with `blx`, so a linked module holds both instruction sets: a function is Thumb code where its
+symbol's lowest bit is set, and ARM code otherwise. Its interface is `extern "C"`, on this target
+the ARM procedure call standard's variant that passes floating-point values in VFP registers; its
+addresses take 4 bytes, as the chips' do; and its 64-bit atomic operations are the CPU's own
+exclusive pair of instructions (`LDREXD`, `STREXD`). No Windows or macOS release runs on this CPU,
+so the module serves Linux alone.
+
+The target's features name VFPv3 with 16 double-precision registers (`vfp3d16`), and yet the code
+that rustc gives for the target, the module's own and that of the prebuilt `core` and
+`compiler_builtins` that the bundle carries, uses all 32 of VFPv3-D32 (rustc 1.99, 11 December
+2026). The module therefore runs on a CPU that has them: an ARMv7-A with NEON, which always has
+them (the Cortex-A7, A8, A15 and A17, and the A9 with NEON), and an ARMv8-A in its 32-bit state
+(AArch32), such as a Raspberry Pi 3, 4 or 5 under a 32-bit Linux. A CPU with only 16 of them
+(VFPv3-D16), such as NVIDIA's Tegra 2 or Marvell's Armada 370, runs no truST, whose own programs
+are built for the same target: `trust-runtime` started on one ends at once, with status 1 and an
+error that names the missing registers, rather than at the first instruction that uses them. It
+knows such a CPU by Linux's `vfpv3d16` (`HWCAP_VFPv3D16`, bit 14 of `AT_HWCAP` in the auxiliary
+vector), which a 32-bit ARM kernel gives a VFPv3 or VFPv4 with 16 registers and never one with 32,
+and starts where Linux names neither it nor `vfpd32` (bit 19): a 32-bit kernel older than `vfpd32`
+names neither for 32 registers, and a 64-bit ARM kernel names neither for a 32-bit program (on a
+Raspberry Pi 5, 11 December 2026: `neon`, `vfpv3` and `vfpv4`). It starts too where the auxiliary
+vector cannot be read.
 
 ### 4.5 Compiler flags
 
@@ -276,7 +289,12 @@ Fixed for every target, in the toolchain bundle's manifest, and recorded in the 
 
 No `-Z` flag is used: the build runs on stable rustc only. The module is linked as a static
 position-independent executable, so that an absolute address anywhere in it would be a dynamic
-relocation, which the image builder refuses (§5.3); a module that links has none. The program
+relocation, which the image builder refuses (§5.3); a module that links has none. The linker
+script discards what a module never reads: the unwind tables (`.eh_frame`, `.eh_frame_hdr` and, on
+ARMv7, `.ARM.exidx` and `.ARM.extab`), comments and notes. A module aborts on a panic and unwinds
+nothing, and the ARMv7 `compiler_builtins`, which is built to unwind, names in its tables a
+personality routine (`rust_eh_personality`) that no module has: its link failed on them (11
+December 2026). The program
 library and the interface crates are compiled for each target with the same relocation model, abort
 on panic and embedded bitcode, so that link-time optimization takes in what the program calls, and
 for AArch64 with the module's `-C target-feature=+reserve-x18,-outline-atomics` (§4.4): link-time optimization keeps
@@ -1255,9 +1273,9 @@ an instance's own variables first, which no compiled program reads. New here: th
 the layout as Rust types and asserts it (§6.3), and a `BOOL` in an array or structure takes 1 byte
 (no packing of bits), as MEM-12 says. `SIZEOF` is specification 29's, a constant the build works out
 for the target: a reference or a pointer takes the target's address width, 4 bytes on the chips and
-8 on a 64-bit computer. A packed structure (specification 02 §3.5.2) keeps this layout in its
-storage; its pack mode gives the relative addresses at which it lies in an overlap's backing and on
-the wire (`types::pack`), as a structure's declared relative addresses do.
+on ARMv7, and 8 on a 64-bit computer. A packed structure (specification 02 §3.5.2) keeps this
+layout in its storage; its pack mode gives the relative addresses at which it lies in an overlap's
+backing and on the wire (`types::pack`), as a structure's declared relative addresses do.
 
 ### 7.3 References
 
@@ -1676,9 +1694,10 @@ rules that make this hold:
   pure-Rust implementations in the program library on every target, never the operating system's.
   A device's results are therefore the same bits as the computer's and the simulator's.
 - `-C target-feature` is fixed per target (§4.5): on x86-64 SSE2 only and no x87; on the C6 no
-  floating-point extension; on the U5A9 `+fp-armv8d16sp` for `REAL` only; on ARMv7 the target's
-  own baseline, VFPv3 and no NEON instruction: the VFP's arithmetic keeps subnormal numbers, as
-  Linux starts a program with its flush-to-zero off, where NEON's would flush them to zero.
+  floating-point extension; on the U5A9 `+fp-armv8d16sp` for `REAL` only; on ARMv7 nothing added
+  to the target's own features, whose code is VFPv3 with its 32 double-precision registers and no
+  NEON instruction (§4.4): the VFP's arithmetic keeps subnormal numbers, as Linux starts a program
+  with its flush-to-zero off, where NEON's would flush them to zero.
 - Conversions between real and integer types and between times: the library's one implementation.
 - The conformance corpus (§14.2) is run on every target and its outputs compared byte for byte.
 
@@ -2418,7 +2437,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). When that work holds the requests back and no step fits in the first pass after a scan, the loop takes one step anyway, so that the work ends however little time a program's scans leave, each scan late by one step at most. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
 | 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
 | 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review); such a chip does none of the work on an online change's signature between scans. |
-| 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set and the target's own baseline (VFPv3, no NEON instruction, no integer divide instruction), which runs on an ARMv7-A CPU with the 32 double-precision registers of VFPv3-D32, as every one with NEON has, since the target's `core` and `compiler_builtins` use them; `trust-runtime` ends at its start, naming them, on a CPU without them; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; its call relocation `R_ARM_CALL` in §8.5; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
+| 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set with the Thumb-2 divisions of `compiler_builtins`, and with the target's own features (`+v7,+vfp3d16,+thumb2,-neon`: VFPv3, no NEON instruction, no integer divide instruction), which runs on an ARMv7-A CPU with the 32 double-precision registers of VFPv3-D32, as every one with NEON has, and on an ARMv8-A in its 32-bit state, since the code that rustc gives for the target, its `core` and `compiler_builtins` too, uses them although its features name 16; `trust-runtime` ends at its start, naming them, on a CPU that Linux lists as `vfpv3d16`, and starts where Linux names neither that nor `vfpd32`, as a 64-bit ARM kernel does for a 32-bit program; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; the linker script's discarding of the ARM unwind tables in §4.5; its call relocation `R_ARM_CALL` in §8.5; its 4-byte references and pointers in §7.2; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
 | 0.66 | 11 December 2026 | §4.6: the sizes of the toolchain bundle with the ARMv7 module target, measured on a linux-x64 bundle and added to each platform's bundle of 0.45.0: the bundle file about 185 to 240 MB and the installed bundle about 605 to 740 MB, where 0.45.0's were 168 to 223 MB and 545 to 677 MB (this section gave 195 to 225 MB and 680 MB). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |

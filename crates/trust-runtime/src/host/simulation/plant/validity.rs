@@ -3,7 +3,9 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::config::choices::one_of;
 use crate::error::RuntimeError;
+use crate::simulation::values;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ValidityConfig {
@@ -46,8 +48,8 @@ pub(super) struct ValiditySection {
     /// The highest output of the model, one finite number for each feedback target, not below its
     /// `output_minimum`. Needs `output_minimum`. Absent: no output range.
     output_maximum: Option<Vec<f64>>,
-    /// What a value outside a range does: only `"fault"`, which faults the plant with the range,
-    /// the channel and the value, and undoes the step. Absent: `"fault"`.
+    /// What a value outside a range does. Absent: `fault`.
+    #[schemars(extend("oneOf" = one_of(&values::OUT_OF_RANGE)))]
     out_of_range: Option<String>,
 }
 

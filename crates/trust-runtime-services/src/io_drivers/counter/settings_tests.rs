@@ -4,13 +4,15 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::mem::discriminant;
 
 use serde_json::{json, Value};
 
 use super::super::{CounterMode, CounterParams, Edge, WideCount, INPUT_KEYS, KEYS};
-use super::settings_schema;
+use super::{settings_schema, EDGE, MODE};
 use crate::io_drivers::settings_support::{
-    assert_described_for_the_user, described, keys_and_required, needed_keys, setting,
+    assert_described_for_the_user, assert_offered, described, keys_and_required, needed_keys,
+    setting,
 };
 
 /// The key of the `params` text `text` that the driver refuses, `None` when it takes the text.
@@ -95,40 +97,52 @@ fn every_setting_is_described_with_the_drivers_defaults() {
     }
 }
 
-/// Each word and rule that a description names is the driver's (specification 11 §6.5): the
-/// modes `pulse` and `quadrature` and the edges `rising`, `falling` and `both`, each exactly as
-/// written; `edge` refused with `quadrature` and `line_b` with `pulse`; a double word of four
-/// bytes, so `%ID2` overlaps `%ID0` and `%ID4` does not; a line, `line_b` among them, used by one
-/// input alone; a count that wraps from 4294967295 to 0; and at most 32767 counts of a 16-bit
-/// counter between two reads, as one more counts down. Wrong behaviour caught: a description that
-/// names a word the driver refuses or a rule it does not keep.
+/// Each value that the hover lists and each rule that a description names is the driver's
+/// (specification 11 §6.5): the modes and the edges that the hover lists, each exactly as written,
+/// and a word of none of them or in capitals refused; `edge` refused with `quadrature` and `line_b`
+/// with `pulse`; a double word of four bytes, so `%ID2` overlaps `%ID0` and `%ID4` does not; a
+/// line, `line_b` among them, used by one input alone; a count that wraps from 4294967295 to 0; and
+/// at most 32767 counts of a 16-bit counter between two reads, as one more counts down. Wrong
+/// behaviour caught: a description that names a word the driver refuses or a rule it does not keep.
 #[test]
 fn each_word_and_rule_that_a_description_names_is_the_drivers() {
     let schema = settings_schema();
-    let mode_text = described(&schema, &["inputs", "[]", "mode"]);
+    let taken = |input: Value| CounterParams::from_json(&json!({ "inputs": [input] }).to_string());
+    // A pulse counter refuses `line_b`, which a quadrature counter takes.
+    let counting = |mode: &str| {
+        taken(json!({ "address": "%ID0", "line": "GPIO5", "line_b": "GPIO7", "mode": mode }))
+            .or_else(|_| taken(json!({ "address": "%ID0", "line": "GPIO5", "mode": mode })))
+            .map(|params| discriminant(&params.inputs[0].mode))
+    };
+    assert_offered(
+        &schema,
+        &["inputs", "[]", "mode"],
+        &MODE,
+        counting,
+        &[
+            discriminant(&CounterMode::Pulse { edge: Edge::Rising }),
+            discriminant(&CounterMode::Quadrature { line_b: None }),
+        ],
+    );
+    assert_offered(
+        &schema,
+        &["inputs", "[]", "edge"],
+        &EDGE,
+        |edge| {
+            taken(json!({ "address": "%ID0", "line": "GPIO5", "edge": edge }))
+                .map(|params| params.inputs[0].mode.clone())
+        },
+        &[
+            CounterMode::Pulse { edge: Edge::Rising },
+            CounterMode::Pulse {
+                edge: Edge::Falling,
+            },
+            CounterMode::Pulse { edge: Edge::Both },
+        ],
+    );
+    let edge_text = described(&schema, &["inputs", "[]", "edge"]);
     let quadrature =
         json!({ "address": "%ID0", "line": "GPIO5", "line_b": "GPIO7", "mode": "quadrature" });
-    for (word, input) in [
-        (
-            "pulse",
-            json!({ "address": "%ID0", "line": "GPIO5", "mode": "pulse" }),
-        ),
-        ("quadrature", quadrature.clone()),
-    ] {
-        assert!(mode_text.contains(&format!("`{word}`")), "{word}");
-        let counts_edges = matches!(mode(&input), CounterMode::Pulse { .. });
-        assert_eq!(counts_edges, word == "pulse", "{word}");
-    }
-    let edge_text = described(&schema, &["inputs", "[]", "edge"]);
-    for (word, edge) in [
-        ("rising", Edge::Rising),
-        ("falling", Edge::Falling),
-        ("both", Edge::Both),
-    ] {
-        assert!(edge_text.contains(&format!("`{word}`")), "{word}");
-        let input = json!({ "address": "%ID0", "line": "GPIO5", "edge": word });
-        assert_eq!(mode(&input), CounterMode::Pulse { edge }, "{word}");
-    }
     let one = |input: Value| json!({ "inputs": [input] }).to_string();
     for (key, value) in [("mode", "Pulse"), ("edge", "RISING")] {
         let input = json!({ "address": "%ID0", "line": "GPIO5", key: value });

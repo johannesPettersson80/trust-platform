@@ -99,7 +99,7 @@ fn every_setting_is_described_with_the_drivers_defaults() {
     for (path, absent) in [
         (&["inputs"][..], "Absent: none."),
         (&["outputs"], "Absent: none."),
-        (&["outputs", "[]", "initial"], "Absent: 0."),
+        (&["outputs", "[]", "initial"], "Absent: `0`."),
     ] {
         assert!(described(&schema, path).ends_with(absent), "{path:?}");
     }

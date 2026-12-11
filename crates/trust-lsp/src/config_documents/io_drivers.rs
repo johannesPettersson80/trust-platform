@@ -8,14 +8,15 @@ use serde_json::Value;
 
 use super::key_path::{Entries, NamedKey};
 
-/// For a key inside a driver's `params` in `io.toml`: how many of its names reach `params`, and the
-/// schema of the driver's settings, from the driver that the key's entry names. `None` for any
-/// other key, and where the entry names no driver that describes its settings.
+/// For a driver's `params` in `io.toml`, or a key inside it: how many of its names reach `params`,
+/// all of them for `params` itself, whose hover lists the driver's settings, and the schema of the
+/// driver's settings, from the driver that the key's entry names. `None` for any other key, and
+/// where the entry names no driver that describes its settings.
 pub(super) fn settings_below(key: &NamedKey, entries: &Entries) -> Option<(usize, Value)> {
     let path = key.path.as_slice();
-    let (params, driver) = if path.len() > 2 && path[..2] == ["io", "params"] {
+    let (params, driver) = if path.len() >= 2 && path[..2] == ["io", "params"] {
         (2, single_driver(entries)?)
-    } else if path.len() > 3 && path[..3] == ["io", "drivers", "params"] {
+    } else if path.len() >= 3 && path[..3] == ["io", "drivers", "params"] {
         (3, entry_driver(key.start, entries)?)
     } else {
         return None;

@@ -17,3 +17,7 @@ include!("runtime/util.rs");
 #[cfg(test)]
 #[path = "runtime/duration_tests.rs"]
 mod duration_tests;
+
+#[cfg(test)]
+#[path = "runtime/values_tests.rs"]
+mod values_tests;

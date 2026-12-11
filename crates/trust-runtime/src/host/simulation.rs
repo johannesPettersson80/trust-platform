@@ -23,6 +23,8 @@ mod plant;
 /// The speed words and the target kind of a status answer (specification 35, A2.4 and B9.2).
 #[path = "simulation/speed.rs"]
 pub mod speed;
+#[path = "simulation/values.rs"]
+mod values;
 pub use file::simulation_toml_schema;
 use plant::PlantSystem;
 pub(crate) use plant::SUPPORTED_MODEL_KINDS;
@@ -902,3 +904,6 @@ mod contract_tests;
 #[cfg(test)]
 #[path = "simulation_duration_tests.rs"]
 mod duration_tests;
+#[cfg(test)]
+#[path = "simulation/values_tests.rs"]
+mod values_tests;

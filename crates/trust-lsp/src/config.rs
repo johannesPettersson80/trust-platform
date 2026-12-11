@@ -29,6 +29,7 @@ use lockfile::{
 
 pub(crate) const CONFIG_FILES: &[&str] = &["trust-lsp.toml", ".trust-lsp.toml", "trustlsp.toml"];
 mod model;
+mod values;
 
 pub use model::*;
 
@@ -505,3 +506,6 @@ mod dependency_contract_tests;
 #[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "config/values_tests.rs"]
+mod values_tests;

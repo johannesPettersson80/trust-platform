@@ -89,7 +89,7 @@ fn output() -> Value {
                 "type": "integer",
                 "description": "The millivolts that the line is driven to from the driver's \
                     start until the runtime first writes the outputs, at the end of the first \
-                    cycle: a whole number from -32768 to 32767. Absent: 0."
+                    cycle: a whole number from -32768 to 32767. Absent: `0`."
             }
         }
     })

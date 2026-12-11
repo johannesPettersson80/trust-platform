@@ -15,6 +15,7 @@ pub mod onboarding;
 pub mod server;
 pub mod transport;
 pub mod validate;
+mod values;
 
 #[cfg(feature = "ads-wire")]
 pub mod backend_ads_rs;

@@ -4212,8 +4212,9 @@ The status and configuration surfaces project one effective runtime state:
   program through a restart, a load in place and an online change. A runtime
   without a program reports `null`.
 - Status reports the truST version in `version`, the platform the runtime runs
-  on in `platform` as `<os>-<arch>` on a computer, for example `linux-x86_64`
-  or `windows-x86_64`, and as the board name on a device, for example
+  on in `platform` as `<os>-<arch>` on a computer, in Rust's names of both
+  (`std::env::consts`), for example `linux-x86_64`, `windows-x86_64` or, on
+  Linux ARMv7, `linux-arm`, and as the board name on a device, for example
   `stm32u5a9` or `esp32c6`, and its program-control posture in
   `program_control`: `keeps_control` when the runtime still answers after
   `shutdown` and can be started again with `restart` (specification 34,
@@ -7647,7 +7648,8 @@ deployment to the same runtime. The task:
 
 1. asks the runtime for its `status`. Its platform names the target that the
    program is built for: a device's board name, or the `<arch>` of a
-   computer's `<os>-<arch>` (above). A platform whose target the build does
+   computer's `<os>-<arch>` (above), where `arm`, 32-bit ARM, names the ARMv7
+   target (specification 44 §4.4). A platform whose target the build does
    not know ends the task before anything is built or stopped, and so does a
    runtime whose program is not stopped and whose `program_control` is not
    `keeps_control` (above, or not reported), as its `shutdown` would end its

@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
+use trust_runtime::config::choices::one_of;
+
+use super::values;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct ConfigFile {
@@ -86,14 +89,12 @@ pub(super) struct ProjectSection {
     /// the IEC ones. An unknown name warns (`C002`) and counts as `"full"`.
     #[serde(default)]
     pub(super) stdlib: StdlibSelection,
-    /// The PLC whose dialect the project follows: `codesys`, `beckhoff`, `twincat`, `siemens`,
-    /// `mitsubishi`, `gxworks3` or `iec`, in any case. In the editor, `codesys`, `beckhoff` and
-    /// `twincat` choose CODESYS's language rules for the checks, and the others IEC 61131-3's; the
-    /// name also chooses the formatter's style, the default warnings (`siemens` switches `W004` and
-    /// `W005` off) and the standard functions offered (`stdlib`).
+    /// The PLC whose dialect the project follows. The case does not matter. The name also chooses
+    /// the formatter's style and the standard functions offered (`stdlib`). An unknown name warns
+    /// (`C006`) and keeps IEC 61131-3 in the editor.
     ///
-    /// Absent: IEC 61131-3, with no style or warnings of a vendor. An unknown name warns (`C006`)
-    /// and keeps IEC 61131-3 in the editor.
+    /// Absent: IEC 61131-3, with no style or warnings of a vendor.
+    #[schemars(extend("oneOf" = one_of(&values::VENDOR_PROFILE)))]
     pub(super) vendor_profile: Option<String>,
 }
 
@@ -101,11 +102,11 @@ pub(super) struct ProjectSection {
 pub(super) struct WorkspaceSection {
     /// The project's order among the workspace's projects, highest first: in the workspace symbol
     /// search, and to choose the main project, whose `vendor_profile` gives the language rules of
-    /// every project and whose `[indexing]` memory settings hold for all. Absent: 0.
+    /// every project and whose `[indexing]` memory settings hold for all. Absent: `0`.
     pub(super) priority: Option<i32>,
-    /// Whether the workspace symbol search shows this project's symbols: `public`, always;
-    /// `private`, only for a search with a query; `hidden`, never. Absent: `public`. Another value
-    /// warns (`C004`) and counts as `public`.
+    /// Whether the workspace symbol search shows this project's symbols. The case does not matter.
+    /// Another value warns (`C004`) and counts as `public`. Absent: `public`.
+    #[schemars(extend("oneOf" = one_of(&values::VISIBILITY)))]
     pub(super) visibility: Option<String>,
 }
 
@@ -132,34 +133,31 @@ pub(super) struct IndexingSection {
     /// The share of `memory_budget_mb`, in percent, that the memory for the files that are not
     /// open is brought down to when it exceeds the budget: 1 to 100; a value outside warns
     /// (`C003`) and counts as the nearest of them. Only the main project's value holds. Absent:
-    /// 80.
+    /// `80`.
     pub(super) evict_to_percent: Option<i64>,
     /// The pause, in milliseconds, after each file that the language server reads while you are
     /// not editing. The pauses must keep `throttle_idle_ms` ≤ `throttle_active_ms` ≤
     /// `throttle_max_ms`; otherwise all four pacing settings take their defaults, with a warning
-    /// (`C003`). Absent: 0.
+    /// (`C003`). Absent: `0`.
     pub(super) throttle_idle_ms: Option<u64>,
     /// The pause, in milliseconds, after each file that the language server reads while you edit:
     /// within `throttle_active_window_ms` of your last opening, change, saving or closing of a
-    /// file. Absent: 8.
+    /// file. Absent: `8`.
     pub(super) throttle_active_ms: Option<u64>,
     /// The longest pause, in milliseconds, after a file: a pause grows with the time that the
-    /// recent files took to read, up to this. Absent: 50.
+    /// recent files took to read, up to this. Absent: `50`.
     pub(super) throttle_max_ms: Option<u64>,
     /// How long, in milliseconds, after your last opening, change, saving or closing of a file
-    /// the language server counts you as editing (`throttle_active_ms`). Absent: 250. 0 warns
+    /// the language server counts you as editing (`throttle_active_ms`). Absent: `250`. 0 warns
     /// (`C003`), and all four pacing settings take their defaults.
     pub(super) throttle_active_window_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(super) struct DiagnosticSection {
-    /// A set of warning settings for safety-related code: `iec-safety` (or `safety`),
-    /// `siemens-safety`, `codesys-safety`, `beckhoff-safety`, `twincat-safety`,
-    /// `mitsubishi-safety` or `gxworks3-safety`. It switches every warning on and makes `W004`,
-    /// `W005`, `W010` and `W011` errors; `siemens-safety` then switches `W004` and `W005` off.
-    /// This section's `warn_*` settings and `severity_overrides` hold over it. An unknown name is
-    /// ignored.
+    /// A set of warning settings for safety-related code. This section's `warn_*` settings and
+    /// `severity_overrides` hold over it. The case does not matter, and an unknown name is ignored.
+    #[schemars(extend("oneOf" = one_of(&values::RULE_PACK)))]
     pub(super) rule_pack: Option<String>,
     /// Whether unused symbols are reported: a variable (`W001`), a parameter (`W002`) or a
     /// program organization unit (`W009`). A library's files never get them. Absent: `true`.
@@ -193,11 +191,11 @@ pub(super) struct DiagnosticSection {
     /// cannot be read is ignored.
     #[serde(default)]
     pub(super) external_paths: Vec<String>,
-    /// The severity of the diagnostics with a code, such as `W003 = "error"`: `error`, `warning`,
-    /// `info` or `hint`. It holds for any code, after the `warn_*` settings, so it does not bring
-    /// back a warning that they switch off. A blank code or an unknown severity warns (`C005`), and
-    /// the entry is ignored.
+    /// The severity of the diagnostics with a code, such as `W003 = "error"`. It holds for any
+    /// code, after the `warn_*` settings, so it does not bring back a warning that they switch off.
+    /// A blank code or an unknown severity warns (`C005`), and the entry is ignored.
     #[serde(default)]
+    #[schemars(extend("additionalProperties" = values::severity_entry()))]
     pub(super) severity_overrides: BTreeMap<String, String>,
 }
 

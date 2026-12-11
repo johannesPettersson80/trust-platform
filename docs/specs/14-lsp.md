@@ -719,15 +719,22 @@ makes easy to read and to edit. The language server describes their settings
   describes has a hover. A setting that takes values of more than one kind,
   such as the `seed` of `simulation.toml`, a whole number or the text
   `"random"`, is a choice of those kinds in the schema (`anyOf`), and its hover
-  names each. A key that the
-  program also reads under a second name, such as `driver` for the `name` of an
+  names each. A setting of fixed choices gives its values as a choice of
+  constants (`oneOf`), each with what it means as its description; the program
+  keeps each list as `Choice` values (`trust_runtime::config::choices`) beside
+  the check that reads the setting, and its tests tie each list to the check
+  (specification 25 §12.2). A plain list of values (`enum`), such as the bit
+  rates of a `can` driver, gives the values without what they mean. A key that
+  the program also reads under a second name, such as `driver` for the `name` of an
   entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
   table whose keys the schema leaves open, a driver's `params`, is a section
   whose keys the file's schema does not describe: the driver describes them.
   A table whose keys the user names, such as `[dependencies]` of the settings
   file, describes the value under each name (`additionalProperties`): a setting
   below the name is named with it, `dependencies.MyLib.path`, and the name
-  itself has no hover. A value that is a text or a table, such as a package,
+  itself is described by its value, a section by its settings and a value of
+  fixed choices by its values; another name, such as a binding's variable, has
+  no hover. A value that is a text or a table, such as a package,
   `MyLib = "../my_lib"` or `MyLib = { path = "../my_lib" }`, is described by
   its table.
   The schema of `simulation.toml` describes the settings of a `[[plants]]`

@@ -6,6 +6,7 @@
 //! warnings are read from its text that this store keeps.
 
 mod describe;
+mod hover_text;
 mod io_drivers;
 mod key_path;
 mod settings_file;
@@ -32,10 +33,10 @@ struct ConfigFile {
     schema: LazyLock<Value>,
     /// The file's page of the configuration reference.
     reference: &'static str,
-    /// For a key inside a table whose keys the file's schema leaves open, and which another
-    /// setting of the document describes: how many of the key's names reach that table, and the
-    /// table's schema. In `io.toml`, a driver's `params`, described by the driver that the entry
-    /// names.
+    /// For a table whose keys the file's schema leaves open, and which another setting of the
+    /// document describes, or a key inside it: how many of the key's names reach that table, all
+    /// of them for the table itself, and the table's schema. In `io.toml`, a driver's `params`,
+    /// described by the driver that the entry names.
     settings_below: fn(&NamedKey, &Entries) -> Option<(usize, Value)>,
 }
 
@@ -250,6 +251,11 @@ impl ConfigDocuments {
         let (key, entries) = key_path::read(text, offset);
         let key = key?;
         let description = match (file.settings_below)(&key, &entries) {
+            // A section whose settings another setting of the document describes, such as a
+            // driver's `params` in `io.toml`, lists the settings that the driver gives.
+            Some((parent, schema)) if parent == key.path.len() => {
+                describe::describe_with_settings(&file.schema, &key.path, &schema)?
+            }
             Some((parent, schema)) => {
                 let name = describe::full_name(&file.schema, &key.path[..parent])?;
                 describe::describe_below(&schema, &key.path[parent..], &name)?

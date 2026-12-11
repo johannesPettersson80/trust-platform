@@ -13,9 +13,11 @@ use super::{
     PhysicsConfig, PhysicsJointConfig, PhysicsJointKind, PlantSystemConfig, SignalCouplingRule,
     SimulationConfig, SimulationDisturbance, SimulationDisturbanceKind,
 };
+use crate::config::choices::one_of;
 use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoSize};
 use crate::memory::IoArea;
+use crate::simulation::values;
 
 /// The JSON Schema of `simulation.toml`: each table and setting that the runtime accepts, with the
 /// description that it keeps beside the field that it reads the setting into. The language
@@ -152,8 +154,8 @@ struct DisturbanceSection {
     /// When the event happens, in simulation milliseconds from the start. Events at the same
     /// time happen in the order of the file.
     at_ms: u64,
-    /// What the event does: `set` writes `value` to the input `target`, and `fault` faults the
-    /// runtime with `message`. Upper or lower case. Absent: `set`.
+    /// What the event does. The case does not matter. Absent: `set`.
+    #[schemars(extend("oneOf" = one_of(&values::DISTURBANCE_KIND)))]
     kind: Option<String>,
     /// The input that a `set` event writes: a `%I` address, such as `%IX8.0`. Required for
     /// `set`.
@@ -171,8 +173,8 @@ struct PhysicsSection {
     /// Whether the joints move. Absent: `true`. Physics that is off, or has no joint, does not
     /// make the simulation run by itself.
     enabled: Option<bool>,
-    /// The physics engine: only `in_tree_rapier`, the Rapier engine built into the runtime, in
-    /// upper or lower case. Absent: `in_tree_rapier`.
+    /// The physics engine. The case does not matter. Absent: `in_tree_rapier`.
+    #[schemars(extend("oneOf" = one_of(&values::PHYSICS_BACKEND)))]
     backend: Option<String>,
     /// How far the joints advance on each scan, in simulation milliseconds, whatever the time
     /// between scans. At least 1. Absent: `10`.
@@ -190,8 +192,8 @@ struct PhysicsSection {
 struct PhysicsJointSection {
     /// The joint's name, unique among the joints.
     id: String,
-    /// The kind of joint: only `revolute`, a joint that turns about one axis, in upper or lower
-    /// case.
+    /// The kind of joint. The case does not matter.
+    #[schemars(extend("oneOf" = one_of(&values::JOINT_KIND)))]
     kind: String,
     /// The output bit of the program that turns the joint while it is `TRUE`: a `%QX` address,
     /// such as `%QX0.0`.
