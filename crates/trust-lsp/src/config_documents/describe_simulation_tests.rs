@@ -218,9 +218,51 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              the model as it is.",
         ])
     );
-    assert_eq!(hover(&["plants", "actuator", "minimum"]), None);
     assert_eq!(hover(&["plants", "uncertainties", "generator"]), None);
-    assert_eq!(hover(&["plants", "validity", "out_of_range"]), None);
+}
+
+/// The keys of a plant's actuator, in `[plants.actuator]` and in each entry of
+/// `[[plants.actuators]]`, and of its validity range are named below the plant, with their
+/// descriptions. Wrong behaviour caught: an actuator or validity key without a hover, an entry of
+/// `[[plants.actuators]]` not named as an entry of the list, or a range shown as a single number.
+#[test]
+fn a_plants_actuator_and_validity_range_are_named_below_the_plant() {
+    assert_eq!(
+        hover(&["plants", "actuator", "minimum"]),
+        shows(&[
+            "**`plants[].actuator.minimum`** · number · optional",
+            "The lowest value that the actuator applies: a finite number, not above `maximum`, to \
+             which a lower command is raised. An `on-off` actuator needs it, as its off level. \
+             Absent: no lower limit.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "actuators", "kind"]),
+        shows(&[
+            "**`plants[].actuators[].kind`** · text · optional",
+            "`\"continuous\"` follows the command; `\"on-off\"` switches between `minimum` and \
+             `maximum`: a command at or above their midpoint asks for `maximum` and a lower one \
+             for `minimum`, and the actuator changes level only after it has held `maximum` for \
+             `minimum_on_s` or `minimum` for `minimum_off_s`. Absent: `\"continuous\"`.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "validity", "output_minimum"]),
+        shows(&[
+            "**`plants[].validity.output_minimum`** · list of numbers · optional",
+            "The lowest output of the model, one finite number for each feedback target, checked \
+             after any `process_output` uncertainty and before any sensor bias, `measurement` \
+             uncertainty and `output_scale`. Needs `output_maximum`. Absent: no output range.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "validity", "out_of_range"]),
+        shows(&[
+            "**`plants[].validity.out_of_range`** · text · optional",
+            "What a value outside a range does: only `\"fault\"`, which faults the plant with the \
+             range, the channel and the value, and undoes the step. Absent: `\"fault\"`.",
+        ])
+    );
 }
 
 /// A plant event's `kind` is required, and its hover says what each kind does and which other

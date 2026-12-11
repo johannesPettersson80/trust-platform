@@ -1,5 +1,6 @@
 //! Physical command-path effects applied before a plant model.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::error::RuntimeError;
@@ -21,21 +22,61 @@ pub(super) struct ActuatorConfig {
     minimum_off_s: f64,
 }
 
-#[derive(Debug, Default, Deserialize)]
+/// `[plants.actuator]`, or one entry of `[[plants.actuators]]`: the device between a command and
+/// the model's input, such as a valve, a drive or a heater (specification 46 §3.4 and §8). It
+/// works in the model's units, on the command after `input_scale` and `input_offset`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ActuatorSection {
+    /// The lowest value that the actuator applies: a finite number, not above `maximum`, to which
+    /// a lower command is raised. An `on-off` actuator needs it, as its off level. Absent: no
+    /// lower limit.
     minimum: Option<f64>,
+    /// The highest value that the actuator applies: a finite number, not below `minimum`, to which
+    /// a higher command is lowered. An `on-off` actuator needs it, as its on level. Absent: no
+    /// upper limit.
     maximum: Option<f64>,
+    /// How fast the actuator may rise, in the model's units per second: at least 0, where 0 keeps
+    /// it from rising. Absent: no limit.
     rate_up_per_s: Option<f64>,
+    /// How fast the actuator may fall, in the model's units per second: at least 0, where 0 keeps
+    /// it from falling. Absent: no limit.
     rate_down_per_s: Option<f64>,
+    /// The change of the command that the actuator ignores: while the command is no more than
+    /// this away from the last command that the actuator took, it keeps that one. At least 0.
+    /// Absent: `0`.
     deadband: Option<f64>,
+    /// Static friction: the actuator holds its position while the command is no more than this
+    /// away from it, then breaks away and moves to the command, where it sticks again. At least
+    /// 0, where 0 is no friction. Absent: `0`.
     stiction_band: Option<f64>,
+    /// How far the actuator jumps toward the command in the step in which it breaks away from its
+    /// static friction (`stiction_band`), never past the command: at least 0 and at most
+    /// `stiction_band`. Absent: `0`.
     slip_jump: Option<f64>,
+    /// The installed characteristic from the actuator's position z, from 0 at `minimum` to 1 at
+    /// `maximum`, to the value it applies, `minimum` + (`maximum` − `minimum`) × z^exponent:
+    /// above 0, where 1 is linear, above 1 applies less at a small opening, and below 1 opens
+    /// quickly. Any value but 1 needs a finite `minimum` below a finite `maximum`. Absent: `1`.
     characteristic_exponent: Option<f64>,
+    /// The time constant of the actuator's lag, in seconds: its position follows the rate-limited
+    /// command as a first-order lag. At least 0, where 0 is no lag. Absent: `0`.
     lag_s: Option<f64>,
+    /// Where the actuator starts: a finite number within `minimum` and `maximum`, and for an
+    /// `on-off` actuator one of the two. Absent: the command's `initial_input`.
     initial_applied: Option<f64>,
+    /// `"continuous"` follows the command; `"on-off"` switches between `minimum` and `maximum`:
+    /// a command at or above their midpoint asks for `maximum` and a lower one for `minimum`, and
+    /// the actuator changes level only after it has held `maximum` for `minimum_on_s` or
+    /// `minimum` for `minimum_off_s`. Absent: `"continuous"`.
     kind: Option<String>,
+    /// For an `on-off` actuator, the least time in seconds that it stays at `maximum`, from its
+    /// switch there or from the start, before it may switch to `minimum`, such as a compressor's
+    /// least run time: at least 0. A `continuous` actuator takes only 0. Absent: `0`.
     minimum_on_s: Option<f64>,
+    /// For an `on-off` actuator, the least time in seconds that it stays at `minimum`, from its
+    /// switch there or from the start, before it may switch to `maximum`, such as a compressor's
+    /// restart delay: at least 0. A `continuous` actuator takes only 0. Absent: `0`.
     minimum_off_s: Option<f64>,
 }
 
@@ -72,15 +113,19 @@ impl ActuatorSection {
         if minimum > maximum {
             return invalid("plants.actuator.minimum must not exceed maximum");
         }
+        // An absent bound reads as `f64::MIN` or `f64::MAX`, which are finite: a characteristic and
+        // the on-off levels need both bounds given and a finite span between them.
+        let bounded = self.minimum.is_some()
+            && self.maximum.is_some()
+            && minimum < maximum
+            && (maximum - minimum).is_finite();
         if slip_jump > stiction_band {
             return invalid("plants.actuator.slip_jump must not exceed stiction_band");
         }
         if characteristic_exponent <= 0.0 {
             return invalid("plants.actuator.characteristic_exponent must be > 0");
         }
-        if characteristic_exponent != 1.0
-            && (!minimum.is_finite() || !maximum.is_finite() || minimum == maximum)
-        {
+        if characteristic_exponent != 1.0 && !bounded {
             return invalid(
                 "plants.actuator non-linear characteristic requires finite minimum < maximum",
             );
@@ -101,11 +146,7 @@ impl ActuatorSection {
             "plants.actuator.minimum_off_s",
             self.minimum_off_s.unwrap_or(0.0),
         )?;
-        if switching
-            && (minimum >= maximum
-                || !(maximum - minimum).is_finite()
-                || (initial_applied != minimum && initial_applied != maximum))
-        {
+        if switching && (!bounded || (initial_applied != minimum && initial_applied != maximum)) {
             return invalid(
                 "on-off actuator requires distinct finite levels and an initial applied level",
             );
@@ -339,3 +380,7 @@ pub(super) fn configured_actuators(
         .map(|(section, initial)| section.into_config(*initial))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "actuator_tests.rs"]
+mod actuator_tests;

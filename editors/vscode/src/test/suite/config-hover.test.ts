@@ -175,4 +175,29 @@ suite("Configuration file hover (VS Code)", function () {
     );
     assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
   });
+
+  test("hovering a key of a plant's per-command actuator in simulation.toml names it below the plant", async () => {
+    const actuators = vscode.Uri.joinPath(folder, "actuators");
+    await vscode.workspace.fs.createDirectory(actuators);
+    const uri = vscode.Uri.joinPath(actuators, "simulation.toml");
+    const text =
+      '[[plants]]\nid = "mixer"\nmodel = "state_space"\ncommand_sources = ["%QL0", "%QL8"]\n' +
+      'feedback_targets = ["%IL0"]\nactuators = [{ kind = "on-off", minimum = 0.0, maximum = 1.0 }, {}]\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "plants[].actuators[].kind";
+    const texts = await waitForHover(uri, new vscode.Position(5, 16), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`plants[].actuators[].kind`** · text · optional"),
+      `Expected the key's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes('`"on-off"` switches between `minimum` and `maximum`'),
+      `Expected what the actuator's kind does: ${hover}`
+    );
+    assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
+  });
 });

@@ -2938,8 +2938,9 @@ that its easier to read them".)
     of a list's entries, such as an `ethercat` module's `model` or a `can`
     receive's `id`; `simulated` and `loopback` take none.
   - In `simulation.toml`, a plant's settings have a hover, also its
-    parameters, each naming the models that take it, and a plant event's; a
-    key inside a plant's actuator, uncertainty or validity table has none yet.
+    parameters, each naming the models that take it, its actuator's and its
+    validity range's, and a plant event's; a key inside a plant's uncertainty
+    table has none yet.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.
