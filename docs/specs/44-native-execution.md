@@ -253,7 +253,11 @@ so the module runs on an ARMv7-A CPU that has them, as each one with NEON does: 
 A15 and A17, and the A9 with NEON. A CPU with only 16 of them (VFPv3-D16), such as NVIDIA's Tegra 2
 or Marvell's Armada 370, runs no truST, whose own programs are built for the same target:
 `trust-runtime` started on one ends at once with an error that names the missing registers, which
-Linux lists as the CPU feature `vfpd32`, rather than at the first instruction that uses them.
+Linux lists as the CPU feature `vfpd32`, rather than at the first instruction that uses them. It
+ends with status 1 where Linux lists the CPU's VFP as `vfpv3d16` (`HWCAP_VFPv3D16`, bit 14 of
+`AT_HWCAP` in the auxiliary vector), which the kernel gives a VFPv3 or VFPv4 with 16 registers and
+one with 32 never has; it starts where Linux names neither, as a kernel older than `vfpd32` (bit 19)
+does for 32 registers, or where the auxiliary vector cannot be read.
 Its interface is `extern "C"`, on this target the ARM procedure call standard's variant that
 passes floating-point values in VFP registers; its addresses take 4 bytes, as the chips' do; and
 its 64-bit atomic operations are the CPU's own exclusive pair of instructions (`LDREXD`,
@@ -1766,7 +1770,8 @@ ARM CPU's instruction cache does not see what was written through its data cache
 line and invalidation of each instruction cache line by address; and on 32-bit ARM Linux, whose
 CPU runs those instructions for the operating system only, Linux's system call `cacheflush` over
 the copy. Without it a module mapped where another
-ran can run the other's instructions.
+ran can run the other's instructions. A failed `cacheflush` fails the module's load with Linux's
+error, as a failed mapping does.
 The releases' macOS tools are not notarized; a notarized build would map with `MAP_JIT` under the
 `allow-jit` entitlement. The copy's placement keeps
 `RODATA` at its fixed distance after `CODE` (§5.3). Position independence makes any placement
@@ -2420,6 +2425,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review); such a chip does none of the work on an online change's signature between scans. |
 | 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set and the target's own baseline (VFPv3, no NEON instruction, no integer divide instruction), which runs on an ARMv7-A CPU with the 32 double-precision registers of VFPv3-D32, as every one with NEON has, since the target's `core` and `compiler_builtins` use them; `trust-runtime` ends at its start, naming them, on a CPU without them; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; its call relocation `R_ARM_CALL` in §8.5; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
 | 0.66 | 11 December 2026 | §4.6: the sizes of the toolchain bundle with the ARMv7 module target, measured on a linux-x64 bundle and added to each platform's bundle of 0.45.0: the bundle file about 185 to 240 MB and the installed bundle about 605 to 740 MB, where 0.45.0's were 168 to 223 MB and 545 to 677 MB (this section gave 195 to 225 MB and 680 MB). |
+| 0.67 | 11 December 2026 | §4.4: how `trust-runtime` knows an ARMv7 CPU with 16 double-precision registers, by Linux's `vfpv3d16` (`HWCAP_VFPv3D16`, bit 14), and that it starts where Linux names neither that nor `vfpd32`, as a kernel older than `vfpd32` does; §10.3: a failed `cacheflush` fails the module's load with Linux's error. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
