@@ -826,6 +826,50 @@ Validation constraints:
 | always | `config_path`, when given, must not be blank | `config_path = "opcua_client.toml"` |
 | always | `poll_interval_ms >= 10` | `poll_interval_ms = 250` |
 
+### `[runtime.sockets]`
+
+This optional section lists what the program's socket blocks may reach, such as the Comm
+library's `TcpClient`. Anything else is refused, and an absent or empty list allows nothing. The
+TCP client needs only `connect`.
+
+```toml
+[runtime.sockets]
+connect = ["10.0.0.5:44818", "10.0.1.0/24:102", "plc7.plant.local:48898", "10.0.1.255:2222"]
+listen = [2000, "192.168.10.5:2222"]
+```
+
+Accepted keys:
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `connect` | array of strings | `[]` | The hosts and ports a block may connect or send to, each `<host>:<port>`. The host is an IPv4 address, a network given as its first address and a prefix length (`10.0.1.0/24`; `0.0.0.0/0` is every address), or a host name. |
+| `listen` | array of ports and strings | `[]` | The local ports a block may listen or receive on. A port alone allows it on every interface; `<address>:<port>` allows it only on the interface with that address. |
+
+What the entries allow:
+
+- A host-name entry allows that name as a block gives it, in any case, whatever addresses it
+  resolves to.
+- An address or a network entry allows its addresses, whether a block gives the address or a name
+  that resolves to it. The runtime resolves a name only when no name entry allows it and an
+  address or a network entry names the same port.
+- A broadcast goes only to an address that an address entry names. A network entry allows
+  neither `255.255.255.255` nor its own broadcast address.
+- A block whose host and port no entry allows fails with `NotAllowed`, and its `LastError` names
+  the entry to add.
+
+Validation constraints:
+
+| Condition | Requirement | Example |
+| --- | --- | --- |
+| every entry | a port from 1 to 65,535 | `"10.0.1.7:102"` |
+| a network entry | its first address and a prefix length from 0 to 32 | `"10.0.1.0/24:102"` |
+| a host name | labels of letters, digits, hyphens and underscores joined by dots, the last label not all digits | `"plc7.plant.local:48898"` |
+| `connect` | no `0.0.0.0`, and no multicast address or network | `"10.0.1.7:102"`, not `"0.0.0.0:102"` |
+| `listen` | an address of the computer's own: not `0.0.0.0`, `255.255.255.255` or a multicast address | `2000` for every interface |
+
+A malformed entry is refused when `runtime.toml` is read, with the list, the entry and what to
+write instead.
+
 ## Validation Workflow
 
 Use this loop whenever you edit `runtime.toml`:

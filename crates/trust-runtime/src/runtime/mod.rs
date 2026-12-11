@@ -25,6 +25,7 @@ mod openot_telemetry;
 pub mod program_access;
 #[cfg(test)]
 mod safe_state_publish_tests;
+mod socket_subsystem;
 #[cfg(test)]
 mod test_fixtures;
 pub(crate) mod types;

@@ -20,6 +20,10 @@ specification:
 - the 45 seconds in which a dead connection shows (§8 item 6);
 - the entries refused when `runtime.toml` is read, because they would allow nothing or something
   other than they seem to (§3 items 1 and 3);
+- a `VAR_TEMP` given as a buffer faults the program at the call, as it does for any function
+  block's in-out variable, so `NoBuffer` is left for a reference that fails a check for another
+  reason (§4 item 5);
+- the shortest `Timeout` and `RetryTime` the runtime takes, 1 ms and 100 ms (§4 item 1);
 - the Admin role for changing what a program may reach (§3 item 5).
 
 They are built in this order, each step its own pull request with its part of the guide and its
@@ -183,6 +187,9 @@ listen = [2000, "192.168.10.5:2222"]
    - An attempt that has not connected within `Timeout` fails. After a failed attempt or a lost
      connection, the runtime waits `RetryTime` and tries again, for as long as `Enable` stays
      TRUE.
+   - A `Timeout` below 1 ms counts as 1 ms, and a `RetryTime` below 100 ms as 100 ms. So a block
+     whose attempts fail at once, such as one refused by its own computer, tries at most ten
+     times a second.
    - A change of `Host` or `Port` closes the connection and connects to the new address. A send
      in progress then ends with `Aborted` (§7).
    - `Enable` FALSE closes the connection. Bytes already handed to the network still go, and a
@@ -225,10 +232,17 @@ listen = [2000, "192.168.10.5:2222"]
 5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives
    nothing. Its bytes wait, and it reports `NoBuffer` (§7); the same holds for `TxBuffer` and a
    send.
-   - A buffer is out of reach when the program gave a variable that does not keep its value
-     between the scans, such as a function's variable or a `VAR_TEMP`, or gave none.
-   - The runtime reports it only for a block the program has called since the resource started
-     or since an online change.
+   - A program that builds gives buffers the runtime can reach:
+     - every call binds both buffers, as every call of a function block binds its in-out
+       variables; a call without one does not build;
+     - a variable of a program, of a function block instance or of a global list keeps its value
+       between the scans, located at `%I`, `%Q` or `%M` or not;
+     - a function's or a method's variable or a `VAR_TEMP` keeps none, and a call that gives one
+       faults the program with `ReferenceLifetime`, as it does for any function block's in-out
+       variable (specification 44 §7.3).
+   - So `NoBuffer` reports a reference that fails a check of §2 item 5 for another reason, and
+     only for a block the program has called since the resource started or since an online
+     change.
 6. **Online change:** a block that is in the new program at the same path, with the same `Host`
    and `Port`, keeps its connection. The connection of a block that is gone is closed.
    - An online change does not carry an in-out member (specification 44 §12.2). So the block's
@@ -581,8 +595,10 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - `Busy` rises in the call that sees the edge, holds while the send is in progress, and
        `Done` follows once (§4 item 4);
      - the refusals come in their order with their causes and texts: `SendBusy`, `NotConnected`,
-       `NoBuffer` (a `VAR_TEMP` given as the buffer), `TxLengthTooLarge`. A `TxLength` of 0 is
-       done at once (§4 items 4 and 5, §7);
+       `NoBuffer` (a reference the test makes fail a check of §2 item 5), `TxLengthTooLarge`. A
+       `TxLength` of 0 is done at once (§4 items 4 and 5, §7);
+     - a `VAR_TEMP` given as a buffer faults the program with `ReferenceLifetime` at the call
+       (§4 item 5);
      - `Enable` FALSE during a send ends it with `Aborted` (§4 item 1);
    - **Causes:**
      - a computer gives these with their `ErrorID` and text (§7): `NotAllowed`; `CannotResolve`, a

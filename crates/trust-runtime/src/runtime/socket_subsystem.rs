@@ -1,0 +1,460 @@
+//! The program's `Comm.TcpClient` blocks (specification 49 §4). The runtime finds them through the
+//! image's symbol and type tables, as it finds `Comm.Link` blocks, and runs them after the inputs
+//! are read and before the program runs. It reads what the program's calls left, takes what each
+//! connection did and the send requests, and writes the outputs and the received bytes into each
+//! block the program called since the last write. It reaches a block's buffers through the
+//! references of its in-out members, after the checks of a dereference (§2 item 5). Each
+//! connection runs on worker threads, so a scan never waits for the network (§10 item 1). A
+//! block's rules are the runtime core's, the same on every runtime (§10 item 3).
+
+mod connection;
+mod os_errors;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustc_hash::FxHashMap;
+use smol_str::SmolStr;
+use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
+use trust_runtime_core::native::memory::Place;
+use trust_runtime_core::sockets::buffer::{self, Buffer, OutOfReach, IN_OUT_SIZE};
+use trust_runtime_core::sockets::cause::{BufferName, Failure, TEXT_LENGTH};
+use trust_runtime_core::sockets::client::{
+    Client, Event, Inputs, LinkState, Order, Outputs, Request,
+};
+use trust_runtime_core::sockets::SocketAllowList;
+
+use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
+
+use self::connection::{Connection, Timing};
+use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
+
+/// The block the runtime runs (§4).
+const CLIENT_BLOCK: &str = "Comm.TcpClient";
+/// Most blocks run.
+const MAX_BLOCKS: usize = 1_000;
+/// The shortest attempt the runtime makes (§4 item 1).
+const SHORTEST_TIMEOUT: Duration = Duration::from_millis(1);
+/// The shortest wait between two attempts, so that a block whose attempts fail at once does not
+/// try a thousand times a second (§4 item 1).
+const SHORTEST_RETRY: Duration = Duration::from_millis(100);
+/// The defaults of `Timeout` and `RetryTime`, in milliseconds (§4).
+const DEFAULT_MILLIS: i64 = 5_000;
+
+/// Where the members of a block that the runtime reads and writes lie, each by its declared name;
+/// a member the block's type lacks is none.
+#[derive(Debug, Clone, Copy)]
+struct Members {
+    enable: Option<Located>,
+    host: Option<Located>,
+    port: Option<Located>,
+    timeout: Option<Located>,
+    retry_time: Option<Located>,
+    rx_buffer: Option<Located>,
+    tx_buffer: Option<Located>,
+    connected: Option<Located>,
+    received: Option<Located>,
+    busy: Option<Located>,
+    done: Option<Located>,
+    error: Option<Located>,
+    error_id: Option<Located>,
+    last_error: Option<Located>,
+    state: Option<Located>,
+    calls: Option<Located>,
+    send_requests: Option<Located>,
+    send_length: Option<Located>,
+}
+
+impl Members {
+    /// The members of the block at `at`, compared without case.
+    fn of<P: ProgramRead + ?Sized>(program: &P, at: &Located) -> Self {
+        let member = |name: &str| program.member(at, name);
+        Self {
+            enable: member("Enable"),
+            host: member("Host"),
+            port: member("Port"),
+            timeout: member("Timeout"),
+            retry_time: member("RetryTime"),
+            rx_buffer: member("RxBuffer"),
+            tx_buffer: member("TxBuffer"),
+            connected: member("Connected"),
+            received: member("Received"),
+            busy: member("Busy"),
+            done: member("Done"),
+            error: member("Error"),
+            error_id: member("ErrorID"),
+            last_error: member("LastError"),
+            state: member("State"),
+            calls: member("Calls"),
+            send_requests: member("SendRequests"),
+            send_length: member("SendLength"),
+        }
+    }
+}
+
+/// A `Comm.TcpClient` of the program: where its members lie in the program it was found in, its
+/// rules' state and its connection.
+struct Block {
+    path: SmolStr,
+    members: Members,
+    /// The enumerations its `State` and its `ErrorID` are of, which a written value names.
+    state_type: Option<SmolStr>,
+    error_type: Option<SmolStr>,
+    client: Client,
+    connection: Option<Connection>,
+    /// The `Timeout` and `RetryTime` its connection was last given.
+    times: Option<(PlcTime, PlcTime)>,
+}
+
+/// The program's `Comm.TcpClient` blocks and what they may reach.
+#[derive(Default)]
+pub(super) struct SocketSubsystem {
+    /// `[runtime.sockets]` (§3).
+    allow: Arc<SocketAllowList>,
+    /// The program the blocks were found in, by its image's header, and whether its types hold the
+    /// block at all.
+    program: Option<(Header, bool)>,
+    blocks: Vec<Block>,
+}
+
+impl SocketSubsystem {
+    /// Takes `allow` for the attempts that follow (§3).
+    pub(super) fn set_allow_list(&mut self, allow: SocketAllowList) {
+        self.allow = Arc::new(allow);
+    }
+
+    /// Closes every connection and forgets the blocks: the resource stopped or restarted, and a
+    /// block connects anew once the program calls it again (§4 item 7).
+    pub(super) fn reset(&mut self) {
+        self.blocks.clear();
+        self.program = None;
+    }
+
+    /// Runs the program's blocks after the inputs are read and before the program runs (§4 item
+    /// 2). A program without the block is skipped.
+    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite) {
+        if !self.find_blocks(&*program) {
+            return;
+        }
+        for block in &mut self.blocks {
+            block.run(program, &self.allow);
+        }
+    }
+
+    /// Finds the program's blocks in a program other than the one they were found in: at the
+    /// start, and after an online change, whose places are that program's alone. A block found at
+    /// the same path keeps its connection, and the connection of a block that is gone closes (§4
+    /// item 6). False for a program whose types do not hold the block.
+    fn find_blocks<P: ProgramRead + ?Sized>(&mut self, program: &P) -> bool {
+        let image = program.program_image();
+        let header = *image.header();
+        if let Some((found_in, declares)) = self.program
+            && found_in == header
+        {
+            return declares;
+        }
+        let declares = declares_block(&image);
+        self.program = Some((header, declares));
+        let mut previous: FxHashMap<SmolStr, Block> = std::mem::take(&mut self.blocks)
+            .into_iter()
+            .map(|block| (block.path.clone(), block))
+            .collect();
+        if declares {
+            for (path, at) in blocks_of(program) {
+                let kept = previous.remove(&path);
+                self.blocks.push(Block::new(program, path, &at, kept));
+            }
+        }
+        declares
+    }
+}
+
+impl Block {
+    /// The block at `at`, named `path`, keeping the rules' state and the connection of `kept`, the
+    /// block found at that path in the program before an online change.
+    fn new<P: ProgramRead + ?Sized>(
+        program: &P,
+        path: SmolStr,
+        at: &Located,
+        kept: Option<Block>,
+    ) -> Self {
+        let members = Members::of(program, at);
+        let type_of =
+            |member: Option<Located>| match member.and_then(|at| program.read_at(&at).ok()) {
+                Some(Value::Enum(value)) => Some(value.type_name().clone()),
+                _ => None,
+            };
+        let (client, connection, times) = match kept {
+            Some(block) => {
+                let mut client = block.client;
+                client.program_changed(count(program, members.calls));
+                (client, block.connection, block.times)
+            }
+            None => (Client::default(), None, None),
+        };
+        Self {
+            path,
+            state_type: type_of(members.state),
+            error_type: type_of(members.error_id),
+            members,
+            client,
+            connection,
+            times,
+        }
+    }
+
+    /// One scan of the block (§4): its connection after its inputs, what the connection did, its
+    /// send requests, and the write, when the program called it since the last.
+    fn run(&mut self, program: &mut dyn ProgramWrite, allow: &Arc<SocketAllowList>) {
+        let inputs = self.inputs(&*program);
+        if !self.client.started(&inputs) {
+            return;
+        }
+        let times = self.times(&*program);
+        match self.client.order(&inputs) {
+            Order::Keep => {}
+            Order::Connect { host, port } => {
+                // The connection to the old address closes as the new one starts.
+                self.connection = Some(Connection::open(
+                    &host,
+                    port,
+                    timing(times),
+                    Arc::clone(allow),
+                ));
+                self.times = Some(times);
+            }
+            Order::Close => self.connection = None,
+        }
+        if let Some(connection) = &self.connection {
+            if self.times != Some(times) {
+                connection.set_timing(timing(times));
+                self.times = Some(times);
+            }
+            for event in connection.take_events() {
+                self.client.note(event);
+            }
+        }
+        self.send(program, &inputs);
+        if self.client.called(&inputs) {
+            let received = self.receive(program);
+            let outputs = self.client.write(&inputs, received);
+            self.write(program, &outputs);
+        }
+    }
+
+    /// What the program's calls left in the block (§4 item 1).
+    fn inputs<P: ProgramRead + ?Sized>(&self, program: &P) -> Inputs {
+        let members = &self.members;
+        Inputs {
+            calls: count(program, members.calls),
+            enable: matches!(read(program, members.enable), Some(Value::Bool(true))),
+            host: match read(program, members.host) {
+                Some(Value::String(host)) => host.trim().to_string(),
+                _ => String::new(),
+            },
+            port: match read(program, members.port) {
+                Some(Value::UInt(port)) => port,
+                _ => 0,
+            },
+            requests: count(program, members.send_requests),
+            tx_length: count(program, members.send_length),
+        }
+    }
+
+    /// The block's `Timeout` and `RetryTime` (§4 item 1).
+    fn times<P: ProgramRead + ?Sized>(&self, program: &P) -> (PlcTime, PlcTime) {
+        let time = |member: Option<Located>| match read(program, member) {
+            Some(Value::Time(time)) => time,
+            _ => PlcTime::from_millis(DEFAULT_MILLIS),
+        };
+        (time(self.members.timeout), time(self.members.retry_time))
+    }
+
+    /// Takes the block's send requests in their order, each checked as §4 item 4 says, and hands
+    /// those that pass to the connection, their bytes read from `TxBuffer` now.
+    fn send(&mut self, program: &mut dyn ProgramWrite, inputs: &Inputs) {
+        loop {
+            let mut found = None;
+            let tx = self.members.tx_buffer;
+            let request = self.client.take_request(inputs, || {
+                let buffer = buffer_at(&*program, tx)?;
+                found = Some(buffer);
+                Ok(buffer.len)
+            });
+            let Some(request) = request else {
+                return;
+            };
+            let (Request::Send { id, len }, Some(buffer)) = (request, found) else {
+                continue;
+            };
+            let mut bytes = vec![0u8; len];
+            match &self.connection {
+                Some(connection) if program.read_bytes(buffer.area, buffer.offset, &mut bytes) => {
+                    connection.send(id, bytes);
+                }
+                _ => self.client.note(Event::SendFailed(
+                    id,
+                    Failure::no_buffer(BufferName::Tx, OutOfReach::OutsideArea.why()),
+                )),
+            }
+        }
+    }
+
+    /// Writes the bytes that arrived into `RxBuffer`, as many as it holds, from its first element:
+    /// how many (§4 item 3). A buffer out of reach receives nothing, and its bytes wait (§4 item
+    /// 5).
+    fn receive(&mut self, program: &mut dyn ProgramWrite) -> u32 {
+        let Some(connection) = &self.connection else {
+            return 0;
+        };
+        let buffer = match buffer_at(&*program, self.members.rx_buffer) {
+            Ok(buffer) => buffer,
+            Err(why) => {
+                self.client.rx_out_of_reach(why);
+                return 0;
+            }
+        };
+        let count = connection.receive(buffer.len, |bytes| {
+            program.write_bytes(buffer.area, buffer.offset, bytes)
+        });
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Writes `outputs` into the block's outputs, through the runtime's checks.
+    fn write(&self, program: &mut dyn ProgramWrite, outputs: &Outputs) {
+        let members = &self.members;
+        write(program, members.connected, Value::Bool(outputs.connected));
+        write(program, members.received, Value::UDInt(outputs.received));
+        write(program, members.busy, Value::Bool(outputs.busy));
+        write(program, members.done, Value::Bool(outputs.done));
+        write(program, members.error, Value::Bool(outputs.error));
+        if let Some(type_name) = &self.error_type {
+            let cause = outputs.error_id;
+            write(
+                program,
+                members.error_id,
+                enumerated(type_name, cause.name(), cause.value()),
+            );
+        }
+        let text: String = outputs.last_error.chars().take(TEXT_LENGTH).collect();
+        write(
+            program,
+            members.last_error,
+            Value::String(SmolStr::new(text)),
+        );
+        if let Some(type_name) = &self.state_type {
+            let (name, value) = state_of(outputs.state);
+            write(program, members.state, enumerated(type_name, name, value));
+        }
+    }
+}
+
+/// The timing of a block's attempts from its `Timeout` and its `RetryTime`, each at least the
+/// shortest the runtime takes (§4 item 1).
+fn timing((timeout, retry): (PlcTime, PlcTime)) -> Timing {
+    let length =
+        |time: PlcTime| u64::try_from(time.as_nanos()).map_or(Duration::ZERO, Duration::from_nanos);
+    Timing {
+        timeout: length(timeout).max(SHORTEST_TIMEOUT),
+        timeout_text: format_user_value(&Value::Time(timeout)),
+        retry: length(retry).max(SHORTEST_RETRY),
+    }
+}
+
+/// A link state's name and value in `Comm.LinkState` (specification 42 §3).
+fn state_of(state: LinkState) -> (&'static str, i64) {
+    match state {
+        LinkState::Connecting => ("Connecting", 1),
+        LinkState::Connected => ("Connected", 2),
+        LinkState::Failed => ("Failed", 4),
+        LinkState::Disabled => ("Disabled", 5),
+    }
+}
+
+/// The value `name`, `value` of the enumeration `type_name`.
+fn enumerated(type_name: &SmolStr, name: &str, value: i64) -> Value {
+    Value::Enum(Box::new(EnumValue::from_canonical_parts(
+        type_name.clone(),
+        SmolStr::new(name),
+        value,
+    )))
+}
+
+/// The buffer the in-out member at `member` names, after the checks of a dereference (§2 item 5).
+fn buffer_at<P: ProgramRead + ?Sized>(
+    program: &P,
+    member: Option<Located>,
+) -> Result<Buffer, OutOfReach> {
+    let Some(Located {
+        place: Place::Area { area, offset },
+        ..
+    }) = member
+    else {
+        return Err(OutOfReach::Null);
+    };
+    let mut bytes = [0u8; IN_OUT_SIZE];
+    let offset = usize::try_from(offset).map_err(|_| OutOfReach::Null)?;
+    if !program.read_bytes(area, offset, &mut bytes) {
+        return Err(OutOfReach::Null);
+    }
+    buffer::buffer(&bytes, |found| {
+        // The whole extent lies inside the area when its last element does.
+        let mut last = [0u8; 1];
+        match found.len {
+            0 => program.read_bytes(found.area, found.offset, &mut []),
+            len => program.read_bytes(found.area, found.offset + (len - 1), &mut last),
+        }
+    })
+}
+
+/// Whether the program's types hold the block: a program without the Comm library is not
+/// searched.
+fn declares_block(image: &Image<'_>) -> bool {
+    image.table::<TypeRecord>().is_ok_and(|types| {
+        types.iter().any(|record| {
+            record.kind == type_kind::FUNCTION_BLOCK
+                && image
+                    .string(record.name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(CLIENT_BLOCK))
+        })
+    })
+}
+
+/// Every instance of the block or of a block derived from it, at any depth of the program, with
+/// its path, in declaration order, at most [`MAX_BLOCKS`]; a block's own members are not searched.
+fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located)> {
+    let mut found = Vec::new();
+    program.instances(&mut |path, at| {
+        if !program.is_a(&at, CLIENT_BLOCK) {
+            return Walk::Descend;
+        }
+        found.push((SmolStr::new(path), at));
+        if found.len() >= MAX_BLOCKS {
+            Walk::Stop
+        } else {
+            Walk::Skip
+        }
+    });
+    found
+}
+
+/// The value at the member `at`, when the block has it and it reads.
+fn read<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> Option<Value> {
+    program.read_at(&at?).ok()
+}
+
+/// The count at the member `at`; 0 when it does not read as one.
+fn count<P: ProgramRead + ?Sized>(program: &P, at: Option<Located>) -> u32 {
+    match read(program, at) {
+        Some(Value::UDInt(count)) => count,
+        _ => 0,
+    }
+}
+
+/// Writes a member the block declares through the runtime's checks. A member the runtime refuses
+/// keeps its value; the block shows the rest.
+fn write(program: &mut dyn ProgramWrite, at: Option<Located>, value: Value) {
+    if let Some(at) = at {
+        let _ = program.write_at(&at, &value);
+    }
+}

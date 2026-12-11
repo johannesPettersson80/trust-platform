@@ -259,6 +259,15 @@ pub trait CompiledVariables {
         false
     }
 
+    /// Writes `data` at `offset` of area `id` (specification 44 §7.1), all of it or, outside the
+    /// area, none: the bytes a socket block received, into the buffer the block's in-out
+    /// reference names once it passed a dereference's checks (specification 49 §2 item 5). The
+    /// default, a program without areas, writes nothing and gives false.
+    fn write_area_bytes(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
+        let _ = (id, offset, data);
+        false
+    }
+
     /// The path the debugger names the variable `name` names by, whatever form `name` takes: the
     /// display name of the symbol whose variable holds it, then the names of the members and the
     /// indices of the elements down to it ([`path_of`]), so that `main.pumps[2].speed` is
@@ -406,6 +415,10 @@ impl<M: ProgramMemory + ?Sized> CompiledVariables for M {
 
     fn read_area_bytes(&self, id: u8, offset: usize, out: &mut [u8]) -> bool {
         self.read_area(id, offset, out)
+    }
+
+    fn write_area_bytes(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
+        self.write_area(id, offset, data)
     }
 
     fn display_path(&self, name: &str) -> Option<alloc::string::String> {

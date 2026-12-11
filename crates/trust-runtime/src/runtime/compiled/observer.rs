@@ -21,6 +21,7 @@ use super::super::io_subsystem::IoDriverEntry;
 use super::super::link_subsystem::{LinkSources, LinkSubsystem};
 use super::super::metrics_subsystem::MetricsSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
+use super::super::socket_subsystem::SocketSubsystem;
 use super::process_io::lock_drivers;
 use super::tags::{apply_input_tags, capture_output_tags, ExtraImages, TagLink};
 use super::CompiledDebugger;
@@ -72,6 +73,8 @@ pub(super) struct HostedCompiledScan<'a> {
     pub(super) physical_target: bool,
     /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42).
     pub(super) links: &'a mut LinkSubsystem,
+    /// The program's `Comm.TcpClient` blocks (specification 49).
+    pub(super) sockets: &'a mut SocketSubsystem,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
     /// The bytes of the input image, the MQTT tags' included, which a link's test reads into.
     pub(super) input_len: usize,
@@ -362,6 +365,9 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 apply_input_tags(self.tags, self.extra, variables)?;
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
+                // The program's `Comm.TcpClient` blocks take what their connections did and the
+                // bytes that arrived before the program runs (specification 49, §4 item 2).
+                self.sockets.apply(&mut Access(variables));
                 // The program's `Comm.Link` blocks show their links before the program runs
                 // (specification 42, §4).
                 self.links.apply_link_states(

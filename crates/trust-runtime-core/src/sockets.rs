@@ -9,6 +9,10 @@ use core::fmt;
 use core::net::Ipv4Addr;
 use core::str::FromStr;
 
+pub mod buffer;
+pub mod cause;
+pub mod client;
+
 /// The host of a `connect` entry (§3 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectHost {
@@ -161,6 +165,20 @@ pub enum NameCheck {
     Refused,
 }
 
+/// How an address fares against `connect` (§3 item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressCheck {
+    /// An entry allows it.
+    Allowed,
+    /// No entry names it.
+    NotListed,
+    /// It is `255.255.255.255`, or the broadcast address of a network an entry names, and no
+    /// address entry names it.
+    Broadcast,
+    /// It is `0.0.0.0` or a multicast address, which no entry allows.
+    NoDestination,
+}
+
 /// What a program's blocks may reach: the `connect` and `listen` lists (§3).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SocketAllowList {
@@ -216,21 +234,38 @@ impl SocketAllowList {
     ///   addresses or more, its own last address, which is its broadcast address;
     /// - a multicast address, and `0.0.0.0`, which is no destination, are never allowed.
     pub fn allows_address(&self, address: Ipv4Addr, port: u16) -> bool {
+        self.check_address(address, port) == AddressCheck::Allowed
+    }
+
+    /// How `address` fares at `port`, by the rules of [`allows_address`](Self::allows_address),
+    /// and why it is refused, which the refusal's text says (§7).
+    pub fn check_address(&self, address: Ipv4Addr, port: u16) -> AddressCheck {
         if !is_destination(address) {
-            return false;
+            return AddressCheck::NoDestination;
         }
-        self.connect
-            .iter()
-            .filter(|entry| entry.port == port)
-            .any(|entry| match entry.host {
-                ConnectHost::Address(allowed) => allowed == address,
-                ConnectHost::Network { first, prefix } => {
-                    in_network(address, first, prefix)
-                        && !address.is_broadcast()
-                        && !(prefix <= 30 && address == last_address(first, prefix))
+        let mut broadcast = address.is_broadcast();
+        for entry in self.connect.iter().filter(|entry| entry.port == port) {
+            match entry.host {
+                ConnectHost::Address(allowed) if allowed == address => {
+                    return AddressCheck::Allowed;
                 }
-                ConnectHost::Name(_) => false,
-            })
+                ConnectHost::Network { first, prefix } if in_network(address, first, prefix) => {
+                    if address.is_broadcast()
+                        || (prefix <= 30 && address == last_address(first, prefix))
+                    {
+                        broadcast = true;
+                    } else {
+                        return AddressCheck::Allowed;
+                    }
+                }
+                ConnectHost::Address(_) | ConnectHost::Network { .. } | ConnectHost::Name(_) => {}
+            }
+        }
+        if broadcast {
+            AddressCheck::Broadcast
+        } else {
+            AddressCheck::NotListed
+        }
     }
 
     /// Whether a block may reach `address`, which a name resolved to, at `port`, as `check` found

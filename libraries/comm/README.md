@@ -6,8 +6,16 @@ runtime fills its outputs at the start of every scan. The contract is
 [specification 42](../../docs/specs/42-communication-links.md); the manual is the
 [Comm library guide](../../docs/guides/COMM_LIBRARY_GUIDE.md).
 
-The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, and the enum
-`Comm.LinkState`. The library ships the link faceplate and its pair under `hmi/`.
+The program opens TCP connections of its own with `Comm.TcpClient`. The block connects to a
+host and a port that the runtime's `[runtime.sockets]` list in `runtime.toml` allows. It sends the
+bytes of one `ARRAY[*] OF BYTE` and receives into another, and it says why a connection failed in
+`ErrorID`, a `Comm.SocketError`, and in `LastError`. The runtime runs each connection on worker
+threads, so a scan never waits for the network. The contract is
+[specification 49](../../docs/specs/49-tcp-and-udp.md).
+
+The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,
+the block `Comm.TcpClient` and the enum `Comm.SocketError`. The library ships the link faceplate and
+its pair under `hmi/`.
 
 Add the package, and the Alarm library it uses, to a project's `trust-lsp.toml`:
 

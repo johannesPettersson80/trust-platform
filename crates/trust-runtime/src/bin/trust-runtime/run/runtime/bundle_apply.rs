@@ -1,7 +1,8 @@
 /// Applies the runtime-level services of `bundle` to its program (specification 44 §8.8): the
 /// watchdog and fault policies, the safe outputs, the `io.toml` drivers with their MQTT tag
 /// mappings, the retain file, the ADS and OPC UA clients and the OpenOT telemetry, each reaching the
-/// program's variables by name through its symbol table (§13.3).
+/// program's variables by name through its symbol table (§13.3), and what the program's socket
+/// blocks may reach (specification 49 §3).
 fn apply_bundle_services(
     program: &mut trust_runtime::CompiledRuntime,
     bundle: &RuntimeBundle,
@@ -14,6 +15,7 @@ fn apply_bundle_services(
     }
     program.set_watchdog_policy(bundle.runtime.watchdog);
     program.set_fault_policy(bundle.runtime.fault_policy);
+    program.set_socket_allow_list(bundle.runtime.sockets.clone());
     program.configure_openot_telemetry(&bundle.runtime.openot, Some(&bundle.root))?;
 
     // The safe outputs, then each enabled driver after the others under its link, an MQTT driver

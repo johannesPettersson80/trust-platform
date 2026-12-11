@@ -8,6 +8,10 @@ equipment safely when a link fails, and the operator opens the link faceplate to
 failed, since when and why. The contract is specification 42,
 `docs/specs/42-communication-links.md`.
 
+The library also gives the program TCP connections of its own: `TcpClient` connects to a device or
+a server and exchanges bytes with it (see [TCP Client](#tcp-client); specification 49,
+`docs/specs/49-tcp-and-udp.md`).
+
 ## Package Setup
 
 ```toml
@@ -47,6 +51,7 @@ A link's name is the identity Devices & Connections uses:
 | Block | Use | Faceplate | Symbol |
 | --- | --- | --- | --- |
 | `Link` | the state of one link, filled by the runtime, with its alarm | link | network-link |
+| `TcpClient` | a TCP connection of the program's own, to a host and a port | none | none |
 
 ## Common Types
 
@@ -131,6 +136,109 @@ path = "Main.RemoteIo.Reset"
 role = "engineer"
 ```
 
+## TCP Client
+
+`TcpClient` opens a TCP connection of the program's own, to a device or a server that speaks its
+protocol over TCP, and exchanges bytes with it. The runtime connects, sends and receives on worker
+threads, so a scan never waits for the network.
+
+The runtime connects only where `runtime.toml` allows it. `[runtime.sockets]` lists each host and
+port, a network as `<address>/<prefix>:<port>`, or a name:
+
+```toml
+[runtime.sockets]
+connect = ["10.0.1.7:4001", "10.0.2.0/24:502", "plc7.plant.local:48898"]
+```
+
+A block whose `Host` and `Port` the list does not allow fails with `NotAllowed`, and its
+`LastError` names the entry to add.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Enable` | input | holds the connection while TRUE; FALSE closes it |
+| `Host` | input | the peer's IPv4 address or name |
+| `Port` | input | the peer's port |
+| `Timeout` | input | how long an attempt to connect may take, `T#5s` by default |
+| `RetryTime` | input | how long the block waits after a failed attempt or a lost connection, `T#5s` by default |
+| `TxLength` | input | how many bytes of `TxBuffer` a send sends, from its first element |
+| `Send` | input | a rising edge starts a send |
+| `RxBuffer` | in-out | the `ARRAY[*] OF BYTE` the received bytes are written into |
+| `TxBuffer` | in-out | the `ARRAY[*] OF BYTE` a send's bytes come from |
+| `Connected` | output | the connection is open |
+| `Received` | output | how many bytes the latest write put into `RxBuffer`, from its first element |
+| `Busy` | output | a send is in progress, from the call that saw the rising edge of `Send` |
+| `Done` | output | the send finished, for one scan |
+| `Error` | output | the latest attempt, send or connection failed |
+| `ErrorID` | output | why, as a `SocketError` |
+| `LastError` | output | why, in words: the peer, the protocol of a well-known port and the operating system's code |
+| `State` | output | `Disabled`, `Connecting`, `Connected`, or `Failed` until it connects again |
+
+How the block works:
+
+- The runtime acts on the inputs as the block's last call left them. It writes the outputs and
+  `RxBuffer` at the start of a scan, and only once the program has called the block since the
+  last write, so no byte is written over before the program has seen it. A block the program does
+  not call keeps its connection, and the bytes that arrive wait.
+- `Received` counts the bytes of the latest write only, so a program that keeps them copies them
+  before the next scan. A message longer than `RxBuffer` arrives over several scans.
+- One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
+- `RxBuffer` and `TxBuffer` are variables that keep their values between the scans: variables of
+  a program, of a function block instance or of a global list. A `VAR_TEMP` given as a buffer
+  faults the program at the call.
+
+`SocketError`, the causes in `ErrorID`:
+
+| Cause | Value | What to check |
+| --- | --- | --- |
+| `None` | 0 | |
+| `NotAllowed` | 1 | the entry of `[runtime.sockets]` that `LastError` names |
+| `CannotResolve` | 2 | the name's spelling; the computer's DNS servers |
+| `Refused` | 3 | nothing listens on that port: whether the device's server is on, and the port |
+| `NoAnswer` | 4 | whether the host is on and the address right; a firewall that drops the connection |
+| `Unreachable` | 5 | the computer's network: the cable, the address and mask, the gateway |
+| `ClosedByPeer` | 6 | the peer's log: its limit of connections, an idle timeout |
+| `ConnectionLost` | 7 | the peer, or a device between, reset the connection |
+| `SendBusy` | 11 | the program waits for `Done` before the next rising edge of `Send` |
+| `NotConnected` | 12 | the program sends only while `Connected` |
+| `TxLengthTooLarge` | 13 | `TxLength`, or the size of `TxBuffer` |
+| `Aborted` | 15 | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `NoBuffer` | 16 | buffers that keep their values between the scans |
+| `Other` | 19 | the operating system's reason, which `LastError` gives |
+
+The TCP client gives none of the other values, `PeerSilent`, `PortInUse`, `PortDenied`,
+`DatagramTooLarge`, `NoFreeSocket` and `NoNetwork`; specification 49 §7 lists them all.
+
+An engineer who knows the brands' blocks finds their job in `TcpClient`: Siemens `TCON` (active)
+with `TSEND` and `TRCV`, CODESYS `TCP_Client` with `TCP_Write` and `TCP_Read`, and TwinCAT
+`FB_SocketConnect` with `FB_SocketSend` and `FB_SocketReceive`. One block holds the connection,
+sends and receives, so no connection handle passes from block to block.
+
+A weighing station asks a scale for its weight when the operator presses `Weigh`, and keeps the
+scale's reply. `runtime.toml` allows the scale with `connect = ["10.0.1.7:4001"]`:
+
+```iecst
+USING Comm;
+
+PROGRAM Weighing
+VAR
+    Scale : TcpClient;
+    Weigh : BOOL;
+    Request : ARRAY[0..2] OF BYTE := [16#53, 16#0D, 16#0A];
+    Reply : ARRAY[0..31] OF BYTE;
+    ReplyLength : UDINT;
+    Fault : STRING[120];
+END_VAR
+    Scale(Enable := TRUE, Host := '10.0.1.7', Port := 4001, TxLength := 3, Send := Weigh,
+          RxBuffer := Reply, TxBuffer := Request);
+    IF Scale.Received > 0 THEN
+        ReplyLength := Scale.Received;
+    END_IF;
+    IF Scale.Error THEN
+        Fault := Scale.LastError;
+    END_IF;
+END_PROGRAM
+```
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:
@@ -195,11 +303,13 @@ cargo test -p trust-runtime --test comm_links
 cargo test -p trust-runtime --test comm_link_actions
 cargo test -p trust-runtime --test comm_faceplates
 cargo test -p trust-runtime --test comm_guide
+cargo test -p trust-runtime --test tcp_client
 cargo test -p trust-runtime --lib link_subsystem
 ```
 
 `comm_links` drives a link through its states and checks an unknown name, a disabled driver and
 the alarm; `comm_link_actions` switches a driver's link off and on, tests it and checks its
 counters, their reset and its response time against a simulated device; `comm_faceplates` checks the pair and the faceplate against the library; `comm_guide`
-compiles and runs every example of this guide; the unit tests map every state of ADS and OPC UA
-client connections.
+compiles and runs every example of this guide; `tcp_client` runs the TCP client against servers
+the test starts (the exchange, the sends and their refusals, each cause, the retry, and this
+guide's weighing example); the unit tests map every state of ADS and OPC UA client connections.

@@ -1,7 +1,8 @@
 //! The protocol clients of a compiled program on a computer (specification 11's ADS and OPC UA
 //! clients, the OpenOT telemetry; specification 44 §13.3): their points bind the program's globals
 //! by name, and their samples and outputs cross at the boundaries of its scan, as they do for the
-//! bytecode engine; the telemetry reads its producers by their full names after the scan.
+//! bytecode engine; the telemetry reads its producers by their full names after the scan. The
+//! program's own socket blocks reach what `[runtime.sockets]` allows (specification 49).
 
 use trust_runtime_core::native::variables::CompiledVariables;
 
@@ -140,5 +141,18 @@ impl CompiledRuntime {
         self.opcua_client
             .add_connection(connection.clone(), bridge, Some(worker));
         Ok(())
+    }
+
+    /// Takes `allow`, `[runtime.sockets]`, as what the program's socket blocks may reach from
+    /// their next attempt on (specification 49 §3).
+    pub fn set_socket_allow_list(&mut self, allow: trust_runtime_core::sockets::SocketAllowList) {
+        self.sockets.set_allow_list(allow);
+    }
+
+    /// Closes the connection of every socket block of the program: the resource stops, and each
+    /// block connects anew once the program runs and calls it again (specification 49 §4 item 7).
+    /// The bytes already handed to the network still go.
+    pub fn close_sockets(&mut self) {
+        self.sockets.reset();
     }
 }
