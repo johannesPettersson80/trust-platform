@@ -198,6 +198,38 @@ asks for `maximum` and a lower one for `minimum`; the actuator switches only
 after it has held its level for `minimum_on_s` or `minimum_off_s`, counted
 from its last switch or from the start.
 
+#### `[[plants.uncertainties]]`
+
+Each entry is one deliberate deviation from the plant's ideal model: noise,
+drift, quantisation, a dropout or a changing parameter. Each draws from its own
+random stream, fixed by `[simulation] seed`, the plant's `id` and the entry's
+`id`, so a run replays exactly. Entries at the same target and channel act in
+file order, each on the result of the one before.
+
+| Key | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes | A letter `a`–`z` or `A`–`Z`, then such letters, digits, `_` or `-`; unique within the plant. |
+| `target` | string | yes | `command` (after `input_scale`, before the actuator), `process_input` (what the actuator applies), `state` (after each step), `process_output` (the model's output, before the sensor), `measurement` (before `output_scale`) or `parameter`. |
+| `mode` | string | yes | How the generated value g changes the value v: `add` (v + g), `multiply` (v × g), `replace` (g) or `hold` (the last value before the entry became active; for `process_input`, `process_output` and `measurement`). |
+| `generator` | string | yes | One of the generators below. |
+| `channel` | integer | per target | The command, state or feedback target, from `0`; every target but `parameter` needs it. |
+| `parameter` | string | per target | For `parameter`: a single-number parameter of the model, such as `gain`, or a state-space matrix element, such as `a[0,1]`; checked when the file loads. |
+| `start_s`, `end_s` | float | no | The simulation time from which the entry acts, default `0`, and from which it stops, default never. |
+
+| Generator | Keys | Value |
+| --- | --- | --- |
+| `constant` | `value` | `value` |
+| `pulse` | `value`, `duration_s` (> 0) | `value` for `duration_s` from `start_s` |
+| `sine` | `amplitude`, `frequency_hz` (≥ 0), `phase_rad`, `bias` (`0`) | `bias` + `amplitude` × sin(2π × `frequency_hz` × t + `phase_rad`), t the simulation time |
+| `uniform_white` | `minimum` < `maximum` | an even sample from `minimum` up to `maximum` |
+| `normal_approx_white` | `standard_deviation` (≥ 0), `mean` (`0`) | a nearly normal sample |
+| `colored_noise` | `standard_deviation` (≥ 0), `correlation_time_s` (> 0) | noise correlated over `correlation_time_s` |
+| `random_walk` | `diffusion_per_sqrt_s` (≥ 0), optional `minimum` and `maximum` | a drift whose spread grows with the square root of time |
+| `quantise` | `quantum` (> 0); `replace` only | the value rounded to a multiple of `quantum`, a tie to the even one |
+| `clip` | `minimum` ≤ `maximum`; `replace` only | the value held within the two |
+| `backlash` | `width` (> 0); `process_output` with `replace` only | the output with play of `width` |
+| `dropout` | `rate_per_s` (≥ 0), `duration_s` or `duration_min_s` and `duration_max_s`, `dropout_policy`, `replacement_value`; `measurement` with `replace` only | during a dropout, `hold_last` keeps the last measurement, `replace` gives `replacement_value` and `fault` faults the plant |
+
 #### `[plants.validity]`
 
 The ranges in which the plant's model holds, in model units. A value outside

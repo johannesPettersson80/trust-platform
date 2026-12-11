@@ -731,6 +731,15 @@ impl PlantSection {
             .collect::<Result<Vec<_>, _>>()?;
         for uncertainty in &uncertainties {
             uncertainty.validate_channel(command_count, state.len(), feedback_count)?;
+            if let Some(parameter) = uncertainty.parameter()
+                && !model_supports_parameter(&model, parameter)
+            {
+                return invalid(format!(
+                    "plant '{}' uncertainty '{}' has no parameter '{parameter}'",
+                    self.id,
+                    uncertainty.id_for_validation()
+                ));
+            }
         }
         let mut uncertainty_ids = std::collections::HashSet::new();
         if uncertainties
