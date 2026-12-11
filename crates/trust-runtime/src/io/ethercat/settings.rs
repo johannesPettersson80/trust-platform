@@ -4,8 +4,10 @@
 //! descriptions follow specification 11 §6.5.
 
 use serde_json::{json, Value};
+use trust_runtime_services::io_drivers::ON_ERROR;
 
 use super::EthercatIoDriver;
+use crate::config::choices::one_of;
 
 /// What a setting of the simulated bus applies to.
 const MOCK: &str = "With `adapter = \"mock\"`";
@@ -29,21 +31,21 @@ impl EthercatIoDriver {
                     "type": "integer",
                     "description": "How long, in milliseconds, a read or a write of the bus may \
                         take: one that takes longer is a failure, which `on_error` handles. 0 is \
-                        read as 1. Absent: 250."
+                        read as 1. Absent: `250`."
                 },
                 "cycle_warn_ms": {
                     "type": "integer",
                     "description": "How long, in milliseconds, a read or a write may take \
                         before the driver's health shows a warning, which the next read or \
-                        write of the same kind within this time ends; 0 is read as 1. Absent: 5."
+                        write of the same kind within this time ends; 0 is read as 1. Absent: `5`."
                 },
                 "on_error": {
                     "type": "string",
-                    "description": "What a failed read or write does, also one past \
-                        `timeout_ms`: `fault` faults the resource, and `warn` (also written \
-                        `warning`) and `ignore` keep it running with the driver's health \
-                        degraded. A bus that cannot be opened or found, or whose process image \
-                        differs in size from that of `modules`, always faults. Absent: `fault`."
+                    "oneOf": one_of(&ON_ERROR),
+                    "description": "What a failed read or write does, also one past `timeout_ms`. \
+                        The case does not matter. A bus that cannot be opened or found, or whose \
+                        process image differs in size from that of `modules`, always faults. \
+                        Absent: `fault`."
                 },
                 "modules": {
                     "type": "array",
@@ -67,7 +69,7 @@ impl EthercatIoDriver {
                     "type": "integer",
                     "description": format!(
                         "{MOCK}, how long, in milliseconds, each read and each write of the \
-                         simulated bus takes, to try `cycle_warn_ms` and `timeout_ms`. Absent: 0."
+                         simulated bus takes, to try `cycle_warn_ms` and `timeout_ms`. Absent: `0`."
                     )
                 },
                 "mock_fail_read": {

@@ -2926,17 +2926,35 @@ that its easier to read them".)
 - Hovering a heading or a setting in `runtime.toml`, `io.toml`,
   `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml`,
   `trust.toml` or the project's settings file, `trust-lsp.toml` (also named
-  `.trust-lsp.toml` or `trustlsp.toml`), shows what it is:
-  - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
-    name, whether the file must have it, and what it is for;
-  - a setting, a key that is bare, quoted or dotted, in a table or an inline
-    table: the setting's full name, the kind of value it takes, whether the file
-    must give it, and what it does. The kinds are text, whole number, number,
-    `true` or `false`, section, a list of one of these, and a table of names
-    and texts, whose names the user chooses, such as the mesh's `subscribe`. A
-    setting that takes more than one kind names each: `simulation.toml`'s
-    `seed` is a whole number or text. A setting that has a default and allowed
-    values states them.
+  `.trust-lsp.toml` or `trustlsp.toml`), shows what it is, in this order
+  (owner, 11 December 2026, checklist G630):
+  1. On the first line, its full name, the kind of value that it takes and
+     whether the file must give it: `` **`runtime.web.auth`** · text · optional ``.
+     A heading, `[runtime.mesh]` or `[[resource.tasks]]`, is a section or a
+     list of sections, and a setting is a key that is bare, quoted or dotted, in
+     a table or an inline table. The kinds are text, whole number, number,
+     `true` or `false`, section, a list of one of these, and a table of names
+     and texts or of names and sections, whose names the user chooses, such as
+     the mesh's `subscribe` or `trust.toml`'s `[services]`. A setting that
+     takes more than one kind names each: `simulation.toml`'s `seed` is a whole
+     number or text.
+  2. What the section is for or what the setting does, without the sentence
+     that says what leaving it out means.
+  3. **Values**, for a setting of fixed choices: one line for each value, in
+     the order of the setting's list, written as the file writes it, `"token"`
+     in quotes and `500000` bare, with what it means and the other spellings that
+     the file accepts for it. A table of names whose values are of fixed
+     choices, such as `trust-lsp.toml`'s `[diagnostics.severity_overrides]`,
+     lists them as **Values of each entry**, and a name in it, such as `W003`,
+     is described by them.
+  4. **Settings**, for a heading: one line for each setting of the section, in
+     the order of their names, with its kind, `required` where the section must
+     give it, its values or else the first sentence of its description, and its
+     default. A list of sections and a table of names of sections list
+     **Settings of each entry**, and the heading of an entry that the user
+     names, `[tasks.Fast]` or `[services.recipe]`, lists its own settings.
+  5. **Default:** what leaving it out means, on a line of its own.
+  6. A link to the file's page of the configuration reference.
   - Hovering one part of a dotted name describes the name up to that part: in
     `[runtime.mesh]`, `runtime` describes `[runtime]`.
   - A setting in an entry of a list of sections, a `[[resource.tasks]]` table
@@ -2982,9 +3000,10 @@ that its easier to read them".)
     dependencies, named below their lists, `libraries[].dependencies[].name`,
     a target's, `[package]`, which a package's own settings file gives, and the
     runtime's own keys, `[build] debug` and `embed_source` and `[signing] key`.
-- Each hover ends with a link to the file's page of the configuration reference.
-- A value, a comment, a name that the user chooses in a table of names, and a
-  key that the file does not accept have no hover.
+- A value, a comment, a key that the file does not accept, and a name that the
+  user chooses whose value is neither a section nor a value of fixed choices,
+  such as a binding's variable or a peer's path in the mesh's `subscribe`, have
+  no hover.
 - The hover reads the file as it is typed: an unfinished line elsewhere in the
   file does not stop it, and a heading below an array or inline table that is
   not closed yet still heads the settings under it.
@@ -2999,3 +3018,13 @@ that its easier to read them".)
   program reads the setting into, and a test fails for a setting without one,
   so every setting that a program describes has a hover (specification 14
   §6.6.12).
+- The values of a setting of fixed choices, with what each means, are kept by
+  the program that reads the file, beside the check that it makes of the
+  setting's value, and a test ties each list to its check: the check takes each
+  listed value and each of its other spellings, also in capitals where the
+  description says that the case does not matter, and refuses a value of none
+  of them. `runtime.execution_backend`, which is kept only so that older files
+  still load, and `bundle.version`, whose description names the one value that
+  it takes, list no values; nor does a setting whose values follow a pattern,
+  such as an `ads.toml` point's `type`, or that takes values of more than one
+  kind, such as `seed`.

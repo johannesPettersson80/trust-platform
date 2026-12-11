@@ -27,22 +27,7 @@ fn parse_observability_section(
         ));
     }
 
-    let mode = match observability_section
-        .mode
-        .as_deref()
-        .unwrap_or("all")
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "all" => RecordingMode::All,
-        "allowlist" => RecordingMode::Allowlist,
-        other => {
-            return Err(RuntimeError::InvalidConfig(
-                format!("invalid runtime.observability.mode '{other}'").into(),
-            ))
-        }
-    };
+    let mode = recording_mode(observability_section.mode.as_deref().unwrap_or("all"))?;
 
     let include = observability_section
         .include
@@ -141,4 +126,15 @@ fn parse_alert(alert: AlertSection) -> Result<AlertRule, RuntimeError> {
         debounce_samples,
         hook,
     })
+}
+
+/// `runtime.observability.mode`, read in any case and without the white space around it.
+fn recording_mode(text: &str) -> Result<RecordingMode, RuntimeError> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "all" => Ok(RecordingMode::All),
+        "allowlist" => Ok(RecordingMode::Allowlist),
+        other => Err(RuntimeError::InvalidConfig(
+            format!("invalid runtime.observability.mode '{other}'").into(),
+        )),
+    }
 }

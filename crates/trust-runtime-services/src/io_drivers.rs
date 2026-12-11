@@ -19,6 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::choices::Choice;
 use serde_json::{Map, Value};
 use smol_str::SmolStr;
 use trust_runtime_core::io_address::{IoAddress, IoSize};
@@ -53,6 +54,21 @@ pub enum OnError {
     /// The resource runs on; the error is suppressed.
     Ignore,
 }
+
+/// The values of a driver's `on_error`, which each driver that takes it reads alike, trimmed and in
+/// any case, as [`OnError`].
+pub const ON_ERROR: [Choice; 3] = [
+    Choice::new("fault", "Faults the resource."),
+    Choice::new(
+        "warn",
+        "Keeps the resource running, with the driver's health degraded.",
+    )
+    .also(&["warning"]),
+    Choice::new(
+        "ignore",
+        "The same as `warn`: keeps the resource running, with the driver's health degraded.",
+    ),
+];
 
 /// The process-image bytes that one entry of a driver takes (specification 11 §6.5): its area and
 /// the byte offsets from its address.

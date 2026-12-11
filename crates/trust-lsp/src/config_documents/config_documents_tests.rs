@@ -77,6 +77,9 @@ fn range(line: u32, start: u32, end: u32) -> Range {
     Range::new(Position::new(line, start), Position::new(line, end))
 }
 
+#[path = "driver_hover_tests.rs"]
+mod driver_hover;
+
 /// A document is a configuration document by its file name, `runtime.toml`, `io.toml`,
 /// `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml`, `trust.toml` or the project's
 /// settings file by any of its three names, `trust-lsp.toml`, `.trust-lsp.toml` and
@@ -422,9 +425,10 @@ fn the_keys_of_opcua_client_toml_are_described_below_their_lists() {
 /// In a real `trust-lsp.toml`, a package's key in an inline table of `[dependencies]` is named
 /// below the package's name, a `[[libraries]]` key below its list, and a `[project]` key in its
 /// table, each with whether the file must give it, and the hover links `trust-lsp.toml`'s page,
-/// also when the file is named `.trust-lsp.toml`; the package's own name has none. Wrong behaviour
-/// caught: the settings file not described, a package's `path` read as a key of `[dependencies]`,
-/// a hover on the name that the user chose, or a hover that links another file's page.
+/// also when the file is named `.trust-lsp.toml`; the package's own name lists the settings that a
+/// package takes (specification 25 §12.2). Wrong behaviour caught: the settings file not described,
+/// a package's `path` read as a key of `[dependencies]`, the package's name without the settings
+/// that it may give, or a hover that links another file's page.
 #[test]
 fn the_keys_of_the_settings_file_are_described_below_their_tables() {
     let documents = ConfigDocuments::default();
@@ -473,9 +477,23 @@ fn the_keys_of_the_settings_file_are_described_below_their_tables() {
                 "{file} line {line}"
             );
         }
+        let name = documents
+            .hover(&uri(file), Position::new(4, 2))
+            .expect("a hover on the package's own name");
+        let HoverContents::Markup(markup) = name.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(
+            markup.value.starts_with(
+                "**`dependencies.MyLib`** · text or section · optional\n\n**Settings**\n\
+                 - **`branch`** · text: "
+            ),
+            "{file}: {}",
+            markup.value
+        );
         assert_eq!(
-            documents.hover(&uri(file), Position::new(4, 2)),
-            None,
+            name.range,
+            Some(range(4, 0, 5)),
             "{file}: the package's own name"
         );
     }
@@ -540,10 +558,11 @@ fn the_runtimes_of_fleet_toml_are_described_below_their_list() {
 
 /// In a real Rust-first `trust.toml`, a setting below a name that the user gives, a service's, a
 /// task's, a global's or a measurement's, is named below that name, each with whether its table
-/// must give it, and the hover links `trust.toml`'s page; the names themselves and a binding, whose
-/// key is a variable's path, have none. Wrong behaviour caught: `trust.toml` not described, a
-/// service's setting read as a key of `[services]`, a required key shown as optional, or a hover
-/// on a name that the user chose.
+/// must give it, and the hover links `trust.toml`'s page; the names themselves list the settings
+/// below them (specification 25 §12.2), and a binding, whose key is a variable's path, has none.
+/// Wrong behaviour caught: `trust.toml` not described, a service's setting read as a key of
+/// `[services]`, a required key shown as optional, a service's name without the settings that it
+/// takes, or a hover on a binding's variable.
 #[test]
 fn the_settings_of_trust_toml_are_named_below_the_names_that_the_user_gives() {
     let documents = ConfigDocuments::default();
@@ -617,237 +636,53 @@ fn the_settings_of_trust_toml_are_named_below_the_names_that_the_user_gives() {
         );
         assert_eq!(hover.range, Some(range(line, start, end)), "line {line}");
     }
-    for (line, character, what) in [
-        (2, 12, "a service's name"),
-        (4, 8, "a task's name"),
-        (8, 2, "a global's name"),
-        (10, 3, "a binding's variable"),
+    for (line, character, starts, start, end) in [
+        (
+            2,
+            12,
+            "**`services.recipe`** · section · optional\n\n**Settings**\n\
+             - **`credentials`** · text · required: ",
+            10,
+            16,
+        ),
+        (
+            4,
+            8,
+            "**`tasks.Fast`** · section · optional\n\n**Settings**\n- **`event`** · text: ",
+            7,
+            11,
+        ),
+        (
+            8,
+            2,
+            "**`globals.LineSpeed`** · section · optional\n\n**Settings**\n- **`init`** · text: ",
+            0,
+            9,
+        ),
     ] {
-        assert_eq!(
-            documents.hover(&uri("/cell/trust.toml"), Position::new(line, character)),
-            None,
-            "{what}"
+        let hover = documents
+            .hover(&uri("/cell/trust.toml"), Position::new(line, character))
+            .expect("a hover on a name that the user gives");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        assert!(
+            markup.value.starts_with(starts),
+            "line {line}: {}",
+            markup.value
         );
+        assert!(
+            markup.value.ends_with(TRUST_REFERENCE),
+            "line {line}: {}",
+            markup.value
+        );
+        assert_eq!(hover.range, Some(range(line, start, end)), "line {line}");
     }
-}
-
-/// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
-/// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
-/// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's
-/// settings without a hover, or one entry's driver describing another entry's settings.
-#[test]
-fn a_drivers_setting_in_io_toml_is_described_by_its_entrys_driver() {
-    let documents = ConfigDocuments::default();
-    let text = "[[io.drivers]]\nname = \"modbus-tcp\"\nparams = { unit_id = 2 }\n\n\
-                [[io.drivers]]\nname = \"loopback\"\nparams = { unit_id = 3 }\n";
-    assert!(opened(&documents, "/io.toml", text));
-    let hover = documents
-        .hover(&uri("/io.toml"), Position::new(2, 12))
-        .expect("a hover on the Modbus/TCP driver's `unit_id`");
-    let HoverContents::Markup(markup) = hover.contents else {
-        panic!("a Markdown hover");
-    };
-    assert!(
-        markup.value.starts_with(
-            "**`io.drivers[].params.unit_id`** · whole number · optional\n\n\
-             The unit identifier that every request carries"
-        ),
-        "{}",
-        markup.value
-    );
-    assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
-    assert_eq!(hover.range, Some(range(2, 11, 18)));
     assert_eq!(
-        documents.hover(&uri("/io.toml"), Position::new(6, 12)),
-        None
+        documents.hover(&uri("/cell/trust.toml"), Position::new(10, 3)),
+        None,
+        "a binding's variable"
     );
-}
-
-/// A point's setting in a list of sections below the single driver's `params` is named below the
-/// list and described by the driver, with whether a point must give it. Wrong behaviour caught: a
-/// point's `image_offset` in `[[io.params.input_points]]` without a hover, named without the `[]`
-/// of its list, or shown as optional although a point without it is refused.
-#[test]
-fn a_points_setting_in_a_list_heading_is_described_by_the_driver() {
-    let documents = ConfigDocuments::default();
-    let text = "[io]\ndriver = \"modbus-tcp\"\n\n[[io.params.input_points]]\naddress = 4\n\
-                image_offset = 0\n";
-    assert!(opened(&documents, "/io.toml", text));
-    let hover = documents
-        .hover(&uri("/io.toml"), Position::new(5, 3))
-        .expect("a hover on the point's `image_offset`");
-    let HoverContents::Markup(markup) = hover.contents else {
-        panic!("a Markdown hover");
-    };
-    assert!(
-        markup.value.starts_with(
-            "**`io.params.input_points[].image_offset`** · whole number · required\n\n\
-             The byte of the input image where the point's value starts."
-        ),
-        "{}",
-        markup.value
-    );
-    assert_eq!(hover.range, Some(range(5, 0, 12)));
-}
-
-/// The MQTT driver describes the settings of a table and of a list's entries below an entry's
-/// `params`, written as sections of their own: the `[io.drivers.params.sparkplug]` heading and its
-/// `group_id`, and `direction` in `[[io.drivers.params.mappings]]`, each in the entry that the
-/// `[[io.drivers]]` heading before it begins, not the `loopback` entry after it. Wrong behaviour
-/// caught: a table inside `params` or its setting without a hover, or a mapping's setting named
-/// without the `[]` of its list or described by another entry's driver.
-#[test]
-fn an_mqtt_drivers_sections_are_described_by_the_driver() {
-    let documents = ConfigDocuments::default();
-    let text = "[[io.drivers]]\nname = \"mqtt\"\n\n[io.drivers.params]\n\
-                broker = \"mqtt://127.0.0.1:1883\"\n\n[io.drivers.params.sparkplug]\n\
-                group_id = \"plant\"\n\n[[io.drivers.params.mappings]]\ndirection = \"write\"\n\n\
-                [[io.drivers]]\nname = \"loopback\"\n";
-    assert!(opened(&documents, "/io.toml", text));
-    for (position, starts, covers) in [
-        (
-            Position::new(6, 22),
-            "**`io.drivers[].params.sparkplug`** · section · optional\n\n\
-             The Sparkplug B edge node profile",
-            range(6, 19, 28),
-        ),
-        (
-            Position::new(7, 3),
-            "**`io.drivers[].params.sparkplug.group_id`** · text · required\n\n\
-             The Sparkplug group of the edge node",
-            range(7, 0, 8),
-        ),
-        (
-            Position::new(10, 3),
-            "**`io.drivers[].params.mappings[].direction`** · text · required\n\n\
-             `write` publishes the variable's value",
-            range(10, 0, 9),
-        ),
-    ] {
-        let hover = documents
-            .hover(&uri("/io.toml"), position)
-            .unwrap_or_else(|| panic!("a hover at {position:?}"));
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("a Markdown hover");
-        };
-        assert!(markup.value.starts_with(starts), "{}", markup.value);
-        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
-        assert_eq!(hover.range, Some(covers));
-    }
-}
-
-/// Through the hover, a `gpio` entry's settings, also in an `[[...inputs]]` heading, and the
-/// settings of an entry that names its driver `ecat`, another name of `ethercat`, also inside an
-/// inline list of modules, are described by each entry's own driver. Wrong behaviour caught: the
-/// second entry's keys described by the first entry's driver, an alias that finds no settings, or
-/// a key inside an inline list without a hover.
-#[test]
-fn gpio_and_ethercat_settings_are_described_by_their_drivers() {
-    let documents = ConfigDocuments::default();
-    let text = "[[io.drivers]]\nname = \"gpio\"\n\n[io.drivers.params]\nbackend = \"sysfs\"\n\n\
-                [[io.drivers.params.inputs]]\naddress = \"%IX0.0\"\nline = 17\n\n\
-                [[io.drivers]]\nname = \"ecat\"\n\
-                params = { adapter = \"eth0\", modules = [{ model = \"EL2008\" }] }\n";
-    assert!(opened(&documents, "/io.toml", text));
-    for (position, starts, covers) in [
-        (
-            Position::new(4, 2),
-            "**`io.drivers[].params.backend`** · text · optional\n\n\
-             How the driver reaches the lines",
-            range(4, 0, 7),
-        ),
-        (
-            Position::new(8, 1),
-            "**`io.drivers[].params.inputs[].line`** · whole number · required\n\n\
-             The line's number, 0 to 4294967295",
-            range(8, 0, 4),
-        ),
-        (
-            Position::new(12, 13),
-            "**`io.drivers[].params.adapter`** · text · optional\n\n\
-             The network adapter that the EtherCAT bus is on",
-            range(12, 11, 18),
-        ),
-        (
-            Position::new(12, 44),
-            "**`io.drivers[].params.modules[].model`** · text · required\n\n\
-             The terminal's model",
-            range(12, 42, 47),
-        ),
-    ] {
-        let hover = documents
-            .hover(&uri("/io.toml"), position)
-            .unwrap_or_else(|| panic!("a hover at {position:?}"));
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("a Markdown hover");
-        };
-        assert!(markup.value.starts_with(starts), "{}", markup.value);
-        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
-        assert_eq!(hover.range, Some(covers));
-    }
-}
-
-/// Through the hover, the settings of an `analog`, a `pwm`, a `counter` and a `can` driver are
-/// described by each entry's own driver: an analog output's `initial`, a PWM output's
-/// `frequency_hz`, which an output must give, and a counter input's `edge`, each inside an inline
-/// list; the CAN bus's `bitrate` in its `[io.drivers.params]` section, and a receive's
-/// `timeout_ms` in a `[[io.drivers.params.receive]]` heading. Wrong behaviour caught: a key of
-/// one of these drivers without a hover, or described by another entry's driver.
-#[test]
-fn analog_pwm_counter_and_can_settings_are_described_by_their_drivers() {
-    let documents = ConfigDocuments::default();
-    let text = "[[io.drivers]]\nname = \"analog\"\nparams = { outputs = [{ address = \"%QW0\", \
-                line = \"DAC1\", initial = 1500 }] }\n\n\
-                [[io.drivers]]\nname = \"pwm\"\nparams = { outputs = [{ address = \"%QW2\", \
-                line = \"GPIO4\", frequency_hz = 1000 }] }\n\n\
-                [[io.drivers]]\nname = \"counter\"\nparams = { inputs = [{ address = \"%ID0\", \
-                line = \"GPIO5\", edge = \"both\" }] }\n\n\
-                [[io.drivers]]\nname = \"can\"\n\n[io.drivers.params]\nline = \"can0\"\n\
-                bitrate = 500000\n\n[[io.drivers.params.receive]]\nid = 0x181\n\
-                address = \"%IB0\"\nlength = 8\ntimeout_ms = 100\n";
-    assert!(opened(&documents, "/io.toml", text));
-    for (position, starts, covers) in [
-        (
-            Position::new(2, 59),
-            "**`io.drivers[].params.outputs[].initial`** · whole number · optional\n\n\
-             The millivolts that the line is driven to",
-            range(2, 57, 64),
-        ),
-        (
-            Position::new(6, 60),
-            "**`io.drivers[].params.outputs[].frequency_hz`** · whole number · required\n\n\
-             The output's frequency in hertz",
-            range(6, 58, 70),
-        ),
-        (
-            Position::new(10, 58),
-            "**`io.drivers[].params.inputs[].edge`** · text · optional\n\n\
-             The edges of `line` that a `pulse` counter counts",
-            range(10, 57, 61),
-        ),
-        (
-            Position::new(17, 3),
-            "**`io.drivers[].params.bitrate`** · whole number · required\n\n\
-             The bus's bit rate in bit/s",
-            range(17, 0, 7),
-        ),
-        (
-            Position::new(23, 2),
-            "**`io.drivers[].params.receive[].timeout_ms`** · whole number · optional\n\n\
-             The milliseconds without the frame",
-            range(23, 0, 10),
-        ),
-    ] {
-        let hover = documents
-            .hover(&uri("/io.toml"), position)
-            .unwrap_or_else(|| panic!("a hover at {position:?}"));
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("a Markdown hover");
-        };
-        assert!(markup.value.starts_with(starts), "{}", markup.value);
-        assert!(markup.value.ends_with(IO_REFERENCE), "{}", markup.value);
-        assert_eq!(hover.range, Some(covers));
-    }
 }
 
 /// The client's changes reach the kept text, so a key typed after the document opened has a hover;

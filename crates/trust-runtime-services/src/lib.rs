@@ -28,6 +28,7 @@ extern crate alloc;
 pub mod access;
 pub mod capabilities;
 pub mod chip;
+pub mod choices;
 pub mod clock;
 pub mod cycle_step;
 pub mod debug;

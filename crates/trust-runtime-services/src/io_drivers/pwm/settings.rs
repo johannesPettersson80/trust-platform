@@ -57,7 +57,7 @@ fn output() -> Value {
                 "type": "integer",
                 "description": "The duty cycle, in hundredths of a percent, from the driver's \
                     start until the runtime first writes the outputs, at the end of the first \
-                    cycle: a whole number from 0 to 10000. Absent: 0."
+                    cycle: a whole number from 0 to 10000. Absent: `0`."
             }
         }
     })

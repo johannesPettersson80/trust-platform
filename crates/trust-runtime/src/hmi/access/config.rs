@@ -6,6 +6,7 @@ use serde::Deserialize;
 use smol_str::SmolStr;
 
 use super::password::PasswordHash;
+use crate::config::choices::Choice;
 use crate::hmi::member_paths::{MemberPath, PathSegment};
 use crate::security::AccessRole;
 
@@ -36,8 +37,8 @@ pub struct UserSection {
     /// The name the user logs in with. Not empty; two users may not have the same name, ignoring
     /// case.
     pub name: String,
-    /// What the user may do: `viewer`, `operator` or `engineer`. An `engineer` may do whatever an
-    /// `operator` may.
+    /// What the user may do. An `engineer` may do whatever an `operator` may.
+    #[schemars(extend("oneOf" = crate::config::choices::one_of(&USER_ROLES)))]
     pub role: String,
     /// The hash of the password, written `pbkdf2-sha256:<iterations>:<salt>:<hash>` and made by
     /// `trust-runtime hmi-password`. Never write the password itself.
@@ -51,7 +52,8 @@ pub struct WriteSection {
     /// The point that the rule covers: a runtime instance path such as `Loop.Setpoint`, or
     /// `Loop.Tuning.*` for every member below it. Identifiers are not case-sensitive.
     pub path: String,
-    /// The lowest role that may write the point: `operator` or `engineer`.
+    /// The lowest role that may write the point.
+    #[schemars(extend("oneOf" = crate::config::choices::one_of(&WRITE_ROLES)))]
     pub role: String,
     /// The lowest number that may be written. Must be a finite number, not above `max`. Absent: no
     /// lower limit.
@@ -140,6 +142,48 @@ fn same_step(left: &PathSegment, right: &PathSegment) -> bool {
 
 const KEY: &str = "runtime.web.hmi";
 
+/// The roles of a user of `[[runtime.web.hmi.user]]`, each with what it lets the user do, which
+/// `user_role` takes.
+pub(crate) const USER_ROLES: [Choice; 3] = [
+    Choice::new("viewer", "Sees the pages and their values."),
+    Choice::new(
+        "operator",
+        "Also uses the controls for an operator, and writes the points that an `operator` may \
+         write.",
+    ),
+    Choice::new(
+        "engineer",
+        "Whatever an `operator` may, and what needs an engineer, such as writing the points that \
+         only an `engineer` may write and changing settings.",
+    ),
+];
+
+/// The roles of a rule of `[[runtime.web.hmi.write]]`, the lowest that may write its points, which
+/// `write_role` takes.
+pub(crate) const WRITE_ROLES: [Choice; 2] = [
+    Choice::new(
+        "operator",
+        "An `operator` or an `engineer` may write the point.",
+    ),
+    Choice::new("engineer", "Only an `engineer` may write the point."),
+];
+
+/// The role of a user, read as `AccessRole::parse` reads it: `viewer`, `operator` or `engineer`.
+pub(crate) fn user_role(text: &str) -> Option<AccessRole> {
+    AccessRole::parse(text).filter(|role| {
+        matches!(
+            role,
+            AccessRole::Viewer | AccessRole::Operator | AccessRole::Engineer
+        )
+    })
+}
+
+/// The role of a write rule, read as `AccessRole::parse` reads it: `operator` or `engineer`.
+pub(crate) fn write_role(text: &str) -> Option<AccessRole> {
+    AccessRole::parse(text)
+        .filter(|role| matches!(role, AccessRole::Operator | AccessRole::Engineer))
+}
+
 impl HmiAccessConfig {
     /// Checks the section; the error names the offending key.
     pub fn from_section(section: HmiSection) -> Result<Self, String> {
@@ -166,17 +210,12 @@ impl HmiAccessConfig {
             {
                 return Err(format!("{KEY}.user \"{name}\" is listed twice"));
             }
-            let role = match AccessRole::parse(&user.role) {
-                Some(role @ (AccessRole::Viewer | AccessRole::Operator | AccessRole::Engineer)) => {
-                    role
-                }
-                _ => {
-                    return Err(format!(
+            let role = user_role(&user.role).ok_or_else(|| {
+                format!(
                     "{KEY}.user \"{name}\": role must be viewer, operator or engineer, not \"{}\"",
                     user.role
-                ))
-                }
-            };
+                )
+            })?;
             let password = PasswordHash::parse(&user.password)
                 .map_err(|error| format!("{KEY}.user \"{name}\": password: {error}"))?;
             users.push(HmiUser {
@@ -194,15 +233,12 @@ impl HmiAccessConfig {
             };
             let path = MemberPath::parse(prefix)
                 .map_err(|error| format!("{KEY}.write.path \"{text}\": {error}"))?;
-            let role = match AccessRole::parse(&rule.role) {
-                Some(role @ (AccessRole::Operator | AccessRole::Engineer)) => role,
-                _ => {
-                    return Err(format!(
-                        "{KEY}.write \"{text}\": role must be operator or engineer, not \"{}\"",
-                        rule.role
-                    ))
-                }
-            };
+            let role = write_role(&rule.role).ok_or_else(|| {
+                format!(
+                    "{KEY}.write \"{text}\": role must be operator or engineer, not \"{}\"",
+                    rule.role
+                )
+            })?;
             for (name, limit) in [("min", rule.min), ("max", rule.max)] {
                 if limit.is_some_and(|limit| !limit.is_finite()) {
                     return Err(format!(

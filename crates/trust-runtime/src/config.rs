@@ -33,15 +33,19 @@ mod io_driver_list_edit;
 mod key_edit;
 mod key_removal;
 mod parser;
+pub(crate) mod values;
 /// The truST runtime projects of a folder.
 pub mod workspace_projects;
 
+use choices::Choice;
 pub use identify::IdentifyOutputConfig;
 pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
 pub use parser::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema, ControlMode};
+/// The values of the settings of fixed choices, which the hover of each configuration file lists.
+pub use trust_runtime_services::choices;
 
 #[cfg(unix)]
 pub const SYSTEM_IO_CONFIG_PATH: &str = "/etc/trust/io.toml";

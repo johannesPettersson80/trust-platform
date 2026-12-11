@@ -7,6 +7,50 @@ use alloc::format;
 
 use serde_json::{json, Map, Value};
 
+use crate::choices::{one_of, Choice};
+use crate::io_drivers::ON_ERROR;
+
+/// The ways of a mapping's `direction`, written exactly so.
+pub(super) const DIRECTION: [Choice; 2] = [
+    Choice::new(
+        "read",
+        "Sets the variable from the broker's messages, as an input point does. Not taken with \
+         Sparkplug B.",
+    ),
+    Choice::new(
+        "write",
+        "Publishes the variable's value to the broker, as an output point does.",
+    ),
+];
+
+/// The types of a point's `data_type`, each with the other names that the driver reads it by.
+pub(super) const DATA_TYPE: [Choice; 6] = [
+    Choice::new("bool", "A bit.").also(&["boolean"]),
+    Choice::new("u16", "An unsigned 16-bit number.").also(&["uint16", "word"]),
+    Choice::new("i16", "A signed 16-bit number.").also(&["int16", "int"]),
+    Choice::new("u32", "An unsigned 32-bit number.").also(&["uint32", "dword"]),
+    Choice::new("i32", "A signed 32-bit number.").also(&["int32", "dint"]),
+    Choice::new("f32", "A 32-bit floating-point number.").also(&["real", "float"]),
+];
+
+/// The formats of a point's `payload_format`, each with the other names that the driver reads it
+/// by.
+pub(super) const PAYLOAD_FORMAT: [Choice; 4] = [
+    Choice::new("text", "The value as text.").also(&["string"]),
+    Choice::new("json", "The value as JSON."),
+    Choice::new("binary_le", "The value's bytes, least significant first.")
+        .also(&["little_endian", "le"]),
+    Choice::new("binary_be", "The value's bytes, most significant first.")
+        .also(&["big_endian", "be"]),
+];
+
+/// The namespace of the Sparkplug profile, its only value, written exactly so.
+pub(super) const NAMESPACE: [Choice; 1] = [Choice::new("spBv1.0", "Sparkplug B, the only one.")];
+
+/// The version of the Sparkplug profile, its only value, written exactly so.
+pub(super) const SPEC_VERSION: [Choice; 1] =
+    [Choice::new("3.0.0", "Sparkplug 3.0.0, the only one.")];
+
 /// What a topic of the driver must be (specification 32 §7).
 const EXACT_TOPIC: &str = "an exact topic: not empty, at most 65535 bytes, and without the \
                            wildcards `+` and `#` and control characters";
@@ -71,21 +115,21 @@ fn session() -> Value {
             "type": "integer",
             "description": "How long the driver waits after a failed connection or a lost \
                 session before it connects again, in milliseconds; 0 is read as 1. Absent: \
-                500."
+                `500`."
         },
         "keep_alive_s": {
             "type": "integer",
             "description": "How often, in seconds, the driver pings the broker, 0 to 65535; \
                 0 is read as 1. A ping that the broker has not answered by the next loses the \
                 connection, and a broker that receives nothing for one and a half times as \
-                long ends the session. Absent: 5."
+                long ends the session. Absent: `5`."
         },
         "on_error": {
             "type": "string",
+            "oneOf": one_of(&ON_ERROR),
             "description": "What a failure does, such as a lost connection, a stale input, a \
-                message that does not convert, or a publish that fails or comes too late: \
-                `fault` faults the resource, and `warn` (also written `warning`) and `ignore` \
-                keep it running with the driver's health degraded. Absent: `fault`."
+                message that does not convert, or a publish that fails or comes too late. The case \
+                does not matter. Absent: `fault`."
         }
     })
 }
@@ -152,7 +196,7 @@ fn exchange() -> Value {
                 or its subscription before the first, may be before its inputs are stale; a \
                 message on any of its input topics renews them all. For topics that publish \
                 cyclically or a heartbeat; 0 keeps the last values however old they are. \
-                Absent: 0."
+                Absent: `0`."
         },
         "mappings": {
             "type": "array",
@@ -203,9 +247,8 @@ fn mapping() -> Value {
             },
             "direction": {
                 "type": "string",
-                "description": "`write` publishes the variable's value to the broker, as an \
-                    output point does; `read` sets the variable from the broker's messages, as an \
-                    input point does, and is not taken with Sparkplug B."
+                "oneOf": one_of(&DIRECTION),
+                "description": "Which way the variable's value goes."
             }
         }
     })
@@ -250,29 +293,27 @@ fn point(image: &str) -> Value {
             },
             "data_type": {
                 "type": "string",
-                "description": "The point's type, in any case: `bool` (also written \
-                    `boolean`), `u16` (`uint16`, `word`), `i16` (`int16`, `int`), `u32` \
-                    (`uint32`, `dword`), `i32` (`int32`, `dint`) or `f32` (`real`, `float`)."
+                "oneOf": one_of(&DATA_TYPE),
+                "description": "The point's type. The case does not matter."
             },
             "payload_format": {
                 "type": "string",
-                "description": "How a message carries the value, in any case and with `-` for \
-                    `_`: `text` (also written `string`), `json`, or the value's bytes, least \
-                    significant first with `binary_le` (`little_endian`, `le`) or most \
-                    significant first with `binary_be` (`big_endian`, `be`). Absent: `text`."
+                "oneOf": one_of(&PAYLOAD_FORMAT),
+                "description": "How a message carries the value. The case does not matter, and `-` \
+                    reads as `_`. Absent: `text`."
             },
             "scale": {
                 "type": "number",
                 "description": format!(
                     "The factor of the point's value: {scaling}. Finite and not 0, and not for a \
-                     `bool` point. Absent: 1."
+                     `bool` point. Absent: `1`."
                 )
             },
             "offset": {
                 "type": "number",
                 "description": format!(
                     "The offset of the point's value: {scaling}. Finite, and not for a `bool` \
-                     point. Absent: 0."
+                     point. Absent: `0`."
                 )
             }
         }
@@ -317,17 +358,17 @@ fn sparkplug() -> Value {
             "birth_death_seq": {
                 "type": "integer",
                 "description": "The `bdSeq` of the first connection, 0 to 255; each later \
-                    connection takes the next, and 0 after 255. Absent: 0."
+                    connection takes the next, and 0 after 255. Absent: `0`."
             },
             "namespace": {
                 "type": "string",
-                "description": "The Sparkplug namespace; `spBv1.0` is the only one. Absent: \
-                    `spBv1.0`."
+                "oneOf": one_of(&NAMESPACE),
+                "description": "The Sparkplug namespace. Absent: `spBv1.0`."
             },
             "spec_version": {
                 "type": "string",
-                "description": "The Sparkplug version that the node speaks; `3.0.0` is the only \
-                    one. Absent: `3.0.0`."
+                "oneOf": one_of(&SPEC_VERSION),
+                "description": "The Sparkplug version that the node speaks. Absent: `3.0.0`."
             }
         },
         "description": "The Sparkplug B edge node profile: the driver is an edge node whose \

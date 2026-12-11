@@ -1,13 +1,15 @@
-//! What the tests of the `analog`, `pwm`, `counter` and `can` drivers' settings share
-//! (specification 25 §12.2): the keys that a table of a schema describes and requires, a setting
-//! found by its path, every setting with its description, and the keys whose absence a driver
-//! refuses.
+//! What the tests of the drivers' settings share (specification 25 §12.2): the keys that a table of
+//! a schema describes and requires, a setting found by its path, every setting with its
+//! description, the keys whose absence a driver refuses, and the values that a setting of fixed
+//! choices offers, tied to the driver's check of them.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use serde_json::Value;
+
+use crate::choices::{one_of, tie_mismatch, Choice};
 
 /// The keys of the table that `schema` describes and those that it requires, each sorted.
 pub(crate) fn keys_and_required(schema: &Value) -> (Vec<&str>, Vec<&str>) {
@@ -112,4 +114,30 @@ pub(crate) fn needed_keys<'t>(
     }
     needed.sort_unstable();
     needed
+}
+
+/// Asserts that the setting of `schema` at `path` offers the values of `list`, and that `check`,
+/// the driver's check of the setting's value, takes each value and each of its other spellings to
+/// the variant at its place in `variants` and refuses a value of none of them.
+pub(crate) fn assert_offered<T: PartialEq + core::fmt::Debug, E>(
+    schema: &Value,
+    path: &[&str],
+    list: &[Choice],
+    check: impl Fn(&str) -> Result<T, E>,
+    variants: &[T],
+) {
+    let key = path.join(".");
+    assert_eq!(setting(schema, path)["oneOf"], one_of(list), "{key}");
+    assert_eq!(tie_mismatch(list, check, variants), None, "{key}");
+}
+
+/// The forms in which a driver that trims a value, reads it in any case and reads `-` as `_` takes
+/// it: as written, in capitals with a space on each side, and with `-` for `_`. A value without `_`
+/// is the same in the last form, so a driver that reads `-` only as itself takes it too.
+pub(crate) fn forms() -> [fn(&str) -> String; 3] {
+    [
+        |text| text.into(),
+        |text| format!(" {} ", text.to_ascii_uppercase()),
+        |text| text.replace('_', "-"),
+    ]
 }

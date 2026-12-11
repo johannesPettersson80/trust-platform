@@ -3,7 +3,9 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::config::choices::one_of;
 use crate::error::RuntimeError;
+use crate::simulation::values;
 
 #[derive(Debug, Clone)]
 pub(super) struct PlantEventConfig {
@@ -46,14 +48,8 @@ pub(crate) struct PlantEventSection {
     pub(super) at_ms: u64,
     /// The `id` of the plant that the event changes, which must be switched on.
     pub(super) plant: String,
-    /// What the event does: `set_state` sets the state `channel` to `value`, and `add_state` adds
-    /// `value` to it; `set_parameter` sets the parameter `parameter` to `value`; `set_sensor_bias`
-    /// sets the bias of the measurement `channel` to `value`, in the model's units: it is added
-    /// to the model's output after `[plants.validity]` has checked it, and before the
-    /// measurement's effects and `output_scale`; `stick_actuator` holds the actuator of a plant
-    /// with one command where it is, and `release_actuator` frees it; `reset_plant` restores the
-    /// plant's initial state, actuator, delays and random values and undoes its earlier
-    /// `set_parameter` and `set_sensor_bias` events, but not the time.
+    /// What the event does.
+    #[schemars(extend("oneOf" = one_of(&values::PLANT_EVENT_KIND)))]
     kind: String,
     /// The state, for `set_state` and `add_state`, or the measurement, for `set_sensor_bias`, that
     /// the event changes, counted from 0. The other kinds take none.

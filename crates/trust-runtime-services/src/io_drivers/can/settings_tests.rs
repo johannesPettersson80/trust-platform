@@ -9,9 +9,10 @@ use serde_json::{json, Value};
 use super::super::{CanParams, BIT_RATES, KEYS, RECEIVE_KEYS, TRANSMIT_KEYS};
 use super::settings_schema;
 use crate::io_drivers::settings_support::{
-    assert_described_for_the_user, described, keys_and_required, needed_keys, setting,
+    assert_described_for_the_user, assert_offered, described, forms, keys_and_required,
+    needed_keys, setting,
 };
-use crate::io_drivers::OnError;
+use crate::io_drivers::{OnError, ON_ERROR};
 
 /// The key of the `params` text `text` that the driver refuses, `None` when it takes the text.
 fn refused(text: &str) -> Option<String> {
@@ -156,7 +157,7 @@ fn every_setting_is_described_with_the_drivers_defaults() {
 }
 
 /// Each word and bound that a description names is the driver's (specification 11 §6.5): the
-/// nine rates of `CiA 301` and no other; `on_error` as `fault`, `warn`, `warning` or `ignore`,
+/// nine rates of `CiA 301` and no other, which the hover lists; `on_error` as the hover lists it,
 /// trimmed and in any case; an identifier to 0x7FF, or to 0x1FFFFFFF with `extended`; a length
 /// from 0 to 8; `timeout_ms` and `period_ms` from 1 to 60000. Wrong behaviour caught: a
 /// description that names a rate, a word or a bound that the driver does not keep.
@@ -164,11 +165,9 @@ fn every_setting_is_described_with_the_drivers_defaults() {
 fn each_word_and_bound_that_a_description_names_is_the_drivers() {
     let schema = settings_schema();
     let bus = every_key();
+    assert_eq!(setting(&schema, &["bitrate"])["enum"], json!(BIT_RATES));
     let bitrate = described(&schema, &["bitrate"]);
-    assert!(
-        bitrate.contains("10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000 or 1000000"),
-        "{bitrate}"
-    );
+    assert!(bitrate.contains("the rates of CiA 301"), "{bitrate}");
     assert_eq!(
         BIT_RATES,
         [10_000, 20_000, 50_000, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000]
@@ -185,25 +184,23 @@ fn each_word_and_bound_that_a_description_names_is_the_drivers() {
         assert_eq!(refusal.as_deref(), Some("bitrate"), "{rate}");
     }
     let on_error = described(&schema, &["on_error"]);
-    for word in [
-        "`fault`",
-        "`warn`",
-        "`warning`",
-        "`ignore`",
-        "in any case",
+    for words in [
+        "The case does not matter",
         "on Linux, a send or a receive that the interface fails",
     ] {
-        assert!(on_error.contains(word), "{word}");
+        assert!(on_error.contains(words), "{words}");
     }
-    for (written, policy) in [
-        ("fault", OnError::Fault),
-        (" WARNING ", OnError::Warn),
-        ("Warn", OnError::Warn),
-        ("IGNORE", OnError::Ignore),
-    ] {
-        let params = CanParams::from_json(&with(&bus, "", "on_error", json!(written)))
-            .unwrap_or_else(|error| panic!("{written}: {error}"));
-        assert_eq!(params.on_error, policy, "{written}");
+    for form in forms() {
+        assert_offered(
+            &schema,
+            &["on_error"],
+            &ON_ERROR,
+            |text| {
+                CanParams::from_json(&with(&bus, "", "on_error", json!(form(text))))
+                    .map(|params| params.on_error)
+            },
+            &[OnError::Fault, OnError::Warn, OnError::Ignore],
+        );
     }
     let id = described(&schema, &["receive", "[]", "id"]);
     // The largest 11-bit and 29-bit identifiers, 2^11 - 1 and 2^29 - 1, in both notations.

@@ -1,4 +1,12 @@
-use super::{parse_ads_toml, AdsConnectionConfig};
+use trust_ads_core::{PointAccess, TransportSecurity, UpdateMode};
+
+use super::super::transport::AdsNotificationMode;
+use super::super::values;
+use super::{
+    parse_access, parse_ads_toml, parse_mode, parse_notification_mode, parse_transport,
+    AdsConnectionConfig,
+};
+use crate::config::choices::tie_mismatch;
 
 fn connection(name: &str, target_net_id: &str, local_net_id: Option<&str>, point: &str) -> String {
     let local_net_id = local_net_id
@@ -312,4 +320,67 @@ fn rejects_array_metadata_whose_byte_length_overflows() {
         ),
         "ADS type metadata byte length overflows",
     );
+}
+
+/// Each value that the hover of a connection's `transport` and of a point's `access`, `mode` and
+/// `notification_mode` lists is one that the runtime takes, as written and in capitals with spaces
+/// around it, and the runtime refuses a value of none of them. A match on each enumeration fails to
+/// compile when a value is added, so that the hover lists it too. Wrong behaviour caught: a hover
+/// that offers a value that the runtime refuses, such as `cycle` if the runtime no longer took it,
+/// or that leaves out one that it takes.
+#[test]
+fn each_value_that_a_hover_lists_is_one_that_the_runtime_takes() {
+    let _ = |transport: TransportSecurity| match transport {
+        TransportSecurity::Plain | TransportSecurity::Secure => (),
+    };
+    let _ = |access: PointAccess| match access {
+        PointAccess::Read | PointAccess::Write | PointAccess::ReadWrite => (),
+    };
+    let _ = |mode: UpdateMode| match mode {
+        UpdateMode::Poll | UpdateMode::Notify => (),
+    };
+    let _ = |mode: AdsNotificationMode| match mode {
+        AdsNotificationMode::OnChange | AdsNotificationMode::Cyclic => (),
+    };
+    let forms: [fn(&str) -> String; 2] = [str::to_owned, |text| {
+        format!(" {} ", text.to_ascii_uppercase())
+    }];
+    for written in forms {
+        assert_eq!(
+            tie_mismatch(
+                &values::TRANSPORT,
+                |text| parse_transport(&written(text)),
+                &[TransportSecurity::Plain, TransportSecurity::Secure],
+            ),
+            None
+        );
+        assert_eq!(
+            tie_mismatch(
+                &values::ACCESS,
+                |text| parse_access(&written(text)),
+                &[
+                    PointAccess::Read,
+                    PointAccess::Write,
+                    PointAccess::ReadWrite
+                ],
+            ),
+            None
+        );
+        assert_eq!(
+            tie_mismatch(
+                &values::MODE,
+                |text| parse_mode(&written(text)),
+                &[UpdateMode::Poll, UpdateMode::Notify],
+            ),
+            None
+        );
+        assert_eq!(
+            tie_mismatch(
+                &values::NOTIFICATION_MODE,
+                |text| parse_notification_mode(&written(text)),
+                &[AdsNotificationMode::OnChange, AdsNotificationMode::Cyclic],
+            ),
+            None
+        );
+    }
 }
