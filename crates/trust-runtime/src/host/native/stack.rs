@@ -32,13 +32,15 @@ pub(super) fn calls(target: Target) -> (&'static [u32], i64) {
         Target::X86_64 => (&[2, 4, 9], 4),
         // R_RISCV_JAL, R_RISCV_CALL, R_RISCV_CALL_PLT.
         Target::Rv32imac => (&[17, 18, 19], 0),
-        // R_ARM_THM_CALL, R_ARM_THM_JUMP24.
-        Target::ThumbV8mMainHf => (&[10, 30], 0),
+        // R_ARM_THM_CALL, and its tail-call forms, every Thumb branch to another function:
+        // R_ARM_THM_JUMP24 (`b.w`), R_ARM_THM_JUMP19 (`b<cond>.w`), R_ARM_THM_JUMP6 (`cbz`,
+        // `cbnz`), R_ARM_THM_JUMP11 (`b.n`) and R_ARM_THM_JUMP8 (`b<cond>.n`).
+        Target::ThumbV8mMainHf => (&[10, 30, 51, 52, 102, 103], 0),
         // R_AARCH64_JUMP26, R_AARCH64_CALL26.
         Target::Aarch64 => (&[282, 283], 0),
-        // R_ARM_CALL, R_ARM_JUMP24, and the Thumb forms of the builtins that the target's
-        // compiler_builtins assembles as Thumb-2, R_ARM_THM_CALL and R_ARM_THM_JUMP24.
-        Target::Armv7 => (&[28, 29, 10, 30], 0),
+        // R_ARM_CALL and R_ARM_JUMP24, and the Thumb ones above for the builtins that the target's
+        // compiler_builtins takes from compiler-rt, written in C and assembly, which are Thumb-2.
+        Target::Armv7 => (&[28, 29, 10, 30, 51, 52, 102, 103], 0),
     }
 }
 
