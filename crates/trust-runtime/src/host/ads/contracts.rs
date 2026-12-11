@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use trust_ads_core::{
     AdsDataTypeDescriptor, AdsRoute, AdsSecurityPolicy, AmsNetId, ArrayDimension, IecDataType,
@@ -42,51 +43,140 @@ pub struct AdsPointConfig {
     pub allow_retain_read: bool,
 }
 
-#[derive(Debug, Deserialize)]
+/// `ads.toml`: the Beckhoff ADS client's connections, each with the TwinCAT variables that the
+/// runtime reads from it or writes to it (specification 11, "ADS client configuration and
+/// activation"). `[runtime.ads]` in `runtime.toml` loads it.
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AdsToml {
+    /// The TwinCAT systems that the runtime connects to, one entry for each, with the variables
+    /// that it reads or writes there. A file without connections binds nothing.
     #[serde(default)]
     connections: Vec<ConnectionSection>,
 }
 
-#[derive(Debug, Deserialize)]
+/// One TwinCAT system and the variables that the runtime reads from it or writes to it.
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = points_are_required)]
 struct ConnectionSection {
+    /// The connection's name, unique in the file, by which the runtime's status and messages name
+    /// it.
     name: String,
+    /// The AMS Net ID of the TwinCAT system: six numbers from 0 to 255 joined by dots, without
+    /// leading zeros, such as `5.23.91.12.1.1`.
     target_net_id: String,
+    /// The host name or IP address of the TwinCAT system.
     host: String,
+    /// The AMS port of the ADS server on the TwinCAT system: `851` is its first PLC runtime, `852`
+    /// and up the next ones, `301` its I/O and `501` its NC. From 1 to 65535. Absent: `851`.
     ams_port: Option<u16>,
+    /// The AMS Net ID of the runtime on this connection, written as `target_net_id` is; the route
+    /// on the TwinCAT system names it. A connection is production-ready only with it given, equal
+    /// to the AMS Net ID of the runtime's host. Absent: one that the runtime derives, such as the
+    /// connection's local IP address followed by `.1.1`.
     local_net_id: Option<String>,
+    /// How ADS is carried:
+    ///
+    /// - `plain`: classic ADS over TCP, unencrypted, which needs `insecure_transport = true`;
+    /// - `secure`: Secure ADS, which is reserved: a connection over it does not connect yet.
+    ///
+    /// Absent: `secure`.
     transport: Option<String>,
+    /// `true` acknowledges that `transport = "plain"` sends ADS unencrypted, as `plain` needs; only
+    /// `plain` takes it. Absent: `false`.
     insecure_transport: Option<bool>,
+    /// Reserved: the runtime never writes AMS routes, so a connection with `true` does not
+    /// connect. Add the route on the TwinCAT system. Absent: `false`.
     auto_add_route: Option<bool>,
+    /// The TwinCAT variables that the connection reads or writes, each bound to a global variable
+    /// of the program. A connection has at least one.
     #[serde(default)]
     points: Vec<PointSection>,
 }
 
-#[derive(Debug, Deserialize)]
+/// Marks a connection's `points` as required in its schema: the parser reads a connection without
+/// points as one with none, which it then refuses with its own message.
+fn points_are_required(schema: &mut schemars::Schema) {
+    if let Some(serde_json::Value::Array(required)) = schema.get_mut("required") {
+        required.push("points".into());
+    }
+}
+
+/// One TwinCAT variable, bound to a global variable of the program.
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PointSection {
+    /// The global variable of the program that the point binds, with `<var>_quality` of type
+    /// `ADS_QUALITY` beside it, both declared by the generated ST. Each variable is bound once in
+    /// the file.
     var: String,
+    /// The TwinCAT symbol, such as `MAIN.Temperature` or `GVL.Setpoint`; a structure is bound by
+    /// its members, such as `Axis1.Status.ActualPosition`. A point gives `symbol` or
+    /// `index_group`, `index_offset` and `size`, not both.
     symbol: Option<String>,
+    /// The ADS index group of the point's address, given with `index_offset` and `size` in place
+    /// of `symbol`.
     index_group: Option<u32>,
+    /// The ADS index offset of the point's address, given with `index_group` and `size` in place
+    /// of `symbol`.
     index_offset: Option<u32>,
+    /// The size in bytes of the point's address, given with `index_group` and `index_offset` in
+    /// place of `symbol`: the size of `type`, with its `dimensions`, so at least 1.
     size: Option<u32>,
+    /// The IEC type of the TwinCAT variable, in any case: `BOOL`, `SINT`, `INT`, `DINT`, `LINT`,
+    /// `USINT`, `UINT`, `UDINT`, `ULINT`, `REAL`, `LREAL`, `BYTE`, `WORD`, `DWORD`, `LWORD`, or
+    /// `STRING(n)` with a capacity n of at least 1, or `STRING` with `string_len`.
     #[serde(rename = "type")]
     type_name: String,
+    /// The capacity in bytes of a `type` of `STRING`, at least 1; `STRING(n)` gives its own, which
+    /// comes first. Only a `STRING` takes it.
     string_len: Option<u16>,
+    /// The dimensions of an array, each `{ lower = 1, upper = 8 }` with both bounds included, as
+    /// IEC writes `ARRAY[1..8]`. Absent: a single value.
     dimensions: Option<Vec<DimensionSection>>,
+    /// Which way the value goes:
+    ///
+    /// - `read`: from TwinCAT into the variable, at each scan's input phase;
+    /// - `write`: from the variable to TwinCAT, taken at each scan's output phase;
+    /// - `read_write`: both.
+    ///
+    /// The ADS worker does the reading and the sending, so that the scan waits for no device.
+    ///
+    /// Absent: `read`.
     access: Option<String>,
+    /// How a read value arrives:
+    ///
+    /// - `poll`: the ADS worker reads it at each of its ticks;
+    /// - `notify`: TwinCAT sends it by an ADS notification, as `notification_mode` says.
+    ///
+    /// Absent: `poll`.
     mode: Option<String>,
+    /// For `mode = "notify"`, which it needs: `on_change` sends the value when it changes, and
+    /// `cyclic` at each cycle, changed or not. Absent: `on_change`.
     notification_mode: Option<String>,
+    /// `true` lets a read point bind a `RETAIN` or `PERSISTENT` variable, here or on TwinCAT, and
+    /// acknowledges that its quality is `Stale` after a cold start until the first read. Absent:
+    /// `false`, and such a point is refused.
     allow_retain_read: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// One dimension of an array, with both bounds included.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DimensionSection {
+    /// The dimension's first index.
     lower: i64,
+    /// The dimension's last index, at least `lower`.
     upper: i64,
+}
+
+/// The JSON Schema of `ads.toml`: each section and setting that the runtime accepts, with the
+/// description that it keeps beside the field that it reads the setting into. The language
+/// server's hover reads it (specification 14 §6.6.12).
+#[must_use]
+pub fn ads_toml_schema() -> serde_json::Value {
+    schemars::schema_for!(AdsToml).into()
 }
 
 pub fn parse_ads_toml(text: &str) -> Result<AdsClientConfig, RuntimeError> {

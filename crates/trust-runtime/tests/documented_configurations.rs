@@ -44,3 +44,18 @@ fn the_simulation_reference_example_loads() {
         panic!("the reference page's simulation.toml example: {error}\n{example}");
     }
 }
+
+#[test]
+fn the_ads_reference_example_loads() {
+    // docs/public/reference/config/ads-toml.md: its minimal example is a whole ads.toml, one
+    // connection over plain ADS with a symbol to read and one to write. Specification 11 ("ADS
+    // client configuration and activation"): "Plain transport requires explicit insecure-transport
+    // acknowledgement", and each point supplies "exactly one complete address form". Catches an
+    // example that the loader refuses, such as `transport = "plain"` without
+    // `insecure_transport = true`, or a point without its address.
+    let example = first_toml_block("reference/config/ads-toml.md");
+    let config = trust_runtime::ads::parse_ads_toml(&example)
+        .unwrap_or_else(|error| panic!("the ads.toml reference's example: {error}"));
+    assert_eq!(config.connections.len(), 1);
+    assert_eq!(config.connections[0].points.len(), 2);
+}

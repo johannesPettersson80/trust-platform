@@ -1,10 +1,10 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
 
-// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml or simulation.toml,
-// also a driver's setting in io.toml, shows the runtime's own description of it, ending with a link to the file's
-// reference page, and a value has no hover. The language server registers the opening, changes, closing and hover of
-// the three files with the client when the session starts, and VS Code's language client honours that; the
+// Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml or
+// ads.toml, also a driver's setting in io.toml, shows the runtime's own description of it, ending with a link to the
+// file's reference page, and a value has no hover. The language server registers the opening, changes, closing and
+// hover of the files with the client when the session starts, and VS Code's language client honours that; the
 // descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration the real client
 // never acts on, so that VS Code never sends the file and no setting has a hover.
 
@@ -16,6 +16,9 @@ const IO_REFERENCE =
 
 const SIMULATION_REFERENCE =
   "[simulation.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/)";
+
+const ADS_REFERENCE =
+  "[ads.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -199,5 +202,25 @@ suite("Configuration file hover (VS Code)", function () {
       `Expected what the actuator's kind does: ${hover}`
     );
     assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
+  });
+
+  test("hovering a setting in ads.toml shows the runtime's description and ads.toml's reference link", async () => {
+    const uri = vscode.Uri.joinPath(folder, "ads.toml");
+    const text =
+      '[[connections]]\nname = "line1"\ntarget_net_id = "5.23.91.12.1.1"\nhost = "192.168.10.5"\n' +
+      'transport = "plain"\ninsecure_transport = true\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "connections[].transport";
+    const texts = await waitForHover(uri, new vscode.Position(4, 2), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`connections[].transport`** · text · optional"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(hover.includes("Secure ADS, which is reserved"), `Expected the runtime's description: ${hover}`);
+    assert.ok(hover.endsWith(ADS_REFERENCE), `Expected ads.toml's reference link last: ${hover}`);
   });
 });

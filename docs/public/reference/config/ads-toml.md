@@ -8,7 +8,8 @@ it at runtime with `[runtime.ads]` in `runtime.toml`.
 
 Unknown fields are rejected. Use `trust-runtime ads validate --offline` to
 prove the checked-in generated ST still matches this config and the committed
-symbol snapshot without connecting to a PLC.
+symbol snapshot without connecting to a PLC. In VS Code, hovering a heading or
+a setting of `ads.toml` shows what it does.
 
 ## Minimal Example
 
@@ -44,10 +45,11 @@ Use one `[[connections]]` entry per ADS route.
 | `target_net_id` | string | yes | none | Remote TwinCAT AMS Net ID. |
 | `host` | string | yes | none | Remote host/IP used for the ADS route. |
 | `ams_port` | integer `1..=65535` | no | `851` | Logical ADS server and symbol namespace. Common examples are `301` for I/O, `501` for NC/Motion, and `852+` for additional PLC runtimes; availability and Symbol Upload support depend on the TwinCAT project. |
-| `local_net_id` | string | no | none | Local AMS Net ID override. Generated onboarding configs pin this to the runtime-host identity proven by the Doctor. |
-| `transport` | string | no | `secure` | `secure` or `plain`. Classic ADS uses `plain`. |
+| `local_net_id` | string | no | derived | The runtime's AMS Net ID on this connection, which the route on the TwinCAT system names. Generated onboarding configs pin this to the runtime-host identity proven by the Doctor; a connection is production-ready only with it pinned. Absent, the runtime derives one, such as the connection's local IP address followed by `.1.1`. |
+| `transport` | string | no | `secure` | `plain` is classic ADS, unencrypted. `secure` is Secure ADS, which is reserved: a connection over it does not connect yet, so write `transport = "plain"`. |
 | `insecure_transport` | bool | no | `false` | Required acknowledgement for `transport = "plain"`. |
-| `auto_add_route` | bool | no | `false` | Reserved for explicit route-writing workflows. |
+| `auto_add_route` | bool | no | `false` | Reserved: the runtime never writes AMS routes, so a connection with `true` does not connect. Add the route on the TwinCAT system. |
+| `points` | list | yes | none | The connection's `[[connections.points]]` entries; at least one. |
 
 `transport = "plain"` without `insecure_transport = true` is rejected. Setting
 `insecure_transport = true` without `transport = "plain"` is also rejected.
@@ -70,12 +72,12 @@ Use nested `[[connections.points]]` entries under the owning connection.
 | `index_offset` | integer | index path | none | ADS index offset for advanced addressing. |
 | `size` | integer | index path | none | Byte size for index addressing. Must be `>= 1`. |
 | `type` | string | yes | none | IEC scalar type assertion. |
-| `string_len` | integer | string types | from `STRING(n)` | Explicit `STRING` capacity. |
-| `dimensions` | array | no | `[]` | Scalar array dimensions. |
+| `string_len` | integer | string types | from `STRING(n)` | `STRING` capacity in bytes, at least `1`, for `type = "STRING"`; `STRING(n)` gives its own, which comes first. Only a `STRING` takes it. |
+| `dimensions` | array | no | `[]` | Array dimensions, each `{ lower = …, upper = … }` with both bounds included, `upper` at least `lower`. |
 | `access` | string | no | `read` | `read`, `write`, or `read_write`. |
 | `mode` | string | no | `poll` | `poll` or `notify`. |
 | `notification_mode` | string | no | `on_change` | `on_change` or `cyclic`, only valid with `mode = "notify"`. |
-| `allow_retain_read` | bool | no | `false` | Allows ADS reads into retained globals after explicit review. |
+| `allow_retain_read` | bool | no | `false` | Lets a read point bind a `RETAIN` or `PERSISTENT` variable, in the program or on TwinCAT; its quality is `Stale` after a cold start until the first read. Without it such a point is refused. |
 
 A point must use exactly one address form:
 

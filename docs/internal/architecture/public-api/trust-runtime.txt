@@ -114,6 +114,7 @@ pub trust_runtime::ads::contracts::AdsPointConfig::data_type: trust_ads_core::ma
 pub trust_runtime::ads::contracts::AdsPointConfig::mode: trust_ads_core::symbols::UpdateMode
 pub trust_runtime::ads::contracts::AdsPointConfig::notification_mode: trust_runtime::ads::transport::AdsNotificationMode
 pub trust_runtime::ads::contracts::AdsPointConfig::point_name: alloc::string::String
+pub fn trust_runtime::ads::contracts::ads_toml_schema() -> serde_json::value::Value
 pub fn trust_runtime::ads::contracts::parse_ads_toml(text: &str) -> core::result::Result<trust_runtime::ads::contracts::AdsClientConfig, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::ads::contracts::validate_ads_config_local_identity(config: &trust_runtime::ads::contracts::AdsClientConfig, local: &trust_runtime::ads::diagnostics::LocalIdentity) -> core::result::Result<(), trust_runtime_core::error::RuntimeError>
 pub mod trust_runtime::ads::diagnostics
@@ -1824,6 +1825,7 @@ pub fn trust_runtime::ads::mock::MockAdsTransport::sumup_read(&mut self, handles
 pub fn trust_runtime::ads::mock::MockAdsTransport::sumup_write(&mut self, writes: &[trust_runtime::ads::transport::AdsWriteRequest]) -> core::result::Result<alloc::vec::Vec<trust_ads_core::quality::PointQuality>, trust_runtime::ads::transport::AdsTransportError>
 pub fn trust_runtime::ads::mock::MockAdsTransport::symbol_version(&mut self) -> core::result::Result<u32, trust_runtime::ads::transport::AdsTransportError>
 pub fn trust_runtime::ads::mock::MockAdsTransport::upload_symbol_table(&mut self) -> core::result::Result<alloc::vec::Vec<trust_ads_core::symbols::SymbolDescriptor>, trust_runtime::ads::transport::AdsTransportError>
+pub fn trust_runtime::ads::ads_toml_schema() -> serde_json::value::Value
 pub fn trust_runtime::ads::generate_ads_interface(config: &trust_runtime::ads::contracts::AdsClientConfig, snapshots: &[trust_ads_core::symbols::SymbolSnapshot]) -> core::result::Result<trust_runtime::ads::generate::AdsGeneratedInterface, trust_runtime::ads::generate::AdsInterfaceError>
 pub fn trust_runtime::ads::parse_ads_toml(text: &str) -> core::result::Result<trust_runtime::ads::contracts::AdsClientConfig, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::ads::resolve_compiled_bindings(program: &trust_runtime::CompiledRuntime, connection: &trust_runtime::ads::contracts::AdsConnectionConfig) -> core::result::Result<alloc::vec::Vec<trust_runtime::ads::client::AdsBinding>, trust_runtime::harness::CompileError>
