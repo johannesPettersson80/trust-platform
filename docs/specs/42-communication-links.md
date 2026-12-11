@@ -24,6 +24,9 @@ Devices & Connections uses:
 | a driver of `io.toml` (Modbus TCP, Modbus RTU, MQTT, EtherCAT, GPIO, analog, PWM, counter, CAN, simulated, loopback) | `<protocol>:<position>`, its position in `io.toml` from 0, for example `modbus_tcp:0`, `mqtt:1` |
 | an ADS client connection | `ads:<connection>`, for example `ads:line` |
 | an OPC UA client connection | `opcua_client:<connection>` |
+| a TCP client block of the program (specification 49) | `tcp:<instance path>`, for example `tcp:Main.Logix.Client` |
+| a TCP server block of the program (specification 49) | `tcp_server:<instance path>` |
+| a UDP block of the program (specification 49) | `udp:<instance path>` |
 
 Every driver of `io.toml` runs a link (26 October 2026, when the drivers every runtime shares
 joined the registry, specification 11 §6.5). The protocols of `io.toml` drivers are `modbus_tcp`,
@@ -54,7 +57,11 @@ name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_r
 3. **OPC UA client connections:** connected is `Connected`, or `Degraded` while any point is
    degraded; configured and connecting are `Connecting`; stale is `Degraded`; reconnecting and
    faulted are `Failed`; disabled is `Disabled`.
-4. **Since when:** the runtime notes when each link's state changes and when it was last
+4. **TCP and UDP blocks** (specification 49 §8): an enabled block is `Connecting` while it
+   resolves, connects or, as a server, waits for a client, `Connected` while its connection or
+   socket is open, and `Failed` after a failed attempt, a lost connection or a refusal; a block
+   whose `Enable` is FALSE is `Disabled`.
+5. **Since when:** the runtime notes when each link's state changes and when it was last
    `Connected` or `Degraded`, that is, when data was last exchanged.
 
 ## 4. The `Comm.Link` block

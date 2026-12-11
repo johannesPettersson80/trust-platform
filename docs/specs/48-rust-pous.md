@@ -2108,7 +2108,9 @@ A change's kind and data:
 | 7 | a method call | the instance's path, the interface's qualified name and the method's name (texts), the number of inputs (2), each input's name and Structured Text literal (texts), the number of the wall clock's readings the call made (2), and each reading: the UTC time in milliseconds, as `CURRENT_DT` encodes it (8) |
 
 A change's source: 1 the control link (the debugger, Live Values and `ctl` among its clients), 2 a
-screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant. A variable's path is
+screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant, 8 a link (the
+runtime's own writes into the Comm library's blocks and the buffers they name, specification 49
+§10). A variable's path is
 the path the debugger names it by, a member of an instance included, whatever form the request named
 it in.
 
