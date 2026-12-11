@@ -190,22 +190,32 @@ impl CanDriver {
         Ok(())
     }
 
-    /// Sends each transmit due at `now_ms` with its bytes of `outputs`. Bus-off and a failed send
-    /// are the problems of the handoff, in that order.
+    /// Sends each transmit due at `now_ms` with its bytes of `outputs`; a frame that the interface
+    /// does not take stays due, and the next exchange sends it again (specification 11 §6.5).
+    /// Bus-off and a failed send are the problems of the handoff, in that order.
     fn exchange_outputs(&mut self, outputs: &[u8], now_ms: u64) -> Result<(), RuntimeError> {
         let port = &mut self.port;
         let mut failure = None;
-        self.exchange.send_due(outputs, now_ms, |frame| {
-            if let Err(error) = port.send(&frame)
-                && failure.is_none()
-            {
-                failure = Some(error);
-            }
-        });
+        self.exchange
+            .send_due(outputs, now_ms, |frame| match port.send(&frame) {
+                Ok(()) => true,
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    false
+                }
+            });
         self.send_failure = failure;
         let problem = self.output_problem();
         self.output = self.health_of(problem.as_ref());
         self.outcome(problem)
+    }
+
+    /// Sends a frame of every transmit at `now_ms` with its bytes of `outputs`, the safe image of a
+    /// stop or a fault, each period starting anew then (specification 11 §6.5), with the problems
+    /// of [`Self::exchange_outputs`].
+    fn exchange_safe_outputs(&mut self, outputs: &[u8], now_ms: u64) -> Result<(), RuntimeError> {
+        self.exchange.make_all_due(now_ms);
+        self.exchange_outputs(outputs, now_ms)
     }
 
     /// The output path's problem: bus-off, otherwise the failed send of the last output handoff.
@@ -253,6 +263,20 @@ impl IoDriver for CanDriver {
     fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
         let now_ms = self.now_ms();
         self.exchange_outputs(outputs, now_ms)
+    }
+
+    /// Sends a frame of every transmit at once with the safe image, so that a transmit that is not
+    /// due yet keeps no running values on the bus (specification 11 §6.5).
+    fn write_safe_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        let now_ms = self.now_ms();
+        self.exchange_safe_outputs(outputs, now_ms)
+    }
+
+    /// Sends each transmit that is due with the safe image, so that the safe values keep their
+    /// periods while the resource is stopped or faulted (specification 11 §6.5).
+    fn hold_safe_outputs(&mut self, outputs: &[u8]) {
+        // A failure is the output path's health, which the waits publish.
+        let _ = self.write_outputs(outputs);
     }
 
     /// The more severe of the input and the output path's health, the output path's on a tie.

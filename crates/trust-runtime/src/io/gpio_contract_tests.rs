@@ -459,16 +459,54 @@ fn gpio_contract_sysfs_backend_configures_existing_input_and_output_files() {
     backend.configure_output(27, true).unwrap();
     assert_eq!(
         fs::read_to_string(root.path().join("gpio27/direction")).unwrap(),
-        "out"
+        "high"
     );
+    make_sysfs_line(root.path(), 22);
+    backend.configure_output(22, false).unwrap();
     assert_eq!(
-        fs::read_to_string(root.path().join("gpio27/value")).unwrap(),
-        "1"
+        fs::read_to_string(root.path().join("gpio22/direction")).unwrap(),
+        "low"
     );
     backend.write(27, false).unwrap();
     assert_eq!(
         fs::read_to_string(root.path().join("gpio27/value")).unwrap(),
         "0"
+    );
+}
+
+/// Specification 11 §6.5, the driver's start: each output line becomes an output at its `initial`
+/// value, inverted when `invert` is true as the image's bit is, in one step. Of four outputs that
+/// combine both, the inverted one whose `initial` is false starts high, so an active-low relay
+/// stays off. Wrong behaviour caught: `initial` driven as the line's level, which switched an
+/// inverted output on from the driver's start until the first scan, and a line made an output
+/// (`out`), which drives it low, before its level is written.
+#[test]
+fn gpio_contract_an_outputs_initial_value_is_inverted_like_the_image() {
+    let root = TempTree::new("trust-gpio-initial");
+    for line in [5, 6, 13, 19] {
+        make_sysfs_line(root.path(), line);
+    }
+    let escaped_path = toml::Value::String(root.path().to_string_lossy().into_owned()).to_string();
+    let params = gpio_params(&format!(
+        r#"
+backend = "sysfs"
+sysfs_base = {escaped_path}
+outputs = [
+  {{ address = "%QX0.0", line = 5, invert = true }},
+  {{ address = "%QX0.1", line = 6, invert = true, initial = true }},
+  {{ address = "%QX0.2", line = 13 }},
+  {{ address = "%QX0.3", line = 19, initial = true }},
+]
+"#
+    ));
+
+    let _driver = GpioDriver::from_params(&params).unwrap();
+
+    let direction =
+        |line: u32| fs::read_to_string(root.path().join(format!("gpio{line}/direction"))).unwrap();
+    assert_eq!(
+        [direction(5), direction(6), direction(13), direction(19)],
+        ["high", "low", "low", "high"]
     );
 }
 

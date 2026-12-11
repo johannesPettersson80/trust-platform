@@ -383,16 +383,29 @@ impl CanExchange {
         }
     }
 
+    /// Makes every transmit due at `now_ms`, so that the next [`Self::send_due`] at `now_ms` sends
+    /// a frame of each and each then keeps its period from `now_ms`: the safe state of a stop or a
+    /// fault sends all of its frames at once (specification 11 §6.5).
+    pub fn make_all_due(&mut self, now_ms: u64) {
+        self.due_ms.fill(now_ms);
+    }
+
     /// Gives `send` each transmit due at `now_ms`, with its bytes of `outputs`, the output image (a
     /// byte past the end of `outputs` is sent as 0), and sets its next time one period after the
     /// time it was due. A transmit late by a period or more, whose next time would not be after
-    /// `now_ms`, is due once and then keeps its period from `now_ms`.
-    pub fn send_due(&mut self, outputs: &[u8], now_ms: u64, mut send: impl FnMut(CanFrame)) {
+    /// `now_ms`, is due once and then keeps its period from `now_ms`. A frame that `send` does not
+    /// take, returning `false`, leaves its transmit due, so that the next call gives it again
+    /// (specification 11 §6.5).
+    pub fn send_due(
+        &mut self,
+        outputs: &[u8],
+        now_ms: u64,
+        mut send: impl FnMut(CanFrame) -> bool,
+    ) {
         for (transmit, due_ms) in self.params.transmit.iter().zip(&mut self.due_ms) {
-            if now_ms < *due_ms {
+            if now_ms < *due_ms || !send(frame_of(transmit, outputs)) {
                 continue;
             }
-            send(frame_of(transmit, outputs));
             let period_ms = u64::from(transmit.period_ms);
             let next_ms = due_ms.saturating_add(period_ms);
             *due_ms = if next_ms > now_ms {

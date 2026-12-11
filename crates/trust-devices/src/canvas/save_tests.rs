@@ -83,6 +83,49 @@ pub(super) fn form_values(protocol: &str, given: &[(&str, &str)]) -> Map<String,
     values
 }
 
+/// The values that the inspector's form of `node` holds: for each field of the catalog's
+/// `protocol`, the text of the value that the node's form parameters give (an empty text for a
+/// null, compact JSON for a list or an object), else the field's default (`valuesFor`,
+/// SchemaFields.tsx), with `changed` typed over them.
+pub(super) fn shown_form(
+    node: &Value,
+    protocol: &str,
+    changed: &[(&str, &str)],
+) -> Map<String, Value> {
+    let schema = catalog();
+    let fields: Vec<String> = schema["protocols"]
+        .as_array()
+        .and_then(|protocols| {
+            protocols
+                .iter()
+                .find(|entry| entry["id"] == json!(protocol))
+        })
+        .and_then(|entry| entry["fields"].as_array())
+        .expect("the catalog's fields")
+        .iter()
+        .map(|field| field["id"].as_str().expect("a field ID").to_owned())
+        .collect();
+    let mut given: Vec<(String, String)> = Vec::new();
+    for field in &fields {
+        let shown = match node["formParams"].get(field) {
+            None => continue,
+            Some(Value::Null) => String::new(),
+            Some(Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+        };
+        given.push((field.clone(), shown));
+    }
+    for (field, text) in changed {
+        given.retain(|(name, _)| name != field);
+        given.push(((*field).to_owned(), (*text).to_owned()));
+    }
+    let given: Vec<(&str, &str)> = given
+        .iter()
+        .map(|(field, text)| (field.as_str(), text.as_str()))
+        .collect();
+    form_values(protocol, &given)
+}
+
 /// The Modbus TCP form as the inspector holds it, with the address and unit ID given.
 fn modbus_values(address: &str, unit_id: u64) -> Map<String, Value> {
     form_values(

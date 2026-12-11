@@ -47,9 +47,13 @@ fn gpio_safe_state_writes_outputs_on_fault() {
     let params = toml::Value::Table(params);
 
     let driver = GpioDriver::from_params(&params).expect("gpio driver");
+    // The line becomes an output at its initial level in one step (specification 11 §6.5).
+    let direction = fs::read_to_string(base.join("gpio17").join("direction")).expect("direction");
+    assert_eq!(direction.trim(), "high");
+    // With `high` the kernel sets the line's value to 1; this folder has no kernel, so the test
+    // does, and the value that the fault leaves below is the safe state's.
     let value_path = base.join("gpio17").join("value");
-    let initial = fs::read_to_string(&value_path).expect("read value");
-    assert_eq!(initial.trim(), "1");
+    fs::write(&value_path, "1").expect("the line is high");
 
     // A program whose output image is one byte.
     let mut runtime = TestHarness::from_source(
