@@ -4700,6 +4700,14 @@
         "owner": "runtime/live values",
         "rationale": "a hand-written image for the value-grammar and typed-request tests; the module is declared #[cfg(test)] and never ships",
         "review_date": "2026-10-26"
+      },
+      {
+        "path_prefix": "crates/trust-runtime-services/src/io_drivers/settings_support.rs",
+        "pattern": "*",
+        "classification": "test-only helpers",
+        "owner": "runtime/io drivers",
+        "rationale": "what the analog, pwm, counter and can drivers' settings tests share; the module is declared #[cfg(test)] and never ships, and its panics are those tests' failure messages",
+        "review_date": "2026-12-11"
       }
     ],
     "concurrency_boundaries": [
