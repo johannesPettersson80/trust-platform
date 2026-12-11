@@ -24,9 +24,9 @@ pub fn triple(target: Target) -> &'static str {
 /// bits (specification 44 §9). The AArch64 module reserves `x18` and makes its atomic operations
 /// its own instructions: the compiler's outline atomics ask the C library (`getauxval`) which
 /// instructions the CPU has, which a freestanding module cannot call (§4.4). The ARMv7 module
-/// takes its target's own baseline and adds nothing, so that it runs on every ARMv7-A CPU with
-/// hardware floating point: ARM instructions, VFPv3 with 16 double-precision registers, no NEON
-/// and no integer divide instruction (§4.4).
+/// takes its target's own features and adds nothing: ARM instructions, VFPv3, no NEON and no
+/// integer divide instruction, which the Cortex-A8 lacks. The code that rustc gives for them uses
+/// all 32 double-precision registers of VFPv3-D32, although the features name 16 (§4.4).
 pub(super) fn cpu(target: Target) -> (&'static str, &'static str) {
     match target {
         Target::Rv32imac => ("generic-rv32", "+m,+a,+c"),

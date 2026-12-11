@@ -133,8 +133,9 @@ impl RuntimeState {
 }
 
 /// The build target of a runtime on `platform` (specification 11, `status`): a device's board name,
-/// or the `<arch>` of a computer's `<os>-<arch>`, when the build knows it (specification 44 §4.4);
-/// `None` for any other platform. `host` names the IDE server's own CPU, never the runtime's.
+/// or the `<arch>` of a computer's `<os>-<arch>`, when the build knows it (specification 44 §4.4),
+/// where `arm`, Rust's name of 32-bit ARM, names the ARMv7 target; `None` for any other platform.
+/// `host` names the IDE server's own CPU, never the runtime's.
 fn target_of(platform: &str) -> Option<&str> {
     let known = |name: &str| {
         !name.eq_ignore_ascii_case("host") && crate::native::target_named(name).is_some()
@@ -143,6 +144,13 @@ fn target_of(platform: &str) -> Option<&str> {
         return Some(platform);
     }
     let (_, arch) = platform.split_once('-')?;
+    // The only computer target of 32-bit ARM is ARMv7's, which no name `arm` gives: on its own,
+    // `arm` could as well mean the STM32U5A9's Cortex-M33.
+    let arch = if arch.eq_ignore_ascii_case("arm") {
+        "armv7"
+    } else {
+        arch
+    };
     known(arch).then_some(arch)
 }
 
