@@ -346,6 +346,24 @@ pub(super) struct Timing {
     pub(super) production: bool,
 }
 
+/// Whether `[timing] profile`, as the file writes it, is `production`; `development` is not
+/// (specification 48 RU-47).
+///
+/// # Errors
+///
+/// Another profile, or one that is not text, which `profile` is then empty for.
+fn production_profile(profile: &str) -> Result<bool, String> {
+    match profile {
+        "development" => Ok(false),
+        "production" => Ok(true),
+        _ => Err(
+            "trust.toml: [timing] profile is \"development\" or \"production\" (specification 48 \
+             RU-47)"
+                .into(),
+        ),
+    }
+}
+
 /// The timing of `krate`'s POUs for the target `triple`, from their budgets and `trust.toml`'s
 /// `[timing]` in the project in `project`: its `profile`, and `[timing.budgets]`, which may lower a
 /// POU's budget for a target and never raise it (RU-46).
@@ -383,16 +401,8 @@ pub(super) fn timing(project: &Path, triple: &str, krate: &RustCrate) -> Result<
     let Some(section) = table.get("timing").and_then(toml::Value::as_table) else {
         return Ok(timing);
     };
-    match section.get("profile").map(|profile| profile.as_str()) {
-        None | Some(Some("development")) => {}
-        Some(Some("production")) => timing.production = true,
-        Some(_) => {
-            return Err(
-                "trust.toml: [timing] profile is \"development\" or \"production\" (specification \
-                 48 RU-47)"
-                    .into(),
-            )
-        }
+    if let Some(profile) = section.get("profile") {
+        timing.production = production_profile(profile.as_str().unwrap_or_default())?;
     }
     let budgets = section.get("budgets").and_then(toml::Value::as_table);
     for (pou, targets) in budgets.into_iter().flatten() {

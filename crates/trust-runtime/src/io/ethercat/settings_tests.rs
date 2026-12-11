@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use super::super::{EthercatConfig, EthercatIoDriver, KEYS, MODULE_KEYS};
 use crate::error::RuntimeError;
+use trust_runtime_services::io_drivers::ON_ERROR;
+
+use crate::config::choices::{one_of, tie_mismatch};
 use crate::io::{IoDriver, IoDriverErrorPolicy};
 
 /// The keys of the table that `schema` describes and those that it requires, each sorted.
@@ -169,8 +172,8 @@ fn each_default_that_a_description_states_is_the_drivers() {
     assert_eq!(chain(&config), [("EK1100", 0, 1), ("EL1004", 1, 8)]);
     for (module, key, absent) in [
         (false, "adapter", "Absent: `mock`."),
-        (false, "timeout_ms", "Absent: 250."),
-        (false, "cycle_warn_ms", "Absent: 5."),
+        (false, "timeout_ms", "Absent: `250`."),
+        (false, "cycle_warn_ms", "Absent: `5`."),
         (false, "on_error", "Absent: `fault`."),
         (
             false,
@@ -182,7 +185,7 @@ fn each_default_that_a_description_states_is_the_drivers() {
             "mock_inputs",
             "Absent: none, and every input reads 0.",
         ),
-        (false, "mock_latency_ms", "Absent: 0."),
+        (false, "mock_latency_ms", "Absent: `0`."),
         (false, "mock_fail_read", "Absent: `false`."),
         (false, "mock_fail_write", "Absent: `false`."),
         (false, "selected_channels", "Absent: none."),
@@ -202,7 +205,7 @@ fn each_default_that_a_description_states_is_the_drivers() {
 }
 
 /// Each word and bound that a description names is the driver's (specification 11 §6.5): the
-/// policies `fault`, `warn`, `warning` and `ignore`, which the driver also reads in capitals;
+/// policies that the hover lists, which the driver also reads in capitals with spaces around them;
 /// `mock` in any case for the simulated bus; 0 read as 1 for both times and for a module's
 /// channels; the coupler's single channel; a slot from 0 to 65535; the models `EK1100`, `EL1…` and
 /// `EL2…` in any case. Wrong behaviour caught: a description that names a word the driver refuses
@@ -210,17 +213,26 @@ fn each_default_that_a_description_states_is_the_drivers() {
 #[test]
 fn each_word_and_bound_that_a_description_names_is_the_drivers() {
     let schema = EthercatIoDriver::settings_schema();
-    let on_error = described(&schema, false, "on_error");
-    for (word, policy) in [
-        ("fault", IoDriverErrorPolicy::Fault),
-        ("warn", IoDriverErrorPolicy::Warn),
-        ("warning", IoDriverErrorPolicy::Warn),
-        ("ignore", IoDriverErrorPolicy::Ignore),
-    ] {
-        assert!(on_error.contains(&format!("`{word}`")), "{word}");
-        let written = word.to_ascii_uppercase();
-        let config = parsed(&format!("on_error = \"{written}\"")).expect("a policy");
-        assert_eq!(config.on_error, policy, "{written}");
+    assert_eq!(
+        setting(&schema, false, "on_error")["oneOf"],
+        one_of(&ON_ERROR)
+    );
+    let _ = |policy: IoDriverErrorPolicy| match policy {
+        IoDriverErrorPolicy::Fault | IoDriverErrorPolicy::Warn | IoDriverErrorPolicy::Ignore => (),
+    };
+    let policies = [
+        IoDriverErrorPolicy::Fault,
+        IoDriverErrorPolicy::Warn,
+        IoDriverErrorPolicy::Ignore,
+    ];
+    let forms: [fn(&str) -> String; 2] = [str::to_owned, |text| {
+        format!(" {} ", text.to_ascii_uppercase())
+    }];
+    for written in forms {
+        let policy = |text: &str| {
+            parsed(&format!("on_error = \"{}\"", written(text))).map(|config| config.on_error)
+        };
+        assert_eq!(tie_mismatch(&ON_ERROR, policy, &policies), None);
     }
     assert!(described(&schema, false, "adapter").contains("`mock` in any case"));
     let mut driver = EthercatIoDriver::from_params(

@@ -203,8 +203,8 @@ struct ControlSection {
     /// Turns the debug surface on: attach a debugger, pause, resume, step, evaluate, set and force
     /// variables. Absent: `true` when `mode` is `debug`, otherwise `false`.
     debug_enabled: Option<bool>,
-    /// `production` or `debug`. In `debug` mode a pause holds the scan at its next statement, and
-    /// `debug_enabled` defaults to `true`. Absent: `production`.
+    /// The runtime's control mode: for production or for development. Absent: `production`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::CONTROL_MODE)))]
     mode: Option<String>,
     /// Starts the program paused: no scan runs until `resume`. Needs `debug_enabled = true` or
     /// `mode = "debug"`, because only `resume` ends the pause. Absent: `false`.
@@ -232,8 +232,8 @@ impl ControlMode {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LogSection {
-    /// Which messages the runtime writes to its log: `error`, `warn` (or `warning`), `info`,
-    /// `debug` or `trace`, in any case. `error` logs the least and `trace` the most.
+    /// Which messages the runtime writes to its log. The case does not matter.
+    #[schemars(extend("oneOf" = choices::one_of(&values::LOG_LEVEL)))]
     level: String,
 }
 
@@ -270,8 +270,8 @@ struct IdentifySection {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RetainSection {
-    /// `none` keeps nothing across a restart; `file` saves the `RETAIN` variables to the file at
-    /// `path`.
+    /// What the runtime keeps across a restart.
+    #[schemars(extend("oneOf" = choices::one_of(&values::RETAIN_MODE)))]
     mode: String,
     /// The file that holds the retained values. Needed when `mode` is `file`. A relative path is in
     /// the runtime's files folder, normally the project folder.
@@ -288,23 +288,21 @@ struct WatchdogSection {
     enabled: bool,
     /// The longest a scan may run before the watchdog trips, in milliseconds. At least 1.
     timeout_ms: u64,
-    /// What the runtime does when the watchdog trips: `halt` or `safe_halt` drives the outputs to
-    /// the safe values of `[[io.safe_state]]`, if any, and halts the resource; `restart` restarts
-    /// it.
+    /// What the runtime does when the watchdog trips.
+    #[schemars(extend("oneOf" = choices::one_of(&values::WATCHDOG_ACTION)))]
     action: String,
-    /// What the runtime does when a scan never returns: `fault` records a watchdog fault and keeps
-    /// serving the control plane, which then refuses `pause`, `resume` and `restart` until the
-    /// process restarts; `abort` ends the process with status 70 so that a service manager can
-    /// restart it. Ignored unless `enabled = true`. Absent: `fault`.
+    /// What the runtime does when a scan never returns. Ignored unless `enabled = true`. Absent:
+    /// `fault`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::HANG_ACTION)))]
     hang_action: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct FaultSection {
-    /// What the runtime does when the program faults: `halt` halts the resource, `safe_halt` first
-    /// drives the outputs to the safe values of `[[io.safe_state]]` and then halts, `restart`
-    /// restarts the program. A halted resource stays faulted until a `restart` command.
+    /// What the runtime does when the program faults. A halted resource stays faulted until a
+    /// `restart` command.
+    #[schemars(extend("oneOf" = choices::one_of(&values::FAULT_POLICY)))]
     policy: String,
 }
 
@@ -316,10 +314,8 @@ struct WebSection {
     /// The address and port the web server listens on, written `host:port`. Absent: `0.0.0.0:8080`,
     /// every network interface.
     listen: Option<String>,
-    /// Who may use the web pages and the API. `local` admits a browser on the runtime's own
-    /// computer without a credential when it opens `localhost` or a loopback address; `token` makes
-    /// every client send the token in the `X-Trust-Token` header and needs
-    /// `[runtime.control] auth_token`. Absent: `local`.
+    /// Who may use the web pages and the API. Absent: `local`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::WEB_AUTH)))]
     auth: Option<String>,
     /// Serves HTTPS with the certificate of `[runtime.tls]`, whose `mode` must not be `disabled`.
     /// Must be `true` when the web server is on, `listen` is not a loopback address and
@@ -334,9 +330,9 @@ struct WebSection {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct TlsSection {
-    /// `disabled` (off), `self-managed` (a certificate and key you supply; also spelled
-    /// `self_managed`) or `provisioned` (from your site's PKI; also needs `ca_path`). Anything but
-    /// `disabled` needs `cert_path` and `key_path`. Absent: `disabled`.
+    /// Whether the web server and the mesh have a certificate for TLS, and where it comes from.
+    /// Anything but `disabled` needs `cert_path` and `key_path`. Absent: `disabled`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::TLS_MODE)))]
     mode: Option<String>,
     /// The server certificate, a PEM file. Needed unless `mode` is `disabled`. A relative path is
     /// in the project folder.
@@ -389,8 +385,8 @@ struct DiscoverySection {
 struct MeshSection {
     /// Whether the mesh runs. Absent: `false`.
     enabled: Option<bool>,
-    /// `peer` and `router` listen on `listen` and connect to `connect`; `client` only connects. A
-    /// `router` needs `plugin_versions`. Absent: `peer`.
+    /// The runtime's role in the mesh. Absent: `peer`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::MESH_ROLE)))]
     role: Option<String>,
     /// The address and port the mesh listens on, written `host:port`; a `client` does not listen.
     /// Without `auth_token`, any runtime that reaches this address can join.
@@ -429,10 +425,8 @@ struct MeshSection {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RuntimeCloudSection {
-    /// The security profile: `dev` for local development, `plant` for a secure plant or site
-    /// deployment, `wan` for several sites with explicit write rules. `plant` and `wan` need
-    /// `[runtime.web] auth = "token"` and `tls = true`, or Runtime Cloud actions are denied.
-    /// Absent: `dev`.
+    /// The security profile of Runtime Cloud. Absent: `dev`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::CLOUD_PROFILE)))]
     profile: Option<String>,
     /// The site this runtime belongs to: 1 to 63 letters, digits, `-` and `_`, starting with a
     /// letter or digit. Runtimes of the same site name this runtime by its resource name, others as
@@ -478,8 +472,8 @@ struct RuntimeCloudLinkPreferenceRuleSection {
     source: String,
     /// The runtime the link goes to, written like `source`.
     target: String,
-    /// The preferred transport: `realtime`, `zenoh`, `mesh`, `mqtt`, `modbus-tcp`, `opcua`,
-    /// `discovery` or `web`.
+    /// The preferred transport.
+    #[schemars(extend("oneOf" = choices::one_of(&values::CLOUD_TRANSPORT)))]
     transport: String,
 }
 
@@ -495,9 +489,9 @@ struct RealtimeSection {
     /// Locks all current and future memory of the runtime into RAM at start, so that it is never
     /// swapped out. Ignored unless `enabled = true`. Absent: `false`.
     lock_memory: Option<bool>,
-    /// The Linux scheduler policy the scan thread is expected to run under: `other`, `fifo` or
-    /// `rr`, which may also be written `round-robin` or `round_robin`. The runtime checks it but
-    /// does not set it; set it with the service manager or `chrt`. Absent: `other`.
+    /// The Linux scheduler policy the scan thread is expected to run under. The runtime checks it
+    /// but does not set it; set it with the service manager or `chrt`. Absent: `other`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::SCHEDULER)))]
     scheduler: Option<String>,
     /// The real-time priority the scan thread is expected to have, 0 to 99, and at least 1 with
     /// `fifo` or `rr`. The runtime checks it but does not set it. Absent: `70`.
@@ -522,14 +516,13 @@ struct OpenOtSection {
     path: Option<String>,
     /// The size of the ring, in bytes. At least 1. Absent: `4096`.
     capacity: Option<usize>,
-    /// `fenced` for product use, or `unfenced` for controlled proof runs only, which also needs
-    /// `allow_unfenced_for_proof = true`. Absent: `fenced`.
+    /// The fence mode of the telemetry. Absent: `fenced`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::OPENOT_FENCE)))]
     fence_mode: Option<String>,
     /// Confirms that `fence_mode = "unfenced"` is meant for a proof run. Absent: `false`.
     allow_unfenced_for_proof: Option<bool>,
-    /// `heartbeat` publishes a runtime heartbeat record on every scan; `st-fb` publishes the
-    /// records that the ST producer function blocks named in `producer_instances` emit.
-    /// Absent: `heartbeat`.
+    /// Where the telemetry's records come from. Absent: `heartbeat`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::OPENOT_SOURCE)))]
     source: Option<String>,
     /// The same as a one-entry `producer_instances`: one ST producer function block instance,
     /// written `Program.Instance` such as `Main.OotProducer`. Needs `source = "st-fb"`. Set only
@@ -550,9 +543,9 @@ struct OpenOtSection {
 struct OpenOtPersistenceSection {
     /// Starts the persistence worker. Needs `[runtime.openot] enabled = true`. Absent: `false`.
     enabled: Option<bool>,
-    /// The database to write to: `sqlite`, `postgresql`, `timescaledb`, `mysql`, `sqlserver` or
-    /// `influxdb3`. The runtime never falls back to another one. Needed when `enabled` is `true`,
-    /// with the table of that backend.
+    /// The database to write to. The runtime never falls back to another one. Needed when `enabled`
+    /// is `true`, with the table of that backend.
+    #[schemars(extend("oneOf" = choices::one_of(&values::PERSISTENCE_BACKEND)))]
     backend: Option<String>,
     /// The most records written to the database in one batch. At least 1, and not above
     /// `queue_capacity`. Absent: `256`.
@@ -618,9 +611,9 @@ struct OpenOtRemoteSqlPersistenceSection {
     /// `_`.
     #[schemars(required)]
     schema: Option<String>,
-    /// `require` makes the connection use TLS; it is the only value for PostgreSQL and TimescaleDB.
-    /// SQL Server also takes `strict`, for TDS 8.0 strict encryption.
+    /// How the connection uses TLS, which it must. PostgreSQL and TimescaleDB take only `require`.
     #[schemars(required)]
+    #[schemars(extend("oneOf" = choices::one_of(&values::REMOTE_SQL_TLS)))]
     tls: Option<String>,
     /// The CA certificate, a PEM file, that signed the database server's certificate. A relative
     /// path is in the project folder.
@@ -639,8 +632,9 @@ struct OpenOtMySqlPersistenceSection {
     /// letter or `_`.
     #[schemars(required)]
     database: Option<String>,
-    /// `require` makes the connection use TLS; it is the only value.
+    /// How the connection uses TLS, which it must.
     #[schemars(required)]
+    #[schemars(extend("oneOf" = choices::one_of(&values::MYSQL_TLS)))]
     tls: Option<String>,
     /// The CA certificate, a PEM file, that signed the database server's certificate. A relative
     /// path is in the project folder.
@@ -684,8 +678,8 @@ struct ObservabilitySection {
     enabled: Option<bool>,
     /// How often the historian samples, in milliseconds. At least 1. Absent: `1000`.
     sample_interval_ms: Option<u64>,
-    /// `all` records every variable; `allowlist` records only the variables that match `include`.
-    /// Absent: `all`.
+    /// Which variables are recorded. Absent: `all`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::RECORDING_MODE)))]
     mode: Option<String>,
     /// The variables to record in `allowlist` mode, as glob patterns on the variable's full name,
     /// such as `P1.LampOut` or `P1.*`. Needed when `mode` is `allowlist`. Absent: none.
@@ -862,12 +856,11 @@ struct OpcUaSection {
     /// program's variable as `Instance.Variable`, such as `App.Speed`. Absent or empty: every
     /// variable, up to `max_nodes`, globals first.
     expose: Option<Vec<String>>,
-    /// The OPC UA security policy: `none`, `basic256sha256` or `aes128sha256rsaoaep`. `none` goes
-    /// only with `security_mode` `none`; the other two go with `sign` or `sign_and_encrypt`.
-    /// Absent: `basic256sha256`.
+    /// The OPC UA security policy. The case, `-` and `_` do not matter. Absent: `basic256sha256`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::OPCUA_SECURITY_POLICY)))]
     security_policy: Option<String>,
-    /// The message security mode: `none`, `sign` or `sign_and_encrypt`. `none` goes only with
-    /// `security_policy` `none`. Absent: `sign_and_encrypt`.
+    /// The message security mode. The case, `-` and `_` do not matter. Absent: `sign_and_encrypt`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::OPCUA_SECURITY_MODE)))]
     security_mode: Option<String>,
     /// Lets clients connect without a user name and password. Absent: `false`.
     allow_anonymous: Option<bool>,
@@ -889,9 +882,9 @@ struct IoToml {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct IoSection {
-    /// The project's one driver, in the single-driver form: its name, or another name of it, such
-    /// as `simulated`, `loopback`, `gpio`, `modbus-tcp` or `mqtt`; `none` runs the project without
-    /// a driver. Not together with `drivers`. Absent: the drivers come from `drivers`.
+    /// The project's one driver, in the single-driver form, by its name or another name of it. The
+    /// case does not matter. Not together with `drivers`. Absent: the drivers come from `drivers`.
+    #[schemars(extend("oneOf" = choices::one_of(&values::IO_DRIVER)))]
     driver: Option<String>,
     /// The settings of `driver`, as a table. Which settings it takes depends on the driver. Only
     /// with `driver`. Absent: an empty table.
@@ -911,9 +904,10 @@ struct IoSection {
 #[serde(deny_unknown_fields)]
 #[schemars(transform = describe_driver_alias)]
 struct IoDriverSection {
-    /// The driver's name, or another name of it, such as `modbus-tcp`, `mqtt` or `gpio`. Must not
-    /// be empty. Also written `driver`.
+    /// The driver's name, or another name of it. The case does not matter. Must not be empty. Also
+    /// written `driver`.
     #[serde(alias = "driver")]
+    #[schemars(extend("oneOf" = choices::one_of(&values::IO_DRIVER_NAME)))]
     name: String,
     /// The driver's settings, as a table. Which settings it takes depends on the driver. Absent:
     /// an empty table.

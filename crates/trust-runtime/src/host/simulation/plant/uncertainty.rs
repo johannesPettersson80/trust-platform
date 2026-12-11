@@ -3,7 +3,9 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::config::choices::one_of;
 use crate::error::RuntimeError;
+use crate::simulation::values;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -108,34 +110,15 @@ pub(super) struct UncertaintySection {
     /// digits, `_` or `-`. With the simulation's `seed` and the plant's `id`, it fixes the
     /// uncertainty's random stream.
     id: String,
-    /// Where the uncertainty acts:
-    ///
-    /// - `command`: a command, after `input_scale` and before the actuator;
-    /// - `process_input`: what the actuator applies, before the model;
-    /// - `state`: a state of the model, after each step;
-    /// - `process_output`: an output of the model, before the sensor;
-    /// - `measurement`: a measurement, before `output_scale`;
-    /// - `parameter`: a parameter of the model, for each step.
+    /// Where the uncertainty acts.
+    #[schemars(extend("oneOf" = one_of(&values::UNCERTAINTY_TARGET)))]
     target: String,
-    /// How the generated value g changes the value v where the uncertainty acts: `add` (v + g),
-    /// `multiply` (v × g), `replace` (g) or `hold`, which keeps the last value before the
-    /// uncertainty became active and generates nothing; only `process_input`, `process_output`
-    /// and `measurement` take `hold`. `quantise`, `clip`, `backlash` and `dropout` need
-    /// `replace`.
+    /// How the generated value g changes the value v where the uncertainty acts. `quantise`,
+    /// `clip`, `backlash` and `dropout` need `replace`.
+    #[schemars(extend("oneOf" = one_of(&values::UNCERTAINTY_MODE)))]
     mode: String,
-    /// How the value is made, with t the simulation time in seconds:
-    ///
-    /// - `constant`: `value`;
-    /// - `pulse`: `value`, for `duration_s` from `start_s`;
-    /// - `sine`: `bias` + `amplitude` × sin(2π × `frequency_hz` × t + `phase_rad`);
-    /// - `uniform_white`: a sample drawn evenly from `minimum` up to `maximum`;
-    /// - `normal_approx_white`: a nearly normal sample of `mean` and `standard_deviation`;
-    /// - `colored_noise`: noise of `standard_deviation`, correlated over `correlation_time_s`;
-    /// - `random_walk`: a drift spreading by `diffusion_per_sqrt_s`, within `minimum`, `maximum`;
-    /// - `quantise`: the value rounded to a multiple of `quantum`;
-    /// - `clip`: the value held within `minimum` and `maximum`;
-    /// - `backlash`: play of `width` in a `process_output`;
-    /// - `dropout`: a lost `measurement`, at `rate_per_s`, as `dropout_policy` says.
+    /// How the value is made, with t the simulation time in seconds.
+    #[schemars(extend("oneOf" = one_of(&values::UNCERTAINTY_GENERATOR)))]
     generator: String,
     /// The channel where the uncertainty acts, counted from 0: a command for `command` and
     /// `process_input`, a state for `state`, and a feedback target for `process_output` and
@@ -191,9 +174,8 @@ pub(super) struct UncertaintySection {
     /// For `dropout`, in place of `duration_s` and with `duration_min_s`: the longest that a
     /// dropout lasts, in seconds, not below `duration_min_s`.
     duration_max_s: Option<f64>,
-    /// For `dropout`, which needs it: what the measurement reads during a dropout: `hold_last`,
-    /// its last value before the dropout; `replace`, the `replacement_value`; or `fault`, which
-    /// faults the plant.
+    /// For `dropout`, which needs it: what the measurement reads during a dropout.
+    #[schemars(extend("oneOf" = one_of(&values::DROPOUT_POLICY)))]
     dropout_policy: Option<String>,
     /// For a `dropout` whose `dropout_policy` is `replace`, which needs it: the value that the
     /// measurement reads during a dropout. The other policies take none.

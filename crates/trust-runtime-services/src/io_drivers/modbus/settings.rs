@@ -7,6 +7,84 @@ use alloc::format;
 
 use serde_json::{json, Value};
 
+use crate::choices::{one_of, Choice};
+use crate::io_drivers::ON_ERROR;
+
+/// The input functions of `input_function` and of an input point's `function`, in the order of
+/// their codes, each with the other names that the driver reads it by.
+pub(super) const INPUT_FUNCTION: [Choice; 4] = [
+    Choice::new("read_coils", "FC01: reads coils.").also(&["coil", "coils", "fc01", "01"]),
+    Choice::new("read_discrete_inputs", "FC02: reads discrete inputs.").also(&[
+        "discrete_inputs",
+        "discrete",
+        "fc02",
+        "02",
+    ]),
+    Choice::new("read_holding_registers", "FC03: reads holding registers.").also(&[
+        "holding_registers",
+        "holding",
+        "fc03",
+        "03",
+    ]),
+    Choice::new("read_input_registers", "FC04: reads input registers.").also(&[
+        "input_registers",
+        "input",
+        "fc04",
+        "04",
+    ]),
+];
+
+/// The output functions of `output_function` and of an output point's `function`, in the order of
+/// their codes, each with the other names that the driver reads it by.
+pub(super) const OUTPUT_FUNCTION: [Choice; 4] = [
+    Choice::new("write_single_coil", "FC05: writes one coil.").also(&[
+        "single_coil",
+        "coil",
+        "fc05",
+        "05",
+    ]),
+    Choice::new("write_single_register", "FC06: writes one register.").also(&[
+        "single_register",
+        "register",
+        "fc06",
+        "06",
+    ]),
+    Choice::new("write_multiple_coils", "FC15: writes several coils.").also(&[
+        "multiple_coils",
+        "coils",
+        "fc15",
+        "15",
+        "0f",
+    ]),
+    Choice::new(
+        "write_multiple_registers",
+        "FC16: writes several registers.",
+    )
+    .also(&["multiple_registers", "registers", "fc16", "16", "10"]),
+];
+
+/// The types of a point's `data_type`, each with the other names that the driver reads it by.
+pub(super) const DATA_TYPE: [Choice; 6] = [
+    Choice::new("bool", "A bit: a coil or a discrete input.").also(&["boolean", "coil"]),
+    Choice::new("u16", "An unsigned 16-bit number, one register.").also(&["uint16", "word"]),
+    Choice::new("i16", "A signed 16-bit number, one register.").also(&["int16", "int"]),
+    Choice::new("u32", "An unsigned 32-bit number, two registers.").also(&["uint32", "dword"]),
+    Choice::new("i32", "A signed 32-bit number, two registers.").also(&["int32", "dint"]),
+    Choice::new("f32", "A 32-bit floating-point number, two registers.").also(&["real", "float"]),
+];
+
+/// The orders of a point's `byte_order`.
+pub(super) const BYTE_ORDER: [Choice; 2] = [
+    Choice::new("big", "The high byte of each register first.").also(&["be", "big_endian"]),
+    Choice::new("little", "The low byte first.").also(&["le", "little_endian"]),
+];
+
+/// The orders of a point's `word_order`.
+pub(super) const WORD_ORDER: [Choice; 2] = [
+    Choice::new("big", "The high register of a 32-bit value first.").also(&["be", "big_endian"]),
+    Choice::new("little", "The low register first.").also(&["le", "little_endian"]),
+];
+
 /// The JSON Schema of the `modbus-tcp` driver's settings: each key that the driver reads, the kind
 /// of value it takes, whether a table must give it, and what it does.
 #[must_use]
@@ -24,13 +102,13 @@ pub fn settings_schema() -> Value {
             "unit_id": {
                 "type": "integer",
                 "description": "The unit identifier that every request carries, 0 to 255. \
-                    Absent: 1."
+                    Absent: `1`."
             },
             "input_start": {
                 "type": "integer",
                 "description": "The first coil, discrete input or register that the runtime \
                     reads the input image from when `input_points` is empty, 0 to 65535. It reads \
-                    as many as the image holds, and they must end by address 65535. Absent: 0."
+                    as many as the image holds, and they must end by address 65535. Absent: `0`."
             },
             "output_start": {
                 "type": "integer",
@@ -38,34 +116,32 @@ pub fn settings_schema() -> Value {
                     image to when `output_points` is empty, 0 to 65535. It writes as many as the \
                     image holds, and they must end by address 65535; `write_single_coil` writes \
                     only the image's first bit, and `write_single_register` its first two bytes. \
-                    Absent: 0."
+                    Absent: `0`."
             },
             "timeout_ms": {
                 "type": "integer",
                 "description": "How long the connection and each response may take, in \
-                    milliseconds, at least 1. Absent: 500."
+                    milliseconds, at least 1. Absent: `500`."
             },
             "on_error": {
                 "type": "string",
-                "description": "What a failed read or write does: `fault` faults the resource, \
-                    and `warn` (also written `warning`) and `ignore` keep it running with the \
-                    driver's health degraded. Absent: `fault`."
+                "oneOf": one_of(&ON_ERROR),
+                "description": "What a failed read or write does. The case does not matter. \
+                    Absent: `fault`."
             },
             "input_function": {
                 "type": "string",
-                "description": "The function that reads the input image from `input_start`, \
-                    and the function of each input point that names none: `read_coils` (FC01), \
-                    `read_discrete_inputs` (FC02), `read_holding_registers` (FC03) or \
-                    `read_input_registers` (FC04). Each has other names too, such as `fc04`, \
-                    `04` or `input_registers` for FC04. Absent: `read_input_registers`."
+                "oneOf": one_of(&INPUT_FUNCTION),
+                "description": "The function that reads the input image from `input_start`, and \
+                    the function of each input point that names none. The case does not matter, \
+                    and `-` reads as `_`. Absent: `read_input_registers`."
             },
             "output_function": {
                 "type": "string",
-                "description": "The function that writes the output image to `output_start`, \
-                    and the function of each output point that names none: `write_single_coil` \
-                    (FC05), `write_single_register` (FC06), `write_multiple_coils` (FC15) or \
-                    `write_multiple_registers` (FC16). Each has other names too, such as `fc16`, \
-                    `16` or `multiple_registers` for FC16. Absent: `write_multiple_registers`."
+                "oneOf": one_of(&OUTPUT_FUNCTION),
+                "description": "The function that writes the output image to `output_start`, and \
+                    the function of each output point that names none. The case does not matter, \
+                    and `-` reads as `_`. Absent: `write_multiple_registers`."
             },
             "input_points": {
                 "type": "array",
@@ -106,6 +182,11 @@ fn expected(what: &str) -> Value {
 /// The schema of a point of `input_points`, which the runtime `reads` into the `input` image, or of
 /// `output_points`, which it `writes` from the `output` image.
 fn point(verb: &str, image: &str) -> Value {
+    let functions: &[Choice] = if image == "input" {
+        &INPUT_FUNCTION
+    } else {
+        &OUTPUT_FUNCTION
+    };
     let scaling = if image == "input" {
         "the image holds the device's value × `scale` + `offset`"
     } else {
@@ -128,10 +209,11 @@ fn point(verb: &str, image: &str) -> Value {
             },
             "image_bit": {
                 "type": "integer",
-                "description": "The bit of a `bool` point in its byte, 0 to 7. Absent: 0."
+                "description": "The bit of a `bool` point in its byte, 0 to 7. Absent: `0`."
             },
             "function": {
                 "type": "string",
+                "oneOf": one_of(functions),
                 "description": format!(
                     "The function that {verb} this point, one of those that `{image}_function` \
                      takes. Absent: `{image}_function`."
@@ -139,36 +221,35 @@ fn point(verb: &str, image: &str) -> Value {
             },
             "data_type": {
                 "type": "string",
-                "description": "The point's type: `bool` (also written `boolean` or `coil`), \
-                    `u16` (`uint16`, `word`), `i16` (`int16`, `int`), `u32` (`uint32`, `dword`), \
-                    `i32` (`int32`, `dint`) or `f32` (`real`, `float`). A coil or a discrete input \
-                    is `bool` and a register is a number; a 32-bit type takes two registers, so \
-                    not with `write_single_register`. Absent: `bool` for a coil or a discrete \
-                    input, `u16` for a register."
+                "oneOf": one_of(&DATA_TYPE),
+                "description": "The point's type. The case does not matter, and `-` reads as \
+                    `_`. A coil or a discrete input is `bool` and a register is a number; a \
+                    32-bit type takes two registers, so not with `write_single_register`. \
+                    Absent: `bool` for a coil or a discrete input, `u16` for a register."
             },
             "scale": {
                 "type": "number",
                 "description": format!(
                     "The factor of the point's value: {scaling}. Finite and not 0, and not for a \
-                     `bool` point. Absent: 1."
+                     `bool` point. Absent: `1`."
                 )
             },
             "offset": {
                 "type": "number",
                 "description": format!(
                     "The offset of the point's value: {scaling}. Finite, and not for a `bool` \
-                     point. Absent: 0."
+                     point. Absent: `0`."
                 )
             },
             "byte_order": {
                 "type": "string",
-                "description": "The order of the two bytes of each register: `big`, the high byte \
-                    first, or `little`. Absent: `big`."
+                "oneOf": one_of(&BYTE_ORDER),
+                "description": "The order of the two bytes of each register. Absent: `big`."
             },
             "word_order": {
                 "type": "string",
-                "description": "The order of the two registers of a 32-bit value: `big`, the high \
-                    register first, or `little`. Absent: `big`."
+                "oneOf": one_of(&WORD_ORDER),
+                "description": "The order of the two registers of a 32-bit value. Absent: `big`."
             }
         }
     })

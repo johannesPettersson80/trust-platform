@@ -2493,6 +2493,24 @@
         "rationale": "the shared Live Values service with typed IEC literals for every runtime (specification 34 ARCH-11) and the debugger writes; each file stays below 1000 lines",
         "review_date": "2026-10-26",
         "split_plan": "move value_grammar into its own module live_values::grammar when it grows"
+      },
+      {
+        "crate_name": "trust-lsp",
+        "module_name": "config",
+        "path": "crates/trust-lsp/src/config",
+        "owner": "LSP/project settings",
+        "rationale": "the reading of the project's settings file, trust-lsp.toml: its model, the file's schema with the values of its settings of fixed choices (specification 25 §12.2), its warnings, the dependencies and their lock file, in focused child modules each below 1000 lines; most of its lines are the tests that tie them to the specification",
+        "review_date": "2026-12-11",
+        "split_plan": "move the dependency resolution (deps, git, lockfile and their tests) into its own module config::dependencies when it grows"
+      },
+      {
+        "crate_name": "trust-lsp",
+        "module_name": "config_documents",
+        "path": "crates/trust-lsp/src/config_documents",
+        "owner": "LSP/configuration hover",
+        "rationale": "the configuration documents and their hover (specification 14 §6.6.12, specification 25 §12.2): the documents, the key at a position, the hover's layout, the settings of drivers and the settings file's schema, in focused child modules each below 1000 lines; most of its lines are the hover tests, one file per configuration file",
+        "review_date": "2026-12-11",
+        "split_plan": "move the hover tests of each configuration file into a config_documents::tests child module when a production file approaches 1000 lines"
       }
     ],
     "function_size_allowlist": [

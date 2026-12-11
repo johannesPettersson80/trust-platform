@@ -528,7 +528,7 @@ fn a_runtime_whose_programs_the_ide_does_not_build_gets_nothing() {
     // Step 1: a platform whose target the build does not know ends the task before anything is
     // built or stopped. Wrong behaviour: the project built for the IDE server's own CPU and sent
     // to a runtime that cannot run it.
-    for platform in ["rp2040", "linux-armv7", "host", "linux-host"] {
+    for platform in ["rp2040", "linux-riscv64", "host", "linux-host"] {
         let runtime = FakeRuntime::new(platform, &["running"], json!({ "ok": true }));
         let run = run(&runtime, false);
         assert_eq!(
@@ -556,6 +556,20 @@ fn the_target_is_a_computers_arch_or_a_devices_board() {
     assert_eq!(target_of("stm32u5a9"), Some("stm32u5a9"));
     assert_eq!(target_of("host"), None);
     assert_eq!(target_of("linux-host"), None);
+}
+
+#[test]
+fn a_runtime_on_linux_armv7_gets_a_program_built_for_armv7() {
+    // Specification 11 `status` and step 1: a runtime on Linux ARMv7 reports `linux-arm`, in Rust's
+    // name of its CPU, and `arm` names the ARMv7 target (specification 44 §4.4). Wrong behaviour:
+    // the runtime refused as one whose programs the IDE does not build, since no target is named
+    // `arm`, or its program built for another CPU.
+    assert_eq!(target_of("linux-arm"), Some("armv7"));
+    assert_eq!(target_of("arm"), None);
+    let runtime = FakeRuntime::new("linux-arm", &["stopped", "running"], json!({ "ok": true }));
+    let run = run(&runtime, false);
+    assert_eq!(run.outcome, Ok(()));
+    assert_eq!(run.built_for, vec!["armv7"]);
 }
 
 #[test]

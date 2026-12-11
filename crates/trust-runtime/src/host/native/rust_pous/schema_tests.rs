@@ -4,8 +4,10 @@
 
 use serde_json::Value;
 
+use super::super::production_profile;
 use super::super::services::SETTINGS;
-use super::trust_toml_schema;
+use super::{trust_toml_schema, PROFILE};
+use crate::config::choices::{one_of, tie_mismatch};
 
 /// The table that `schema` describes, through its `$ref` when it has one.
 fn table<'s>(root: &'s Value, schema: &'s Value) -> &'s Value {
@@ -131,4 +133,20 @@ fn every_setting_of_trust_toml_has_a_description_for_the_user() {
         }
     }
     assert_eq!(count, 28);
+}
+
+/// Each profile that the hover of `[timing] profile` lists is one that the build takes, exactly as
+/// written, and the build refuses another one, also `Production` (specification 48 RU-47). Wrong
+/// behaviour caught: a hover that offers a profile that stops the build, or that promises that
+/// the case does not matter.
+#[test]
+fn each_profile_that_the_hover_lists_is_one_that_the_build_takes() {
+    let schema = trust_toml_schema();
+    let timing = &schema["properties"]["timing"]["properties"];
+    assert_eq!(timing["profile"]["oneOf"], one_of(&PROFILE));
+    assert_eq!(
+        tie_mismatch(&PROFILE, production_profile, &[false, true]),
+        None
+    );
+    assert!(production_profile("Production").is_err());
 }

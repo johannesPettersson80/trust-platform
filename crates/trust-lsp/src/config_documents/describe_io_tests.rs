@@ -1,13 +1,16 @@
-//! The hover of a key in `io.toml` (specification 25 §12.2): its full name, the kind of value it
-//! takes, whether the file must give it, and its description. Each expected text is the runtime's
-//! description of the setting, written out by hand from the field that it reads the setting into;
+//! The hover of a key in `io.toml` (specification 25 §12.2), in the layout that it gives: its full
+//! name, the kind of value it takes, whether the file must give it, and its description without its
+//! default; the values of a setting of fixed choices, each with what it means; the settings of a
+//! section, one line each; and the default on a line of its own. Each expected text is the
+//! runtime's description of the setting, written out by hand from the field that it reads the
+//! setting into, and each value's meaning from the list of the setting's values beside its check;
 //! each kind and requirement follows from that field's type.
 
 use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use super::{describe, describe_below, full_name};
+use super::{as_read, describe, describe_below, full_name};
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(trust_runtime::config::io_toml_schema);
 
@@ -15,13 +18,9 @@ fn names(path: &[&str]) -> Vec<String> {
     path.iter().map(|part| (*part).to_owned()).collect()
 }
 
-/// A hover as its reader sees it: its paragraphs, each with its line breaks read as spaces, as
-/// Markdown shows them.
+/// A hover as its reader sees it ([`as_read`]).
 fn paragraphs(hover: String) -> Vec<String> {
-    hover
-        .split("\n\n")
-        .map(|paragraph| paragraph.split('\n').collect::<Vec<_>>().join(" "))
-        .collect()
+    as_read(&hover)
 }
 
 /// The hover of `path` in `io.toml`.
@@ -35,7 +34,8 @@ fn shows(lines: &[&str]) -> Option<Vec<String>> {
 
 /// `[io]` must be in the file, and each of its two forms is described: the single driver with its
 /// `params`, and the list of drivers. A driver's `params` is a section, although the file leaves
-/// its keys to the driver. Wrong behaviour caught: `params` without a hover, or called a table of
+/// its keys to the driver, so its hover lists no settings; `[io]` lists its own, and `driver` and
+/// `name` list the drivers. Wrong behaviour caught: `params` without a hover, or called a table of
 /// names, because `io.toml`'s description does not list the keys inside it.
 #[test]
 fn the_io_section_and_both_of_its_forms_are_described() {
@@ -45,16 +45,47 @@ fn the_io_section_and_both_of_its_forms_are_described() {
             "**`io`** · section · required",
             "The project's I/O: the drivers that connect the program's inputs and outputs to \
              devices, and the safe values of outputs.",
+            "**Settings**",
+            "- **`driver`** · text: `\"analog\"`, `\"can\"`, `\"counter\"`, `\"ethercat\"`, \
+             `\"gpio\"`, `\"loopback\"`, `\"modbus-tcp\"`, `\"mqtt\"`, `\"pwm\"`, `\"simulated\"` \
+             or `\"none\"`. Default: the drivers come from `drivers`.",
+            "- **`drivers`** · list of sections: The project's drivers, in the multi-driver form: \
+             one entry for each, with its `name`, its `params` and, optionally, `enabled`. \
+             Default: the driver comes from `driver`.",
+            "- **`params`** · section: The settings of `driver`, as a table. Default: an empty \
+             table.",
+            "- **`safe_state`** · list of sections: The outputs that the runtime drives to a safe \
+             value when the watchdog halts the resource, and when a fault halts it under the fault \
+             policy `safe_halt`: each entry gives an output's `address` and its `value`. Default: \
+             none.",
         ])
     );
     assert_eq!(
         hover(&["io", "driver"]),
         shows(&[
             "**`io.driver`** · text · optional",
-            "The project's one driver, in the single-driver form: its name, or another name of it, \
-             such as `simulated`, `loopback`, `gpio`, `modbus-tcp` or `mqtt`; `none` runs the \
-             project without a driver. Not together with `drivers`. Absent: the drivers come from \
-             `drivers`.",
+            "The project's one driver, in the single-driver form, by its name or another name of \
+             it. The case does not matter. Not together with `drivers`.",
+            "**Values**",
+            "- **`\"analog\"`**: Analog inputs and outputs in millivolts: a chip's ADC, or Linux \
+             IIO.",
+            "- **`\"can\"`**: CAN frames to and from the process image: a chip's CAN controller, \
+             or Linux SocketCAN.",
+            "- **`\"counter\"`**: Pulse and encoder counters: a chip's counters, or the Linux \
+             counter subsystem.",
+            "- **`\"ethercat\"`**: An EtherCAT master, or its mock adapter. Also written \
+             `ether-cat` or `ecat`.",
+            "- **`\"gpio\"`**: The GPIO lines of the computer or the chip.",
+            "- **`\"loopback\"`**: Feeds the outputs back into the inputs, without a device.",
+            "- **`\"modbus-tcp\"`**: A Modbus TCP client. Also written `modbus_tcp`.",
+            "- **`\"mqtt\"`**: Values to and from the topics of an MQTT broker. Also written \
+             `mqtt-tcp`.",
+            "- **`\"pwm\"`**: PWM outputs, with a duty in hundredths of a percent: a chip's PWM, \
+             or Linux sysfs PWM.",
+            "- **`\"simulated\"`**: No hardware: the runtime runs without physical I/O. Also \
+             written `sim` or `noop`.",
+            "- **`\"none\"`**: No driver: the project runs without one.",
+            "**Default:** the drivers come from `drivers`.",
         ])
     );
     assert_eq!(
@@ -62,16 +93,27 @@ fn the_io_section_and_both_of_its_forms_are_described() {
         shows(&[
             "**`io.params`** · section · optional",
             "The settings of `driver`, as a table. Which settings it takes depends on the driver. \
-             Only with `driver`. Absent: an empty table.",
+             Only with `driver`.",
+            "**Default:** an empty table.",
         ])
     );
     assert_eq!(
         hover(&["io", "drivers"]),
         shows(&[
             "**`io.drivers`** · list of sections · optional",
-            "The project's drivers, in the multi-driver form: one entry for each, with its \
-             `name`, its `params` and, optionally, `enabled`. Not together with `driver` or \
-             `params`. Absent: the driver comes from `driver`.",
+            "The project's drivers, in the multi-driver form: one entry for each, with its `name`, \
+             its `params` and, optionally, `enabled`. Not together with `driver` or `params`.",
+            "**Settings of each entry**",
+            "- **`driver`** · text: `\"analog\"`, `\"can\"`, `\"counter\"`, `\"ethercat\"`, \
+             `\"gpio\"`, `\"loopback\"`, `\"modbus-tcp\"`, `\"mqtt\"`, `\"pwm\"` or \
+             `\"simulated\"`.",
+            "- **`enabled`** · `true` or `false`: Whether the runtime starts the driver. Default: \
+             `true`.",
+            "- **`name`** · text · required: `\"analog\"`, `\"can\"`, `\"counter\"`, \
+             `\"ethercat\"`, `\"gpio\"`, `\"loopback\"`, `\"modbus-tcp\"`, `\"mqtt\"`, `\"pwm\"` \
+             or `\"simulated\"`.",
+            "- **`params`** · section: The driver's settings, as a table. Default: an empty table.",
+            "**Default:** the driver comes from `driver`.",
         ])
     );
 }
@@ -86,8 +128,26 @@ fn an_entry_of_the_drivers_is_described_also_under_its_names_other_key() {
         hover(&["io", "drivers", "name"]),
         shows(&[
             "**`io.drivers[].name`** · text · required",
-            "The driver's name, or another name of it, such as `modbus-tcp`, `mqtt` or `gpio`. \
-             Must not be empty. Also written `driver`.",
+            "The driver's name, or another name of it. The case does not matter. Must not be \
+             empty. Also written `driver`.",
+            "**Values**",
+            "- **`\"analog\"`**: Analog inputs and outputs in millivolts: a chip's ADC, or Linux \
+             IIO.",
+            "- **`\"can\"`**: CAN frames to and from the process image: a chip's CAN controller, \
+             or Linux SocketCAN.",
+            "- **`\"counter\"`**: Pulse and encoder counters: a chip's counters, or the Linux \
+             counter subsystem.",
+            "- **`\"ethercat\"`**: An EtherCAT master, or its mock adapter. Also written \
+             `ether-cat` or `ecat`.",
+            "- **`\"gpio\"`**: The GPIO lines of the computer or the chip.",
+            "- **`\"loopback\"`**: Feeds the outputs back into the inputs, without a device.",
+            "- **`\"modbus-tcp\"`**: A Modbus TCP client. Also written `modbus_tcp`.",
+            "- **`\"mqtt\"`**: Values to and from the topics of an MQTT broker. Also written \
+             `mqtt-tcp`.",
+            "- **`\"pwm\"`**: PWM outputs, with a duty in hundredths of a percent: a chip's PWM, \
+             or Linux sysfs PWM.",
+            "- **`\"simulated\"`**: No hardware: the runtime runs without physical I/O. Also \
+             written `sim` or `noop`.",
         ])
     );
     assert_eq!(
@@ -96,6 +156,24 @@ fn an_entry_of_the_drivers_is_described_also_under_its_names_other_key() {
             "**`io.drivers[].driver`** · text · optional",
             "The driver's name, written as `driver`, which the runtime reads as `name`. An entry \
              gives one of the two.",
+            "**Values**",
+            "- **`\"analog\"`**: Analog inputs and outputs in millivolts: a chip's ADC, or Linux \
+             IIO.",
+            "- **`\"can\"`**: CAN frames to and from the process image: a chip's CAN controller, \
+             or Linux SocketCAN.",
+            "- **`\"counter\"`**: Pulse and encoder counters: a chip's counters, or the Linux \
+             counter subsystem.",
+            "- **`\"ethercat\"`**: An EtherCAT master, or its mock adapter. Also written \
+             `ether-cat` or `ecat`.",
+            "- **`\"gpio\"`**: The GPIO lines of the computer or the chip.",
+            "- **`\"loopback\"`**: Feeds the outputs back into the inputs, without a device.",
+            "- **`\"modbus-tcp\"`**: A Modbus TCP client. Also written `modbus_tcp`.",
+            "- **`\"mqtt\"`**: Values to and from the topics of an MQTT broker. Also written \
+             `mqtt-tcp`.",
+            "- **`\"pwm\"`**: PWM outputs, with a duty in hundredths of a percent: a chip's PWM, \
+             or Linux sysfs PWM.",
+            "- **`\"simulated\"`**: No hardware: the runtime runs without physical I/O. Also \
+             written `sim` or `noop`.",
         ])
     );
     assert_eq!(
@@ -104,15 +182,16 @@ fn an_entry_of_the_drivers_is_described_also_under_its_names_other_key() {
             "**`io.drivers[].enabled`** · `true` or `false` · optional",
             "Whether the runtime starts the driver. With `false` the entry stays in the file, but \
              the runtime does not start the driver, and neither its start nor `trust-runtime \
-             validate` checks the driver's settings. Absent: `true`.",
+             validate` checks the driver's settings.",
+            "**Default:** `true`",
         ])
     );
     assert_eq!(
         hover(&["io", "drivers", "params"]),
         shows(&[
             "**`io.drivers[].params`** · section · optional",
-            "The driver's settings, as a table. Which settings it takes depends on the driver. \
-             Absent: an empty table.",
+            "The driver's settings, as a table. Which settings it takes depends on the driver.",
+            "**Default:** an empty table.",
         ])
     );
 }
@@ -128,7 +207,15 @@ fn a_safe_state_entry_gives_the_output_and_its_value() {
             "**`io.safe_state`** · list of sections · optional",
             "The outputs that the runtime drives to a safe value when the watchdog halts the \
              resource, and when a fault halts it under the fault policy `safe_halt`: each entry \
-             gives an output's `address` and its `value`. Absent: none.",
+             gives an output's `address` and its `value`.",
+            "**Settings of each entry**",
+            "- **`address`** · text · required: The address of the output, such as `%QX0.0` for a \
+             bit or `%QW2` for a word.",
+            "- **`value`** · text · required: The output's safe value, as text: `TRUE` or `FALSE` \
+             (or `1` or `0`) for a bit; for a byte, word, double word or long word, a whole number \
+             that fits it, such as `0` to `255` for a byte, in decimal or in hexadecimal after \
+             `0x`.",
+            "**Default:** none.",
         ])
     );
     assert_eq!(
@@ -185,7 +272,8 @@ fn a_drivers_setting_is_named_below_its_params_and_described_by_the_driver() {
         below(&["unit_id"], "io.drivers[].params"),
         shows(&[
             "**`io.drivers[].params.unit_id`** · whole number · optional",
-            "The unit identifier that every request carries, 0 to 255. Absent: 1.",
+            "The unit identifier that every request carries, 0 to 255.",
+            "**Default:** `1`",
         ])
     );
     assert_eq!(
@@ -202,7 +290,8 @@ fn a_drivers_setting_is_named_below_its_params_and_described_by_the_driver() {
         shows(&[
             "**`io.params.input_points[].scale`** · number · optional",
             "The factor of the point's value: the image holds the device's value × `scale` + \
-             `offset`. Finite and not 0, and not for a `bool` point. Absent: 1.",
+             `offset`. Finite and not 0, and not for a `bool` point.",
+            "**Default:** `1`",
         ])
     );
     assert_eq!(
@@ -210,7 +299,8 @@ fn a_drivers_setting_is_named_below_its_params_and_described_by_the_driver() {
         shows(&[
             "**`io.drivers[].params.output_points[].offset`** · number · optional",
             "The offset of the point's value: the device gets (the image's value − `offset`) / \
-             `scale`. Finite, and not for a `bool` point. Absent: 0.",
+             `scale`. Finite, and not for a `bool` point.",
+            "**Default:** `0`",
         ])
     );
     assert_eq!(below(&["unit"], "io.params"), None);
@@ -233,8 +323,20 @@ fn an_mqtt_drivers_tables_and_lists_are_named_below_their_params() {
         shows(&[
             "**`io.params.sparkplug`** · section · optional",
             "The Sparkplug B edge node profile: the driver is an edge node whose metrics are its \
-             output points. It needs at least one output point and no input points. Absent: no \
-             Sparkplug B.",
+             output points. It needs at least one output point and no input points.",
+            "**Settings**",
+            "- **`birth_death_seq`** · whole number: The `bdSeq` of the first connection, 0 to \
+             255; each later connection takes the next, and 0 after 255. Default: `0`.",
+            "- **`edge_node_id`** · text · required: The edge node's identifier in its group: not \
+             empty, without `/`, `+`, `#` and control characters.",
+            "- **`enabled`** · `true` or `false`: Whether the profile is on; with `false` the \
+             table stays in the file, but the driver is no edge node, and the table needs neither \
+             `group_id` nor `edge_node_id`. Default: `true`.",
+            "- **`group_id`** · text · required: The Sparkplug group of the edge node: not empty, \
+             without `/`, `+`, `#` and control characters.",
+            "- **`namespace`** · text: `\"spBv1.0\"`. Default: `\"spBv1.0\"`.",
+            "- **`spec_version`** · text: `\"3.0.0\"`. Default: `\"3.0.0\"`.",
+            "**Default:** no Sparkplug B.",
         ])
     );
     assert_eq!(
@@ -249,9 +351,12 @@ fn an_mqtt_drivers_tables_and_lists_are_named_below_their_params() {
         below(&["mappings", "direction"], "io.drivers[].params"),
         shows(&[
             "**`io.drivers[].params.mappings[].direction`** · text · required",
-            "`write` publishes the variable's value to the broker, as an output point does; \
-             `read` sets the variable from the broker's messages, as an input point does, and is \
-             not taken with Sparkplug B.",
+            "Which way the variable's value goes.",
+            "**Values**",
+            "- **`\"read\"`**: Sets the variable from the broker's messages, as an input point \
+             does. Not taken with Sparkplug B.",
+            "- **`\"write\"`**: Publishes the variable's value to the broker, as an output point \
+             does.",
         ])
     );
     assert_eq!(
@@ -279,7 +384,8 @@ fn a_gpio_and_an_ethercat_drivers_entries_are_named_below_their_params() {
             "**`io.params.inputs[].debounce_ms`** · whole number · optional",
             "How long, in milliseconds, the input keeps a level that it took before it takes \
              another: a different level read sooner is not taken, so a bouncing contact gives one \
-             change. 0 takes each change at once. Absent: 0.",
+             change. 0 takes each change at once.",
+            "**Default:** `0`",
         ])
     );
     assert_eq!(
@@ -341,9 +447,10 @@ fn analog_pwm_counter_and_can_settings_are_named_below_their_params() {
         describe_below(&pwm, &names(&["outputs", "initial"]), "io.params").map(paragraphs),
         shows(&[
             "**`io.params.outputs[].initial`** · whole number · optional",
-            "The duty cycle, in hundredths of a percent, from the driver's start until the \
-             runtime first writes the outputs, at the end of the first cycle: a whole number \
-             from 0 to 10000. Absent: 0.",
+            "The duty cycle, in hundredths of a percent, from the driver's start until the runtime \
+             first writes the outputs, at the end of the first cycle: a whole number from 0 to \
+             10000.",
+            "**Default:** `0`",
         ])
     );
     let analog = settings("analog");

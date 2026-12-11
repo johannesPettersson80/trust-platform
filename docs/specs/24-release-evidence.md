@@ -10,8 +10,14 @@ Each public platform is assigned one evidence tier:
 
 - **native CI**: tests run on that operating-system and architecture;
 - **emulated CI**: tests run on that operating system and architecture under
-  QEMU's user emulation of the platform's baseline CPU (the Cortex-A8 for Linux
-  ARMv7) on another CPU, where no runner has that architecture;
+  QEMU's user emulation of the platform's baseline CPU on another CPU, where no
+  runner has that architecture. For Linux ARMv7 the CPU is the Cortex-A8
+  (`qemu-arm -cpu cortex-a8`, since QEMU's default CPU has the integer divide
+  instructions that the Cortex-A8 lacks), and the tests are the kernel's
+  (`trust-plc-abi`), the runtime's check of the CPU at its start and the
+  runtime's vertical ones. QEMU's instruction fetches always see what was
+  written, so the loader's cache maintenance (specification 44 §10.3) is shown
+  on a real CPU only;
 - **artifact only**: a release artifact is built, checksummed, and inspected,
   but native execution is not established;
 - **hardware qualified**: a named hardware model has dated device-in-loop
@@ -21,11 +27,13 @@ Each public platform is assigned one evidence tier:
 Linux x86-64, Linux AArch64, Linux ARMv7, macOS x86-64, macOS AArch64, and
 Windows x86-64 must map to the actual CI jobs and release assets. Linux ARMv7
 (32-bit ARM with hardware floating point, `armhf`, the platform `linux-armhf`,
-on an ARMv7-A CPU with VFPv3-D32, specification 44 §4.4; owner, 10 December
-2026, issue #1128) has emulated CI, since GitHub has no
-ARMv7 runner, and a named board of it, such as a TI AM335x (Cortex-A8) board,
-is hardware qualified with its dated device-in-loop evidence. Raspberry Pi is Linux
-AArch64 artifact support unless a named model has hardware-qualified evidence.
+on an ARMv7-A CPU with VFPv3-D32 or an ARMv8-A in its 32-bit state,
+specification 44 §4.4; owner, 10 December 2026, issue #1128) has emulated CI,
+since GitHub has no ARMv7 runner; a board of it is hardware qualified only by
+its model's dated device-in-loop evidence (Hardware And Conformance Claims). A
+Raspberry Pi is Linux AArch64 artifact support under a 64-bit Linux and Linux
+ARMv7 artifact support under a 32-bit one (the Raspberry Pi 1, Zero and Zero W,
+ARMv6, are neither), unless a named model has hardware-qualified evidence.
 PREEMPT_RT is Linux compatibility evidence; it is not deterministic-latency
 certification without a recorded kernel, hardware topology, workload, and
 threshold result.

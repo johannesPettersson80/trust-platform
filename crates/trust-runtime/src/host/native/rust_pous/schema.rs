@@ -7,6 +7,26 @@
 
 use serde_json::{json, Value};
 
+use crate::config::choices::{one_of, Choice};
+
+/// `[timing] profile`, which the build reads as written.
+pub(super) const PROFILE: [Choice; 2] = [
+    Choice::new(
+        "development",
+        "A task whose Rust work, counted from the POUs' budgets, may take longer than its \
+         interval, or that calls a Rust POU in a loop without a bound, is a warning of \
+         `trust-runtime build`.",
+    ),
+    Choice::new(
+        "production",
+        "A task whose Rust work may take longer than its interval, or that calls a Rust POU in a \
+         loop without a bound, stops the build of an image without test programs, and so does a \
+         Rust POU that the image's tasks run without a current measurement in \
+         `[timing.measured]`. The count takes the larger of each POU's budget and its measured \
+         time.",
+    ),
+];
+
 /// The JSON Schema of `trust.toml`: each section and setting that its readers take, with what each
 /// does with it.
 #[must_use]
@@ -42,15 +62,10 @@ fn sections() -> Value {
             "properties": {
                 "profile": {
                     "type": "string",
-                    "enum": ["development", "production"],
-                    "description": "`development` or `production`. In `development`, a \
-                        task whose Rust work, counted from the POUs' budgets, may take longer \
-                        than its interval, or that calls a Rust POU in a loop without a bound, \
-                        is a warning of `trust-runtime build`. In `production`, it stops the \
-                        build of an image without test programs, and so does a Rust POU that \
-                        the image's tasks run without a current measurement in \
-                        `[timing.measured]`; the count takes the larger of each POU's budget \
-                        and its measured time. Absent: `development`."
+                    "oneOf": one_of(&PROFILE),
+                    "description": "How strictly the build counts the time of the Rust POUs \
+                        against the intervals of the tasks that run them. Absent: \
+                        `development`."
                 },
                 "budgets": {
                     "type": "object",
