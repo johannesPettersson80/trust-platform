@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item};
 
@@ -26,25 +27,47 @@ pub const FLEET_MANIFEST_FILE: &str = "fleet.toml";
 /// The schema version of the fleet commands' JSON answers.
 pub const FLEET_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
-/// The fleet manifest: the runtimes registered under a fleet root.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+/// The fleet manifest: the runtimes registered under a fleet root. Each setting's description is
+/// the hover of its key in `fleet.toml` (specification 14 §6.6.12).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 pub struct FleetManifest {
-    /// The registered runtimes.
+    /// The runtimes that this computer manages under the fleet root, the folder of this file, one
+    /// `[[runtime]]` table each. `trust-runtime fleet runtime add` adds one; the other
+    /// `trust-runtime fleet` commands list them, start them, stop them and report on them, and VS
+    /// Code's Devices & Connections panel shows them. Absent: no runtime.
     #[serde(default)]
     pub runtime: Vec<FleetManifestRuntime>,
 }
 
 /// One runtime of the fleet manifest.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 pub struct FleetManifestRuntime {
-    /// The runtime's name.
+    /// The runtime's name, which the fleet commands take (`--name`): ASCII letters, digits, `-`
+    /// and `_`, unique in the fleet. The fleet keeps the runtime's process ID and log as
+    /// `<name>.pid` and `<name>.log` in the folder `.trust-runtime` of the fleet root.
     pub name: String,
-    /// The runtime's project folder, relative to the fleet root or absolute.
+    /// The runtime's project folder, which holds its `runtime.toml`: relative to the fleet root,
+    /// or absolute. It may not be empty.
     pub path: String,
-    /// The runtime's control endpoint.
+    /// The endpoint through which the fleet commands start the runtime's program, stop the runtime
+    /// and ask its state, with the control token of its `runtime.toml`: the endpoint of its
+    /// `runtime.toml` (`[runtime.control] endpoint`), as `trust-runtime fleet runtime add` writes
+    /// both. `tcp://` and a loopback address with a port, such as `tcp://127.0.0.1:19910`, or on
+    /// Linux and macOS `unix://` and a socket's path.
     pub control_endpoint: String,
-    /// The runtime's web port.
+    /// The port of the runtime's web UI, the port of its `runtime.toml` (`[runtime.web] listen`),
+    /// as `trust-runtime fleet runtime add` writes both; `trust-runtime fleet list` shows it. No
+    /// port of the fleet, of a web UI or of a `tcp://` control endpoint, is used twice, and none
+    /// is 0.
     pub web_port: u16,
+}
+
+/// The JSON Schema of `fleet.toml`: each setting that the fleet commands read, with the
+/// description that they keep beside the field that they read it into. The language server's
+/// hover reads it (specification 14 §6.6.12).
+#[must_use]
+pub fn fleet_toml_schema() -> serde_json::Value {
+    schemars::schema_for!(FleetManifest).into()
 }
 
 /// Reads and checks the fleet manifest at `path`; a missing file is an empty manifest.

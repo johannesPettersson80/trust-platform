@@ -2857,7 +2857,8 @@ HMI authoring workflows are specified in `docs/specs/39-hmi-builder.md`.
 
 A truST project keeps its settings in TOML files: `runtime.toml`, `io.toml`,
 `trust-lsp.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml` and
-`trust.toml`, which `docs/public/reference/config/` describes. The extension
+`trust.toml`, and a fleet root lists its runtimes in `fleet.toml` (§5.1);
+`docs/public/reference/config/` describes them. The extension
 makes them easy to read and to edit. (10 December 2026, checklist G587; the
 owner, after opening an example's `runtime.toml`: "how can a user know their
 options? how can they know what the different settings do and what they are
@@ -2923,9 +2924,9 @@ that its easier to read them".)
 ### 12.2 Hover
 
 - Hovering a heading or a setting in `runtime.toml`, `io.toml`,
-  `simulation.toml`, `ads.toml`, `opcua_client.toml` or the project's settings
-  file, `trust-lsp.toml` (also named `.trust-lsp.toml` or `trustlsp.toml`),
-  shows what it is:
+  `simulation.toml`, `ads.toml`, `opcua_client.toml`, `fleet.toml` or the
+  project's settings file, `trust-lsp.toml` (also named `.trust-lsp.toml` or
+  `trustlsp.toml`), shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2968,6 +2969,8 @@ that its easier to read them".)
     `connections[].points[].dimensions[].upper`.
   - In `opcua_client.toml`, a connection's settings and its points' have a
     hover, named below their lists: `connections[].points[].node_id`.
+  - In `fleet.toml`, a runtime's settings have a hover, named below their
+    list: `runtime[].control_endpoint`.
   - In `trust-lsp.toml`, a package's settings in `[dependencies]` have a
     hover, named below the name that the user gives the package:
     `dependencies.MyLib.path`. So do a library's settings and those of its
