@@ -200,11 +200,12 @@ mod tests {
 
     #[test]
     fn the_line_is_driven_through_the_sysfs_base_of_the_gpio_driver() {
-        // Specification 11, "Identify", the output: the line is a line of the chip and backend
-        // that the first enabled `gpio` driver names. With `backend = "sysfs"` and a `sysfs_base`
-        // that holds line 17, preparing makes line 17 an output that starts low and driving
-        // writes the level to that line's `value` file. Catches a line driven on the default chip
-        // while the project names another, a driver parameter that is ignored, and another line.
+        // Specification 11, "Identify", the output: the line is a line of the chip and backend that
+        // the first enabled `gpio` driver names. With `backend = "sysfs"` and a `sysfs_base` that
+        // holds line 17, preparing makes line 17 an output that starts low, in one step (`low`),
+        // and driving writes the level to that line's `value` file. Catches a line driven on the
+        // default chip while the project names another, a driver parameter that is ignored, and
+        // another line.
         let (base, params) = sysfs_line_17("identify-sysfs");
         let value_of = |leaf: &str| {
             std::fs::read_to_string(base.join("gpio17").join(leaf)).expect("a sysfs file")
@@ -212,10 +213,7 @@ mod tests {
         let mut line = GpioIdentifyLine::new(Some(&params), 17).expect("a sysfs line");
 
         line.prepare().expect("the line is requested");
-        assert_eq!(
-            (value_of("direction").as_str(), value_of("value").as_str()),
-            ("out", "0")
-        );
+        assert_eq!(value_of("direction"), "low");
         line.set(true).expect("drive high");
         assert_eq!(value_of("value"), "1");
         line.set(false).expect("drive low");

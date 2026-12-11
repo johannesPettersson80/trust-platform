@@ -320,6 +320,10 @@ impl OpcUaClientPointSection {
     }
 }
 
+/// The values of a connection's `auth`, as the client file reads them without the surrounding blanks
+/// and in lower case, that sign in with a user name and password.
+pub(crate) const OPCUA_CLIENT_USERNAME_AUTH: [&str; 3] = ["username", "user_name", "user"];
+
 fn parse_client_auth(
     auth: Option<&str>,
     username: Option<String>,
@@ -336,7 +340,7 @@ fn parse_client_auth(
             }
             Ok(OpcUaClientAuthConfig::Anonymous)
         }
-        "username" | "user_name" | "user" => {
+        name if OPCUA_CLIENT_USERNAME_AUTH.contains(&name) => {
             let username = username
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
@@ -403,7 +407,12 @@ fn parse_opcua_client_data_type(value: &str) -> Result<OpcUaDataType, RuntimeErr
     }
 }
 
-fn parse_opcua_client_access(
+/// The access of a point of the client file that gives `access` or the legacy `writable`.
+///
+/// # Errors
+///
+/// A point that gives both, or an `access` that the file does not know.
+pub(crate) fn parse_opcua_client_access(
     access: Option<&str>,
     writable: Option<bool>,
 ) -> Result<OpcUaClientPointAccess, RuntimeError> {

@@ -83,6 +83,9 @@ pub(super) fn wait_while_faulted<C: Clock + Clone>(
         // The program scans nothing, so identify blinks from here, except an output that the safe
         // state of the fault holds at its safe value (specification 11, "Identify").
         runner.runtime.drive_identify_while_idle();
+        // A driver that sends its outputs at periods keeps sending the safe values at them
+        // (specification 11 §6.5).
+        runner.runtime.hold_safe_state();
         // A `shutdown` stops the faulted resource as it stops a running one (specification 34,
         // STATE-08). The start after the stop arms the debugger again, as after any stop.
         if supervision.take_program_stop() {

@@ -17,6 +17,12 @@ mod path_policy;
 #[path = "runtime_file/expose.rs"]
 mod expose;
 
+#[path = "runtime_file/kept_login.rs"]
+mod kept_login;
+
+#[path = "runtime_file/client_connections.rs"]
+mod client_connections;
+
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(
@@ -63,7 +69,7 @@ pub(super) fn apply_runtime_protocol(
         Ok(doc) => doc,
         Err(response) => return *response,
     };
-    let params = match normalized_params(&request) {
+    let mut params = match normalized_params(&request) {
         Ok(params) => params,
         Err(field_errors) => {
             return blocked_response(
@@ -76,12 +82,16 @@ pub(super) fn apply_runtime_protocol(
             )
         }
     };
-
     let mut field_errors = Vec::new();
     if !matches!(
         request.action,
         CommApplyAction::Remove | CommApplyAction::Disable
     ) {
+        // The OPC UA server keeps the stored login that its form never holds, before the
+        // request's checks (specification 11, communication apply mutation).
+        if protocol == "opcua" {
+            field_errors.extend(kept_login::keep_stored_login(&mut params, &doc));
+        }
         field_errors.extend(validate_runtime_protocol_fields(protocol.as_str(), &params));
     }
     if !field_errors.is_empty() {
@@ -261,6 +271,23 @@ fn apply_opcua_client_protocol(
         "config_path".to_string(),
         toml::Value::String(normalized_config_path),
     );
+    // The connections as the client file holds them, with each stored login that the topology
+    // never gives, from the file that runtime.toml names (specification 11, communication apply
+    // mutation), which only a request that gives connections reads.
+    if let Some(connections) = params
+        .get_mut("connections")
+        .and_then(toml::Value::as_array_mut)
+    {
+        let stored = path_policy::project_sidecar_path(
+            project_root,
+            existing_config_path
+                .as_deref()
+                .unwrap_or("opcua_client.toml"),
+        )
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+        client_connections::as_file_connections(connections, stored.as_deref());
+    }
     let connections = params.get("connections");
     let mut field_errors = Vec::new();
     if enabled

@@ -459,8 +459,11 @@ impl ChipDriver for CanDriver {
     fn write_outputs(&mut self, image: &[u8]) -> Result<(), RuntimeError> {
         let now = now_ms();
         let pending = &mut self.pending;
-        self.exchange
-            .send_due(image, now, |frame| queue_frame(pending, frame));
+        // The queue takes every frame; one the controller does not take yet waits in it.
+        self.exchange.send_due(image, now, |frame| {
+            queue_frame(pending, frame);
+            true
+        });
         let Some(twai) = self.twai.as_mut() else {
             self.outputs = self.failed(STOPPED);
             return Err(transport(STOPPED));

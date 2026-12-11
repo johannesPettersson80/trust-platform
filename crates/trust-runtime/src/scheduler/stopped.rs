@@ -49,6 +49,9 @@ pub(super) fn wait_while_stopped<C: Clock + Clone>(
         }
         // The program scans nothing, so identify blinks from here (specification 11, "Identify").
         runner.runtime.drive_identify_while_idle();
+        // A driver that sends its outputs at periods keeps sending the safe values at them
+        // (specification 11 §6.5).
+        runner.runtime.hold_safe_state();
         // A `shutdown` of a stopped program stops nothing more.
         let _ = shared.supervision.take_program_stop();
         if let Some(command) = next_command(runner) {

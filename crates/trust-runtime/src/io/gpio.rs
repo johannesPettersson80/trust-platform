@@ -67,7 +67,10 @@ impl GpioDriver {
             inputs.push(GpioInput::from_entry(entry)?);
         }
         for entry in config.outputs {
-            backend.configure_output(entry.line, entry.initial)?;
+            // `initial` is the output's value, which `invert` inverts like the image's bit, so an
+            // inverted line starts off, as on a chip (specification 11 §6.5; specification 34
+            // STATE-01).
+            backend.configure_output(entry.line, entry.initial != entry.invert)?;
             outputs.push(GpioOutput::from_entry(entry)?);
         }
 
@@ -351,7 +354,8 @@ fn read_optional_trimmed(path: &Path) -> Option<String> {
 
 trait GpioBackend: Send {
     fn configure_input(&mut self, line: u32) -> Result<(), RuntimeError>;
-    fn configure_output(&mut self, line: u32, initial: bool) -> Result<(), RuntimeError>;
+    /// Makes `line` an output at the level `level`, high when true, as it becomes one.
+    fn configure_output(&mut self, line: u32, level: bool) -> Result<(), RuntimeError>;
     fn read(&mut self, line: u32) -> Result<bool, RuntimeError>;
     fn write(&mut self, line: u32, value: bool) -> Result<(), RuntimeError>;
 }
@@ -409,12 +413,12 @@ impl GpioBackend for SysfsBackend {
         Ok(())
     }
 
-    fn configure_output(&mut self, line: u32, initial: bool) -> Result<(), RuntimeError> {
+    fn configure_output(&mut self, line: u32, level: bool) -> Result<(), RuntimeError> {
         self.ensure_exported(line)?;
+        // `high` and `low` make the line an output at that level in one step, while `out` would
+        // drive it low until its value is written (the kernel's sysfs GPIO interface).
         let dir_path = self.gpio_path(line, "direction");
-        self.write_path(&dir_path, "out")?;
-        let value_path = self.gpio_path(line, "value");
-        self.write_path(&value_path, if initial { "1" } else { "0" })?;
+        self.write_path(&dir_path, if level { "high" } else { "low" })?;
         Ok(())
     }
 
@@ -471,7 +475,7 @@ impl ChardevBackend {
         &self,
         line: u32,
         flags: gpio_cdev::LineRequestFlags,
-        initial: bool,
+        level: bool,
     ) -> Result<ChardevLineHandle, RuntimeError> {
         let mut chip = gpio_cdev::Chip::new(&self.chip_path).map_err(|err| {
             RuntimeError::IoDriver(SmolStr::new(format!(
@@ -480,7 +484,7 @@ impl ChardevBackend {
             )))
         })?;
         chip.get_line(line)
-            .and_then(|line_handle| line_handle.request(flags, u8::from(initial), "trust-runtime"))
+            .and_then(|line_handle| line_handle.request(flags, u8::from(level), "trust-runtime"))
             .map_err(|err| {
                 RuntimeError::IoDriver(SmolStr::new(format!(
                     "gpio chardev request line {line} on {} failed: {err}",
@@ -501,11 +505,11 @@ impl GpioBackend for ChardevBackend {
         Ok(())
     }
 
-    fn configure_output(&mut self, line: u32, initial: bool) -> Result<(), RuntimeError> {
+    fn configure_output(&mut self, line: u32, level: bool) -> Result<(), RuntimeError> {
         if self.outputs.contains_key(&line) {
             return Ok(());
         }
-        let handle = self.request(line, gpio_cdev::LineRequestFlags::OUTPUT, initial)?;
+        let handle = self.request(line, gpio_cdev::LineRequestFlags::OUTPUT, level)?;
         self.outputs.insert(line, handle);
         Ok(())
     }

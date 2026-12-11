@@ -164,21 +164,7 @@ pub(super) fn service_endpoints(
                     "last_seen_ms": snapshot.history.iter().map(|event| event.timestamp_ns / 1_000_000).max(),
                 })
             }),
-            params: Some(json!({
-                "enabled": settings.mesh.enabled,
-                "role": settings.mesh.role.as_str(),
-                "listen": settings.mesh.listen.to_string(),
-                "connect": settings.mesh.connect.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                "tls": settings.mesh.tls,
-                "publish": settings.mesh.publish.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                "subscribe": settings.mesh.subscribe.iter().map(|(key, value)| {
-                    json!({ "topic": key.to_string(), "target": value.to_string() })
-                }).collect::<Vec<_>>(),
-                "zenohd_version": settings.mesh.zenohd_version.to_string(),
-                "plugin_versions": settings.mesh.plugin_versions.iter().map(|(key, value)| {
-                    json!({ "plugin": key.to_string(), "version": value.to_string() })
-                }).collect::<Vec<_>>(),
-            })),
+            params: Some(mesh_params(&settings.mesh)),
             children: Vec::new(),
             owned: true,
             supports_test: false,

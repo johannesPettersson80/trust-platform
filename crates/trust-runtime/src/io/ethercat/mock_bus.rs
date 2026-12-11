@@ -65,10 +65,15 @@ impl EthercatBus for MockEthercatBus {
         if self.fail_read {
             return Err(RuntimeError::IoDriver("mock ethercat read failure".into()));
         }
-        let mut data = self.input_frames.pop_front().unwrap_or_default();
-        if !data.is_empty() {
-            self.input_frames.push_back(data.clone());
-        }
+        // Each read takes the next frame, an empty one too, and the turn starts again after the
+        // last (specification 11 §6.5).
+        let mut data = match self.input_frames.pop_front() {
+            Some(frame) => {
+                self.input_frames.push_back(frame.clone());
+                frame
+            }
+            None => Vec::new(),
+        };
         if data.len() < bytes {
             data.resize(bytes, 0);
         } else if data.len() > bytes {

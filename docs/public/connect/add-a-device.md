@@ -42,6 +42,20 @@ previews the device until you save it.*
 Click **Save** to write the configuration. truST applies it to the project (`io.toml` or the relevant
 config), and the draft becomes a real endpoint node. If the runtime is running, you can also apply it live.
 
+The OPC UA server's form never shows the user name and password that the project saves for the
+server. Leave both fields empty and **Save** keeps the saved login; type a new value to replace it,
+or tick **Remove saved login** to save the server without it. A server without anonymous access
+needs a login, so it then takes a new user name and password.
+
+The OPC UA client's form shows each connection without the user name and password that the
+project saves for it: `auth` says whether it signs in with a user name, and `username_set` whether
+one is saved. **Save** keeps a connection's saved login while the connection keeps its `name` and
+its server (`endpoint_url`). Give a new `password` to replace the saved one, or a new `username`
+together with its password. A connection that you move to another server, or rename, needs its
+login again, and one whose security you change (`security_policy`, `security_mode` or
+`trust_server_certificate`) needs its password again, so that a saved password is never sent to a
+server, or over a connection, that it was not saved for.
+
 ## Discover and browse
 
 Some protocols can find devices for you, instead of typing addresses:

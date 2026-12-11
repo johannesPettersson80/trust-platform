@@ -6,6 +6,25 @@ pub trait IoDriver: Send {
     /// Write the output image to hardware or a simulator.
     fn write_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError>;
 
+    /// Drives `outputs`, the safe output image of a stop or a fault, with all of it handed over
+    /// now, so that the safe state is confirmed only when it all went out (specification 11,
+    /// safe-state handoff confirmation). Defaults to `write_outputs`; a driver that sends its
+    /// outputs at periods of its own overrides it, as the CAN driver sends a frame of every
+    /// transmit at once (§6.5).
+    fn write_safe_outputs(&mut self, outputs: &[u8]) -> Result<(), RuntimeError> {
+        self.write_outputs(outputs)
+    }
+
+    /// Takes a turn while the safe state of a stop or a fault is in force and no scan runs: the
+    /// waits of the stopped and the faulted resource hand the driver `outputs`, the image it got
+    /// last, at each of their passes, so that a driver that sends its outputs at periods keeps
+    /// sending the safe values at them (specification 11 §6.5). A failure is the driver's health
+    /// alone; the resource's state stays. The default does nothing, as an output that keeps its
+    /// value by itself needs no turn.
+    fn hold_safe_outputs(&mut self, outputs: &[u8]) {
+        let _ = outputs;
+    }
+
     /// True only for an in-process simulator with no physical I/O side effects.
     fn is_simulated(&self) -> bool { false }
 
