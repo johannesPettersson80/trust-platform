@@ -8444,7 +8444,7 @@ The explicit operation matrix is:
 |---|---|
 | Viewer | `status`, `capabilities`, `health`, `tasks.stats`, `events.tail`, `events`, `faults`, `config.get`, `connectors.status`, ADS/discovery/status/route-plan reads, `comm.capabilities`, `comm.schema`, `comm.discover`, `comm.search.start` without a confirmed fieldbus scan, `comm.search.status`, `comm.search.cancel`, `comm.compare`, `fleet.topology`, `io.list`, `io.read`, `variables.read` (section 6.8.1, "Reading variables"), `service.heartbeat` (section 6.8.1, "Service heartbeats"), `hmi.read` (specification 39, §11), historian reads, debug state/stack/scope/variable/location reads, `breakpoints.list`, `var.forced`, `program.active`, `program.sources` |
 | Operator | `pause`, `resume`, `restart` (refused while another client holds the deployment hold, specification 34 §11.2), `identify`, `pair.claim` |
-| Engineer | `device.get` (specification 34 TARGET-02), `variables.write` (section 6.8.1, "Writing variables"), step operations, `cycle.step`, `simulator.advance`, `method.call`, `trace.record`, `trace.read`, `trace.stop`, `simulator.replay`, breakpoint mutation, `eval`, `set`, `debug.set` (section 6.13.4), variable and I/O write/force/release, `clock.set`, `debug.evaluate`, communication apply/test, a confirmed fieldbus scan (`comm.search.start` with `confirm_fieldbus_scan = true`), ADS server doctor actions |
+| Engineer | `device.get` (specification 34 TARGET-02), `variables.write` (section 6.8.1, "Writing variables"), step operations, `cycle.step`, `simulator.advance`, `method.call`, `trace.record`, `trace.read`, `trace.stop`, `simulator.replay`, breakpoint mutation, `eval`, `set`, `debug.set` (section 6.13.4), variable and I/O write/force/release, `clock.set`, `debug.evaluate`, communication apply/test, `comm.traffic` and `comm.diagnose` (specification 49 §8), a confirmed fieldbus scan (`comm.search.start` with `confirm_fieldbus_scan = true`), ADS server doctor actions |
 | Admin | `shutdown`, `deployment.hold` and `deployment.release` (specification 34 §11.2, "The deployment hold"), `bytecode.reload`, `program.install` (specification 34 §11.2, refused unless the resource is Stopped), `firmware.install` (specification 34 TARGET-04, refused unless the resource is Stopped), `device.set` and `device.reset` (specification 34 TARGET-02, refused unless the resource is Stopped), the transfer operations `transfer.begin`, `transfer.part`, `transfer.status`, `transfer.get` and `transfer.abort` (specification 34, PORT-05), ADS route add/remove, pairing start/list/revoke, service tokens (`pair.service`), and security/exposure configuration listed below |
 
 Parameter-sensitive operations retain these boundaries:
@@ -8464,9 +8464,10 @@ Parameter-sensitive operations retain these boundaries:
 - `config.set` requires Admin if any request key is `control.auth_token`,
   `control.mode`, `control.debug_enabled`, `web.auth`, `mesh.auth_token`,
   `mesh.role`, `mesh.zenohd_version`, `mesh.plugin_versions`,
-  `runtime_cloud.profile`, `runtime_cloud.wan.allow_write`, or
-  `runtime_cloud.links.transports`. Other currently supported configuration
-  keys require Engineer.
+  `runtime_cloud.profile`, `runtime_cloud.wan.allow_write`,
+  `runtime_cloud.links.transports`, `runtime.sockets.connect`, or
+  `runtime.sockets.listen` (what a program's blocks may reach, specification 49
+  §3). Other currently supported configuration keys require Engineer.
 - Debug variable and I/O write, force, and release operations require Engineer
   for every address class. Viewer and Operator requests are denied before any
   queued write or force state changes. Enabling the debug surface itself

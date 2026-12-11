@@ -1,0 +1,635 @@
+# 49 — TCP and UDP for Structured Text
+
+Status: decided with the owner on 11 December 2026.
+- **The blocks:** a program reaches other systems over TCP and UDP through three blocks of the Comm
+  library. They work as the big PLC brands' blocks for the same jobs work (§2).
+- **The runtime:** it does the network work, in Rust, between the scans.
+- **The buffers:** the owner asked for the buffer size to be a setting. Each block works on buffers
+  the program declares, of any size, which is how PLCs make it one.
+- **What a program may reach:** `runtime.toml` lists it, and nothing else is reached (§3).
+- **Fault tracing:** the owner asked that the communication be easier to trace than on CODESYS,
+  TwinCAT or a Siemens controller, with clear error messages (§7, §8).
+- **Every runtime** runs the blocks, chips included.
+
+The details follow PLC practice, decided under the owner's delegation of 25 October 2026 ("do
+whats professional, compare to twincat and codesys"), for the owner to review with this
+specification:
+- the members of each block and their defaults;
+- the causes and their texts (§7);
+- the events and the traffic each link keeps, and who reads them (§8);
+- the 45 seconds in which a dead connection shows (§8 item 6);
+- the Admin role for changing what a program may reach (§3 item 5).
+
+They are built in this order, each step its own pull request with its part of the guide and its
+tests (§12):
+1. the TCP client (§4), with its errors, history, keep-alive and counters (§7; §8 items 1, 2, 6
+   and 7) and its record and replay (§11);
+2. the traffic and its pcapng file (§8 item 3);
+3. the diagnosis (§8 item 4);
+4. the build's warnings (§8 item 5);
+5. the TCP server (§5);
+6. UDP (§6);
+7. the chips (§10 item 2), whose deployment-record section and chip-file entry are specified first.
+
+## 1. Purpose
+
+A program that must talk to a system truST has no driver for writes that system's protocol in
+Structured Text over TCP or UDP. Such systems include a PLC reached by EtherNet/IP explicit
+messages or S7 communication, a scanner's or a camera's text protocol, and a robot's socket
+interface. Programs do the same on CODESYS, TwinCAT and Siemens controllers.
+- The program builds and parses the bytes.
+- The runtime opens the connections and moves the bytes between the scans, so a scan never waits
+  on the network.
+- When a connection fails, the engineer sees why, what was sent and received before it failed,
+  and what to check (§7, §8).
+- A replay gives the program what it received, without a network (§11).
+
+## 2. The blocks
+
+The Comm library (`libraries/comm`, specification 42) holds them. An engineer who knows the blocks
+of the big PLC brands finds the same jobs in them:
+
+| truST | Siemens S7-1200 and S7-1500 | CODESYS (Net Base Services) | TwinCAT 3 (Tc2_TcpIp) |
+|---|---|---|---|
+| `Comm.TcpClient` keeps one TCP connection to a host and port | `TCON` (active), `TSEND`, `TRCV`; or `TSEND_C`, `TRCV_C` | `TCP_Client`, `TCP_Write`, `TCP_Read` | `FB_SocketConnect`, `FB_SocketSend`, `FB_SocketReceive` |
+| `Comm.TcpServer` listens on a local port and serves one client at a time | `TCON` (passive), `TSEND`, `TRCV` | `TCP_Server`, `TCP_Connection`, `TCP_Write`, `TCP_Read` | `FB_SocketListen`, `FB_SocketAccept`, `FB_SocketSend`, `FB_SocketReceive` |
+| `Comm.UdpSocket` sends and receives UDP datagrams on a local port | `TUSEND`, `TURCV` | `UDP_Peer`, `UDP_Send`, `UDP_Receive` | `FB_SocketUdpCreate`, `FB_SocketUdpSendTo`, `FB_SocketUdpReceiveFrom` |
+| `Error`, `ErrorID` (a named cause), `LastError` (the cause in words) | `ERROR`, `STATUS` (a hexadecimal word) | `xError`, `eError` | `bError`, `nErrId` (a number) |
+
+1. **One block per job, in the common pattern:** `Enable` holds a connection or a socket; a rising
+   edge of `Send` starts a send; and `Busy`, `Done`, `Error` and `ErrorID` answer, as the PLCopen
+   function blocks and the brands' blocks do. Each block does what the brands spread over several
+   blocks, which pass a connection's handle from one to the next.
+2. **The runtime does the work.** A block's Structured Text body only notes that the program called
+   it, catches the rising edges of `Send` and sets `Busy` (§4 item 4). Resolving names, connecting,
+   accepting, sending and receiving are the runtime's. A compiled program calls nothing in the
+   runtime (specification 34 LOAD-06), so the runtime reaches the blocks between the scans, as it
+   reaches `Comm.Link` (specification 42 §4):
+   - It finds them by a walk of the program's instances.
+   - It reads and writes their members through the image's symbol and type tables, with the
+     checks of that access point (specification 44 §13.3), and their buffers as item 5 says.
+   - They are not built-in blocks like `TON`, which the program library computes inside the scan
+     (specification 44 §6.8).
+3. **Names:** the blocks and their error type `Comm.SocketError` (§7) are in the `Comm` namespace.
+   They never collide with a program's own names or with another platform's, such as CODESYS's
+   `SysSocket`. A project reaches them with the Comm library as a dependency, as it reaches
+   `Comm.Link`.
+4. **Cost:** as for `Comm.Link`, a program without the Comm library is not searched
+   (specification 42 §4 item 5).
+5. **The program's buffers:** each block exchanges bytes through two arrays that the program
+   declares and passes to it: `RxBuffer` and `TxBuffer`, `VAR_IN_OUT` of type `ARRAY[*] OF BYTE`.
+   IEC 61131-3 allows variable-length arrays as in-out variables of function blocks (§6.5.3). So
+   their size is the program's choice, as a Siemens program chooses the area of `TRCV`'s `DATA`.
+   - A function block's in-out member keeps the reference of its last call's argument: its kind,
+     area, offset and extent (specification 44 §7.3).
+   - Between the scans, the runtime finds the member through the image's symbol and type tables:
+     the instance's path, and the member's byte offset and in-out flag (specification 44 §5.7 and
+     §5.8). It reads the reference there.
+   - It reaches the array's bytes only after the checks of a dereference. The reference is not
+     `NULL` and names a variable. Its area exists and is one whose variables keep their values
+     between the scans: `M`, `G`, `R` or `P` (specification 44 §7.1). Offset plus extent lies
+     inside the area.
+   - The array is then the extent's bytes from the offset, one byte an element. A reference that
+     fails a check leaves the buffer out of reach (§4 item 5).
+   - IEC 61131-3 lets a communication function read and write a program's variables
+     (§6.6.3.4.2, Figure 13, NOTE 2), and the runtime writes the program's own buffer variables.
+     Finding them through a block's in-out reference between the block's calls is truST's own
+     behaviour: IEC 61131-3 lets nothing outside a block use its in-out variables (Figure 13).
+
+## 3. What a program may reach
+
+`runtime.toml` lists what the program's blocks may reach. Anything else is refused:
+
+```toml
+[runtime.sockets]
+connect = ["10.0.0.5:44818", "10.0.1.0/24:102", "plc7.plant.local:48898", "10.0.1.255:2222"]
+listen = [2000, "192.168.10.5:2222"]
+```
+
+1. **`connect`** lists the hosts and ports a `TcpClient` may connect to and a `UdpSocket` may send
+   to. An entry is `<host>:<port>`. The host is an IPv4 address, a network given as an address and
+   a prefix length (`10.0.1.0/24`), or a host name. The port is a number from 1 to 65,535.
+   - A host-name entry allows that name as a block gives it, letters in any case, whatever
+     addresses it resolves to.
+   - An address entry allows that address, and a network entry the addresses in it. Either
+     applies whether a block gives the address itself or a name that resolves to it.
+   - A broadcast goes only to an address that an address entry names, such as `10.0.1.255:2222`
+     above. A network entry allows neither `255.255.255.255` nor its own last address, when it has
+     four addresses or more: that address is the network's broadcast address.
+   - A multicast address (224.0.0.0 to 239.255.255.255) is refused until multicast is specified
+     (§13).
+2. **How a name is checked:** the runtime checks it against the name entries first.
+   - It resolves a name only when no name entry allows it and an address or a network entry
+     names the same port.
+   - It then connects or sends only to an address that such an entry allows.
+   - A name resolves to IPv4 addresses only (§13).
+3. **`listen`** lists the local ports a `TcpServer` may listen on and a `UdpSocket` may receive on.
+   An entry is a port, which allows it on every interface. An entry `<address>:<port>` allows the
+   port only on the interface with that address, which the block names as `LocalHost` (§5, §6).
+   - A `TcpServer` accepts any client that reaches a port `listen` allows. A `UdpSocket` on such
+     a port takes datagrams from any host.
+   - A `UdpSocket` with `LocalPort` 0 sends from a port the network chooses, and needs no entry.
+     It takes only datagrams from a host and port that `connect` allows; it drops the others and
+     counts them (§8 item 7).
+4. **An absent or empty list allows nothing.** Every block that needs it reports the refusal and
+   the entry to add (§7). A malformed entry is refused when `runtime.toml` is read, naming the
+   entry, as any error of that file is (specification 11).
+5. **Who may change the lists:** they are what keeps a program from reaching other systems. So
+   changing either over the control protocol (`config.set` with `runtime.sockets.connect` or
+   `runtime.sockets.listen`) needs the Admin role, as the other security settings do
+   (specification 11).
+6. **A chip** never reads `runtime.toml`, so it takes both lists from its deployment record (§10).
+
+## 4. `Comm.TcpClient`
+
+| Member | Kind | Meaning |
+|---|---|---|
+| `Enable : BOOL` | input | TRUE keeps a connection to `Host` and `Port`; FALSE closes it |
+| `Host : STRING[80]` | input | an IPv4 address or a host name |
+| `Port : UINT` | input | the port to connect to |
+| `Timeout : TIME := T#5s` | input | how long a connection attempt may take before it fails |
+| `RetryTime : TIME := T#5s` | input | how long the block waits after a failed or lost connection before it connects again |
+| `KeepAlive : TIME := T#30s` | input | how long an idle connection waits before it is probed (§8 item 6); `T#0s` for none |
+| `RxBuffer : ARRAY[*] OF BYTE` | in-out | the program's receive buffer (§2 item 5) |
+| `TxBuffer : ARRAY[*] OF BYTE` | in-out | the program's send buffer (§2 item 5) |
+| `TxLength : UDINT` | input | how many bytes of `TxBuffer`, from its first element, a send sends |
+| `Send : BOOL` | input | a rising edge sends them |
+| `Connected : BOOL` | output | the connection is open |
+| `Received : UDINT` | output | how many bytes the runtime last wrote into `RxBuffer`, from its first element; 0 when none had arrived |
+| `Busy : BOOL` | output | a send is in progress, and `TxBuffer` must keep its bytes |
+| `Done : BOOL` | output | the last send has handed all its bytes to the network (item 4) |
+| `Error : BOOL` | output | the latest attempt failed: TRUE from a failed connection or send until a connection opens or a send is done |
+| `ErrorID : SocketError` | output | why, as a named cause a program can test (§7); `SocketError#None` without an error |
+| `LastError : STRING[120]` | output | why in words, with the address (§7); kept after the block recovers |
+| `State : LinkState` | output | its state as a link (§9) |
+
+1. **Connecting:** while `Enable` is TRUE, the runtime checks `Host` and `Port` against `connect`,
+   resolving a name as §3 item 2 says, and connects.
+   - Each block has its own connection; two blocks may connect to the same host and port.
+   - An attempt that has not connected within `Timeout` fails. After a failed attempt or a lost
+     connection, the runtime waits `RetryTime` and tries again, for as long as `Enable` stays
+     TRUE.
+   - A change of `Host` or `Port` closes the connection and connects to the new address. A send
+     in progress then ends with `Aborted` (§7).
+   - `Enable` FALSE closes the connection. Bytes already handed to the network still go, and a
+     send in progress ends with `Aborted`.
+   - The runtime acts on the inputs as the block's last call left them. Before its first call a
+     block does nothing. A block the program stops calling keeps its connection, its retries and
+     its keep-alive, and its received bytes wait (item 3).
+2. **When the runtime writes:** it writes a block's outputs and its `RxBuffer` before a scan,
+   after the inputs are read and before the program runs, at the moment it fills `Comm.Link`
+   (specification 42 §4 item 1).
+   - It writes a block only once the program has called it since the runtime last wrote it, since
+     the resource started, or since an online change. So no output and no byte is overwritten
+     before the program has seen it, and a block that is not called keeps what it last showed.
+   - Every output changes only then, but `Busy`, which the block sets itself (item 4).
+3. **Receiving:** each write puts into `RxBuffer`, from its first element, the bytes that arrived
+   since the last write, as many as `RxBuffer` holds, and sets `Received` to their number.
+   - Bytes that do not fit wait, in order, for the next write.
+   - Elements beyond `Received` keep what they held.
+   - A program that reads more slowly than the peer sends slows the peer down, through TCP's flow
+     control. No byte is lost or reordered.
+4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
+   block notes `TxLength` and sets `Busy` in that call. Between the scans, the runtime takes the
+   request and checks it, in this order:
+   1. a send already in progress: `SendBusy`;
+   2. no open connection: `NotConnected`;
+   3. a `TxBuffer` out of reach (item 5): `NoBuffer`;
+   4. a `TxLength` larger than `TxBuffer`: `TxLengthTooLarge`.
+
+   A refused request ends at the next write. `Error` is then TRUE, with its `ErrorID` and its text
+   (§7), and `Busy` is FALSE unless an earlier send goes on. A request that passes with a
+   `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
+   `TxBuffer`, from its first element:
+   - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;
+   - reading them from `TxBuffer` between the scans as the network takes them. So `TxBuffer` must
+     keep them while `Busy`, as the brands' send blocks require.
+   - `Busy` stays TRUE until the runtime has handed all of them to the network. `Done` is then
+     TRUE from the next write until the write after it.
+   - A send that the connection's end interrupts ends with `Error` and the connection's cause,
+     or with `Aborted` (item 1).
+5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives
+   nothing. Its bytes wait, and it reports `NoBuffer` (§7); the same holds for `TxBuffer` and a
+   send.
+   - A buffer is out of reach when the program gave a variable that does not keep its value
+     between the scans, such as a function's variable or a `VAR_TEMP`, or gave none.
+   - The runtime reports it only for a block the program has called since the resource started
+     or since an online change.
+6. **Online change:** a block that is in the new program at the same path, with the same `Host`
+   and `Port`, keeps its connection. The connection of a block that is gone is closed.
+   - An online change does not carry an in-out member (specification 44 §12.2). So the block's
+     buffers are out of reach until the program calls it again.
+   - Until then, its received bytes wait (item 3). A send in progress waits, then goes on from
+     the byte where it stopped. No error is reported.
+7. **Stop, start and the debugger:** stopping the resource closes every connection, and starting
+   it connects anew. While the debugger holds the program, no scan starts, so nothing is written,
+   and the connections stay open.
+
+## 5. `Comm.TcpServer`
+
+| Member | Kind | Meaning |
+|---|---|---|
+| `Enable : BOOL` | input | TRUE serves a client on `Port`; FALSE closes the client's connection and frees the block |
+| `LocalHost : STRING[80]` | input | the local address it listens on; empty for every interface (§3 item 3) |
+| `Port : UINT` | input | the local port it listens on |
+| `RetryTime : TIME := T#5s` | input | how long the block waits after it could not listen before it tries again |
+| `KeepAlive` | input | as for `Comm.TcpClient` (§4) |
+| `RxBuffer`, `TxBuffer`, `TxLength`, `Send` | in-out, input | as for `Comm.TcpClient` (§4) |
+| `Connected : BOOL` | output | a client is connected |
+| `ClientHost : STRING[80]`, `ClientPort : UINT` | output | the connected client's address and port; empty and 0 without one |
+| `Received`, `Busy`, `Done`, `Error`, `ErrorID`, `LastError`, `State` | output | as for `Comm.TcpClient` (§4) |
+
+1. **Listening:** while `Enable` is TRUE and `listen` allows `LocalHost` and `Port` (§3), the
+   runtime listens on them.
+   - Several blocks may give the same address and port, as several passive connections of an
+     S7-1500 may. The runtime listens once. It gives each new client to the first block, in the
+     order of the walk, that is enabled on that address and port and has no client.
+   - A client that finds no such block is closed at once and recorded as `turned_away` (§8
+     item 2).
+   - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again after
+     `RetryTime`, for as long as `Enable` stays TRUE.
+   - The runtime stops listening on a port when no enabled block gives it.
+2. **A client's connection that ends** frees the block for the next client, whether the client
+   closed it, it was lost, or `Enable` went FALSE. `LastError` says how it ended.
+3. **Without a client**, the block's link is `Connecting`, and its `Detail` says where it listens
+   (§9). A program that watches it with `Comm.Link` gets the alarm when no client comes within the
+   alarm's delay, as for any link that does not finish connecting (specification 42 §4 item 4).
+   A server whose client comes only now and then is left out of `Comm.Link`, or given a longer
+   delay.
+4. **Writing, receiving, sending and the buffers** follow §4 items 2 to 5. The runtime acts on
+   the inputs as the block's last call left them, and before its first call the block does nothing
+   (§4 item 1).
+5. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
+   `Port` keeps its client.
+6. **Stop, start and the debugger** follow §4 item 7.
+
+## 6. `Comm.UdpSocket`
+
+| Member | Kind | Meaning |
+|---|---|---|
+| `Enable : BOOL` | input | TRUE opens the socket; FALSE closes it |
+| `LocalHost : STRING[80]` | input | the local address it receives on; empty for every interface (§3 item 3) |
+| `LocalPort : UINT` | input | the local port it receives on; 0 for one the network chooses (§3 item 3) |
+| `RetryTime : TIME := T#5s` | input | how long the block waits after it could not open the socket before it tries again |
+| `RemoteHost : STRING[80]` | input | where a send goes: an IPv4 address, a broadcast address or a host name |
+| `RemotePort : UINT` | input | the port a send goes to |
+| `RxBuffer`, `TxBuffer`, `TxLength`, `Send` | in-out, input | as for `Comm.TcpClient` (§4) |
+| `Ready : BOOL` | output | the socket is open |
+| `Received : UDINT` | output | how many bytes of the datagram the runtime last wrote are in `RxBuffer`; 0 when none had arrived |
+| `Truncated : BOOL` | output | that datagram was longer than `RxBuffer`, and its end is lost |
+| `FromHost : STRING[80]`, `FromPort : UINT` | output | where that datagram came from |
+| `Busy`, `Done`, `Error`, `ErrorID`, `LastError`, `State` | output | as for `Comm.TcpClient` (§4) |
+
+1. **Opening:** while `Enable` is TRUE, the runtime opens the socket on `LocalHost` and
+   `LocalPort`, which `listen` must allow unless `LocalPort` is 0 (§3 item 3). A failure to open
+   it is tried again after `RetryTime`, for as long as `Enable` stays TRUE.
+2. **Receiving:** each write (§4 item 2) puts into `RxBuffer`, from its first element, the oldest
+   datagram not yet written.
+   - It writes one datagram per write and never splits one across scans. A datagram longer than
+     `RxBuffer` is cut to it, and `Truncated` is set.
+   - Datagrams wait in the order they arrived, as many as the network holds. A datagram the
+     network cannot hold is lost, as UDP loses datagrams.
+   - With `LocalPort` 0, only datagrams from a host and port that `connect` allows are taken (§3
+     item 3).
+3. **Sending:** a rising edge of `Send` asks for a send of the first `TxLength` bytes of
+   `TxBuffer`, as one datagram, to `RemoteHost` and `RemotePort`.
+   - The runtime checks the request in the order of §4 item 4, where an open connection means an
+     open socket. It then refuses a `TxLength` above 65,507 bytes, the most an IPv4 datagram
+     carries (`DatagramTooLarge`). Last, it checks `RemoteHost` and `RemotePort` against
+     `connect`, resolving a name as §3 item 2 says.
+   - `Busy` and `Done` follow §4 item 4.
+4. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
+   `LocalPort` keeps its socket.
+5. **Stop, start and the debugger** follow §4 item 7.
+
+## 7. Errors
+
+`Comm.SocketError` names each cause, so that a program can react to it, for example by trying
+again after `NoAnswer` and raising an alarm after `NotAllowed`. `LastError` says what happened and
+where; the link's latest error (§9) is the same text. The runtime gives a link's latest error with
+its cause's name and what to check, as this table gives them. So Devices & Connections shows all
+three without a rule of its own. The events and the diagnosis name the same causes (§8).
+
+| `ErrorID` | Value | `LastError` | What to check |
+|---|---|---|---|
+| `None` | 0 | empty | |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect` | the entry to add to `runtime.toml`, which the text names |
+| `CannotResolve` | 2 | `cannot resolve <host>` | the name's spelling; the DNS servers that the computer or the chip uses |
+| `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
+| `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
+| `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |
+| `ClosedByPeer` | 6 | `closed by <host>:<port>` | the peer's own log: its limit of connections, a request it refused, an idle timeout |
+| `ConnectionLost` | 7 | `connection lost to <host>:<port>: <reason>` | the peer, or a device between, reset the connection (a firewall's idle timeout, a restarted peer) |
+| `PeerSilent` | 8 | `no keep-alive answer from <host>:<port>`, or `<host>:<port> acknowledged nothing for <n> s` | the cable, a switch or the peer went down (§8 item 6) |
+| `PortInUse` | 9 | `port <port> is in use` | another program, or another socket of this one, holds that local port |
+| `PortDenied` | 10 | `port <port> is refused by the operating system` | the operating system's rights: on Linux a port below 1024 needs the right to bind it |
+| `SendBusy` | 11 | `send refused: the previous send is busy` | the program waits for `Done` before the next rising edge of `Send` |
+| `NotConnected` | 12 | `send refused: not connected` | the program sends only while `Connected` (`Ready` for UDP) |
+| `TxLengthTooLarge` | 13 | `send refused: TxLength <n> exceeds TxBuffer (<m> bytes)` | `TxLength`, or the size of `TxBuffer` |
+| `DatagramTooLarge` | 14 | `send refused: <n> bytes exceed a datagram (65,507)` | the message's size: UDP carries at most 65,507 bytes in one datagram |
+| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `NoBuffer` | 16 | `no RxBuffer: <why>`, or `no TxBuffer: <why>` | pass a variable that keeps its value between the scans: one of a program, of a function block instance or of a global list |
+| `NoFreeSocket` | 17 | `no free socket: the device has <n> for blocks` | fewer blocks open at once on that chip, or a chip with more (§10) |
+| `NoNetwork` | 18 | `the device serves no network: name one in device.toml` | the chip's `device.toml` (§10) |
+| `Other` | 19 | `<what failed>: <the operating system's reason>` | the operating system's reason, which the text gives |
+
+1. **A well-known port names its protocol:** 102 S7 communication, 502 Modbus TCP, 2222
+   EtherNet/IP I/O, 4840 OPC UA, 1883 and 8883 MQTT, 11740 CODESYS, 44818 EtherNet/IP, and 48898
+   ADS. A text then gives it after the port, for example
+   `connection refused by 10.0.1.7:102 (S7 communication)`.
+2. **The operating system's own code:** on a computer, a text of a cause that the operating system
+   reported ends with that system's code, for example `(os error 111)`.
+3. **Length:** a text is cut to 120 characters, the length of `Comm.Link`'s `LastError`.
+
+## 8. Fault tracing
+
+On the brands' blocks, a failed connection gives a status number, and the engineering tool shows
+the connection's state. Seeing the bytes that went each way takes a second tool, such as Wireshark
+on a mirrored switch port, set up before the fault comes back. truST keeps what an engineer needs
+to trace a block's communication in the runtime, always, for every block, on every runtime:
+
+1. **A named cause and words:** `ErrorID` and `LastError` (§7). Devices & Connections shows each
+   error with what to check beside it.
+2. **The history:** the runtime records events of type `socket` in its event store, which
+   `events.tail` and `ctl events` read (specification 11).
+   - `connected`: a connection opens, with the local and the remote address and port. After
+     failures, it also gives `attempts`, the failed attempts since the connection was last open
+     or since `Enable` went TRUE, and `down_ms`, how long the link was down.
+   - `closed`: a connection ends, with its cause (`ClosedByPeer`, `ConnectionLost`, `PeerSilent`,
+     or `None` when the block closed it), how long it was open, and the bytes each way.
+   - `failed`: the first failed attempt after the block was enabled or after its connection
+     ended, and each change of the cause after it. Further attempts that fail for the same cause
+     are counted in `attempts`, not recorded.
+   - `turned_away`: a server closed a client that found no free block (§5 item 1).
+   - A link records an event of a kind at once. For a minute after it, the link counts further
+     events of that kind instead of recording them. When the minute ends, it records the last of
+     them with the count as `repeats`, and waits twice as long before it records the next, up to
+     an hour; a minute without one ends the doubling. So a link that keeps failing, or a client
+     that knocks all night, leaves some thirty events of a kind, not thousands. The other events
+     of the store, faults included, keep their room.
+   - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
+     (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
+   - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
+     `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
+     `repeats`, as they apply, and the event store's time.
+3. **The traffic:** each block always keeps its latest traffic, so the bytes of a fault are there
+   when the engineer looks, without a capture set up beforehand.
+   - It keeps the bytes it sent and received, in the pieces the runtime read and wrote. Each
+     piece has its time (UTC, as the runtime's clock reads it), its direction and the cycle it
+     belongs to. Its connection's events (item 2) sit in their place among them.
+   - A computer keeps the newest 64 KiB of bytes for each block, the newest displacing the
+     oldest. A chip keeps what its chip file gives each block (specification 34 Appendix H),
+     which the chip step specifies (§10 item 2).
+   - Devices & Connections shows a link's traffic as a list: time, direction, length, and the
+     bytes in hexadecimal and as text.
+   - `comm.traffic` (Engineer) `{"link": "<name>"}` answers the kept traffic, oldest first, as
+     `{"pieces": [...], "next": <n>}`.
+     - A piece is `{"seq": <n>, "time_us": <t>, "cycle": <c>, "direction": "in" or "out",
+       "data": "<base64>"}`, or an event `{"seq": <n>, "time_us": <t>, "event": {...}}` with the
+       members of item 2. `time_us` counts microseconds since 1970 (UTC).
+     - With `"after": <n>`, it answers only the pieces after piece `n`, so that a client follows
+       the traffic as it comes. `"lost": true` says that pieces after `n` were displaced before
+       the request.
+     - An answer holds as many pieces as the runtime answers at once, as `trace.read` does
+       (specification 11), and `next` is the last piece it holds.
+   - With `"format": "pcapng"`, it takes the traffic kept at that moment as a pcapng file and
+     answers `{"capture": <id>, "bytes": L, "sha256": "..."}`. `{"capture": <id>, "offset": o}`
+     answers the file's bytes in parts, as `trace.read` answers a trace's. The runtime keeps its
+     latest capture only.
+     - The runtime sees bytes, not the network's packets, so the file is rebuilt from the pieces.
+       Each piece becomes a packet of the block's protocol, a TCP segment or a UDP datagram,
+       between the block's address and port and its peer's.
+     - The TCP segments are numbered by the bytes each way. Wireshark therefore reassembles the
+       stream and decodes the protocol in it, such as EtherNet/IP, S7 communication, ADS or
+       Modbus TCP.
+     - Each event that a connection's packets show becomes those packets, with the event as
+       their comment: an attempt a SYN, an opening the SYN-ACK and ACK, a close a FIN, a refusal
+       or a reset an RST. Any other event, such as a name that does not resolve, is a comment on
+       the next packet, or on the file's section header when none follows.
+     - The runtime writes the file; Devices & Connections only saves it.
+   - `trust-runtime ctl traffic <link> [--pcapng <file>]` prints the list, a piece per line. With
+     `--pcapng`, it reads the capture part by part, checks each part's CRC-32 and the file's
+     SHA-256, and writes the file. The file is by default `traffic-<UTC date and time>.pcapng`,
+     named as `trust-runtime ctl record` names a trace (specification 11).
+   - Who sees the bytes:
+     - The traffic may hold passwords that a protocol sends. So only the Engineer role reads it,
+       and the runtime keeps it in memory only.
+     - The bytes a program receives are also in its buffers, which every client that reads
+       variables reads (`variables.read`, Viewer). They are also in the cycle traces that record
+       them (§11), as any variable is.
+     - A protocol whose secrets must not show there needs TLS (§13).
+4. **A diagnosis:** `comm.diagnose` (Engineer) `{"link": "<name>"}`, Diagnose in Devices &
+   Connections, and `trust-runtime ctl diagnose <link>` test a block's link step by step. They
+   report each step with its result and how long it took, and end with one sentence that names the
+   cause.
+   1. The name: the addresses a host name resolves to and how long that took, or why it could
+      not.
+   2. The list: the `[runtime.sockets]` entry that allows the address, or the entry to add.
+   3. The route: the local address that reaches the host, or that none does.
+   4. The port: a test connection, closed at once. It connects, is refused, gets no answer within
+      the block's `Timeout`, or finds the host unreachable. UDP has no connection to try, and the
+      report says so.
+   5. The block's own connection: open since when, when bytes last went each way, the keep-alive,
+      and the link's counters (item 7).
+
+   - Steps 3 and 4 run only for an address the list allows, so a diagnosis reaches nothing that a
+     block could not.
+   - A `TcpServer` has no host to test. Its diagnosis gives the `listen` entry, whether the port
+     is held, and its client, if it has one.
+   - The diagnosis never touches the block's own connection.
+   - For example: "Nothing listens on port 102 (S7 communication) of 10.0.1.7: the host refused
+     the test connection in 1 ms."
+   - `comm.diagnose` answers `{"steps": [{"step": "name", "result": "...", "ok": true, "ms": <n>},
+     ...], "cause": "..."}`, with those of the steps `name`, `list`, `route`, `port` and
+     `connection` that apply.
+   - `ctl diagnose` prints a step per line and the cause. It ends with 0 when no step failed and 1
+     otherwise.
+5. **Before the program runs:** the language server and `trust-runtime build` warn when the
+   project's `runtime.toml` does not allow a block's address, naming the entry to add.
+   - They check an address written as literals, in the block's call or in its instance's initial
+     values: a client's `Host` and `Port`; a server's `LocalHost` and `Port`; and a UDP socket's
+     `LocalHost`, `LocalPort`, `RemoteHost` and `RemotePort`.
+   - They do not resolve names. So they give no warning for a host name when an address or a
+     network entry names the same port.
+   - An address the program computes is checked when the block uses it (§3).
+6. **A dead connection shows within 45 seconds:**
+   - A TCP connection that has carried nothing for `KeepAlive` is probed. `KeepAlive` is 30 s
+     unless the block gives another, counted in whole seconds, rounded up; `T#0s` sends no probes.
+   - When its peer has answered nothing 15 s later, the connection is lost with `PeerSilent`.
+   - A connection whose sent bytes its peer has not acknowledged for `KeepAlive` plus 15 s, or for
+     45 s when it sends no probes, is lost the same way.
+   - A computer sets these limits in its operating system's TCP options.
+     - The keep-alive: `KeepAlive` idle, 5 s between probes, and 3 probes.
+     - The limit for unacknowledged bytes: `TCP_USER_TIMEOUT` on Linux, `TCP_MAXRT` on Windows
+       and `TCP_RXT_CONNDROPTIME` on macOS.
+   - A chip sets its network's keep-alive interval to `KeepAlive` and its timeout to `KeepAlive`
+     plus 15 s (45 s without probes), which bounds both.
+   - Left to its own defaults, an operating system notices an idle dead connection after two
+     hours, or never, and a busy one only after many minutes.
+7. **Counters:** each link counts its connections, its failures, the bytes each way and the
+   datagrams it dropped (§3 item 3), and notes when bytes last went each way. Devices &
+   Connections and the diagnosis show them, and the link's `Detail` sums them up (§9).
+
+## 9. Each block is a link
+
+Each block is a link of specification 42. Its name is its kind and the instance path the debugger
+gives it:
+- `tcp:<path>` for a `TcpClient`, for example `tcp:Main.Logix.Client`;
+- `tcp_server:<path>` for a `TcpServer`;
+- `udp:<path>` for a `UdpSocket`.
+
+Its state:
+
+| State | When |
+|---|---|
+| `Disabled` | `Enable` is FALSE |
+| `Connecting` | the block resolves, connects or, as a server, listens without a client (§5 item 3) |
+| `Connected` | the connection is open; for a `UdpSocket`, the socket is open |
+| `Failed` | after a failed attempt, a lost connection or a refusal (§3), until it connects again |
+
+- Its latest error is `LastError` (§7).
+- Its `Detail` sums up the link:
+  - connected: the peer, how long the connection has been open, and the bytes each way, for
+    example `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB out`;
+  - failing: the peer, the attempt and when the next comes, for example
+    `10.0.0.5:44818, attempt 37, next in 4 s`;
+  - a server without a client: where it listens, for example `listening on every interface,
+    port 2000`.
+- `Comm.Link`, its alarm, the link faceplate and Devices & Connections therefore show each block
+  like any other link.
+- `Comm.Link`'s `Enable` and `Test` do not reach these links, as they do not reach client
+  connections (specification 42 §4 items 6 and 7). The block's own `Enable` switches it, and the
+  diagnosis (§8 item 4) tests it.
+
+## 10. Every runtime
+
+1. **A computer** (Linux, Windows, macOS) does the network work on a worker thread of the
+   runtime.
+2. **A chip** does it with its network (`trust-platform-net`), which it polls between the scans,
+   as for its Modbus TCP and MQTT drivers (specification 34).
+   - **Sockets:** the chip has a fixed number of sockets for the blocks, which its chip file gives
+     (specification 34 Appendix H), each with 2 KiB buffers each way. It reserves their memory when
+     it starts, so a program's blocks take no memory at run time.
+     - An open `TcpClient` or `UdpSocket` takes one socket.
+     - A listening `TcpServer` takes one, which becomes its client's connection.
+     - While every block on a port has a client, one more socket listens on that port to turn
+       away the next client (§5 item 1).
+     - A block that finds no free socket reports `NoFreeSocket`.
+   - **Unreachable hosts:** the chip learns of a router's unreachable reports through a raw ICMP
+     socket of its network. So it reports `Unreachable` as a computer does.
+   - **Names:** they resolve through the DNS servers of the chip's address, DHCP's or
+     `device.toml`'s, as for its MQTT driver (specification 34).
+   - **No network:** on a chip without one, every block reports `NoNetwork`.
+   - **Its records:** the chip takes the lists of §3 from its deployment record. The chip step
+     specifies that section in specification 34 §5.1.1, and the chip file's sockets and traffic
+     in Appendix H, before it is built.
+3. **Only speed, memory and the operating system's codes differ.** The rules of §3 to §9 are the
+   same on every runtime: keep-alive, events, traffic, diagnosis and the control protocol's
+   requests included.
+   - A chip moves at most its sockets' 2 KiB each way between two scans, so a large buffer fills
+     over more scans there.
+   - A chip has as many sockets as its chip file gives, and keeps less traffic (§8 item 3).
+   - Only a computer's texts end with an operating system's code (§7 item 2).
+
+## 11. Record and replay
+
+The runtime's writes into the blocks are changes of the cycle they precede, from source 8, a link
+(specification 48 Appendix C, C.6).
+- Each output it writes is a change of kind 1, a variable's write.
+- The bytes it writes into `RxBuffer` are one change of kind 8, a write of part of a variable: the
+  path of the variable that the block's reference names, the offset 0, and the bytes written.
+- The runtime's writes into `Comm.Link` blocks are recorded the same way.
+
+A replay writes them back at their cycles, so the program receives the same bytes in the same
+scans. A replay has no network: its sends go nowhere. A cycle whose changes outgrow the room a
+trace has for one cycle ends the recording `memory_full`, as for every change (specification 48
+RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
+
+## 12. The guide and the tests
+
+1. **The guide:** the Comm library's guide (`docs/guides/COMM_LIBRARY_GUIDE.md`) gets a chapter
+   for each block and a chapter on fault tracing, each with runnable examples.
+   - A test compiles and runs every example, as `libraries/README.md` requires. The TCP client's
+     example talks to a server that the test starts.
+   - The fault-tracing chapter shows a refused connection, a missing `[runtime.sockets]` entry and
+     a peer that falls silent, as `LastError`, the events, the traffic and the diagnosis show each.
+   - The guide maps each block to the brands' blocks (§2), for engineers who come from them.
+2. **Native tests of the runtime.** Each takes its expected values from this specification and
+   names the rule it holds. None needs the rights of an administrator.
+   - **Exchange:**
+     - a `TcpClient` connects to a server the test runs, sends 10 bytes, and receives the 10 bytes
+       the server echoes, in order, its `Received` values adding up to 10 (§4 items 1, 3 and 4);
+     - a 4-byte `RxBuffer`, once all 10 bytes have arrived, receives them over three writes, 4, 4
+       and 2, in order (§4 item 3);
+     - a block the program does not call keeps its bytes and outputs, and its connection, until it
+       is called; a block never called does not connect (§4 items 1 and 2);
+   - **Sending:**
+     - `Busy` rises in the call that sees the edge, holds while the send is in progress, and
+       `Done` follows once (§4 item 4);
+     - the refusals come in their order with their causes and texts: `SendBusy`, `NotConnected`,
+       `NoBuffer` (a `VAR_TEMP` given as the buffer), `TxLengthTooLarge`. A `TxLength` of 0 is
+       done at once (§4 items 4 and 5, §7);
+     - `Enable` FALSE during a send ends it with `Aborted` (§4 item 1);
+   - **Causes:**
+     - a computer gives these with their `ErrorID` and text (§7): `NotAllowed`; `CannotResolve`, a
+       name under `.invalid`, which never resolves (RFC 6761); `Refused`, a port nothing listens
+       on; `NoAnswer`, on Linux, a listener whose queue of waiting connections is full, so that it
+       drops new attempts; `ClosedByPeer`; `ConnectionLost`, a server that resets the connection;
+       and `PortInUse`;
+     - the runtime's translation of the operating system's errors gives `Unreachable` (no route,
+       network unreachable), `PortDenied` (access denied to a port) and `Other`, fed each error
+       the operating system names;
+   - **Retry:** when the server stops, the block reads `Connected` FALSE, `Failed` and the lost
+     connection, and connects again after `RetryTime` once the server is back (§4 item 1, §9);
+   - **Events:**
+     - an outage of 100 failed attempts with one cause leaves `closed`, `failed` and `connected`,
+       the last with `attempts` 100 (§8 item 2);
+     - 100 clients turned away within a minute leave two `turned_away` events, the second with
+       `repeats` 99 (§8 item 2);
+   - **Traffic:**
+     - the traffic holds the bytes each way in order, with their cycles, and displaces the oldest
+       beyond 64 KiB (§8 item 3);
+     - `comm.traffic` answers the pieces in order, follows with `after`, and says `lost` when the
+       pieces asked for were displaced (§8 item 3);
+     - the pcapng file is read back by a reader the test writes from the pcapng specification. It
+       holds the packets with the block's addresses and ports, the sequence numbers counting the
+       bytes each way, and the events' packets and comments (§8 item 3);
+   - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
+     and makes no test connection to an address the list does not allow (§8 item 4);
+   - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
+     not about one it allows (§8 item 5);
+   - **Keep-alive:**
+     - on Linux, the options the operating system reports back are those of §8 item 6 for
+       `KeepAlive` values `T#30s`, `T#1500ms` (rounded up to 2 s) and `T#0s`;
+     - the chip's network, run on the computer against a peer over a link that the test makes drop
+       the peer's packets, loses the connection with `PeerSilent` within `KeepAlive` plus 15 s
+       (§8 item 6);
+   - **Online change:** a block that stays keeps its connection, receives nothing and reports no
+     error until it is called again, and then receives the waiting bytes; the connection of a
+     block that is gone is closed (§4 item 6);
+   - **Replay:** a cycle trace of a program with a `TcpClient` replays without a network and gives
+     the same bytes in the same cycles, the bytes as changes of kind 8 (§11);
+   - **Allow-list:**
+     - a name that no entry can allow is refused without a query to the resolver (§3 item 2);
+     - a network entry does not allow its broadcast address (§3 item 1);
+   - **Server:** two `TcpServer` blocks on one port serve two clients, and a third client is closed
+     at once with a `turned_away` event (§5 item 1);
+   - **UDP:**
+     - a datagram longer than `RxBuffer` is cut and `Truncated`, and two datagrams arrive in two
+       writes (§6 item 2);
+     - a socket with `LocalPort` 0 drops and counts a datagram from a host `connect` does not
+       allow (§3 item 3).
+3. **On a chip:** the device-in-the-loop case runs a `TcpClient` and a `UdpSocket` of an ESP32-C6
+   against the bench computer over the reviewed topology. It includes a peer that falls silent
+   (the bench computer drops the chip's packets), which the block reports as `PeerSilent` within
+   45 s. The chip step adds the tests of its sockets (§10 item 2).
+
+## 13. Later steps
+
+Each is specified before it is built:
+- TLS on a `TcpClient` and a `TcpServer`;
+- IPv6 addresses, networks and names;
+- UDP multicast;
+- limiting a server's clients by address;
+- a layer under the CODESYS profile (specification 07 §2.10) that maps CODESYS's `SysSocket`
+  calls onto these blocks, so that CODESYS socket code compiles unchanged.
