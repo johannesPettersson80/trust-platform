@@ -22,6 +22,10 @@ const SIMULATION_REFERENCE: &str = "[simulation.toml reference](https://johannes
 const ADS_REFERENCE: &str = "[ads.toml reference](https://johannespettersson80.github.io/\
                              trust-platform/reference/config/ads-toml/)";
 
+const OPCUA_CLIENT_REFERENCE: &str = "[opcua_client.toml reference](https://\
+                                      johannespettersson80.github.io/trust-platform/reference/\
+                                      config/opcua-client-toml/)";
+
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
 const DOCUMENT: &str = "[runtime.mesh]\n\
@@ -65,10 +69,10 @@ fn range(line: u32, start: u32, end: u32) -> Range {
 }
 
 /// A document is a configuration document by its file name, `runtime.toml`, `io.toml`,
-/// `simulation.toml` or `ads.toml`, in any folder; a source, a copy with another name and a file
-/// inside a folder of that name are not. Wrong behaviour caught: a Structured Text source taken
-/// from the analysis, `io.toml` read as Structured Text, or `runtime.toml.bak` described as if the
-/// runtime read it.
+/// `simulation.toml`, `ads.toml` or `opcua_client.toml`, in any folder; a source, a copy with
+/// another name and a file inside a folder of that name are not. Wrong behaviour caught: a
+/// Structured Text source taken from the analysis, `io.toml` read as Structured Text, or
+/// `runtime.toml.bak` described as if the runtime read it.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
     assert!(is_config_document(&uri("/runtime.toml")));
@@ -77,6 +81,8 @@ fn a_configuration_document_is_told_by_its_file_name() {
     assert!(is_config_document(&uri("/simulation.toml")));
     assert!(is_config_document(&uri("/line%202/ads.toml")));
     assert!(!is_config_document(&uri("/ads.toml.bak")));
+    assert!(is_config_document(&uri("/line%202/opcua_client.toml")));
+    assert!(!is_config_document(&uri("/opcua_client.toml.bak")));
     assert!(!is_config_document(&uri("/simulation.toml.orig")));
     assert!(!is_config_document(&uri("/io.toml.bak")));
     assert!(!is_config_document(&uri("/my-io.toml")));
@@ -324,6 +330,53 @@ fn the_keys_of_ads_toml_are_described_below_their_lists() {
         );
         assert!(
             markup.value.ends_with(ADS_REFERENCE),
+            "line {line}: {}",
+            markup.value
+        );
+        assert_eq!(hover.range, Some(range(line, start, end)), "line {line}");
+    }
+}
+
+/// In a real `opcua_client.toml`, a connection's key, the `points` part of
+/// `[[connections.points]]` and a point's keys are each named below their list, with whether the
+/// entry must give them, and the hover links `opcua_client.toml`'s page. Wrong behaviour caught:
+/// `opcua_client.toml` not described, a point's key taken for a key of the connection, `points`
+/// called optional though the runtime refuses a connection without points, or a hover that links
+/// another file's page.
+#[test]
+fn the_keys_of_opcua_client_toml_are_described_below_their_lists() {
+    let documents = ConfigDocuments::default();
+    let text = "[[connections]]\n\
+                name = \"line1\"\n\
+                endpoint_url = \"opc.tcp://192.168.10.20:4840\"\n\
+                security_policy = \"basic256sha256\"\n\
+                security_mode = \"sign_and_encrypt\"\n\
+                [[connections.points]]\n\
+                var = \"line1_setpoint\"\n\
+                node_id = \"ns=2;s=Line1.Setpoint\"\n\
+                type = \"real\"\n\
+                access = \"read_write\"\n";
+    assert!(opened(&documents, "/opcua_client.toml", text));
+    for (line, character, name, kind, start, end) in [
+        (3, 4, "security_policy", "text · optional", 0, 15),
+        (5, 16, "points", "list of sections · required", 14, 20),
+        (7, 3, "points[].node_id", "text · required", 0, 7),
+        (9, 2, "points[].access", "text · optional", 0, 6),
+    ] {
+        let hover = documents
+            .hover(&uri("/opcua_client.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        let heading = format!("**`connections[].{name}`** · {kind}\n\n");
+        assert!(
+            markup.value.starts_with(&heading),
+            "line {line}: {}",
+            markup.value
+        );
+        assert!(
+            markup.value.ends_with(OPCUA_CLIENT_REFERENCE),
             "line {line}: {}",
             markup.value
         );
@@ -596,19 +649,20 @@ fn a_source_is_left_to_the_sources() {
 }
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
-/// else: the opening, changes and closing of each `runtime.toml`, `io.toml`, `simulation.toml` and
-/// `ads.toml`, their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`,
-/// 2) as the sources' are, and hover on them, each under its own registration. Wrong behaviour
-/// caught: an `io.toml`, a `simulation.toml` or an `ads.toml` that the client never sends, or a
-/// configuration document for which truST also offers formatting that does nothing, beside
-/// another extension's formatter.
+/// else: the opening, changes and closing of each `runtime.toml`, `io.toml`, `simulation.toml`,
+/// `ads.toml` and `opcua_client.toml`, their changes sent as incremental edits (LSP's
+/// `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and hover on them, each under its
+/// own registration. Wrong behaviour caught: an `io.toml`, a `simulation.toml`, an `ads.toml` or
+/// an `opcua_client.toml` that the client never sends, or a configuration document for which
+/// truST also offers formatting that does nothing, beside another extension's formatter.
 #[test]
 fn the_server_registers_the_documents_and_their_hover_only() {
     let selector = json!([
         { "scheme": "file", "pattern": "**/runtime.toml" },
         { "scheme": "file", "pattern": "**/io.toml" },
         { "scheme": "file", "pattern": "**/simulation.toml" },
-        { "scheme": "file", "pattern": "**/ads.toml" }
+        { "scheme": "file", "pattern": "**/ads.toml" },
+        { "scheme": "file", "pattern": "**/opcua_client.toml" }
     ]);
     let registrations = registrations();
     let requested: Vec<(&str, Option<&Value>)> = registrations

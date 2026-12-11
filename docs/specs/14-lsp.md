@@ -636,12 +636,12 @@ makes easy to read and to edit. The language server describes their settings
 (specification 25 §12.2). (10 December 2026, checklist G587.)
 
 - **Which documents.** A configuration document is one whose file name is
-  `runtime.toml`, `io.toml`, `simulation.toml` or `ads.toml`. When the session
-  starts (`initialized`), the server registers, through
-  `client/registerCapability`, the opening, changes and closing of such
-  documents in any folder (`**/runtime.toml`, `**/io.toml`,
-  `**/simulation.toml`, `**/ads.toml`), their changes sent
-  as incremental edits as the sources' are, and hover on them. It registers
+  `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
+  `opcua_client.toml`. When the session starts (`initialized`), the server
+  registers, through `client/registerCapability`, the opening, changes and
+  closing of such documents in any folder (`**/runtime.toml`, `**/io.toml`,
+  `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`), their changes
+  sent as incremental edits as the sources' are, and hover on them. It registers
   nothing else for them, so a client offers none of truST's other features
   there, and another extension's formatting or completion of TOML files works
   alone. The VS Code client's own document selector names only the Structured
@@ -674,8 +674,9 @@ makes easy to read and to edit. The language server describes their settings
   (`schemars`). For these files that program is the runtime, through
   `trust_runtime::config::runtime_toml_schema`,
   `trust_runtime::config::io_toml_schema`,
-  `trust_runtime::simulation::simulation_toml_schema` and
-  `trust_runtime::ads::ads_toml_schema`. A test fails for a
+  `trust_runtime::simulation::simulation_toml_schema`,
+  `trust_runtime::ads::ads_toml_schema` and
+  `trust_runtime::opcua::opcua_client_toml_schema`. A test fails for a
   setting that has no description, so every setting that the file's schema
   describes has a hover. A setting that takes values of more than one kind,
   such as the `seed` of `simulation.toml`, a whole number or the text
@@ -695,7 +696,10 @@ makes easy to read and to edit. The language server describes their settings
   (specification 11, "ADS client configuration and activation"); it calls a
   connection's `points` required, as the runtime refuses a connection without
   points, although it reads a connection that leaves the list out as one
-  without points, to name the connection in its message.
+  without points, to name the connection in its message. The schema of
+  `opcua_client.toml` describes a connection's settings and those of its
+  points (specification 11, "OPC UA client configuration, trust, and one-shot
+  operation integrity").
   `trust_runtime::config::io_driver_settings_schema` gives the schema of a
   driver's settings by any name of the driver, as the runtime reads a driver's
   name, and the driver keeps it beside the rules that read its settings, with a

@@ -4278,6 +4278,7 @@ pub fn trust_runtime::opcua::list_trusted_opcua_client_server_certificates() -> 
 pub fn trust_runtime::opcua::map_iec_value(value: &trust_runtime_core::value::types::Value) -> core::option::Option<trust_runtime::opcua::OpcUaValue>
 pub fn trust_runtime::opcua::opcua_client_now_ms() -> u64
 pub fn trust_runtime::opcua::opcua_client_pki_dir() -> std::path::PathBuf
+pub fn trust_runtime::opcua::opcua_client_toml_schema() -> serde_json::value::Value
 pub fn trust_runtime::opcua::parse_opcua_client_toml(text: &str) -> core::result::Result<trust_runtime::opcua::OpcUaClientConfig, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::opcua::read_opcua_client_point_values(connection: &trust_runtime::opcua::OpcUaClientConnectionConfig, points: &[trust_runtime::opcua::OpcUaClientPointConfig]) -> core::result::Result<alloc::vec::Vec<(smol_str::SmolStr, trust_runtime_core::value::types::Value)>, trust_runtime_core::error::RuntimeError>
 pub fn trust_runtime::opcua::resolve_compiled_opcua_client_bindings(program: &trust_runtime::CompiledRuntime, connection: &trust_runtime::opcua::OpcUaClientConnectionConfig) -> core::result::Result<alloc::vec::Vec<trust_runtime::opcua::OpcUaClientBinding>, trust_runtime_core::error::RuntimeError>

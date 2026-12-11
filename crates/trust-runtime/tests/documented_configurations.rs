@@ -59,3 +59,20 @@ fn the_ads_reference_example_loads() {
     assert_eq!(config.connections.len(), 1);
     assert_eq!(config.connections[0].points.len(), 2);
 }
+
+#[test]
+fn the_opcua_client_reference_example_loads() {
+    // docs/public/reference/config/opcua-client-toml.md: its minimal example is a whole
+    // opcua_client.toml, one connection with a security policy and mode that go together and two
+    // points, one read and one read and written. Specification 11 ("OPC UA client configuration,
+    // trust, and one-shot operation integrity"): the parser "accepts only `none`/`none`,
+    // `basic256sha256` with `sign` or `sign_and_encrypt`, and `aes128sha256rsaoaep` with `sign` or
+    // `sign_and_encrypt`", and "write-only points are rejected". Catches an example that the loader
+    // refuses, such as `basic256sha256` with `security_mode = "none"`, or a point with
+    // `access = "write"`.
+    let example = first_toml_block("reference/config/opcua-client-toml.md");
+    let config = trust_runtime::opcua::parse_opcua_client_toml(&example)
+        .unwrap_or_else(|error| panic!("the opcua_client.toml reference's example: {error}"));
+    assert_eq!(config.connections.len(), 1);
+    assert_eq!(config.connections[0].points.len(), 2);
+}

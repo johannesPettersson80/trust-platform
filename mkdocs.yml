@@ -259,6 +259,7 @@ nav:
           - io.toml: reference/config/io-toml.md
           - device.toml: hardware/device-toml.md
           - ads.toml: reference/config/ads-toml.md
+          - opcua_client.toml: reference/config/opcua-client-toml.md
           - simulation.toml: reference/config/simulation-toml.md
           - trust-lsp.toml: reference/config/trust-lsp-toml.md
           - Runtime Cloud Profiles: reference/config/runtime-cloud.md
