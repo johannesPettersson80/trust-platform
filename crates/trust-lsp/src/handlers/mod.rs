@@ -33,12 +33,13 @@ pub use devices::DEVICES_COMMANDS;
 pub(crate) use diagnostics::document_diagnostic;
 pub(crate) use diagnostics::{
     collect_diagnostics_with_ticket, config_file_diagnostics, document_diagnostic_result,
-    workspace_diagnostic,
+    settings_file_diagnostic_result, workspace_diagnostic,
 };
 #[cfg(test)]
 pub(crate) use features::completion_with_ticket_for_tests;
 #[cfg(test)]
 pub(crate) use features::references;
+pub(crate) use features::settings_file_links;
 pub use features::{
     code_action, code_lens, completion, completion_resolve, document_highlight, document_link,
     document_symbol, folding_range, goto_declaration, goto_definition, goto_implementation,

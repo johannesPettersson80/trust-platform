@@ -1,3 +1,4 @@
+use super::file::ManifestDependencySection;
 use super::git::extract_git_host;
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};

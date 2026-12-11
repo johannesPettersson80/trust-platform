@@ -1,7 +1,9 @@
 //! The project's configuration documents, `runtime.toml`, `io.toml`, `simulation.toml`,
-//! `ads.toml` and `opcua_client.toml`. The server tells them by their file name and keeps them
-//! apart from the Structured Text sources: it never reads them as Structured Text, and it answers
-//! hover on them from the settings' own descriptions (specification 14 §6.6.12).
+//! `ads.toml`, `opcua_client.toml` and the project's settings file, `trust-lsp.toml` by any of its
+//! names. The server tells them by their file name and keeps them apart from the Structured Text
+//! sources: it never reads them as Structured Text, and it answers hover on them from the settings'
+//! own descriptions (specification 14 §6.6.12). The settings file's links and configuration
+//! warnings are read from its text that this store keeps.
 
 mod describe;
 mod io_drivers;
@@ -23,8 +25,8 @@ use key_path::{Entries, NamedKey};
 
 /// A configuration file that the server describes.
 struct ConfigFile {
-    /// The file name that tells the file.
-    name: &'static str,
+    /// The file names that tell the file. The first names the file's reference page.
+    names: &'static [&'static str],
     /// The JSON Schema of the file's settings, from the program that reads the file.
     schema: LazyLock<Value>,
     /// The file's page of the configuration reference.
@@ -41,23 +43,23 @@ fn no_settings_below(_key: &NamedKey, _entries: &Entries) -> Option<(usize, Valu
     None
 }
 
-static FILES: [ConfigFile; 5] = [
+static FILES: [ConfigFile; 6] = [
     ConfigFile {
-        name: "runtime.toml",
+        names: &["runtime.toml"],
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
         settings_below: no_settings_below,
     },
     ConfigFile {
-        name: "io.toml",
+        names: &["io.toml"],
         schema: LazyLock::new(trust_runtime::config::io_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
         settings_below: io_drivers::settings_below,
     },
     ConfigFile {
-        name: "simulation.toml",
+        names: &["simulation.toml"],
         schema: LazyLock::new(trust_runtime::simulation::simulation_toml_schema),
         reference: concat!(
             "https://johannespettersson80.github.io/trust-platform/",
@@ -66,18 +68,27 @@ static FILES: [ConfigFile; 5] = [
         settings_below: no_settings_below,
     },
     ConfigFile {
-        name: "ads.toml",
+        names: &["ads.toml"],
         schema: LazyLock::new(trust_runtime::ads::ads_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/",
         settings_below: no_settings_below,
     },
     ConfigFile {
-        name: "opcua_client.toml",
+        names: &["opcua_client.toml"],
         schema: LazyLock::new(trust_runtime::opcua::opcua_client_toml_schema),
         reference: concat!(
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/opcua-client-toml/"
+        ),
+        settings_below: no_settings_below,
+    },
+    ConfigFile {
+        names: crate::config::CONFIG_FILES,
+        schema: LazyLock::new(crate::config::trust_lsp_toml_schema),
+        reference: concat!(
+            "https://johannespettersson80.github.io/trust-platform/",
+            "reference/config/trust-lsp-toml/"
         ),
         settings_below: no_settings_below,
     },
@@ -86,7 +97,14 @@ static FILES: [ConfigFile; 5] = [
 /// The configuration file that `uri` names, by its file name.
 fn file_of(uri: &Url) -> Option<&'static ConfigFile> {
     let name = uri.path_segments()?.next_back()?;
-    FILES.iter().find(|file| file.name == name)
+    FILES.iter().find(|file| file.names.contains(&name))
+}
+
+/// Whether `uri` names the project's settings file, `trust-lsp.toml` by any of its names.
+pub(crate) fn is_settings_file(uri: &Url) -> bool {
+    uri.path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
 }
 
 /// Whether `uri` names a configuration document, which the server never reads as Structured
@@ -102,7 +120,8 @@ pub(crate) fn is_config_document(uri: &Url) -> bool {
 pub(crate) fn registrations() -> Vec<Registration> {
     let selector: Vec<Value> = FILES
         .iter()
-        .map(|file| json!({ "scheme": "file", "pattern": format!("**/{}", file.name) }))
+        .flat_map(|file| file.names)
+        .map(|name| json!({ "scheme": "file", "pattern": format!("**/{name}") }))
         .collect();
     let register = |id: &str, method: &str, options: Value| Registration {
         id: format!("trustlsp-config-documents-{id}"),
@@ -173,6 +192,26 @@ impl ConfigDocuments {
         true
     }
 
+    /// The text of an open settings file, which its links and configuration warnings are read
+    /// from. `None` for any other document, and for a settings file that is not open.
+    pub(crate) fn settings_file_text(&self, uri: &Url) -> Option<String> {
+        if !is_settings_file(uri) {
+            return None;
+        }
+        self.texts.read().get(uri).cloned()
+    }
+
+    /// The open settings files, whose configuration warnings rest on the files on disk and the
+    /// editor's settings as well as on their text.
+    pub(crate) fn open_settings_files(&self) -> Vec<Url> {
+        self.texts
+            .read()
+            .keys()
+            .filter(|uri| is_settings_file(uri))
+            .cloned()
+            .collect()
+    }
+
     /// Forgets a configuration document that closes. `false` for any other document.
     pub(crate) fn close(&self, uri: &Url) -> bool {
         if !is_config_document(uri) {
@@ -209,7 +248,7 @@ impl ConfigDocuments {
                 kind: MarkupKind::Markdown,
                 value: format!(
                     "{description}\n\n[{} reference]({})",
-                    file.name, file.reference
+                    file.names[0], file.reference
                 ),
             }),
             range: Some(Range::new(

@@ -17,13 +17,14 @@ The truST extension colours every `.toml` file, so a file reads at a glance: sec
 `[runtime.mesh]` stand out in bold, and setting names, text, numbers, `true` and `false`, and comments each
 have their own colour from your colour theme. `Ctrl+/` (`Cmd+/` on macOS) comments a line in or out with `#`.
 
-Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or `opcua_client.toml`
-to see what it is: its
+Hover over a heading or a setting in `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml`
+or `trust-lsp.toml` to see what it is: its
 full name, the kind of value it takes, whether the file must give it, what it does, its default and its
-allowed values, and a link to the file's page here. The descriptions come from the runtime itself, so they
-match what it reads. A value, a comment and a setting that the runtime does not accept, such as a misspelt
-one, have no hover. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
+allowed values, and a link to the file's page here. The descriptions come from the program that reads the
+file, the runtime or, for `trust-lsp.toml`, the language server, so they match what it reads. A value, a
+comment and a setting that the file does not take, such as a misspelt one, have no hover. In `trust-lsp.toml`,
+a package's setting is named below the name that you give the package, such as `dependencies.MyLib.path`. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
-truST adds nothing else to the file, so another extension's formatting or
-completion of TOML files works as before.
+truST adds nothing else to the file, beyond the warnings that it reports for `trust-lsp.toml`, so another
+extension's formatting or completion of TOML files works as before.

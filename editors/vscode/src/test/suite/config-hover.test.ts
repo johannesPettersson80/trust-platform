@@ -2,11 +2,14 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 // Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
-// ads.toml or opcua_client.toml, also a driver's setting in io.toml, shows the runtime's own description of it, ending
-// with a link to the file's reference page, and a value has no hover. The language server registers the opening,
-// changes, closing and hover of the files with the client when the session starts, and VS Code's language client
-// honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration
-// the real client never acts on, so that VS Code never sends the file and no setting has a hover.
+// ads.toml or opcua_client.toml, also a driver's setting in io.toml, shows the runtime's own description of it, and
+// hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's own; each ends with a
+// link to the file's reference page, and a value has no hover. The language server registers the opening, changes,
+// closing and hover of the files with the client when the session starts, and VS Code's language client honours that;
+// the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration the real
+// client never acts on, so that VS Code never sends the file and no setting has a hover. While trust-lsp.toml is open,
+// Problems shows its warnings, and closing it takes them away; catches a warning that outlives the open file and keeps
+// the gates of Start and Debug shut (specification 25 §6.6).
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
@@ -24,6 +27,9 @@ const OPCUA_CLIENT_REFERENCE =
   "[opcua_client.toml reference](https://johannespettersson80.github.io/trust-platform/" +
   "reference/config/opcua-client-toml/)";
 
+const TRUST_LSP_REFERENCE =
+  "[trust-lsp.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/)";
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -35,6 +41,20 @@ async function hoverTexts(uri: vscode.Uri, position: vscode.Position): Promise<s
   return hovers.flatMap((hover) =>
     hover.contents.map((content) => (typeof content === "string" ? content : content.value))
   );
+}
+
+/** The codes of the diagnostics that Problems shows for `uri` once `done` holds for them, or after 20 s. */
+async function diagnosticCodesWhen(uri: vscode.Uri, done: (codes: string[]) => boolean): Promise<string[]> {
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const codes = vscode.languages
+      .getDiagnostics(uri)
+      .map((diagnostic) => String(typeof diagnostic.code === "object" ? diagnostic.code.value : diagnostic.code));
+    if (done(codes) || Date.now() > deadline) {
+      return codes;
+    }
+    await delay(250);
+  }
 }
 
 /** The hover texts at `position` once one of them mentions `expected`, which the server sends once it has started. */
@@ -252,5 +272,37 @@ suite("Configuration file hover (VS Code)", function () {
       hover.endsWith(OPCUA_CLIENT_REFERENCE),
       `Expected opcua_client.toml's reference link last: ${hover}`
     );
+  });
+
+  test("hovering a package's setting in trust-lsp.toml names it below the package's name", async function () {
+    this.timeout(90000);
+    const uri = vscode.Uri.joinPath(folder, "trust-lsp.toml");
+    const text = '[project]\nvendor_profile = "codesys"\n\n[dependencies]\nMyLib = { path = "../my_lib" }\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    // Opened as the user opens a file, so that closing its editor closes it at once: VS Code keeps a document that
+    // `openTextDocument` opened for up to 3 minutes after its editor closes, and its warnings in Problems with it.
+    await vscode.commands.executeCommand("vscode.open", uri, { preview: false });
+
+    let open: string[] = [];
+    try {
+      const name = "dependencies.MyLib.path";
+      const texts = await waitForHover(uri, new vscode.Position(4, 11), name);
+      const hover = texts.find((text) => text.includes(name)) ?? "";
+      assert.ok(
+        hover.startsWith("**`dependencies.MyLib.path`** · text · optional"),
+        `Expected the setting's name, kind and requirement first: ${hover}`
+      );
+      assert.ok(hover.includes("The package's folder"), `Expected the language server's description: ${hover}`);
+      assert.ok(hover.endsWith(TRUST_LSP_REFERENCE), `Expected trust-lsp.toml's reference link last: ${hover}`);
+      open = await diagnosticCodesWhen(uri, (codes) => codes.includes("L001"));
+    } finally {
+      const tabs = vscode.window.tabGroups.all
+        .flatMap((group) => group.tabs)
+        .filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString());
+      await vscode.window.tabGroups.close(tabs);
+    }
+    assert.ok(open.includes("L001"), `Expected the warning that the package's folder does not exist: ${open}`);
+    const closed = await diagnosticCodesWhen(uri, (codes) => codes.length === 0);
+    assert.deepStrictEqual(closed, [], "Closing trust-lsp.toml takes its warnings out of Problems");
   });
 });

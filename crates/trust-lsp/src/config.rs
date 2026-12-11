@@ -7,6 +7,7 @@ use tower_lsp::lsp_types::DiagnosticSeverity;
 
 mod deps;
 mod diagnostics;
+mod file;
 mod git;
 mod load;
 pub(crate) use load::LoadOptions;
@@ -14,6 +15,12 @@ mod lockfile;
 
 use deps::{parse_project_dependencies, resolve_manifest_dependencies};
 pub(crate) use diagnostics::configuration_issues;
+pub(crate) use file::trust_lsp_toml_schema;
+use file::{
+    BuildSection, ConfigFile, DependencyManifestFile, DependencyPolicySection, DiagnosticSection,
+    IndexingSection, LibraryDependencyEntry, ManifestDependencyEntry, RuntimeSection,
+    StdlibSelection, TargetSection, TelemetrySection, WorkspaceSection,
+};
 use git::{resolve_git_revision, run_git_command, validate_git_source_policy};
 use lockfile::{
     dependency_lock_path, dependency_lock_version, load_dependency_lock, sanitize_for_path,
@@ -256,179 +263,6 @@ fn resolve_optional_path(root: &Path, entry: &str) -> Option<PathBuf> {
         root.join(path)
     }))
 }
-#[derive(Debug, Deserialize)]
-struct ConfigFile {
-    #[serde(default)]
-    dependencies: BTreeMap<String, ManifestDependencyEntry>,
-    #[serde(default)]
-    dependency_policy: DependencyPolicySection,
-    #[serde(default)]
-    project: ProjectSection,
-    #[serde(default)]
-    workspace: WorkspaceSection,
-    #[serde(default)]
-    build: BuildSection,
-    #[serde(default)]
-    targets: Vec<TargetSection>,
-    #[serde(default)]
-    indexing: IndexingSection,
-    #[serde(default)]
-    diagnostics: DiagnosticSection,
-    #[serde(default)]
-    libraries: Vec<LibrarySection>,
-    #[serde(default)]
-    runtime: RuntimeSection,
-    #[serde(default)]
-    telemetry: TelemetrySection,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ProjectSection {
-    #[serde(default)]
-    include_paths: Vec<String>,
-    #[serde(default)]
-    library_paths: Vec<String>,
-    #[serde(default)]
-    stdlib: StdlibSelection,
-    vendor_profile: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct WorkspaceSection {
-    priority: Option<i32>,
-    visibility: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct IndexingSection {
-    max_files: Option<usize>,
-    max_ms: Option<u64>,
-    cache: Option<bool>,
-    cache_dir: Option<String>,
-    memory_budget_mb: Option<usize>,
-    evict_to_percent: Option<i64>,
-    throttle_idle_ms: Option<u64>,
-    throttle_active_ms: Option<u64>,
-    throttle_max_ms: Option<u64>,
-    throttle_active_window_ms: Option<u64>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DiagnosticSection {
-    rule_pack: Option<String>,
-    warn_unused: Option<bool>,
-    warn_unreachable: Option<bool>,
-    warn_missing_else: Option<bool>,
-    warn_implicit_conversion: Option<bool>,
-    warn_shadowed: Option<bool>,
-    warn_deprecated: Option<bool>,
-    warn_complexity: Option<bool>,
-    warn_nondeterminism: Option<bool>,
-    warn_numeric_hazards: Option<bool>,
-    #[serde(default)]
-    external_paths: Vec<String>,
-    #[serde(default)]
-    severity_overrides: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct RuntimeSection {
-    control_endpoint: Option<String>,
-    control_auth_token: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TelemetrySection {
-    enabled: Option<bool>,
-    path: Option<String>,
-    flush_every: Option<usize>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DependencyPolicySection {
-    #[serde(default)]
-    allowed_git_hosts: Vec<String>,
-    allow_http: Option<bool>,
-    allow_ssh: Option<bool>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct BuildSection {
-    target: Option<String>,
-    profile: Option<String>,
-    #[serde(default)]
-    flags: Vec<String>,
-    #[serde(default)]
-    defines: Vec<String>,
-    dependencies_offline: Option<bool>,
-    dependencies_locked: Option<bool>,
-    dependency_lockfile: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct TargetSection {
-    name: String,
-    profile: Option<String>,
-    #[serde(default)]
-    flags: Vec<String>,
-    #[serde(default)]
-    defines: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct LibrarySection {
-    name: Option<String>,
-    path: String,
-    version: Option<String>,
-    #[serde(default)]
-    dependencies: Vec<LibraryDependencyEntry>,
-    #[serde(default)]
-    docs: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum LibraryDependencyEntry {
-    Name(String),
-    Detailed(LibraryDependencySection),
-}
-
-#[derive(Debug, Deserialize)]
-struct LibraryDependencySection {
-    name: String,
-    version: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct PackageSection {
-    version: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum ManifestDependencyEntry {
-    Path(String),
-    Detailed(ManifestDependencySection),
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestDependencySection {
-    path: Option<String>,
-    git: Option<String>,
-    version: Option<String>,
-    rev: Option<String>,
-    tag: Option<String>,
-    branch: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DependencyManifestFile {
-    #[serde(default)]
-    package: PackageSection,
-    #[serde(default)]
-    dependencies: BTreeMap<String, ManifestDependencyEntry>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 enum DependencyLockEntry {
@@ -465,19 +299,6 @@ enum RevisionSelector {
     Tag(String),
     Branch(String),
     DefaultHead,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-enum StdlibSelection {
-    Profile(String),
-    Allow(Vec<String>),
-}
-
-impl Default for StdlibSelection {
-    fn default() -> Self {
-        StdlibSelection::Profile("full".to_string())
-    }
 }
 
 impl From<StdlibSelection> for StdlibSettings {

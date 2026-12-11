@@ -10,6 +10,7 @@ pub use super::hierarchy::{
 };
 pub use super::inline_values::inline_value;
 pub use super::links::document_link;
+pub(crate) use super::links::settings_file_links;
 pub use super::navigation::{
     document_highlight, goto_declaration, goto_definition, goto_implementation,
     goto_type_definition, prepare_rename, references_with_progress, rename, selection_range,

@@ -10,6 +10,8 @@ The language server discovers these filenames:
 - `.trust-lsp.toml`
 - `trustlsp.toml`
 
+In VS Code, hovering a heading or a setting of the file shows what it does.
+
 If a selected file cannot be read or parsed, the language server publishes a
 configuration warning and applies no partial values. Other invalid settings
 fall back atomically and publish stable codes so the editor explains what was
@@ -106,7 +108,7 @@ docs = ["docs/vendor.md"]
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `name` | string | yes | Display/name key. |
+| `name` | string | no | The name by which another library's `dependencies` name it; absent, the name of its folder. |
 | `path` | string | yes | Library root. |
 | `version` | string | no | Informational or resolver hint. |
 | `dependencies` | array of tables | no | Index-only dependency metadata. |
@@ -151,7 +153,9 @@ project.
 | `debug` | bool | `true` | `false` makes `trust-runtime build` compile a release image, without the debugger's hooks. |
 | `embed_source` | bool | `true` for a computer, `false` for a chip | The program image holds the text of the project's sources, so that a tool can tell which files differ from the program a runtime runs. `false` leaves the text out of a computer's image; `true` puts it in a chip's, which takes its flash. |
 
-`[[targets]]` can override `profile`, `flags`, and `defines` per named target.
+`[[targets]]` entries describe named target profiles, each with its `name`, which it must give, and its
+`profile`, `flags` and `defines`. The `trust-lsp.projectInfo` command reports them with the `[build]` settings,
+for a tool to choose a toolchain; truST's own build does not read them.
 
 ## `[indexing]`
 
@@ -260,7 +264,7 @@ the package.
 
 | Key | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `version` | string | yes | Package version exposed to dependents. |
+| `version` | string | no | The package's version, which a dependent's `version` is checked against (`L002`); a package without one suits only a dependent that requires none. |
 
 ## Related
 

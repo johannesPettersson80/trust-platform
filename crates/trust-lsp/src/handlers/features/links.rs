@@ -11,30 +11,45 @@ use super::super::lsp_utils::offset_to_position;
 pub fn document_link(state: &ServerState, params: DocumentLinkParams) -> Option<Vec<DocumentLink>> {
     let uri = &params.text_document.uri;
     let doc = state.get_document(uri)?;
+    let path = uri_to_path(uri);
+    if path.as_deref().is_some_and(is_config_file) {
+        return Some(settings_file_links(state, uri, &doc.content));
+    }
 
     let mut links = Vec::new();
-    let config_root = config_root_for_uri(state, uri)
-        .or_else(|| uri_to_path(uri).and_then(|path| path.parent().map(Path::to_path_buf)));
-
-    if let Some(path) = uri_to_path(uri) {
-        if is_config_file(&path) {
-            // A config file's paths resolve against its own folder, also a package's manifest
-            // inside another project (specification 14 §7.6).
-            let root = path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| path.clone());
-            links.extend(document_links_for_config_paths(&doc.content, &root));
-        } else if is_st_file(&path) {
-            links.extend(document_links_for_using(state, &doc));
-        }
+    if path.as_deref().is_some_and(is_st_file) {
+        links.extend(document_links_for_using(state, &doc));
     }
-
-    if let Some(root) = config_root {
-        links.extend(document_links_for_config_mentions(&doc.content, &root));
-    }
-
+    links.extend(config_mention_links(state, uri, &doc.content));
     Some(links)
+}
+
+/// The links of the project's settings file `uri` (`trust-lsp.toml`), whose text is `content`:
+/// its paths, which resolve against its own folder, also a package's manifest inside another
+/// project (specification 14 §7.6), and its mentions of the settings file.
+pub(crate) fn settings_file_links(
+    state: &ServerState,
+    uri: &Url,
+    content: &str,
+) -> Vec<DocumentLink> {
+    let mut links = Vec::new();
+    if let Some(path) = uri_to_path(uri) {
+        let root = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| path.clone());
+        links.extend(document_links_for_config_paths(content, &root));
+    }
+    links.extend(config_mention_links(state, uri, content));
+    links
+}
+
+/// The links of `content`'s mentions of the settings file of `uri`'s project.
+fn config_mention_links(state: &ServerState, uri: &Url, content: &str) -> Vec<DocumentLink> {
+    config_root_for_uri(state, uri)
+        .or_else(|| uri_to_path(uri).and_then(|path| path.parent().map(Path::to_path_buf)))
+        .map(|root| document_links_for_config_mentions(content, &root))
+        .unwrap_or_default()
 }
 
 fn document_links_for_using(

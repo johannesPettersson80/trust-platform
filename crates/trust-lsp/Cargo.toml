@@ -25,6 +25,9 @@ lsp-types.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The JSON Schema of the settings that trust-lsp.toml holds, which its hover describes them from
+# (specification 14 §6.6.12).
+schemars.workspace = true
 sha2.workspace = true
 hex.workspace = true
 toml.workspace = true

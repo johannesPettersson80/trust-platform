@@ -9,7 +9,7 @@ const MAX_STEPS: usize = 16;
 /// The hover of the key `path` in a file whose settings `root` describes, as Markdown: the key's
 /// full name, the kind of value it takes, whether the file must give it, and its description.
 /// `None` where the file accepts no such key, also for a name that the user chooses, such as a
-/// topic in a table of names.
+/// topic in a table of names; a setting below such a name is named with it.
 pub(super) fn describe(root: &Value, path: &[String]) -> Option<String> {
     describe_below(root, path, "")
 }
@@ -44,23 +44,26 @@ fn walk<'s>(root: &'s Value, path: &[String], parent: &str) -> Option<(String, &
     let mut name = parent.to_owned();
     let mut found = None;
     let mut table = root;
-    for part in path {
-        let mut section = resolved(root, table);
+    for (index, part) in path.iter().enumerate() {
+        let mut section = table_of(root, table);
         // The entries of a list of sections, `[[resource.tasks]]` or an array of inline tables,
         // are named below the list, as the runtime's own messages name them.
         if found.is_some() && has_type(section, "array") {
-            section = resolved(root, section.get("items")?);
+            section = table_of(root, section.get("items")?);
             name.push_str("[]");
         }
-        let property = section.get("properties")?.get(part)?;
-        let required = section
-            .get("required")
-            .and_then(Value::as_array)
-            .is_some_and(|names| {
-                names
-                    .iter()
-                    .any(|name| name.as_str() == Some(part.as_str()))
-            });
+        let (property, required) = match section.get("properties").and_then(|keys| keys.get(part)) {
+            Some(property) => (property, is_required(section, part)),
+            // A name that the user chooses, such as a package's in `[dependencies]` of
+            // `trust-lsp.toml`, has no description itself, but the settings below it have.
+            None if index + 1 < path.len() => (
+                section
+                    .get("additionalProperties")
+                    .filter(|values| values.is_object())?,
+                false,
+            ),
+            None => return None,
+        };
         if !name.is_empty() {
             name.push('.');
         }
@@ -70,6 +73,34 @@ fn walk<'s>(root: &'s Value, path: &[String], parent: &str) -> Option<(String, &
     }
     let (property, required) = found?;
     Some((name, property, required))
+}
+
+/// Whether the table that `section` describes must give the key `part`.
+fn is_required(section: &Value, part: &str) -> bool {
+    section
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|names| names.iter().any(|name| name.as_str() == Some(part)))
+}
+
+/// The table that `schema` stands for, as `resolved` reads it; for a value that is a table or of
+/// another kind, such as a package in `[dependencies]` of `trust-lsp.toml`, a table or the text of
+/// a folder, the table.
+fn table_of<'s>(root: &'s Value, schema: &'s Value) -> &'s Value {
+    let schema = resolved(root, schema);
+    if schema.get("properties").is_some() {
+        return schema;
+    }
+    schema
+        .get("anyOf")
+        .and_then(Value::as_array)
+        .and_then(|branches| {
+            branches
+                .iter()
+                .map(|branch| resolved(root, branch))
+                .find(|branch| branch.get("properties").is_some())
+        })
+        .unwrap_or(schema)
 }
 
 /// The kind of value that a setting takes.
@@ -218,3 +249,7 @@ mod ads_tests;
 #[cfg(test)]
 #[path = "describe_opcua_client_tests.rs"]
 mod opcua_client_tests;
+
+#[cfg(test)]
+#[path = "describe_trust_lsp_tests.rs"]
+mod trust_lsp_tests;
