@@ -637,13 +637,15 @@ makes easy to read and to edit. The language server describes their settings
 
 - **Which documents.** A configuration document is one whose file name is
   `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`,
-  `opcua_client.toml`, or one of the three names of the project's settings
-  file, `trust-lsp.toml`, `.trust-lsp.toml` and `trustlsp.toml` (§7.6). When the
+  `opcua_client.toml`, a fleet root's `fleet.toml` (specification 25 §5.1), or
+  one of the three names of the project's settings file, `trust-lsp.toml`,
+  `.trust-lsp.toml` and `trustlsp.toml` (§7.6). When the
   session starts (`initialized`), the server registers, through
   `client/registerCapability`, the opening, changes and closing of such
   documents in any folder (`**/runtime.toml`, `**/io.toml`,
   `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`,
-  `**/trust-lsp.toml`, `**/.trust-lsp.toml`, `**/trustlsp.toml`), their changes
+  `**/fleet.toml`, `**/trust-lsp.toml`, `**/.trust-lsp.toml`,
+  `**/trustlsp.toml`), their changes
   sent as incremental edits as the sources' are, and hover on them. It registers
   nothing else for them, so a client offers none of truST's other features
   there, and another extension's formatting or completion of TOML files works
@@ -691,8 +693,10 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::config::runtime_toml_schema`,
   `trust_runtime::config::io_toml_schema`,
   `trust_runtime::simulation::simulation_toml_schema`,
-  `trust_runtime::ads::ads_toml_schema` and
-  `trust_runtime::opcua::opcua_client_toml_schema`. The settings file has two
+  `trust_runtime::ads::ads_toml_schema`,
+  `trust_runtime::opcua::opcua_client_toml_schema` and, for `fleet.toml`, which
+  the fleet commands read, `trust_runtime::config::fleet_manifest::fleet_toml_schema`.
+  The settings file has two
   readers, and each describes what it reads. The language server, through
   `crate::config::trust_lsp_toml_schema`, describes the structs that it reads
   the file into, with `[package]`, which it reads from the settings file of a
@@ -732,7 +736,9 @@ makes easy to read and to edit. The language server describes their settings
   without points, to name the connection in its message. The schema of
   `opcua_client.toml` describes a connection's settings and those of its
   points (specification 11, "OPC UA client configuration, trust, and one-shot
-  operation integrity").
+  operation integrity"). The schema of `fleet.toml` calls each of a runtime's
+  four keys required, as the fleet commands load no manifest whose runtime
+  leaves one out.
   `trust_runtime::config::io_driver_settings_schema` gives the schema of a
   driver's settings by any name of the driver, as the runtime reads a driver's
   name, and the driver keeps it beside the rules that read its settings, with a

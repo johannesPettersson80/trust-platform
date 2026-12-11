@@ -5,6 +5,49 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
 
+/// `fleet.toml`'s schema, which the hover of the file reads (specification 14 §6.6.12): the
+/// root's `runtime` list, which the file may leave out, and in each `[[runtime]]` entry the four
+/// keys that the fleet commands read, which each entry must give, as the manifest does not load
+/// without them; each has a description that names no internal document. Wrong behaviour caught:
+/// a key that the commands read but the hover does not know, or an entry's key shown as optional.
+#[test]
+fn the_schema_describes_every_setting_of_fleet_toml() {
+    let schema = fleet_toml_schema();
+    assert_eq!(
+        schema.get("required"),
+        None,
+        "the file requires its runtimes"
+    );
+    let runtime = &schema["properties"]["runtime"];
+    let reference = runtime["items"]["$ref"]
+        .as_str()
+        .expect("an entry's definition");
+    let entry = &schema["$defs"][reference.trim_start_matches("#/$defs/")];
+    let properties = entry["properties"].as_object().expect("an entry's keys");
+    let mut keys: Vec<&str> = properties.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["control_endpoint", "name", "path", "web_port"]);
+    let mut required: Vec<&str> = entry["required"]
+        .as_array()
+        .expect("an entry's required keys")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    required.sort_unstable();
+    assert_eq!(required, keys);
+    let settings = properties
+        .iter()
+        .map(|(key, setting)| (key.as_str(), setting));
+    for (name, setting) in std::iter::once(("runtime", runtime)).chain(settings) {
+        let text = setting["description"].as_str().unwrap_or_default();
+        assert!(!text.trim().is_empty(), "{name} has no description");
+        assert!(
+            !text.contains('§') && !text.to_lowercase().contains("specification"),
+            "{name}: {text}"
+        );
+    }
+}
+
 #[test]
 fn load_manifest_rejects_unsafe_or_duplicate_runtime_names() {
     let root = temp_dir("fleet-invalid-names");
