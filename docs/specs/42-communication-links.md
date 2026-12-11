@@ -57,7 +57,7 @@ name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_r
 3. **OPC UA client connections:** connected is `Connected`, or `Degraded` while any point is
    degraded; configured and connecting are `Connecting`; stale is `Degraded`; reconnecting and
    faulted are `Failed`; disabled is `Disabled`.
-4. **TCP and UDP blocks** (specification 49 §8): an enabled block is `Connecting` while it
+4. **TCP and UDP blocks** (specification 49 §9): an enabled block is `Connecting` while it
    resolves, connects or, as a server, waits for a client, `Connected` while its connection or
    socket is open, and `Failed` after a failed attempt, a lost connection or a refusal; a block
    whose `Enable` is FALSE is `Disabled`.

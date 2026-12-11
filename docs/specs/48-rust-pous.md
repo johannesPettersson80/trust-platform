@@ -2110,7 +2110,7 @@ A change's kind and data:
 A change's source: 1 the control link (the debugger, Live Values and `ctl` among its clients), 2 a
 screen, 3 Control Studio, 4 a service, 5 the mesh, 6 a protocol server, 7 a plant, 8 a link (the
 runtime's own writes into the Comm library's blocks and the buffers they name, specification 49
-§10). A variable's path is
+§11). A variable's path is
 the path the debugger names it by, a member of an instance included, whatever form the request named
 it in.
 
