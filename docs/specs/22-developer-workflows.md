@@ -1744,7 +1744,8 @@ pipeline on any CI system that runs containers. From `debian:bookworm-slim`,
 pinned by digest, it installs the truST release that the build argument
 `TRUST_VERSION` names, for the platform the image is built for
 (`trust-runtime-linux-x64.tar.gz` for `amd64`, `trust-runtime-linux-arm64.tar.gz`
-for `arm64`): it downloads the release archive and the release's `SHA256SUMS`,
+for `arm64` and `trust-runtime-linux-armhf.tar.gz` for `arm/v7`): it downloads
+the release archive and the release's `SHA256SUMS`,
 checks the archive against its line there before unpacking it, and puts its
 `trust-runtime` and `trust-dev` on the `PATH`. It then installs that release's
 toolchain (specification 44 §4.6) in the data folder of the image's user, root.

@@ -221,6 +221,7 @@ Beyond trust-hir's diagnostics, the build refuses with a diagnostic naming the c
 | STM32U5A9 | Cortex-M33, 160 MHz | `thumbv8m.main-none-eabihf` | hardware single (`REAL`), software `LREAL` | position-independent, Thumb |
 | Linux, Windows x86-64 | x86-64 | `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc` | SSE2 | position-independent |
 | Linux, macOS ARM64 | AArch64 | `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` | hardware | position-independent |
+| Linux ARMv7, 32-bit | ARMv7-A: Cortex-A7, A8, A9, A15 | `armv7-unknown-linux-gnueabihf` | hardware VFPv3 (`REAL` and `LREAL`) | position-independent, ARM (A32) |
 
 On the computer targets the module is built `#![no_std]`, with `panic = "abort"`, without the
 operating system's C library, and linked by rust-lld into a freestanding position-independent
@@ -239,6 +240,18 @@ takes in. Its atomic operations are its own instructions (`-outline-atomics`): t
 atomics, its default on `aarch64-unknown-linux-gnu`, ask the C library (`getauxval`) which
 instructions the CPU has, which a freestanding module cannot call, and its link failed on them (a
 Rust POU's `AtomicU32` on macOS, 15 November 2026).
+
+The ARMv7 module, for Linux on a 32-bit ARM CPU with hardware floating point (owner, 10 December
+2026, issue #1128: "this year but finish the hover work first"; checklist G553), is built for
+`armv7-unknown-linux-gnueabihf` with that target's own baseline and nothing added: ARMv7-A in the
+ARM (A32) instruction set, VFPv3 with 16 double-precision registers, no NEON and no integer divide
+instruction, which the Cortex-A8 lacks, so that the module runs on every such CPU, the Cortex-A7,
+A8, A9 and A15 alike. Its divisions call the compiler's own functions (`__aeabi_idiv`,
+`__aeabi_uidiv`, `__aeabi_ldivmod`, `__aeabi_uldivmod`), which it links from `compiler_builtins`.
+Its interface is `extern "C"`, on this target the ARM procedure call standard's variant that
+passes floating-point values in VFP registers; its addresses take 4 bytes, as the chips' do; and
+its 64-bit atomic operations are the CPU's own exclusive pair of instructions (`LDREXD`,
+`STREXD`). No Windows or macOS release runs on this CPU, so the module serves Linux alone.
 
 ### 4.5 Compiler flags
 
@@ -314,14 +327,15 @@ recorded in `rust-toolchain.toml` of the repository and in each image's header; 
 bundle and the kernel from the same version.
 
 **The bundle.** A bundle is a gzip-compressed tar archive, `trust-toolchain-<platform>.tar.gz`,
-for each platform the release builds the tools for: `linux-x64`, `linux-arm64`, `darwin-x64`,
-`darwin-arm64` and `win32-x64`. Its files lie at the archive's root:
+for each platform the release builds the tools for: `linux-x64`, `linux-arm64`, `linux-armhf`,
+`darwin-x64`, `darwin-arm64` and `win32-x64`. Its files lie at the archive's root:
 
 - `bin/rustc` and `bin/rust-lld` (`rustc.exe` and `rust-lld.exe` on Windows) of the pinned release,
   with the libraries the compiler loads: `lib/*.so*` on Linux, `lib/*.dylib` on macOS, `bin/*.dll`
   on Windows;
 - for each module target of §4.4, `riscv32imac-unknown-none-elf`, `thumbv8m.main-none-eabihf`,
-  `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, the parts of `rust-std` that a
+  `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` and `armv7-unknown-linux-gnueabihf`,
+  the parts of `rust-std` that a
   freestanding module links, `core` and `compiler_builtins`, in `lib/rustlib/<target>/lib/`, where
   the compiler finds them beside itself;
 - for each module target, the interface and program library crates and the crates they link, with
@@ -344,7 +358,9 @@ compiler's own folder and from the folder's `lib/`, writes the manifest and pack
 compiler is the folder's `bin/rustc`, a link to rustup's pinned rustc, or else `rustc` on the path,
 the same release: a Windows folder has no `bin/`, since `rustc.exe` runs only beside its own
 libraries, so a Windows computer that builds from source installs the bundle it writes. The release builds each platform's bundle on that
-platform with the release's own `trust-runtime`, packs it into that platform's VS Code extension
+platform with the release's own `trust-runtime`, linux-armhf's, for which GitHub has no runner, in
+an ARMv7 container under QEMU's user emulation on a linux-x64 runner; it packs the bundle into that
+platform's VS Code extension
 as `bin/trust-toolchain-<platform>.tar.gz`, publishes it among the release's assets and lists it
 in the release's `SHA256SUMS`.
 
@@ -414,7 +430,7 @@ pool at an offset, every offset is relative to the start of the image.
 | 12 | 4 | Total length L of the image |
 | 16 | 2 | Image format version, 6 (0.13: the 16-byte retain map of §5.10; 0.32: a function block's or class's base and interfaces in the type table, §5.8; 0.35: a symbol's `noinit` and `hide` marks and a global's owner, §5.7, and a member's `hide` mark, §5.8; 0.57: the crate table, §5.12, in version 5, which release 0.43.0 reads; 0.58: the Rust POU table, §5.13, and 0.59: the service table, §5.14, in version 6) |
 | 18 | 2 | Kernel interface version (§8.2) the module was built against |
-| 20 | 4 | Target id (§4.4: 1 rv32imac, 2 thumbv8m.main-hf, 3 x86-64, 4 aarch64) |
+| 20 | 4 | Target id (§4.4: 1 rv32imac, 2 thumbv8m.main-hf, 3 x86-64, 4 aarch64, 5 armv7) |
 | 24 | 8 | Build time, Unix seconds (informational, excluded from NX-07) |
 | 32 | 32 | SHA-256 of the project's sources: each source's label (§5.3), a zero byte, its text and a zero byte, in the order of the labels, so that the same sources give the same hash on every computer; the settings are identified by the deployment record (§10.1) |
 | 64 | 32 | Rust compiler version string, NUL-padded (for example `1.95.0`) |
@@ -1493,9 +1509,10 @@ relocations, kept by `--emit-relocs`) gives the deepest chain of each task's pro
 functions of a cycle, the calls of a recursion (§6.4), count once, all their frames together; the
 bound is the deepest chain's sum over every entry point, plus 4 KiB for the kernel functions a
 statement may call on the same stack (§8.2), plus 25%. A call is a call relocation of the target
-(`R_X86_64_PLT32`, `R_RISCV_CALL`, `R_ARM_THM_CALL`, `R_AARCH64_CALL26` and their tail-call forms),
-or a function's direct call of itself, which the assembler resolves inside the function's own
-section without a relocation and the build reads from the call instruction (specification 48
+(`R_X86_64_PLT32`, `R_RISCV_CALL`, `R_ARM_THM_CALL`, `R_ARM_CALL`, `R_AARCH64_CALL26` and their
+tail-call forms), or a function's direct call of itself, which the assembler resolves inside the
+function's own section without a relocation and the build reads from the call instruction
+(specification 48
 RU-18). A cycle of the call graph that passes through no `recurse` (§6.4) is a recursion whose depth
 no call depth bounds, so its stack has no bound: the build refuses the module, naming the cycle's
 functions;
@@ -1644,13 +1661,16 @@ rules that make this hold:
 - `REAL` and `LREAL`: IEEE 754 binary32 and binary64, round to nearest even, no fused
   multiply-add contraction (Rust emits none without explicit `mul_add`, which the generator never
   emits), no fast-math (Rust has none). Hardware floating point on the U5A9 (single) and on
-  computers (SSE2, NEON) and the software floating point of compiler-builtins on the C6 and for
-  `LREAL` on the U5A9 are all IEEE-correct for `+ - * / SQRT` and conversions, so results agree.
+  computers (SSE2, NEON, VFPv3) and the software floating point of compiler-builtins on the C6
+  and for `LREAL` on the U5A9 are all IEEE-correct for `+ - * / SQRT` and conversions, so
+  results agree.
 - Transcendental functions (`SIN`, `COS`, `EXP`, `LN`, `LOG`, `**`, `ATAN`, …): the `libm` crate's
   pure-Rust implementations in the program library on every target, never the operating system's.
   A device's results are therefore the same bits as the computer's and the simulator's.
 - `-C target-feature` is fixed per target (§4.5): on x86-64 SSE2 only and no x87; on the C6 no
-  floating-point extension; on the U5A9 `+fp-armv8d16sp` for `REAL` only.
+  floating-point extension; on the U5A9 `+fp-armv8d16sp` for `REAL` only; on ARMv7 the target's
+  own baseline, VFPv3 with 16 double-precision registers and no NEON, whose arithmetic keeps
+  subnormal numbers, as Linux starts a program with the VFP's flush-to-zero off.
 - Conversions between real and integer types and between times: the library's one implementation.
 - The conformance corpus (§14.2) is run on every target and its outputs compared byte for byte.
 
@@ -1734,8 +1754,10 @@ a cache that the program shares (the U5A9's internal flash), and otherwise copie
 (`mmap`/`VirtualAlloc`; the simulator the same), the C6 into its program code region. On an ARM
 computer the kernel makes the copy the instructions the CPU fetches before any of it runs, because an
 ARM CPU's instruction cache does not see what was written through its data cache: Apple's
-`sys_icache_invalidate` on macOS, and on Linux the architecture's clean of each data cache line and
-invalidation of each instruction cache line by address. Without it a module mapped where another
+`sys_icache_invalidate` on macOS; on 64-bit ARM Linux the architecture's clean of each data cache
+line and invalidation of each instruction cache line by address; and on 32-bit ARM Linux, whose
+CPU runs those instructions for the operating system only, Linux's system call `cacheflush` over
+the copy. Without it a module mapped where another
 ran can run the other's instructions.
 The releases' macOS tools are not notarized; a notarized build would map with `MAP_JIT` under the
 `allow-jit` entitlement. The copy's placement keeps
@@ -2388,6 +2410,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.62 | 4 December 2026 | §5.11: a chip verifies an online change's SLH-DSA signature between scans, in the steps that FIPS 205 gives its verification, once the upload is hashed, and holds the requests back until it is done; the check at the boundary takes that verdict, on the image's own SLH-DSA key over the same hash alone (checklist G450b). When that work holds the requests back and no step fits in the first pass after a scan, the loop takes one step anyway, so that the work ends however little time a program's scans leave, each scan late by one step at most. On the ESP32-C6 such an online change held a program of 10 ms back by 3 activations, where 0.61 held it back by 13. |
 | 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
 | 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review); such a chip does none of the work on an online change's signature between scans. |
+| 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set and the target's own baseline (VFPv3 with 16 double-precision registers, no NEON, no integer divide instruction), so that it runs on every ARMv7-A CPU with hardware floating point; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; its call relocation `R_ARM_CALL` in §8.5; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |
