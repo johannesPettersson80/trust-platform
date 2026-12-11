@@ -1,5 +1,6 @@
 //! Deterministic, independently seeded non-ideal effects for plant channels.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::error::RuntimeError;
@@ -96,35 +97,117 @@ pub(super) struct UncertaintyConfig {
     generator: Generator,
 }
 
-#[derive(Debug, Deserialize)]
+/// `[[plants.uncertainties]]`: one deliberate deviation from the plant's ideal model, such as
+/// noise, drift, quantisation, a dropout or a changing parameter (specification 46 §3.5 and §10).
+/// Each draws from its own random stream, which the simulation's `seed`, the plant's `id` and its
+/// own `id` fix, so a run replays exactly. A key that its generator does not use is ignored.
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UncertaintySection {
+    /// The uncertainty's name, unique within its plant: an ASCII letter, then ASCII letters,
+    /// digits, `_` or `-`. With the simulation's `seed` and the plant's `id`, it fixes the
+    /// uncertainty's random stream.
     id: String,
+    /// Where the uncertainty acts:
+    ///
+    /// - `command`: a command, after `input_scale` and before the actuator;
+    /// - `process_input`: what the actuator applies, before the model;
+    /// - `state`: a state of the model, after each step;
+    /// - `process_output`: an output of the model, before the sensor;
+    /// - `measurement`: a measurement, before `output_scale`;
+    /// - `parameter`: a parameter of the model, for each step.
     target: String,
+    /// How the generated value g changes the value v where the uncertainty acts: `add` (v + g),
+    /// `multiply` (v × g), `replace` (g) or `hold`, which keeps the last value before the
+    /// uncertainty became active and generates nothing; only `process_input`, `process_output`
+    /// and `measurement` take `hold`. `quantise`, `clip`, `backlash` and `dropout` need
+    /// `replace`.
     mode: String,
+    /// How the value is made, with t the simulation time in seconds:
+    ///
+    /// - `constant`: `value`;
+    /// - `pulse`: `value`, for `duration_s` from `start_s`;
+    /// - `sine`: `bias` + `amplitude` × sin(2π × `frequency_hz` × t + `phase_rad`);
+    /// - `uniform_white`: a sample drawn evenly from `minimum` up to `maximum`;
+    /// - `normal_approx_white`: a nearly normal sample of `mean` and `standard_deviation`;
+    /// - `colored_noise`: noise of `standard_deviation`, correlated over `correlation_time_s`;
+    /// - `random_walk`: a drift spreading by `diffusion_per_sqrt_s`, within `minimum`, `maximum`;
+    /// - `quantise`: the value rounded to a multiple of `quantum`;
+    /// - `clip`: the value held within `minimum` and `maximum`;
+    /// - `backlash`: play of `width` in a `process_output`;
+    /// - `dropout`: a lost `measurement`, at `rate_per_s`, as `dropout_policy` says.
     generator: String,
+    /// The channel where the uncertainty acts, counted from 0: a command for `command` and
+    /// `process_input`, a state for `state`, and a feedback target for `process_output` and
+    /// `measurement`. These targets need it; `parameter` takes none.
     channel: Option<usize>,
+    /// For the `parameter` target, which needs it: the parameter that the uncertainty changes, a
+    /// single number that the plant's model takes, such as `gain` or `time_constant_s`, or one
+    /// element of a state-space matrix, such as `a[0,1]`. A value outside the model's range
+    /// faults the plant. The other targets take none.
     parameter: Option<String>,
+    /// The simulation time in seconds from which the uncertainty acts: at least 0. A
+    /// `reset_plant` event does not restart it. Absent: `0`.
     start_s: Option<f64>,
+    /// The simulation time in seconds from which the uncertainty no longer acts: at least 0 and
+    /// not before `start_s`. Absent: it acts to the end.
     end_s: Option<f64>,
+    /// For `uniform_white` and `clip`, which need it: the lowest sample, below `maximum`, or the
+    /// lowest value, not above `maximum`. For `random_walk`: the lowest that the drift goes, not
+    /// above `maximum`; absent, no lower limit.
     minimum: Option<f64>,
+    /// For `uniform_white` and `clip`, which need it: the bound that samples stay below, or the
+    /// highest value. For `random_walk`: the highest that the drift goes; absent, no upper limit.
     maximum: Option<f64>,
+    /// For `constant` and `pulse`, which need it: the value that they give, during the pulse for
+    /// `pulse`.
     value: Option<f64>,
+    /// For `quantise`, which needs it: the step to which the value is rounded, above 0. A value
+    /// halfway between two multiples goes to the even multiple.
     quantum: Option<f64>,
+    /// For `normal_approx_white`: the mean of its samples. Absent: `0`.
     mean: Option<f64>,
+    /// For `normal_approx_white` and `colored_noise`, which need it: the standard deviation of the
+    /// noise, at least 0. With 0, `normal_approx_white` gives its `mean` and `colored_noise` 0.
     standard_deviation: Option<f64>,
+    /// For `colored_noise`, which needs it: the time in seconds over which the noise stays
+    /// correlated, above 0. Each step keeps the factor exp(−step / `correlation_time_s`) of the
+    /// noise's last value.
     correlation_time_s: Option<f64>,
+    /// For `random_walk`, which needs it: how fast the drift spreads, at least 0. Each step adds a
+    /// sample whose standard deviation is `diffusion_per_sqrt_s` × √step, with the step in
+    /// seconds.
     diffusion_per_sqrt_s: Option<f64>,
+    /// For `dropout`, which needs it: how often a dropout starts, on average per second, at least
+    /// 0.
     rate_per_s: Option<f64>,
+    /// For `pulse`, which needs it: how long the pulse lasts from `start_s`, in seconds, above 0.
+    /// For `dropout`: how long each dropout lasts, above 0; give it or `duration_min_s` and
+    /// `duration_max_s`.
     duration_s: Option<f64>,
+    /// For `dropout`, in place of `duration_s` and with `duration_max_s`: the shortest that a
+    /// dropout lasts, in seconds, above 0. Each dropout lasts a time drawn evenly between the two.
     duration_min_s: Option<f64>,
+    /// For `dropout`, in place of `duration_s` and with `duration_min_s`: the longest that a
+    /// dropout lasts, in seconds, not below `duration_min_s`.
     duration_max_s: Option<f64>,
+    /// For `dropout`, which needs it: what the measurement reads during a dropout: `hold_last`,
+    /// its last value before the dropout; `replace`, the `replacement_value`; or `fault`, which
+    /// faults the plant.
     dropout_policy: Option<String>,
+    /// For a `dropout` whose `dropout_policy` is `replace`, which needs it: the value that the
+    /// measurement reads during a dropout. The other policies take none.
     replacement_value: Option<f64>,
+    /// For `sine`, which needs it: the amplitude of the sine wave.
     amplitude: Option<f64>,
+    /// For `sine`, which needs it: the frequency of the sine wave in hertz, at least 0.
     frequency_hz: Option<f64>,
+    /// For `sine`, which needs it: the phase of the sine wave in radians at the simulation time 0.
     phase_rad: Option<f64>,
+    /// For `sine`: the value about which the sine wave swings. Absent: `0`.
     bias: Option<f64>,
+    /// For `backlash`, which needs it: the play, as the distance that the model's output must
+    /// reverse before the output that the plant publishes follows it again, above 0.
     width: Option<f64>,
 }
 
@@ -446,6 +529,11 @@ impl UncertaintyConfig {
         &self.id
     }
 
+    /// The parameter that a `parameter` target changes; none for a channel target.
+    pub(super) fn parameter(&self) -> Option<&str> {
+        self.parameter.as_deref()
+    }
+
     pub(super) fn validate_channel(
         &self,
         command_count: usize,
@@ -652,12 +740,65 @@ impl UncertaintyState {
         ) {
             return Ok(value);
         }
-        let generated = match self.config.generator {
+        if let Generator::Dropout {
+            rate_per_s,
+            duration,
+            ref policy,
+        } = self.config.generator
+        {
+            debug_assert_eq!(target, Target::Measurement);
+            if self.dropout_until_s.is_some_and(|until| time_s < until) {
+                return dropout_value(policy, self.last_valid_measurement, &self.config.id);
+            }
+            self.dropout_until_s = None;
+            let begins = self.random.uniform_0_1() < 1.0 - (-rate_per_s * step_s).exp();
+            if begins {
+                let duration_s = match duration {
+                    DropoutDuration::Fixed(value) => value,
+                    DropoutDuration::Range { minimum, maximum } => {
+                        minimum + (maximum - minimum) * self.random.uniform_0_1()
+                    }
+                };
+                self.dropout_until_s = Some(time_s + duration_s);
+                return dropout_value(policy, self.last_valid_measurement, &self.config.id);
+            }
+            self.last_valid_measurement = Some(value);
+            return Ok(value);
+        }
+        let generated = self.generate(value, time_s, step_s);
+        Ok(combine(self.config.mode, value, generated))
+    }
+
+    pub(super) fn apply_parameter(&mut self, value: f64, time_s: f64, step_s: f64) -> f64 {
+        if self.config.target != Target::Parameter
+            || time_s < self.config.start_s
+            || self.config.end_s.is_some_and(|end| time_s >= end)
+        {
+            return value;
+        }
+        if matches!(
+            self.config.generator,
+            Generator::Pulse { duration_s, .. }
+                if time_s >= self.config.start_s + duration_s
+        ) {
+            return value;
+        }
+        let generated = self.generate(value, time_s, step_s);
+        combine(self.config.mode, value, generated)
+    }
+
+    /// The generated value g for the value `value` at the simulation time `time_s`, after a
+    /// substep of `step_s` seconds (specification 46 §10), the same for every target. Only a
+    /// measurement takes a dropout, which `apply_channel` handles before it comes here.
+    fn generate(&mut self, value: f64, time_s: f64, step_s: f64) -> f64 {
+        match self.config.generator {
             Generator::UniformWhite { minimum, maximum } => {
                 minimum + (maximum - minimum) * self.random.uniform_0_1()
             }
-            Generator::Constant { value } => value,
-            Generator::Pulse { value, .. } => value,
+            Generator::Constant { value: constant }
+            | Generator::Pulse {
+                value: constant, ..
+            } => constant,
             Generator::Sine {
                 amplitude,
                 frequency_hz,
@@ -710,82 +851,8 @@ impl UncertaintyState {
                 }
                 self.generated_state
             }
-            Generator::Dropout {
-                rate_per_s,
-                duration,
-                ref policy,
-            } => {
-                debug_assert_eq!(target, Target::Measurement);
-                if self.dropout_until_s.is_some_and(|until| time_s < until) {
-                    return dropout_value(policy, self.last_valid_measurement, &self.config.id);
-                }
-                self.dropout_until_s = None;
-                let begins = self.random.uniform_0_1() < 1.0 - (-rate_per_s * step_s).exp();
-                if begins {
-                    let duration_s = match duration {
-                        DropoutDuration::Fixed(value) => value,
-                        DropoutDuration::Range { minimum, maximum } => {
-                            minimum + (maximum - minimum) * self.random.uniform_0_1()
-                        }
-                    };
-                    self.dropout_until_s = Some(time_s + duration_s);
-                    return dropout_value(policy, self.last_valid_measurement, &self.config.id);
-                }
-                self.last_valid_measurement = Some(value);
-                return Ok(value);
-            }
-        };
-        Ok(combine(self.config.mode, value, generated))
-    }
-
-    pub(super) fn apply_parameter(&mut self, value: f64, time_s: f64) -> f64 {
-        if self.config.target != Target::Parameter
-            || time_s < self.config.start_s
-            || self.config.end_s.is_some_and(|end| time_s >= end)
-        {
-            return value;
+            Generator::Dropout { .. } => value,
         }
-        if matches!(
-            self.config.generator,
-            Generator::Pulse { duration_s, .. }
-                if time_s >= self.config.start_s + duration_s
-        ) {
-            return value;
-        }
-        let generated = match self.config.generator {
-            Generator::UniformWhite { minimum, maximum } => {
-                minimum + (maximum - minimum) * self.random.uniform_0_1()
-            }
-            Generator::Constant { value } => value,
-            Generator::Pulse {
-                value: generated, ..
-            } => generated,
-            Generator::Sine {
-                amplitude,
-                frequency_hz,
-                phase_rad,
-                bias,
-            } => {
-                bias + amplitude
-                    * (2.0 * std::f64::consts::PI * frequency_hz * time_s + phase_rad).sin()
-            }
-            Generator::Quantise { quantum } => (value / quantum).round_ties_even() * quantum,
-            Generator::Clip { minimum, maximum } => value.clamp(minimum, maximum),
-            Generator::Backlash { .. } => return value,
-            Generator::NormalApproxWhite {
-                mean,
-                standard_deviation,
-            } => {
-                if standard_deviation == 0.0 {
-                    mean
-                } else {
-                    mean + standard_deviation * self.random.normal_approx()
-                }
-            }
-            Generator::ColoredNoise { .. } | Generator::RandomWalk { .. } => return value,
-            Generator::Dropout { .. } => return value,
-        };
-        combine(self.config.mode, value, generated)
     }
 }
 
@@ -880,3 +947,7 @@ fn nonnegative(name: &str, value: f64) -> Result<f64, RuntimeError> {
 fn invalid<T>(message: impl Into<String>) -> Result<T, RuntimeError> {
     Err(RuntimeError::InvalidConfig(message.into().into()))
 }
+
+#[cfg(test)]
+#[path = "uncertainty_tests.rs"]
+mod uncertainty_tests;

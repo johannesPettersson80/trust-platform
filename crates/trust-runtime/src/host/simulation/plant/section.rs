@@ -119,7 +119,6 @@ pub(crate) struct PlantSection {
     /// dropouts and changing parameters, each on an input, a state, a measurement or a parameter,
     /// drawn from the simulation's `seed`. Absent: none.
     #[serde(default)]
-    #[schemars(with = "Vec<serde_json::Map<String, serde_json::Value>>")]
     pub(super) uncertainties: Vec<UncertaintySection>,
     /// The ranges within which the model holds, in its own units: a model input, state or output
     /// outside them faults the plant and undoes its step. An output is checked before any sensor

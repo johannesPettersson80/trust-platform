@@ -205,6 +205,7 @@ impl PlantInstance {
                     &mut self.effective_model,
                     &mut self.uncertainties,
                     time_s,
+                    h,
                 )?;
                 match &self.effective_model {
                     PlantModelConfig::StaticGain { .. }

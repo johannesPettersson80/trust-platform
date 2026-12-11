@@ -218,7 +218,55 @@ fn a_plants_settings_are_named_below_the_list_of_plants() {
              the model as it is.",
         ])
     );
-    assert_eq!(hover(&["plants", "uncertainties", "generator"]), None);
+}
+
+/// The keys of a plant's uncertainties are named as keys of an entry of `[[plants.uncertainties]]`:
+/// `generator` lists every generator with the keys that it takes, `parameter` says which names a
+/// parameter target takes, and `diffusion_per_sqrt_s` how a drift spreads. Wrong behaviour caught:
+/// an uncertainty's key without a hover, a generator missing from the list, or `generator` shown
+/// as optional.
+#[test]
+fn a_plants_uncertainties_are_named_below_the_plant() {
+    assert_eq!(
+        hover(&["plants", "uncertainties", "generator"]),
+        shows(&[
+            "**`plants[].uncertainties[].generator`** · text · required",
+            "How the value is made, with t the simulation time in seconds:",
+            "- `constant`: `value`; \
+             - `pulse`: `value`, for `duration_s` from `start_s`; \
+             - `sine`: `bias` + `amplitude` × sin(2π × `frequency_hz` × t + `phase_rad`); \
+             - `uniform_white`: a sample drawn evenly from `minimum` up to `maximum`; \
+             - `normal_approx_white`: a nearly normal sample of `mean` and \
+             `standard_deviation`; \
+             - `colored_noise`: noise of `standard_deviation`, correlated over \
+             `correlation_time_s`; \
+             - `random_walk`: a drift spreading by `diffusion_per_sqrt_s`, within `minimum`, \
+             `maximum`; \
+             - `quantise`: the value rounded to a multiple of `quantum`; \
+             - `clip`: the value held within `minimum` and `maximum`; \
+             - `backlash`: play of `width` in a `process_output`; \
+             - `dropout`: a lost `measurement`, at `rate_per_s`, as `dropout_policy` says.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "uncertainties", "parameter"]),
+        shows(&[
+            "**`plants[].uncertainties[].parameter`** · text · optional",
+            "For the `parameter` target, which needs it: the parameter that the uncertainty \
+             changes, a single number that the plant's model takes, such as `gain` or \
+             `time_constant_s`, or one element of a state-space matrix, such as `a[0,1]`. A value \
+             outside the model's range faults the plant. The other targets take none.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "uncertainties", "diffusion_per_sqrt_s"]),
+        shows(&[
+            "**`plants[].uncertainties[].diffusion_per_sqrt_s`** · number · optional",
+            "For `random_walk`, which needs it: how fast the drift spreads, at least 0. Each step \
+             adds a sample whose standard deviation is `diffusion_per_sqrt_s` × √step, with the \
+             step in seconds.",
+        ])
+    );
 }
 
 /// The keys of a plant's actuator, in `[plants.actuator]` and in each entry of

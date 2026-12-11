@@ -96,6 +96,7 @@ pub(super) fn apply_parameter_uncertainties(
     model: &mut PlantModelConfig,
     uncertainties: &mut [UncertaintyState],
     time_s: f64,
+    step_s: f64,
 ) -> Result<(), RuntimeError> {
     for effect in uncertainties {
         let Some(name) = effect.parameter_name() else {
@@ -104,7 +105,7 @@ pub(super) fn apply_parameter_uncertainties(
         let current = parameter_value(model, name).ok_or_else(|| {
             RuntimeError::SimulationFault(format!("plant parameter '{name}' disappeared").into())
         })?;
-        let effective = effect.apply_parameter(current, time_s);
+        let effective = effect.apply_parameter(current, time_s, step_s);
         let name = effect
             .parameter_name()
             .expect("parameter-target effect retains its validated parameter");
