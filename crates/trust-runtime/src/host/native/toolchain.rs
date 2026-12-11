@@ -143,7 +143,7 @@ impl Toolchain {
             .ok_or_else(|| {
                 NativeError::ToolchainNotInstalled(format!(
                     "the truST toolchain {} is not installed: `trust-runtime toolchain install` \
-                     installs it, from the bundle beside the tools or downloaded (about 195 to 225 \
+                     installs it, from the bundle beside the tools or downloaded (about 185 to 240 \
                      MB, once)",
                     super::bundle::TRUST_VERSION
                 ))

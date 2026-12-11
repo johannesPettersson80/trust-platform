@@ -319,10 +319,12 @@ and `trust-plc-mem` for the computers' targets, §4.5), for each target a `LIBRA
 program library, `trust-plc-lib <version>` (§5.2), and a manifest with every hash. The bundle
 is installed into truST's own data folder (the user's own Rust installation, if any, is never used
 or touched), verified against its manifest before use, and needs no administrator rights. The
-bundle file is about 195 to 225 MB, which the extension's package carries, and the installed bundle
-about 680 MB (linux-x64: 222 MB and 676 MB with what a project with Rust POUs builds with, 44 MB of
-it unpacked, cargo 35 MB of that, on 17 November 2026; before, 207 MB and 632 MB, and linux-arm64
-180 MB, on 27 October 2026, where 0.1 estimated 250 MB and 600 MB).
+bundle file is about 185 to 240 MB, which the extension's package carries, and the installed bundle
+about 605 to 740 MB, by the platform (linux-x64: 241 MB and 739 MB with the ARMv7 module target,
+which takes 61 MB of it, on 11 December 2026; before, 222 MB and 676 MB with what a project with
+Rust POUs builds with, 44 MB of it unpacked, cargo 35 MB of that, on 17 November 2026; before,
+207 MB and 632 MB, and linux-arm64 180 MB, on 27 October 2026, where 0.1 estimated 250 MB and
+600 MB).
 For sites without internet, `trust-runtime` installs the same bundle from a file, as the
 extension's "Install toolchain from file" command does. The
 bundle's version is the kernel's: a kernel update that changes the interface version (§8.2) comes
@@ -398,7 +400,7 @@ or that none is installed (`--json`: `{"installed": <bool>, "folder": <path or n
 **When none is installed.** `trust-runtime toolchain status`, and every command that needs the
 toolchain and finds none, `trust-dev test` among them, name it once, in one sentence with what
 installs it: ``the truST toolchain <version> is not installed: `trust-runtime toolchain install`
-installs it, from the bundle beside the tools or downloaded (about 195 to 225 MB, once)``. A build
+installs it, from the bundle beside the tools or downloaded (about 185 to 240 MB, once)``. A build
 without a terminal ends the sentence with `` ; or build again with `--install-toolchain` ``
 (27 November 2026: `trust-dev test` said ``the tests need the toolchain: the Rust toolchain: the
 truST toolchain 0.44.1 is not installed: …``, and the build and `toolchain status` began with
@@ -2417,6 +2419,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.63 | 4 December 2026 | §5.11: the tools sign with algorithm 3 (checklist G450c, under the owner's decision of 4 December 2026 to sign programs post-quantum). A key file holds an Ed25519 key, alone or with an SLH-DSA-SHA2-128s key, each in PKCS#8 PEM as OpenSSL 3.5 writes it; the first signing creates the user's own key of both; a key that an earlier release created keeps signing with algorithm 2 until its owner adds an SLH-DSA key, since no tool rewrites a key file; signing makes `SIGN` as long as its algorithm needs, at the end of the image; a PEM boundary out of place makes a file no key file; a tool checks each image it signs against the key's own public keys; `trust-runtime build` reports the signer's 64 or 128 digits. |
 | 0.64 | 4 December 2026 | §5.11: a chip whose list of trusted keys holds an entry it cannot read, such as a later firmware's key form, or whose newest settings record, or a sector of its settings, it cannot read, admits no image, naming why, and reports `signature: trusted`, as a computer whose `device.toml` cannot be read does; it skipped such an entry, and with every entry skipped checked no signature (checklist G450d, found by the G450a review); such a chip does none of the work on an online change's signature between scans. |
 | 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set and the target's own baseline (VFPv3, no NEON instruction, no integer divide instruction), which runs on an ARMv7-A CPU with the 32 double-precision registers of VFPv3-D32, as every one with NEON has, since the target's `core` and `compiler_builtins` use them; `trust-runtime` ends at its start, naming them, on a CPU without them; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; its call relocation `R_ARM_CALL` in §8.5; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
+| 0.66 | 11 December 2026 | §4.6: the sizes of the toolchain bundle with the ARMv7 module target, measured on a linux-x64 bundle and added to each platform's bundle of 0.45.0: the bundle file about 185 to 240 MB and the installed bundle about 605 to 740 MB, where 0.45.0's were 168 to 223 MB and 545 to 677 MB (this section gave 195 to 225 MB and 680 MB). |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

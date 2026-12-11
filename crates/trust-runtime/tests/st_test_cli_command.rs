@@ -76,7 +76,7 @@ fn a_run_without_the_toolchain_names_it_once() {
         stderr.trim_end(),
         format!(
             "Error: the truST toolchain {} is not installed: `trust-runtime toolchain install` \
-             installs it, from the bundle beside the tools or downloaded (about 195 to 225 MB, once)",
+             installs it, from the bundle beside the tools or downloaded (about 185 to 240 MB, once)",
             env!("CARGO_PKG_VERSION")
         )
     );
