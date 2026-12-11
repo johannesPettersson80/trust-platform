@@ -172,6 +172,52 @@ fn a_simulation_toml_is_described_from_its_own_settings_and_reference() {
     assert_eq!(joints_range, Some(range(3, 10, 16)));
 }
 
+/// A setting inside a `[[plants]]` entry is described below the list of plants: a parameter in the
+/// entry's `[plants.parameters]` table, and the `address` of an inline table in its
+/// `actuator_feedback_targets`. Wrong behaviour caught: a plant's setting left without a hover, or
+/// named as if the list were one table.
+#[test]
+fn a_plants_settings_in_simulation_toml_are_described_below_the_list() {
+    let documents = ConfigDocuments::default();
+    let text = "[[plants]]\n\
+                id = \"tank\"\n\
+                model = \"first_order\"\n\
+                command_sources = [\"%QL0\"]\n\
+                feedback_targets = [\"%IL0\"]\n\
+                actuator_feedback_targets = [{ address = \"%IL8\" }]\n\
+                [plants.parameters]\n\
+                time_constant_s = 5.0\n";
+    assert!(opened(&documents, "/simulation.toml", text));
+    let described = |line, character| {
+        let hover = documents
+            .hover(&uri("/simulation.toml"), Position::new(line, character))
+            .expect("a hover");
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("a Markdown hover");
+        };
+        (markup.value, hover.range)
+    };
+    let (time_constant, time_constant_range) = described(7, 3);
+    assert!(
+        time_constant
+            .starts_with("**`plants[].parameters.time_constant_s`** · number · optional\n\n"),
+        "{time_constant}"
+    );
+    assert!(
+        time_constant.ends_with(SIMULATION_REFERENCE),
+        "{time_constant}"
+    );
+    assert_eq!(time_constant_range, Some(range(7, 0, 15)));
+    let (address, address_range) = described(5, 33);
+    assert!(
+        address.starts_with(
+            "**`plants[].actuator_feedback_targets[].address`** · text · optional\n\n"
+        ),
+        "{address}"
+    );
+    assert_eq!(address_range, Some(range(5, 31, 38)));
+}
+
 /// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
 /// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
 /// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's

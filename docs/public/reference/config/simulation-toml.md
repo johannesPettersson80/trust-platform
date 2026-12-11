@@ -116,15 +116,82 @@ pre-cycle boundary. Supported models are `static_gain`, `first_order`,
 complete substep when a local model leaves its declared engineering region;
 they are simulation evidence, not a physical safety interlock.
 
-The complete field tables, model equations, actuator ordering, uncertainty
-generators, random algorithm, plant events, validation rules, and numeric
-conformance oracles are normative in
+| Key | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes | Plant identity: a letter `a`–`z` or `A`–`Z`, then such letters, digits, `_` or `-`; case-sensitive and unique. |
+| `name` | string | no | Display name, not only spaces; default the `id`. |
+| `description` | string | no | Notes on the process; no effect on the simulation. |
+| `model` | string | yes | One of the models in the table below. |
+| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable. Several plants may read the same command. |
+| `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads, or `pid:` and the path of a Control library `PID`, whose measurement it replaces. |
+| `actuator_feedback_targets` | array of tables | no | One `{ address = "%IL8" }` or `{}` per command: the value that the actuator applies, in the command's units. Needs a nonzero `input_scale`. |
+| `step_ms` | integer | no | Fixed plant step, at least `1`; default `[simulation] plant_step_ms`. |
+| `initial_state` | array of floats | no | One value per model state; default all `0`. For `integrator`, `integrator_dead_time` and `second_order` the first state is the output less `output_bias`. |
+| `initial_input` | array of floats | no | One value per command, in model units, before the first command; default all `0`. |
+| `input_scale`, `input_offset` | array of floats | no | Per command: model input = `input_scale` × command + `input_offset`; defaults `1` and `0`. |
+| `output_scale`, `output_offset` | array of floats | no | Per target: written value = `output_scale` × measurement + `output_offset`; defaults `1` and `0`. |
+| `enabled` | bool | no | `false` switches the plant off; default `true`. |
+| `[plants.parameters]` | table | yes | The model's parameters, from the table below; a key of another model is refused. |
+| `[plants.actuator]`, `[[plants.actuators]]` | table | no | The actuator of a one-command plant, or one per command: limits, rates, deadband, stiction, lag, characteristic, kind. |
+| `[[plants.uncertainties]]` | tables | no | Noise, drift, quantisation, dropout and parameter changes, drawn from the `seed`. |
+| `[plants.validity]` | table | no | The ranges in which the model holds, in model units; outside them the plant faults and its step is undone. An output is checked before sensor bias, measurement effects and `output_scale`. |
+
+A feedback target belongs to one writer: no other plant or coupling may write
+a target that overlaps it, as `%IW2` overlaps `%IL0`, nor a physics joint while
+physics is enabled.
+
+Each model takes its own `[plants.parameters]` keys. A value in parentheses is
+the default; every number is finite.
+
+| Model | Commands → measurements | States | Parameters |
+| --- | --- | --- | --- |
+| `static_gain` | 1 → 1 | 0 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`) |
+| `first_order` | 1 → 1 | 1 | `time_constant_s` (required, > 0), `gain`, `input_bias`, `output_bias` |
+| `first_order_dead_time` | 1 → 1 | 1 | those of `first_order`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (`input_bias`) |
+| `integrator` | 1 → 1 | 1 | `gain` (`1`), `input_bias` (`0`), `output_bias` (`0`) |
+| `integrator_dead_time` | 1 → 1 | 1 | those of `integrator`, `dead_time_s` (`0`, ≥ 0, at most 99997 plant steps), `initial_delayed_input` (required) |
+| `second_order` | 1 → 1 | 2 | `natural_frequency_rad_s` (required, > 0), `damping_ratio` (required, ≥ 0), `gain`, `input_bias`, `output_bias` |
+| `piecewise_linear` | 1 → 1 | 0 | `input_points` (required, at least two, increasing), `output_points` (required, as many) |
+| `gravity_tank` | 1 → 1 | 1 | `area_m2` (required, > 0), `outflow_coefficient_m2_sqrt_m_per_s` (required, ≥ 0) |
+| `gravity_tank_cascade` | 1 → 2 | 2 | those of `gravity_tank`, for both tanks |
+| `robot_joint` | 1 → 2 | 2 | `inertia_kg_m2` (required, > 0), `friction_smoothing_rad_s` (required, > 0), `gravity_torque_nm`, `viscous_friction_nm_s_per_rad`, `coulomb_friction_nm` (each `0`, ≥ 0) |
+| `state_space` | m → p | n | `a` (n × n), `b` (n × m), `c` (p × n), `d` (p × m), all required; `input_delays_s` (one per command, `0`; in plant steps rounded up, at most 100000 less 3 per command in all) |
+| `discrete_state_space` | m → p | n | `a`, `b`, `c`, `d` as for `state_space`, with one update x = A·x + B·u per plant step |
+
+The model equations, the actuator, uncertainty and validity tables, the random
+algorithm, the validation rules, and the numeric conformance oracles are
+normative in
 [Simulation plant models](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/specs/46-simulation-plant-models.md).
 
 For normal interactive authoring, use **truST: Open Devices & Connections**, add a
 **Simulated plant** to a runtime, and edit the same fields in Plant Properties.
 See the [simulation-first workflow](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/guides/PLC_SIMULATION_WORKFLOW.md)
 for the Tank example, model field summary, restart behavior, and safety limits.
+
+### `[[plant_events]]`
+
+Plant events change one plant at a set simulation time. An event acts before
+the first plant step that ends at or after its time: with a step of 100 ms,
+`at_ms = 50` acts on the step from 0 to 100 ms. Events at the same time act in
+file order.
+
+| Key | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `at_ms` | integer | yes | Simulation time of the event. |
+| `plant` | string | yes | The `id` of an enabled plant. |
+| `kind` | string | yes | `set_state`, `add_state`, `set_parameter`, `set_sensor_bias`, `stick_actuator`, `release_actuator` or `reset_plant`. |
+| `channel` | integer | per kind | The state (`set_state`, `add_state`) or measurement (`set_sensor_bias`), from `0`. |
+| `value` | float | per kind | The new value, or the amount that `add_state` adds; for `set_state`, `add_state`, `set_parameter` and `set_sensor_bias`. |
+| `parameter` | string | per kind | For `set_parameter`: a single-number parameter of the plant's model, such as `gain`, or one element of a state-space matrix, such as `a[0,1]` (row 0, column 1, counted from 0, no spaces). |
+
+`stick_actuator` and `release_actuator` need a plant with one command.
+`set_sensor_bias` adds its value to the model's output, in model units, after
+`[plants.validity]` has checked it and before measurement effects and
+`output_scale`. A `set_parameter` value outside the range that the model
+allows, such as a `time_constant_s` of 0, faults the plant when the event acts.
+`reset_plant` restores the plant's initial state, actuator, delays and random
+streams and undoes its earlier `set_parameter` and `set_sensor_bias` events,
+but not the simulation time.
 
 ### `[[couplings]]`
 

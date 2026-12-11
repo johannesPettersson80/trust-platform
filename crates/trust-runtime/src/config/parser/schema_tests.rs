@@ -368,13 +368,71 @@ fn simulation_toml_holds_the_keys_that_the_reference_lists() {
     );
 }
 
-/// Every setting that `simulation.toml`'s schema describes, the 36 of its six tables, has a
-/// description, and none points into truST's own documents. Wrong behaviour caught: a setting
+/// Specification 46 §3.2, §3.2.1, §3.3 and §3.6: a `[[plants]]` entry holds the keys of the plant
+/// table, its parameters, actuators, uncertainties and validity range, and requires `id`, `model`,
+/// `command_sources`, `feedback_targets` and the `[plants.parameters]` table; an entry of its
+/// `actuator_feedback_targets` holds an optional `address`; a `[[plant_events]]` entry requires
+/// `at_ms`, `plant` and `kind`, and its other keys depend on the kind. Wrong behaviour caught: a
+/// plant's key unknown to the hover, or one that the runtime refuses to do without shown as
+/// optional.
+#[test]
+fn a_plant_and_a_plant_event_hold_the_keys_that_specification_46_lists() {
+    let schema = simulation_toml_schema();
+    let plant = list_entry(&schema, &["plants"]);
+    assert_eq!(
+        keys_and_required(plant),
+        (
+            vec![
+                "actuator",
+                "actuator_feedback_targets",
+                "actuators",
+                "command_sources",
+                "description",
+                "enabled",
+                "feedback_targets",
+                "id",
+                "initial_input",
+                "initial_state",
+                "input_offset",
+                "input_scale",
+                "model",
+                "name",
+                "output_offset",
+                "output_scale",
+                "parameters",
+                "step_ms",
+                "uncertainties",
+                "validity"
+            ],
+            vec![
+                "command_sources",
+                "feedback_targets",
+                "id",
+                "model",
+                "parameters"
+            ]
+        )
+    );
+    let actuator_feedback = &plant["properties"]["actuator_feedback_targets"];
+    let entry = resolve(&schema, &resolve(&schema, actuator_feedback)["items"]);
+    assert_eq!(keys_and_required(entry), (vec!["address"], vec![]));
+    assert_eq!(
+        keys_and_required(list_entry(&schema, &["plant_events"])),
+        (
+            vec!["at_ms", "channel", "kind", "parameter", "plant", "value"],
+            vec!["at_ms", "kind", "plant"]
+        )
+    );
+}
+
+/// Every setting that `simulation.toml`'s schema describes, the 36 of its six tables and the 49 of
+/// a plant's entry, its actuator feedback, its parameters and a plant event, has a description,
+/// and none points into truST's own documents. Wrong behaviour caught: a setting
 /// without hover text, or one that names a specification that the user does not have.
 #[test]
 fn every_simulation_toml_setting_has_a_description_for_the_user() {
     let properties = properties(&simulation_toml_schema());
-    assert_eq!(properties.len(), 36, "the file's settings: {properties:?}");
+    assert_eq!(properties.len(), 85, "the file's settings: {properties:?}");
     for (name, description) in properties {
         let text = description.unwrap_or_default();
         assert!(!text.trim().is_empty(), "{name} has no description");

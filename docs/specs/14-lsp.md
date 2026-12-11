@@ -683,9 +683,11 @@ makes easy to read and to edit. The language server describes their settings
   entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
   table whose keys the schema leaves open, a driver's `params`, is a section
   whose keys the file's schema does not describe: the driver describes them.
-  The schema of `simulation.toml` leaves the settings of an entry of its
-  `[[plants]]` and `[[plant_events]]` open for now, so a key inside such an
-  entry has no hover.
+  The schema of `simulation.toml` describes the settings of a `[[plants]]`
+  entry, of its `[plants.parameters]`, where each key names the models that
+  take it (specification 46 §7), and of a `[[plant_events]]` entry. It leaves
+  the tables of a plant's actuators, uncertainties and validity range open for
+  now, so a key inside one of them has no hover.
   `trust_runtime::config::io_driver_settings_schema` gives the schema of a
   driver's settings by any name of the driver, as the runtime reads a driver's
   name, and the driver keeps it beside the rules that read its settings, with a

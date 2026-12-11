@@ -1,7 +1,5 @@
 //! Dynamic process models for simulation-mode process-image feedback.
 
-use serde::Deserialize;
-
 use crate::error::RuntimeError;
 use crate::io::IoAddress;
 use crate::memory::{Generation, IoArea};
@@ -21,8 +19,14 @@ fn lreal_bound_runtime(bindings: &[(&str, &str)]) -> CompiledRuntime {
         .collect();
     crate::runtime::bound_runtime(&typed)
 }
+#[cfg(test)]
+#[path = "plant/discrete_tests.rs"]
+mod discrete_tests;
 #[path = "plant/effects.rs"]
 mod effects;
+#[cfg(test)]
+#[path = "plant/event_tests.rs"]
+mod event_tests;
 #[path = "plant/events.rs"]
 mod events;
 #[path = "plant/execution.rs"]
@@ -42,6 +46,8 @@ mod pid_signal_tests;
 #[cfg(test)]
 #[path = "plant/resource_tests.rs"]
 mod resource_tests;
+#[path = "plant/section.rs"]
+mod section;
 #[path = "plant/signal.rs"]
 mod signal;
 #[path = "plant/state_space_delay.rs"]
@@ -72,6 +78,8 @@ use model::{
     rk4_gravity_tank_cascade, rk4_robot_joint, rk4_second_order, rk4_state_space, ModelWorkspace,
     PlantModelConfig,
 };
+pub(super) use section::PlantSection;
+use section::{ActuatorFeedbackTarget, PlantParametersSection};
 use status::TraceBuffer;
 use uncertainty::{UncertaintyConfig, UncertaintySection, UncertaintyState};
 use validation::{
@@ -170,158 +178,6 @@ impl PlantConfig {
                     .map(signal::PlantSignal::Address),
             )
             .collect()
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActuatorFeedbackTarget {
-    address: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PlantSection {
-    id: String,
-    name: Option<String>,
-    description: Option<String>,
-    model: String,
-    command_sources: Vec<String>,
-    feedback_targets: Vec<String>,
-    actuator_feedback_targets: Option<Vec<ActuatorFeedbackTarget>>,
-    step_ms: Option<u64>,
-    initial_state: Option<Vec<f64>>,
-    initial_input: Option<Vec<f64>>,
-    input_scale: Option<Vec<f64>>,
-    input_offset: Option<Vec<f64>>,
-    output_scale: Option<Vec<f64>>,
-    output_offset: Option<Vec<f64>>,
-    parameters: PlantParametersSection,
-    enabled: Option<bool>,
-    actuator: Option<ActuatorSection>,
-    actuators: Option<Vec<ActuatorSection>>,
-    #[serde(default)]
-    uncertainties: Vec<UncertaintySection>,
-    validity: Option<ValiditySection>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlantParametersSection {
-    gain: Option<f64>,
-    time_constant_s: Option<f64>,
-    input_bias: Option<f64>,
-    output_bias: Option<f64>,
-    input_points: Option<Vec<f64>>,
-    output_points: Option<Vec<f64>>,
-    natural_frequency_rad_s: Option<f64>,
-    damping_ratio: Option<f64>,
-    a: Option<Vec<Vec<f64>>>,
-    b: Option<Vec<Vec<f64>>>,
-    c: Option<Vec<Vec<f64>>>,
-    d: Option<Vec<Vec<f64>>>,
-    input_delays_s: Option<Vec<f64>>,
-    dead_time_s: Option<f64>,
-    initial_delayed_input: Option<f64>,
-    area_m2: Option<f64>,
-    outflow_coefficient_m2_sqrt_m_per_s: Option<f64>,
-    inertia_kg_m2: Option<f64>,
-    gravity_torque_nm: Option<f64>,
-    viscous_friction_nm_s_per_rad: Option<f64>,
-    coulomb_friction_nm: Option<f64>,
-    friction_smoothing_rad_s: Option<f64>,
-}
-
-impl PlantParametersSection {
-    fn validate_for_model(&self, model: &str) -> Result<(), RuntimeError> {
-        let allowed: &[&str] = match model {
-            "static_gain" | "integrator" => &["gain", "input_bias", "output_bias"],
-            "integrator_dead_time" => &[
-                "gain",
-                "input_bias",
-                "output_bias",
-                "dead_time_s",
-                "initial_delayed_input",
-            ],
-            "first_order" => &["gain", "time_constant_s", "input_bias", "output_bias"],
-            "first_order_dead_time" => &[
-                "gain",
-                "time_constant_s",
-                "input_bias",
-                "output_bias",
-                "dead_time_s",
-                "initial_delayed_input",
-            ],
-            "piecewise_linear" => &["input_points", "output_points"],
-            "second_order" => &[
-                "gain",
-                "natural_frequency_rad_s",
-                "damping_ratio",
-                "input_bias",
-                "output_bias",
-            ],
-            "state_space" => &["a", "b", "c", "d", "input_delays_s"],
-            "discrete_state_space" => &["a", "b", "c", "d"],
-            "gravity_tank" | "gravity_tank_cascade" => {
-                &["area_m2", "outflow_coefficient_m2_sqrt_m_per_s"]
-            }
-            "robot_joint" => &[
-                "inertia_kg_m2",
-                "gravity_torque_nm",
-                "viscous_friction_nm_s_per_rad",
-                "coulomb_friction_nm",
-                "friction_smoothing_rad_s",
-            ],
-            _ => return Ok(()),
-        };
-        let present = [
-            ("gain", self.gain.is_some()),
-            ("time_constant_s", self.time_constant_s.is_some()),
-            ("input_bias", self.input_bias.is_some()),
-            ("output_bias", self.output_bias.is_some()),
-            ("input_points", self.input_points.is_some()),
-            ("output_points", self.output_points.is_some()),
-            (
-                "natural_frequency_rad_s",
-                self.natural_frequency_rad_s.is_some(),
-            ),
-            ("damping_ratio", self.damping_ratio.is_some()),
-            ("a", self.a.is_some()),
-            ("b", self.b.is_some()),
-            ("c", self.c.is_some()),
-            ("d", self.d.is_some()),
-            ("input_delays_s", self.input_delays_s.is_some()),
-            ("dead_time_s", self.dead_time_s.is_some()),
-            (
-                "initial_delayed_input",
-                self.initial_delayed_input.is_some(),
-            ),
-            ("area_m2", self.area_m2.is_some()),
-            (
-                "outflow_coefficient_m2_sqrt_m_per_s",
-                self.outflow_coefficient_m2_sqrt_m_per_s.is_some(),
-            ),
-            ("inertia_kg_m2", self.inertia_kg_m2.is_some()),
-            ("gravity_torque_nm", self.gravity_torque_nm.is_some()),
-            (
-                "viscous_friction_nm_s_per_rad",
-                self.viscous_friction_nm_s_per_rad.is_some(),
-            ),
-            ("coulomb_friction_nm", self.coulomb_friction_nm.is_some()),
-            (
-                "friction_smoothing_rad_s",
-                self.friction_smoothing_rad_s.is_some(),
-            ),
-        ];
-        if let Some((field, _)) = present
-            .into_iter()
-            .find(|(field, is_present)| *is_present && !allowed.contains(field))
-        {
-            return invalid(format!(
-                "plants.parameters.{field} does not belong to model '{model}'"
-            ));
-        }
-        Ok(())
     }
 }
 

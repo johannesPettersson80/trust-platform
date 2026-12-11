@@ -18,9 +18,10 @@ use crate::io::{IoAddress, IoSize};
 use crate::memory::IoArea;
 
 /// The JSON Schema of `simulation.toml`: each table and setting that the runtime accepts, with the
-/// description that it keeps beside the field that it reads the setting into. The settings of a
-/// `[[plants]]` and a `[[plant_events]]` entry are left open. The language server's hover reads it
-/// (specification 14 §6.6.12).
+/// description that it keeps beside the field that it reads the setting into. The settings inside
+/// a plant's `[plants.actuator]`, `[[plants.actuators]]`, `[[plants.uncertainties]]` and
+/// `[plants.validity]` are left open. The language server's hover reads it (specification 14
+/// §6.6.12).
 #[must_use]
 pub fn simulation_toml_schema() -> serde_json::Value {
     schemars::schema_for!(SimulationToml).into()
@@ -52,13 +53,10 @@ struct SimulationToml {
     physics: Option<PhysicsSection>,
     /// The simulated plants: models of the process, each of which reads commands of the program,
     /// from its outputs, memory or variables, and writes its measurements back to the program.
-    /// Each entry names its model and that model's settings; the example on the
-    /// `simulation.toml` reference page shows a plant.
-    #[schemars(with = "Option<Vec<serde_json::Map<String, serde_json::Value>>>")]
+    /// Each entry names its model, its commands and measurements, and its model's parameters.
     plants: Option<Vec<PlantSection>>,
     /// Events that change a plant at a set simulation time: they set or add to its state, set a
     /// parameter or its sensor's bias, stick or release its actuator, or reset it.
-    #[schemars(with = "Option<Vec<serde_json::Map<String, serde_json::Value>>>")]
     plant_events: Option<Vec<PlantEventSection>>,
 }
 

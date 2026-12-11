@@ -23,6 +23,8 @@ match what it reads. A value, a comment and a setting that the runtime does not 
 one, have no hover. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
-In `simulation.toml`, the settings inside a `[[plants]]` or `[[plant_events]]` entry have no hover yet; the
-example on the [`simulation.toml`](simulation-toml.md) page shows a plant's settings. truST adds nothing
-else to the file, so another extension's formatting or completion of TOML files works as before.
+In `simulation.toml`, the settings inside a plant's `[plants.actuator]`, `[[plants.actuators]]`,
+`[[plants.uncertainties]]` and `[plants.validity]` have no hover yet; the
+[Simulation plant models](https://github.com/johannesPettersson80/trust-platform/blob/main/docs/specs/46-simulation-plant-models.md)
+specification describes them. truST adds nothing else to the file, so another extension's formatting or
+completion of TOML files works as before.

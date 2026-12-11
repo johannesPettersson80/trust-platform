@@ -1,6 +1,6 @@
 //! `simulation.toml` as the runtime reads it: which entries make the simulation run when the file
 //! leaves `[simulation] enabled` out, and the defaults, bounds and spellings that the settings'
-//! descriptions state (specification 11 §6.9.4 and §6.9.4.1, specification 46 §2 and §3.1).
+//! descriptions state (specification 11 §6.9.4 and §6.9.4.1, specification 46 §2, §3.1 and §3.2).
 
 use super::{read, PhysicsBackend, SimulationConfig, SimulationDisturbanceKind};
 use crate::value::Duration;
@@ -176,4 +176,31 @@ gain = 1.0
         shared.contains("feedback target %IL0 conflicts with physics feedback target"),
         "{shared}"
     );
+}
+
+/// Specification 46 §3.2: a plant's `id` is an ASCII letter, then ASCII letters, digits, `_` or
+/// `-`. `Tank_1-a` loads; `1tank` and `_tank` start with no letter, and `tänk` and `ärm` hold a
+/// letter outside ASCII. Wrong behaviour caught: an id check that takes any Unicode letter, such
+/// as `ä`, or a digit or `_` first.
+#[test]
+fn a_plant_id_is_an_ascii_letter_then_ascii_letters_digits_underscores_or_hyphens() {
+    let plant = |id: &str| {
+        format!(
+            r#"
+[[plants]]
+id = "{id}"
+model = "static_gain"
+command_sources = ["%QL0"]
+feedback_targets = ["%IL0"]
+[plants.parameters]
+"#
+        )
+    };
+    assert_eq!(config(&plant("Tank_1-a")).plant_system.plants.len(), 1);
+    for id in ["1tank", "_tank", "tänk", "ärm"] {
+        assert!(
+            refused(&plant(id)).contains("plants.id must match [A-Za-z][A-Za-z0-9_-]*"),
+            "{id}"
+        );
+    }
 }

@@ -150,4 +150,29 @@ suite("Configuration file hover (VS Code)", function () {
       `Expected both kinds of the seed: ${seedHover}`
     );
   });
+
+  test("hovering a plant's parameter in simulation.toml names it below the list of plants", async () => {
+    const plants = vscode.Uri.joinPath(folder, "plants");
+    await vscode.workspace.fs.createDirectory(plants);
+    const uri = vscode.Uri.joinPath(plants, "simulation.toml");
+    const text =
+      '[[plants]]\nid = "tank"\nmodel = "first_order"\ncommand_sources = ["%QL0"]\n' +
+      'feedback_targets = ["%IL0"]\n[plants.parameters]\ntime_constant_s = 5.0\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "plants[].parameters.time_constant_s";
+    const texts = await waitForHover(uri, new vscode.Position(6, 3), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`plants[].parameters.time_constant_s`** · number · optional"),
+      `Expected the parameter's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(
+      hover.includes("`first_order` and `first_order_dead_time` need it"),
+      `Expected the models that take the parameter: ${hover}`
+    );
+    assert.ok(hover.endsWith(SIMULATION_REFERENCE), `Expected simulation.toml's reference link last: ${hover}`);
+  });
 });

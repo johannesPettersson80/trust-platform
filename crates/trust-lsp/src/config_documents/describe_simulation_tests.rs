@@ -140,21 +140,118 @@ fn a_setting_of_an_entry_is_named_below_its_list() {
     );
 }
 
-/// The `[[plants]]` and `[[plant_events]]` headings are described as lists of sections, while the
-/// settings inside an entry have no hover: the file's schema leaves them open. Wrong behaviour
-/// caught: a hover that invents a plant's setting, or none on the list's heading.
+/// A plant's settings are named below the list of plants and say whether the entry must give them:
+/// `model` is required text, and its hover lists the models; `[plants.parameters]` is a required
+/// section, and a parameter in it names the models that take it; an entry of
+/// `actuator_feedback_targets` is named below its list. The actuator's table has a hover, while
+/// the settings inside it have none yet: the schema leaves the tables of an actuator, an
+/// uncertainty and a validity range open. Wrong behaviour caught: a plant's setting without a
+/// hover, a setting that the runtime refuses to do without shown as optional, or a hover that
+/// invents an actuator's setting.
 #[test]
-fn a_plant_list_is_described_and_the_settings_of_its_entries_are_left_open() {
+fn a_plants_settings_are_named_below_the_list_of_plants() {
     assert_eq!(
         hover(&["plants"]),
         shows(&[
             "**`plants`** · list of sections · optional",
             "The simulated plants: models of the process, each of which reads commands of the \
              program, from its outputs, memory or variables, and writes its measurements back to \
-             the program. Each entry names its model and that model's settings; the example on \
-             the `simulation.toml` reference page shows a plant.",
+             the program. Each entry names its model, its commands and measurements, and its \
+             model's parameters.",
         ])
     );
-    assert_eq!(hover(&["plants", "model"]), None);
-    assert_eq!(hover(&["plant_events", "kind"]), None);
+    assert_eq!(
+        hover(&["plants", "model"]),
+        shows(&[
+            "**`plants[].model`** · text · required",
+            "The model of the process, which sets the keys that `[plants.parameters]` takes and \
+             how many commands, measurements and states the plant has:",
+            "- `static_gain`: an instant gain, without state; \
+             - `first_order`: a first-order lag; \
+             - `first_order_dead_time`: a first-order lag after a dead time; \
+             - `integrator`: an integrating process, such as a level that a flow fills; \
+             - `integrator_dead_time`: an integrator after a dead time; \
+             - `gravity_tank`: a tank that drains through its outlet by gravity; \
+             - `gravity_tank_cascade`: two such tanks, the first draining into the second; \
+             - `piecewise_linear`: a curve through points, such as a valve's, without state; \
+             - `robot_joint`: a rotary joint that a torque drives against gravity and friction; \
+             - `second_order`: a second-order process with damping; \
+             - `state_space`: a linear model of any size in continuous time, with input delays; \
+             - `discrete_state_space`: a linear model of any size that steps once per `step_ms`.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "parameters"]),
+        shows(&[
+            "**`plants[].parameters`** · section · required",
+            "The parameters of the plant's model: only the keys that its `model` takes, and a key \
+             of another model is refused. The table is needed also when all its keys are left \
+             out.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "parameters", "time_constant_s"]),
+        shows(&[
+            "**`plants[].parameters.time_constant_s`** · number · optional",
+            "The time constant in seconds: how long the output takes to cover about 63 % of a step \
+             of the input. Above 0; `first_order` and `first_order_dead_time` need it.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "actuator_feedback_targets", "address"]),
+        shows(&[
+            "**`plants[].actuator_feedback_targets[].address`** · text · optional",
+            "The input of the program that gets the value that the actuator applies for this \
+             command, after its limits and effects and before any uncertainty or delay of the \
+             model's input, converted back to the command's units: a `%I` address, such as \
+             `%IL8`. The command's `input_scale` may not be `0`, and no other target may overlap \
+             it. Absent: none for this command.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plants", "actuator"]),
+        shows(&[
+            "**`plants[].actuator`** · section · optional",
+            "The actuator between the command and the model's input, for a plant with one \
+             command: its limits and rate limits, deadband, stiction, lag, characteristic and \
+             kind. Not together with `[[plants.actuators]]`. Absent: none, so the command reaches \
+             the model as it is.",
+        ])
+    );
+    assert_eq!(hover(&["plants", "actuator", "minimum"]), None);
+    assert_eq!(hover(&["plants", "uncertainties", "generator"]), None);
+    assert_eq!(hover(&["plants", "validity", "out_of_range"]), None);
+}
+
+/// A plant event's `kind` is required, and its hover says what each kind does and which other
+/// settings it takes; `parameter` names the parameters that an event may set. Wrong behaviour
+/// caught: an event's kind shown as optional, or a hover that leaves out a kind.
+#[test]
+fn a_plant_events_kind_says_what_each_kind_does() {
+    assert_eq!(
+        hover(&["plant_events", "kind"]),
+        shows(&[
+            "**`plant_events[].kind`** · text · required",
+            "What the event does: `set_state` sets the state `channel` to `value`, and `add_state` \
+             adds `value` to it; `set_parameter` sets the parameter `parameter` to `value`; \
+             `set_sensor_bias` sets the bias of the measurement `channel` to `value`, in the \
+             model's units: it is added to the model's output after `[plants.validity]` has \
+             checked it, and before the measurement's effects and `output_scale`; \
+             `stick_actuator` holds the actuator of a plant with one command where it is, and \
+             `release_actuator` frees it; `reset_plant` restores the plant's initial state, \
+             actuator, delays and random values and undoes its earlier `set_parameter` and \
+             `set_sensor_bias` events, but not the time.",
+        ])
+    );
+    assert_eq!(
+        hover(&["plant_events", "parameter"]),
+        shows(&[
+            "**`plant_events[].parameter`** · text · optional",
+            "The parameter that `set_parameter` changes: the key in `[plants.parameters]` of a \
+             single number that the plant's model takes, such as `gain` or `area_m2`, or one \
+             element of a state-space matrix, such as `a[0,1]` for row 0 and column 1 of `a`, \
+             counted from 0 and without spaces. Not a whole list or matrix. Only `set_parameter` \
+             takes it.",
+        ])
+    );
 }
