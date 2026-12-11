@@ -326,6 +326,11 @@ function, naming the functions of the cycle. A function's direct call of itself,
 resolves inside the function's own section without a call relocation (specification 44 §6.4), is
 read from its call instruction: on x86-64 and RISC-V from the function's instructions read one after
 the other from its start, so that no constant or part of another instruction is taken for a call.
+On AArch64, ARM and Thumb, whose functions may keep constants among their instructions, every
+aligned word (AArch64, ARM) or halfword (Thumb) is read as a possible `bl`, which counts only when
+its offset leads exactly to the function's start; a function of an ARMv7 module is read as Thumb
+code when its symbol's lowest bit is set, as for the divisions that `compiler_builtins` assembles
+as Thumb-2 (specification 44 §4.4), and as ARM code otherwise.
 Structured Text's bounded recursion (specification 44 §6.4) stays Structured Text's.
 
 ### 5.7 No standard library, no heap
