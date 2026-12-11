@@ -171,24 +171,27 @@ fn parse_mock_inputs(inputs: Option<Vec<String>>) -> Result<Vec<Vec<u8>>, Runtim
         .collect()
 }
 
+/// The bytes of a frame of `mock_inputs`: two hex digits a byte, white space such as spaces
+/// skipped (specification 11 §6.5). Any other character, one that is not ASCII among them, is
+/// refused, and so is an odd number of digits.
 fn parse_hex_bytes(text: &str) -> Result<Vec<u8>, &'static str> {
     let compact = text
         .chars()
         .filter(|ch| !ch.is_whitespace())
-        .collect::<String>();
-    if compact.is_empty() {
-        return Ok(Vec::new());
-    }
+        .collect::<Vec<char>>();
     if compact.len() % 2 != 0 {
         return Err("expected even number of hex characters");
     }
-    let mut bytes = Vec::with_capacity(compact.len() / 2);
-    for idx in (0..compact.len()).step_by(2) {
-        let value =
-            u8::from_str_radix(&compact[idx..idx + 2], 16).map_err(|_| "invalid hex digit")?;
-        bytes.push(value);
-    }
-    Ok(bytes)
+    let digit = |ch: char| {
+        ch.to_digit(16)
+            .and_then(|value| u8::try_from(value).ok())
+            .ok_or("invalid hex digit")
+    };
+    let (pairs, _) = compact.as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|&[high, low]| -> Result<u8, &'static str> { Ok((digit(high)? << 4) | digit(low)?) })
+        .collect()
 }
 
 fn module_kind(model: &str) -> Option<EthercatModuleKind> {

@@ -86,16 +86,18 @@ fn entry(direction: &str) -> Value {
         (
             "The bit of the output image that sets the line, a concrete `%QX` address such as \
              `%QX0.0`, whose bit is 0 to 7.",
-            "Whether the image's bit is inverted before it sets the line, as for a relay that \
-             switches on at a low level: `true` or `false`, also a whole number, which is `true` \
-             unless 0, or the text `true`, `false`, `1` or `0` in any case. Absent: `false`.",
+            "Whether the image's bit, and `initial`, are inverted before they set the line, as \
+             for a relay that switches on at a low level: `true` or `false`, also a whole number, \
+             which is `true` unless 0, or the text `true`, `false`, `1` or `0` in any case. \
+             Absent: `false`.",
             (
                 "initial",
                 json!({
                     "type": "boolean",
-                    "description": "The output's value when the driver starts, before the runtime \
-                        first writes it: `true` or `false`, also a whole number or a text, as \
-                        `invert`. Absent: `false`."
+                    "description": "The output's value from the driver's start until the \
+                        runtime first writes it, which `invert` inverts like the image's bit, so \
+                        `false` keeps the output off: `true` or `false`, also a whole number or a \
+                        text, as `invert`. Absent: `false`."
                 }),
             ),
         )

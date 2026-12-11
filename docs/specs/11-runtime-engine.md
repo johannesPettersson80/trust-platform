@@ -620,6 +620,15 @@ delay is accepted. On output handoff, the selected `%Q` bit is inverted when
 configured and sent only when it differs from the last successfully written
 level. Failed writes are not memoized and are retried on the next handoff.
 
+When the driver starts, it makes each output line an output at the level of its
+`initial` value, inverted when configured as a `%Q` bit is, so that an inverted
+line, such as one that switches an active-low relay, starts off when `initial`
+is false, its default, and on when it is true, as on a chip (specification 34
+STATE-01). The line takes that level as it becomes an output: the
+character-device backend requests it at that level, and the sysfs backend writes
+`high` or `low` to the line's `direction`, not `out` and then the value, because
+`out` drives the line low until the value is written.
+
 Any backend, process-image bounds, or malformed sysfs value failure
 short-circuits the handoff and records faulted health containing the original
 error. A later complete successful handoff restores healthy status. Sysfs input
@@ -735,8 +744,17 @@ each output to its safe value and otherwise to 0 (specification 34 TARGET-08).
   handoff unconfirmed.
 - `transmit = [{ id, extended, address, length, period_ms }]`: every
   `period_ms` (1 to 60,000) the driver sends a data frame with `id` and the
-  `length` bytes of the output image from `address`, a `%QB` byte; the safe
-  state's values are sent the same way.
+  `length` bytes of the output image from `address`, a `%QB` byte. A frame
+  that the controller does not take stays due, so the next exchange sends it
+  again, and its period keeps the phase of the time it was due. The safe
+  state of a stop or a fault sends a frame of every transmit at once, with the
+  safe output image, and each period starts anew then; it is confirmed only
+  when the controller took every frame. While the safe state is in force, the
+  frames carry the safe image at their periods, sent in the waits' turns
+  (safe-state handoff confirmation), so a period shorter than the time between
+  two turns is sent at each turn. A stop or a fault without `[[io.safe_state]]`
+  writes no output (§6.6): the frames stop, and a receiver's own timeout sees
+  it.
 - `on_error` is `fault` (the default), `warn` or `ignore`, as for Modbus.
 - A controller that goes bus-off is the error `bus off`, and on Linux a send or
   a receive that the interface fails is an error too, each under `on_error` as a
@@ -813,9 +831,13 @@ state has a stronger success boundary:
 
 - The runtime first applies the configured safe values to the output process
   image and then attempts the resulting output image on every configured I/O
-  driver.
-- A driver's safe-state attempt is confirmed only when `write_outputs` returns
-  successfully and the driver's immediately observed output-path health is `Ok`.
+  driver, which hands all of it over at once: a driver that sends its outputs
+  at periods of its own sends every part now, as the CAN driver sends a frame
+  of every transmit (§6.5).
+- A driver's safe-state attempt is confirmed only when its safe-state write
+  (`write_safe_outputs`, which is `write_outputs` unless the driver sends its
+  outputs at periods of its own) returns successfully and the driver's
+  immediately observed output-path health is `Ok`.
   `Degraded` or `Faulted` output-path health means the physical handoff is
   unconfirmed, even when `on_error = "warn"` or `"ignore"` made the ordinary
   driver call return successfully. Output-path health is the driver's health,
@@ -836,6 +858,18 @@ state has a stronger success boundary:
   `Faulted`, not `Stopped`, and exposes the failure through `last_error`. When
   safe-state application is part of fault handling, the original root fault is
   retained and the reported error/event identifies the safe-state failure.
+- While the safe state of a stop or a fault is in force, from its write until
+  the program scans again, the drivers get a turn in every pass of the wait of
+  the stopped or the faulted resource, with the output image they got last: on
+  a computer the stopped and the faulted wait poll every 10 ms, and on a chip
+  the pass of the runner's loop gives the turn, the loop waking for it at least
+  every 10 ms. A driver that sends its outputs at periods of its own sends what
+  is due, so the safe values keep their periods (the CAN driver, §6.5); a driver
+  whose outputs keep their value by themselves does nothing with the turn. A
+  driver whose link the program switched off (specification 42, §4 item 6)
+  gets no turn, as it gets no scan's write. A failure in a turn is the
+  driver's health and leaves the resource's state as it is. A stop or a fault
+  without a configured safe state writes nothing (§6.6), so nothing is held.
 
 This confirmation rule does not add an unbounded protocol wait. Worker-backed
 drivers retain their existing bounded handoff deadline; exceeding that deadline
@@ -1155,10 +1189,14 @@ product contracts into IEC language decisions or deviations.
     coupler, which takes no other number, and 8 for a terminal when absent,
     with 0 read as 1;
   - read only by the mock bus, `adapter = "mock"`, and accepted with any
-    adapter: `mock_inputs`, the input frames as hex text, such as `"01"`, which
-    the reads take in turn and start again after the last; `mock_latency_ms`,
-    which delays each read and write, 0 when absent; and `mock_fail_read` and
-    `mock_fail_write`, which fail each read or each write, `false` when absent;
+    adapter: `mock_inputs`, the input frames, each as hex text of two digits a
+    byte with white space allowed, such as `"01"` or `"0A FF"`, which the reads
+    take in turn, an empty frame among them, and start again after the last,
+    each frame cut or filled with zeros to the input image's size; a frame of
+    other text, with a character that is not a hex digit or an odd number of
+    digits, is refused with its place; `mock_latency_ms`, which delays each read
+    and write, 0 when absent; and `mock_fail_read` and `mock_fail_write`, which
+    fail each read or each write, `false` when absent;
   - `selected_channels`, the channels that Devices & Connections picked
     (specification 25 §5.2), which the driver does not read.
 
@@ -2179,7 +2217,10 @@ is exactly when someone needs to find it.
   edge falls about one poll (10 ms) after its mark. Without a scan an image
   output is handed to the drivers as the committed output image (the image the
   drivers got last, after the safe state of a stop or a fault) with the bit set,
-  and only when the bit changes, not at every pass. A failure to drive the output
+  by their ordinary output write, as a scan hands it (a CAN transmit goes out
+  when it is due), and only when the bit changes, not at every pass. While the
+  safe state is in force, the waits' turns then hand the drivers that image
+  (safe-state handoff confirmation). A failure to drive the output
   ends `identify`, is logged, and never changes the state of the resource.
 - **Ending.** `identifying` is `true` from the accepted request until the duration
   has passed, and the output is off from the first of those points at or after
@@ -5544,6 +5585,55 @@ December 2026, checklist G567: Expose upserted the server's section from the
 fleet topology's projection of it, which carries no login, so it deleted a
 stored login where anonymous access was on and was refused where it was off.)
 
+An add, edit or upsert of the OPC UA server (`opcua`), which writes its section
+from the request's parameters, and a validation of them keep each value of the
+login that `runtime.toml` stores for the server, its `username` and its
+`password`, that the request leaves out or blank; a stored value that is blank
+is no login, which the runtime refuses to load, and is not kept. The fleet
+topology gives of a stored login only that it is set (`username_set`), so a form
+that shows the server never holds it. The kept values count for the request's
+checks, so a server without anonymous access stays valid, and a new password
+alone changes only the password. Such a request whose `remove_login` is `true`
+keeps neither and writes only the login that it gives: without one, and without
+anonymous access, it is refused with `allow_anonymous` `Enable anonymous access
+for testing or set username/password.`, and nothing is written. `remove_login`
+is no setting of the server and is never written; in such a request a value
+other than `true` or `false` is refused with `remove_login` `Choose whether to
+remove the saved login.`, beside the request's other field errors, which are
+those of the request with the stored login kept. A disable, which changes only
+`enabled`, and a remove, which deletes the section, read no parameter,
+`remove_login` among them. No answer gives a kept value. (10 December 2026,
+checklist G570: a Save of any field of the OPC UA server's form deleted its
+stored login where anonymous access was on, and was refused where it was off
+until the user typed the login again.)
+
+A request for the OPC UA client (`opcua_client`) that gives `connections` writes
+each connection as the fleet topology gives it, without the facts that the
+topology derives for it: the connection's `username_set`, and a point's
+`writable` that follows the point's `access` (`false` for `read`, `true` for
+`write` and `read_write`). A `writable` that contradicts its `access` stays, and
+the client file refuses the point, as it refuses a point that gives both. A
+connection whose `auth` is `username` and that leaves its `username` or
+`password` out or blank keeps the value stored for the connection with the same
+`name` in the client file that `runtime.toml` names, while the request keeps
+that connection's `endpoint_url`. The stored password is kept only beside the
+stored user name, and only while the request keeps the connection's security as
+the client file reads it: its `security_policy` and `security_mode`, each `none`
+where it is left out and in any spelling that the client file accepts, and its
+`trust_server_certificate`, `false` where it is left out. The topology gives of
+a connection's login only its authentication class and whether a user name is
+set, so a form that shows the client never holds it, a stored login is never
+sent to a server other than the one that it was saved for, and a stored
+password never goes over weaker security than it was saved for, without
+encryption or to a server whose certificate is not checked: a request that
+changes the security gives the password again. A value that is not kept stays
+missing, and the client file refuses the
+connection that lacks it (`OPC UA connection '<name>' username is required`, or
+its password). No answer gives a kept value. (10 December 2026, checklist G584
+and G570: a Save of the OPC UA client's form was refused with ``unknown field
+`username_set` ``, and without that fact until the user typed each connection's
+login again.)
+
 A request that selects an `io.toml` instance by its ID may also name the
 parameters that its caller showed of that instance, `expected_params`: an
 object, the instance's parameters as the fleet topology reports them, each
@@ -5749,6 +5839,14 @@ arrays. Credential matching is ASCII-case-insensitive and covers `password`,
 redacted rather than exposed as editable topology data. A redacted value is the
 literal non-secret marker `<redacted>`; no sibling value or container shape may
 reveal the original credential.
+
+The mesh's parameters give `subscribe` and `plugin_versions` as the tables that
+`runtime.toml` stores, objects that map each remote topic to its local variable
+path and each plugin to its version, live and offline, so that a form that shows
+the mesh saves them as it shows them. (10 December 2026, checklist G583: they
+were lists of `{topic, target}` and `{plugin, version}` objects, which the
+mesh's form, whose fields are objects, refused on Save with `Enter a JSON
+object.`)
 
 ADS and OPC UA client endpoint projections retain the configured connection
 denominator and order. ADS parameters expose route name, target identity,

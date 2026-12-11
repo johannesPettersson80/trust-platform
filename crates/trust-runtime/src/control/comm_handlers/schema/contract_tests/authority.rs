@@ -116,6 +116,7 @@ pub(super) fn protocol_field_ids(protocol_id: &str) -> &'static [&'static str] {
             "allow_anonymous",
             "username",
             "password",
+            "remove_login",
         ],
         "opcua_client" => &["enabled", "config_path", "poll_interval_ms", "connections"],
         "openot" => &[

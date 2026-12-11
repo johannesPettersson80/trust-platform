@@ -462,9 +462,10 @@ jobs:
           echo "TRUST_RUNTIME=${runtime}" >> "${GITHUB_ENV}"
       - name: Install cargo-nextest
         # The full suite's runner (specification 22). The Rust cache keeps the binary, so it compiles only when
-        # the cache is cold.
+        # the cache is cold. 0.9.145 or later: on macOS an older one let a test spawned beside another inherit
+        # that test's output pipe, and failed the other test as leaky (W73, nextest #3553).
         shell: bash
-        run: cargo install cargo-nextest --version 0.9.140 --locked
+        run: cargo install cargo-nextest --version 0.9.152 --locked
       - name: Run full test suite
         shell: bash
         run: |

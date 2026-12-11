@@ -114,6 +114,55 @@ channels = 8
         );
     }
 
+    /// The simulated bus's reads take the frames of `mock_inputs` in turn and start again after
+    /// the last, an empty frame among them, which reads every input 0 (specification 11 §6.5).
+    /// With the frames `01`, an empty one and `02`, five reads give 01, 00, 02, 01 and 00. Wrong
+    /// behaviour caught: an empty frame read once and then dropped from the turn, which gave 01,
+    /// 00, 02, 01 and 02.
+    #[test]
+    fn the_mock_buss_reads_take_every_frame_in_turn_an_empty_one_among_them() {
+        let mut driver = mock_driver(250, "fault", r#"mock_inputs = ["01", "", "02"]"#);
+        let mut inputs = [0xFF_u8; 1];
+        let mut read = Vec::new();
+        for _ in 0..5 {
+            driver.read_inputs(&mut inputs).expect("the mock bus reads");
+            read.push(inputs[0]);
+        }
+        assert_eq!(read, [0x01, 0x00, 0x02, 0x01, 0x00]);
+    }
+
+    /// A frame of `mock_inputs` is hex text, two digits a byte with white space allowed
+    /// (specification 11 §6.5): `"0a FF"` gives the bytes 0x0A and 0xFF, and an empty text gives
+    /// none. A frame with a character that is not a hex digit, such as `é` or `+`, or with an odd
+    /// number of digits is refused with its place. Wrong behaviour caught: the driver cut the text
+    /// by byte, so it panicked on `"aé1"`, whose `é` takes two bytes, when it read its
+    /// parameters, at the runtime's start or in a check of the project, and refused `"aé"` for an
+    /// odd number of digits; and it took `"+1"` as the byte 1.
+    #[test]
+    fn a_mock_frame_is_hex_text_and_other_text_is_refused_with_its_place() {
+        let frames = |text: &str| {
+            let params: toml::Value =
+                toml::from_str(&format!("mock_inputs = [\"01\", {text}]")).expect("parse params");
+            EthercatConfig::from_params(&params).map(|config| config.mock_inputs)
+        };
+        assert_eq!(frames(r#""0a FF""#), Ok(vec![vec![0x01], vec![0x0A, 0xFF]]));
+        assert_eq!(frames(r#""""#), Ok(vec![vec![0x01], Vec::new()]));
+        for (text, reason) in [
+            (r#""aé""#, "invalid hex digit"),
+            (r#""+1""#, "invalid hex digit"),
+            (r#""aé1""#, "expected even number of hex characters"),
+            (r#""012""#, "expected even number of hex characters"),
+        ] {
+            assert_eq!(
+                frames(text),
+                Err(RuntimeError::InvalidConfig(
+                    format!("io.params.mock_inputs[1] invalid hex payload: {reason}").into()
+                )),
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn ethercat_driver_fault_policy_propagates_driver_failure() {
         let params: toml::Value = toml::from_str(

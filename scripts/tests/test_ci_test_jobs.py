@@ -4,6 +4,7 @@ tests, these read the workflow's text."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 import unittest
 
@@ -61,13 +62,30 @@ class CiTestJobTests(unittest.TestCase):
     def test_a_test_whose_child_outlives_it_fails(self) -> None:
         # Catches a leak reported only as a note again: a test's child kept running after it, beside
         # the tests after it, and passed with `LEAK` in every Linux and macOS summary for a month
-        # (W71). nextest 0.9.140, which the job installs, failed such a test with this setting and
-        # passed one whose child ended 0.2 s after it (W72, specification 22).
+        # (W71). nextest 0.9.152, which the job installs, failed such a test with this setting and
+        # passed one whose child ended 0.2 s after it (W72 with 0.9.140, W73, specification 22).
         profile = tomllib.loads((ROOT / ".config" / "nextest.toml").read_text(encoding="utf-8"))
         self.assertEqual(
             profile["profile"]["ci"].get("leak-timeout"),
             {"period": "500ms", "result": "fail"},
         )
+
+    def test_every_suite_runs_under_a_nextest_that_keeps_a_tests_pipe_from_its_siblings(self) -> None:
+        # Catches a nextest older than 0.9.145 again. The standard library sets close-on-exec on a pipe
+        # only after it creates the pipe on macOS, and an older nextest let a test spawned in between
+        # inherit the other test's output pipe; the other test then failed as leaky. The first test of
+        # #1077's macOS suite, which spawns nothing, failed so and cost a whole suite retry (W73;
+        # nextest #3553). Also catches the two workflows that run the suite on different versions.
+        versions = set()
+        for workflow in (CI, ROOT / ".github" / "workflows" / "web-ide-performance.yml"):
+            found = re.findall(
+                r"cargo install cargo-nextest --version (\d+)\.(\d+)\.(\d+) --locked",
+                workflow.read_text(encoding="utf-8"),
+            )
+            self.assertEqual(len(found), 1, f"{workflow.name} installs nextest once")
+            versions.add(tuple(int(part) for part in found[0]))
+        self.assertEqual(len(versions), 1, "both workflows install the same nextest")
+        self.assertGreaterEqual(versions.pop(), (0, 9, 145))
 
     def test_the_scan_overhead_comparison_runs_alone_and_its_figures_stay_in_the_log(self) -> None:
         # Catches the OpenOT scan-overhead comparison beside other tests again: a loaded runner failed

@@ -53,10 +53,13 @@ fn frame(id: u32, bytes: &[u8]) -> CanFrame {
     }
 }
 
-/// The frames `send_due` gives at `now_ms` from the output image `outputs`, in order.
+/// The frames `send_due` gives at `now_ms` from the output image `outputs`, in order, each taken.
 fn sent(exchange: &mut CanExchange, outputs: &[u8], now_ms: u64) -> Vec<CanFrame> {
     let mut frames = Vec::new();
-    exchange.send_due(outputs, now_ms, |due| frames.push(due));
+    exchange.send_due(outputs, now_ms, |due| {
+        frames.push(due);
+        true
+    });
     frames
 }
 
@@ -666,6 +669,62 @@ fn a_transmit_is_due_once_after_a_long_gap() {
     assert_eq!(ids(sent(&mut exchange, &outputs, 140)), Vec::<u32>::new());
     assert_eq!(ids(sent(&mut exchange, &outputs, 149)), Vec::<u32>::new());
     assert_eq!(ids(sent(&mut exchange, &outputs, 150)), vec![0x201, 0x202]);
+}
+
+/// The safe state of a stop or a fault sends a frame of every transmit at once, with the safe
+/// image, and each period starts anew from then (specification 11 §6.5). At 4 ms neither transmit
+/// is due (0x201 next at 10, 0x202 at 25), yet both go out with the safe bytes; 0x201 then comes
+/// at 14 and 24, and 0x202 at 29, not at the 10 and 25 of their old phase. Catches a safe state
+/// whose frames wait for each transmit's next time, which may be a minute away, the old phase
+/// kept, and the running image's bytes sent.
+#[test]
+fn the_safe_state_sends_every_transmit_at_once_and_keeps_its_periods_from_then() {
+    let mut exchange = CanExchange::new(bus(), 0);
+    let running = [10, 11, 12, 13, 14, 15];
+    let safe = [0; 6];
+    let ids = |frames: Vec<CanFrame>| -> Vec<u32> { frames.iter().map(|due| due.id.id).collect() };
+    assert_eq!(ids(sent(&mut exchange, &running, 0)), vec![0x201, 0x202]);
+
+    exchange.make_all_due(4);
+    assert_eq!(
+        sent(&mut exchange, &safe, 4),
+        vec![frame(0x201, &[0, 0, 0]), frame(0x202, &[0, 0])]
+    );
+    assert_eq!(ids(sent(&mut exchange, &safe, 10)), Vec::<u32>::new());
+    assert_eq!(ids(sent(&mut exchange, &safe, 13)), Vec::<u32>::new());
+    assert_eq!(
+        sent(&mut exchange, &safe, 14),
+        vec![frame(0x201, &[0, 0, 0])]
+    );
+    assert_eq!(ids(sent(&mut exchange, &safe, 24)), vec![0x201]);
+    assert_eq!(ids(sent(&mut exchange, &safe, 25)), Vec::<u32>::new());
+    assert_eq!(ids(sent(&mut exchange, &safe, 28)), Vec::<u32>::new());
+    assert_eq!(sent(&mut exchange, &safe, 29), vec![frame(0x202, &[0, 0])]);
+}
+
+/// A frame that the controller does not take leaves its transmit due, so that the next exchange
+/// gives it again, and its period keeps the phase of the time it was due (specification 11 §6.5).
+/// At 0 ms the controller refuses 0x201 and takes 0x202; at 4 ms 0x201 is given again and taken,
+/// and then comes at 10 and 20, one and two periods after 0, while 0x202 waits for 25. Catches a
+/// refused frame left for its transmit's next period, which may be a minute away, and a retry that
+/// moves the period's phase.
+#[test]
+fn a_frame_not_taken_stays_due_until_an_exchange_takes_it() {
+    let mut exchange = CanExchange::new(bus(), 0);
+    let outputs = [0; 6];
+    let ids = |frames: Vec<CanFrame>| -> Vec<u32> { frames.iter().map(|due| due.id.id).collect() };
+    let mut given = Vec::new();
+    exchange.send_due(&outputs, 0, |due| {
+        given.push(due.id.id);
+        due.id.id != 0x201
+    });
+    assert_eq!(given, vec![0x201, 0x202]);
+
+    assert_eq!(ids(sent(&mut exchange, &outputs, 4)), vec![0x201]);
+    assert_eq!(ids(sent(&mut exchange, &outputs, 9)), Vec::<u32>::new());
+    assert_eq!(ids(sent(&mut exchange, &outputs, 10)), vec![0x201]);
+    assert_eq!(ids(sent(&mut exchange, &outputs, 20)), vec![0x201]);
+    assert_eq!(ids(sent(&mut exchange, &outputs, 25)), vec![0x202]);
 }
 
 /// Specification 11 §6.5: a receive takes its `length` bytes from its address, so one of 8 bytes at
