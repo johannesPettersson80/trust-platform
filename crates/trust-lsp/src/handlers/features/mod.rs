@@ -24,5 +24,6 @@ pub use core::{
 pub(crate) use core::completion_with_ticket_for_tests;
 #[cfg(test)]
 pub use core::references;
+pub(crate) use core::settings_file_links;
 #[cfg(test)]
 pub use core::workspace_symbol;

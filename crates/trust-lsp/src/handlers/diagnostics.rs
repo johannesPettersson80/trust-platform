@@ -127,21 +127,58 @@ fn document_diagnostic_result_with_ticket(
         doc.file_id,
         Some(request_ticket),
     );
+    document_report(
+        state,
+        uri,
+        &doc.content,
+        diagnostics,
+        params.previous_result_id,
+        request_ticket,
+    )
+}
+
+/// The pull report of the project's open settings file `params` names (`trust-lsp.toml`), whose
+/// text is `content`: its configuration warnings, as the editor shows them and `trust-lsp check`
+/// reports them (specification 14 §6.6.12 and §7.7), with a result id as every document's.
+pub(crate) fn settings_file_diagnostic_result(
+    state: &ServerState,
+    params: DocumentDiagnosticParams,
+    content: &str,
+) -> JsonRpcResult<DocumentDiagnosticReportResult> {
+    let request_ticket = state.begin_semantic_request();
+    let uri = params.text_document.uri;
+    let diagnostics = config_file_diagnostics(state, &uri, content);
+    document_report(
+        state,
+        uri,
+        content,
+        diagnostics,
+        params.previous_result_id,
+        request_ticket,
+    )
+}
+
+/// The report of `diagnostics`, found in `uri`'s text `content`: unchanged when `previous` is the
+/// result id they get, else in full with that id.
+fn document_report(
+    state: &ServerState,
+    uri: Url,
+    content: &str,
+    diagnostics: Vec<Diagnostic>,
+    previous: Option<String>,
+    request_ticket: u64,
+) -> JsonRpcResult<DocumentDiagnosticReportResult> {
     if state.semantic_request_cancelled(request_ticket) {
         return Err(content_modified_error());
     }
 
-    let content_hash = hash_content(&doc.content);
+    let content_hash = hash_content(content);
     let diagnostic_hash = hash_diagnostics(&diagnostics);
     let result_id = state
-        .store_diagnostics(uri.clone(), content_hash, diagnostic_hash, request_ticket)
+        .store_diagnostics(uri, content_hash, diagnostic_hash, request_ticket)
         .ok_or_else(content_modified_error)?;
 
-    if params
-        .previous_result_id
-        .as_ref()
-        .is_some_and(|previous| previous == &result_id)
-    {
+    if previous.is_some_and(|previous| previous == result_id) {
         return Ok(DocumentDiagnosticReportResult::Report(
             DocumentDiagnosticReport::Unchanged(RelatedUnchangedDocumentDiagnosticReport {
                 related_documents: None,

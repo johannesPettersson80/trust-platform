@@ -636,11 +636,14 @@ makes easy to read and to edit. The language server describes their settings
 (specification 25 §12.2). (10 December 2026, checklist G587.)
 
 - **Which documents.** A configuration document is one whose file name is
-  `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or
-  `opcua_client.toml`. When the session starts (`initialized`), the server
-  registers, through `client/registerCapability`, the opening, changes and
-  closing of such documents in any folder (`**/runtime.toml`, `**/io.toml`,
-  `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`), their changes
+  `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`,
+  `opcua_client.toml`, or one of the three names of the project's settings
+  file, `trust-lsp.toml`, `.trust-lsp.toml` and `trustlsp.toml` (§7.6). When the
+  session starts (`initialized`), the server registers, through
+  `client/registerCapability`, the opening, changes and closing of such
+  documents in any folder (`**/runtime.toml`, `**/io.toml`,
+  `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`,
+  `**/trust-lsp.toml`, `**/.trust-lsp.toml`, `**/trustlsp.toml`), their changes
   sent as incremental edits as the sources' are, and hover on them. It registers
   nothing else for them, so a client offers none of truST's other features
   there, and another extension's formatting or completion of TOML files works
@@ -654,7 +657,20 @@ makes easy to read and to edit. The language server describes their settings
   - it never adds the document to the analysis, also not when a diagnostics
     pull or another request names it;
   - every Structured Text feature answers nothing for it: diagnostics,
-    symbols, semantic tokens, completion, formatting and the rest.
+    symbols, semantic tokens, completion, formatting and the rest, except the
+    settings file's links and warnings below.
+- **The settings file's links and warnings.** The project's settings file keeps
+  its document links (§7.1) and its configuration warnings (§7.7), which the
+  server reads from the file's text as it is open, with the file's folder as
+  the project folder: a diagnostics pull for the open file answers its
+  warnings, and a document-links request its links. To a client that does not
+  pull diagnostics, the server publishes the warnings when the file opens and
+  each time it changes, publishes them again after a change of the files on
+  disk (`workspace/didChangeWatchedFiles`) or of the editor's settings
+  (`workspace/didChangeConfiguration`), on which they also rest, and publishes
+  an empty list when the file closes. It publishes nothing for the file to a
+  client that pulls diagnostics. The workspace report (§7.1) gives the
+  warnings of the file as it is saved, as it does for a file that is not open.
 - **Hover.** Hover on a configuration document reads the document's text as it
   is open, with TOML's own parser (`toml_parser`), which recovers from errors.
   It finds the heading or key at the position and answers with its description
@@ -676,7 +692,10 @@ makes easy to read and to edit. The language server describes their settings
   `trust_runtime::config::io_toml_schema`,
   `trust_runtime::simulation::simulation_toml_schema`,
   `trust_runtime::ads::ads_toml_schema` and
-  `trust_runtime::opcua::opcua_client_toml_schema`. A test fails for a
+  `trust_runtime::opcua::opcua_client_toml_schema`. For the settings file it is
+  the language server, through `crate::config::trust_lsp_toml_schema`, from the
+  structs that it reads the file into, with `[package]`, which it reads from
+  the settings file of a package that another project uses. A test fails for a
   setting that has no description, so every setting that the file's schema
   describes has a hover. A setting that takes values of more than one kind,
   such as the `seed` of `simulation.toml`, a whole number or the text
@@ -686,6 +705,12 @@ makes easy to read and to edit. The language server describes their settings
   entry of `io.toml`'s `[[io.drivers]]`, is described under that name too. A
   table whose keys the schema leaves open, a driver's `params`, is a section
   whose keys the file's schema does not describe: the driver describes them.
+  A table whose keys the user names, such as `[dependencies]` of the settings
+  file, describes the value under each name (`additionalProperties`): a setting
+  below the name is named with it, `dependencies.MyLib.path`, and the name
+  itself has no hover. A value that is a text or a table, such as a package,
+  `MyLib = "../my_lib"` or `MyLib = { path = "../my_lib" }`, is described by
+  its table.
   The schema of `simulation.toml` describes the settings of a `[[plants]]`
   entry, of its `[plants.parameters]`, where each key names the models that
   take it (specification 46 §7), of its actuator, in `[plants.actuator]` and

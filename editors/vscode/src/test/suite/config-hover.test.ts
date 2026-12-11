@@ -2,11 +2,12 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 // Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
-// ads.toml or opcua_client.toml, also a driver's setting in io.toml, shows the runtime's own description of it, ending
-// with a link to the file's reference page, and a value has no hover. The language server registers the opening,
-// changes, closing and hover of the files with the client when the session starts, and VS Code's language client
-// honours that; the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration
-// the real client never acts on, so that VS Code never sends the file and no setting has a hover.
+// ads.toml or opcua_client.toml, also a driver's setting in io.toml, shows the runtime's own description of it, and
+// hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's own; each ends with a
+// link to the file's reference page, and a value has no hover. The language server registers the opening, changes,
+// closing and hover of the files with the client when the session starts, and VS Code's language client honours that;
+// the descriptions themselves are proven by trust-lsp's Rust tests. Catches a server whose registration the real
+// client never acts on, so that VS Code never sends the file and no setting has a hover.
 
 const REFERENCE =
   "[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)";
@@ -23,6 +24,9 @@ const ADS_REFERENCE =
 const OPCUA_CLIENT_REFERENCE =
   "[opcua_client.toml reference](https://johannespettersson80.github.io/trust-platform/" +
   "reference/config/opcua-client-toml/)";
+
+const TRUST_LSP_REFERENCE =
+  "[trust-lsp.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/)";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -252,5 +256,23 @@ suite("Configuration file hover (VS Code)", function () {
       hover.endsWith(OPCUA_CLIENT_REFERENCE),
       `Expected opcua_client.toml's reference link last: ${hover}`
     );
+  });
+
+  test("hovering a package's setting in trust-lsp.toml names it below the package's name", async () => {
+    const uri = vscode.Uri.joinPath(folder, "trust-lsp.toml");
+    const text = '[project]\nvendor_profile = "codesys"\n\n[dependencies]\nMyLib = { path = "../my_lib" }\n';
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    const name = "dependencies.MyLib.path";
+    const texts = await waitForHover(uri, new vscode.Position(4, 11), name);
+    const hover = texts.find((text) => text.includes(name)) ?? "";
+    assert.ok(
+      hover.startsWith("**`dependencies.MyLib.path`** · text · optional"),
+      `Expected the setting's name, kind and requirement first: ${hover}`
+    );
+    assert.ok(hover.includes("The package's folder"), `Expected the language server's description: ${hover}`);
+    assert.ok(hover.endsWith(TRUST_LSP_REFERENCE), `Expected trust-lsp.toml's reference link last: ${hover}`);
   });
 });

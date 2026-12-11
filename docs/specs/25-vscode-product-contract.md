@@ -2923,7 +2923,9 @@ that its easier to read them".)
 ### 12.2 Hover
 
 - Hovering a heading or a setting in `runtime.toml`, `io.toml`,
-  `simulation.toml`, `ads.toml` or `opcua_client.toml` shows what it is:
+  `simulation.toml`, `ads.toml`, `opcua_client.toml` or the project's settings
+  file, `trust-lsp.toml` (also named `.trust-lsp.toml` or `trustlsp.toml`),
+  shows what it is:
   - a heading, `[runtime.mesh]` or `[[resource.tasks]]`: the section's full
     name, whether the file must have it, and what it is for;
   - a setting, a key that is bare, quoted or dotted, in a table or an inline
@@ -2966,15 +2968,22 @@ that its easier to read them".)
     `connections[].points[].dimensions[].upper`.
   - In `opcua_client.toml`, a connection's settings and its points' have a
     hover, named below their lists: `connections[].points[].node_id`.
+  - In `trust-lsp.toml`, a package's settings in `[dependencies]` have a
+    hover, named below the name that the user gives the package:
+    `dependencies.MyLib.path`. So do a library's settings and those of its
+    dependencies, named below their lists, `libraries[].dependencies[].name`,
+    a target's, and `[package]`, which a package's own settings file gives.
 - Each hover ends with a link to the file's page of the configuration reference.
 - A value, a comment, a name that the user chooses in a table of names, and a
   key that the file does not accept have no hover.
 - The hover reads the file as it is typed: an unfinished line elsewhere in the
   file does not stop it, and a heading below an array or inline table that is
   not closed yet still heads the settings under it.
-- truST adds nothing else to the file: another extension's formatting,
+- truST adds nothing else to the file, beyond the links and warnings of
+  `trust-lsp.toml` (specification 14 §6.6.12): another extension's formatting,
   completion or outline of TOML files works as it does without truST.
-- The descriptions are the runtime's own: each is kept beside the field that the
-  runtime reads the setting into, and a test fails for a setting without one, so
-  every setting that the runtime describes has a hover (specification 14
-  §6.6.12).
+- The descriptions are those of the program that reads the file, the runtime,
+  or the language server for `trust-lsp.toml`: each is kept beside the field
+  that the program reads the setting into, and a test fails for a setting
+  without one, so every setting that the program describes has a hover
+  (specification 14 §6.6.12).

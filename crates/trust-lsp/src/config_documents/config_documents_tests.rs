@@ -8,7 +8,7 @@ use tower_lsp::lsp_types::{
     TextDocumentItem, Url, VersionedTextDocumentIdentifier,
 };
 
-use super::{is_config_document, registrations, ConfigDocuments};
+use super::{is_config_document, is_settings_file, registrations, ConfigDocuments};
 
 const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.github.io/\
                          trust-platform/reference/config/runtime-toml/)";
@@ -25,6 +25,9 @@ const ADS_REFERENCE: &str = "[ads.toml reference](https://johannespettersson80.g
 const OPCUA_CLIENT_REFERENCE: &str = "[opcua_client.toml reference](https://\
                                       johannespettersson80.github.io/trust-platform/reference/\
                                       config/opcua-client-toml/)";
+
+const TRUST_LSP_REFERENCE: &str = "[trust-lsp.toml reference](https://johannespettersson80.github.\
+                                   io/trust-platform/reference/config/trust-lsp-toml/)";
 
 /// Line 4 holds `variable` after `"Värme hög"`, whose `ä` and `ö` take two bytes each in UTF-8
 /// and one UTF-16 unit each: `variable` starts at UTF-16 column 32 and byte 34 of its line.
@@ -69,12 +72,30 @@ fn range(line: u32, start: u32, end: u32) -> Range {
 }
 
 /// A document is a configuration document by its file name, `runtime.toml`, `io.toml`,
-/// `simulation.toml`, `ads.toml` or `opcua_client.toml`, in any folder; a source, a copy with
-/// another name and a file inside a folder of that name are not. Wrong behaviour caught: a
-/// Structured Text source taken from the analysis, `io.toml` read as Structured Text, or
-/// `runtime.toml.bak` described as if the runtime read it.
+/// `simulation.toml`, `ads.toml`, `opcua_client.toml` or the project's settings file by any of its
+/// three names, `trust-lsp.toml`, `.trust-lsp.toml` and `trustlsp.toml`, in any folder; a source, a
+/// copy with another name and a file inside a folder of that name are not. Only the settings file
+/// is the settings file. Wrong behaviour caught: a Structured Text source taken from the analysis,
+/// `io.toml` or `.trust-lsp.toml` read as Structured Text, `runtime.toml.bak` described as if the
+/// runtime read it, or `runtime.toml` given the settings file's links and warnings.
 #[test]
 fn a_configuration_document_is_told_by_its_file_name() {
+    for name in ["trust-lsp.toml", ".trust-lsp.toml", "trustlsp.toml"] {
+        assert!(
+            is_config_document(&uri(&format!("/line%202/{name}"))),
+            "{name}"
+        );
+        assert!(
+            is_settings_file(&uri(&format!("/line%202/{name}"))),
+            "{name}"
+        );
+    }
+    for name in ["trust-lsp.toml.bak", "my-trust-lsp.toml", "trust-lsp.lock"] {
+        assert!(!is_config_document(&uri(&format!("/{name}"))), "{name}");
+        assert!(!is_settings_file(&uri(&format!("/{name}"))), "{name}");
+    }
+    assert!(!is_settings_file(&uri("/runtime.toml")));
+    assert!(!is_settings_file(&uri("/trust-lsp.toml/Main.st")));
     assert!(is_config_document(&uri("/runtime.toml")));
     assert!(is_config_document(&uri("/line%202/runtime.toml")));
     assert!(is_config_document(&uri("/io.toml")));
@@ -384,6 +405,68 @@ fn the_keys_of_opcua_client_toml_are_described_below_their_lists() {
     }
 }
 
+/// In a real `trust-lsp.toml`, a package's key in an inline table of `[dependencies]` is named
+/// below the package's name, a `[[libraries]]` key below its list, and a `[project]` key in its
+/// table, each with whether the file must give it, and the hover links `trust-lsp.toml`'s page,
+/// also when the file is named `.trust-lsp.toml`; the package's own name has none. Wrong behaviour
+/// caught: the settings file not described, a package's `path` read as a key of `[dependencies]`,
+/// a hover on the name that the user chose, or a hover that links another file's page.
+#[test]
+fn the_keys_of_the_settings_file_are_described_below_their_tables() {
+    let documents = ConfigDocuments::default();
+    let text = "[project]\n\
+                include_paths = [\"src\"]\n\
+                vendor_profile = \"codesys\"\n\
+                [dependencies]\n\
+                MyLib = { path = \"../my_lib\", version = \"1.0.0\" }\n\
+                [[libraries]]\n\
+                path = \"vendor/stubs\"\n";
+    for file in ["/trust-lsp.toml", "/.trust-lsp.toml"] {
+        assert!(opened(&documents, file, text), "{file}");
+        for (line, character, name, kind, start, end) in [
+            (2, 3, "project.vendor_profile", "text · optional", 0, 14),
+            (4, 12, "dependencies.MyLib.path", "text · optional", 10, 14),
+            (
+                4,
+                30,
+                "dependencies.MyLib.version",
+                "text · optional",
+                30,
+                37,
+            ),
+            (6, 1, "libraries[].path", "text · required", 0, 4),
+        ] {
+            let hover = documents
+                .hover(&uri(file), Position::new(line, character))
+                .expect("a hover");
+            let HoverContents::Markup(markup) = hover.contents else {
+                panic!("a Markdown hover");
+            };
+            let heading = format!("**`{name}`** · {kind}\n\n");
+            assert!(
+                markup.value.starts_with(&heading),
+                "{file} line {line}: {}",
+                markup.value
+            );
+            assert!(
+                markup.value.ends_with(TRUST_LSP_REFERENCE),
+                "{file} line {line}: {}",
+                markup.value
+            );
+            assert_eq!(
+                hover.range,
+                Some(range(line, start, end)),
+                "{file} line {line}"
+            );
+        }
+        assert_eq!(
+            documents.hover(&uri(file), Position::new(4, 2)),
+            None,
+            "{file}: the package's own name"
+        );
+    }
+}
+
 /// A driver's setting in `io.toml` is described by the driver that its own entry names, and its
 /// hover links `io.toml`'s page: the Modbus/TCP driver describes `unit_id`, and the same key in the
 /// entry of `loopback`, which takes no settings, has no hover. Wrong behaviour caught: a driver's
@@ -650,11 +733,12 @@ fn a_source_is_left_to_the_sources() {
 
 /// The server asks the client for what it serves on the configuration documents and for nothing
 /// else: the opening, changes and closing of each `runtime.toml`, `io.toml`, `simulation.toml`,
-/// `ads.toml` and `opcua_client.toml`, their changes sent as incremental edits (LSP's
-/// `TextDocumentSyncKind.Incremental`, 2) as the sources' are, and hover on them, each under its
-/// own registration. Wrong behaviour caught: an `io.toml`, a `simulation.toml`, an `ads.toml` or
-/// an `opcua_client.toml` that the client never sends, or a configuration document for which
-/// truST also offers formatting that does nothing, beside another extension's formatter.
+/// `ads.toml`, `opcua_client.toml` and settings file, by each of its three names, their changes
+/// sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the sources' are,
+/// and hover on them, each under its own registration. Wrong behaviour caught: an `io.toml`, a
+/// `simulation.toml`, an `ads.toml`, an `opcua_client.toml` or a `.trust-lsp.toml` that the client
+/// never sends, or a configuration document for which truST also offers formatting that does
+/// nothing, beside another extension's formatter.
 #[test]
 fn the_server_registers_the_documents_and_their_hover_only() {
     let selector = json!([
@@ -662,7 +746,10 @@ fn the_server_registers_the_documents_and_their_hover_only() {
         { "scheme": "file", "pattern": "**/io.toml" },
         { "scheme": "file", "pattern": "**/simulation.toml" },
         { "scheme": "file", "pattern": "**/ads.toml" },
-        { "scheme": "file", "pattern": "**/opcua_client.toml" }
+        { "scheme": "file", "pattern": "**/opcua_client.toml" },
+        { "scheme": "file", "pattern": "**/trust-lsp.toml" },
+        { "scheme": "file", "pattern": "**/.trust-lsp.toml" },
+        { "scheme": "file", "pattern": "**/trustlsp.toml" }
     ]);
     let registrations = registrations();
     let requested: Vec<(&str, Option<&Value>)> = registrations
