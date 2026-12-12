@@ -9,7 +9,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::{Answer, Lookup};
+use super::{next_part, Answer, Lookup, Sending, CHUNK};
 
 /// A query that counts itself in `asked` and answers `address`: once `answer` fires, or at once
 /// without one.
@@ -112,4 +112,25 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         );
         assert_eq!(asked.load(Ordering::SeqCst), 4, "queries after attempt 6");
     });
+}
+
+#[test]
+fn a_write_hands_the_network_at_most_a_chunk_of_a_send() {
+    // Specification 49 §4 item 4: the runtime hands a send to the network at most 16 KiB at a
+    // time, so that `Busy` follows what the network has taken on every system. Worked by hand: a
+    // send of 40 KiB goes as 16 KiB, 16 KiB and the 8 KiB that remain, each part from the first
+    // byte not yet sent. Catches the whole rest handed over at once (40 KiB, as Windows took it),
+    // and a part that starts elsewhere (the bytes repeat every 251, which 16 KiB is no multiple
+    // of).
+    let mut send = Sending {
+        id: 1,
+        bytes: (0..=250u8).cycle().take(40 * 1024).collect(),
+        sent: 0,
+    };
+    assert_eq!(CHUNK, 16 * 1024);
+    for length in [16 * 1024, 16 * 1024, 8 * 1024] {
+        let start = send.sent;
+        assert_eq!(next_part(&send), &send.bytes[start..start + length]);
+        send.sent += length;
+    }
 }

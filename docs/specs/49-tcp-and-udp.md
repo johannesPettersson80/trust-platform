@@ -241,6 +241,9 @@ listen = [2000, "192.168.10.5:2222"]
      `TxBuffer` must keep them while `Busy`, as the brands' send blocks require.
    - `Busy` stays TRUE until the runtime has handed all of them to the network. `Done` is then
      TRUE from the next write until the write after it.
+   - The runtime hands them to the network at most 16 KiB at a time, so that `Busy` follows what
+     the network has taken on every system. Handed a whole large send at once, Windows ended it at
+     once although the peer had read nothing.
    - A send that the connection's end interrupts ends with `Error` and the connection's cause,
      or with `Aborted` (item 1).
 5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives

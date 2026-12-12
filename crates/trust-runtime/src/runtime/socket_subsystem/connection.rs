@@ -32,7 +32,8 @@ mod tests;
 /// reads no more, so TCP's flow control slows a peer that sends faster than the program reads (§4
 /// item 3).
 const RECEIVE_LIMIT: usize = 64 * 1024;
-/// The most bytes one read takes.
+/// The most bytes one read takes, and the most of a send that one write hands to the network (§4
+/// item 4).
 const CHUNK: usize = 16 * 1024;
 /// How long a closed connection reads on, so that the bytes already handed to the network go before
 /// its socket closes (§4 item 1).
@@ -519,12 +520,20 @@ async fn exchange(shared: &Shared, stream: TcpStream, host: &str, port: u16) -> 
     true
 }
 
-/// Hands the next of `send`'s bytes to the network: how many it took.
+/// Hands the next part of `send` to the network: how many of its bytes it took.
 async fn write_some(writer: &mut OwnedWriteHalf, send: Option<&Sending>) -> io::Result<usize> {
     match send {
-        Some(send) => writer.write(&send.bytes[send.sent..]).await,
+        Some(send) => writer.write(next_part(send)).await,
         None => std::future::pending().await,
     }
+}
+
+/// The bytes of `send` that the next write hands to the network: those it has not sent, at most
+/// [`CHUNK`] of them. Handed a whole large send at once, Windows ended the send at once although
+/// its peer read nothing, so `Busy` did not follow the network (§4 item 4).
+fn next_part(send: &Sending) -> &[u8] {
+    let rest = &send.bytes[send.sent..];
+    &rest[..rest.len().min(CHUNK)]
 }
 
 /// After the scan closed the connection: the bytes already handed to the network go before its end,
