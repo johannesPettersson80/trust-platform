@@ -854,6 +854,8 @@ What the entries allow:
   address or a network entry names the same port.
 - A broadcast goes only to an address that an address entry names. A network entry allows
   neither `255.255.255.255` nor its own broadcast address.
+- A final dot, as in `plc7.plant.local.`, names the same host, in an entry and in a block's
+  `Host`.
 - A block whose host and port no entry allows fails with `NotAllowed`, and its `LastError` names
   the entry to add.
 
@@ -864,7 +866,7 @@ Validation constraints:
 | every entry | a port from 1 to 65,535 | `"10.0.1.7:102"` |
 | a network entry | its first address and a prefix length from 0 to 32 | `"10.0.1.0/24:102"` |
 | a host name | labels of letters, digits, hyphens and underscores joined by dots, the last label not all digits | `"plc7.plant.local:48898"` |
-| `connect` | no `0.0.0.0`, and no multicast address or network | `"10.0.1.7:102"`, not `"0.0.0.0:102"` |
+| `connect` | no `0.0.0.0` or `0.0.0.0/32`, no `255.255.255.255/32`, and no multicast address or network | `"10.0.1.7:102"`, not `"0.0.0.0:102"`; `"255.255.255.255:2222"`, not `"255.255.255.255/32:2222"` |
 | `listen` | an address of the computer's own: not `0.0.0.0`, `255.255.255.255` or a multicast address | `2000` for every interface |
 
 A malformed entry is refused when `runtime.toml` is read, with the list, the entry and what to

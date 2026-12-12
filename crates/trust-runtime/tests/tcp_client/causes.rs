@@ -88,6 +88,32 @@ fn a_name_no_entry_can_allow_is_refused_before_it_is_resolved() {
     );
 }
 
+/// Catches a final dot taken for another host (§3 item 1: `nothing.invalid.` names the same host
+/// as `nothing.invalid`, in an entry and in a block's `Host`). A runtime that compared the names as
+/// written would refuse each pair with `NotAllowed`; as the entry allows the name, the runtime asks
+/// the resolver, and a name under `.invalid` never resolves (RFC 6761), so the attempt fails with
+/// `CannotResolve` and §7's text, `cannot resolve <host>` with the block's `Host`.
+#[test]
+fn a_final_dot_names_the_same_host_in_an_entry_and_in_host() {
+    for (listed, host) in [
+        ("nothing.invalid", "nothing.invalid."),
+        ("nothing.invalid.", "nothing.invalid"),
+    ] {
+        let mut plc = Plc::new(&[format!("{listed}:2000")]);
+        plc.set("host", Value::String(SmolStr::new(host)));
+        plc.set("port", Value::UInt(2000));
+        plc.set("enable", Value::Bool(true));
+        assert_eq!(
+            plc.failure(),
+            (
+                ("CannotResolve".to_string(), 2),
+                format!("cannot resolve {host}")
+            ),
+            "entry {listed}, Host {host}"
+        );
+    }
+}
+
 /// Catches a network entry that allows its own broadcast address, or a refusal worded otherwise
 /// than §7 gives it (§3 item 1): `127.0.0.0/24` has 256 addresses, its last one `127.0.0.255`.
 #[test]
