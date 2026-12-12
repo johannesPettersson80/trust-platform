@@ -86,37 +86,38 @@ pub(super) fn control_response_error(
     }
 }
 
+/// Writes the setting that the console changed into the project's `runtime.toml` under `root`:
+/// `value` at `key`, a dotted name such as `resource.cycle_interval_ms`, with every other line and
+/// comment kept (specification 11, the `trust-runtime ui` console). A file that the runtime would
+/// not load is not written.
 pub(super) fn update_runtime_toml(root: &Path, key: &str, value: &str) -> anyhow::Result<()> {
     let path = root.join("runtime.toml");
     let text = fs::read_to_string(&path)?;
-    let mut doc: toml::Value = text.parse()?;
-    set_toml_value(&mut doc, key, value)?;
-    let output = toml::to_string_pretty(&doc)?;
+    let output = runtime_toml_with_setting(&text, key, value)?;
     crate::config::validate_runtime_toml_text(&output)
         .map_err(|err| anyhow::anyhow!(err.to_string()))?;
     fs::write(&path, output)?;
     Ok(())
 }
 
-pub(super) fn set_toml_value(doc: &mut toml::Value, key: &str, value: &str) -> anyhow::Result<()> {
-    let mut parts = key.split('.').peekable();
-    let mut current = doc;
-    while let Some(part) = parts.next() {
-        if parts.peek().is_none() {
-            *current
-                .as_table_mut()
-                .ok_or_else(|| anyhow::anyhow!("invalid toml path"))?
-                .entry(part)
-                .or_insert(toml::Value::String(value.to_string())) = parse_toml_value(value);
-            return Ok(());
-        }
-        current = current
-            .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!("invalid toml path"))?
-            .entry(part)
-            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-    }
-    Ok(())
+/// `text` with `value` at the dotted `key`, as `edit_runtime_toml_keys` writes a key: every other
+/// line and comment stays, a replaced value keeps the comment after it, and a missing table is
+/// created. `value` is a Boolean or a whole number where it reads as one, and otherwise text.
+pub(super) fn runtime_toml_with_setting(
+    text: &str,
+    key: &str,
+    value: &str,
+) -> anyhow::Result<String> {
+    let (section, key) = key
+        .rsplit_once('.')
+        .ok_or_else(|| anyhow::anyhow!("invalid toml path: {key} names no table"))?;
+    let setting = crate::config::RuntimeTomlValue {
+        section: section.to_owned(),
+        key: key.to_owned(),
+        value: serde_json::to_value(parse_toml_value(value))?,
+    };
+    crate::config::edit_runtime_toml_keys(text, &[setting], &[])
+        .map_err(|err| anyhow::anyhow!(err.to_string()))
 }
 
 pub(super) fn parse_toml_value(value: &str) -> toml::Value {

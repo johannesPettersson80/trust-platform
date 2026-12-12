@@ -4770,6 +4770,14 @@ address that no listener serves never passes for the web interface's URL. The
 settings menu's `Web listen` entry keeps the configured value, which is the one
 it changes.
 
+A setting that the settings menu changes is also written into the project's
+`runtime.toml`, at its key, as `POST /api/ide/runtime-toml/edit` writes a key
+("Unified Web IDE hardware and settings interaction contract"): every other
+line and comment stays, a replaced value keeps the comment after it, and a
+missing table is created. A result that the runtime would not load as
+`runtime.toml` is not written, and the menu reports that the setting was not
+persisted.
+
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
 panel names all select the built-in layout. Recognized layout names are
@@ -8000,7 +8008,10 @@ identifier before and after rollback.
 ##### 6.8.3 Managed local fleet scaffolding
 
 `trust-runtime fleet runtime add` creates one managed local runtime project
-beneath the selected fleet root and registers it in `fleet.toml`. Runtime names
+beneath the selected fleet root and registers it in `fleet.toml`: its
+`[[runtime]]` entry goes after the last entry, and every other line, entry and
+comment of the file stays as it is written. Without a `fleet.toml`, the command
+writes one. Runtime names
 use the CLI's portable name alphabet and must be unique in a manifest; hand-edited
 manifests are subject to the same validation before list or lifecycle actions.
 Generated entries use the portable runtime name as a relative project path
