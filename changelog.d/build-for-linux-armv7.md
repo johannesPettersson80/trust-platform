@@ -8,7 +8,7 @@
 
 ### Changed
 
-- The toolchain bundle is about 18 MB larger, as it carries the ARMv7 target: the download is about
-  185 to 240 MB and the installed toolchain about 605 to 740 MB, depending on your computer. The
-  sizes that `trust-runtime` gives before it installs the toolchain are now measured; they said 195
-  to 225 MB and 680 MB.
+- The toolchain bundle is about 18 MB larger, as it carries the ARMv7 target. The sizes that
+  `trust-runtime` gives before it installs the toolchain are now measured: the download is about 185
+  to 285 MB and the installed toolchain about 605 to 835 MB, depending on your computer; they said
+  195 to 225 MB and 680 MB.

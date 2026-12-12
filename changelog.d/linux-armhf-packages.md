@@ -8,9 +8,9 @@
 
 ### Changed
 
-- The toolchain bundle of Linux ARMv7 is the largest, as rustup's ARMv7 compiler links LLVM twice:
-  the download is now about 185 to 285 MB and the installed toolchain about 605 to 835 MB,
-  depending on your computer, as `trust-runtime` says before it installs the toolchain.
+- The toolchain bundle of Linux ARMv7 is the largest, about 282 MB to download and 831 MB installed,
+  as rustup's ARMv7 compiler links LLVM twice; the other platforms' bundles are about 185 to 240 MB
+  and 605 to 740 MB.
 - `trust-runtime toolchain bundle` refuses a toolchain folder whose compiler is for another
   platform's computers, naming both, rather than writing a bundle that cannot run where it is
   installed (specification 44 §4.6).
