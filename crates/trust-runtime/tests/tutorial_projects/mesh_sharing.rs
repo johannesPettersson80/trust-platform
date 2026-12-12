@@ -404,3 +404,81 @@ fn tutorial_15_a_misspelt_name_is_warned_of_by_validate_and_as_the_runtime_start
         "validate warns as the runtime did"
     );
 }
+
+#[test]
+fn tutorial_15_a_restart_checks_the_program_it_loads_against_the_names_of_the_running_mesh() {
+    // examples/tutorials/15_multi_plc_discovery_mesh/README.md, the fifth Try-it (specification
+    // 11, "A mesh name that takes nothing is warned about"; specification 34, STATE-08). PLC-A
+    // starts with its subscription writing into P1.RemoteLamp, which its program declares, and
+    // warns of nothing. Its program is changed to declare RemoteLight in its place and built
+    // again, and its runtime.toml's subscription is changed to match. A `restart` after a
+    // `shutdown` loads the new program, while the mesh keeps the subscription it read as the
+    // runtime started: the restart logs one mesh_name_unmatched, `P1.RemoteLamp names no member`,
+    // and runs the new program. Catches a check made at the launch alone, which passed the name
+    // over (until 12 December 2026), a check against the reloaded runtime.toml, which the running
+    // mesh does not read, and a README that shows other words than the runtime's.
+    let reloaded = serde_json::json!({
+        "event_id": "TRUST-RT-MESH-NAME-001",
+        "setting": "subscribe",
+        "subscription": "PlcB:P1.LampOut",
+        "name": "P1.RemoteLamp",
+        "reason": "P1.RemoteLamp names no member",
+    });
+    let readme = std::fs::read_to_string(
+        repo_root().join("examples/tutorials/15_multi_plc_discovery_mesh/README.md"),
+    )
+    .expect("tutorial 15's README");
+    for shown in [
+        "trust-runtime ctl --project /tmp/trust-plc-a shutdown",
+        "trust-runtime ctl --project /tmp/trust-plc-a restart cold",
+        "{\"data\":{\"event_id\":\"TRUST-RT-MESH-NAME-001\",\"name\":\"P1.RemoteLamp\",\
+         \"reason\":\"P1.RemoteLamp names no member\",\"setting\":\"subscribe\",\
+         \"subscription\":\"PlcB:P1.LampOut\"},\"event\":\"mesh_name_unmatched\"",
+    ] {
+        assert!(readme.contains(shown), "the README shows `{shown}`");
+    }
+    let plc_b = ExampleRuntime::written("tutorial-15-try-reload-b", plc_files('b'))
+        .reserve_mesh_port()
+        .start();
+    let plc_a = ExampleRuntime::written("tutorial-15-try-reload-a", plc_files('a'))
+        .edit_source(
+            "runtime.toml",
+            "connect = [\"127.0.0.1:5212\"]",
+            connect_to(&plc_b),
+        )
+        .start();
+    plc_a.wait_until(STEP, "PLC-A logs PlcB joining", || {
+        logged_for(&plc_a, "mesh_peer_joined", "PlcB")
+    });
+    assert_eq!(
+        logged(&plc_a, "mesh_name_unmatched"),
+        Vec::<serde_json::Value>::new(),
+        "PLC-A's program declares RemoteLamp"
+    );
+
+    plc_a.edit_source("src/Main.st", "RemoteLamp : BOOL;", "RemoteLight : BOOL;");
+    plc_a.edit_source(
+        "runtime.toml",
+        "\"PlcB:P1.LampOut\" = \"P1.RemoteLamp\"",
+        "\"PlcB:P1.LampOut\" = \"P1.RemoteLight\"",
+    );
+    plc_a.build();
+    plc_a.ctl_ok(&["shutdown"]);
+    plc_a.wait_until(STEP, "the stopped state", || {
+        plc_a.status().state == "stopped"
+    });
+    plc_a.ctl_ok(&["restart", "cold"]);
+    plc_a.wait_until(STEP, "the reloaded program's start", || {
+        plc_a.status().state == "running"
+    });
+    assert_eq!(
+        variable(&plc_a, "P1.RemoteLight"),
+        "false",
+        "the restart runs the program built again"
+    );
+    assert_eq!(
+        logged(&plc_a, "mesh_name_unmatched"),
+        vec![reloaded],
+        "the restart warns of the name that the running mesh writes into"
+    );
+}

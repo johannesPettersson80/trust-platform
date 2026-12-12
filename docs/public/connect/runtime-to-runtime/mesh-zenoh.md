@@ -59,9 +59,12 @@ and a `subscribe` value that names a constant are underlined
 
 A name that takes nothing publishes nothing, or takes no sample: one that names
 no variable, most often a misspelt one, an instance, which holds no value of its
-own, and, for `subscribe`, a constant. The runtime warns of each such name once,
-as it starts, with the event `mesh_name_unmatched`, and `trust-runtime validate`
-prints a `warning:` line for it before `Project ok`, such as
+own, and, for `subscribe`, a constant. The runtime warns of each such name with
+the event `mesh_name_unmatched` each time it starts its program: as it starts,
+and again when a `restart` loads the program again. The mesh reads its names
+from `runtime.toml` only as the runtime starts, so a restart checks those names
+against the program that it loads. `trust-runtime validate` prints a `warning:`
+line for each such name before `Project ok`, such as
 `warning: [runtime.mesh] subscribe "PlcB:P1.LampOut" = "P1.RemoteLmp" takes no sample: P1.RemoteLmp names no member`.
 The project still starts.
 
@@ -102,5 +105,5 @@ Mesh is not the HardRT path.
 
 Published names may also select a nested program or equipment member, such as
 `Main.Tank.Level`, or an array element such as `Main.Levels[2]`. Only the named values are
-included; missing members and out-of-bounds elements are omitted, and warned of as the runtime
-starts. Identifiers match without case sensitivity. This does not by itself enable HMI remote writes.
+included; missing members and out-of-bounds elements are omitted, and warned of each time the
+runtime starts its program. Identifiers match without case sensitivity. This does not by itself enable HMI remote writes.

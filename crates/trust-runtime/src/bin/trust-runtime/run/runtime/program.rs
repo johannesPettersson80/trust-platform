@@ -17,6 +17,10 @@ struct ProgramWiring {
     /// The runtime's log, whose level is the live `log.level` once the settings exist, as every
     /// clone's is, so that a reload's warnings follow `config.set` too.
     logger: RuntimeLogger,
+    /// The mesh settings of the launch's bundle, which the process's mesh runs with: a reload does
+    /// not start the mesh again, so each start checks its program against these (specification 11,
+    /// "A mesh name that takes nothing is warned about").
+    mesh: Option<trust_runtime::config::MeshConfig>,
 }
 
 /// The cycle interval of a bundle's program, and the computer's default for a launch without one.
@@ -82,6 +86,11 @@ fn start_program(
     }));
     // A warm start takes the retained values of the retain file (specification 44 §11).
     program.restart_with_retain_store(restart_mode)?;
+    // Each start, a reload's too, warns of the running mesh's names that the program does not have
+    // (specification 11, "A mesh name that takes nothing is warned about").
+    if let Some(mesh) = &wiring.mesh {
+        log_unmatched_mesh_names(mesh, program, &wiring.logger);
+    }
     Ok(())
 }
 

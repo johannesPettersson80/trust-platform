@@ -83,6 +83,7 @@ pub fn run_runtime(
         traces: traces.clone(),
         runtime_id: runtime_identity.as_ref().map(|identity| identity.id.clone()),
         logger: logger.clone(),
+        mesh: bundle.as_ref().map(|bundle| bundle.runtime.mesh.clone()),
     };
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -108,10 +109,6 @@ pub fn run_runtime(
     }
 
     start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?;
-    // The mesh names that take nothing, from the program as it starts (specification 11).
-    if let Some(bundle) = &bundle {
-        log_unmatched_mesh_names(&bundle.runtime.mesh, &runtime, &logger);
-    }
     let mut openot_persistence = bundle
         .as_ref()
         .map(start_openot_persistence_service)

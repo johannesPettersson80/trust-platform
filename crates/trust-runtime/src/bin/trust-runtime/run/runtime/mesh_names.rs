@@ -2,8 +2,9 @@
 // nothing is warned about").
 
 /// Logs the warning `mesh_name_unmatched` for each name of the enabled mesh `mesh`'s `publish` and
-/// `subscribe` that takes nothing in `program`, read once as the program starts: its image, which
-/// the names are resolved through, stays as it is while the runtime runs.
+/// `subscribe` that takes nothing in `program`, read as the program starts: its image, which the
+/// names are resolved through, stays as it is until a reload starts another program, which is
+/// checked as it starts.
 fn log_unmatched_mesh_names(
     mesh: &trust_runtime::config::MeshConfig,
     program: &trust_runtime::CompiledRuntime,

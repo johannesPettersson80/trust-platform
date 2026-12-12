@@ -9540,7 +9540,8 @@ Rules:
   variable that the symbol table names, a global or a program instance's own variable, so a sample
   for a member or an element was refused at each arrival, and one for a constant overwrote it.)
 - **A mesh name that takes nothing is warned about.** When `[runtime.mesh]` is enabled, the
-  runtime reads its program's names once at its start and logs, at its live log level, the warning
+  runtime reads its program's names at each start of the program, a `restart` that loads the
+  program again among them (specification 34, STATE-08), and logs, at its live log level, the warning
   event `mesh_name_unmatched` (`TRUST-RT-MESH-NAME-001`) once for each text of `publish` that names
   no value it can publish, and once for each entry of `subscribe` whose value names nothing that a
   sample can be written to. A `publish` text takes nothing when it names no variable, member or
@@ -9550,8 +9551,11 @@ Rules:
   local name as the file writes it; and `reason`, the words in which a path is refused
   (specification 44 §13.3): `Speedd names no variable`, `Main.Tank.Lvl names no member`,
   `Main.Levels[4] is not an element of an array`, `Main.P101 is an instance, which holds no
-  value`, `Main.Limit is a constant`. The runtime runs on: it publishes nothing for such a text and
-  writes no sample into such a value. `trust-runtime validate` finds the same names before a start:
+  value`, `Main.Limit is a constant`. The names are those of the mesh as the process runs it: the
+  mesh starts with the process and a restart that loads the program again does not read
+  `[runtime.mesh]` again, so such a restart warns of the running mesh's names that the new program
+  does not have. The runtime runs on: it publishes nothing for such a text and writes no sample
+  into such a value. `trust-runtime validate` finds the same names before a start:
   for a project whose mesh is enabled with a `publish` or `subscribe` entry it loads the program,
   prints a `warning:` line for each before `Project ok`, after the OPC UA patterns, written
   ``warning: [runtime.mesh] publish "Speedd" publishes nothing: Speedd names no variable`` and

@@ -319,6 +319,25 @@ only between the PLCs.
   PLC-B's `publish` is checked the same way: with `publish = ["P1.LampOt"]` it warns
   `warning: [runtime.mesh] publish "P1.LampOt" publishes nothing: P1.LampOt names no member`.
   Change the names back.
+- Rename the variable while PLC-A runs. In PLC-A's `src/Main.st`, declare `RemoteLight` in place
+  of `RemoteLamp`, change `"P1.RemoteLamp"` to `"P1.RemoteLight"` in its `runtime.toml`, and build
+  it again with `trust-runtime build --project /tmp/trust-plc-a --sources src`. Then stop its
+  program and start it again without ending the runtime:
+
+  ```bash
+  trust-runtime ctl --project /tmp/trust-plc-a shutdown
+  trust-runtime ctl --project /tmp/trust-plc-a restart cold
+  ```
+
+  The restart runs the new program, but the mesh keeps the names that it read from `runtime.toml`
+  as the runtime started, so PLC-A warns that its subscription still writes into `P1.RemoteLamp`:
+
+  ```text
+  {"data":{"event_id":"TRUST-RT-MESH-NAME-001","name":"P1.RemoteLamp","reason":"P1.RemoteLamp names no member","setting":"subscribe","subscription":"PlcB:P1.LampOut"},"event":"mesh_name_unmatched","level":"warn","ts":1797108051502}
+  ```
+
+  End PLC-A with Ctrl+C and start it again for its mesh to take `P1.RemoteLight`. Change the
+  names back.
 
 ## Reference
 
