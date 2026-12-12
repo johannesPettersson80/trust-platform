@@ -46,6 +46,17 @@ a subscription names the publisher by its `[resource] name` (here `PlcB`) and a
 path it publishes. An endpoint is `host:port` or a Zenoh locator such as
 `tcp/host:port`.
 
+Each `publish` entry and each `subscribe` value names a variable as the runtime
+names it: a global by its name, a program instance's variable by the instance's
+name and its own (`P1.LampOut`), a member below one (`P1.Tank.Level`) or an
+array element (`P1.Levels[2]`). A variable's name alone names the variable of
+the one program instance that declares it, where no global has the name. A
+subscription writes each sample into its variable between scans, as a write
+from a tool does: a sample for a constant is refused with a `write_rejected`
+event, and the constant keeps its value. In VS Code, a name that names nothing
+and a `subscribe` value that names a constant are underlined
+([Editing them in VS Code](../../reference/config/index.md#editing-them-in-vs-code)).
+
 A runtime's mesh keys are under its site (`[runtime.cloud] site`, see
 [Runtime Cloud Profiles](../../reference/config/runtime-cloud.md#sites-and-runtime-ids)). A
 subscription names a publisher of its own site by its resource name, as above, and a publisher of

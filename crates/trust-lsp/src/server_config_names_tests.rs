@@ -24,6 +24,10 @@ END_VAR
 VAR_TEMP
     Scratch : INT;
 END_VAR
+VAR CONSTANT
+    Limit : INT := 5;
+    Bounds : ARRAY[1..2] OF INT := [1, 2];
+END_VAR
 END_PROGRAM
 ";
 
@@ -77,6 +81,7 @@ publish = [\"Main.Tank.Level\", \"Speed\", \"Main.Sped\", \"Main.Levels[2]\", \"
 [runtime.mesh.subscribe]
 \"Plant-1:TempA\" = \"TempA\"
 \"Plant-1:Levels\" = \"Main.Levels[2]\"
+\"Plant-1:Limit\" = \"Main.Limit\"
 ";
 
 const IO_TOML: &str = "\
@@ -294,9 +299,12 @@ async fn a_published_names_hover_is_its_declarations() {
 }
 
 /// Go to Definition goes from each setting's name to the declaration of what it names, as the
-/// setting names it: a variable's name alone in the mesh, an array's element to its array, the OPC
-/// UA client's `global.`, a global in its namespace, and an MQTT tag by its instance's name.
-/// Catches a name resolved by another setting's rule, the `global.` read as a namespace, a
+/// setting names it: a variable's name alone in the mesh, an array's element to its array, in
+/// `publish` and in `subscribe` (specification 11, "Data sharing"), a constant in `subscribe`,
+/// which is underlined but still names its declaration (specification 25 §12.6), the OPC UA
+/// client's `global.`, a global in its namespace, and an MQTT tag by its instance's name. Catches
+/// a name resolved by another setting's rule, a `subscribe` element refused as before 12 December
+/// 2026, a constant's link dropped with its underline, the `global.` read as a namespace, a
 /// namespace's global left out, and a path that names nothing going to its first part.
 #[tokio::test]
 async fn each_settings_name_goes_to_its_declaration() {
@@ -324,9 +332,30 @@ async fn each_settings_name_goes_to_its_declaration() {
         go("runtime.toml", RUNTIME_TOML, "\"Main.Sped\"", "Sped").await,
         None
     );
+    let levels = declared(&uri_of, "src/Main.st", MAIN, "Levels : ARRAY", "Levels");
     assert_eq!(
-        go("runtime.toml", RUNTIME_TOML, "\"Main.Levels[2]\"", "Levels").await,
-        declared(&uri_of, "src/Main.st", MAIN, "Levels : ARRAY", "Levels")
+        go(
+            "runtime.toml",
+            RUNTIME_TOML,
+            ", \"Main.Levels[2]\"",
+            "Levels"
+        )
+        .await,
+        levels
+    );
+    assert_eq!(
+        go(
+            "runtime.toml",
+            RUNTIME_TOML,
+            "= \"Main.Levels[2]\"",
+            "Levels"
+        )
+        .await,
+        levels
+    );
+    assert_eq!(
+        go("runtime.toml", RUNTIME_TOML, "= \"Main.Limit\"", "Limit").await,
+        declared(&uri_of, "src/Main.st", MAIN, "Limit : INT", "Limit")
     );
     assert_eq!(
         go("ads.toml", ADS_TOML, "\"Utility.Pressure\"", "Pressure").await,
@@ -357,10 +386,10 @@ async fn each_settings_name_goes_to_its_declaration() {
 /// A name that names a variable, but not as its setting names one, goes nowhere: an MQTT tag
 /// without its instance's name (specification 32 §5), or naming a global or a member; an ADS
 /// point's `var` that names a program's variable, alone or by its instance, and not a global; a
-/// `subscribe` value that names an array's element; a `publish` text that names a namespace; a
-/// variable's name alone that two program instances declare; and the other runtime's name before a
-/// `subscribe` value. Catches every setting read as a path, as the mesh reads it, a setting's rule
-/// left unchecked once its name resolves, and a name alone given to the first of two instances.
+/// `publish` text that names a namespace; a variable's name alone that two program instances
+/// declare; and the other runtime's name before a `subscribe` value. Catches every setting read as
+/// a path, as the mesh reads it, a setting's rule left unchecked once its name resolves, and a
+/// name alone given to the first of two instances.
 #[tokio::test]
 async fn a_name_that_its_setting_does_not_take_goes_nowhere() {
     let (server, uri_of) = project().await;
@@ -377,12 +406,6 @@ async fn a_name_that_its_setting_does_not_take_goes_nowhere() {
         ("io.toml", IO_TOML, "tag = \"TempA\"", "TempA"),
         ("io.toml", IO_TOML, "tag = \"Main.Tank.Level\"", "Level"),
         ("ads.toml", ADS_TOML, "var = \"Main.Speed\"", "Speed"),
-        (
-            "runtime.toml",
-            RUNTIME_TOML,
-            "= \"Main.Levels[2]\"",
-            "Levels",
-        ),
         ("runtime.toml", RUNTIME_TOML, "\"Utility\"", "Utility"),
         ("runtime.toml", RUNTIME_TOML, "\"Mode\"", "Mode"),
     ] {

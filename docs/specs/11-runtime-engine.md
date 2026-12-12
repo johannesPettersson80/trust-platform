@@ -9526,7 +9526,17 @@ Rules:
   runtime name, or an mDNS instance name whose final `-<runtime-name>` suffix
   identifies that runtime. It removes only the matching entry.
 - **Remote access** supports manual add and invite/QR pairing only.
-- **Data sharing** is explicit (publish/subscribe mapping only).
+- **Data sharing** is explicit (publish/subscribe mapping only). A text of `publish` names the
+  variable, member or array element whose value the runtime publishes, and a value of `subscribe`
+  the variable, member or array element that each sample writes between two scans, as a write
+  resolves a path (specification 44 §13.3): a global, a program instance's variable or a path
+  below it, or a variable's name alone where exactly one program instance declares it and no global
+  has the name, compared without case. A sample is written as a variable mutation is: a constant,
+  a member or an element of one, an instance, which holds no value of its own, and a value that
+  the target's declared type cannot take are refused with a `write_rejected` event, and the target
+  keeps its value. (Until 12 December 2026, checklist G648, a sample wrote only a variable that the
+  symbol table names, a global or a program instance's own variable, so a sample for a member or an
+  element was refused at each arrival, and one for a constant overwrote it.)
 - **Mesh endpoints.** A `[runtime.mesh]` `listen` or `connect` entry is `host:port`, the URL form
   `tcp://host:port` or `tls://host:port` that a control endpoint also takes, or a Zenoh locator
   `tcp/host:port` or `tls/host:port`; with `tls = true` a `tcp` endpoint becomes `tls`. A

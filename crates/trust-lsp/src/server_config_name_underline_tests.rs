@@ -23,6 +23,8 @@ publish = [\"Main.Tank.Level\", \"Speed\", \"Speedd\", \"Mode\", \"Main.Levels[4
 [runtime.mesh.subscribe]
 \"Plant-1:TempA\" = \"TempA\"
 \"Plant-1:Levels\" = \"Main.Levels[2]\"
+\"Plant-1:Limit\" = \"Main.Limit\"
+\"Plant-1:Bounds\" = \"Main.Bounds[1]\"
 ";
 
 const IO_TOML: &str = "\
@@ -121,6 +123,17 @@ fn warning(text: &str, name: &str, message: &str) -> Underline {
     )
 }
 
+/// The underline of the `subscribe` value `name` of `text`, written there in quotes, for which the
+/// runtime refuses each sample: a warning, whose message says so in place of the name left out.
+fn sample_refused(text: &str, name: &str, message: &str) -> Underline {
+    let quoted = format!("\"{name}\"");
+    (
+        message.to_owned(),
+        DiagnosticSeverity::WARNING,
+        range(text, &quoted, name),
+    )
+}
+
 /// The underlines among `diagnostics`, each from truST.
 fn underlines(diagnostics: &[Diagnostic]) -> Vec<Underline> {
     diagnostics
@@ -161,12 +174,16 @@ async fn pulled(server: &StLanguageServer, uri: Url) -> Vec<Diagnostic> {
 
 /// Each name that names no variable as its setting names one is underlined with the message and
 /// severity of specification 25 §12.6: errors for an MQTT tag and a point's `var`, warnings for
-/// the mesh's names, and the runtime's refusal of the file's text beside them. Catches a name
-/// left without its underline, a warning where the runtime refuses to start or an error where it
-/// runs, a message that names the wrong part, a tag without its program instance not told its full
-/// name, or told one that two instances declare, a namespace's global named by its name alone, a
-/// temporary taken for a variable, an instance taken for a value, an empty text underlined, and an
-/// underline in place of the runtime's refusal.
+/// the mesh's names, among them a `subscribe` value that names a constant or an element of one,
+/// for which the runtime refuses each sample, and the runtime's refusal of the file's text beside
+/// them; a `subscribe` value that names an array element is not underlined (specification 11,
+/// "Data sharing"). Catches a name left without its underline, a warning where the runtime refuses
+/// to start or an error where it runs, a message that names the wrong part, a tag without its
+/// program instance not told its full name, or told one that two instances declare, a namespace's
+/// global named by its name alone, a temporary taken for a variable, an instance taken for a value,
+/// a constant or a constant's element taken for a variable that a sample writes, an element of
+/// `subscribe` underlined as before 12 December 2026, an empty text underlined, and an underline
+/// in place of the runtime's refusal.
 #[tokio::test]
 async fn each_name_that_names_no_variable_as_its_setting_names_one_is_underlined() {
     let server = StLanguageServer::new(test_client());
@@ -296,10 +313,15 @@ async fn each_name_that_names_no_variable_as_its_setting_names_one_is_underlined
                 "Main",
                 "`Main` is an instance of `MainProgram`, which holds no value of its own."
             ),
-            warning(
+            sample_refused(
                 RUNTIME_TOML,
-                "Main.Levels[2]",
-                "`Main.Levels[2]` is an array element; `subscribe` names a variable or a member."
+                "Main.Limit",
+                "`Main.Limit` is a constant: the runtime refuses each sample for it."
+            ),
+            sample_refused(
+                RUNTIME_TOML,
+                "Main.Bounds[1]",
+                "`Main.Bounds[1]` is a constant: the runtime refuses each sample for it."
             ),
         ]
     );

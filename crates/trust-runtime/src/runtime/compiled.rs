@@ -1097,17 +1097,13 @@ impl CompiledRuntime {
         self.with_program_view(|program| crate::mesh::published_values(program, names))
     }
 
-    /// Writes each of `updates` into the variable its name names, between scans, as a mesh sample
-    /// arrives; a write the program refuses is reported as `write_rejected`.
+    /// Writes each of `updates` into the variable, member or element its name names, between
+    /// scans, as a mesh sample arrives, as [`Self::write_variable`] writes it (specification 11,
+    /// "Data sharing"): a constant, an instance and a value the target cannot take are refused,
+    /// and each refusal is reported as `write_rejected`.
     pub fn apply_mesh_updates(&mut self, updates: &indexmap::IndexMap<SmolStr, Value>) {
         for (name, value) in updates {
-            let program = self.cycle.program_mut();
-            let symbol = program.image().find_variable(name);
-            let result = match symbol {
-                Ok(symbol) => program.write_symbol(symbol, value),
-                Err(_) => Err(RuntimeError::UndefinedVariable(name.clone())),
-            };
-            match result {
+            match self.write_variable(name, value) {
                 // A recording keeps the mesh's write as the next cycle's change (specification 48
                 // RU-59).
                 Ok(()) => self.record_written(
