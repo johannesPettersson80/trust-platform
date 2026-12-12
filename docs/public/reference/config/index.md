@@ -31,6 +31,26 @@ a package's setting is named below the name that you give the package, such as `
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
 
+A setting that names a variable of your program links the name to the variable's declaration: hover over the name to
+see what hovering the declaration in its Structured Text source shows, and Go to Definition (`F12`) opens the source at
+the declaration. These are the names of the mesh's `publish` and the values of its `subscribe` in `runtime.toml`, the
+`tag` of each mapping of an `mqtt` driver in `io.toml`, and the `var` of each point in `opcua_client.toml` and
+`ads.toml`. Each is read as the runtime reads its setting:
+
+- an MQTT `tag` names a program instance and its variable: in the example `communication/mqtt_traffic_light`,
+  `MainInstance.Green` names `Green` of the program that `config.st` runs as `PROGRAM MainInstance WITH MainTask :
+  TrafficLight;`;
+- a point's `var` names a global variable: in the example `communication/ads_line1`, `line1_temp` names the global
+  that `trust-runtime ads import-symbols` wrote to `src/generated/ads_generated.st`. In `opcua_client.toml` it may
+  also begin with `global.`;
+- in the mesh, a name may go below a variable to a member or an array element, `Main.Tank.Level` or
+  `Main.Levels[2]` (an element goes to its array), and a variable's name alone, `Speed`, names the variable of the one
+  program instance that declares it, where no global has the name. The name before a `subscribe` value, such as
+  `"Plant-1:TempA"`, is the other runtime's, and links to nothing.
+
+A program instance has the name that the configuration gives it; in a project without a configuration, each program
+runs under its own name. A name that names nothing in your program has no variable's hover and goes nowhere.
+
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:
 

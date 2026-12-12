@@ -1,0 +1,252 @@
+//! Specification 25 §12.6: a path that a configuration file writes names the variables of the
+//! program as the runtime names them (specification 10 §11.1.2 and §11.1.3). Each expected
+//! declaration is the place in the sources below where the variable, member or instance is
+//! declared, found by hand.
+
+use trust_hir::db::{FileId, SourceDatabase};
+use trust_hir::Database;
+use trust_ide::variable_paths::{Named, PathStep, ProgramPaths};
+use PathStep::{Index, Name};
+
+const TYPES: &str = "\
+TYPE
+    TankData : STRUCT
+        Level : REAL;
+        Limits : ARRAY[1..2] OF REAL;
+    END_STRUCT;
+END_TYPE
+
+FUNCTION_BLOCK Pump
+VAR_OUTPUT
+    Running : BOOL;
+END_VAR
+VAR_TEMP
+    Scratch : INT;
+END_VAR
+END_FUNCTION_BLOCK
+";
+
+const PROGRAMS: &str = "\
+PROGRAM MainProgram
+VAR
+    Speed : REAL;
+    P101 : Pump;
+    Tank : TankData;
+    Levels : ARRAY[1..3] OF REAL;
+END_VAR
+END_PROGRAM
+";
+
+const SPARE: &str = "\
+PROGRAM Spare
+VAR
+    Idle : BOOL;
+END_VAR
+END_PROGRAM
+";
+
+const CONFIGURATION: &str = "\
+CONFIGURATION Plant
+VAR_GLOBAL
+    TempA : REAL;
+END_VAR
+RESOURCE Cpu ON PLC
+    TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
+    PROGRAM Main WITH Fast : MainProgram;
+END_RESOURCE
+END_CONFIGURATION
+";
+
+/// A project whose configuration runs `MainProgram` as `Main`.
+const CONFIGURED: &[&str] = &[TYPES, PROGRAMS, CONFIGURATION];
+
+/// A project without a configuration, whose every program runs under its own name.
+const UNCONFIGURED: &[&str] = &[TYPES, PROGRAMS, SPARE];
+
+/// What a step of a path names, and the number of the source, the first byte and the text of its
+/// declaration.
+type Part = (Named, usize, usize, String);
+
+/// The program of a project of `sources`, each a source of its own.
+struct Project {
+    db: Database,
+    sources: &'static [&'static str],
+}
+
+impl Project {
+    fn new(sources: &'static [&'static str]) -> Self {
+        let mut db = Database::new();
+        for (index, source) in sources.iter().enumerate() {
+            db.set_source_text(FileId(index as u32), (*source).to_string());
+        }
+        Self { db, sources }
+    }
+
+    /// What each step of `steps` names, seen from the source of the programs.
+    fn resolved(&self, steps: &[PathStep<'_>]) -> Option<Vec<Part>> {
+        let parts = ProgramPaths::new(&self.db, FileId(1)).resolve(steps)?;
+        Some(
+            parts
+                .into_iter()
+                .map(|part| {
+                    let file = part.declaration.file_id.0 as usize;
+                    let start = usize::from(part.declaration.range.start());
+                    let end = usize::from(part.declaration.range.end());
+                    let text = self.sources[file][start..end].to_string();
+                    (part.named, file, start, text)
+                })
+                .collect(),
+        )
+    }
+
+    /// The names of the program instances, seen from the source of the types, in order of name.
+    fn instances(&self) -> Vec<String> {
+        let paths = ProgramPaths::new(&self.db, FileId(0));
+        let mut names: Vec<String> = paths
+            .program_instances()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// What `named` names, declared where `name` starts in the first place that `marker` starts
+    /// in source `file`.
+    fn at(&self, named: Named, file: usize, marker: &str, name: &str) -> Part {
+        let start = self.sources[file]
+            .find(marker)
+            .unwrap_or_else(|| panic!("`{marker}` in source {file}"))
+            + marker.find(name).expect("the name in its marker");
+        (named, file, start, name.to_string())
+    }
+}
+
+/// A global is named by its name, in any case, and a program's variable is no global. Catches a
+/// global left out of the roots, as one that a configuration declares, a name compared with its
+/// case, and a program's variable named as a global.
+#[test]
+fn a_global_is_named_by_its_name_in_any_case() {
+    let project = Project::new(CONFIGURED);
+    let temp_a = project.at(Named::Global, 2, "TempA : REAL", "TempA");
+    assert_eq!(
+        project.resolved(&[Name("TempA")]),
+        Some(vec![temp_a.clone()])
+    );
+    assert_eq!(project.resolved(&[Name("tempa")]), Some(vec![temp_a]));
+    assert_eq!(project.resolved(&[Name("Speed")]), None);
+}
+
+/// A configured program instance is named by the name that the configuration gives it, and its own
+/// variables below it. Catches the instance's declaration not found, and the program's own variable
+/// named as a member of another instance.
+#[test]
+fn a_configured_instance_names_its_programs_variables() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Speed")]),
+        Some(vec![
+            project.at(Named::Instance, 2, "PROGRAM Main WITH", "Main"),
+            project.at(Named::ProgramVariable, 1, "Speed : REAL", "Speed"),
+        ])
+    );
+}
+
+/// With a configuration, the program instances are those that it names, and a program is not
+/// named by its own name; without one, each program runs under its own name (specification 10
+/// §11.1.3). Catches a configured program named by its own name, which names no instance that
+/// runs, and a program of a project without a configuration left unnamed.
+#[test]
+fn a_program_runs_under_its_configured_name_or_without_a_configuration_its_own() {
+    let configured = Project::new(CONFIGURED);
+    assert_eq!(configured.instances(), ["Main"]);
+    assert_eq!(
+        configured.resolved(&[Name("MainProgram"), Name("Speed")]),
+        None
+    );
+    let unconfigured = Project::new(UNCONFIGURED);
+    assert_eq!(unconfigured.instances(), ["MainProgram", "Spare"]);
+    assert_eq!(
+        unconfigured.resolved(&[Name("MainProgram"), Name("Speed")]),
+        Some(vec![
+            unconfigured.at(Named::Instance, 1, "PROGRAM MainProgram", "MainProgram"),
+            unconfigured.at(Named::ProgramVariable, 1, "Speed : REAL", "Speed"),
+        ])
+    );
+    assert_eq!(
+        unconfigured.resolved(&[Name("Spare"), Name("Idle")]),
+        Some(vec![
+            unconfigured.at(Named::Instance, 2, "PROGRAM Spare", "Spare"),
+            unconfigured.at(Named::ProgramVariable, 2, "Idle : BOOL", "Idle"),
+        ])
+    );
+}
+
+/// A member of a function block's instance follows its instance's name, and a temporary, which the
+/// instance does not hold, names nothing. Catches the member looked up in the program instead of
+/// the block, and a temporary named as a member.
+#[test]
+fn a_function_block_members_path_names_the_member() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("P101"), Name("Running")]),
+        Some(vec![
+            project.at(Named::Instance, 2, "PROGRAM Main WITH", "Main"),
+            project.at(Named::ProgramVariable, 1, "P101 : Pump", "P101"),
+            project.at(Named::Member, 0, "Running : BOOL", "Running"),
+        ])
+    );
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("P101"), Name("Scratch")]),
+        None
+    );
+}
+
+/// A structure's field is declared in its structure, and an array's element where its array is,
+/// with each index within the declared bounds. Catches a field without its declaration, an index
+/// past the bounds or below them, and two indices for an array of one dimension.
+#[test]
+fn a_structures_field_and_an_arrays_element_within_its_bounds() {
+    let project = Project::new(CONFIGURED);
+    let main = project.at(Named::Instance, 2, "PROGRAM Main WITH", "Main");
+    let tank = project.at(Named::ProgramVariable, 1, "Tank : TankData", "Tank");
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Tank"), Name("Level")]),
+        Some(vec![
+            main.clone(),
+            tank.clone(),
+            project.at(Named::Member, 0, "Level : REAL", "Level"),
+        ])
+    );
+    let limits = project.at(Named::Member, 0, "Limits : ARRAY", "Limits");
+    let mut limit = limits.clone();
+    limit.0 = Named::Element;
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Tank"), Name("Limits"), Index(&[2])]),
+        Some(vec![main.clone(), tank, limits, limit])
+    );
+    let levels = project.at(Named::ProgramVariable, 1, "Levels : ARRAY", "Levels");
+    let mut level = levels.clone();
+    level.0 = Named::Element;
+    assert_eq!(
+        project.resolved(&[Name("Main"), Name("Levels"), Index(&[3])]),
+        Some(vec![main, levels, level])
+    );
+    for indices in [&[4][..], &[0], &[1, 1]] {
+        assert_eq!(
+            project.resolved(&[Name("Main"), Name("Levels"), Index(indices)]),
+            None,
+            "Levels{indices:?}"
+        );
+    }
+}
+
+/// A name that the program does not declare names nothing. Catches a path that stops resolving at
+/// its first unknown name and answers what it had found.
+#[test]
+fn a_name_that_the_program_does_not_declare_names_nothing() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(project.resolved(&[Name("Main"), Name("Sped")]), None);
+    assert_eq!(project.resolved(&[Name("Nothing")]), None);
+    assert_eq!(project.resolved(&[Name("TempA"), Name("Level")]), None);
+}

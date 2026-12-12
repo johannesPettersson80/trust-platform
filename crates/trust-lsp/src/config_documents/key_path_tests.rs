@@ -1,7 +1,7 @@
 //! The key part that a position names in a configuration document (specification 14 §6.6.12;
 //! specification 25 §12.2). Each expected path is worked out by hand from the TOML below.
 
-use super::{key_at, read, Entries, Heading, NamedKey};
+use super::{key_at, read, Entries, Heading, NamedKey, Text};
 
 /// A `runtime.toml` with every form of key: headings, an array of tables, bare, quoted and dotted
 /// keys, an inline table, an array of inline tables, values and comments.
@@ -244,10 +244,12 @@ fn path_of(names: &[&str]) -> Vec<String> {
 /// byte, the first byte of each `[[...]]` heading, and the bytes of each inline table that is an
 /// element of a list, whether the document writes a list's entries as headings or inline. A
 /// number, a table that is a value and an element that is no table are none of these. It also
-/// gives each heading, with its first byte and the bytes of its last name, and each key before
-/// its `=`, with the bytes of its last name. Wrong behaviour caught: a driver's name read from
-/// another entry, or an entry that ends before its last key, so that the hover of a driver's
-/// setting asks the wrong driver; or a refusal of the runtime placed on the wrong heading or key.
+/// gives each heading, with its first byte and the bytes of its last name, each key before its
+/// `=`, with the bytes of its last name, and each string that a key is given or that a list holds,
+/// with all of its bytes (specification 25 §12.6). Wrong behaviour caught: a driver's name read
+/// from another entry, or an entry that ends before its last key, so that the hover of a driver's
+/// setting asks the wrong driver; a refusal of the runtime placed on the wrong heading or key; or
+/// a string of a list left out, or one that loses its last byte.
 #[test]
 fn the_reading_gives_the_strings_and_the_list_entries() {
     let at = |text: &str, needle: &str| text.find(needle).expect(needle);
@@ -304,6 +306,20 @@ fn the_reading_gives_the_strings_and_the_list_entries() {
                     at(headings, "driver =")..at(headings, "driver =") + "driver".len()
                 ),
             ],
+            texts: vec![
+                Text {
+                    key: path_of(&["io", "drivers", "name"]),
+                    element: false,
+                    bytes: name("\"modbus-tcp\""),
+                    text: "modbus-tcp".into(),
+                },
+                Text {
+                    key: path_of(&["io", "drivers", "driver"]),
+                    element: false,
+                    bytes: name("'mqtt'"),
+                    text: "mqtt".into(),
+                },
+            ],
         }
     );
     let inline_name = |text: &str, needle: &str| at(text, needle)..at(text, needle) + needle.len();
@@ -355,6 +371,26 @@ fn the_reading_gives_the_strings_and_the_list_entries() {
                     path_of(&["io", "drivers", "params"]),
                     inline_name(inline, "params")
                 ),
+            ],
+            texts: vec![
+                Text {
+                    key: path_of(&["io", "drivers", "name"]),
+                    element: false,
+                    bytes: inline_name(inline, "\"loopback\""),
+                    text: "loopback".into(),
+                },
+                Text {
+                    key: path_of(&["io", "drivers", "driver"]),
+                    element: false,
+                    bytes: inline_name(inline, "\"gpio\""),
+                    text: "gpio".into(),
+                },
+                Text {
+                    key: path_of(&["io", "drivers"]),
+                    element: true,
+                    bytes: inline_name(inline, "\"x\""),
+                    text: "x".into(),
+                },
             ],
         }
     );

@@ -13,6 +13,7 @@ mod describe;
 mod hover_text;
 mod io_drivers;
 mod key_path;
+mod program_names;
 mod refusal;
 mod settings_file;
 
@@ -33,6 +34,7 @@ use trust_runtime::config::ConfigRefusal;
 use crate::document_text::{DocumentPosition, LineIndex};
 use completion::{Offer, OfferKind};
 use key_path::{Entries, NamedKey};
+pub(crate) use program_names::{NameRule, ProgramName};
 
 /// The characters whose typing asks for completion in a configuration document: a heading's `[`,
 /// the `.` of a dotted name, an entry's `=`, a text's `"`, and an inline table's `{` and `,`.
@@ -58,6 +60,9 @@ struct ConfigFile {
     /// The runtime's check of the file's text, where the runtime checks the file as
     /// `trust-runtime check` does.
     check: Option<RuntimeCheck>,
+    /// The names of the program's variables that the file's settings hold (specification 25
+    /// §12.6).
+    program_names: fn(&Entries) -> Vec<ProgramName>,
 }
 
 /// The runtime's check of a configuration file's text: its first refusal of the text, and the code
@@ -84,6 +89,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.runtime",
             refusal: trust_runtime::config::runtime_toml_refusal,
         }),
+        program_names: program_names::runtime_toml,
     },
     ConfigFile {
         names: &["io.toml"],
@@ -96,6 +102,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.io",
             refusal: trust_runtime::config::io_toml_refusal,
         }),
+        program_names: program_names::io_toml,
     },
     ConfigFile {
         names: &["simulation.toml"],
@@ -107,6 +114,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the simulated plants, their wiring and timed faults",
         settings_below: no_settings_below,
         check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: &["ads.toml"],
@@ -119,6 +127,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.ads",
             refusal: trust_runtime::config::ads_toml_refusal,
         }),
+        program_names: program_names::ads_toml,
     },
     ConfigFile {
         names: &["opcua_client.toml"],
@@ -133,6 +142,7 @@ static FILES: [ConfigFile; 8] = [
             code: "config.opcua_client",
             refusal: trust_runtime::config::opcua_client_toml_refusal,
         }),
+        program_names: program_names::opcua_client_toml,
     },
     ConfigFile {
         names: &["fleet.toml"],
@@ -142,6 +152,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the runtimes that this fleet root manages",
         settings_below: no_settings_below,
         check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: &["trust.toml"],
@@ -151,6 +162,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's Rust settings",
         settings_below: no_settings_below,
         check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: crate::config::CONFIG_FILES,
@@ -162,6 +174,7 @@ static FILES: [ConfigFile; 8] = [
         summary: "the project's libraries, dependencies and editor settings",
         settings_below: no_settings_below,
         check: None,
+        program_names: program_names::none,
     },
 ];
 
@@ -217,9 +230,9 @@ pub(crate) fn is_config_document(uri: &Url) -> bool {
 }
 
 /// What the server asks the client for, at the start of the session, about the configuration
-/// documents: their opening, their changes, sent as the sources' are, and their closing, and hover
-/// and completion on them, each for the files by name in any folder. It asks for no other feature,
-/// so the client offers none of truST's others on these files.
+/// documents: their opening, their changes, sent as the sources' are, and their closing, and hover,
+/// completion and Go to Definition on them, each for the files by name in any folder. It asks for
+/// no other feature, so the client offers none of truST's others on these files.
 pub(crate) fn registrations() -> Vec<Registration> {
     let selector: Vec<Value> = FILES
         .iter()
@@ -256,6 +269,11 @@ pub(crate) fn registrations() -> Vec<Registration> {
             "completion",
             "textDocument/completion",
             json!({ "documentSelector": selector, "triggerCharacters": TRIGGER_CHARACTERS }),
+        ),
+        register(
+            "definition",
+            "textDocument/definition",
+            json!({ "documentSelector": selector }),
         ),
     ]
 }
@@ -429,6 +447,29 @@ impl ConfigDocuments {
             }),
             range: Some(range_of(&lines, &(key.start..key.end))),
         })
+    }
+
+    /// The name of a variable of the program at `position` of an open configuration document, and
+    /// the range of the name (specification 25 §12.6). `None` elsewhere.
+    pub(crate) fn program_name_at(
+        &self,
+        uri: &Url,
+        position: Position,
+    ) -> Option<(ProgramName, Range)> {
+        let file = file_of(uri)?;
+        let texts = self.texts.read();
+        let text = texts.get(uri)?;
+        let lines = LineIndex::new(text);
+        let offset = lines.position_to_offset(DocumentPosition {
+            line: position.line,
+            character: position.character,
+        })?;
+        let (_, entries) = key_path::read(text, offset);
+        let name = (file.program_names)(&entries)
+            .into_iter()
+            .find(|name| name.bytes.start <= offset && offset <= name.bytes.end)?;
+        let range = range_of(&lines, &name.bytes);
+        Some((name, range))
     }
 
     /// The completion at `position` of an open configuration document: the sections, keys or

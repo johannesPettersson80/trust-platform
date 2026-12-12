@@ -44,6 +44,7 @@ pub mod type_hierarchy;
 pub mod util;
 /// Shared helpers for VAR/CONSTANT declaration inspection.
 pub mod var_decl;
+pub mod variable_paths;
 
 pub use call_hierarchy::{
     incoming_calls, incoming_calls_in_files, outgoing_calls, outgoing_calls_in_files,

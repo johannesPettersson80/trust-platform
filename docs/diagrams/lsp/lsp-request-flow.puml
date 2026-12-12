@@ -462,6 +462,44 @@ deactivate lsp
 server --> client
 
 ' ============================================================
+' A VARIABLE'S NAME IN A CONFIGURATION FILE (spec 25 §12.6)
+' ============================================================
+
+== Hover / Go to Definition on a variable's name in a configuration file ==
+
+client -> server : hover / goto definition\n(runtime.toml, io.toml, ads.toml, opcua_client.toml)
+server -> lsp : hover(params) / goto_definition(params)
+activate lsp
+lsp -> lsp : config_documents.program_name_at(uri, position)\nthe document's TOML texts with their bytes;\nthe file's settings that name a variable
+lsp -> handlers : config_name_hover / config_name_definition\n(state, uri, name)
+activate handlers
+handlers -> state : workspace_config_for_uri(uri) → file_ids_for_config\n(else a source of the nearest folder above)
+handlers -> state : with_database(|db| ...)
+activate state
+state -> ide : ProgramPaths::new(db, file_id).resolve(steps)
+activate ide
+ide -> db : file_symbols_with_every_declaration(file_id)
+ide -> ide : configured instances, globals, members,\nfields, elements within the bounds
+ide --> state : Option<Vec<PathPart>>
+deactivate ide
+state --> handlers
+deactivate state
+handlers -> handlers : the setting's rule\n(an MQTT tag: Instance.Variable; a point's var: a global)
+handlers -> handlers : hover: handlers::hover at the declaration,\nover the whole name
+handlers --> lsp : Option<Hover> / Option<Location>
+deactivate handlers
+lsp --> server
+deactivate lsp
+server --> client
+
+note right of handlers
+    The configuration document stays out of
+    the analysis; a name that names nothing,
+    or not as its setting names one, answers
+    nothing, and the key's hover stays.
+end note
+
+' ============================================================
 ' FIND REFERENCES SEQUENCE
 ' ============================================================
 
