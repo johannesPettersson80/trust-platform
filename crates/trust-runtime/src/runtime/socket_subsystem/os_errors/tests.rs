@@ -126,6 +126,7 @@ fn a_reset_connection_is_lost_with_the_systems_reason() {
             text.ends_with(&format!("(os error {})", CODES.reset)),
             "{text}"
         );
+        assert_eq!(text.matches("(os error").count(), 1, "{text}");
     }
 }
 
@@ -145,5 +146,11 @@ fn any_other_error_is_other_and_says_what_failed() {
         assert_eq!(failure.cause(), Cause::Other);
         assert!(failure.text().starts_with(what), "{}", failure.text());
         assert!(failure.text().ends_with(&code), "{}", failure.text());
+        assert_eq!(
+            failure.text().matches("(os error").count(),
+            1,
+            "{}",
+            failure.text()
+        );
     }
 }

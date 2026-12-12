@@ -187,9 +187,32 @@ fn a_text_is_cut_to_120_characters() {
     );
     let wide = Failure::other("read", &"ä".repeat(200));
     assert_eq!(wide.text().chars().count(), 120);
+}
+
+/// Catches a cut that drops the operating system's code, which a text it reported ends with
+/// (§7 items 2 and 3): the text before the code is cut, with `...`, and the code stays whole.
+/// Windows words its reasons at length, so its texts are the ones that need this.
+#[test]
+fn a_cut_keeps_the_operating_systems_code() {
+    let reason = "An existing connection was forcibly closed by the remote host.";
+    let lost = Failure::connection_lost("10.0.1.7", 102, reason).with_os_code(10054);
     assert_eq!(
-        Failure::cannot_resolve(&long).with_os_code(2).text(),
-        failure.text(),
-        "a code past the 120th character is cut too"
+        lost.text(),
+        "connection lost to 10.0.1.7:102 (S7 communication): An existing connection was \
+         forcibly closed by th... (os error 10054)"
+    );
+    assert_eq!(lost.text().chars().count(), 120);
+
+    let long = Failure::cannot_resolve(&"a".repeat(200)).with_os_code(2);
+    assert_eq!(
+        long.text(),
+        "cannot resolve ".to_string() + &"a".repeat(89) + "... (os error 2)"
+    );
+
+    // A text with room for its code is not cut: 107 characters and the 13 of the code.
+    let fits = Failure::cannot_resolve(&"a".repeat(92)).with_os_code(2);
+    assert_eq!(
+        fits.text(),
+        "cannot resolve ".to_string() + &"a".repeat(92) + " (os error 2)"
     );
 }
