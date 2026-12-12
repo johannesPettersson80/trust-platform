@@ -6,10 +6,10 @@ use std::path::Path;
 use anyhow::Context;
 use serde::Serialize;
 use smol_str::SmolStr;
-use toml_edit::{value, DocumentMut, Item, Table};
+use toml_edit::{value, ArrayOfTables, DocumentMut, Item, Table, Value};
 use trust_runtime::bundle_template::{build_io_config_auto, render_io_toml, render_runtime_toml};
 use trust_runtime::config::fleet_manifest::{
-    load_manifest, validate_manifest, validate_runtime_name, FleetManifest, FleetManifestRuntime,
+    load_manifest, validate_manifest, validate_runtime_name, FleetManifestRuntime,
     FleetRuntimeLifecycleResponse, FLEET_MANIFEST_FILE, FLEET_MANIFEST_SCHEMA_VERSION,
 };
 use trust_runtime::control::ControlEndpoint;
@@ -146,17 +146,15 @@ fn add_runtime(
     )?;
 
     let control_endpoint = format!("tcp://127.0.0.1:{control_port}");
-    manifest.runtime.push(FleetManifestRuntime {
+    let entry = FleetManifestRuntime {
         name: name.clone(),
         path: name.clone(),
         control_endpoint: control_endpoint.clone(),
         web_port,
-    });
-    manifest
-        .runtime
-        .sort_by(|left, right| left.name.cmp(&right.name));
+    };
+    manifest.runtime.push(entry.clone());
     validate_manifest(&manifest)?;
-    write_manifest(&manifest_path, &manifest)?;
+    add_to_manifest(&manifest_path, &entry)?;
 
     Ok(FleetRuntimeAddResponse {
         name,
@@ -175,14 +173,40 @@ fn list_runtimes(fleet_root: &Path) -> anyhow::Result<FleetListResponse> {
     })
 }
 
-fn write_manifest(path: &Path, manifest: &FleetManifest) -> anyhow::Result<()> {
+/// Writes `runtime`'s `[[runtime]]` entry after the last entry of the manifest at `path`, or in a
+/// new manifest, and keeps every other line, entry and comment of the file as it is written
+/// (specification 11 §6.8.3). A manifest that lists its runtimes in an inline array gets the entry
+/// as an inline table.
+fn add_to_manifest(path: &Path, runtime: &FleetManifestRuntime) -> anyhow::Result<()> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let mut document = text
+        .parse::<DocumentMut>()
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    let mut entry = Table::new();
+    entry.insert("name", value(runtime.name.as_str()));
+    entry.insert("path", value(runtime.path.as_str()));
+    entry.insert("control_endpoint", value(runtime.control_endpoint.as_str()));
+    entry.insert("web_port", value(i64::from(runtime.web_port)));
+    match document
+        .entry("runtime")
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
+    {
+        Item::ArrayOfTables(runtimes) => runtimes.push(entry),
+        Item::Value(Value::Array(runtimes)) => runtimes.push(entry.into_inline_table()),
+        _ => anyhow::bail!("`runtime` in {} is not a list of runtimes", path.display()),
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
-    let text = toml::to_string_pretty(manifest).context("failed to serialize fleet manifest")?;
-    fs::write(path, text).with_context(|| format!("failed to write {}", path.display()))?;
-    Ok(())
+    fs::write(path, document.to_string())
+        .with_context(|| format!("failed to write {}", path.display()))
 }
 
 fn write_runtime_project(
