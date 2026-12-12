@@ -57,6 +57,14 @@ event, and the constant keeps its value. In VS Code, a name that names nothing
 and a `subscribe` value that names a constant are underlined
 ([Editing them in VS Code](../../reference/config/index.md#editing-them-in-vs-code)).
 
+A name that takes nothing publishes nothing, or takes no sample: one that names
+no variable, most often a misspelt one, an instance, which holds no value of its
+own, and, for `subscribe`, a constant. The runtime warns of each such name once,
+as it starts, with the event `mesh_name_unmatched`, and `trust-runtime validate`
+prints a `warning:` line for it before `Project ok`, such as
+`warning: [runtime.mesh] subscribe "PlcB:P1.LampOut" = "P1.RemoteLmp" takes no sample: P1.RemoteLmp names no member`.
+The project still starts.
+
 A runtime's mesh keys are under its site (`[runtime.cloud] site`, see
 [Runtime Cloud Profiles](../../reference/config/runtime-cloud.md#sites-and-runtime-ids)). A
 subscription names a publisher of its own site by its resource name, as above, and a publisher of
@@ -94,5 +102,5 @@ Mesh is not the HardRT path.
 
 Published names may also select a nested program or equipment member, such as
 `Main.Tank.Level`, or an array element such as `Main.Levels[2]`. Only the named values are
-included; missing members and out-of-bounds elements are omitted. Identifiers match without
-case sensitivity. This does not by itself enable HMI remote writes.
+included; missing members and out-of-bounds elements are omitted, and warned of as the runtime
+starts. Identifiers match without case sensitivity. This does not by itself enable HMI remote writes.

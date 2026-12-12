@@ -108,6 +108,10 @@ pub fn run_runtime(
     }
 
     start_program(&mut runtime, bundle.as_ref(), &wiring, restart_mode)?;
+    // The mesh names that take nothing, from the program as it starts (specification 11).
+    if let Some(bundle) = &bundle {
+        log_unmatched_mesh_names(&bundle.runtime.mesh, &runtime, &logger);
+    }
     let mut openot_persistence = bundle
         .as_ref()
         .map(start_openot_persistence_service)

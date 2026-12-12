@@ -267,3 +267,140 @@ fn tutorial_15_a_misnamed_peer_is_named_missing_and_a_peer_that_goes_and_comes_i
             == 2
     });
 }
+
+/// `trust-runtime validate` of `runtime`'s project: what it prints, and the warnings of its `--ci`
+/// report.
+fn validated(runtime: &Runtime) -> (String, Vec<serde_json::Value>) {
+    let validate = |args: &[&str]| {
+        let output = trust_runtime_command()
+            .arg("validate")
+            .args(args)
+            .arg("--project")
+            .arg(runtime.project())
+            .output()
+            .expect("run trust-runtime validate");
+        assert!(
+            output.status.success(),
+            "validate succeeds: {}",
+            describe(&output)
+        );
+        output
+    };
+    let plain = validate(&[]);
+    let report: serde_json::Value =
+        serde_json::from_slice(&validate(&["--ci"]).stdout).expect("the CI report's JSON");
+    (
+        String::from_utf8_lossy(&plain.stdout).into_owned(),
+        report["warnings"].as_array().cloned().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn tutorial_15_a_misspelt_name_is_warned_of_by_validate_and_as_the_runtime_starts() {
+    // examples/tutorials/15_multi_plc_discovery_mesh/README.md, the fourth Try-it (specification
+    // 11, "A mesh name that takes nothing is warned about"). With PLC-A's subscription writing into
+    // P1.RemoteLmp, which P1 does not declare, `validate` prints that it takes no sample,
+    // `P1.RemoteLmp names no member`, before `Project ok`, and its --ci report lists the event's
+    // data; PLC-A logs mesh_name_unmatched with the same data once as it starts, and not again
+    // while PLC-B's samples arrive, once a second; its P1.RemoteLamp stays false with PLC-B's lamp
+    // on; and PLC-B, whose publish names its lamp, warns of nothing. With PLC-B's publish misspelt
+    // P1.LampOt, `validate` and PLC-B's start say that it publishes nothing. Catches a misspelt name
+    // passed over without a word, as until 12 December 2026, a warning for a name that takes its
+    // value, a warning repeated at each sample, a `validate` that tells otherwise than the runtime,
+    // and a README that shows other words than the runtime's.
+    const SUBSCRIBE_WARNING: &str = "warning: [runtime.mesh] subscribe \"PlcB:P1.LampOut\" = \
+                                     \"P1.RemoteLmp\" takes no sample: P1.RemoteLmp names no member";
+    const PUBLISH_WARNING: &str = "warning: [runtime.mesh] publish \"P1.LampOt\" publishes \
+                                   nothing: P1.LampOt names no member";
+    let readme = std::fs::read_to_string(
+        repo_root().join("examples/tutorials/15_multi_plc_discovery_mesh/README.md"),
+    )
+    .expect("tutorial 15's README");
+    for shown in [
+        SUBSCRIBE_WARNING,
+        PUBLISH_WARNING,
+        "\"event\":\"mesh_name_unmatched\"",
+    ] {
+        assert!(readme.contains(shown), "the README shows `{shown}`");
+    }
+    let plc_b = ExampleRuntime::written("tutorial-15-try-misspelt-b", plc_files('b'))
+        .reserve_mesh_port()
+        .start();
+    let plc_a = ExampleRuntime::written("tutorial-15-try-misspelt-a", plc_files('a'))
+        .edit_source(
+            "runtime.toml",
+            "connect = [\"127.0.0.1:5212\"]",
+            connect_to(&plc_b),
+        )
+        .edit_source(
+            "runtime.toml",
+            "\"PlcB:P1.LampOut\" = \"P1.RemoteLamp\"",
+            "\"PlcB:P1.LampOut\" = \"P1.RemoteLmp\"",
+        )
+        .start();
+    let subscribed = serde_json::json!({
+        "event_id": "TRUST-RT-MESH-NAME-001",
+        "setting": "subscribe",
+        "subscription": "PlcB:P1.LampOut",
+        "name": "P1.RemoteLmp",
+        "reason": "P1.RemoteLmp names no member",
+    });
+    assert_eq!(
+        validated(&plc_a),
+        (
+            format!("{SUBSCRIBE_WARNING}\nProject ok\n"),
+            vec![subscribed.clone()]
+        ),
+        "validate warns of the misspelt name"
+    );
+    set(&plc_b, "%IX0.0", true);
+    plc_a.wait_until(STEP, "PLC-A logs PlcB joining", || {
+        logged_for(&plc_a, "mesh_peer_joined", "PlcB")
+    });
+    // Three of PLC-B's publish rounds, one a second, each a sample that PLC-A drops.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(variable(&plc_b, "P1.LampOut"), "true", "PLC-B's lamp is on");
+    assert_eq!(
+        variable(&plc_a, "P1.RemoteLamp"),
+        "false",
+        "no sample reaches PLC-A's lamp"
+    );
+    assert_eq!(
+        logged(&plc_a, "mesh_name_unmatched"),
+        vec![subscribed],
+        "PLC-A warns once, as it starts"
+    );
+    assert_eq!(
+        logged(&plc_b, "mesh_name_unmatched"),
+        Vec::<serde_json::Value>::new(),
+        "PLC-B's publish names its lamp"
+    );
+
+    let misspelt = ExampleRuntime::written("tutorial-15-try-misspelt-publish", plc_files('b'))
+        .edit_source(
+            "runtime.toml",
+            "publish = [\"P1.LampOut\"]",
+            "publish = [\"P1.LampOt\"]",
+        )
+        .reserve_mesh_port()
+        .start();
+    let published = serde_json::json!({
+        "event_id": "TRUST-RT-MESH-NAME-001",
+        "setting": "publish",
+        "name": "P1.LampOt",
+        "reason": "P1.LampOt names no member",
+    });
+    misspelt.wait_until(STEP, "the publish warning", || {
+        !logged(&misspelt, "mesh_name_unmatched").is_empty()
+    });
+    assert_eq!(
+        logged(&misspelt, "mesh_name_unmatched"),
+        vec![published.clone()],
+        "PLC-B warns as it starts"
+    );
+    assert_eq!(
+        validated(&misspelt),
+        (format!("{PUBLISH_WARNING}\nProject ok\n"), vec![published]),
+        "validate warns as the runtime did"
+    );
+}
