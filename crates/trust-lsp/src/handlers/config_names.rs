@@ -1,11 +1,13 @@
-//! Hover and Go to Definition on a name of a variable of the program in a configuration file
-//! (specification 25 §12.6). The name resolves, as its setting names a variable, in the program
-//! that the server analyses for the file's project, and the answers are the variable's own: the
-//! hover of its declaration, over the name in the file, and the place of its declaration.
+//! The names of variables of the program in a configuration file (specification 25 §12.6): their
+//! hover and Go to Definition, and the underline of a name that names no variable as its setting
+//! names one. A name resolves, as its setting names a variable, in the program that the server
+//! analyses for the file's project; the hover and the place are the variable's own, and the
+//! underline says why the name names none.
 
+use smol_str::SmolStr;
 use tower_lsp::lsp_types::{
-    Hover, HoverParams, Location, Range, TextDocumentIdentifier, TextDocumentPositionParams, Url,
-    WorkDoneProgressParams,
+    Diagnostic, DiagnosticSeverity, Hover, HoverParams, Location, NumberOrString, Range,
+    TextDocumentIdentifier, TextDocumentPositionParams, Url, WorkDoneProgressParams,
 };
 use trust_hir::db::FileId;
 use trust_ide::variable_paths::{Named, PathPart, PathStep, ProgramPaths};
@@ -14,6 +16,12 @@ use trust_runtime::hmi::member_paths::{MemberPath, PathSegment};
 use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
 use crate::state::{uri_to_path, ServerState};
+
+/// The code of the underline of a name that names no variable as its setting names one.
+const CODE: &str = "config.variable";
+
+/// What an MQTT `tag` names.
+const TAG_TAKES: &str = "an MQTT tag names a program instance's variable, as `Instance.Variable`.";
 
 /// The hover of the name `name` of the configuration document `uri`, whose range there is
 /// `range`: the hover of the declaration of the variable that it names. `None` where it names
@@ -60,59 +68,142 @@ pub(crate) fn config_name_definition(
     })
 }
 
+/// The underlines of the names `names` of the configuration document `uri`, each with its range
+/// there: one for each name that names no variable as its setting names one, an error where the
+/// runtime refuses to start with it and a warning where it leaves it out. None where the server
+/// reads no source of the document's project.
+pub(crate) fn config_name_diagnostics(
+    state: &ServerState,
+    uri: &Url,
+    names: &[(ProgramName, Range)],
+) -> Vec<Diagnostic> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let Some(file_id) = project_file(state, uri) else {
+        return Vec::new();
+    };
+    state.with_database(|db| {
+        let paths = ProgramPaths::new(db, file_id);
+        names
+            .iter()
+            .filter_map(|(name, range)| {
+                let message = refusal(&paths, name)?;
+                Some(Diagnostic {
+                    range: *range,
+                    severity: Some(severity(name.rule)),
+                    code: Some(NumberOrString::String(CODE.to_owned())),
+                    source: Some("truST".to_owned()),
+                    message,
+                    ..Diagnostic::default()
+                })
+            })
+            .collect()
+    })
+}
+
 /// What each step of `name` names, where it names what its setting names; `None` elsewhere.
 fn resolve(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Vec<PathPart>> {
-    let text = match name.rule {
+    let path = path_of(name)?;
+    let steps = steps_of(&path);
+    let read = read(paths, name.rule, &steps).ok()?;
+    let named: Vec<Named> = read.parts.iter().map(|part| part.named).collect();
+    let whole = read.parts.len() == steps.len() + usize::from(read.instance.is_some());
+    (whole && fits(name.rule, &named)).then_some(read.parts)
+}
+
+/// A name as its setting writes it, read as a path: `None` for a text that is no path, and for one
+/// that names another runtime's variable (`peer:path`).
+fn path_of(name: &ProgramName) -> Option<MemberPath> {
+    MemberPath::parse(text_of_name(name))
+        .ok()
+        .filter(|path| !path.root.contains(':'))
+}
+
+/// The text of `name` that names the variable: an OPC UA client's point without its `global.`.
+fn text_of_name(name: &ProgramName) -> &str {
+    match name.rule {
         NameRule::PrefixedGlobal => {
             trust_runtime::opcua::opcua_client_global_storage_name(&name.text)
         }
         _ => name.text.as_str(),
-    };
-    // `peer:path` names another runtime's variable.
-    let path = MemberPath::parse(text)
-        .ok()
-        .filter(|path| !path.root.contains(':'))?;
-    let steps: Vec<PathStep<'_>> = std::iter::once(PathStep::Name(path.root.as_str()))
+    }
+}
+
+/// The steps of `path`.
+fn steps_of(path: &MemberPath) -> Vec<PathStep<'_>> {
+    std::iter::once(PathStep::Name(path.root.as_str()))
         .chain(path.segments.iter().map(|segment| match segment {
             PathSegment::Field(name) => PathStep::Name(name.as_str()),
             PathSegment::Index(indices) => PathStep::Index(indices),
         }))
-        .collect();
-    let parts = match name.rule {
-        NameRule::Path | NameRule::Variable => {
-            paths.resolve(&steps).or_else(|| alone(paths, &steps))?
+        .collect()
+}
+
+/// How far a name names something, as its setting reads it.
+struct Read {
+    /// The program instance whose variable a variable's name alone names, before the name's own
+    /// steps.
+    instance: Option<SmolStr>,
+    /// What each step names, as far as the steps name something: the instance first, where there
+    /// is one.
+    parts: Vec<PathPart>,
+}
+
+/// How far `steps`, the steps of a name of a setting of `rule`, name something. In `publish` and
+/// `subscribe`, a first name that names no global, program instance or namespace is a variable's
+/// name alone, which names the variable of that name of the one program instance that declares
+/// one, as the runtime reads it (specification 10 §11.1.2). `Err` with the instances, in order of
+/// name, where more than one declares it.
+fn read(
+    paths: &ProgramPaths<'_>,
+    rule: NameRule,
+    steps: &[PathStep<'_>],
+) -> Result<Read, Vec<SmolStr>> {
+    let parts = paths.resolve_prefix(steps);
+    let alone = matches!(rule, NameRule::Path | NameRule::Variable) && parts.is_empty();
+    let first = match steps.first() {
+        Some(&PathStep::Name(first)) if alone => first,
+        _ => {
+            return Ok(Read {
+                instance: None,
+                parts,
+            })
         }
-        _ => paths.resolve(&steps)?,
     };
-    fits(name.rule, &parts).then_some(parts)
+    let mut declaring: Vec<SmolStr> = paths
+        .program_instances()
+        .into_iter()
+        .filter(|instance| {
+            paths
+                .resolve(&[PathStep::Name(instance.as_str()), PathStep::Name(first)])
+                .is_some()
+        })
+        .collect();
+    if declaring.len() > 1 {
+        declaring.sort_by_key(|instance| instance.to_ascii_lowercase());
+        return Err(declaring);
+    }
+    let Some(instance) = declaring.pop() else {
+        return Ok(Read {
+            instance: None,
+            parts,
+        });
+    };
+    let parts = {
+        let mut named = vec![PathStep::Name(instance.as_str())];
+        named.extend_from_slice(steps);
+        paths.resolve_prefix(&named)
+    };
+    Ok(Read {
+        instance: Some(instance),
+        parts,
+    })
 }
 
-/// What `steps` name where their first name names no global, program instance or namespace: a
-/// variable's name alone names the variable of that name of the one program instance that
-/// declares one, as the runtime reads it (specification 10 §11.1.2).
-fn alone(paths: &ProgramPaths<'_>, steps: &[PathStep<'_>]) -> Option<Vec<PathPart>> {
-    let first = *steps.first()?;
-    if paths.resolve(&[first]).is_some() {
-        return None;
-    }
-    let instances = paths.program_instances();
-    let mut declaring = instances.iter().filter(|instance| {
-        paths
-            .resolve(&[PathStep::Name(instance.as_str()), first])
-            .is_some()
-    });
-    let instance = declaring.next()?;
-    if declaring.next().is_some() {
-        return None;
-    }
-    let mut named = vec![PathStep::Name(instance.as_str())];
-    named.extend_from_slice(steps);
-    paths.resolve(&named)
-}
-
-/// Whether `parts` name what a setting of `rule` names (specification 25 §12.6).
-fn fits(rule: NameRule, parts: &[PathPart]) -> bool {
-    let named: Vec<Named> = parts.iter().map(|part| part.named).collect();
+/// Whether `named`, what the steps of a name name, is what a setting of `rule` names
+/// (specification 25 §12.6).
+fn fits(rule: NameRule, named: &[Named]) -> bool {
     match rule {
         NameRule::Global | NameRule::PrefixedGlobal => matches!(
             named.split_last(),
@@ -124,6 +215,168 @@ fn fits(rule: NameRule, parts: &[PathPart]) -> bool {
             named.last() != Some(&Named::Namespace) && !named.contains(&Named::Element)
         }
     }
+}
+
+/// The underline's severity for a name of a setting of `rule`: an error where the runtime refuses
+/// to start with a name that names no variable, a warning where it leaves the name out.
+fn severity(rule: NameRule) -> DiagnosticSeverity {
+    match rule {
+        NameRule::Path | NameRule::Variable => DiagnosticSeverity::WARNING,
+        NameRule::Global | NameRule::PrefixedGlobal | NameRule::InstanceVariable => {
+            DiagnosticSeverity::ERROR
+        }
+    }
+}
+
+/// Why `name` names no variable as its setting names one, in the words of specification 25
+/// §12.6; `None` where it names one, and for an empty text.
+fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
+    if name.text.trim().is_empty() {
+        return None;
+    }
+    let message = match path_of(name) {
+        None => names_nothing(name.rule, &[PathStep::Name(text_of_name(name))]),
+        Some(path) => {
+            let steps = steps_of(&path);
+            match read(paths, name.rule, &steps) {
+                Err(instances) => {
+                    let first = text_of(&steps, 1);
+                    let named: Vec<String> = instances
+                        .iter()
+                        .map(|instance| format!("`{instance}.{first}`"))
+                        .collect();
+                    format!(
+                        "More than one program instance declares `{first}`: {}.",
+                        named.join(", ")
+                    )
+                }
+                Ok(read) => {
+                    let instance = read.instance.as_ref().map(|it| PathStep::Name(it.as_str()));
+                    let full: Vec<PathStep<'_>> =
+                        instance.into_iter().chain(steps.iter().copied()).collect();
+                    why_not(name, &full, &read.parts)?
+                }
+            }
+        }
+    };
+    Some(match name.rule {
+        NameRule::Path | NameRule::Variable => format!("{message} The runtime leaves it out."),
+        NameRule::Global | NameRule::PrefixedGlobal | NameRule::InstanceVariable => message,
+    })
+}
+
+/// Why `name`, read as the steps `full`, of which the first `parts.len()` name what `parts` say,
+/// names no variable as its setting names one; `None` where it names one.
+fn why_not(name: &ProgramName, full: &[PathStep<'_>], parts: &[PathPart]) -> Option<String> {
+    let count = parts.len();
+    if count == 0 {
+        return Some(names_nothing(name.rule, full));
+    }
+    if let Some(step) = full.get(count) {
+        let before = text_of(full, count);
+        return Some(match step {
+            PathStep::Name(next) => match parts[count - 1].named {
+                Named::Instance => format!("Program instance `{before}` has no variable `{next}`."),
+                Named::Namespace => format!("Namespace `{before}` has no `{next}`."),
+                _ => format!("`{before}` has no member `{next}`."),
+            },
+            PathStep::Index(_) => {
+                format!(
+                    "`{before}` has no element `{}`.",
+                    text_of(&full[count..], 1)
+                )
+            }
+        });
+    }
+    let named: Vec<Named> = parts.iter().map(|part| part.named).collect();
+    if !fits(name.rule, &named) {
+        return Some(format!(
+            "`{}` is {}; {}",
+            name.text,
+            what(&named),
+            takes(name.rule)
+        ));
+    }
+    let program = parts.last()?.instance_of.as_ref()?;
+    Some(format!(
+        "`{}` is an instance of `{program}`, which holds no value of its own.",
+        name.text
+    ))
+}
+
+/// Why the steps `full` of a name of a setting of `rule`, whose first name names nothing, name no
+/// variable.
+fn names_nothing(rule: NameRule, full: &[PathStep<'_>]) -> String {
+    let first = text_of(full, 1);
+    match rule {
+        NameRule::Global | NameRule::PrefixedGlobal if full.len() == 1 => {
+            format!("The program declares no global variable `{first}`.")
+        }
+        NameRule::Global | NameRule::PrefixedGlobal => {
+            format!("The program declares no namespace `{first}`.")
+        }
+        NameRule::InstanceVariable if full.len() == 1 => capitalized(TAG_TAKES),
+        NameRule::InstanceVariable => format!("The program has no program instance `{first}`."),
+        NameRule::Path | NameRule::Variable => {
+            format!("The program declares no variable `{first}`.")
+        }
+    }
+}
+
+/// What the last of `named` is, in words.
+fn what(named: &[Named]) -> &'static str {
+    match named.last() {
+        Some(Named::Namespace) => "a namespace",
+        Some(Named::Global) => "a global variable",
+        Some(Named::Instance) => "a program instance",
+        Some(Named::ProgramVariable) => "a variable of a program instance",
+        Some(Named::Member) if named.contains(&Named::Element) => "a member of an array element",
+        Some(Named::Member) => "a member",
+        Some(Named::Element) => "an array element",
+        None => "nothing",
+    }
+}
+
+/// What a setting of `rule` names, in words.
+fn takes(rule: NameRule) -> &'static str {
+    match rule {
+        NameRule::InstanceVariable => TAG_TAKES,
+        NameRule::Global | NameRule::PrefixedGlobal => "a point's `var` names a global variable.",
+        NameRule::Path => "`publish` names a variable.",
+        NameRule::Variable => "`subscribe` names a variable or a member.",
+    }
+}
+
+/// `text` with its first letter in capitals.
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+/// The text of the first `count` of `steps`, as a configuration file writes a path:
+/// `Main.Levels[2]`.
+fn text_of(steps: &[PathStep<'_>], count: usize) -> String {
+    let mut text = String::new();
+    for step in steps.iter().take(count) {
+        match step {
+            PathStep::Name(name) => {
+                if !text.is_empty() {
+                    text.push('.');
+                }
+                text.push_str(name);
+            }
+            PathStep::Index(indices) => {
+                let indices: Vec<String> = indices.iter().map(i64::to_string).collect();
+                text.push('[');
+                text.push_str(&indices.join(", "));
+                text.push(']');
+            }
+        }
+    }
+    text
 }
 
 /// A source of the project of the configuration document `uri`, whose program its names name: of

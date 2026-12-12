@@ -3046,7 +3046,8 @@ that its easier to read them".)
   Compile makes of the file's text (`trust-runtime check`, §6.10), so the
   error goes when the file passes it. A check that needs more than the file's
   text, such as whether the program declares the `[resource]` that the file
-  names, comes with Compile and Start.
+  names, comes with Compile and Start; the names of the program's variables
+  that the file holds are underlined as §12.6 says.
 - The runtime reports the first thing that it refuses, so one error shows at a
   time; once it is fixed, the next one, if there is one, shows.
 - The error marks the place that the refusal names:
@@ -3193,6 +3194,56 @@ that its easier to read them".)
 - **Go to Definition** on such a name opens the source at the declaration of
   the variable or member that it names; for an array element, at the array's
   declaration.
+- **Underline.** A name that names no variable as its setting names one is
+  underlined, and Problems lists it from truST with the code
+  `config.variable` and a message that says why:
+  - as an error where the runtime refuses to start with it: an MQTT `tag`
+    (specification 32 §5) and a point's `var` in `opcua_client.toml` and
+    `ads.toml`;
+  - as a warning where the runtime runs and leaves the name out: a text of
+    `publish`, which it does not publish, and a value of `subscribe`, which
+    takes no value. The warning's message ends `The runtime leaves it out.`
+
+  The messages, with the name as the file writes it and its leading part as far
+  as it names something:
+  - a first name that names nothing: ``The program declares no global variable
+    `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
+    `Utilty`.`` where a name follows it; ``The program has no program instance
+    `Mian`.`` for a `tag`; ``The program declares no variable `Speedd`.`` for
+    `publish` and `subscribe`. A `tag` of one name, or a text that is no
+    path, such as `Main..Speed`: ``An MQTT tag names a program instance's
+    variable, as `Instance.Variable`.``; in another setting, a text that is no
+    path has the message of a first name that names nothing;
+  - in `publish` and `subscribe`, a variable's name alone that more than one
+    program instance declares: ``More than one program instance declares
+    `Mode`: `Backup.Mode`, `Main.Mode`.``, the instances in order of name;
+  - a later name that names nothing: ``Program instance `Main` has no variable
+    `Sped`.``, ``Namespace `Utility` has no `Presure`.``, or below a variable
+    ``Main.Tank` has no member `Lvl`.``; a temporary variable, which no
+    instance holds, is no variable here;
+  - an index outside the array's declared bounds, with another number of
+    indices than the array has dimensions, or after what is no array:
+    ``Main.Levels` has no element `[4]`.``;
+  - a name of something other than its setting names: ``TempA` is a global
+    variable; an MQTT tag names a program instance's variable, as
+    `Instance.Variable`.``, ``Main.Speed` is a variable of a program instance;
+    a point's `var` names a global variable.``, ``Utility` is a namespace;
+    `publish` names a variable.``, ``Main.Levels[2]` is an array element;
+    `subscribe` names a variable or a member.``. What a name names is said as
+    a namespace, a global variable, a program instance, a variable of a program
+    instance, a member, a member of an array element, or an array element;
+  - a name of an instance of a program, a function block or a class, which
+    holds no value of its own (specification 44 §13.3): ``Main.P101` is an
+    instance of `Pump`, which holds no value of its own.``
+
+  A program's `VAR_GLOBAL` is a global, named by its own name, as the runtime
+  lifts it into the global table (specification 10); a namespace's global is
+  named below its namespace, `Utility.Pressure`, as it keeps its qualified
+  name. The underline follows the program: it comes and goes as the sources
+  change, an open source as it is typed. An empty text is not underlined, nor
+  is a name of a file in a folder whose program the editor does not analyse.
+  It is not the runtime's refusal of the file's text (§12.3), and both show
+  where both apply.
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.

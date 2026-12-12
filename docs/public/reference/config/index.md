@@ -49,7 +49,16 @@ the declaration. These are the names of the mesh's `publish` and the values of i
   `"Plant-1:TempA"`, is the other runtime's, and links to nothing.
 
 A program instance has the name that the configuration gives it; in a project without a configuration, each program
-runs under its own name. A name that names nothing in your program has no variable's hover and goes nowhere.
+runs under its own name. A global that a program declares in its `VAR_GLOBAL` is named by its own name, and a global of
+a namespace below its namespace, `Utility.Pressure`. A name that names nothing in your program has no variable's hover
+and goes nowhere.
+
+Such a name is underlined, and Problems says why, such as ``Program instance `Main` has no variable `Sped`.`` or
+``More than one program instance declares `Mode`: `Backup.Mode`, `Main.Mode`.``. The underline is an error where the
+runtime would refuse to start: an MQTT `tag` and a point's `var`. In the mesh, where the runtime runs and leaves the
+name out, it is a warning. A name of something that its setting does not take is underlined too, such as a global in an
+MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own. The
+underline follows your program as you type in its sources, and goes as soon as a source declares the variable.
 
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:
