@@ -197,15 +197,15 @@ fn a_connection_that_ended_between_two_scans_keeps_its_own_end() {
     );
 }
 
-/// Catches a restart that leaves the open connection without its `closed` (§4 item 7): the
-/// restarted program's `enable` is FALSE again, so nothing follows it.
+/// Catches a restart that leaves the open connection without its `closed` (§4 item 7), or that
+/// records it only at the restarted program's first scan instead of at the restart: the events
+/// are there before that scan.
 #[test]
 fn a_restart_records_the_connection_closed() {
     let server = Server::start(hold);
     let (mut plc, debug) = plc(&[entry(server.port)]);
     plc.connect(server.port);
     plc.harness.restart(RestartMode::Cold).expect("the restart");
-    plc.scan_for(Duration::from_millis(100));
     assert_eq!(
         summary(&socket_events(&debug)),
         [

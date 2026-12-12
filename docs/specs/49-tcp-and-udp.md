@@ -428,12 +428,12 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
      `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
      `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
-     runtime recorded it. `peer` is the address and port that the connection reached, or for
-     `failed` the block's `Host` and `Port`. For example `{"type": "socket", "link":
-     "tcp:Main.Logix.Client", "event": "closed", "local": "10.0.0.2:50312", "peer":
-     "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818 (EtherNet/IP) answered
-     nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in": 1200512, "bytes_out":
-     380226, "time_ns": 8016000000000}`.
+     runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
+     address and port that the connection reached, or for `failed` the block's `Host` and `Port`.
+     For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
+     "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
+     (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
+     1200512, "bytes_out": 380226, "time_ns": 8016000000000}`.
 3. **The traffic:** each block always keeps its latest traffic, so the bytes of a fault are there
    when the engineer looks, without a capture set up beforehand.
    - It keeps the bytes it sent and received, in the pieces the runtime read and wrote. Each
