@@ -283,6 +283,25 @@ impl Plc {
         })?;
         Ok(client)
     }
+
+    /// Whether the runtime still serves on `port` for server `block`, which has no client: a client
+    /// the runtime accepts there goes to the block within 1 s (§5 item 1). Another socket of this
+    /// computer may take the port once the runtime let it go, and a client it answers reaches no
+    /// block, so only the block tells.
+    fn serves_on(&mut self, block: &str, port: u16) -> bool {
+        let Ok(_client) = TcpStream::connect(("127.0.0.1", port)) else {
+            return false;
+        };
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            self.scan();
+            if self.bool(&format!("{block}.Connected")) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
 }
 
 /// The list that allows the `listen` entries.
@@ -335,7 +354,8 @@ fn two_ports() -> (u16, u16) {
 }
 
 /// Whether nothing listens on `port` of this computer within 5 s, without scans: a connection is
-/// refused.
+/// refused. For a port that no block gives, where a client the runtime accepted would reach no
+/// block; one with a block that has no client is asked with [`Plc::serves_on`].
 fn stops_listening(port: u16) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
@@ -611,8 +631,8 @@ fn a_server_listens_only_where_listen_allows() {
         format!("not allowed: 127.0.0.1:{port} is not in [runtime.sockets] listen")
     );
     assert!(
-        TcpStream::connect(("127.0.0.1", port)).is_err(),
-        "nothing listens on the port"
+        !plc.serves_on("s1", port),
+        "the runtime listens on no port that listen does not allow"
     );
     assert_eq!(
         refused(&mut plc, "0.0.0.0"),
@@ -658,10 +678,7 @@ fn a_changed_list_stops_the_port_until_it_allows_it_again() {
             .set_socket_allow_list(SocketAllowList::default());
         plc.scan_until("the port fails", |plc| plc.word("s1.State") == "Failed");
         assert_eq!(plc.word("s1.ErrorID"), "NotAllowed");
-        assert!(
-            TcpStream::connect(("127.0.0.1", port)).is_err(),
-            "nothing listens on the port"
-        );
+        assert!(!plc.serves_on("s1", port), "the port stops listening");
         plc.harness
             .runtime_mut()
             .set_socket_allow_list(allowing(&[entry(port)]));
@@ -694,10 +711,7 @@ fn a_new_port_closes_the_client_and_listens_there() {
         assert_eq!(plc.word("s1.State"), "Connecting");
         let next = plc.serve("s1", new)?;
         assert_eq!(plc.port("s1.ClientPort"), ends_of(&next).port());
-        assert!(
-            TcpStream::connect(("127.0.0.1", old)).is_err(),
-            "nothing listens on the old port"
-        );
+        assert!(stops_listening(old), "nothing listens on the old port");
         Ok(())
     });
 }
