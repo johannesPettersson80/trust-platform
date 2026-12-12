@@ -118,9 +118,75 @@ fn a_call_of_the_functions_own_start_is_found_on_every_target() {
     ];
     for (target, code, expected) in cases {
         assert_eq!(
-            calls_itself(code, target),
+            calls_itself(code, target, target == Target::ThumbV8mMainHf),
             expected,
             "{target:?} {code:02X?}"
+        );
+    }
+}
+
+#[test]
+fn an_armv7_function_is_read_in_its_own_instruction_set() {
+    // Specification 44 §8.5 and 48 RU-18: an ARMv7 module's functions are ARM code, but for the
+    // builtins that its `compiler_builtins` assembles as Thumb-2, whose symbols carry the Thumb
+    // bit. ARM's `bl`, `cond 1011 imm24`, counts its offset in words from its address and 8; `blx`
+    // (condition `1111`) leads into Thumb code. Catches an ARM call of the start missed, also under
+    // a condition, a loop's `b`, a call of another place or a `blx` taken for one, and a Thumb
+    // builtin read as ARM code, whose call of itself is missed.
+    let cases: [(&[u8], bool, bool); 6] = [
+        // push {r11, lr}; bl -12 (the start: its address + 8 - 12); pop {r11, pc}
+        (
+            &[
+                0x00, 0x48, 0x2D, 0xE9, 0xFD, 0xFF, 0xFF, 0xEB, 0x00, 0x88, 0xBD, 0xE8,
+            ],
+            false,
+            true,
+        ),
+        // push {r11, lr}; blne -12 (the start, when not equal); pop {r11, pc}
+        (
+            &[
+                0x00, 0x48, 0x2D, 0xE9, 0xFD, 0xFF, 0xFF, 0x1B, 0x00, 0x88, 0xBD, 0xE8,
+            ],
+            false,
+            true,
+        ),
+        // push {r11, lr}; b -12 (a loop); pop {r11, pc}
+        (
+            &[
+                0x00, 0x48, 0x2D, 0xE9, 0xFD, 0xFF, 0xFF, 0xEA, 0x00, 0x88, 0xBD, 0xE8,
+            ],
+            false,
+            false,
+        ),
+        // push {r11, lr}; bl +64 (another function); pop {r11, pc}
+        (
+            &[
+                0x00, 0x48, 0x2D, 0xE9, 0x10, 0x00, 0x00, 0xEB, 0x00, 0x88, 0xBD, 0xE8,
+            ],
+            false,
+            false,
+        ),
+        // push {r11, lr}; blx -10 (Thumb code at the start's second halfword: its address + 8 -
+        // 12 + 2); pop {r11, pc}
+        (
+            &[
+                0x00, 0x48, 0x2D, 0xE9, 0xFD, 0xFF, 0xFF, 0xFB, 0x00, 0x88, 0xBD, 0xE8,
+            ],
+            false,
+            false,
+        ),
+        // A Thumb builtin: nop; nop; bl -8 (the start: its address + 4 - 8); bx lr
+        (
+            &[0x00, 0xBF, 0x00, 0xBF, 0xFF, 0xF7, 0xFC, 0xFF, 0x70, 0x47],
+            true,
+            true,
+        ),
+    ];
+    for (code, thumb, expected) in cases {
+        assert_eq!(
+            calls_itself(code, Target::Armv7, thumb),
+            expected,
+            "thumb {thumb} {code:02X?}"
         );
     }
 }
@@ -158,7 +224,7 @@ fn a_byte_inside_an_instruction_is_never_taken_for_a_call() {
     ];
     for (target, code, expected) in cases {
         assert_eq!(
-            calls_itself(code, target),
+            calls_itself(code, target, target == Target::ThumbV8mMainHf),
             expected,
             "{target:?} {code:02X?}"
         );

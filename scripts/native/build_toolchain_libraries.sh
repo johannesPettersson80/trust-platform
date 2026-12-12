@@ -13,7 +13,8 @@ shift
 if [ $# -gt 0 ]; then
   triples=("$@")
 else
-  triples=(riscv32imac-unknown-none-elf thumbv8m.main-none-eabihf x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
+  triples=(riscv32imac-unknown-none-elf thumbv8m.main-none-eabihf x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+    armv7-unknown-linux-gnueabihf)
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"

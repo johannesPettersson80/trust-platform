@@ -270,6 +270,7 @@ fn an_installed_bundle_builds_for_every_module_target() {
         "thumbv8m.main-none-eabihf",
         "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
     ] {
         succeeded(&fixture.run(
             &[
@@ -320,7 +321,7 @@ fn an_installed_bundle_builds_for_every_module_target() {
 fn not_installed() -> String {
     format!(
         "the truST toolchain {} is not installed: `trust-runtime toolchain install` installs it, \
-         from the bundle beside the tools or downloaded (about 195 to 225 MB, once)",
+         from the bundle beside the tools or downloaded (about 185 to 240 MB, once)",
         env!("CARGO_PKG_VERSION")
     )
 }
