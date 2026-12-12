@@ -219,6 +219,12 @@ pub enum ChangeRef<'a> {
         /// Each reading of the wall clock the call made, in order.
         readings: &'a [i64],
     },
+    PartWrite {
+        path: &'a str,
+        type_name: &'a str,
+        offset: u32,
+        bytes: &'a [u8],
+    },
 }
 
 impl ChangeKind {
@@ -298,6 +304,17 @@ impl ChangeKind {
                     readings,
                 }
             }
+            Self::PartWrite {
+                path,
+                type_name,
+                offset,
+                bytes,
+            } => ChangeRef::PartWrite {
+                path,
+                type_name,
+                offset: *offset,
+                bytes,
+            },
         }
     }
 }
@@ -388,6 +405,18 @@ pub fn encode_change(source: ChangeSource, change: &ChangeRef<'_>, out: &mut Vec
                 out.extend_from_slice(&reading.to_le_bytes());
             }
         }
+        ChangeRef::PartWrite {
+            path,
+            type_name,
+            offset,
+            bytes,
+        } => {
+            put_text(out, path);
+            put_text(out, type_name);
+            put_u32(out, *offset);
+            put_u32(out, count(bytes.len()));
+            out.extend_from_slice(bytes);
+        }
     }
     pad(out);
 }
@@ -435,6 +464,12 @@ fn data_len(change: &ChangeRef<'_>) -> usize {
                 + 2
                 + 8 * readings.len().min(usize::from(u16::MAX))
         }
+        ChangeRef::PartWrite {
+            path,
+            type_name,
+            bytes,
+            ..
+        } => text_len(path) + text_len(type_name) + 8 + bytes.len(),
     }
 }
 
@@ -447,6 +482,7 @@ const fn kind_code(change: &ChangeRef<'_>) -> u8 {
         ChangeRef::AddressForce { .. } => 5,
         ChangeRef::AddressRelease { .. } => 6,
         ChangeRef::MethodCall { .. } => 7,
+        ChangeRef::PartWrite { .. } => 8,
     }
 }
 

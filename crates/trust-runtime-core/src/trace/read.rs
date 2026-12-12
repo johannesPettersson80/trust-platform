@@ -391,6 +391,12 @@ fn read_change(at: &mut Cursor<'_>) -> Result<Change, TraceError> {
                 readings,
             }
         }
+        8 => ChangeKind::PartWrite {
+            path: data.text()?,
+            type_name: data.text()?,
+            offset: data.u32()?,
+            bytes: data.bytes32()?,
+        },
         _ => return Err(bad(section, "unknown change kind")),
     };
     if !data.at_end() {

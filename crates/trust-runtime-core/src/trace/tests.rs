@@ -159,6 +159,15 @@ fn full_trace() -> Trace {
                 value: 0.75f64.to_le_bytes().to_vec(),
             },
         },
+        Change {
+            source: ChangeSource::Link,
+            kind: ChangeKind::PartWrite {
+                path: text("Main.rx"),
+                type_name: text("ARRAY[0..3] OF BYTE"),
+                offset: 1,
+                bytes: vec![20, 30, 40],
+            },
+        },
     ];
     trace.cycles = vec![
         Cycle {
@@ -326,6 +335,43 @@ fn a_method_call_lies_as_its_kind_gives_it() {
     assert_eq!(&bytes[55..57], &2u16.to_le_bytes());
     assert_eq!(u64_at(&bytes, 57), 1_795_000_000_123);
     assert_eq!(u64_at(&bytes, 65), 1_795_000_000_124);
+    assert_eq!(&bytes[73..80], &[0; 7]);
+    // The input block follows at 80.
+    assert_eq!(u32_at(&bytes, 80), 0);
+    assert_eq!(super::read::read_cycle(&bytes).unwrap(), cycle);
+}
+
+#[test]
+fn a_part_write_lies_as_its_kind_gives_it() {
+    // Specification 49 §11 and Appendix C.6 kind 8: a link's write of part of a variable. Catches
+    // the kind or the source in another code, the offset and the bytes' length swapped or left out,
+    // a length of the data that misplaces the padding, and a reader that takes the fields in
+    // another order. Worked by hand: kind 8, source 8 (a link), then the data: "Main.rx" (2 + 7),
+    // "ARRAY[0..3] OF BYTE" (2 + 19), the offset 1 (4), the bytes' length 3 (4) and the 3 bytes:
+    // 41 bytes, padded with 7 to 56 bytes from the change's start at 24.
+    let cycle = Cycle {
+        changes: vec![Change {
+            source: ChangeSource::Link,
+            kind: ChangeKind::PartWrite {
+                path: text("Main.rx"),
+                type_name: text("ARRAY[0..3] OF BYTE"),
+                offset: 1,
+                bytes: vec![20, 30, 40],
+            },
+        }],
+        ..Cycle::default()
+    };
+    let mut bytes = Vec::new();
+    encode_cycle(&cycle, &mut bytes);
+    assert_eq!(&bytes[24..28], &[8, 8, 0, 0]);
+    assert_eq!(u32_at(&bytes, 28), 41);
+    assert_eq!(&bytes[32..34], &7u16.to_le_bytes());
+    assert_eq!(&bytes[34..41], b"Main.rx");
+    assert_eq!(&bytes[41..43], &19u16.to_le_bytes());
+    assert_eq!(&bytes[43..62], b"ARRAY[0..3] OF BYTE");
+    assert_eq!(u32_at(&bytes, 62), 1);
+    assert_eq!(u32_at(&bytes, 66), 3);
+    assert_eq!(&bytes[70..73], &[20, 30, 40]);
     assert_eq!(&bytes[73..80], &[0; 7]);
     // The input block follows at 80.
     assert_eq!(u32_at(&bytes, 80), 0);
@@ -647,17 +693,19 @@ fn a_recorded_number_is_replayed_as_the_literal_a_request_gave() {
 fn a_files_variables_and_instances_are_named_as_the_debugger_names_them() {
     // Appendix C, C.6: a trace names each variable and each method call's instance as the debugger
     // names it, whatever form the request named it in; the recording keeps the names as given and
-    // its file names them. Here the debugger names `Main.x` `Main.X`, `Main.limit` `Main.Limit` and
-    // `Main.Heating` `Plant1.Heating`, and gives `Tank.level` no name. Worked by hand from
-    // `full_trace`: the write, the release, the method call and the start's force take the new
-    // names; `Tank.level` and every address change stay as they were, and so do the values, the
-    // inputs and the cycle without changes, byte for byte. Catches a path left as recorded, an
-    // instance not named, a name given to a path the debugger does not name, and any other change.
+    // its file names them. Here the debugger names `Main.x` `Main.X`, `Main.limit` `Main.Limit`,
+    // `Main.Heating` `Plant1.Heating` and `Main.rx` `Main.Rx`, and gives `Tank.level` no name.
+    // Worked by hand from `full_trace`: the write, the release, the method call, the part write and
+    // the start's force take the new names; `Tank.level` and every address change stay as they
+    // were, and so do the values, the inputs and the cycle without changes, byte for byte. Catches
+    // a path left as recorded, an instance not named, a name given to a path the debugger does not
+    // name, and any other change.
     let mut debugger = |path: &str| -> Option<String> {
         match path {
             "Main.x" => Some(text("Main.X")),
             "Main.limit" => Some(text("Main.Limit")),
             "Main.Heating" => Some(text("Plant1.Heating")),
+            "Main.rx" => Some(text("Main.Rx")),
             _ => None,
         }
     };
@@ -672,6 +720,9 @@ fn a_files_variables_and_instances_are_named_as_the_debugger_names_them() {
     }
     if let ChangeKind::MethodCall { instance, .. } = &mut changes[4].kind {
         *instance = text("Plant1.Heating");
+    }
+    if let ChangeKind::PartWrite { path, .. } = &mut changes[6].kind {
+        *path = text("Main.Rx");
     }
     if let ChangeKind::VariableForce { path, .. } = &mut expected.start.forces[0].kind {
         *path = text("Main.Limit");

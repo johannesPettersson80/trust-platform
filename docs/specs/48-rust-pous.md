@@ -1257,7 +1257,11 @@ cycle's output image with the trace's (specification 11 §6.8.1, `simulator.repl
         method call reads the wall clock as it read it when it was recorded: its readings in
         order, the last one again when the build's call reads the clock more often; a call that
         read none reads the last reading the replay gave. A variable, address or method the build
-        lacks is reported once and skipped.
+        lacks is reported once and skipped. A write of part of a variable (C.6, kind 8) writes its
+        bytes at their offset and leaves the rest of the variable as it is, when the build declares
+        the variable with the type the trace names, compared without case. A build that declares
+        another type, or bytes that reach past the variable's end, is reported once and the write
+        skipped: bytes laid out for one type would mean something else in another.
     - It gives the scan the trace's input image, the bytes both images have at the same offsets,
         and the trace's wall-clock readings in order, the last one again when the build reads the
         clock more often.
