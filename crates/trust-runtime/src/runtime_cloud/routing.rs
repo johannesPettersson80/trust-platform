@@ -314,24 +314,12 @@ fn required_role_for_action(
 }
 
 fn cfg_apply_required_role(payload: &serde_json::Value) -> AccessRole {
+    // The keys whose `config.set` needs Admin need it here too (specification 11).
     let has_protected_key = |object: Option<&serde_json::Map<String, serde_json::Value>>| {
         object.is_some_and(|params| {
-            params.keys().any(|key| {
-                matches!(
-                    key.as_str(),
-                    "control.auth_token"
-                        | "mesh.auth_token"
-                        | "control.mode"
-                        | "control.debug_enabled"
-                        | "web.auth"
-                        | "mesh.role"
-                        | "mesh.zenohd_version"
-                        | "mesh.plugin_versions"
-                        | "runtime_cloud.profile"
-                        | "runtime_cloud.wan.allow_write"
-                        | "runtime_cloud.links.transports"
-                )
-            })
+            params
+                .keys()
+                .any(|key| trust_runtime_services::access::config_key_requires_admin(key))
         })
     };
     let protected_keys =
@@ -590,6 +578,8 @@ mod tests {
             "runtime_cloud.profile",
             "runtime_cloud.wan.allow_write",
             "runtime_cloud.links.transports",
+            "sockets.connect",
+            "sockets.listen",
         ];
         let targets = BTreeMap::from([(
             "runtime-b".to_string(),

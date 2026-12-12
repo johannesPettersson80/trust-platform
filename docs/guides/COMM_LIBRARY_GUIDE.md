@@ -151,7 +151,9 @@ connect = ["10.0.1.7:4001", "10.0.2.0/24:502", "plc7.plant.local:48898"]
 ```
 
 A block whose `Host` and `Port` the list does not allow fails with `NotAllowed`, and its
-`LastError` names the entry to add.
+`LastError` names the entry to add. An Admin can change the list while the program runs, with
+`ctl config-set sockets.connect` and the whole list, as the `runtime.toml` reference shows under
+`[runtime.sockets]`; the block's next attempt reads it.
 
 | Member | Kind | Meaning |
 | --- | --- | --- |
