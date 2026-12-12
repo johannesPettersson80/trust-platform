@@ -61,18 +61,23 @@ class RustToolchainSetupTests(unittest.TestCase):
         # another computer's compiler of another release: linux-armhf's bundle carries rustup's ARMv7
         # compiler of the file's release (specification 44 §4.6), which the toolchain file never
         # picks on a runner, so its setup step needs none of the file's components; a step that names
-        # a runner's own compiler, which the toolchain file does pick, still needs them all.
+        # a runner's own compiler, which the toolchain file does pick, still needs them all. A step
+        # that names a compiler takes the action at a commit: at a release's tag, such as 1.99.0, the
+        # action installs that release for the runner and has no `toolchain` input, which left the
+        # ARMv7 compiler without its targets (#1175's first run, 12 December 2026).
         channel, components = toolchain_file()
-        for workflow, job, toolchain, step in setups():
-            if toolchain == "nightly":
+        for workflow, job, ref, step in setups():
+            if ref == "nightly":
                 continue
             with self.subTest(workflow=workflow, job=job):
-                self.assertEqual(toolchain, channel)
                 named = NAMED_TOOLCHAIN.search(step)
                 if named:
+                    self.assertRegex(ref, r"^[0-9a-f]{40}$")
                     self.assertRegex(named.group(1), rf"^{re.escape(channel)}-[a-z0-9_]+(?:-[a-z0-9_.]+)+$")
                     if named.group(1).removeprefix(f"{channel}-") not in RUNNER_HOSTS:
                         continue
+                else:
+                    self.assertEqual(ref, channel)
                 self.assertEqual(components - installed_components(step), set())
 
     def test_the_release_and_ci_setups_are_read(self) -> None:

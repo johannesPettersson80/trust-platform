@@ -350,10 +350,13 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/ci_pull_cross_image.sh" armv7-unknown-linux-gnueabihf
 
       # The setup runs the compiler it installs, so the emulation and the C library come first. The
-      # repository's rust-toolchain.toml still picks the runner's own compiler for every build.
+      # repository's rust-toolchain.toml still picks the runner's own compiler for every build. The
+      # action is taken at a commit of its master branch, 10 December 2026: at a release's tag, such
+      # as 1.99.0, it installs that release for the runner and has no `toolchain` input, which left
+      # the ARMv7 compiler without its targets (#1175's first run, 12 December 2026).
       - name: Install the ARMv7 compiler of the pinned release (linux-armhf)
         if: matrix.platform == 'linux-armhf'
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.99.0-armv7-unknown-linux-gnueabihf
           targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf

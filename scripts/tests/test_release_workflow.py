@@ -458,9 +458,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(field(steps(job)[emulation], "platforms", 10), "arm")
         self.assertIn('echo "QEMU_LD_PREFIX=/usr/arm-linux-gnueabihf" >> "${GITHUB_ENV}"', run_block(steps(job)[library]))
+        # The setup action installs the ARMv7 compiler of the release that the job's own setup pins, with the job's own
+        # targets, at a commit of the action: at a release's tag the action installs that release for the runner and
+        # has no `toolchain` input, which left the ARMv7 compiler without its targets (#1175's first run).
         toolchain = field(steps(job)[compiler], "toolchain", 10)
         self.assertRegex(toolchain, r"^\d+\.\d+\.\d+-armv7-unknown-linux-gnueabihf$")
-        self.assertEqual(field(steps(job)[compiler], "uses"), f"dtolnay/rust-toolchain@{toolchain.split('-')[0]}")
+        self.assertRegex(field(steps(job)[compiler], "uses"), r"^dtolnay/rust-toolchain@[0-9a-f]{40}$")
+        own = steps(job)["Install Rust toolchain"]
+        self.assertEqual(field(own, "uses"), f"dtolnay/rust-toolchain@{toolchain.split('-')[0]}")
+        self.assertEqual(field(steps(job)[compiler], "targets", 10), field(own, "targets", 10))
 
         script = run_block(steps(job)["Write the bundle"])
         branch = 'if [[ "${{ matrix.platform }}" == "linux-armhf" ]]; then'
