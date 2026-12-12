@@ -5704,6 +5704,21 @@ sections, comments, and ADS-server clients not supplied by an update remain
 intact. No failure response, audit entry, temporary-file name, or persisted
 document includes a secret value.
 
+A stored ADS or OPC UA client sidecar is edited in place, so that it keeps its
+comments, its blank lines and the order of what it holds. A connection that the
+operation gives takes the stored connection of its `name`, or else the stored
+connection at its own place that no other connection took by name; a point
+likewise takes the stored point of its `var`, the program variable that it
+binds. A connection or point that takes a stored one keeps the comments above
+it and after its values, and each value that it keeps stays as it is written.
+A new connection or point is written after the one before it, each with a
+`[[connections]]` or `[[connections.points]]` header of its own, and a stored
+connection or point that the operation leaves out is removed with the comments
+above it. The comment above the last blank line before the first connection,
+such as the file's heading, stays with the file when that connection is
+removed. Every other line and comment of the sidecar stays. Without a stored
+sidecar, the operation writes a new one in the same form.
+
 A successful `io.toml` authoring reply for `add`, `upsert`, and `edit` reports
 `instance_id` as the project-local identifier of the connection it wrote,
 `{protocol}:{index}`, where `protocol` is the canonical protocol ID and `index`
@@ -6702,9 +6717,12 @@ replaced by cached or synthetic results when wire support is unavailable.
 ###### ADS symbol-import apply and merge
 
 Core apply requires at least one selected candidate and parses an existing
-`ads.toml` strictly before producing replacement artifacts. It replaces only
-the imported connection with the same exact name, preserves and sorts other
-connections, pins the selected runtime-host AMS identity, canonicalizes the
+`ads.toml` strictly before producing replacement artifacts. It writes the
+imported connection in the place of the connection with the same exact name, or
+after the last connection, and keeps every other connection, line, blank line
+and comment as written; the imported connection keeps the comments above it and
+its parts, as a sidecar edit in place keeps them ("Communication apply mutation
+and security" above). It pins the selected runtime-host AMS identity, canonicalizes the
 merged snapshot set, and generates one deterministic ST interface. Local point
 names and their generated quality names are unique across every connection.
 
