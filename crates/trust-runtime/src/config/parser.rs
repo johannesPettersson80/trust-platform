@@ -2,6 +2,7 @@ use schemars::JsonSchema;
 
 use super::*;
 
+mod sockets;
 mod validation;
 
 pub(super) fn parse_runtime_toml_from_text(
@@ -186,6 +187,10 @@ struct RuntimeSection {
     /// The OPC UA server: publishes selected variables of this runtime to OPC UA clients.
     /// Absent: off.
     opcua: Option<OpcUaSection>,
+    /// What the program's TCP and UDP blocks may reach: the hosts and ports they may connect and
+    /// send to, and the local ports they may listen and receive on. Anything else is refused.
+    /// Absent: the blocks reach nothing.
+    sockets: Option<sockets::SocketsSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

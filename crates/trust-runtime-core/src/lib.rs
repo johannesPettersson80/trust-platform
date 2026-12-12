@@ -55,6 +55,8 @@ pub mod program_model;
 pub mod retain;
 /// Portable scheduler model records.
 pub mod scheduler;
+/// What a program's socket blocks may reach (specification 49 §3).
+pub mod sockets;
 /// Portable task configuration records.
 pub mod task;
 /// Cycle traces, the `.trusttrace` file (specification 48 RU-59, Appendix C).
