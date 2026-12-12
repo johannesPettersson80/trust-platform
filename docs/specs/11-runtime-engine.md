@@ -9529,14 +9529,41 @@ Rules:
 - **Data sharing** is explicit (publish/subscribe mapping only). A text of `publish` names the
   variable, member or array element whose value the runtime publishes, and a value of `subscribe`
   the variable, member or array element that each sample writes between two scans, as a write
-  resolves a path (specification 44 §13.3): a global, a program instance's variable or a path
-  below it, or a variable's name alone where exactly one program instance declares it and no global
-  has the name, compared without case. A sample is written as a variable mutation is: a constant,
-  a member or an element of one, an instance, which holds no value of its own, and a value that
-  the target's declared type cannot take are refused with a `write_rejected` event, and the target
-  keeps its value. (Until 12 December 2026, checklist G648, a sample wrote only a variable that the
-  symbol table names, a global or a program instance's own variable, so a sample for a member or an
-  element was refused at each arrival, and one for a constant overwrote it.)
+  resolves a path (specification 44 §13.3): a global, a program instance's variable or a path below
+  it, or a variable's name alone where exactly one program instance declares it and no global has
+  the name, compared without case. A sample is written as a variable mutation is: a constant, a
+  member or an element of one, and a value that the target's declared type cannot take are refused
+  with a `write_rejected` event, and the target keeps its value. The runtime decodes a sample
+  against the value its target holds, so a sample whose target names nothing, or names an instance,
+  which holds no value of its own, is dropped without an event; the runtime warns of such a target
+  once, at its start (next item). (Until 12 December 2026, checklist G648, a sample wrote only a
+  variable that the symbol table names, a global or a program instance's own variable, so a sample
+  for a member or an element was refused at each arrival, and one for a constant overwrote it.)
+- **A mesh name that takes nothing is warned about.** When `[runtime.mesh]` is enabled, the
+  runtime reads its program's names at each start of the program, a `restart` that loads the
+  program again among them (specification 34, STATE-08), and logs, at its live log level, the warning
+  event `mesh_name_unmatched` (`TRUST-RT-MESH-NAME-001`) once for each text of `publish` that names
+  no value it can publish, and once for each entry of `subscribe` whose value names nothing that a
+  sample can be written to. A `publish` text takes nothing when it names no variable, member or
+  element, or names an instance, which holds no value of its own; a `subscribe` value also when it
+  names a constant, or a member or an element of one. The event's data are `setting`, `publish` or
+  `subscribe`; for `subscribe`, `subscription`, the entry's key `"<peer>:<path>"`; `name`, the
+  local name as the file writes it; and `reason`, the words in which a path is refused
+  (specification 44 §13.3): `Speedd names no variable`, `Main.Tank.Lvl names no member`,
+  `Main.Levels[4] is not an element of an array`, `Main.P101 is an instance, which holds no
+  value`, `Main.Limit is a constant`. The names are those of the mesh as the process runs it: the
+  mesh starts with the process and a restart that loads the program again does not read
+  `[runtime.mesh]` again, so such a restart warns of the running mesh's names that the new program
+  does not have. The runtime runs on: it publishes nothing for such a text and writes no sample
+  into such a value. `trust-runtime validate` finds the same names before a start:
+  for a project whose mesh is enabled with a `publish` or `subscribe` entry it loads the program,
+  prints a `warning:` line for each before `Project ok`, after the OPC UA patterns, written
+  ``warning: [runtime.mesh] publish "Speedd" publishes nothing: Speedd names no variable`` and
+  ``warning: [runtime.mesh] subscribe "PlcB:P1.LampOut" = "Main.Limit" takes no sample: Main.Limit
+  is a constant``, and its `--ci` report lists each event's data under `warnings`. The project
+  still validates. (Until 12 December 2026, checklist G644, `validate` passed such a name over, and
+  the runtime published nothing for such a text and dropped the samples of a value that names
+  nothing or an instance without a word.)
 - **Mesh endpoints.** A `[runtime.mesh]` `listen` or `connect` entry is `host:port`, the URL form
   `tcp://host:port` or `tls://host:port` that a control endpoint also takes, or a Zenoh locator
   `tcp/host:port` or `tls/host:port`; with `tls = true` a `tcp` endpoint becomes `tls`. A

@@ -397,7 +397,10 @@ mesh. A `subscribe` entry `"<peer>:<path>"` names a peer of the runtime's own si
 name and a peer of another site by `<site>/<resource>`; the runtime's mesh keys are under its own
 `[runtime.cloud] site`. Its value names the variable that takes each sample, as a `publish` entry names one: a variable,
 a member or an array element, such as `Main.Tank.Level` or `Main.Levels[2]`; a sample for a constant is refused with a
-`write_rejected` event. A mesh that listens on a network address accepts every runtime that connects to it unless
+`write_rejected` event. A `publish` entry or a `subscribe` value that takes nothing, a misspelt name, an instance or,
+for `subscribe`, a constant, is warned of with the event `mesh_name_unmatched` each time the runtime starts its program,
+as it starts and when a `restart` loads the program again, and by
+`trust-runtime validate` with a `warning:` line before `Project ok`; the project still starts. A mesh that listens on a network address accepts every runtime that connects to it unless
 `auth_token` is set. Set it to a long random secret of your own, the same on every runtime of the mesh; the examples
 ship none.
 

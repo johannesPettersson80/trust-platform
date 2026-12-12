@@ -83,6 +83,7 @@ pub fn run_runtime(
         traces: traces.clone(),
         runtime_id: runtime_identity.as_ref().map(|identity| identity.id.clone()),
         logger: logger.clone(),
+        mesh: bundle.as_ref().map(|bundle| bundle.runtime.mesh.clone()),
     };
     let io_snapshot = Arc::new(Mutex::new(None));
     let io_snapshot_seen_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));

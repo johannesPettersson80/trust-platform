@@ -58,8 +58,8 @@ impl ValidatedProject {
 
 /// Makes the checks of the project at `path` that the start makes before it runs, without starting
 /// it: its configuration, its TLS materials, its control endpoint, its enabled I/O drivers, its
-/// program image on this computer and its resource, its composed drivers and OPC UA `expose`
-/// patterns, of which the start warns, and its identify output.
+/// program image on this computer and its resource, its composed drivers, OPC UA `expose` patterns
+/// and mesh names, of which the start warns, and its identify output.
 ///
 /// # Errors
 ///
@@ -92,8 +92,8 @@ pub fn validate_project(path: &Path) -> anyhow::Result<ValidatedProject> {
     // An MQTT driver's tag mappings are part of its configuration, which the start resolves
     // against the program before it builds the driver (specification 32 §5): `validate` validates
     // the I/O-driver configurations as the start does (specification 11), and finds the composed
-    // drivers that would fill the same input bytes (§6.5) and the OPC UA `expose` patterns that
-    // match nothing, of which the start warns.
+    // drivers that would fill the same input bytes (§6.5), the OPC UA `expose` patterns that match
+    // nothing and the mesh names that take nothing, of which the start warns.
     let warnings = program_warnings(&bundle)?;
     // Launch's own identify check (spec 11, "Identify", load): a project that `validate` accepts is
     // a project that `run` accepts.
@@ -108,10 +108,13 @@ pub fn validate_project(path: &Path) -> anyhow::Result<ValidatedProject> {
 ///   each enabled MQTT driver's tag mappings against the program as the start does, so that a tag
 ///   the start refuses fails validation with the start's error;
 /// - then the patterns of its `[runtime.opcua] expose` that match no variable the server could
-///   publish (specification 11, "OPC UA server surface, security, and cold start").
+///   publish (specification 11, "OPC UA server surface, security, and cold start");
+/// - then the names of its `[runtime.mesh]` `publish` and `subscribe` that take nothing
+///   (specification 11, "A mesh name that takes nothing is warned about").
 ///
 /// It loads the program only when one of them needs it: two or more enabled drivers, tag
-/// mappings, or an enabled OPC UA server with an `expose` list.
+/// mappings, an enabled OPC UA server with an `expose` list, or an enabled mesh with a `publish`
+/// or `subscribe` entry.
 fn program_warnings(bundle: &RuntimeBundle) -> anyhow::Result<Vec<JsonValue>> {
     let enabled: Vec<_> = bundle
         .io
@@ -126,7 +129,9 @@ fn program_warnings(bundle: &RuntimeBundle) -> anyhow::Result<Vec<JsonValue>> {
     let composed = enabled.len() >= 2 || mapped;
     let opcua = &bundle.runtime.opcua;
     let exposed = opcua.enabled && !opcua.expose.is_empty();
-    if !composed && !exposed {
+    let mesh = &bundle.runtime.mesh;
+    let meshed = mesh.enabled && !(mesh.publish.is_empty() && mesh.subscribe.is_empty());
+    if !composed && !exposed && !meshed {
         return Ok(Vec::new());
     }
     let mut program =
@@ -136,8 +141,11 @@ fn program_warnings(bundle: &RuntimeBundle) -> anyhow::Result<Vec<JsonValue>> {
         let overlaps = program.io_config_input_overlaps(&bundle.io)?;
         warnings.extend(overlaps.iter().map(|overlap| overlap.event_data()));
     }
+    if !exposed && !meshed {
+        return Ok(warnings);
+    }
+    let state = program.snapshot()?;
     if exposed {
-        let state = program.snapshot()?;
         let unmatched = crate::opcua::unmatched_expose_patterns(
             &state.variables(),
             |symbol| state.value_of(symbol),
@@ -148,6 +156,13 @@ fn program_warnings(bundle: &RuntimeBundle) -> anyhow::Result<Vec<JsonValue>> {
                 .iter()
                 .map(|pattern| crate::opcua::expose_unmatched_event_data(pattern)),
         );
+    }
+    if meshed {
+        warnings.extend(crate::mesh::unmatched_mesh_names(
+            &state,
+            &mesh.publish,
+            &mesh.subscribe,
+        ));
     }
     Ok(warnings)
 }
