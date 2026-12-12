@@ -57,7 +57,9 @@ Such a name is underlined, and Problems says why, such as ``Program instance `Ma
 ``More than one program instance declares `Mode`: `Backup.Mode`, `Main.Mode`.``. The underline is an error where the
 runtime would refuse to start: an MQTT `tag` and a point's `var`. In the mesh, where the runtime runs and leaves the
 name out, it is a warning. A name of something that its setting does not take is underlined too, such as a global in an
-MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own. An MQTT
+MQTT `tag`, and so is a name of a function block's or a program's instance, which holds no value of its own. A
+`subscribe` value that names a constant is underlined as a warning too, because the runtime refuses each sample for it:
+``Main.Limit` is a constant: the runtime refuses each sample for it.``. An MQTT
 `tag` names the variable with its program instance, so a variable's name alone is underlined with the name to write:
 ``Speed` leaves out its program instance: write `Main.Speed`.``. The underline follows your program as you type in its
 sources, and goes as soon as a source declares the variable.

@@ -45,6 +45,7 @@ VAR_GLOBAL
 END_VAR
 VAR CONSTANT
     Limit : INT := 5;
+    Bounds : ARRAY[1..2] OF INT := [1, 2];
 END_VAR
 END_PROGRAM
 ";
@@ -61,6 +62,9 @@ const CONFIGURATION: &str = "\
 CONFIGURATION Plant
 VAR_GLOBAL
     TempA : REAL;
+END_VAR
+VAR_GLOBAL CONSTANT
+    MaxTemp : REAL := 90.0;
 END_VAR
 RESOURCE Cpu ON PLC
     TASK Fast (INTERVAL := T#10ms, PRIORITY := 1);
@@ -118,6 +122,17 @@ impl Project {
             .expect("the path names something")
             .into_iter()
             .map(|part| part.instance_of.map(|name| name.to_string()))
+            .collect()
+    }
+
+    /// Whether each step of the path `steps`, which names something, names a constant or part of
+    /// one.
+    fn constants_of(&self, steps: &[PathStep<'_>]) -> Vec<bool> {
+        ProgramPaths::new(&self.db, FileId(1))
+            .resolve(steps)
+            .expect("the path names something")
+            .into_iter()
+            .map(|part| part.constant)
             .collect()
     }
 
@@ -367,5 +382,28 @@ fn a_step_that_names_an_instance_says_of_what() {
     assert_eq!(
         project.instances_of(&[Name("Utility"), Name("Pressure")]),
         vec![None, None]
+    );
+}
+
+/// A step says whether it names a constant, or a member or an element of one, which no write
+/// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
+/// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a
+/// variable and its members are none. Catches a constant not marked, and an element of a constant
+/// taken for a variable that a write changes.
+#[test]
+fn a_step_says_whether_it_names_a_constant_or_part_of_one() {
+    let project = Project::new(CONFIGURED);
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Limit")]),
+        [false, true]
+    );
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Bounds"), Index(&[1])]),
+        [false, true, true]
+    );
+    assert_eq!(project.constants_of(&[Name("MaxTemp")]), [true]);
+    assert_eq!(
+        project.constants_of(&[Name("Main"), Name("Tank"), Name("Level")]),
+        [false, false, false]
     );
 }

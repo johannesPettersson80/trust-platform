@@ -58,6 +58,9 @@ pub struct PathPart {
     /// of its own: a program instance's program, or the type of a variable, member or element
     /// that is such an instance. `None` for a value and a namespace.
     pub instance_of: Option<SmolStr>,
+    /// Whether the step names a constant, or a member or an element of one, which no write
+    /// changes (IEC 61131-3 §6.5.6, `CONSTANT`).
+    pub constant: bool,
 }
 
 impl PathPart {
@@ -66,6 +69,7 @@ impl PathPart {
             named,
             declaration,
             instance_of: None,
+            constant: false,
         }
     }
 }
@@ -122,13 +126,13 @@ impl<'db> ProgramPaths<'db> {
         };
         for step in &steps[1..] {
             let next = self.step(&found.0, step);
-            parts.push(self.with_instance(found));
+            push_part(&mut parts, self.with_instance(found));
             let Some(next) = next else {
                 return parts;
             };
             found = next;
         }
-        parts.push(self.with_instance(found));
+        push_part(&mut parts, self.with_instance(found));
         parts
     }
 
@@ -188,7 +192,10 @@ impl<'db> ProgramPaths<'db> {
             SymbolKind::Namespace => Some(self.namespace(found.id, declaration)),
             _ => Some((
                 self.of_type(found.type_id, declaration.clone()),
-                PathPart::new(Named::Global, declaration),
+                PathPart {
+                    constant: found.kind == SymbolKind::Constant,
+                    ..PathPart::new(Named::Global, declaration)
+                },
             )),
         }
     }
@@ -268,7 +275,10 @@ impl<'db> ProgramPaths<'db> {
         };
         Some((
             self.of_type(symbol.type_id, declaration.clone()),
-            PathPart::new(named, declaration),
+            PathPart {
+                constant: symbol.kind == SymbolKind::Constant,
+                ..PathPart::new(named, declaration)
+            },
         ))
     }
 
@@ -421,6 +431,12 @@ struct At {
     ty: Option<TypeId>,
     /// The declaration of what the path names.
     declaration: DefinitionResult,
+}
+
+/// Adds `part` to `parts`: a member or an element of a constant is a constant too.
+fn push_part(parts: &mut Vec<PathPart>, mut part: PathPart) {
+    part.constant |= parts.last().is_some_and(|before| before.constant);
+    parts.push(part);
 }
 
 /// Whether a member of `kind` is a variable that an instance holds.

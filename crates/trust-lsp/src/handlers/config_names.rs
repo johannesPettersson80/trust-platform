@@ -201,10 +201,7 @@ fn fits(rule: NameRule, named: &[Named]) -> bool {
             Some((Named::Global, namespaces)) if namespaces.iter().all(|it| *it == Named::Namespace)
         ),
         NameRule::InstanceVariable => named == [Named::Instance, Named::ProgramVariable],
-        NameRule::Path => named.last() != Some(&Named::Namespace),
-        NameRule::Variable => {
-            named.last() != Some(&Named::Namespace) && !named.contains(&Named::Element)
-        }
+        NameRule::Path | NameRule::Variable => named.last() != Some(&Named::Namespace),
     }
 }
 
@@ -245,7 +242,13 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
                     let instance = read.instance.as_ref().map(|it| PathStep::Name(it.as_str()));
                     let full: Vec<PathStep<'_>> =
                         instance.into_iter().chain(steps.iter().copied()).collect();
-                    why_not(paths, name, &full, &read.parts)?
+                    match why_not(paths, name, &full, &read.parts) {
+                        Some(message) => message,
+                        None if name.rule == NameRule::Variable => {
+                            return constant(&full, &read.parts);
+                        }
+                        None => return None,
+                    }
                 }
             }
         }
@@ -253,6 +256,18 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
     Some(match name.rule {
         NameRule::Path | NameRule::Variable => format!("{message} The runtime leaves it out."),
         NameRule::Global | NameRule::PrefixedGlobal | NameRule::InstanceVariable => message,
+    })
+}
+
+/// Why a value of `subscribe`, whose steps `full` name what `parts` say, takes no sample: it names
+/// a constant, or a member or an element of one, and the runtime refuses each sample for it as it
+/// refuses a write to a constant (specification 11, "Data sharing"); `None` where it takes them.
+fn constant(full: &[PathStep<'_>], parts: &[PathPart]) -> Option<String> {
+    parts.last()?.constant.then(|| {
+        format!(
+            "`{}` is a constant: the runtime refuses each sample for it.",
+            text_of(full, parts.len())
+        )
     })
 }
 
@@ -327,12 +342,16 @@ fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]
         NameRule::Global | NameRule::PrefixedGlobal => {
             format!("The program declares no namespace `{first}`.")
         }
-        NameRule::InstanceVariable if full.len() == 1 => match declaring(paths, &first).as_slice() {
-            [instance] => {
-                format!("`{first}` leaves out its program instance: write `{instance}.{first}`.")
+        NameRule::InstanceVariable if full.len() == 1 => {
+            match declaring(paths, &first).as_slice() {
+                [instance] => {
+                    format!(
+                        "`{first}` leaves out its program instance: write `{instance}.{first}`."
+                    )
+                }
+                _ => capitalized(TAG_TAKES),
             }
-            _ => capitalized(TAG_TAKES),
-        },
+        }
         NameRule::InstanceVariable => format!("The program has no program instance `{first}`."),
         NameRule::Path | NameRule::Variable => {
             format!("The program declares no variable `{first}`.")
@@ -360,7 +379,7 @@ fn takes(rule: NameRule) -> &'static str {
         NameRule::InstanceVariable => TAG_TAKES,
         NameRule::Global | NameRule::PrefixedGlobal => "a point's `var` names a global variable.",
         NameRule::Path => "`publish` names a variable.",
-        NameRule::Variable => "`subscribe` names a variable or a member.",
+        NameRule::Variable => "`subscribe` names a variable.",
     }
 }
 

@@ -395,7 +395,9 @@ A mesh links only to the endpoints in `connect` and to the runtimes that connect
 endpoint; it does not look for other meshes on the network, and `[runtime.discovery]` links no
 mesh. A `subscribe` entry `"<peer>:<path>"` names a peer of the runtime's own site by its resource
 name and a peer of another site by `<site>/<resource>`; the runtime's mesh keys are under its own
-`[runtime.cloud] site`. A mesh that listens on a network address accepts every runtime that connects to it unless
+`[runtime.cloud] site`. Its value names the variable that takes each sample, as a `publish` entry names one: a variable,
+a member or an array element, such as `Main.Tank.Level` or `Main.Levels[2]`; a sample for a constant is refused with a
+`write_rejected` event. A mesh that listens on a network address accepts every runtime that connects to it unless
 `auth_token` is set. Set it to a long random secret of your own, the same on every runtime of the mesh; the examples
 ship none.
 

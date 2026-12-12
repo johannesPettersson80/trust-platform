@@ -22,8 +22,8 @@ pub(crate) enum NameRule {
     /// A variable, or a member or an array element below one, where a variable's name alone names
     /// the variable of the one program instance that declares it: the mesh's `publish`.
     Path,
-    /// A variable, or a member below one, where a variable's name alone names the variable of the
-    /// one program instance that declares it: the mesh's `subscribe`.
+    /// A variable, or a member or an array element below one, as [`Self::Path`] names it, which
+    /// each sample writes, so not a constant: the mesh's `subscribe`.
     Variable,
 }
 

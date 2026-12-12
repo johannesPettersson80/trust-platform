@@ -3177,7 +3177,7 @@ that its easier to read them".)
   | --- | --- | --- |
   | `io.toml` | `tag` of each entry of `mappings` in the `params` of an `mqtt` driver, also named `mqtt-tcp`: `[io.params]` under `driver = "mqtt"`, or an entry of `[[io.drivers]]` | a variable that a program instance declares, by the instance's name and its own: `MainInstance.Green` (specification 32 §5) |
   | `runtime.toml` | each text of `publish` in `[runtime.mesh]` | a variable, or a member or an array element below one: `TempA`, `Main.Tank.Level`, `Main.Levels[2]` |
-  | `runtime.toml` | each value of `subscribe` in `[runtime.mesh]`, the variable that takes the other runtime's value; the name before it, `"Plant-1:TempA"`, is the other runtime's | a variable, or a member below one: `RemoteTemp`, `Main.Tank.Level` |
+  | `runtime.toml` | each value of `subscribe` in `[runtime.mesh]`, the variable that takes the other runtime's value; the name before it, `"Plant-1:TempA"`, is the other runtime's | a variable, or a member or an array element below one, as in `publish`, that is no constant: `RemoteTemp`, `Main.Tank.Level`, `Main.Levels[2]` (specification 11, "Data sharing") |
   | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
   | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
 
@@ -3208,6 +3208,11 @@ that its easier to read them".)
   - as a warning where the runtime runs and leaves the name out: a text of
     `publish`, which it does not publish, and a value of `subscribe`, which
     takes no value. The warning's message ends `The runtime leaves it out.`
+  - as a warning, a value of `subscribe` that names a constant, or a member or
+    an element of one, for which the runtime refuses each sample as it refuses
+    a write to a constant (specification 11, "Data sharing"): ``Main.Limit` is
+    a constant: the runtime refuses each sample for it.``. Go to Definition and
+    the hover still lead to the constant's declaration.
 
   The messages, with the name as the file writes it and its leading part as far
   as it names something:
@@ -3236,10 +3241,10 @@ that its easier to read them".)
     variable; an MQTT tag names a program instance's variable, as
     `Instance.Variable`.``, ``Main.Speed` is a variable of a program instance;
     a point's `var` names a global variable.``, ``Utility` is a namespace;
-    `publish` names a variable.``, ``Main.Levels[2]` is an array element;
-    `subscribe` names a variable or a member.``. What a name names is said as
-    a namespace, a global variable, a program instance, a variable of a program
-    instance, a member, a member of an array element, or an array element;
+    `publish` names a variable.``, and so for `subscribe`. What a name names is
+    said as a namespace, a global variable, a program instance, a variable of a
+    program instance, a member, a member of an array element, or an array
+    element;
   - a name of an instance of a program, a function block or a class, which
     holds no value of its own (specification 44 §13.3): ``Main.P101` is an
     instance of `Pump`, which holds no value of its own.``
