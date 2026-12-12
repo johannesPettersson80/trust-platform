@@ -1,5 +1,8 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
+## This folder as a package, which other projects use through their `[dependencies]`.
 [package]
 version = "0.1.0"
 
+## The project's sources and library folders.
 [project]
 include_paths = ["src"]

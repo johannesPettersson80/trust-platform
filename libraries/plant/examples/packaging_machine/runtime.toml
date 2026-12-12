@@ -1,23 +1,31 @@
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
 [bundle]
 version = 1
 
+## The resource this runtime runs.
 [resource]
 name = "Packaging"
 cycle_interval_ms = 100
 
+## How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime.
 [runtime.control]
 
+## How the values of `RETAIN` variables are kept across a restart or a power loss.
 [runtime.retain]
 mode = "file"
 path = "retain.bin"
 save_interval_ms = 1000
 
+## What the runtime does when the program faults.
 [runtime.fault]
 policy = "halt"
 
+## How much the runtime writes to its log.
 [runtime.log]
 level = "info"
 
+## Supervises the scan time and acts when a scan takes too long or hangs.
 [runtime.watchdog]
 enabled = false
 timeout_ms = 5000

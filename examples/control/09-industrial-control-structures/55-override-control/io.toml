@@ -1,3 +1,5 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
+## The project's I/O.
 [io]
 driver = "simulated"
 params = {}

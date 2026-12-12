@@ -1,7 +1,10 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
+## The project's sources and library folders.
 [project]
 vendor_profile = "codesys"
 include_paths = ["src"]
 stdlib = "iec"
 
+## The truST packages that this project uses, each under a name that you choose.
 [dependencies]
 PLCopenMotionSingleAxis = { path = "../../libraries/plcopen_motion/single_axis_core", version = "0.1.0" }

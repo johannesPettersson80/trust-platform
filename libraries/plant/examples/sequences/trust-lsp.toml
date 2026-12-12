@@ -1,5 +1,8 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
+## The project's sources and library folders.
 [project]
 include_paths = ["src"]
 
+## The truST packages that this project uses, each under a name that you choose.
 [dependencies]
 Plant = { path = "../..", version = "0.1.0" }

@@ -147,6 +147,16 @@ trust-runtime build --project examples/mitsubishi_gxworks3_v1 --sources src
 trust-runtime build --project examples/vendor_library_stubs --sources src --sources vendor/siemens
 ```
 
+The lines that begin with `##` in the examples' configuration files come from the descriptions that the hover
+shows (specification 25 §12.5), and a test of `trust-lsp` fails while they differ. After adding an example or changing
+a description, write them with:
+
+```bash
+TRUST_WRITE_EXAMPLE_CONFIG_COMMENTS=1 cargo test -p trust-lsp --lib -- config_documents::comments
+```
+
+Write your own comments with a single `#`: the test rewrites every line that begins with `##`.
+
 Tutorial regression checks:
 
 ```bash

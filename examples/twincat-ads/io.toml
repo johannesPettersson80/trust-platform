@@ -1,6 +1,8 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
 # Starter for a Beckhoff TwinCAT (ADS) device. Runs in the Simulator out of the box.
 # ADS is configured as a CONNECTION (written to ads.toml), NOT an [io] driver — wire it in
 # Devices & Connections ("Set up runtime…" → connect/add a device), which writes ads.toml for you.
+## The project's I/O.
 [io]
 driver = "simulated"
 params = {}

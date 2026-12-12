@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -11,6 +13,7 @@ plant_step_ms = 5
 # θ̈_l + 2ζω_r θ̇_l + ω_r² θ_l = ω_r² θ_m; its reaction on the motor is neglected.
 # States: motor angle, motor velocity, load angle, load velocity. Input: motor torque (%QL0); output: the load
 # angle (%IL0), measured by the encoder on the load.
+## The simulated plants.
 [[plants]]
 id = "flexible-axis"
 model = "state_space"
@@ -18,6 +21,7 @@ command_sources = ["%QL0"]
 feedback_targets = ["%IL0"]
 initial_state = [0.0, 0.0, 0.0, 0.0]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[0.0, 1.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [355.30575843921686, 0.0, -355.30575843921686, -1.8849555921538759]]
 b = [[0.0], [1.0], [0.0], [0.0]]
@@ -25,6 +29,7 @@ c = [[0.0, 0.0, 1.0, 0.0]]
 d = [[0.0]]
 
 # The load encoder reads within ±0.001 rad.
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "angle-noise"
 target = "measurement"
