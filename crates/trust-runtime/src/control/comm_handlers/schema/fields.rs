@@ -626,17 +626,22 @@ pub(super) fn mesh_fields() -> Vec<CommFieldSchema> {
             false,
             "Optional shared token for peers that require mesh authentication.",
         ))),
+        // What the names name, as `runtime.toml`'s settings describe them (specification 25 §12.6):
+        // variables of the program, not topics.
         string_array_field(
             "publish",
-            "Publish topics",
+            "Published variables",
             json!([]),
-            "Topic patterns this runtime publishes.",
+            "The values this runtime publishes to its peers, as program variable paths such as \
+             P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
         ),
         json_object_field(
             "subscribe",
-            "Subscribe mappings",
+            "Subscriptions",
             json!({}),
-            "Mapping of remote topic to local variable path.",
+            "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local \
+             variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource \
+             name, or <site>/<resource> in another site.",
         ),
         advanced(field(
             "zenohd_version",

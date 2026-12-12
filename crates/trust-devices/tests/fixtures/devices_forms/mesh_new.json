@@ -120,17 +120,17 @@
         },
         {
           "id": "publish",
-          "label": "Publish topics",
+          "label": "Published variables",
           "required": false,
           "kind": "list",
           "value": [],
           "options": [],
-          "help": "Topic patterns this runtime publishes.",
+          "help": "The values this runtime publishes to its peers, as program variable paths such as P1.LampOut, or a member or array element such as Main.Tank.Level or Main.Levels[2].",
           "list": {
-            "item_noun": "publish topic",
-            "item_title": "Publish topic",
-            "add_label": "Add publish topic",
-            "empty_text": "No publish topics yet. Add an item below.",
+            "item_noun": "published variable",
+            "item_title": "Published variable",
+            "add_label": "Add published variable",
+            "empty_text": "No published variables yet. Add an item below.",
             "can_add": true,
             "item_kind": "text",
             "item_template": "",
@@ -140,12 +140,12 @@
         },
         {
           "id": "subscribe",
-          "label": "Subscribe mappings",
+          "label": "Subscriptions",
           "required": false,
           "kind": "object",
           "value": {},
           "options": [],
-          "help": "Mapping of remote topic to local variable path.",
+          "help": "The values this runtime takes from peers: each entry maps \"<peer>:<path>\" to a local variable path, such as \"PlcB:P1.LampOut\" = \"P1.RemoteLamp\". A peer is its resource name, or <site>/<resource> in another site.",
           "forget_after_post": false
         }
       ]

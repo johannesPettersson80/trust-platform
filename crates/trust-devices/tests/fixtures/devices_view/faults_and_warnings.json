@@ -1159,12 +1159,12 @@
                         "wide": false
                       },
                       {
-                        "label": "Publish topics",
+                        "label": "Published variables",
                         "value": "None",
                         "wide": false
                       },
                       {
-                        "label": "Subscribe mappings",
+                        "label": "Subscriptions",
                         "value": "{}",
                         "wide": false
                       },
