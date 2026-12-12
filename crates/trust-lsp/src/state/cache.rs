@@ -1,6 +1,19 @@
 use tower_lsp::lsp_types::{SemanticToken, Url};
 
-use super::{DiagnosticCache, SemanticTokensCache, ServerState};
+use super::ServerState;
+
+#[derive(Debug, Clone)]
+pub struct SemanticTokensCache {
+    pub result_id: String,
+    pub tokens: Vec<SemanticToken>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiagnosticCache {
+    pub result_id: String,
+    pub content_hash: u64,
+    pub diagnostic_hash: u64,
+}
 
 pub(super) fn semantic_tokens_cache(state: &ServerState, uri: &Url) -> Option<SemanticTokensCache> {
     state.semantic_tokens.read().get(uri).cloned()

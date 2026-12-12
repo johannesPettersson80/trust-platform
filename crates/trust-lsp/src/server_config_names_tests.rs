@@ -18,6 +18,7 @@ VAR
     Speed : REAL;
     Mode : INT;
     Tank : TankData;
+    Tanks : ARRAY[1..2] OF TankData;
     Levels : ARRAY[1..3] OF REAL;
     P101 : Pump;
 END_VAR
@@ -529,5 +530,7 @@ async fn the_examples_names_go_to_their_declarations() {
     }
 }
 
+#[path = "server_config_name_rename_tests.rs"]
+mod rename;
 #[path = "server_config_name_underline_tests.rs"]
 mod underline;

@@ -2,7 +2,8 @@
 //! hover and Go to Definition, and the underline of a name that names no variable as its setting
 //! names one. A name resolves, as its setting names a variable, in the program that the server
 //! analyses for the file's project; the hover and the place are the variable's own, and the
-//! underline says why the name names none.
+//! underline says why the name names none. A rename in the program's sources renames the names'
+//! parts that name what it renames, and Find All References lists them (`rename`).
 
 use smol_str::SmolStr;
 use tower_lsp::lsp_types::{
@@ -16,6 +17,9 @@ use trust_runtime::hmi::member_paths::{MemberPath, PathSegment};
 use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
 use crate::state::{uri_to_path, ServerState};
+
+mod rename;
+pub(crate) use rename::{config_name_references, config_name_renames};
 
 /// The code of the underline of a name that names no variable as its setting names one.
 const CODE: &str = "config.variable";

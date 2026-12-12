@@ -5,6 +5,7 @@
 mod commands;
 mod config;
 mod config_names;
+mod config_publish;
 mod context;
 mod devices;
 mod diagnostics;
@@ -29,7 +30,14 @@ pub use commands::VISUAL_COMMANDS;
 pub use commands::{
     execute_command, execute_read_command, EXECUTE_COMMANDS, HMI_AGENT_RUN_JOURNEY_COMMAND,
 };
-pub(crate) use config_names::{config_name_definition, config_name_diagnostics, config_name_hover};
+pub(crate) use config_names::{
+    config_name_definition, config_name_diagnostics, config_name_hover, config_name_references,
+    config_name_renames,
+};
+pub(crate) use config_publish::{
+    checked_document_diagnostics, publish_config_document, publish_open_naming_documents,
+    publish_open_settings_files,
+};
 pub use devices::DEVICES_COMMANDS;
 #[cfg(test)]
 pub(crate) use diagnostics::document_diagnostic;

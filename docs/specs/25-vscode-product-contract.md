@@ -3199,6 +3199,28 @@ that its easier to read them".)
 - **Go to Definition** on such a name opens the source at the declaration of
   the variable or member that it names; for an array element, at the array's
   declaration.
+- **Rename and Find All References.** Renaming in the program's sources what
+  such a name names, a global variable, a namespace, a program instance (in a
+  project without a configuration, a program), a variable or a member,
+  renames it in the name as well, part by part, and changes no other byte of
+  the file: renaming `Level`, the output of `FUNCTION_BLOCK Tank`, to `Height`
+  changes `Main.Tank.Level` to `Main.Tank.Height` and `Main.Tanks[2].Level` to
+  `Main.Tanks[2].Height`; renaming the program instance `Main` to `Line1`
+  changes `Main.Speed` to `Line1.Speed` and leaves `Speed`, a variable's name
+  alone; renaming the global `conveyor_speed` to `belt_speed` changes
+  `global.conveyor_speed` to `global.belt_speed`. Find All References lists
+  each such part beside the program's own references. A part counts where Go
+  to Definition follows its name and the part names what Go to Definition
+  finds from the place in the source where the rename or Find All References
+  starts; the name is read against the program as it is before the rename. So
+  a name stays as it is where it names nothing, or names what its setting does
+  not name, such as a member in an MQTT `tag`, and so does the key of a
+  `subscribe` entry, the other runtime's name. The files are those of the
+  table above in the runtime project that holds the source, the nearest
+  folder above it that holds `runtime.toml` or whose `bundle` folder holds
+  one, and in each workspace folder's runtime project (the workspace folder,
+  else its `bundle` folder, §6.7), each as the editor holds it where it is
+  open.
 - **Underline.** A name that names no variable as its setting names one is
   underlined, and Problems lists it from truST with the code
   `config.variable` and a message that says why:

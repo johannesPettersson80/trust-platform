@@ -558,6 +558,17 @@ fn rename_with_ticket(
             changes.entry(file).or_default().extend(edits);
         }
     }
+    // The names of the variables in the project's configuration files follow it as well
+    // (specification 25 §12.6).
+    for (file, edit) in crate::handlers::config_name_renames(
+        state,
+        uri,
+        doc.file_id,
+        TextSize::from(offset),
+        new_name,
+    ) {
+        changes.entry(file).or_default().push(edit);
+    }
 
     if state.semantic_request_cancelled(request_ticket) {
         return Ok(None);

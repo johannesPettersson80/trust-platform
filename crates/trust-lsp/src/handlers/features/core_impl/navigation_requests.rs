@@ -192,6 +192,13 @@ fn references_with_ticket(
             crate::handlers::commands::hmi_rename::references_with_context(state, uri, &identity),
         );
     }
+    // And the names of the variables in its configuration files (specification 25 §12.6).
+    locations.extend(crate::handlers::config_name_references(
+        state,
+        uri,
+        doc.file_id,
+        TextSize::from(offset),
+    ));
     if state.semantic_request_cancelled(request_ticket) {
         return None;
     }

@@ -64,6 +64,16 @@ MQTT `tag`, and so is a name of a function block's or a program's instance, whic
 ``Speed` leaves out its program instance: write `Main.Speed`.``. The underline follows your program as you type in its
 sources, and goes as soon as a source declares the variable.
 
+Such a name follows a rename in your program's sources. Renaming (`F2`) a variable, a member, a program instance, a
+global or a namespace renames it in each name of these files that names it, part by part, and changes nothing else in
+the file: renaming the program instance `Main` to `Line1` changes `Main.Tank.Level` to `Line1.Tank.Level` and leaves
+`Speed`, a variable's name alone; renaming the member `Level` changes it to `Main.Tank.Height`; renaming the global
+`TempA` changes `global.TempA` to `global.TempB`. Find All References (`Shift+F12`) on the variable lists these names
+beside its references in the sources. A name that names nothing, or that its setting does not take, such as a member
+in an MQTT `tag`, stays as it is, and so does the name before a `subscribe` value, the other runtime's. The files are
+those in the folder of your runtime project, the folder with `runtime.toml` above the source, and in each workspace
+folder's runtime project, as the editor holds them where they are open.
+
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:
 
