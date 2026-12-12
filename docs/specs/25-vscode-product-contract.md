@@ -3157,3 +3157,42 @@ that its easier to read them".)
   fails while an example's lines differ from what the descriptions give, and
   the same code rewrites them. Every other comment stays as it is written,
   above the section's line where it stands above a heading.
+
+### 12.6 Names of program variables
+
+- Some settings name a variable of the program, and VS Code links such a name
+  to the variable's declaration (owner, 10 December 2026, checklist G589: "yes
+  to all your suggestions", on the proposal that a variable that a
+  configuration file names "shows its Structured Text declaration on hover,
+  goes to it, is underlined where the program declares no such variable, and
+  follows a rename of the variable"). The settings are:
+
+  | File | Setting | What the name names |
+  | --- | --- | --- |
+  | `io.toml` | `tag` of each entry of `mappings` in the `params` of an `mqtt` driver, also named `mqtt-tcp`: `[io.params]` under `driver = "mqtt"`, or an entry of `[[io.drivers]]` | a variable that a program instance declares, by the instance's name and its own: `MainInstance.Green` (specification 32 §5) |
+  | `runtime.toml` | each text of `publish` in `[runtime.mesh]` | a variable, or a member or an array element below one: `TempA`, `Main.Tank.Level`, `Main.Levels[2]` |
+  | `runtime.toml` | each value of `subscribe` in `[runtime.mesh]`, the variable that takes the other runtime's value; the name before it, `"Plant-1:TempA"`, is the other runtime's | a variable, or a member below one: `RemoteTemp`, `Main.Tank.Level` |
+  | `opcua_client.toml` | `var` of each entry of `points` | a global variable, by its name, which may begin with `global.`: `conveyor_speed` or `global.conveyor_speed` |
+  | `ads.toml` | `var` of each entry of `points` | a global variable, by its name: `line1_temp` |
+
+- A variable is named as the runtime names it (specification 10 §11.1.2): a
+  global by its name, `TempA`, or a program instance's variable by the
+  instance's name and the variable's, `Main.Speed`. In `publish` and
+  `subscribe`, where no global has the name, a variable's name alone names the
+  variable of that name of the one program instance that declares one; an MQTT
+  `tag` always names the instance. A program instance has the name that the
+  configuration gives it, `Main` in `PROGRAM Main WITH Fast : MainProgram;`;
+  in a project without a configuration, each program runs under its own name
+  (specification 10 §11.1.3). A member follows with its name,
+  `Main.Tank.Level`, and an array element with its index within the declared
+  bounds, `Main.Levels[2]` for `Levels : ARRAY[1..3] OF REAL`. Names are
+  compared without regard to case (IEC 61131-3 §6.1.2).
+- **Hover.** Hovering such a name shows what hovering the variable's
+  declaration in its source shows, over the whole name. Hovering the setting's
+  key still describes the setting (§12.2).
+- **Go to Definition** on such a name opens the source at the declaration of
+  the variable or member that it names; for an array element, at the array's
+  declaration.
+- The program is what the editor analyses for the project, its sources and
+  libraries, with the text of each open source as it is typed. A name that
+  names nothing of the program shows no variable's hover and goes nowhere.

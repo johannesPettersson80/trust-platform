@@ -1,0 +1,89 @@
+//! Specification 25 §12.6: the settings that name a variable of the program, and only those.
+
+use super::super::key_path::read;
+use super::{ads_toml, io_toml, opcua_client_toml, runtime_toml, NameRule, ProgramName};
+use crate::config_documents::key_path::Entries;
+
+/// The names that `names_of` reads in `text`, each as its text and rule; each one's bytes must
+/// hold its text.
+fn names(names_of: fn(&Entries) -> Vec<ProgramName>, text: &str) -> Vec<(String, NameRule)> {
+    names_of(&read(text, 0).1)
+        .into_iter()
+        .map(|name| {
+            assert_eq!(&text[name.bytes.clone()], name.text, "{name:?}");
+            (name.text, name.rule)
+        })
+        .collect()
+}
+
+fn named(text: &str, rule: NameRule) -> (String, NameRule) {
+    (text.to_owned(), rule)
+}
+
+/// The mesh's `publish` names a path with each text of its list, and its `subscribe` names a
+/// variable with each value, whose key, before it, is the other runtime's. Catches a `subscribe`
+/// key read as a name of this program, a text of another setting read as one, and a text with an
+/// escape, whose bytes are not its text.
+#[test]
+fn runtime_toml_names_the_meshs_published_and_subscribing_variables() {
+    let text = "[runtime.mesh]\nlisten = \"0.0.0.0:5200\"\n\
+                publish = [\"Status.RunState\", 'Main.Levels[2]', \"Te\\u006DpA\"]\n\n\
+                [runtime.mesh.subscribe]\n\"Plant-1:TempA\" = \"RemoteTemp\"\n";
+    assert_eq!(
+        names(runtime_toml, text),
+        vec![
+            named("Status.RunState", NameRule::Path),
+            named("Main.Levels[2]", NameRule::Path),
+            named("RemoteTemp", NameRule::Variable),
+        ]
+    );
+    let inline = "[runtime.mesh]\nsubscribe = { \"Plant-1:TempA\" = \"Main.Tank.Level\" }\n";
+    assert_eq!(
+        names(runtime_toml, inline),
+        vec![named("Main.Tank.Level", NameRule::Variable)]
+    );
+}
+
+/// A `tag` names an instance's variable in the mappings of the MQTT driver, under either of its
+/// names, in the single-driver form and in a `[[io.drivers]]` entry, written as sections or
+/// inline; a `tag` in another driver's settings names nothing. Catches a `tag` read without asking
+/// which driver its entry names, and an entry's driver read from the entry before it.
+#[test]
+fn io_toml_names_the_mqtt_drivers_tags() {
+    let single = "[io]\ndriver = \"mqtt\"\n\n[io.params]\nbroker = \"127.0.0.1:1883\"\n\n\
+                  [[io.params.mappings]]\ntag = \"MainInstance.Green\"\n\
+                  topic = \"traffic/green\"\n";
+    assert_eq!(
+        names(io_toml, single),
+        vec![named("MainInstance.Green", NameRule::InstanceVariable)]
+    );
+    let drivers = "[[io.drivers]]\nname = \"modbus-tcp\"\n\
+                   params = { mappings = [{ tag = \"Main.NotAName\" }] }\n\n\
+                   [[io.drivers]]\nname = \"mqtt-tcp\"\n\
+                   params = { mappings = [{ tag = \"Main.Speed\", topic = \"t\" }] }\n";
+    assert_eq!(
+        names(io_toml, drivers),
+        vec![named("Main.Speed", NameRule::InstanceVariable)]
+    );
+    let other = "[io]\ndriver = \"modbus-tcp\"\n\n[[io.params.mappings]]\ntag = \"Main.Speed\"\n";
+    assert_eq!(names(io_toml, other), vec![]);
+}
+
+/// A point's `var` names a global, which the OPC UA client also writes with `global.`; its
+/// `node_id` and an ADS point's `symbol` name the other side's variable. Catches the other side's
+/// name read as one of this program.
+#[test]
+fn a_clients_points_name_their_global_with_var() {
+    let opcua = "[[connections]]\nname = \"line1\"\n\n[[connections.points]]\n\
+                 var = \"conveyor_speed\"\nnode_id = \"ns=2;s=MAIN.conveyor_speed\"\n";
+    assert_eq!(
+        names(opcua_client_toml, opcua),
+        vec![named("conveyor_speed", NameRule::PrefixedGlobal)]
+    );
+    let ads = "[[connections]]\nname = \"line1\"\n\n[[connections.points]]\n\
+               symbol = \"MAIN.Temperature\"\nvar = \"line1_temp\"\n";
+    assert_eq!(
+        names(ads_toml, ads),
+        vec![named("line1_temp", NameRule::Global)]
+    );
+}

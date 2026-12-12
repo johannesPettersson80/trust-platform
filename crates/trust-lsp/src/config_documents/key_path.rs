@@ -47,6 +47,22 @@ pub(super) struct Entries {
     /// Each key that an entry gives, before its `=`, with its names from the document's root and
     /// the bytes of its last name, in the order of the document.
     pub(super) keys: Vec<(Vec<String>, Range<usize>)>,
+    /// Each string that a key is given or that a list holds, in the order of the document: the
+    /// names of the program's variables are among them (specification 25 §12.6).
+    pub(super) texts: Vec<Text>,
+}
+
+/// A string that a key is given, or that a list holds.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Text {
+    /// The names of the key, or of the list's key, from the document's root.
+    pub(super) key: Vec<String>,
+    /// Whether the list holds it.
+    pub(super) element: bool,
+    /// Its bytes, its quotes among them.
+    pub(super) bytes: Range<usize>,
+    /// What it says.
+    pub(super) text: String,
 }
 
 /// A heading of a document, `[...]` or `[[...]]`.
@@ -542,15 +558,29 @@ impl EventReceiver for Finder<'_> {
     fn scalar(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
         self.reach(span, Touch::Word);
         self.done = true;
-        let Some(key) = self.value.take() else {
-            return;
+        // A value of a key, or else an element of the innermost list.
+        let (key, element) = match self.value.take() {
+            Some(key) => (key, false),
+            None => match self.nesting.last() {
+                Some((Bracket::Array, open)) => (open.key.clone(), true),
+                _ => return,
+            },
         };
         let raw = Raw::new_unchecked(&self.text[span.start()..span.end()], encoding, span);
         let mut text = Cow::Borrowed("");
         if raw.decode_scalar(&mut text, &mut ()) == ScalarKind::String {
-            self.entries
-                .strings
-                .push((key, span.start(), text.into_owned()));
+            let text = text.into_owned();
+            if !element {
+                self.entries
+                    .strings
+                    .push((key.clone(), span.start(), text.clone()));
+            }
+            self.entries.texts.push(Text {
+                key,
+                element,
+                bytes: span.start()..span.end(),
+                text,
+            });
         }
     }
 

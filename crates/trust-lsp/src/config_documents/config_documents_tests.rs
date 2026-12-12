@@ -796,15 +796,17 @@ fn a_source_is_left_to_the_sources() {
 /// `ads.toml`, `opcua_client.toml`, `fleet.toml`, `trust.toml` and settings file, by each of its
 /// three names,
 /// their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the
-/// sources' are, and hover and completion on them, completion with the characters that ask for it
-/// (specification 14 §6.6.12: a heading's `[`, a dotted name's `.`, an entry's `=`, a text's `"`
-/// and an inline table's `{` and `,`), each under its own registration. Wrong behaviour caught: an
-/// `io.toml`, a `simulation.toml`, an `ads.toml`, an `opcua_client.toml`, a `fleet.toml` or a
-/// `.trust-lsp.toml` that the client never sends, a configuration document for which truST also
-/// offers formatting that does nothing, beside another extension's formatter, or completion that
-/// opens only with Ctrl+Space.
+/// sources' are, and hover, completion and Go to Definition on them, completion with the
+/// characters that ask for it (specification 14 §6.6.12: a heading's `[`, a dotted name's `.`, an
+/// entry's `=`, a text's `"` and an inline table's `{` and `,`), Go to Definition for the names of
+/// the program's variables (specification 25 §12.6), each under its own registration. Wrong
+/// behaviour caught: an `io.toml`, a `simulation.toml`, an `ads.toml`, an `opcua_client.toml`, a
+/// `fleet.toml` or a `.trust-lsp.toml` that the client never sends, a configuration document for
+/// which truST also offers formatting that does nothing, beside another extension's formatter,
+/// completion that opens only with Ctrl+Space, or a variable's name that the client never asks to
+/// go to.
 #[test]
-fn the_server_registers_the_documents_their_hover_and_completion_only() {
+fn the_server_registers_the_documents_their_hover_completion_and_definition_only() {
     let selector = json!([
         { "scheme": "file", "pattern": "**/runtime.toml" },
         { "scheme": "file", "pattern": "**/io.toml" },
@@ -852,6 +854,10 @@ fn the_server_registers_the_documents_their_hover_and_completion_only() {
                     "documentSelector": selector,
                     "triggerCharacters": ["[", ".", "=", "\"", "{", ","]
                 }))
+            ),
+            (
+                "textDocument/definition",
+                Some(&json!({ "documentSelector": selector }))
             ),
         ]
     );

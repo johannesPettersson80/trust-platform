@@ -13,18 +13,28 @@ use super::key_path::{Entries, NamedKey};
 /// driver's settings, from the driver that the key's entry names. `None` for any other key, and
 /// where the entry names no driver that describes its settings.
 pub(super) fn settings_below(key: &NamedKey, entries: &Entries) -> Option<(usize, Value)> {
-    let path = key.path.as_slice();
-    let (params, driver) = if path.len() >= 2 && path[..2] == ["io", "params"] {
-        (2, single_driver(entries)?)
-    } else if path.len() >= 3 && path[..3] == ["io", "drivers", "params"] {
-        (3, entry_driver(key.start, entries)?)
-    } else {
-        return None;
-    };
+    let (params, driver) = params_driver(&key.path, key.start, entries)?;
     Some((
         params,
         trust_runtime::config::io_driver_settings_schema(driver)?,
     ))
+}
+
+/// For a key inside a driver's `params`, `path` at byte `at`: how many of its names reach
+/// `params`, and the driver that the key's entry names. `None` for any other key, and where the
+/// entry names no driver.
+pub(super) fn params_driver<'a>(
+    path: &[String],
+    at: usize,
+    entries: &'a Entries,
+) -> Option<(usize, &'a str)> {
+    if path.len() >= 2 && path[..2] == ["io", "params"] {
+        Some((2, single_driver(entries)?))
+    } else if path.len() >= 3 && path[..3] == ["io", "drivers", "params"] {
+        Some((3, entry_driver(at, entries)?))
+    } else {
+        None
+    }
 }
 
 /// The driver of the single-driver form: the `[io]` table's `driver`.

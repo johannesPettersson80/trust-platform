@@ -530,6 +530,13 @@ impl LanguageServer for StLanguageServer {
             .clone();
         if config_documents::is_config_document(&uri) {
             let position = params.text_document_position_params.position;
+            // A variable's name shows its declaration's hover (specification 25 §12.6).
+            if let Some((name, range)) = self.config_documents.program_name_at(&uri, position) {
+                self.state.wait_for_index_first_pass().await;
+                if let Some(hover) = handlers::config_name_hover(&self.state, &uri, &name, range) {
+                    return Ok(Some(hover));
+                }
+            }
             return Ok(self.config_documents.hover(&uri, position));
         }
         self.state.wait_for_index_first_pass().await;
@@ -585,6 +592,15 @@ impl LanguageServer for StLanguageServer {
             .text_document
             .uri
             .clone();
+        if config_documents::is_config_document(&uri) {
+            // A variable's name goes to its declaration (specification 25 §12.6).
+            let position = params.text_document_position_params.position;
+            return Ok(self
+                .config_documents
+                .program_name_at(&uri, position)
+                .and_then(|(name, _)| handlers::config_name_definition(&self.state, &uri, &name))
+                .map(GotoDefinitionResponse::Scalar));
+        }
         let start = Instant::now();
         let result = handlers::goto_definition(&self.state, params);
         self.state
@@ -917,6 +933,9 @@ impl LanguageServer for StLanguageServer {
 #[cfg(test)]
 #[path = "server_config_documents_tests.rs"]
 mod config_documents_tests;
+#[cfg(test)]
+#[path = "server_config_names_tests.rs"]
+mod config_names_tests;
 #[cfg(test)]
 #[path = "server_config_refusal_tests.rs"]
 mod config_refusal_tests;

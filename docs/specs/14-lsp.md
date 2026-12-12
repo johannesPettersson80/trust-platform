@@ -647,8 +647,9 @@ makes easy to read and to edit. The language server describes their settings
   `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`,
   `**/fleet.toml`, `**/trust.toml`, `**/trust-lsp.toml`, `**/.trust-lsp.toml`,
   `**/trustlsp.toml`), their changes
-  sent as incremental edits as the sources' are, and hover and completion on
-  them, completion with the trigger characters `[`, `.`, `=`, `"`, `{` and `,`.
+  sent as incremental edits as the sources' are, and hover, completion and
+  Go to Definition (`textDocument/definition`) on them, completion with the
+  trigger characters `[`, `.`, `=`, `"`, `{` and `,`.
   It registers nothing else for them, so a client offers none of truST's other
   features there; another extension's formatting of TOML files works alone,
   and its completion beside truST's. The VS Code client's own document selector names only the Structured
@@ -664,7 +665,8 @@ makes easy to read and to edit. The language server describes their settings
     symbols, semantic tokens, completion, formatting and the rest. What it
     answers in their place, the settings file's links and warnings, the
     runtime's refusal, and the hover and completion below, is read from the
-    document as TOML.
+    document as TOML, and so is a name of a variable of the program that it
+    resolves in the project's analysis (below).
 - **A file of the HMI.** A file of a project's or a library's HMI that has one
   of these names is none: a file in `hmi/pages/`, `hmi/popups/`, `hmi/pairs/`,
   `hmi/panels/`, `hmi/symbols/` or `hmi/texts/` (specification 39 §8.7, §14.4
@@ -728,9 +730,9 @@ makes easy to read and to edit. The language server describes their settings
 - **Hover.** Hover on a configuration document reads the document's text as it
   is open, with TOML's own parser (`toml_parser`), which recovers from errors.
   It finds the heading or key at the position and answers with its description
-  (specification 25 §12.2). Nothing else in the document has a hover. Two of the
-  parser's recoveries do not match what the user sees, and the server corrects
-  them:
+  (specification 25 §12.2). Nothing else in the document has a hover, other
+  than a name of a variable of the program (below). Two of the parser's
+  recoveries do not match what the user sees, and the server corrects them:
   - The parser reads every line after the opening of an array or inline table
     that the document never closes as part of that value. The server reads the
     document again from each line inside such a value that begins with `[`, as
@@ -791,6 +793,23 @@ makes easy to read and to edit. The language server describes their settings
   to offer, or of a key whose value is a section or a list of sections, carries
   the command
   `editor.action.triggerSuggest`, so that the client asks again after the edit.
+- **Names of program variables.** A value of a setting that names a variable
+  of the program, as specification 25 §12.6 lists the settings, is a name
+  where the document writes it as a quoted text without an escape, on one
+  line; the reading that the hover makes gives each text of the document with
+  its bytes, an element of a list too. The server resolves the name, by its
+  setting's rule (specification 25 §12.6), in the program of the document's
+  project: the server's analysis of a source of the project whose settings
+  govern the document, or, where none governs it, of the nearest folder above
+  the document that holds a source that the server reads, with every
+  declaration of the project's sources and libraries
+  (`trust_ide::variable_paths::ProgramPaths`). The document stays out of the
+  analysis. A hover on the name answers with the hover at the declaration of
+  what it names, the variable or member, or for an array's element the array,
+  with the range of the whole name; Go to Definition answers with the
+  declaration's place. A name that names nothing, or names what its setting
+  does not take, such as an MQTT `tag` without its program instance, has no
+  hover there, and Go to Definition answers nothing.
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
@@ -880,9 +899,9 @@ makes easy to read and to edit. The language server describes their settings
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs; on a configuration document, its headings, keys and values (§6.6.12) |
-| Hover | `textDocument/hover` | ✅ | Shows type + qualifiers; on a configuration document, the setting's description (§6.6.12) |
+| Hover | `textDocument/hover` | ✅ | Shows type + qualifiers; on a configuration document, the setting's description, and on a name of a variable of the program, its declaration's hover (§6.6.12) |
 | Signature Help | `textDocument/signatureHelp` | ✅ | Call signatures with active parameter |
-| Definition | `textDocument/definition` | ✅ | Project-wide (workspace indexed; file watching updates) |
+| Definition | `textDocument/definition` | ✅ | Project-wide (workspace indexed; file watching updates); on a configuration document, a name of a variable of the program goes to its declaration (§6.6.12) |
 | Declaration | `textDocument/declaration` | ✅ | Same target as definition |
 | Type Definition | `textDocument/typeDefinition` | ✅ | Type/alias definition lookup |
 | Implementation | `textDocument/implementation` | ✅ | Interface implementers (project-wide) |
