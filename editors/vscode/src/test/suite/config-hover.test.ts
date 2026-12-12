@@ -67,9 +67,10 @@ async function diagnosticCodesWhen(uri: vscode.Uri, done: (codes: string[]) => b
 
 /**
  * Opens `uri` as the user opens a file, so that closing its editor closes it at once: VS Code keeps a document that
- * `openTextDocument` opened for up to 3 minutes after its editor closes, and the diagnostics of the file in Problems
- * with it, such as the error that the runtime finds in a runtime.toml that gives only one section (specification 25
- * §12.3), which would shut the gates of Start and Debug in later suites.
+ * `openTextDocument` opened for up to 3 minutes after its editor closes. It returns that document, with the earlier
+ * case's text, to a later case that writes the same path (checklist G637), and keeps the diagnostics of the file in
+ * Problems with it, such as the error that the runtime finds in a runtime.toml that gives only one section
+ * (specification 25 §12.3), which would shut the gates of Start and Debug in later suites.
  */
 async function openAsUser(uri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("vscode.open", uri, { preview: false });

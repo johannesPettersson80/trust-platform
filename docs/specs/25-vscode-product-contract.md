@@ -643,7 +643,12 @@ package, or end-to-end evidence.
 - Each example MUST declare a `CONFIGURATION` and bind a program instance to a
   task using `PROGRAM <instance> WITH <task>`.
 - Example fixtures MUST NOT contain populated authentication tokens,
-  passwords, secrets, private keys, or API keys.
+  passwords, secrets, private keys, or API keys. The one exception is an HMI
+  example's demo users (`hmi_equipment`, `hmi_tank_level`, `room_heating`):
+  their stored password hashes verify passwords equal to the user names, which
+  the example's README gives together with `trust-runtime hmi-password` to
+  replace them before real use. No example commits a token, the mesh's
+  included (specification 11, 6.8.0a).
 
 ### 3.3 PLCopen Motion starter
 
