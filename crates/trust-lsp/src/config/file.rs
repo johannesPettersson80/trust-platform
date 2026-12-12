@@ -28,8 +28,8 @@ pub(super) struct ConfigFile {
     /// fetches anything.
     #[serde(default)]
     pub(super) dependency_policy: DependencyPolicySection,
-    /// The project's sources, its library folders, the PLC dialect that it follows and the
-    /// standard functions that the editor offers.
+    /// The project's sources and library folders. It also sets the PLC dialect that the project
+    /// follows and the standard functions that the editor offers.
     #[serde(default)]
     pub(super) project: ProjectSection,
     /// How this project takes part in a workspace of several projects: its order among them, and
@@ -49,17 +49,17 @@ pub(super) struct ConfigFile {
     /// and the pause after each file.
     #[serde(default)]
     pub(super) indexing: IndexingSection,
-    /// Which warnings the editor and `trust-lsp check` report and at which severity, and the
-    /// diagnostics of other tools to show with them.
+    /// Which warnings the editor and `trust-lsp check` report, and at which severity. It also
+    /// names the diagnostics of other tools to show with them.
     #[serde(default)]
     pub(super) diagnostics: DiagnosticSection,
-    /// Folders of Structured Text that the editor indexes as libraries, such as a vendor's stubs,
-    /// with documentation to add to their hover. `trust-runtime build` does not compile them, as
-    /// it compiles the packages of `[dependencies]`.
+    /// Folders of Structured Text that the editor indexes as libraries, such as a vendor's stubs.
+    /// Each may name documentation to add to their hover. `trust-runtime build` does not compile
+    /// them, as it compiles the packages of `[dependencies]`.
     #[serde(default)]
     pub(super) libraries: Vec<LibrarySection>,
-    /// The running runtime that the editor reads values from, to show them beside the code while
-    /// a program runs.
+    /// The running runtime that the editor reads values from. It shows them beside the code
+    /// while a program runs.
     #[serde(default)]
     pub(super) runtime: RuntimeSection,
     /// A log, on this computer, of how often the language server's features are used and how long

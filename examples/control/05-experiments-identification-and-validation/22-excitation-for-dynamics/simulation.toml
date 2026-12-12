@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -9,6 +11,7 @@ plant_step_ms = 100
 # Three copies of the heater of Lessons 12–30, 50·dT/dt = 2·u(t − 1) − 10·(T − 20), each at rest at 35 °C with 75 %.
 # They receive the same excitation at 0.2, 0.1 and 0.4 rad/s. Each measurement carries ±0.02 °C noise.
 
+## The simulated plants.
 [[plants]]
 id = "middle-heater"
 model = "state_space"
@@ -19,6 +22,7 @@ initial_input = [75.0]
 output_offset = [20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 75.0 }]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.2]]
 b = [[0.04]]
@@ -26,6 +30,7 @@ c = [[1.0]]
 d = [[0.0]]
 input_delays_s = [1.0]
 
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "middle-heater-noise"
 target = "measurement"

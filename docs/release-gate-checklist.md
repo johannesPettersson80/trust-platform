@@ -6,6 +6,7 @@ Legend: `[ ]` pending, `[x]` complete.
 - [x] Rust format gate is enforced.
 - [x] Rust clippy gate is enforced.
 - [x] Rust test gate is enforced.
+- [x] Linux ARMv7 runs the kernel's tests and the runtime's vertical under QEMU's Cortex-A8 on every change (`gate-armv7-emulated`; specification 24, emulated CI).
 - [x] The firmware of every chip in `chips/` is built and its image checked on every change (`gate-firmware-<chip>`).
 - [x] VS Code extension lint and compile gates are enforced.
 - [x] VS Code extension integration tests run with `ST_LSP_TEST_SERVER`.

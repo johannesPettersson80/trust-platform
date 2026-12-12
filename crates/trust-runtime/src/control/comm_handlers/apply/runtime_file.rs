@@ -23,6 +23,9 @@ mod kept_login;
 #[path = "runtime_file/client_connections.rs"]
 mod client_connections;
 
+#[path = "runtime_file/sidecar_text.rs"]
+mod sidecar_text;
+
 pub(super) use expose::{exposes_globals, not_a_server};
 
 pub(super) fn apply_runtime_protocol(
@@ -272,8 +275,9 @@ fn apply_opcua_client_protocol(
         toml::Value::String(normalized_config_path),
     );
     // The connections as the client file holds them, with each stored login that the topology
-    // never gives, from the file that runtime.toml names (specification 11, communication apply
-    // mutation), which only a request that gives connections reads.
+    // never gives, and an Add's beside those that the file holds, from the file that runtime.toml
+    // names (specification 11, communication apply mutation and security), which only a request
+    // that gives connections reads.
     if let Some(connections) = params
         .get_mut("connections")
         .and_then(toml::Value::as_array_mut)
@@ -287,6 +291,9 @@ fn apply_opcua_client_protocol(
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok());
         client_connections::as_file_connections(connections, stored.as_deref());
+        if request.action == CommApplyAction::Add {
+            *connections = client_connections::with_added(connections, stored.as_deref());
+        }
     }
     let connections = params.get("connections");
     let mut field_errors = Vec::new();
@@ -310,7 +317,8 @@ fn apply_opcua_client_protocol(
                 "OPC UA client requires at least one connection with selected nodes.",
             ));
         } else if !connections.is_empty() {
-            match render_opcua_client_toml(connections, poll_interval_ms) {
+            match sidecar_text::opcua_client_toml(&opcua_client_path, connections, poll_interval_ms)
+            {
                 Ok(text) => {
                     if let Err(error) = crate::opcua::parse_opcua_client_toml(text.as_str()) {
                         field_errors.push(field_error("_", error.to_string()));
@@ -357,7 +365,9 @@ fn apply_opcua_client_protocol(
     }
     let opcua_client_text = connections_array(connections)
         .filter(|connections| !connections.is_empty())
-        .and_then(|connections| render_opcua_client_toml(connections, poll_interval_ms).ok());
+        .and_then(|connections| {
+            sidecar_text::opcua_client_toml(&opcua_client_path, connections, poll_interval_ms).ok()
+        });
 
     if request.dry_run || request.action == CommApplyAction::Validate {
         return CommApplyResponse {
@@ -572,7 +582,7 @@ fn apply_ads_protocol(
                 "ADS requires at least one connection.",
             ));
         } else if !connections.is_empty() {
-            match render_ads_toml(connections) {
+            match sidecar_text::ads_toml(&ads_path, connections) {
                 Ok(text) => {
                     if let Err(error) = crate::ads::parse_ads_toml(text.as_str()) {
                         field_errors.push(field_error("_", error.to_string()));
@@ -619,7 +629,7 @@ fn apply_ads_protocol(
     }
     let ads_text = connections
         .filter(|connections| !connections.is_empty())
-        .and_then(|connections| render_ads_toml(connections).ok());
+        .and_then(|connections| sidecar_text::ads_toml(&ads_path, connections).ok());
 
     if request.dry_run || request.action == CommApplyAction::Validate {
         return CommApplyResponse {
@@ -1089,16 +1099,6 @@ fn connections_array(value: Option<&toml::Value>) -> Option<&Vec<toml::Value>> {
     value.and_then(toml::Value::as_array)
 }
 
-fn render_ads_toml(connections: &[toml::Value]) -> Result<String, CommFieldError> {
-    let mut root = toml::map::Map::new();
-    root.insert(
-        "connections".to_string(),
-        toml::Value::Array(connections.to_vec()),
-    );
-    toml::to_string_pretty(&toml::Value::Table(root))
-        .map_err(|error| field_error("_", format!("failed to render ads.toml: {error}")))
-}
-
 fn merge_ads_connections_for_add(
     ads_path: &Path,
     requested: &[toml::Value],
@@ -1156,30 +1156,6 @@ fn ads_connection_identity(value: &toml::Value) -> Option<(String, String, i64)>
         .and_then(toml::Value::as_integer)
         .unwrap_or(851);
     Some((target_net_id.to_string(), host.to_string(), port))
-}
-
-fn render_opcua_client_toml(
-    connections: &[toml::Value],
-    default_poll_interval_ms: Option<i64>,
-) -> Result<String, CommFieldError> {
-    let connections = connections
-        .iter()
-        .cloned()
-        .map(|mut connection| {
-            if let (Some(default_poll_interval_ms), Some(table)) =
-                (default_poll_interval_ms, connection.as_table_mut())
-            {
-                table
-                    .entry("poll_interval_ms")
-                    .or_insert(toml::Value::Integer(default_poll_interval_ms));
-            }
-            connection
-        })
-        .collect::<Vec<_>>();
-    let mut root = toml::map::Map::new();
-    root.insert("connections".to_string(), toml::Value::Array(connections));
-    toml::to_string_pretty(&toml::Value::Table(root))
-        .map_err(|error| field_error("_", format!("failed to render opcua_client.toml: {error}")))
 }
 
 #[cfg(test)]

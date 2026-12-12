@@ -15,7 +15,7 @@ fn release_platform_matrix_trace_cases() {
     run_release_trace(
         "TEST_RELEASE_PLATFORM_MATRIX_TRACE_001",
         "verification/cases/release/RELEASE_PLATFORM_MATRIX_001.toml",
-        "sha256:d30f9c141a13163f11cfd996b1c91f0aac9f1803e902897167773159a37dc7e6",
+        "sha256:af7f1c2635a2cd0d4ef7f9e0608b444ff0bdb5fe40b00416297367ba6ba5f612",
     );
 }
 

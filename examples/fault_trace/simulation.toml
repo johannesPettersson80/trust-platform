@@ -1,8 +1,11 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
 # The dosing pump's stroke sensor: 60 strokes a minute from the start, and a broken wire at 5 s,
 # after which it reads 0 (specification 46, disturbances).
+## How the simulation runs.
 [simulation]
 enabled = true
 
+## Events at set simulation times.
 [[disturbances]]
 at_ms = 0
 kind = "set"

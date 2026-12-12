@@ -16,29 +16,42 @@ const SAFE_STATE: &str = "[[io.safe_state]]\naddress = \"%QX0.0\"\nvalue = \"FAL
 const RAW_TOPICS: &str = r#"topic_in = "trust/examples/multi/start"
 topic_out = "trust/examples/multi/running""#;
 
-/// The example's Modbus/TCP drive, as `io.toml` writes it after its `[[io.drivers]]` header.
-const MODBUS_DRIVER: &str = r#"name = "modbus-tcp"
-
-[io.drivers.params]
+/// The example's Modbus/TCP drive, as `io.toml` writes it, and what takes its place for the
+/// `loopback` driver: its name, then its settings and its two points, which go. Each part is a run
+/// of settings below its heading, so that the line of comment above each heading, which the
+/// descriptions write (specification 25 §12.5), is no part of any and stays in the copy.
+const MODBUS_DRIVER: [(&str, &str); 4] = [
+    ("name = \"modbus-tcp\"\n", "name = \"loopback\"\n"),
+    (
+        r#"[io.drivers.params]
 address = "127.0.0.1:1502"
 unit_id = 1
 timeout_ms = 500
 on_error = "fault"
-
-[[io.drivers.params.input_points]]
+"#,
+        "",
+    ),
+    (
+        r#"[[io.drivers.params.input_points]]
 image_offset = 0
 image_bit = 0
 address = 0
 function = "read_discrete_inputs"
 data_type = "bool"
-
-[[io.drivers.params.output_points]]
+"#,
+        "",
+    ),
+    (
+        r#"[[io.drivers.params.output_points]]
 image_offset = 0
 image_bit = 0
 address = 0
 function = "write_single_coil"
 data_type = "bool"
-"#;
+"#,
+        "",
+    ),
+];
 
 /// The data of each `io_inputs_overlap` event that `runtime` has logged, each at level `warn`.
 fn overlap_warnings(runtime: &runtime_process::Runtime) -> Vec<Value> {
@@ -86,10 +99,12 @@ fn start_with_loopback(
 ) -> runtime_process::Runtime {
     let endpoint: &'static str =
         Box::leak(format!("broker = \"{}\"", broker.endpoint()).into_boxed_str());
-    let mut example = ExampleRuntime::new("communication/multi_driver")
-        .edit_source("io.toml", MODBUS_DRIVER, "name = \"loopback\"\n")
-        .edit_source("io.toml", "broker = \"127.0.0.1:1883\"", endpoint);
-    for (from, to) in edits {
+    let mut example = ExampleRuntime::new("communication/multi_driver").edit_source(
+        "io.toml",
+        "broker = \"127.0.0.1:1883\"",
+        endpoint,
+    );
+    for (from, to) in MODBUS_DRIVER.iter().chain(edits) {
         example = example.edit_source("io.toml", from, to);
     }
     example.start()

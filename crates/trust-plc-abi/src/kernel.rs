@@ -349,11 +349,12 @@ impl Executable {
     ///
     /// # Errors
     ///
-    /// The error of the operating system's mapping or protection change.
+    /// The error of the operating system's mapping, its cache maintenance on 32-bit ARM Linux, or
+    /// its protection change.
     pub fn load(module: &[u8]) -> std::io::Result<Self> {
         let mut map = memmap2::MmapMut::map_anon(module.len().max(1))?;
         map[..module.len()].copy_from_slice(module);
-        icache::sync_instruction_cache(&map[..module.len()]);
+        icache::sync_instruction_cache(&map[..module.len()])?;
         Ok(Self {
             map: map.make_exec()?,
         })

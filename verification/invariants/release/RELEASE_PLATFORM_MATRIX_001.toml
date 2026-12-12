@@ -35,7 +35,7 @@ case_family = "platform_or_filesystem_variation"
 oracle_ref = "SPEC_RELEASE_EVIDENCE_001#platform-support-matrix"
 outcome = "accept_value"
 delta = { target = "set_to_expected", siblings = "unchanged", retain = "not_applicable", process_image = "not_applicable", diagnostics = "none", status = "unchanged" }
-rationale = "Every advertised target maps to its actual native-CI, artifact-only, hardware-qualified, or unsupported evidence tier."
+rationale = "Every advertised target maps to its actual native-CI, emulated-CI, artifact-only, hardware-qualified, or unsupported evidence tier."
 
 [[coverage.cells]]
 dimension = "happy_path"

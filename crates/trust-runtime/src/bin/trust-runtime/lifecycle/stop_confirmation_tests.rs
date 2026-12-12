@@ -35,15 +35,13 @@ impl FleetFixture {
             web_port,
         )
         .expect("write managed runtime project");
-        super::super::write_manifest(
+        super::super::add_to_manifest(
             &root.join(FLEET_MANIFEST_FILE),
-            &super::super::FleetManifest {
-                runtime: vec![FleetManifestRuntime {
-                    name: "cell".to_string(),
-                    path: "cell".to_string(),
-                    control_endpoint: format!("tcp://127.0.0.1:{control_port}"),
-                    web_port,
-                }],
+            &FleetManifestRuntime {
+                name: "cell".to_string(),
+                path: "cell".to_string(),
+                control_endpoint: format!("tcp://127.0.0.1:{control_port}"),
+                web_port,
             },
         )
         .expect("write managed runtime manifest");

@@ -1,6 +1,9 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
+## The project's I/O.
 [io]
 driver = "ethercat"
 
+## The settings of `driver`, as a table.
 [io.params]
 adapter = "enp111s0"
 # adapter = "mock"  # Usar esto para modo simulación
@@ -9,6 +12,7 @@ cycle_warn_ms = 5
 on_error = "fault"
 # mock_inputs = ["01", "00"]  # Solo para modo mock
 
+## The modules on the bus, at least one.
 [[io.params.modules]]
 model = "EK1100"
 slot = 0
@@ -18,6 +22,7 @@ model = "EL2008"
 slot = 1
 channels = 8
 
+## The outputs that the runtime drives to a safe value when it halts the resource.
 [[io.safe_state]]
 address = "%QX0.0"
 value = "FALSE"

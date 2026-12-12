@@ -57,7 +57,8 @@ fn rename(change: &mut Change, name: &mut dyn FnMut(&str) -> Option<String>) {
     let path = match &mut change.kind {
         ChangeKind::VariableWrite { path, .. }
         | ChangeKind::VariableForce { path, .. }
-        | ChangeKind::VariableRelease { path } => path,
+        | ChangeKind::VariableRelease { path }
+        | ChangeKind::PartWrite { path, .. } => path,
         ChangeKind::MethodCall { instance, .. } => instance,
         ChangeKind::AddressWrite { .. }
         | ChangeKind::AddressForce { .. }

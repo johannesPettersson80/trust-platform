@@ -147,17 +147,18 @@ pub fn settings_schema() -> Value {
                 "type": "array",
                 "items": point("reads", "input"),
                 "description": "Coils, discrete inputs or registers that the runtime reads one \
-                    by one into places of the input image, each with its own type and scaling, in \
-                    place of reading the image whole from `input_start`. No two share an address \
-                    of one Modbus table or a bit of the image. Absent: none."
+                    by one into the input image. Each has its own place in the image, type and \
+                    scaling, and they take the place of reading the image whole from \
+                    `input_start`. No two share an address of one Modbus table or a bit of the \
+                    image. Absent: none."
             },
             "output_points": {
                 "type": "array",
                 "items": point("writes", "output"),
-                "description": "Coils or registers that the runtime writes one by one from places \
-                    of the output image, each with its own type and scaling, in place of writing \
-                    the image whole from `output_start`. No two share an address of one Modbus \
-                    table or a bit of the image. Absent: none."
+                "description": "Coils or registers that the runtime writes one by one from the \
+                    output image. Each has its own place in the image, type and scaling, and they \
+                    take the place of writing the image whole from `output_start`. No two share an \
+                    address of one Modbus table or a bit of the image. Absent: none."
             },
             "vendor_name": expected("vendor name"),
             "product_code": expected("product code"),

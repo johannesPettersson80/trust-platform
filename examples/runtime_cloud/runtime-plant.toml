@@ -36,7 +36,8 @@ role = "peer"
 listen = "0.0.0.0:5200"
 connect = []
 tls = true
-auth_token = "REPLACE_WITH_LONG_RANDOM_TOKEN"
+# The examples commit no token: add an auth_token of your own here before the first start, the
+# same on every runtime of the mesh, or the mesh accepts every runtime that reaches its listen.
 zenohd_version = "1.7.2"
 plugin_versions = {}
 publish = []

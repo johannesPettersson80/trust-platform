@@ -3663,8 +3663,14 @@ missing, cannot be read or parsed, or names another process is left alone and is
 request that is refused after the token was withdrawn, for example by a full scheduler queue,
 puts the token back.
 
-The shipped examples (`examples/**/runtime*.toml`) omit `[runtime.control] endpoint` and
-`auth_token`, so each platform uses its default and no example commits a token. An example keeps an
+The shipped examples (`examples/**/runtime*.toml`) and the libraries' examples
+(`libraries/*/examples/**/runtime*.toml`) omit `[runtime.control] endpoint` and `auth_token`, so
+each platform uses its default, and they commit no `auth_token` of any section, the mesh's
+included, nor a placeholder in its place: a project made from an example whose mesh the user turns
+on would otherwise keep a token that every truST user can read, and the mesh would accept every
+runtime that knows it (ten examples shipped `[runtime.mesh] auth_token = "trust-example-token"`
+until 12 December 2026, checklist G588). An example whose instructions have the reader add a token
+says where in a comment, as the Runtime Cloud profiles do. An example keeps an
 explicit Unix socket only where its own instructions tell the reader that socket: its README or
 another Markdown file, or a start script, beside its runtime configuration. `hardware_8do` does so
 for its StateChart editor on a Raspberry Pi. A `trust-lsp.toml` that names the socket is
@@ -3738,9 +3744,10 @@ file and its line counted from 1.
 `ctl config-set <key> <value>` sends `config.set` with the one parameter `key`.
 Its value is `null`, `true`, `false` or a whole number as that JSON value; a
 value that begins with `[` or `{` as the JSON array or object it is, as an array
-or object key such as `runtime_cloud.wan.allow_write` or `discovery.interfaces`
-takes it; any other value as a string. A value that begins with `[` or `{` and is
-no JSON is refused, naming the key, before `ctl` connects. When the answer names
+or object key such as `runtime_cloud.wan.allow_write`, `discovery.interfaces` or
+`sockets.connect` takes it; any other value as a string. A value that begins
+with `[` or `{` and is no JSON is refused, naming the key, before `ctl`
+connects. When the answer names
 keys in `restart_required`, the running service keeps their values and the next
 start reads `runtime.toml`, which `config-set` does not write, so `ctl` writes to
 its error output that those keys take effect only after a restart and that the
@@ -4394,8 +4401,11 @@ never returned, and never included in success or error text.
 order. `restart_required` is the lexical subset whose effective runtime service
 cannot change in place: retain mode; web, discovery, mesh, runtime-cloud, and
 control-mode settings. Log level, watchdog settings, fault policy, retain save
-interval, control token, and debug-enabled state are live updates and do not
-claim restart. A rejected request returns neither list.
+interval, control token, debug-enabled state, and the lists of what a program's
+socket blocks may reach (`sockets.connect` and `sockets.listen`, specification 49
+§3 item 5) are live updates and do not claim restart. A rejected request returns
+neither list. The socket lists travel to the scan in the same command as the
+request's scheduler policies, so a full queue refuses both or neither.
 
 `config.get` returns the complete effective key projection without credential
 values. Control and mesh credentials expose only presence; control additionally
@@ -4764,6 +4774,14 @@ otherwise the configured `web.listen` followed by `(configured)`, so that an
 address that no listener serves never passes for the web interface's URL. The
 settings menu's `Web listen` entry keeps the configured value, which is the one
 it changes.
+
+A setting that the settings menu changes is also written into the project's
+`runtime.toml`, at its key, as `POST /api/ide/runtime-toml/edit` writes a key
+("Unified Web IDE hardware and settings interaction contract"): every other
+line and comment stays, a replaced value keeps the comment after it, and a
+missing table is created. A result that the runtime would not load as
+`runtime.toml` is not written, and the menu reports that the setting was not
+persisted.
 
 Console configuration is advisory. An absent, unreadable, or malformed
 `runtime.toml`, an absent console table, and a layout containing no recognized
@@ -5698,6 +5716,41 @@ unreadable existing input fails closed without replacing it. Unrelated runtime
 sections, comments, and ADS-server clients not supplied by an update remain
 intact. No failure response, audit entry, temporary-file name, or persisted
 document includes a secret value.
+
+A stored ADS or OPC UA client sidecar is edited in place, so that it keeps its
+comments, its blank lines and the order of what it holds. A connection that the
+operation gives takes the stored connection of its `name`, or else the stored
+connection at its own place that no other connection took by name; a point
+likewise takes the stored point of its `var`, the program variable that it
+binds. A connection or point that takes a stored one keeps the comments above
+it and after its values, and each value that it keeps stays as it is written.
+A new connection or point is written after the one before it, each with a
+`[[connections]]` or `[[connections.points]]` header of its own, and a stored
+connection or point that the operation leaves out is removed with the comments
+above it. The comment above the last blank line before the first connection,
+such as the file's heading, stays with the file when that connection is
+removed. Every other line and comment of the sidecar stays. Without a stored
+sidecar, the operation writes a new one in the same form.
+
+An Add keeps every connection that the client sidecar holds, and writes each
+connection that it gives after the last one unless the sidecar already holds
+that connection. The ADS file holds a connection of the same target: the same
+`target_net_id`, `host` and `ams_port` (851 where it is left out); the Add
+writes nothing of it, since an ADS connection's points come from the symbol
+import ("ADS symbol-import apply and merge"). The OPC UA client file holds a
+connection of the same `name` with the same `endpoint_url`; the Add then gives
+that stored connection each of its points
+that the connection does not bind yet, after its last point, and changes
+nothing else of it, so that its settings and its login stay. The connection
+binds a point where it holds a point of the same `var` and `node_id`. A point
+whose `var` the client binds to another node, and an OPC UA connection whose
+`name` the file holds for another endpoint, are written as given: the client
+file refuses them as a variable bound twice or a name declared twice, and the
+Add changes nothing. The Devices & Connections browse pane saves the nodes
+that it ticks as such an Add of one connection (specification 25 §11.2).
+(12 December 2026, checklist G585: an OPC UA client Add wrote the client file
+with only the connection that it gave, so adding a second server's nodes
+removed every stored connection, its points and its login.)
 
 A successful `io.toml` authoring reply for `add`, `upsert`, and `edit` reports
 `instance_id` as the project-local identifier of the connection it wrote,
@@ -6697,9 +6750,12 @@ replaced by cached or synthetic results when wire support is unavailable.
 ###### ADS symbol-import apply and merge
 
 Core apply requires at least one selected candidate and parses an existing
-`ads.toml` strictly before producing replacement artifacts. It replaces only
-the imported connection with the same exact name, preserves and sorts other
-connections, pins the selected runtime-host AMS identity, canonicalizes the
+`ads.toml` strictly before producing replacement artifacts. It writes the
+imported connection in the place of the connection with the same exact name, or
+after the last connection, and keeps every other connection, line, blank line
+and comment as written; the imported connection keeps the comments above it and
+its parts, as a sidecar edit in place keeps them ("Communication apply mutation
+and security" above). It pins the selected runtime-host AMS identity, canonicalizes the
 merged snapshot set, and generates one deterministic ST interface. Local point
 names and their generated quality names are unique across every connection.
 
@@ -7995,7 +8051,10 @@ identifier before and after rollback.
 ##### 6.8.3 Managed local fleet scaffolding
 
 `trust-runtime fleet runtime add` creates one managed local runtime project
-beneath the selected fleet root and registers it in `fleet.toml`. Runtime names
+beneath the selected fleet root and registers it in `fleet.toml`: its
+`[[runtime]]` entry goes after the last entry, and every other line, entry and
+comment of the file stays as it is written. Without a `fleet.toml`, the command
+writes one. Runtime names
 use the CLI's portable name alphabet and must be unique in a manifest; hand-edited
 manifests are subject to the same validation before list or lifecycle actions.
 Generated entries use the portable runtime name as a relative project path

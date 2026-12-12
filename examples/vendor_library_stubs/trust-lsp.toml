@@ -1,7 +1,10 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
+## The project's sources and library folders.
 [project]
 include_paths = ["src"]
 vendor_profile = "siemens"
 
+## Folders of Structured Text that the editor indexes as libraries, such as a vendor's stubs.
 [[libraries]]
 name = "siemens-stubs"
 path = "vendor/siemens"
