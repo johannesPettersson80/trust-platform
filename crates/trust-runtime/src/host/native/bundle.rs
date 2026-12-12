@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::NativeError;
+use super::{triple, NativeError};
 use trust_runtime_core::native::image::Target;
 
 mod install;
@@ -36,6 +36,22 @@ pub const MODULE_TARGETS: [Target; 5] = [
     Target::Aarch64,
     Target::Armv7,
 ];
+
+/// The WebAssembly target of §4.6: a bundle target beside the CPU targets of §4.4, which has no
+/// device identifier and no CPU's calling convention.
+pub const WASM_TARGET: &str = "wasm32v1-none";
+
+/// The triples a bundle carries, in the manifest's order: the CPU module targets of §4.4 and then
+/// the WebAssembly target of §4.6, each named once.
+#[must_use]
+pub fn bundle_targets() -> Vec<&'static str> {
+    let mut targets: Vec<&'static str> = MODULE_TARGETS
+        .iter()
+        .map(|target| triple(*target))
+        .collect();
+    targets.push(WASM_TARGET);
+    targets
+}
 
 /// The truST version whose bundle these tools use, the kernel's.
 pub const TRUST_VERSION: &str = env!("CARGO_PKG_VERSION");

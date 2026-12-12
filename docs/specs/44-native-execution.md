@@ -322,6 +322,15 @@ the global offset table only when nothing reads it after and its relocations are
 
 ### 4.6 The toolchain bundle
 
+The bundle includes the WebAssembly target `wasm32v1-none` beside the CPU targets of §4.4.
+The same per-file hash checks, program library version and offline installation apply. The
+manifest names the triple once. It includes the compiler's `core` and `compiler_builtins`,
+the program library, its interface and their dependencies. WebAssembly uses the built-ins for
+memory operations. A build of the bundle refuses an incomplete target. A development folder
+can still request a specific list of targets. This addition changes no device identifier or
+CPU calling convention. It carries the same implementation of Structured Text and the standard
+functions (IEC 61131-3 §6.6.2.5 and §7.3).
+
 **NX-08.** The tools carry the compiler. The VS Code extension carries the bundle of its platform
 in its package, beside its tools in `bin/`, and installs it on the first build that needs it,
 with no download (owner, 27 October 2026: "this complete toolchain must be shipped in our vs code
