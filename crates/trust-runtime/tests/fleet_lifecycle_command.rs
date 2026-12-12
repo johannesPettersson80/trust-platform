@@ -281,3 +281,49 @@ fn managed_runtime_lifecycle_runs_through_the_shipped_cli() {
 
     drop(cleanup);
 }
+
+/// `fleet runtime add` writes the new runtime's `[[runtime]]` entry after the last entry of
+/// `fleet.toml` and keeps every other line, entry and comment as it is written (specification 11
+/// §6.8.3): the file's first line, the comment above an entry's heading, the comment after a value.
+/// The new entry goes last although its name sorts first. Wrong behaviour caught: the manifest
+/// written again from its values, which dropped its comments and sorted its runtimes, as `fleet
+/// runtime add` did until G587 C2, or a new first entry that pushes the file's first line down.
+#[test]
+fn adding_a_runtime_keeps_the_manifests_lines_and_entries() {
+    let root = temp_dir();
+    let manifest = "## fleet.toml: the runtimes that this fleet root manages. Reference: \
+                    https://example.invalid/fleet-toml/\n\
+                    # The line's second cell, registered by hand.\n\
+                    [[runtime]]\n\
+                    name = \"cell-b\"\n\
+                    path = \"cell-b\"\n\
+                    control_endpoint = \"tcp://127.0.0.1:19001\" # its own port\n\
+                    web_port = 19002\n";
+    std::fs::write(root.join("fleet.toml"), manifest).expect("write fleet.toml");
+    let (control_port, web_port) = two_free_loopback_ports();
+    let add = run_fleet(
+        &root,
+        &[
+            "runtime",
+            "add",
+            "--name",
+            "cell-a",
+            "--template",
+            "simulate",
+            "--control-port",
+            &control_port.to_string(),
+            "--web-port",
+            &web_port.to_string(),
+        ],
+    );
+    assert_success(&add, "fleet runtime add");
+    let written = std::fs::read_to_string(root.join("fleet.toml")).expect("read fleet.toml");
+    assert_eq!(
+        written,
+        format!(
+            "{manifest}\n[[runtime]]\nname = \"cell-a\"\npath = \"cell-a\"\n\
+             control_endpoint = \"tcp://127.0.0.1:{control_port}\"\nweb_port = {web_port}\n"
+        )
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

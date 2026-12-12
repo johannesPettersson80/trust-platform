@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -12,6 +14,7 @@ plant_step_ms = 100
 # vessel 1/2, l1/l2 10 kW load on vessel 1/2). Every plant reads its loads from two shared addresses: the load (%QL384)
 # or none (%QL392).
 
+## The simulated plants.
 [[plants]]
 id = "pi-6-t1"
 model = "state_space"
@@ -22,6 +25,7 @@ initial_input = [75.0, 75.0, 0.0, 0.0]
 output_offset = [20.0, 20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 75.0 }, { minimum = 0.0, maximum = 100.0, initial_applied = 75.0 }, {}, {}]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.32, 0.12], [0.12, -0.32]]
 b = [[0.04, 0.0, -0.02, 0.0], [0.0, 0.04, 0.0, -0.02]]

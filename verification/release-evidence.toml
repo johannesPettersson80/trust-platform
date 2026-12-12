@@ -88,6 +88,15 @@ lsp_asset = "trust-lsp-linux-arm64.tar.gz"
 vsix_asset_template = "trust-lsp-linux-arm64-{version}.vsix"
 
 [[platforms]]
+id = "linux-armhf"
+target = "armv7-unknown-linux-gnueabihf"
+support_tier = "emulated_ci"
+required_proof = ["emulated_ci_test", "release_artifact", "sha256"]
+runtime_asset = "trust-runtime-linux-armhf.tar.gz"
+lsp_asset = "trust-lsp-linux-armhf.tar.gz"
+vsix_asset_template = "trust-lsp-linux-armhf-{version}.vsix"
+
+[[platforms]]
 id = "darwin-x64"
 target = "x86_64-apple-darwin"
 support_tier = "artifact_only"

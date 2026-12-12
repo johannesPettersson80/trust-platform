@@ -19,7 +19,7 @@ DEFAULT_MARKDOWN_PATH = Path(
     "docs/internal/testing/evidence/plc-verification-program/2026-07-19/phase13-release-evidence.md"
 )
 PROOF_ORIGINS = ("local", "remote_builder", "ci", "hardware_lab", "public_github")
-PLATFORM_IDS = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64")
+PLATFORM_IDS = ("linux-x64", "linux-arm64", "linux-armhf", "darwin-x64", "darwin-arm64", "win32-x64")
 REQUIRED_RELEASE_ASSETS = (
     "SHA256SUMS",
     "release-provenance.json",
@@ -87,7 +87,7 @@ def validate_manifest(manifest: Mapping[str, Any]) -> list[str]:
         failures.append("latest public snapshot must identify a successful final publication")
     platforms = manifest.get("platforms")
     if not isinstance(platforms, list) or [row.get("id") for row in platforms if isinstance(row, Mapping)] != list(PLATFORM_IDS):
-        failures.append("platform rows must use the reviewed five-target order")
+        failures.append("platform rows must use the reviewed six-target order")
     else:
         for row in platforms:
             if set(row) != {
@@ -99,6 +99,11 @@ def validate_manifest(manifest: Mapping[str, Any]) -> list[str]:
                 failures.append(f"platform {row.get('id')} native_ci tier lacks native CI proof")
             if row.get("support_tier") == "artifact_only" and "native_ci_test" in row.get("required_proof", []):
                 failures.append(f"platform {row.get('id')} artifact-only tier claims native CI proof")
+            # Specification 24: an emulated CI platform's tests run under QEMU on another CPU, never natively.
+            if row.get("support_tier") == "emulated_ci" and "emulated_ci_test" not in row.get("required_proof", []):
+                failures.append(f"platform {row.get('id')} emulated_ci tier lacks emulated CI proof")
+            if row.get("support_tier") == "emulated_ci" and "native_ci_test" in row.get("required_proof", []):
+                failures.append(f"platform {row.get('id')} emulated CI tier claims native CI proof")
     return sorted(set(failures))
 
 

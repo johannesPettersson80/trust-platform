@@ -1,10 +1,13 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
 # The fixture's clamp and press, simulated (specification 46): each sensor follows its valve after
 # the time its cylinder takes to move, closing and opening alike. The part sensor and the Start
 # button are yours to set, in Live Values or in a machine test.
+## How the simulation runs.
 [simulation]
 enabled = true
 
 # The clamp closes and opens in 300 ms.
+## Virtual wiring.
 [[couplings]]
 source = "%QX0.0"
 target = "%IX0.2"

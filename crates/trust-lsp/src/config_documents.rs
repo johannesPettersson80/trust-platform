@@ -1,14 +1,20 @@
-//! The project's configuration documents, `runtime.toml`, `io.toml`, `simulation.toml`,
-//! `ads.toml`, `opcua_client.toml` and the project's settings file, `trust-lsp.toml` by any of its
-//! names. The server tells them by their file name and keeps them apart from the Structured Text
-//! sources: it never reads them as Structured Text, and it answers hover on them from the settings'
-//! own descriptions (specification 14 §6.6.12). The settings file's links and configuration
-//! warnings are read from its text that this store keeps.
+//! The project's configuration documents, `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml`,
+//! `opcua_client.toml` and the project's settings file, `trust-lsp.toml` by any of its names. The
+//! server tells them by their file name and keeps them apart from the Structured Text sources: it
+//! never reads them as Structured Text, and it answers hover and completion on them from the
+//! settings' own descriptions (specification 14 §6.6.12). The settings file's links and
+//! configuration warnings are read from its text that this store keeps, and so is the runtime's
+//! refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`.
 
+#[cfg(test)]
+mod comments;
+mod completion;
 mod describe;
 mod hover_text;
 mod io_drivers;
 mod key_path;
+mod program_names;
+mod refusal;
 mod settings_file;
 
 use std::sync::LazyLock;
@@ -17,13 +23,22 @@ use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::{
-    DidChangeTextDocumentParams, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range,
-    Registration, TextDocumentItem, TextDocumentSyncKind, Url,
+    Command, CompletionItem, CompletionItemKind, CompletionTextEdit, Diagnostic,
+    DidChangeTextDocumentParams, Documentation, Hover, HoverContents, InsertTextFormat,
+    MarkupContent, MarkupKind, Position, Range, Registration, TextDocumentItem,
+    TextDocumentSyncKind, TextEdit, Url,
 };
 use tracing::warn;
+use trust_runtime::config::ConfigRefusal;
 
 use crate::document_text::{DocumentPosition, LineIndex};
+use completion::{Offer, OfferKind};
 use key_path::{Entries, NamedKey};
+pub(crate) use program_names::{NameRule, ProgramName};
+
+/// The characters whose typing asks for completion in a configuration document: a heading's `[`,
+/// the `.` of a dotted name, an entry's `=`, a text's `"`, and an inline table's `{` and `,`.
+const TRIGGER_CHARACTERS: [&str; 6] = ["[", ".", "=", "\"", "{", ","];
 
 /// A configuration file that the server describes.
 struct ConfigFile {
@@ -33,11 +48,28 @@ struct ConfigFile {
     schema: LazyLock<Value>,
     /// The file's page of the configuration reference.
     reference: &'static str,
+    /// What the file is, as the first line of an example's file says it after the file's name
+    /// (specification 25 §12.5).
+    #[cfg_attr(not(test), allow(dead_code))]
+    summary: &'static str,
     /// For a table whose keys the file's schema leaves open, and which another setting of the
     /// document describes, or a key inside it: how many of the key's names reach that table, all
     /// of them for the table itself, and the table's schema. In `io.toml`, a driver's `params`,
     /// described by the driver that the entry names.
     settings_below: fn(&NamedKey, &Entries) -> Option<(usize, Value)>,
+    /// The runtime's check of the file's text, where the runtime checks the file as
+    /// `trust-runtime check` does.
+    check: Option<RuntimeCheck>,
+    /// The names of the program's variables that the file's settings hold (specification 25
+    /// §12.6).
+    program_names: fn(&Entries) -> Vec<ProgramName>,
+}
+
+/// The runtime's check of a configuration file's text: its first refusal of the text, and the code
+/// of `trust-runtime check`'s issue for the file.
+struct RuntimeCheck {
+    code: &'static str,
+    refusal: fn(&str) -> Option<ConfigRefusal>,
 }
 
 /// No key of the file is described by another setting of the document.
@@ -51,14 +83,26 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
+        summary: "the runtime's settings",
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.runtime",
+            refusal: trust_runtime::config::runtime_toml_refusal,
+        }),
+        program_names: program_names::runtime_toml,
     },
     ConfigFile {
         names: &["io.toml"],
         schema: LazyLock::new(trust_runtime::config::io_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
+        summary: "the project's I/O drivers and the safe values of its outputs",
         settings_below: io_drivers::settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.io",
+            refusal: trust_runtime::config::io_toml_refusal,
+        }),
+        program_names: program_names::io_toml,
     },
     ConfigFile {
         names: &["simulation.toml"],
@@ -67,14 +111,23 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/simulation-toml/"
         ),
+        summary: "the simulated plants, their wiring and timed faults",
         settings_below: no_settings_below,
+        check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: &["ads.toml"],
         schema: LazyLock::new(trust_runtime::ads::ads_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/",
+        summary: "the Beckhoff ADS client's connections",
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.ads",
+            refusal: trust_runtime::config::ads_toml_refusal,
+        }),
+        program_names: program_names::ads_toml,
     },
     ConfigFile {
         names: &["opcua_client.toml"],
@@ -83,21 +136,33 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/opcua-client-toml/"
         ),
+        summary: "the OPC UA client's connections",
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.opcua_client",
+            refusal: trust_runtime::config::opcua_client_toml_refusal,
+        }),
+        program_names: program_names::opcua_client_toml,
     },
     ConfigFile {
         names: &["fleet.toml"],
         schema: LazyLock::new(trust_runtime::config::fleet_manifest::fleet_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/fleet-toml/",
+        summary: "the runtimes that this fleet root manages",
         settings_below: no_settings_below,
+        check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: &["trust.toml"],
         schema: LazyLock::new(trust_runtime::native::rust_pous::trust_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/",
+        summary: "the project's Rust settings",
         settings_below: no_settings_below,
+        check: None,
+        program_names: program_names::none,
     },
     ConfigFile {
         names: crate::config::CONFIG_FILES,
@@ -106,33 +171,68 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/trust-lsp-toml/"
         ),
+        summary: "the project's libraries, dependencies and editor settings",
         settings_below: no_settings_below,
+        check: None,
+        program_names: program_names::none,
     },
 ];
 
-/// The configuration file that `uri` names, by its file name.
+/// The configuration file that `uri` names, by its file name, other than a file of the HMI with
+/// such a name.
 fn file_of(uri: &Url) -> Option<&'static ConfigFile> {
+    named(uri).filter(|_| !is_hmi_file(uri))
+}
+
+/// The configuration file whose name `uri` has, in any folder, also where it names a file of the
+/// HMI.
+fn named(uri: &Url) -> Option<&'static ConfigFile> {
     let name = uri.path_segments()?.next_back()?;
     FILES.iter().find(|file| file.names.contains(&name))
 }
 
-/// Whether `uri` names the project's settings file, `trust-lsp.toml` by any of its names.
-pub(crate) fn is_settings_file(uri: &Url) -> bool {
-    uri.path_segments()
-        .and_then(|mut segments| segments.next_back())
-        .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
+/// The folders of a project's or a library's HMI that hold its files (specification 39 §8.7,
+/// §14.4 and §15.1).
+const HMI_FOLDERS: [&str; 6] = ["pages", "popups", "pairs", "panels", "symbols", "texts"];
+
+/// Whether `uri` names a file in a folder of the HMI, such as the page `hmi/pages/io.toml`, which
+/// is no configuration file whatever its name (specification 14 §6.6.12).
+fn is_hmi_file(uri: &Url) -> bool {
+    let Some(mut segments) = uri.path_segments() else {
+        return false;
+    };
+    let _file = segments.next_back();
+    let folder = segments.next_back();
+    folder.is_some_and(|folder| HMI_FOLDERS.contains(&folder))
+        && segments.next_back() == Some("hmi")
 }
 
-/// Whether `uri` names a configuration document, which the server never reads as Structured
-/// Text.
+/// Whether `uri` names the project's settings file, `trust-lsp.toml` by any of its names.
+pub(crate) fn is_settings_file(uri: &Url) -> bool {
+    !is_hmi_file(uri)
+        && uri
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
+}
+
+/// Whether `uri` names a configuration document whose text the runtime checks: `runtime.toml`,
+/// `io.toml`, `ads.toml` or `opcua_client.toml`.
+pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
+    file_of(uri).is_some_and(|file| file.check.is_some())
+}
+
+/// Whether `uri` has the name of a configuration document, which the server never reads as
+/// Structured Text: also a file of the HMI with such a name, which the client sends by its name and
+/// which has nothing of the file's.
 pub(crate) fn is_config_document(uri: &Url) -> bool {
-    file_of(uri).is_some()
+    named(uri).is_some()
 }
 
 /// What the server asks the client for, at the start of the session, about the configuration
-/// documents: their opening, their changes, sent as the sources' are, and their closing, and hover
-/// on them, each for the files by name in any folder. It asks for no other feature, so the client
-/// offers none of truST's others on these files.
+/// documents: their opening, their changes, sent as the sources' are, and their closing, and hover,
+/// completion and Go to Definition on them, each for the files by name in any folder. It asks for
+/// no other feature, so the client offers none of truST's others on these files.
 pub(crate) fn registrations() -> Vec<Registration> {
     let selector: Vec<Value> = FILES
         .iter()
@@ -165,7 +265,83 @@ pub(crate) fn registrations() -> Vec<Registration> {
             "textDocument/hover",
             json!({ "documentSelector": selector }),
         ),
+        register(
+            "completion",
+            "textDocument/completion",
+            json!({ "documentSelector": selector, "triggerCharacters": TRIGGER_CHARACTERS }),
+        ),
+        register(
+            "definition",
+            "textDocument/definition",
+            json!({ "documentSelector": selector }),
+        ),
     ]
+}
+
+/// The hover of the key `key` of a document of `file` whose entries are `entries`: the description
+/// of the heading or setting that it names, ending with a link to the file's reference page. `None`
+/// where the file's schema describes no such key.
+fn key_hover(file: &ConfigFile, key: &NamedKey, entries: &Entries) -> Option<String> {
+    let description = match (file.settings_below)(key, entries) {
+        // A section whose settings another setting of the document describes, such as a driver's
+        // `params` in `io.toml`, lists the settings that the driver gives.
+        Some((parent, schema)) if parent == key.path.len() => {
+            describe::describe_with_settings(&file.schema, &key.path, &schema)?
+        }
+        Some((parent, schema)) => {
+            let name = describe::full_name(&file.schema, &key.path[..parent])?;
+            describe::describe_below(&schema, &key.path[parent..], &name)?
+        }
+        None => describe::describe(&file.schema, &key.path)?,
+    };
+    Some(format!(
+        "{description}\n\n[{} reference]({})",
+        file.names[0], file.reference
+    ))
+}
+
+/// The range of the bytes `bytes` of the document that `lines` indexes.
+fn range_of(lines: &LineIndex<'_>, bytes: &std::ops::Range<usize>) -> Range {
+    let (start_line, start_character) = lines.offset_to_line_col(bytes.start);
+    let (end_line, end_character) = lines.offset_to_line_col(bytes.end);
+    Range::new(
+        Position::new(start_line, start_character),
+        Position::new(end_line, end_character),
+    )
+}
+
+/// The completion item of `offer`, the `index`-th of its list, which replaces `range`.
+fn completion_item(offer: Offer, index: usize, range: Range) -> CompletionItem {
+    CompletionItem {
+        label: offer.label,
+        kind: Some(match offer.kind {
+            OfferKind::Setting => CompletionItemKind::PROPERTY,
+            OfferKind::Section => CompletionItemKind::MODULE,
+            OfferKind::Choice => CompletionItemKind::ENUM_MEMBER,
+            OfferKind::Value => CompletionItemKind::VALUE,
+        }),
+        detail: offer.detail,
+        documentation: offer.documentation.map(|value| {
+            Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            })
+        }),
+        preselect: offer.preselect.then_some(true),
+        sort_text: Some(format!("{index:04}")),
+        insert_text_format: Some(if offer.snippet {
+            InsertTextFormat::SNIPPET
+        } else {
+            InsertTextFormat::PLAIN_TEXT
+        }),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(range, offer.text))),
+        command: offer.again.then(|| Command {
+            title: "Suggest".to_owned(),
+            command: "editor.action.triggerSuggest".to_owned(),
+            arguments: None,
+        }),
+        ..CompletionItem::default()
+    }
 }
 
 /// The text of each configuration document that the client has open.
@@ -228,6 +404,20 @@ impl ConfigDocuments {
             .collect()
     }
 
+    /// The text of an open configuration document that the runtime checks, and the diagnostics of
+    /// the runtime's refusal of it: none where the runtime takes the text. `None` for any other
+    /// document, and for one that is not open (specification 14 §6.6.12).
+    pub(crate) fn refusal_diagnostics(&self, uri: &Url) -> Option<(String, Vec<Diagnostic>)> {
+        let file = file_of(uri)?;
+        let check = file.check.as_ref()?;
+        let text = self.texts.read().get(uri)?.clone();
+        let diagnostics = (check.refusal)(&text)
+            .map(|refused| refusal::diagnostic(&text, &file.schema, check.code, &refused))
+            .into_iter()
+            .collect();
+        Some((text, diagnostics))
+    }
+
     /// Forgets a configuration document that closes. `false` for any other document.
     pub(crate) fn close(&self, uri: &Url) -> bool {
         if !is_config_document(uri) {
@@ -250,33 +440,58 @@ impl ConfigDocuments {
         })?;
         let (key, entries) = key_path::read(text, offset);
         let key = key?;
-        let description = match (file.settings_below)(&key, &entries) {
-            // A section whose settings another setting of the document describes, such as a
-            // driver's `params` in `io.toml`, lists the settings that the driver gives.
-            Some((parent, schema)) if parent == key.path.len() => {
-                describe::describe_with_settings(&file.schema, &key.path, &schema)?
-            }
-            Some((parent, schema)) => {
-                let name = describe::full_name(&file.schema, &key.path[..parent])?;
-                describe::describe_below(&schema, &key.path[parent..], &name)?
-            }
-            None => describe::describe(&file.schema, &key.path)?,
-        };
-        let (start_line, start_character) = lines.offset_to_line_col(key.start);
-        let (end_line, end_character) = lines.offset_to_line_col(key.end);
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!(
-                    "{description}\n\n[{} reference]({})",
-                    file.names[0], file.reference
-                ),
+                value: key_hover(file, &key, &entries)?,
             }),
-            range: Some(Range::new(
-                Position::new(start_line, start_character),
-                Position::new(end_line, end_character),
-            )),
+            range: Some(range_of(&lines, &(key.start..key.end))),
         })
+    }
+
+    /// The name of a variable of the program at `position` of an open configuration document, and
+    /// the range of the name (specification 25 §12.6). `None` elsewhere.
+    pub(crate) fn program_name_at(
+        &self,
+        uri: &Url,
+        position: Position,
+    ) -> Option<(ProgramName, Range)> {
+        let file = file_of(uri)?;
+        let texts = self.texts.read();
+        let text = texts.get(uri)?;
+        let lines = LineIndex::new(text);
+        let offset = lines.position_to_offset(DocumentPosition {
+            line: position.line,
+            character: position.character,
+        })?;
+        let (_, entries) = key_path::read(text, offset);
+        let name = (file.program_names)(&entries)
+            .into_iter()
+            .find(|name| name.bytes.start <= offset && offset <= name.bytes.end)?;
+        let range = range_of(&lines, &name.bytes);
+        Some((name, range))
+    }
+
+    /// The completion at `position` of an open configuration document: the sections, keys or
+    /// values that the place there takes (specification 14 §6.6.12). `None` where it takes none.
+    pub(crate) fn completion(&self, uri: &Url, position: Position) -> Option<Vec<CompletionItem>> {
+        let file = file_of(uri)?;
+        let texts = self.texts.read();
+        let text = texts.get(uri)?;
+        let lines = LineIndex::new(text);
+        let offset = lines.position_to_offset(DocumentPosition {
+            line: position.line,
+            character: position.character,
+        })?;
+        let (bytes, offers) = completion::offers(file, text, offset)?;
+        let range = range_of(&lines, &bytes);
+        Some(
+            offers
+                .into_iter()
+                .enumerate()
+                .map(|(index, offer)| completion_item(offer, index, range))
+                .collect(),
+        )
     }
 }
 

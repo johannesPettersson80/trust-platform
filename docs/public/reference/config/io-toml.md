@@ -3,7 +3,8 @@
 `io.toml` defines which I/O backend a project uses and which outputs must be
 driven to a safe value on fault/watchdog handling.
 
-Unknown fields are rejected.
+Unknown fields are rejected. In VS Code, the open file shows what the runtime
+refuses in it as an error while you type ([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 The Web IDE's Hardware and Settings tabs write this file for you, as Devices &
 Connections in VS Code does. Their saves leave out a driver's empty optional

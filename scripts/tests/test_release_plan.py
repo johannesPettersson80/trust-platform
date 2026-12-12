@@ -243,22 +243,29 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertEqual((rehearsed.mode, rehearsed.platforms), ("rehearsal", release_plan.ALL_PLATFORMS))
 
     def test_a_rehearsal_and_a_release_build_every_platform(self) -> None:
-        # Specification 24: the five platforms of the packages, each on its runner; both Linux platforms build in `cross`'s
-        # images, whose old glibc the packages need. Catches a release or a rehearsal that loses a platform, and a Linux
-        # package built on the runner's own Ubuntu: from 0.35.0 to 0.41.1 linux-x64 needed that Ubuntu's glibc 2.43.
+        # Specification 24: the six platforms of the packages, each on its runner, linux-armhf's bundle on a linux-x64
+        # runner, since GitHub has no ARMv7 one (specification 44 §4.6); the three Linux platforms build in `cross`'s
+        # images, whose old glibc the packages need. Catches a release or a rehearsal that loses a platform, linux-armhf's
+        # bundle job asking for a runner that does not exist, and a Linux package built on the runner's own Ubuntu: from
+        # 0.35.0 to 0.41.1 linux-x64 needed that Ubuntu's glibc 2.43.
         for result in (plan(event="pull_request", pr_base="base", pr_head="bumped", pr_head_repository=OFFICIAL), after_ci()):
             matrices = result.matrices()
             self.assertEqual(
                 [entry["platform"] for entry in matrices["build_targets"]],
-                ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"],
+                ["linux-x64", "linux-arm64", "linux-armhf", "darwin-x64", "darwin-arm64", "win32-x64"],
                 result.mode,
             )
             self.assertEqual(
-                [entry["platform"] for entry in matrices["build_targets"] if entry.get("cross")], ["linux-x64", "linux-arm64"]
+                [entry["platform"] for entry in matrices["build_targets"] if entry.get("cross")],
+                ["linux-x64", "linux-arm64", "linux-armhf"],
+            )
+            self.assertEqual(
+                [entry["target"] for entry in matrices["build_targets"] if entry["platform"] == "linux-armhf"],
+                ["armv7-unknown-linux-gnueabihf"],
             )
             self.assertEqual(
                 [entry["os"] for entry in matrices["toolchain_targets"]],
-                ["ubuntu-latest", "ubuntu-24.04-arm", "macos-15-intel", "macos-latest", "windows-latest"],
+                ["ubuntu-latest", "ubuntu-24.04-arm", "ubuntu-latest", "macos-15-intel", "macos-latest", "windows-latest"],
             )
 
     def test_a_run_that_builds_nothing_still_names_a_target(self) -> None:
