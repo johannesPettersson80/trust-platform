@@ -1,8 +1,10 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
 # The room heating's simulation. The plant (written by Devices & Connections) turns heater power,
 # valve demand and window opening into the two transmitter signals and the valve position. The
 # couplings below stand in for the field's digital signals: contactor feedback, flow and the
 # simulation page's fault switches (Simulation program, %QX4.x). Devices & Connections has no
 # editor for couplings yet, so they are written here.
+## The simulated plants.
 [[plants]]
 command_sources = ["%QL8", "%QL16", "%ML0"]
 description = "Hot water tank T-101 heated by EH-101 feeds fan-coil E-101 through three-way valve TV-101. Deviations from 45 °C tank, 22 °C room and 51 % valve, linear around that point; outdoor 5 °C, tank surroundings 20 °C. A small tank and room: the slowest mode, tank and room heating together, has a time constant of about 4 minutes."
@@ -21,6 +23,7 @@ parameters = { a = [[-0.00789566, 0.00709566, -0.0032], [0.01478262, -0.03478262
 uncertainties = [{ channel = 0, generator = "normal_approx_white", id = "effect_1", mean = 0, mode = "add", standard_deviation = 0.03, start_s = 0, target = "measurement" }, { channel = 1, generator = "normal_approx_white", id = "effect_2", mean = 0, mode = "add", standard_deviation = 0.02, start_s = 0, target = "measurement" }]
 
 # Contactor and drive feedback, and the flow switch once the pump has run up.
+## Virtual wiring.
 [[couplings]]
 source = "%QX0.0"
 target = "%IX0.6"

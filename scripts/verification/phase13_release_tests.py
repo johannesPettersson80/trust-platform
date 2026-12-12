@@ -38,7 +38,9 @@ class Phase13ReleaseTests(unittest.TestCase):
         version = snapshot["tag"].removeprefix("v")
         for row in self.manifest["platforms"]:
             expected = [row["runtime_asset"], row["lsp_asset"], row["vsix_asset_template"].format(version=version)]
-            platforms.append({**row, "snapshot_tag": snapshot["tag"], "expected_public_assets": expected, "public_assets_present": True})
+            # As the report derives it: the snapshot predates linux-armhf's packages.
+            present = set(expected) <= set(snapshot["assets"])
+            platforms.append({**row, "snapshot_tag": snapshot["tag"], "expected_public_assets": expected, "public_assets_present": present})
         self.payload = build_payload(
             commit="a" * 40,
             branch="plc-verification-program",
@@ -92,6 +94,26 @@ class Phase13ReleaseTests(unittest.TestCase):
         tampered = copy.deepcopy(self.manifest)
         tampered["platforms"][1]["required_proof"].append("native_ci_test")
         self.assertIn("artifact-only tier claims native CI proof", "\n".join(validate_manifest(tampered)))
+
+    def test_manifest_holds_linux_armhf_with_emulated_proof_only(self) -> None:
+        # Specification 24: Linux ARMv7 has emulated CI, its tests under QEMU on a linux-x64 runner, since GitHub has
+        # no ARMv7 runner. Catches the platform left out of the reviewed rows, and its row claiming native CI proof or
+        # losing the emulated proof that its tier needs.
+        armhf = next(row for row in self.manifest["platforms"] if row["id"] == "linux-armhf")
+        self.assertEqual((armhf["target"], armhf["support_tier"]), ("armv7-unknown-linux-gnueabihf", "emulated_ci"))
+        native = copy.deepcopy(self.manifest)
+        next(row for row in native["platforms"] if row["id"] == "linux-armhf")["required_proof"].append("native_ci_test")
+        self.assertIn("linux-armhf emulated CI tier claims native CI proof", "\n".join(validate_manifest(native)))
+        unproven = copy.deepcopy(self.manifest)
+        next(row for row in unproven["platforms"] if row["id"] == "linux-armhf")["required_proof"].remove("emulated_ci_test")
+        self.assertIn("linux-armhf emulated_ci tier lacks emulated CI proof", "\n".join(validate_manifest(unproven)))
+
+    def test_report_rejects_native_proof_on_the_emulated_tier(self) -> None:
+        # Specification 24: the report's platform rows keep the tiers' proof rules. Catches a report that lets
+        # linux-armhf, whose tests run under QEMU on a linux-x64 runner, claim native execution proof.
+        tampered = copy.deepcopy(self.payload)
+        next(row for row in tampered["platforms"] if row["id"] == "linux-armhf")["required_proof"].append("native_ci_test")
+        self.assertIn("emulated CI platform linux-armhf claims native execution proof", "\n".join(validate_payload(tampered)))
 
     def test_primary_metadata_validator_rejects_manifest_drift(self) -> None:
         validator = Validator()

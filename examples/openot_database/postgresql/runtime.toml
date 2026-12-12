@@ -1,20 +1,26 @@
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
 [bundle]
 version = 1
 
+## The resource this runtime runs.
 [resource]
 name = "OpenOtMultiProgram"
 cycle_interval_ms = 100
 
+## How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime.
 [runtime.control]
 mode = "production"
 debug_enabled = false
 
+## The built-in web server.
 [runtime.web]
 enabled = false
 listen = "127.0.0.1:8080"
 auth = "local"
 tls = false
 
+## OpenOT telemetry.
 [runtime.openot]
 enabled = true
 path = "openot-postgresql.shm"
@@ -23,27 +29,33 @@ fence_mode = "fenced"
 source = "st-fb"
 producer_instances = ["Filler.OotProducer", "BatchControl.OotProducer", "OperatorAudit.OotProducer", "SignatureAudit.OotProducer", "TypedValues.OotProducer", "ConditionLifecycle.OotProducer"]
 
+## Writes the telemetry records to a database, in the background and off the scan.
 [runtime.openot.persistence]
 enabled = true
 backend = "postgresql"
 
+## Settings for `backend = "postgresql"`.
 [runtime.openot.persistence.postgresql]
 connection_url_env = "TRUST_OPENOT_DATABASE_URL"
 schema = "trust_logging"
 tls = "require"
 ca_cert_path = "certs/openot-database-ca.pem"
 
+## How much the runtime writes to its log.
 [runtime.log]
 level = "info"
 
+## How the values of `RETAIN` variables are kept across a restart or a power loss.
 [runtime.retain]
 mode = "none"
 save_interval_ms = 1000
 
+## Supervises the scan time and acts when a scan takes too long or hangs.
 [runtime.watchdog]
 enabled = false
 timeout_ms = 1000
 action = "halt"
 
+## What the runtime does when the program faults.
 [runtime.fault]
 policy = "halt"

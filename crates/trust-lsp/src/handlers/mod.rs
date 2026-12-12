@@ -4,6 +4,7 @@
 
 mod commands;
 mod config;
+mod config_names;
 mod context;
 mod devices;
 mod diagnostics;
@@ -28,12 +29,13 @@ pub use commands::VISUAL_COMMANDS;
 pub use commands::{
     execute_command, execute_read_command, EXECUTE_COMMANDS, HMI_AGENT_RUN_JOURNEY_COMMAND,
 };
+pub(crate) use config_names::{config_name_definition, config_name_hover};
 pub use devices::DEVICES_COMMANDS;
 #[cfg(test)]
 pub(crate) use diagnostics::document_diagnostic;
 pub(crate) use diagnostics::{
-    collect_diagnostics_with_ticket, config_file_diagnostics, document_diagnostic_result,
-    settings_file_diagnostic_result, workspace_diagnostic,
+    collect_diagnostics_with_ticket, config_document_diagnostic_result, config_file_diagnostics,
+    document_diagnostic_result, settings_file_diagnostic_result, workspace_diagnostic,
 };
 #[cfg(test)]
 pub(crate) use features::completion_with_ticket_for_tests;

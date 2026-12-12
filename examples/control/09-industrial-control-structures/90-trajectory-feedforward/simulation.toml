@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -8,6 +10,7 @@ plant_step_ms = 5
 
 # The drum axis of Lessons 34–42: J·dω/dt = u − B·ω, dθ/dt = ω with J = 1 kg·m² and B = 1 N·m·s/rad.
 # Input: motor torque (%QL0); output: angle (%IL0).
+## The simulated plants.
 [[plants]]
 id = "drum-axis"
 model = "state_space"
@@ -15,6 +18,7 @@ command_sources = ["%QL0"]
 feedback_targets = ["%IL0"]
 initial_state = [0.0, 0.0]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[0.0, 1.0], [0.0, -1.0]]
 b = [[0.0], [1.0]]
@@ -22,6 +26,7 @@ c = [[1.0, 0.0]]
 d = [[0.0]]
 
 # The encoder reads within ±0.001 rad.
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "angle-noise"
 target = "measurement"

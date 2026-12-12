@@ -4,7 +4,8 @@ import * as vscode from "vscode";
 // Specification 25 §12.2 and specification 14 §6.6.12: hovering a setting in runtime.toml, io.toml, simulation.toml,
 // ads.toml, opcua_client.toml, fleet.toml or trust.toml, also a driver's setting in io.toml, shows the runtime's own
 // description of it, and hovering a setting of the project's settings file, trust-lsp.toml, shows the language server's
-// own; each ends with a link to the file's reference page, and a value has no hover. A heading lists its settings
+// own; each ends with a link to the file's reference page, and a value has no hover, except a variable's name, which
+// shows its declaration's hover and goes to its declaration (specification 25 §12.6). A heading lists its settings
 // and a setting of fixed choices its values, each on a line of its own, with the default on a line of its own.
 // The language server registers the
 // opening, changes, closing and hover of the files with the client when the session starts, and VS Code's language
@@ -67,8 +68,10 @@ async function diagnosticCodesWhen(uri: vscode.Uri, done: (codes: string[]) => b
 
 /**
  * Opens `uri` as the user opens a file, so that closing its editor closes it at once: VS Code keeps a document that
- * `openTextDocument` opened for up to 3 minutes after its editor closes, and returns that document, with the earlier
- * case's text, to a later case that writes the same path (checklist G637).
+ * `openTextDocument` opened for up to 3 minutes after its editor closes. It returns that document, with the earlier
+ * case's text, to a later case that writes the same path (checklist G637), and keeps the diagnostics of the file in
+ * Problems with it, such as the error that the runtime finds in a runtime.toml that gives only one section
+ * (specification 25 §12.3), which would shut the gates of Start and Debug in later suites.
  */
 async function openAsUser(uri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("vscode.open", uri, { preview: false });
@@ -82,6 +85,22 @@ async function openAsUser(uri: vscode.Uri): Promise<void> {
   }
   assert.strictEqual(opened?.uri.toString(), uri.toString(), `Expected ${uri.fsPath} in the active editor`);
   assert.strictEqual(opened?.getText(), written, `Expected ${uri.fsPath} as the case wrote it, not an earlier case's`);
+}
+
+/** The files below `folder` for which Problems shows diagnostics, once there are none, or after 20 s. */
+async function filesWithProblemsWhenNone(folder: vscode.Uri): Promise<string[]> {
+  const below = folder.toString() + "/";
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const files = vscode.languages
+      .getDiagnostics()
+      .filter(([uri, diagnostics]) => uri.toString().startsWith(below) && diagnostics.length > 0)
+      .map(([uri]) => uri.fsPath);
+    if (files.length === 0 || Date.now() > deadline) {
+      return files;
+    }
+    await delay(250);
+  }
 }
 
 /** The hover texts at `position` once one of them mentions `expected`, which the server sends once it has started. */
@@ -130,11 +149,13 @@ suite("Configuration file hover (VS Code)", function () {
 
   suiteTeardown(async () => {
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    const left = await filesWithProblemsWhenNone(folder);
     try {
       await vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false });
     } catch {
       // Ignore cleanup failures in test teardown.
     }
+    assert.deepStrictEqual(left, [], "Expected no diagnostics of the suite's files once their editors are closed");
   });
 
   test("hovering a setting shows the runtime's description and the reference link; a value has none", async () => {
@@ -399,5 +420,74 @@ suite("Configuration file hover (VS Code)", function () {
     assert.ok(open.includes("L001"), `Expected the warning that the package's folder does not exist: ${open}`);
     const closed = await diagnosticCodesWhen(uri, (codes) => codes.length === 0);
     assert.deepStrictEqual(closed, [], "Closing trust-lsp.toml takes its warnings out of Problems");
+  });
+
+  test("a variable's name in a setting goes to its declaration and shows its hover", async function () {
+    this.timeout(90000);
+    // Specification 25 §12.6. The names are the case's own, so that no other source of the workspace declares them,
+    // and the configuration names the program's instance, as a project's does.
+    const sources = vscode.Uri.joinPath(folder, "src");
+    const source = vscode.Uri.joinPath(sources, "ConfigLinkProbe.st");
+    const configuration = vscode.Uri.joinPath(sources, "ConfigLinkPlant.st");
+    await vscode.workspace.fs.createDirectory(sources);
+    await vscode.workspace.fs.writeFile(
+      source,
+      Buffer.from(
+        "PROGRAM ConfigLinkProbe\nVAR\n    ConfigLinkSpeed : REAL;\nEND_VAR\n" +
+          "ConfigLinkSpeed := ConfigLinkSpeed + 1.0;\nEND_PROGRAM\n"
+      )
+    );
+    await vscode.workspace.fs.writeFile(
+      configuration,
+      Buffer.from(
+        "CONFIGURATION ConfigLinkPlant\nRESOURCE ConfigLinkCpu ON PLC\n" +
+          "    TASK ConfigLinkFast (INTERVAL := T#10ms, PRIORITY := 1);\n" +
+          "    PROGRAM ConfigLinkMain WITH ConfigLinkFast : ConfigLinkProbe;\nEND_RESOURCE\nEND_CONFIGURATION\n"
+      )
+    );
+    const uri = vscode.Uri.joinPath(folder, "runtime.toml");
+    await vscode.workspace.fs.writeFile(
+      uri,
+      Buffer.from('[runtime.mesh]\npublish = ["ConfigLinkMain.ConfigLinkSpeed"]\n')
+    );
+    try {
+      await openAsUser(source);
+      await openAsUser(configuration);
+      await openAsUser(uri);
+      // Inside `ConfigLinkMain.ConfigLinkSpeed`, which starts at character 12 of the second line.
+      const name = new vscode.Position(1, 30);
+      const deadline = Date.now() + 30000;
+      let targets: (vscode.Location | vscode.LocationLink)[] = [];
+      while (targets.length === 0 && Date.now() < deadline) {
+        targets =
+          (await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>(
+            "vscode.executeDefinitionProvider",
+            uri,
+            name
+          )) ?? [];
+        if (targets.length === 0) {
+          await delay(250);
+        }
+      }
+      assert.strictEqual(targets.length, 1, `Expected the declaration: ${JSON.stringify(targets)}`);
+      const target = targets[0];
+      const targetUri = "targetUri" in target ? target.targetUri : target.uri;
+      const range = "targetUri" in target ? (target.targetSelectionRange ?? target.targetRange) : target.range;
+      assert.strictEqual(targetUri.fsPath, source.fsPath, "Expected the source that declares the variable");
+      assert.deepStrictEqual(
+        [range.start.line, range.start.character],
+        [2, 4],
+        "Expected the declaration of ConfigLinkSpeed"
+      );
+
+      const texts = await waitForHover(uri, name, "ConfigLinkSpeed");
+      assert.ok(
+        texts.some((text) => text.includes("ConfigLinkSpeed") && text.includes("REAL")),
+        `Expected the declaration's hover: ${JSON.stringify(texts)}`
+      );
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await vscode.workspace.fs.delete(sources, { recursive: true, useTrash: false });
+    }
   });
 });

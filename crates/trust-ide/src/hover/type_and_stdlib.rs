@@ -476,7 +476,7 @@ fn task_init_for_symbol(
     }
 }
 
-fn program_config_details(
+pub(crate) fn program_config_details(
     root: &SyntaxNode,
     source: &str,
     symbol_range: TextRange,

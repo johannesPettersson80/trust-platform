@@ -190,8 +190,10 @@ impl ProgramReload {
 }
 
 /// Takes the settings that the program's own configuration gives the scan from `fresh`: the cycle
-/// interval, the watchdog and fault policy, the retain settings and the simulation. The settings of
-/// the process's services keep the values the process started with (specification 34, STATE-08).
+/// interval, the watchdog and fault policy, the retain settings, the simulation and what the
+/// program's socket blocks may reach, which the loaded program took from `runtime.toml`
+/// (specification 49 §3 item 5). The settings of the process's services keep the values the
+/// process started with (specification 34, STATE-08).
 fn refresh_resource_settings(settings: &mut RuntimeSettings, fresh: RuntimeSettings) {
     settings.cycle_interval = fresh.cycle_interval;
     settings.watchdog = fresh.watchdog;
@@ -200,4 +202,5 @@ fn refresh_resource_settings(settings: &mut RuntimeSettings, fresh: RuntimeSetti
     settings.retain_mode = fresh.retain_mode;
     settings.retain_save_interval = fresh.retain_save_interval;
     settings.simulation = fresh.simulation;
+    settings.sockets = fresh.sockets;
 }

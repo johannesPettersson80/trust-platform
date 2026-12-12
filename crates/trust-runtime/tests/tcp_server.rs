@@ -5,6 +5,11 @@
 //! Another socket can take a port the test chose before the runtime listens there: the test then
 //! runs again on fresh ports ([`on_free_ports`]).
 
+#[path = "tcp_server/config_set.rs"]
+mod config_set;
+#[path = "support/runtime_process.rs"]
+mod runtime_process;
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddrV4, TcpListener, TcpStream};
 use std::sync::mpsc;

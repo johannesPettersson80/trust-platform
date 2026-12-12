@@ -24,6 +24,7 @@ use crate::value::Duration;
 use crate::value::Value;
 use crate::watchdog::{FaultPolicy, HangAction, RetainMode, WatchdogAction, WatchdogPolicy};
 
+mod connections_edit;
 /// The runtimes that this computer manages under a fleet root: `fleet.toml`, their control
 /// tokens and their status.
 pub mod fleet_manifest;
@@ -33,17 +34,26 @@ mod io_driver_list_edit;
 mod key_edit;
 mod key_removal;
 mod parser;
+mod refusal;
+mod table_set;
 pub(crate) mod values;
 /// The truST runtime projects of a folder.
 pub mod workspace_projects;
 
 use choices::Choice;
+pub(crate) use connections_edit::set_connections;
 pub use identify::IdentifyOutputConfig;
 pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
+pub(crate) use parser::{connect_entry, listen_entry, ListenValue};
 pub use parser::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema, ControlMode};
+pub(crate) use refusal::Refused;
+pub use refusal::{
+    ads_toml_refusal, io_toml_refusal, opcua_client_toml_refusal, runtime_toml_refusal,
+    ConfigRefusal,
+};
 /// The values of the settings of fixed choices, which the hover of each configuration file lists.
 pub use trust_runtime_services::choices;
 

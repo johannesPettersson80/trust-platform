@@ -1,3 +1,5 @@
+## ads.toml: the Beckhoff ADS client's connections. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/
+## The TwinCAT systems that the runtime connects to, one entry for each.
 [[connections]]
 name = "line1"
 target_net_id = "5.23.91.12.1.1"
@@ -6,6 +8,7 @@ ams_port = 851
 transport = "plain"
 insecure_transport = true
 
+## The TwinCAT variables that the connection reads or writes.
 [[connections.points]]
 symbol = "MAIN.Temperature"
 var = "line1_temp"

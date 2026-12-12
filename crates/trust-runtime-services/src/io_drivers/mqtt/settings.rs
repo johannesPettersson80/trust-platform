@@ -201,8 +201,8 @@ fn exchange() -> Value {
         "mappings": {
             "type": "array",
             "items": mapping(),
-            "description": "Program variables that the runtime exchanges with topics, each \
-                with its `tag`, `topic` and `direction`: a `read` mapping becomes an input \
+            "description": "Program variables that the runtime exchanges with topics. Each \
+                has its `tag`, `topic` and `direction`: a `read` mapping becomes an input \
                 point and a `write` mapping an output point, each with a text payload. Given, \
                 even empty, it turns `topic_in` and `topic_out` off. Absent: none."
         },

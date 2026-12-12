@@ -13,6 +13,7 @@ use super::transport::{AdsNotificationMode, AdsPointAddress};
 use super::values;
 use super::RuntimeError;
 use crate::config::choices;
+use crate::config::Refused;
 
 #[cfg(test)]
 mod tests;
@@ -51,8 +52,8 @@ pub struct AdsPointConfig {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AdsToml {
-    /// The TwinCAT systems that the runtime connects to, one entry for each, with the variables
-    /// that it reads or writes there. A file without connections binds nothing.
+    /// The TwinCAT systems that the runtime connects to, one entry for each. Each gives the
+    /// variables that the runtime reads or writes there. A file without connections binds nothing.
     #[serde(default)]
     connections: Vec<ConnectionSection>,
 }
@@ -87,8 +88,8 @@ struct ConnectionSection {
     /// Reserved: the runtime never writes AMS routes, so a connection with `true` does not
     /// connect. Add the route on the TwinCAT system. Absent: `false`.
     auto_add_route: Option<bool>,
-    /// The TwinCAT variables that the connection reads or writes, each bound to a global variable
-    /// of the program. A connection has at least one.
+    /// The TwinCAT variables that the connection reads or writes: each is bound to a global
+    /// variable of the program. A connection has at least one.
     #[serde(default)]
     points: Vec<PointSection>,
 }
@@ -169,9 +170,16 @@ pub fn ads_toml_schema() -> serde_json::Value {
 }
 
 pub fn parse_ads_toml(text: &str) -> Result<AdsClientConfig, RuntimeError> {
-    let raw: AdsToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("ads.toml: {err}").into()))?;
-    raw.into_config()
+    read_ads_toml(text).map_err(|refused| match refused {
+        Refused::Toml(err) => RuntimeError::InvalidConfig(format!("ads.toml: {err}").into()),
+        Refused::Settings(err) => err,
+    })
+}
+
+/// `ads.toml`'s text as the runtime reads it, or how the reading failed.
+pub(crate) fn read_ads_toml(text: &str) -> Result<AdsClientConfig, Refused> {
+    let raw: AdsToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
 }
 
 pub fn validate_ads_config_local_identity(

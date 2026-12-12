@@ -1098,14 +1098,23 @@ fn apply_runner_command(
     }
 }
 
+/// One command boundary applies the whole set: no cycle runs between the three updates.
+fn apply_policies(runtime: &mut CompiledRuntime, policies: SchedulerPolicies) {
+    runtime.set_watchdog_policy(policies.watchdog);
+    runtime.set_fault_policy(policies.fault_policy);
+    runtime.set_retain_save_interval(policies.retain_save_interval);
+}
+
 fn apply_resource_command(runtime: &mut CompiledRuntime, command: ResourceCommand) {
     match command {
         ResourceCommand::Pause | ResourceCommand::Resume => {}
-        // One command boundary applies the whole set: no cycle runs between the three updates.
-        ResourceCommand::UpdateSchedulerPolicies(policies) => {
-            runtime.set_watchdog_policy(policies.watchdog);
-            runtime.set_fault_policy(policies.fault_policy);
-            runtime.set_retain_save_interval(policies.retain_save_interval);
+        ResourceCommand::UpdateSchedulerPolicies(policies) => apply_policies(runtime, policies),
+        // The blocks take the list from their next attempt (specification 49 §3 item 5).
+        ResourceCommand::UpdateSocketAllowList { allow, policies } => {
+            if let Some(policies) = policies {
+                apply_policies(runtime, policies);
+            }
+            runtime.set_socket_allow_list(allow);
         }
         ResourceCommand::UpdateIoSafeState(state) => runtime.set_io_safe_state(state),
         ResourceCommand::ReloadBytecode {

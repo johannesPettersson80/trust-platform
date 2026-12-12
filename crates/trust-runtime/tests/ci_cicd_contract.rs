@@ -398,6 +398,22 @@ fn ci_template_workflow_fails_on_broken_fixture_with_expected_code_and_report() 
     let _ = std::fs::remove_dir_all(project);
 }
 
+/// The text of the project CI image's Dockerfile (specification 22, "Project CI image").
+fn ci_image() -> String {
+    let image = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("docker")
+        .join("ci")
+        .join("trust-runtime-ci.Dockerfile");
+    repository_source_tree_read_to_string!(
+        (&image, repo_root()),
+        roots = ["docker/ci"],
+        extension = "Dockerfile",
+    )
+    .expect("read the CI image's Dockerfile")
+}
+
 #[test]
 fn ci_image_installs_a_checked_release_and_its_toolchain() {
     // Specification 22, "Project CI image": the image for a project's pipeline starts from a base
@@ -406,18 +422,7 @@ fn ci_image_installs_a_checked_release_and_its_toolchain() {
     // the PATH, installs that release's toolchain, and builds nothing of truST from source. Catches
     // the image that built truST with `cargo run` in a truST checkout and ran the deprecated alias
     // `trust-runtime test`, a floating base image, and an archive unpacked unchecked.
-    let image = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("docker")
-        .join("ci")
-        .join("trust-runtime-ci.Dockerfile");
-    let text = repository_source_tree_read_to_string!(
-        (&image, repo_root()),
-        roots = ["docker/ci"],
-        extension = "Dockerfile",
-    )
-    .expect("read the CI image's Dockerfile");
+    let text = ci_image();
     let at = |needle: &str| {
         text.find(needle)
             .unwrap_or_else(|| panic!("the Dockerfile holds `{needle}`:\n{text}"))
@@ -454,6 +459,59 @@ fn ci_image_installs_a_checked_release_and_its_toolchain() {
         "the archive is checked against SHA256SUMS before it is unpacked, put on the PATH, and the \
          toolchain installed after it"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_image_installs_the_archive_of_the_platform_it_is_built_for() {
+    // Specification 22, "Project CI image": the image installs `trust-runtime-linux-x64.tar.gz`
+    // for `amd64`, `trust-runtime-linux-arm64.tar.gz` for `arm64` and
+    // `trust-runtime-linux-armhf.tar.gz` for `arm/v7`, the platforms that BuildKit names in
+    // TARGETARCH and TARGETVARIANT, and no archive for another. The Dockerfile's choice runs here in
+    // `sh` as BuildKit sets those arguments. Catches an arm/v7 image that fails as a platform truST
+    // releases no tools for, or that takes another platform's archive, and an arm/v5 (Debian's
+    // armel) or 386 image given an archive whose programs cannot run there.
+    let _shared = beside_measurements();
+    let text = ci_image();
+    let start = text
+        .find("    case \"${TARGETARCH:-amd64}\" in")
+        .expect("the Dockerfile chooses the archive by TARGETARCH");
+    let end = start
+        + text[start..]
+            .find("    esac;")
+            .expect("the choice ends with `esac;`")
+        + "    esac;".len();
+    let choice = text[start..end].replace("\\\n", "\n");
+    let images = [
+        ("amd64", "", Some("linux-x64")),
+        ("arm64", "", Some("linux-arm64")),
+        ("arm", "v7", Some("linux-armhf")),
+        ("arm", "v5", None),
+        ("386", "", None),
+    ];
+    for (arch, variant, platform) in images {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(format!("set -eu\n{choice}\nprintf %s \"$platform\""))
+            .env("TARGETARCH", arch)
+            .env("TARGETVARIANT", variant)
+            .output()
+            .expect("sh runs the choice");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        match platform {
+            Some(platform) => {
+                assert!(output.status.success(), "{arch}/{variant}: {stderr}");
+                assert_eq!(String::from_utf8_lossy(&output.stdout), platform);
+            }
+            None => {
+                assert!(!output.status.success(), "{arch}/{variant} has no archive");
+                assert!(
+                    stderr.contains("truST releases no tools for"),
+                    "{arch}/{variant}: {stderr}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

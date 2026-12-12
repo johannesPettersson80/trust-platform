@@ -25,9 +25,91 @@ full name, the kind of value it takes, whether the file must give it, what it do
 allowed values, and a link to the file's page here. The descriptions come from the program that reads the
 file, the runtime or, for `trust-lsp.toml`, the language server and the runtime, each saying what it does with a
 setting, so they match what each reads. A value, a
-comment and a setting that the file does not take, such as a misspelt one, have no hover. In `trust-lsp.toml`,
+comment and a setting that the file does not take, such as a misspelt one, have no hover. An HMI file with one
+of these names, such as the page `hmi/pages/io.toml`, is not a configuration file and has none of this. In `trust-lsp.toml`,
 a package's setting is named below the name that you give the package, such as `dependencies.MyLib.path`. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
-truST adds nothing else to the file, beyond the warnings that it reports for `trust-lsp.toml`, so another
-extension's formatting or completion of TOML files works as before.
+
+A setting that names a variable of your program links the name to the variable's declaration: hover over the name to
+see what hovering the declaration in its Structured Text source shows, and Go to Definition (`F12`) opens the source at
+the declaration. These are the names of the mesh's `publish` and the values of its `subscribe` in `runtime.toml`, the
+`tag` of each mapping of an `mqtt` driver in `io.toml`, and the `var` of each point in `opcua_client.toml` and
+`ads.toml`. Each is read as the runtime reads its setting:
+
+- an MQTT `tag` names a program instance and its variable: in the example `communication/mqtt_traffic_light`,
+  `MainInstance.Green` names `Green` of the program that `config.st` runs as `PROGRAM MainInstance WITH MainTask :
+  TrafficLight;`;
+- a point's `var` names a global variable: in the example `communication/ads_line1`, `line1_temp` names the global
+  that `trust-runtime ads import-symbols` wrote to `src/generated/ads_generated.st`. In `opcua_client.toml` it may
+  also begin with `global.`;
+- in the mesh, a name may go below a variable to a member or an array element, `Main.Tank.Level` or
+  `Main.Levels[2]` (an element goes to its array), and a variable's name alone, `Speed`, names the variable of the one
+  program instance that declares it, where no global has the name. The name before a `subscribe` value, such as
+  `"Plant-1:TempA"`, is the other runtime's, and links to nothing.
+
+A program instance has the name that the configuration gives it; in a project without a configuration, each program
+runs under its own name. A name that names nothing in your program has no variable's hover and goes nowhere.
+
+As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
+the suggestions at any place:
+
+- on a line that begins with `[`, the file's sections by their full names, such as `[runtime.web]`, and each list of
+  sections with its double brackets, such as `[[resource.tasks]]`. A section that the file has already is left out,
+  except one that each entry of a list may have, such as `[plants.parameters]` of a `[[plants]]` entry;
+- where a setting's name goes, the settings of the section that it does not give yet, each with the kind of value it
+  takes, whether the file must give it, and its hover. Choosing one writes `name = `, and for a setting with fixed
+  values, `true` and `false`, or a default, its values are suggested next. A setting that takes a section, such as a
+  driver's `params`, is written `params = { }`, and one that takes a list of sections, such as a plant's `actuators`,
+  `actuators = [{ }]`, with the cursor inside the braces; in a driver's `params`, the driver that the entry names
+  suggests its own settings;
+- after a setting's `=`, its values: its fixed choices, each with what it means, such as `"peer"`, `"client"` and
+  `"router"` for `role` in `[runtime.mesh]`; `true` and `false`; and its default, which is marked and selected first,
+  such as `"0.0.0.0:5200"` for the mesh's `listen`.
+
+While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open, VS Code shows what the runtime refuses in
+it as an error, in the runtime's own words, in the file and in Problems, and updates it as you type. It is the check
+that Compile makes of the file, so the error goes when the file passes it:
+
+- a text that is not TOML, such as one without its closing `"`, is marked where TOML's reading stops;
+- a setting that the file does not take, such as a misspelt one, is marked on its name, and a value of the wrong kind,
+  such as `cycle_interval_ms = "ten"`, on the value;
+- a setting that a section leaves out is marked on the section's heading;
+- a value that the runtime refuses is marked on the setting that the message names: `cycle_interval_ms = 0` shows
+  `resource.cycle_interval_ms must be >= 1` on `cycle_interval_ms`, and an empty name of the second driver in `io.toml`
+  shows `io.drivers[1].name must not be empty` on that driver's `name`, as the runtime counts the drivers from 0.
+
+One error shows at a time, the first that the runtime finds; once you fix it, the next one, if there is one, shows. The
+error goes when the file closes. A check that needs more than the file, such as whether the program declares the
+resource that `runtime.toml` names, comes with Compile and Start. While `runtime.toml` shows an error, Start, Update
+and Debug wait for the fix, with the reason `Fix runtime.toml to start.` (`to update.`, `to debug.`), as after a Compile
+that refuses the file.
+
+truST changes the file only when you choose a suggestion, and adds nothing else to it beyond these errors and the
+warnings that it reports for `trust-lsp.toml`. Another extension's formatting of TOML files works as before, and its
+suggestions show beside truST's.
+
+## Comments in the examples
+
+The configuration files of the examples and tutorials say what they are, also where no hover helps, such as in a
+terminal on a device, in the Web IDE or on GitHub. Their first line names the file, says what it holds and links its
+page here, and a line directly above each section says what the section is, the first sentence of its description:
+
+```toml
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
+[bundle]
+version = 1
+
+## The resource this runtime runs.
+[resource]
+name = "Main"
+cycle_interval_ms = 100
+
+## The built-in web server.
+[runtime.web]
+enabled = true
+```
+
+A list of sections, such as `[[resource.tasks]]`, has the line above its first entry. These lines begin with `##` and
+come from the same descriptions as the hover; the other comments, which begin with `#`, are the example's own.

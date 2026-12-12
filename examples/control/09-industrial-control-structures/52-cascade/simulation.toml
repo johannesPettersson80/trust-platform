@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -11,6 +13,7 @@ plant_step_ms = 100
 # at rest at Tj = 38 °C, Tv = 35 °C with u = 15 %. Inputs: heater command u in % (0–100) and jacket extraction Dj in kW;
 # outputs: jacket and vessel temperatures, read exactly. The first is held by the cascade, the second by the single loop.
 
+## The simulated plants.
 [[plants]]
 id = "cascade-vessel"
 model = "state_space"
@@ -21,6 +24,7 @@ initial_input = [15.0, 0.0]
 output_offset = [20.0, 20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 15.0 }, {}]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-2.0, 2.0], [0.2, -0.24]]
 b = [[0.4, -0.2], [0.0, 0.0]]
