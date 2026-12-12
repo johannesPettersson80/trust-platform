@@ -24,7 +24,7 @@ use trust_runtime_core::native::memory::Place;
 use trust_runtime_core::sockets::buffer::{self, Buffer, OutOfReach, IN_OUT_SIZE};
 use trust_runtime_core::sockets::cause::{BufferName, Failure, TEXT_LENGTH};
 use trust_runtime_core::sockets::client::{
-    Carried, Client, Event, Inputs, LinkState, Order, Outputs, Request,
+    Client, Event, Inputs, LinkState, Order, Outputs, Request,
 };
 use trust_runtime_core::sockets::history::{History, Record};
 use trust_runtime_core::sockets::SocketAllowList;
@@ -283,12 +283,16 @@ impl Block {
     }
 
     /// The link's last records as the runtime closes the block's connection at `now`, dropping
-    /// the block (§8 item 2).
+    /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
+    /// then the history's last records.
     fn finish(mut self, now: u64) -> Vec<Record> {
-        let carried = self
+        let (last, carried) = self
             .connection
-            .as_ref()
-            .map_or_else(Carried::default, Connection::carried);
+            .take()
+            .map_or_else(Default::default, Connection::close);
+        for event in &last {
+            self.history.note(event, now);
+        }
         self.history.finish(now, carried)
     }
 
@@ -309,31 +313,28 @@ impl Block {
         let times = self.times(&*program);
         let order = self.client.order(&inputs);
         // The link notes what the connection did before the order, which may close or replace it,
-        // so that it records each connection with its own end and bytes (§8 item 2). The block
+        // so that it records each connection with its own end and bytes (§8 item 2). A connection
+        // that the order ends gives them as it closes, so that none comes between. The block
         // takes those events from a connection that it keeps only.
-        let earlier = self
-            .connection
-            .as_ref()
-            .map(Connection::take_events)
-            .unwrap_or_default();
+        let kept = matches!(order, Order::Keep);
+        let (earlier, carried) = match self.connection.take() {
+            Some(connection) if kept => {
+                let earlier = connection.take_events();
+                let carried = connection.carried();
+                self.connection = Some(connection);
+                (earlier, carried)
+            }
+            Some(connection) => connection.close(),
+            None => Default::default(),
+        };
         for event in &earlier {
             self.history.note(event, now);
         }
-        let carried = self
-            .connection
-            .as_ref()
-            .map_or_else(Carried::default, Connection::carried);
         self.history.order(&order, now, carried);
-        let kept = matches!(order, Order::Keep);
-        match order {
-            Order::Keep => {}
-            Order::Connect { host, port } => {
-                // The connection to the old address closes as the new one starts.
-                self.connection =
-                    Some(Connection::open(network, &host, port, timing(times), allow));
-                self.times = Some(times);
-            }
-            Order::Close => self.connection = None,
+        if let Order::Connect { host, port } = order {
+            // The connection to the old address closed above, as the new one starts.
+            self.connection = Some(Connection::open(network, &host, port, timing(times), allow));
+            self.times = Some(times);
         }
         if let Some(connection) = &mut self.connection {
             connection.start(network, allow);
