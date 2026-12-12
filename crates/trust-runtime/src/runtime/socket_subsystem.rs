@@ -1,10 +1,12 @@
-//! The program's `Comm.TcpClient` blocks (specification 49 §4). The runtime finds them through the
-//! image's symbol and type tables, as it finds `Comm.Link` blocks, and runs them after the inputs
-//! are read and before the program runs. It reads what the program's calls left, takes what each
-//! connection did and the send requests, and writes the outputs and the received bytes into each
-//! block the program called since the last write. It reaches a block's buffers through the
-//! references of its in-out members, after the checks of a dereference (§2 item 5). Every
-//! connection is a task of one network thread, so a scan never waits for the network (§10 item 1).
+//! The program's `Comm.TcpClient` and `Comm.TcpServer` blocks (specification 49 §4, §5). The
+//! runtime finds them through the image's symbol and type tables, as it finds `Comm.Link` blocks,
+//! and runs them after the inputs are read and before the program runs. It reads what the
+//! program's calls left, takes what each connection did and the send requests, and writes the
+//! outputs and the received bytes into each block the program called since the last write. It
+//! reaches a block's buffers through the references of its in-out members, after the checks of a
+//! dereference (§2 item 5). Every connection is a task of one network thread, so a scan never waits
+//! for the network (§10 item 1). The servers that give one address and port share one listening
+//! task, which hands each client to a block (§5 item 1).
 //! A block's rules are the runtime core's, the same on every runtime (§10 item 3), and so are the
 //! events its link records, which the runtime takes into its event store (§8 item 2). While a
 //! cycle trace records, it notes what it wrote, for the trace to keep (§11).
@@ -35,11 +37,13 @@ use trust_runtime_core::sockets::SocketAllowList;
 
 use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
-use self::connection::{AllowList, Connection, Network, Timing};
+use self::connection::{AllowList, Connection, Listeners, Network, Timing};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
-/// The block the runtime runs (§4).
+/// The client block the runtime runs (§4).
 const CLIENT_BLOCK: &str = "Comm.TcpClient";
+/// The server block the runtime runs (§5).
+const SERVER_BLOCK: &str = "Comm.TcpServer";
 /// Most blocks run.
 const MAX_BLOCKS: usize = 1_000;
 /// The shortest attempt the runtime makes (§4 item 1).
@@ -60,6 +64,7 @@ const LONGEST_KEEP_ALIVE: Duration = Duration::from_secs(32_767);
 struct Members {
     enable: Option<Located>,
     host: Option<Located>,
+    local_host: Option<Located>,
     port: Option<Located>,
     timeout: Option<Located>,
     retry_time: Option<Located>,
@@ -67,6 +72,8 @@ struct Members {
     rx_buffer: Option<Located>,
     tx_buffer: Option<Located>,
     connected: Option<Located>,
+    client_host: Option<Located>,
+    client_port: Option<Located>,
     received: Option<Located>,
     busy: Option<Located>,
     done: Option<Located>,
@@ -86,6 +93,7 @@ impl Members {
         Self {
             enable: member("Enable"),
             host: member("Host"),
+            local_host: member("LocalHost"),
             port: member("Port"),
             timeout: member("Timeout"),
             retry_time: member("RetryTime"),
@@ -93,6 +101,8 @@ impl Members {
             rx_buffer: member("RxBuffer"),
             tx_buffer: member("TxBuffer"),
             connected: member("Connected"),
+            client_host: member("ClientHost"),
+            client_port: member("ClientPort"),
             received: member("Received"),
             busy: member("Busy"),
             done: member("Done"),
@@ -106,10 +116,12 @@ impl Members {
         }
     }
 
-    /// The outputs the runtime writes, each by its declared name (§4 item 2).
-    fn outputs(&self) -> [(&'static str, Option<Located>); 8] {
+    /// The outputs the runtime writes, each by its declared name (§4 item 2, §5).
+    fn outputs(&self) -> [(&'static str, Option<Located>); 10] {
         [
             ("Connected", self.connected),
+            ("ClientHost", self.client_host),
+            ("ClientPort", self.client_port),
             ("Received", self.received),
             ("Busy", self.busy),
             ("Done", self.done),
@@ -121,16 +133,20 @@ impl Members {
     }
 }
 
-/// A `Comm.TcpClient` of the program: where its members lie in the program it was found in, its
-/// rules' state and its connection.
+/// A `Comm.TcpClient` or `Comm.TcpServer` of the program: where its members lie in the program it
+/// was found in, its rules' state and its connection.
 struct Block {
     path: SmolStr,
+    /// Whether it is a server (§5).
+    serves: bool,
     members: Members,
     /// The enumerations its `State` and its `ErrorID` are of, which a written value names.
     state_type: Option<SmolStr>,
     error_type: Option<SmolStr>,
     client: Client,
     connection: Option<Connection>,
+    /// A server's `LocalHost` and `Port` while it is enabled on them (§5 item 1).
+    listens_on: Option<(String, u16)>,
     /// The times its connection was last given.
     times: Option<Times>,
     /// What its link records (§8 item 2).
@@ -148,7 +164,7 @@ struct Times {
     keep_alive: PlcTime,
 }
 
-/// The program's `Comm.TcpClient` blocks and what they may reach.
+/// The program's `Comm.TcpClient` and `Comm.TcpServer` blocks and what they may reach.
 #[derive(Default)]
 pub(super) struct SocketSubsystem {
     /// `[runtime.sockets]` (§3).
@@ -158,6 +174,10 @@ pub(super) struct SocketSubsystem {
     /// block at all.
     program: Option<(Header, bool)>,
     blocks: Vec<Block>,
+    /// The ports the servers listen on (§5 item 1).
+    listeners: Listeners,
+    /// Whether the blocks enabled on the servers' ports changed since the ports were last set.
+    ports_changed: bool,
     clock: Clock,
     /// What the blocks' links recorded since the runtime last took it.
     records: Vec<Record>,
@@ -204,14 +224,15 @@ impl SocketSubsystem {
         self.allow.set(allow);
     }
 
-    /// Closes every connection and forgets the blocks: the resource stopped or restarted, and a
-    /// block connects anew once the program calls it again (§4 item 7). Each link's last records
-    /// wait for [`Self::take_records`] (§8 item 2).
+    /// Closes every connection, stops listening and forgets the blocks: the resource stopped or
+    /// restarted, and a block connects or listens anew once the program calls it again (§4 item 7,
+    /// §5 item 6). Each link's last records wait for [`Self::take_records`] (§8 item 2).
     pub(super) fn reset(&mut self) {
         let now = self.clock.now();
         for block in self.blocks.drain(..) {
             self.records.extend(block.finish(now));
         }
+        self.listeners.clear();
         self.program = None;
     }
 
@@ -233,12 +254,14 @@ impl SocketSubsystem {
             allow,
             network,
             blocks,
+            listeners,
+            ports_changed,
             records,
             written,
             ..
         } = self;
-        for block in blocks {
-            block.run(
+        for block in blocks.iter_mut() {
+            *ports_changed |= block.run(
                 program,
                 allow,
                 network,
@@ -247,6 +270,10 @@ impl SocketSubsystem {
             );
             records.extend(block.history.take(now));
         }
+        if std::mem::take(ports_changed) {
+            listeners.set(blocks.iter().filter_map(Block::port));
+        }
+        listeners.start(network, allow);
     }
 
     /// What the runtime wrote into the blocks in the scans it noted them for, in the order it
@@ -274,8 +301,9 @@ impl SocketSubsystem {
     /// Finds the program's blocks in a program other than the one they were found in: at the
     /// start, and after an online change, whose places are that program's alone. A block found at
     /// the same path keeps its connection, and the connection of a block that is gone closes (§4
-    /// item 6), at `now` for its link's last records (§8 item 2). False for a program whose types
-    /// do not hold the block.
+    /// item 6), at `now` for its link's last records (§8 item 2); a block that changed from client
+    /// to server, or back, is a new block. False for a program whose types hold neither block,
+    /// which leaves no port listening.
     fn find_blocks<P: ProgramRead + ?Sized>(&mut self, program: &P, now: u64) -> bool {
         let image = program.program_image();
         let header = *image.header();
@@ -291,11 +319,21 @@ impl SocketSubsystem {
             .map(|block| (block.path.clone(), block))
             .collect();
         if declares {
-            for (path, at) in blocks_of(program) {
-                let kept = previous.remove(&path);
-                self.blocks.push(Block::new(program, path, &at, kept));
+            for (path, at, serves) in blocks_of(program) {
+                let kept = match previous.remove(&path) {
+                    Some(block) if block.serves != serves => {
+                        self.records.extend(block.finish(now));
+                        None
+                    }
+                    kept => kept,
+                };
+                self.blocks
+                    .push(Block::new(program, path, &at, serves, kept));
             }
+        } else {
+            self.listeners.clear();
         }
+        self.ports_changed = true;
         let mut gone: Vec<Block> = previous.into_values().collect();
         gone.sort_by(|one, other| one.path.cmp(&other.path));
         for block in gone {
@@ -306,12 +344,14 @@ impl SocketSubsystem {
 }
 
 impl Block {
-    /// The block at `at`, named `path`, keeping the rules' state and the connection of `kept`, the
-    /// block found at that path in the program before an online change.
+    /// The block at `at`, named `path`, a server when `serves`, keeping the rules' state and the
+    /// connection of `kept`, the block of the same kind found at that path in the program before
+    /// an online change.
     fn new<P: ProgramRead + ?Sized>(
         program: &P,
         path: SmolStr,
         at: &Located,
+        serves: bool,
         kept: Option<Block>,
     ) -> Self {
         let members = Members::of(program, at);
@@ -320,14 +360,28 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
-        let (client, connection, times, history) = match kept {
+        let (client, connection, listens_on, times, history) = match kept {
             Some(block) => {
                 let mut client = block.client;
                 client.program_changed(count(program, members.calls));
-                (client, block.connection, block.times, block.history)
+                (
+                    client,
+                    block.connection,
+                    block.listens_on,
+                    block.times,
+                    block.history,
+                )
             }
+            None if serves => (
+                Client::server(),
+                None,
+                None,
+                None,
+                History::new(format!("tcp_server:{path}")),
+            ),
             None => (
                 Client::default(),
+                None,
                 None,
                 None,
                 History::new(format!("tcp:{path}")),
@@ -335,11 +389,13 @@ impl Block {
         };
         Self {
             path,
+            serves,
             state_type: type_of(members.state),
             error_type: type_of(members.error_id),
             members,
             client,
             connection,
+            listens_on,
             times,
             history,
             buffer_named: None,
@@ -372,10 +428,11 @@ impl Block {
         }
     }
 
-    /// One scan of the block at `now` (§4): its connection after its inputs, what the connection
-    /// did, its send requests, and the write, when the program called it since the last. Its link
-    /// notes each of them (§8 item 2), and `written`, when given, what it wrote: the bytes, then
-    /// each output whose value changed (§11).
+    /// One scan of the block at `now` (§4, §5): its connection after its inputs, what the
+    /// connection did, its send requests, and the write, when the program called it since the
+    /// last. Its link notes each of them (§8 item 2), and `written`, when given, what it wrote: the
+    /// bytes, then each output whose value changed (§11). Whether the blocks on the servers' ports
+    /// changed: a server was enabled, switched off or moved, or its times changed (§5 item 1).
     fn run(
         &mut self,
         program: &mut dyn ProgramWrite,
@@ -383,10 +440,10 @@ impl Block {
         network: &mut Network,
         now: u64,
         mut written: Option<&mut Vec<Written>>,
-    ) {
+    ) -> bool {
         let inputs = self.inputs(&*program);
         if !self.client.started(&inputs) {
-            return;
+            return false;
         }
         let times = self.times(&*program);
         let order = self.client.order(&inputs);
@@ -407,6 +464,7 @@ impl Block {
             .map_or_else(Carried::default, Connection::carried);
         self.history.order(&order, now, carried);
         let kept = matches!(order, Order::Keep);
+        let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}
             Order::Connect { host, port } => {
@@ -415,19 +473,31 @@ impl Block {
                     Some(Connection::open(network, &host, port, timing(times), allow));
                 self.times = Some(times);
             }
-            Order::Close => self.connection = None,
-            // A client's rules never order a server's listening (§5).
-            Order::Listen { .. } => {}
+            Order::Listen { host, port } => {
+                // The client's connection on the old address closes, and the port's listener hands
+                // the block its next client (§5 items 1 and 2).
+                self.connection = Some(Connection::serving(timing(times)));
+                self.listens_on = Some((host, port));
+                self.times = Some(times);
+            }
+            Order::Close => {
+                self.connection = None;
+                self.listens_on = None;
+            }
         }
         if let Some(connection) = &mut self.connection {
             connection.start(network, allow);
             if self.times != Some(times) {
                 connection.set_timing(timing(times));
                 self.times = Some(times);
+                ports_changed |= self.serves;
             }
             let later = connection.take_events();
             for event in &later {
                 self.history.note(event, now);
+            }
+            for ends in connection.take_turned_away() {
+                self.history.turned_away(ends, now);
             }
             let earlier = if kept { earlier } else { Vec::new() };
             for event in earlier.into_iter().chain(later) {
@@ -451,15 +521,31 @@ impl Block {
                 }
             }
         }
+        ports_changed
     }
 
-    /// What the program's calls left in the block (§4 item 1).
+    /// A server's port while it is enabled on it, with its connection and its `RetryTime` (§5 item
+    /// 1).
+    fn port(&self) -> Option<(&str, u16, &Connection, Duration)> {
+        let (host, port) = self.listens_on.as_ref()?;
+        let connection = self.connection.as_ref()?;
+        let retry = timing(self.times?).retry;
+        Some((host.as_str(), *port, connection, retry))
+    }
+
+    /// What the program's calls left in the block (§4 item 1); a server's host is its `LocalHost`
+    /// (§5 item 1).
     fn inputs<P: ProgramRead + ?Sized>(&self, program: &P) -> Inputs {
         let members = &self.members;
+        let host = if self.serves {
+            members.local_host
+        } else {
+            members.host
+        };
         Inputs {
             calls: count(program, members.calls),
             enable: matches!(read(program, members.enable), Some(Value::Bool(true))),
-            host: match read(program, members.host) {
+            host: match read(program, host) {
                 Some(Value::String(host)) => host.trim().to_string(),
                 _ => String::new(),
             },
@@ -578,6 +664,14 @@ impl Block {
     fn write(&self, program: &mut dyn ProgramWrite, outputs: &Outputs) {
         let members = &self.members;
         write(program, members.connected, Value::Bool(outputs.connected));
+        if self.serves {
+            let (host, port) = outputs.client.map_or_else(
+                || (SmolStr::default(), 0),
+                |client| (SmolStr::new(client.ip().to_string()), client.port()),
+            );
+            write(program, members.client_host, Value::String(host));
+            write(program, members.client_port, Value::UInt(port));
+        }
         write(program, members.received, Value::UDInt(outputs.received));
         write(program, members.busy, Value::Bool(outputs.busy));
         write(program, members.done, Value::Bool(outputs.done));
@@ -667,28 +761,31 @@ fn buffer_at<P: ProgramRead + ?Sized>(
     })
 }
 
-/// Whether the program's types hold the block: a program without the Comm library is not
+/// Whether the program's types hold either block: a program without the Comm library is not
 /// searched.
 fn declares_block(image: &Image<'_>) -> bool {
     image.table::<TypeRecord>().is_ok_and(|types| {
         types.iter().any(|record| {
             record.kind == type_kind::FUNCTION_BLOCK
-                && image
-                    .string(record.name)
-                    .is_some_and(|name| name.eq_ignore_ascii_case(CLIENT_BLOCK))
+                && image.string(record.name).is_some_and(|name| {
+                    name.eq_ignore_ascii_case(CLIENT_BLOCK)
+                        || name.eq_ignore_ascii_case(SERVER_BLOCK)
+                })
         })
     })
 }
 
-/// Every instance of the block or of a block derived from it, at any depth of the program, with
-/// its path, in declaration order, at most [`MAX_BLOCKS`]; a block's own members are not searched.
-fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located)> {
+/// Every instance of either block or of a block derived from one, at any depth of the program,
+/// with its path and whether it is a server, in declaration order, at most [`MAX_BLOCKS`]; a
+/// block's own members are not searched.
+fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located, bool)> {
     let mut found = Vec::new();
     program.instances(&mut |path, at| {
-        if !program.is_a(&at, CLIENT_BLOCK) {
+        let serves = program.is_a(&at, SERVER_BLOCK);
+        if !serves && !program.is_a(&at, CLIENT_BLOCK) {
             return Walk::Descend;
         }
-        found.push((SmolStr::new(path), at));
+        found.push((SmolStr::new(path), at, serves));
         if found.len() >= MAX_BLOCKS {
             Walk::Stop
         } else {

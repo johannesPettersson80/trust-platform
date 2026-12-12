@@ -74,7 +74,7 @@ pub(super) struct HostedCompiledScan<'a> {
     /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42);
     /// none in a replay, which writes back what the blocks showed (specification 42 §4 item 10).
     pub(super) links: Option<&'a mut LinkSubsystem>,
-    /// The program's `Comm.TcpClient` blocks (specification 49); none in a replay, which has no
+    /// The program's socket blocks (specification 49); none in a replay, which has no
     /// network (specification 49 §11).
     pub(super) sockets: Option<&'a mut SocketSubsystem>,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
@@ -367,7 +367,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 apply_input_tags(self.tags, self.extra, variables)?;
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
-                // The program's `Comm.TcpClient` blocks take what their connections did and the
+                // The program's socket blocks take what their connections did and the
                 // bytes that arrived before the program runs (specification 49, §4 item 2), and
                 // what their links recorded goes into the event store (§8 item 2). A recording
                 // keeps what the runtime wrote into them as changes of this cycle (§11).

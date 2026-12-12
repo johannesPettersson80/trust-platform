@@ -271,3 +271,18 @@ fn a_servers_failures_name_its_port_and_its_address() {
         assert_eq!((failure.cause(), failure.text()), (cause, text));
     }
 }
+
+/// Catches a server's place that drops the port's protocol, names `0.0.0.0` for every interface,
+/// or gives the address in a client's `<host>:<port>` form, which reads as the client (§7 item 1).
+#[test]
+fn a_servers_place_names_its_interface_and_its_port() {
+    assert_eq!(listening_on("", 2000), "every interface, port 2000");
+    assert_eq!(
+        listening_on("", 502),
+        "every interface, port 502 (Modbus TCP)"
+    );
+    assert_eq!(
+        listening_on("192.168.10.5", 44818),
+        "192.168.10.5, port 44818 (EtherNet/IP)"
+    );
+}

@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::runtime::{Builder, Runtime};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
@@ -27,8 +27,11 @@ use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 use super::os_errors::{self, Doing};
 use super::tcp_options;
 
+mod listener;
 #[cfg(test)]
 mod tests;
+
+pub(super) use self::listener::Listeners;
 
 /// The most received bytes a connection keeps that its block has not taken. Past it the connection
 /// reads no more, so TCP's flow control slows a peer that sends faster than the program reads (§4
@@ -54,22 +57,28 @@ pub(super) struct Timing {
 }
 
 /// `[runtime.sockets]` as the attempts read it: a changed list reaches each connection's next
-/// attempt (§3).
-#[derive(Default)]
-pub(super) struct AllowList(Mutex<Arc<SocketAllowList>>);
+/// attempt, and each listening port at once (§3 item 5).
+pub(super) struct AllowList(watch::Sender<Arc<SocketAllowList>>);
+
+impl Default for AllowList {
+    fn default() -> Self {
+        Self(watch::Sender::new(Arc::default()))
+    }
+}
 
 impl AllowList {
     /// Takes `allow` for the attempts that follow.
     pub(super) fn set(&self, allow: SocketAllowList) {
-        *self.lock() = Arc::new(allow);
+        self.0.send_replace(Arc::new(allow));
     }
 
     fn current(&self) -> Arc<SocketAllowList> {
-        Arc::clone(&self.lock())
+        Arc::clone(&self.0.borrow())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Arc<SocketAllowList>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The list as it changes from now on.
+    fn changes(&self) -> watch::Receiver<Arc<SocketAllowList>> {
+        self.0.subscribe()
     }
 }
 
@@ -141,6 +150,9 @@ struct State {
     carried: Carried,
     /// When the next attempt comes, after a failed attempt or an end (§9).
     next_attempt: Option<std::time::Instant>,
+    /// For a server's first block: the clients its port turned away since the scan last took
+    /// them, which its link records (§5 item 1).
+    turned_away: Vec<Ends>,
 }
 
 impl State {
@@ -166,6 +178,7 @@ impl Shared {
                 incoming: VecDeque::new(),
                 carried: Carried::default(),
                 next_attempt: None,
+                turned_away: Vec::new(),
             }),
             wake: Notify::new(),
         }
@@ -217,6 +230,15 @@ impl Connection {
         };
         connection.start(network, allow);
         connection
+    }
+
+    /// A server block's connection, with `timing`: the listener of its port hands it each client
+    /// (§5 item 1), so it has no task of its own until then.
+    pub(super) fn serving(timing: Timing) -> Self {
+        Self {
+            shared: Arc::new(Shared::new(timing)),
+            waiting: None,
+        }
     }
 
     /// Starts the connection's task, unless it runs or its next try is not due. A computer that
@@ -286,6 +308,12 @@ impl Connection {
     /// What the connection did since the last call, in order.
     pub(super) fn take_events(&self) -> Vec<Event> {
         std::mem::take(&mut self.shared.lock().events)
+    }
+
+    /// The clients a server's port turned away since the last call, when this block records them
+    /// (§5 item 1).
+    pub(super) fn take_turned_away(&self) -> Vec<Ends> {
+        std::mem::take(&mut self.shared.lock().turned_away)
     }
 
     /// Offers the bytes that arrived, at most `limit`, in order, to `deliver`, and drops those it

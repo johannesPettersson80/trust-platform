@@ -830,8 +830,8 @@ Validation constraints:
 ### `[runtime.sockets]`
 
 This optional section lists what the program's socket blocks may reach, such as the Comm
-library's `TcpClient`. Anything else is refused, and an absent or empty list allows nothing. The
-TCP client needs only `connect`.
+library's `TcpClient` and `TcpServer`. Anything else is refused, and an absent or empty list allows
+nothing. The TCP client needs only `connect`, and the TCP server only `listen`.
 
 ```toml
 [runtime.sockets]

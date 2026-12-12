@@ -69,6 +69,18 @@ impl<B: PartialEq> Port<B> {
         }
     }
 
+    /// Whether `block` is enabled on the port.
+    #[must_use]
+    pub fn contains(&self, block: &B) -> bool {
+        self.members.iter().any(|member| member.block == *block)
+    }
+
+    /// The blocks enabled on the port, in the order of the walk: each shows the port's failure to
+    /// listen unless it serves a client, and its listening again (§5 item 1).
+    pub fn blocks(&self) -> impl Iterator<Item = &B> {
+        self.members.iter().map(|member| &member.block)
+    }
+
     /// The block whose link records the clients the port turns away: the first, in the order of
     /// the walk (§5 item 1, §8 item 2).
     #[must_use]

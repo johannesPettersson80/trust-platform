@@ -138,6 +138,18 @@ pub fn peer(host: &str, port: u16) -> String {
     }
 }
 
+/// Where a server listens, for a text: `every interface, port <port>` when `local_host` is empty,
+/// else `<local_host>, port <port>`, with the protocol a well-known port names after the port (§5
+/// item 1, §7 item 1).
+#[must_use]
+pub fn listening_on(local_host: &str, port: u16) -> String {
+    if local_host.is_empty() {
+        format!("every interface, port {}", port_named(port))
+    } else {
+        format!("{local_host}, port {}", port_named(port))
+    }
+}
+
 /// `port`, with the protocol a well-known port names after it (§7 item 1).
 fn port_named(port: u16) -> String {
     match protocol(port) {

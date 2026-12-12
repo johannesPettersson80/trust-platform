@@ -296,13 +296,23 @@ listen = [2000, "192.168.10.5:2222"]
      counts them.
    - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again after
      `RetryTime`, for as long as `Enable` stays TRUE. Each block enabled on the address and port
-     that has no client shows the failure. When their `RetryTime` differ, the shortest of them
-     applies, so that no block waits longer than its own.
+     that has no client shows the failure: a block enabled on it later, and a block whose client
+     leaves, at once. When their `RetryTime` differ, the shortest of them applies, so that no
+     block waits longer than its own.
+   - Another error of the operating system is `Other`, and is tried again in the same way. Its
+     text says where the block listens, for example `listen on 192.168.10.6, port 2000: Cannot
+     assign requested address (os error 99)` for a `LocalHost` that is no address of the computer.
+     A port that can no longer accept clients, for example when the runtime has no free file
+     descriptor, stops listening with `accept a client on every interface, port 2000: <the
+     operating system's reason>`.
+   - A changed `listen` applies at once (§3 item 5): a port that it no longer allows stops
+     listening and fails with `NotAllowed`. The clients already connected stay connected.
    - The runtime stops listening on a port when no enabled block gives it.
 2. **A client's connection that ends** frees the block for the next client, whether the client
    closed it, it was lost, or `Enable` went FALSE.
    - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
-     `Connecting`, as the block listens again (item 3).
+     `Connecting`, as the block listens again (item 3), or `Failed` while its port cannot listen
+     (item 1).
    - A connection the client closed or that was lost shows its cause, as a `TcpClient`'s does:
      `Error` is TRUE with `ClosedByPeer`, `ConnectionLost`, `PeerSilent` or `Other`, and
      `LastError` says how it ended, with the client's address and port. `Error` stays TRUE until
@@ -321,7 +331,8 @@ listen = [2000, "192.168.10.5:2222"]
    (§4 item 1).
 5. **Online change** follows §4 item 6: a block at the same path with the same `LocalHost` and
    `Port` keeps its client.
-6. **Stop, start and the debugger** follow §4 item 7.
+6. **Stop, start and the debugger** follow §4 item 7. Stopping the resource also stops every
+   port listening, at once; a port listens again once the program calls an enabled block on it.
 
 ## 6. `Comm.UdpSocket`
 
