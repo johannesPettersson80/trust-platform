@@ -72,8 +72,7 @@ pub fn form_unseen_project(client: Client, state: Arc<ServerState>, uri: Url) {
             })
             .await;
         if indexed {
-            refresh_diagnostics(&client, &state).await;
-            refresh_semantic_tokens(&client, &state).await;
+            refresh_after_index_pass(&client, &state).await;
         }
     });
 }

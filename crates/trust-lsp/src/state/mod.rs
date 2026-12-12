@@ -17,6 +17,7 @@ use tower_lsp::lsp_types::{
 };
 
 use crate::config::{LoadOptions, ProjectConfig};
+use crate::config_documents::ConfigDocuments;
 use crate::library_docs::library_doc_map;
 use crate::telemetry::{TelemetryCollector, TelemetryEvent};
 use trust_devices::engine::DevicesEngine;
@@ -31,6 +32,7 @@ mod path;
 mod projects;
 pub(crate) mod simulator_controls;
 
+pub use cache::{DiagnosticCache, SemanticTokensCache};
 pub(crate) use library_surface::library_holds;
 use library_surface::DiagnosticScope;
 pub(crate) use path::{path_to_uri, runtime_project_folder, uri_to_path};
@@ -75,19 +77,6 @@ impl Document {
             content_bytes,
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct SemanticTokensCache {
-    pub result_id: String,
-    pub tokens: Vec<SemanticToken>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DiagnosticCache {
-    pub result_id: String,
-    pub content_hash: u64,
-    pub diagnostic_hash: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +164,8 @@ pub struct ServerState {
     index_first_pass: watch::Sender<bool>,
     /// The simulators that launches start, for runtime-assisted inline values.
     simulator_controls: simulator_controls::SimulatorControls,
+    /// The open configuration documents, kept apart from the sources (specification 14 §6.6.12).
+    pub(crate) config_documents: ConfigDocuments,
 }
 
 impl ServerState {
@@ -210,6 +201,7 @@ impl ServerState {
             request_limiter: RequestLimiter::new(BACKGROUND_REQUEST_LIMIT),
             index_first_pass: watch::channel(false).0,
             simulator_controls: simulator_controls::SimulatorControls::default(),
+            config_documents: ConfigDocuments::default(),
         }
     }
 

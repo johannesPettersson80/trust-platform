@@ -289,7 +289,7 @@ fn names(identity: &RenameIdentity, index: usize, part: &str, step: &PathStep) -
 
 /// The named parts of a path's text, each as its byte range: the identifiers between the dots,
 /// without their indices.
-fn named_parts(path: &str) -> Vec<Range<usize>> {
+pub(crate) fn named_parts(path: &str) -> Vec<Range<usize>> {
     let mut parts = Vec::new();
     let mut start = 0;
     for piece in path.split('.') {

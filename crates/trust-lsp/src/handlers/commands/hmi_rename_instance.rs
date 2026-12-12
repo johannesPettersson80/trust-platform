@@ -99,7 +99,9 @@ mod tests {
     const PAGE: &str = "format = 1\ntitle = \"Overview\"\n\n[[object]]\nid = \"pump\"\ntag = \"P101\"\ntype = \"status\"\nblock = \"Pump\"\ninstance = \"Main.P101\"\nat = [0, 0]\nsize = [40, 40]\n\n[object.bind]\nstate = \"Main.P101.Running\"\n";
 
     /// Specification 39, §21.3 item 2: renaming equipment in the builder renames its declaration,
-    /// its calls and the page objects that show it, also while its program is not open.
+    /// its calls and the page objects that show it, also while its program is not open, and, as
+    /// Rename Symbol does, the part `P101` of the mesh's `Main.P101.Running` in `runtime.toml`
+    /// (specification 25 §12.6), the 18th to 21st characters of its second line.
     #[test]
     fn renaming_equipment_renames_the_program_and_its_page_objects() {
         let root = trust_test_support::unique_temp_path("trustlsp-hmi-rename-instance");
@@ -108,6 +110,11 @@ mod tests {
         std::fs::create_dir_all(root.join("hmi/pages")).expect("pages");
         std::fs::write(root.join("src/main.st"), PROGRAM).expect("source");
         std::fs::write(root.join("hmi/pages/overview.toml"), PAGE).expect("page");
+        std::fs::write(
+            root.join("runtime.toml"),
+            "[runtime.mesh]\npublish = [\"Main.P101.Running\"]\n",
+        )
+        .expect("runtime.toml");
         let state = ServerState::new();
         let root_uri = Url::from_directory_path(&root).expect("root uri");
         state.set_workspace_folders(vec![root_uri.clone()]);
@@ -139,6 +146,20 @@ mod tests {
             page_texts,
             ["FeedPump", "FeedPump", "FeedPump"],
             "binding, instance and tag: {answer}"
+        );
+        let runtime_toml = Url::from_file_path(root.join("runtime.toml"))
+            .expect("uri")
+            .to_string();
+        assert_eq!(
+            changes[&runtime_toml],
+            json!([{
+                "range": {
+                    "start": { "line": 1, "character": 17 },
+                    "end": { "line": 1, "character": 21 }
+                },
+                "newText": "FeedPump"
+            }]),
+            "{answer}"
         );
         let refused = rename_instance(
             &state,

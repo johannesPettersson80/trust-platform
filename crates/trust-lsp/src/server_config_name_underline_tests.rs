@@ -14,6 +14,7 @@ use tower_lsp::LanguageServer;
 
 use super::super::StLanguageServer;
 use super::{open_example, open_project, range, MAIN, SOURCES};
+use crate::handlers;
 use crate::test_support::{initialize_test_client, test_client, test_client_with_socket};
 
 const RUNTIME_TOML: &str = "\
@@ -436,6 +437,135 @@ async fn the_underline_follows_the_programs_sources() {
     assert_eq!(next_underlines(&mut published, &io).await, sped);
 }
 
+/// The client's opening of the document `uri`, in the language `language`, with the text `text`.
+async fn open(server: &StLanguageServer, uri: &Url, language: &str, text: &str) {
+    server
+        .did_open(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: language.into(),
+                version: 1,
+                text: text.into(),
+            },
+        })
+        .await;
+}
+
+/// The first pass of the workspace's indexing, of `folder` as the server's one workspace folder.
+async fn index_folder(server: &StLanguageServer, folder: &std::path::Path) {
+    let folder = Url::from_directory_path(folder).expect("a folder URI");
+    server.state.set_workspace_folders(vec![folder]);
+    handlers::index_workspace_background_with_refresh(
+        server.client.clone(),
+        std::sync::Arc::clone(&server.state),
+    );
+    server.state.wait_for_index_first_pass().await;
+}
+
+/// Writes the files of a project in `folder`: its sources in `src`, read by its `trust-lsp.toml`,
+/// and `runtime.toml` with the text `runtime_toml`.
+fn write_project(folder: &std::path::Path, runtime_toml: &str) {
+    std::fs::create_dir_all(folder.join("src")).expect("the project's sources");
+    let files = [
+        ("trust-lsp.toml", PROJECT_SETTINGS),
+        ("runtime.toml", runtime_toml),
+    ];
+    for (name, text) in SOURCES.iter().chain(&files) {
+        std::fs::write(folder.join(name), text).expect("a project file");
+    }
+}
+
+/// The settings of a project whose sources lie in `src`.
+const PROJECT_SETTINGS: &str = "[project]\ninclude_paths = [\"src\"]\n";
+
+/// To a client that does not pull diagnostics, the underline follows the pass of the workspace's
+/// indexing that a change of the project's settings starts in the background (specification 14
+/// §6.6.12): `trust-lsp.toml` gains the library `libs/extra`, whose source declares the namespace
+/// `Extra` with its global `Flow`, and the underline of the mesh's `Extra.Flow` goes once the pass
+/// has read the library. Catches underlines published again only as the change arrives, from the
+/// program as it was before the pass.
+#[tokio::test(flavor = "current_thread")]
+async fn the_underline_follows_a_background_pass_of_the_index() {
+    let (client, mut service, socket) = test_client_with_socket();
+    initialize_test_client(&mut service).await;
+    let mut published = gathered(socket);
+    let server = StLanguageServer::new(client);
+    let folder = trust_test_support::unique_temp_path("config-names-library");
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Extra.Flow\"]\n";
+    write_project(&folder, runtime_toml);
+    let library = folder.join("libs").join("extra");
+    std::fs::create_dir_all(&library).expect("the library's folder");
+    std::fs::write(
+        library.join("Extra.st"),
+        "NAMESPACE Extra\nVAR_GLOBAL\n    Flow : REAL;\nEND_VAR\nEND_NAMESPACE\n",
+    )
+    .expect("the library's source");
+    index_folder(&server, &folder).await;
+    let runtime = Url::from_file_path(folder.join("runtime.toml")).expect("a file URI");
+    open(&server, &runtime, "toml", runtime_toml).await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![warning(
+            runtime_toml,
+            "Extra.Flow",
+            "The program declares no variable `Extra`."
+        )]
+    );
+
+    let with_library =
+        format!("{PROJECT_SETTINGS}\n[[libraries]]\nname = \"Extra\"\npath = \"libs/extra\"\n");
+    std::fs::write(folder.join("trust-lsp.toml"), with_library).expect("the new settings");
+    server
+        .did_change_watched_files(DidChangeWatchedFilesParams {
+            changes: vec![FileEvent {
+                uri: Url::from_file_path(folder.join("trust-lsp.toml")).expect("a file URI"),
+                typ: FileChangeType::CHANGED,
+            }],
+        })
+        .await;
+    // The publication as the change arrives is made before the pass, from the program without the
+    // library; the one after the pass has no underline.
+    while !next_underlines(&mut published, &runtime).await.is_empty() {}
+}
+
+/// To a client that does not pull diagnostics, the underline follows the pass of the workspace's
+/// indexing that forms a project the server has not formed yet, which the opening of one of its
+/// sources starts in the background (specification 14 §6.6.12, §7.6): the project folder `plant`
+/// comes into the workspace folder after its indexing; while the program is the one source the
+/// client opens, `Main.st`, the mesh's `Utility.Pressure` is underlined, and the underline goes
+/// once the pass has formed the project and read `Utility.st`. Catches a pass that forms a project
+/// without publishing its configuration documents again.
+#[tokio::test(flavor = "current_thread")]
+async fn the_underline_follows_the_pass_that_forms_a_project() {
+    let (client, mut service, socket) = test_client_with_socket();
+    initialize_test_client(&mut service).await;
+    let mut published = gathered(socket);
+    let server = StLanguageServer::new(client);
+    let workspace = trust_test_support::unique_temp_path("config-names-unseen");
+    std::fs::create_dir_all(&workspace).expect("the workspace folder");
+    index_folder(&server, &workspace).await;
+
+    let plant = workspace.join("plant");
+    let runtime_toml = "[runtime.mesh]\npublish = [\"Utility.Pressure\"]\n";
+    write_project(&plant, runtime_toml);
+    let runtime = Url::from_file_path(plant.join("runtime.toml")).expect("a file URI");
+    open(&server, &runtime, "toml", runtime_toml).await;
+    // The server reads no source of the folder yet, so there is no program to name.
+    assert_eq!(next_underlines(&mut published, &runtime).await, vec![]);
+
+    let main = Url::from_file_path(plant.join("src").join("Main.st")).expect("a file URI");
+    open(&server, &main, "structured-text", MAIN).await;
+    assert_eq!(
+        next_underlines(&mut published, &runtime).await,
+        vec![warning(
+            runtime_toml,
+            "Utility.Pressure",
+            "The program declares no variable `Utility`."
+        )]
+    );
+    assert_eq!(next_underlines(&mut published, &runtime).await, vec![]);
+}
+
 /// A name in a folder of which the server reads no source is not underlined, as there is no
 /// program to name. Catches every name of a file outside a project underlined.
 #[tokio::test(flavor = "current_thread")]
@@ -482,8 +612,7 @@ async fn the_examples_names_are_not_underlined() {
         let root = open_example(&server, folder, files).await;
         let settings = files.last().expect("the settings file");
         let uri = Url::from_file_path(root.join(settings)).expect("a file URI");
-        let (_, diagnostics) = server
-            .checked_document_diagnostics(&uri)
+        let (_, diagnostics) = handlers::checked_document_diagnostics(&server.state, &uri)
             .await
             .expect("the settings file is open");
         assert_eq!(underlines(&diagnostics), vec![], "{folder}: {settings}");

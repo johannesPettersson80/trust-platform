@@ -300,7 +300,11 @@ fn key_hover(file: &ConfigFile, key: &NamedKey, entries: &Entries) -> Option<Str
     ))
 }
 
-/// The range of the bytes `bytes` of the document that `lines` indexes.
+/// The names of the files that are configuration documents, as they lie in a project's folder.
+pub(crate) fn file_names() -> impl Iterator<Item = &'static str> {
+    FILES.iter().flat_map(|file| file.names.iter().copied())
+}
+
 /// Every name of a variable of the program in `text`, the text of the configuration document
 /// `uri`, with its range (specification 25 §12.6). Empty for any other document.
 pub(crate) fn program_names(uri: &Url, text: &str) -> Vec<(ProgramName, Range)> {
@@ -318,7 +322,8 @@ pub(crate) fn program_names(uri: &Url, text: &str) -> Vec<(ProgramName, Range)> 
         .collect()
 }
 
-fn range_of(lines: &LineIndex<'_>, bytes: &std::ops::Range<usize>) -> Range {
+/// The range of the bytes `bytes` of the document that `lines` indexes.
+pub(crate) fn range_of(lines: &LineIndex<'_>, bytes: &std::ops::Range<usize>) -> Range {
     let (start_line, start_character) = lines.offset_to_line_col(bytes.start);
     let (end_line, end_character) = lines.offset_to_line_col(bytes.end);
     Range::new(
@@ -427,6 +432,15 @@ impl ConfigDocuments {
             .iter()
             .filter(|(uri, text)| !program_names(uri, text).is_empty())
             .map(|(uri, _)| uri.clone())
+            .collect()
+    }
+
+    /// Each open configuration document with its text, as the editor holds it.
+    pub(crate) fn open_texts(&self) -> Vec<(Url, String)> {
+        self.texts
+            .read()
+            .iter()
+            .map(|(uri, text)| (uri.clone(), text.clone()))
             .collect()
     }
 
