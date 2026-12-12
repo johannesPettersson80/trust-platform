@@ -3,7 +3,8 @@
 //! from errors, so a line that is being typed elsewhere hides no other key, and a heading below an
 //! array or inline table that is not closed yet still heads the entries under it (specification
 //! 14 §6.6.12). The same reading gives the document's string values and where its list entries
-//! are, for a key whose description depends on another setting of its entry.
+//! are, for a key whose description depends on another setting of its entry, and each heading and
+//! key, for the setting that a refusal of the runtime names.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -40,6 +41,24 @@ pub(super) struct Entries {
     pub(super) list_headings: Vec<(Vec<String>, usize)>,
     /// The names of the list and the bytes of each inline table that is an element of a list.
     pub(super) inline_entries: Vec<(Vec<String>, Range<usize>)>,
+    /// Each heading, in the order of the document.
+    pub(super) headings: Vec<Heading>,
+    /// Each key that an entry gives, before its `=`, with its names from the document's root and
+    /// the bytes of its last name, in the order of the document.
+    pub(super) keys: Vec<(Vec<String>, Range<usize>)>,
+}
+
+/// A heading of a document, `[...]` or `[[...]]`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Heading {
+    /// Its names.
+    pub(super) path: Vec<String>,
+    /// The first byte of its `[` or `[[`.
+    pub(super) start: usize,
+    /// The bytes of its last name.
+    pub(super) name: Range<usize>,
+    /// Whether it heads an entry of a list of sections, `[[...]]`.
+    pub(super) list: bool,
 }
 
 /// The part of a key at byte `offset` of `text`, `None` where the offset is on no key (on a value,
@@ -175,8 +194,10 @@ struct Finder<'t> {
     found: Option<NamedKey>,
     /// The names of the heading being read, from its `[` or `[[` to its end.
     heading: Option<Vec<String>>,
-    /// The first byte of the heading being read, when it heads a list of sections.
-    list_heading: Option<usize>,
+    /// The first byte of the heading being read, and whether it heads a list of sections.
+    heading_start: (usize, bool),
+    /// The bytes of the last name read, of a heading or of an entry's key.
+    last_name: Range<usize>,
     /// The table that the document's entries belong to: the last heading's key.
     table: Vec<String>,
     /// Each array and inline table that the parser is in, with its bracket.
@@ -196,7 +217,8 @@ impl<'t> Finder<'t> {
             offset,
             found: None,
             heading: None,
-            list_heading: None,
+            heading_start: (0, false),
+            last_name: 0..0,
             table: Vec::new(),
             nesting: Vec::new(),
             keys: Vec::new(),
@@ -221,10 +243,10 @@ impl<'t> Finder<'t> {
         name.into_owned()
     }
 
-    /// Starts a heading, at the first byte `list` of its `[[` when it heads a list of sections.
-    fn start_heading(&mut self, list: Option<usize>) {
+    /// Starts a heading at byte `start`, which heads a list of sections when `list`.
+    fn start_heading(&mut self, start: usize, list: bool) {
         self.heading = Some(Vec::new());
-        self.list_heading = list;
+        self.heading_start = (start, list);
         self.nesting.clear();
         self.keys.clear();
         self.value = None;
@@ -233,9 +255,16 @@ impl<'t> Finder<'t> {
     /// Ends the heading being read, at its `]` or, where it has none, at the end of its line.
     fn end_heading(&mut self) {
         if let Some(heading) = self.heading.take() {
-            if let Some(start) = self.list_heading.take() {
+            let (start, list) = self.heading_start;
+            if list {
                 self.entries.list_headings.push((heading.clone(), start));
             }
+            self.entries.headings.push(Heading {
+                path: heading.clone(),
+                start,
+                name: self.last_name.clone(),
+                list,
+            });
             self.table = heading;
         }
     }
@@ -275,8 +304,8 @@ impl<'t> Finder<'t> {
 }
 
 impl EventReceiver for Finder<'_> {
-    fn std_table_open(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
-        self.start_heading(None);
+    fn std_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
+        self.start_heading(span.start(), false);
     }
 
     fn std_table_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
@@ -284,7 +313,7 @@ impl EventReceiver for Finder<'_> {
     }
 
     fn array_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.start_heading(Some(span.start()));
+        self.start_heading(span.start(), true);
     }
 
     fn array_table_close(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
@@ -310,6 +339,7 @@ impl EventReceiver for Finder<'_> {
     fn simple_key(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
         let name = self.name(span, encoding);
         let at_offset = span.start() <= self.offset && self.offset < span.end();
+        self.last_name = span.start()..span.end();
         let path = if let Some(heading) = self.heading.as_mut() {
             heading.push(name);
             at_offset.then(|| heading.clone())
@@ -328,7 +358,13 @@ impl EventReceiver for Finder<'_> {
 
     fn key_val_sep(&mut self, _span: Span, _error: &mut dyn ErrorSink) {
         let keys = std::mem::take(&mut self.keys);
-        self.value = Some([self.base(), keys.as_slice()].concat());
+        let key = [self.base(), keys.as_slice()].concat();
+        if !keys.is_empty() {
+            self.entries
+                .keys
+                .push((key.clone(), self.last_name.clone()));
+        }
+        self.value = Some(key);
     }
 
     fn scalar(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {

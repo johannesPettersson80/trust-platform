@@ -661,7 +661,7 @@ makes easy to read and to edit. The language server describes their settings
     pull or another request names it;
   - every Structured Text feature answers nothing for it: diagnostics,
     symbols, semantic tokens, completion, formatting and the rest, except the
-    settings file's links and warnings below.
+    settings file's links and warnings and the runtime's refusal below.
 - **The settings file's links and warnings.** The project's settings file keeps
   its document links (§7.1) and its configuration warnings (§7.7), which the
   server reads from the file's text as it is open, with the file's folder as
@@ -674,6 +674,47 @@ makes easy to read and to edit. The language server describes their settings
   an empty list when the file closes. It publishes nothing for the file to a
   client that pulls diagnostics. The workspace report (§7.1) gives the
   warnings of the file as it is saved, as it does for a file that is not open.
+- **The runtime's refusal.** The server checks the text of an open
+  `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` with the
+  runtime's own check of the file's text, the one that `trust-runtime check`
+  makes (specification 25 §12.3): `trust_runtime::config::runtime_toml_refusal`,
+  `io_toml_refusal`, `ads_toml_refusal` and `opcua_client_toml_refusal`. Each
+  gives the runtime's first refusal of the text: its message, and where TOML's
+  reading refuses the text (its syntax, a key that the file does not take, a
+  value of the wrong kind, a setting that a table leaves out), the bytes that
+  the reading names, with TOML's message. A refusal of a setting's value gives
+  the runtime's message, without the file's name before it, and no bytes. The
+  runtime's message for the file on disk is unchanged. The diagnostic has the
+  severity Error, the source `truST`, the
+  code of `trust-runtime check`'s issue for the file (`config.runtime`,
+  `config.io`, `config.ads`, `config.opcua_client`), the refusal's message,
+  and as its range:
+  - the bytes that TOML's reading names;
+  - else the setting that the message names: its first dotted name that the
+    file's schema describes, `resource.tasks[].interval_ms` or
+    `io.drivers[1].name`, else its first single name that is the last name of
+    a key of the document, `poll_interval_ms`, else of a heading. A word of
+    the message leaves out the brackets of a heading around it, a `[]` at its
+    end and a full stop after it. The setting's places are the document's
+    headings and keys, as the hover reads them, whose names are the setting's
+    (for a single name, whose last name it is), by the bytes of their last
+    name, of a heading or of a key before its `=`; where the name gives the
+    place of an entry of a list, `[1]`, counted from 0 as the runtime counts,
+    only those inside that entry. One place: that one. Several: the one
+    inside an entry of a list that holds a text that the message quotes in
+    `'`, `"` or `` ` ``, where there is one such; an entry is a `[[...]]`
+    heading's table, up to the next heading that is not inside it, or an
+    inline table in a list. Else, for a dotted name, the same for the name
+    without its last name, the section around it;
+  - else the key whose text the message quotes, where the document has one
+    such;
+  - else the document's first line.
+
+  As for the settings file's warnings, to a client that does not pull
+  diagnostics, the server publishes the diagnostic when the document opens and
+  each time it changes, and an empty list when it closes; to a client that
+  pulls them, it publishes nothing, and a pull for the open document answers
+  it.
 - **Hover.** Hover on a configuration document reads the document's text as it
   is open, with TOML's own parser (`toml_parser`), which recovers from errors.
   It finds the heading or key at the position and answers with its description
@@ -772,7 +813,7 @@ makes easy to read and to edit. The language server describes their settings
 |------------|--------|--------|-------|
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
 | Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
-| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches |
+| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` (§6.6.12) |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs |

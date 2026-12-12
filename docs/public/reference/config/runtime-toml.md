@@ -4,7 +4,9 @@
 surfaces, and participates in discovery, mesh, and runtime-cloud workflows.
 
 Unknown fields are rejected. The file is validated by the same schema path used
-by `trust-runtime validate`, the browser IDE, and runtime startup.
+by `trust-runtime validate`, the browser IDE, and runtime startup. In VS Code,
+the open file shows what the runtime refuses in it as an error while you type
+([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 This is the main reference for runtime retain policy, watchdog settings, and
 runtime fault policy.

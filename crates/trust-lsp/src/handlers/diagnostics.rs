@@ -158,6 +158,25 @@ pub(crate) fn settings_file_diagnostic_result(
     )
 }
 
+/// The diagnostics report of an open configuration document whose text `content` the runtime
+/// checks: `diagnostics`, the runtime's refusal of the text (specification 14 §6.6.12).
+pub(crate) fn config_document_diagnostic_result(
+    state: &ServerState,
+    params: DocumentDiagnosticParams,
+    content: &str,
+    diagnostics: Vec<Diagnostic>,
+) -> JsonRpcResult<DocumentDiagnosticReportResult> {
+    let request_ticket = state.begin_semantic_request();
+    document_report(
+        state,
+        params.text_document.uri,
+        content,
+        diagnostics,
+        params.previous_result_id,
+        request_ticket,
+    )
+}
+
 /// The report of `diagnostics`, found in `uri`'s text `content`: unchanged when `previous` is the
 /// result id they get, else in full with that id.
 fn document_report(

@@ -3,12 +3,14 @@
 //! names. The server tells them by their file name and keeps them apart from the Structured Text
 //! sources: it never reads them as Structured Text, and it answers hover on them from the settings'
 //! own descriptions (specification 14 §6.6.12). The settings file's links and configuration
-//! warnings are read from its text that this store keeps.
+//! warnings are read from its text that this store keeps, and so is the runtime's refusal of an
+//! open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`.
 
 mod describe;
 mod hover_text;
 mod io_drivers;
 mod key_path;
+mod refusal;
 mod settings_file;
 
 use std::sync::LazyLock;
@@ -17,10 +19,11 @@ use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::{
-    DidChangeTextDocumentParams, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range,
-    Registration, TextDocumentItem, TextDocumentSyncKind, Url,
+    Diagnostic, DidChangeTextDocumentParams, Hover, HoverContents, MarkupContent, MarkupKind,
+    Position, Range, Registration, TextDocumentItem, TextDocumentSyncKind, Url,
 };
 use tracing::warn;
+use trust_runtime::config::ConfigRefusal;
 
 use crate::document_text::{DocumentPosition, LineIndex};
 use key_path::{Entries, NamedKey};
@@ -38,6 +41,16 @@ struct ConfigFile {
     /// of them for the table itself, and the table's schema. In `io.toml`, a driver's `params`,
     /// described by the driver that the entry names.
     settings_below: fn(&NamedKey, &Entries) -> Option<(usize, Value)>,
+    /// The runtime's check of the file's text, where the runtime checks the file as
+    /// `trust-runtime check` does.
+    check: Option<RuntimeCheck>,
+}
+
+/// The runtime's check of a configuration file's text: its first refusal of the text, and the code
+/// of `trust-runtime check`'s issue for the file.
+struct RuntimeCheck {
+    code: &'static str,
+    refusal: fn(&str) -> Option<ConfigRefusal>,
 }
 
 /// No key of the file is described by another setting of the document.
@@ -52,6 +65,10 @@ static FILES: [ConfigFile; 8] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.runtime",
+            refusal: trust_runtime::config::runtime_toml_refusal,
+        }),
     },
     ConfigFile {
         names: &["io.toml"],
@@ -59,6 +76,10 @@ static FILES: [ConfigFile; 8] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
         settings_below: io_drivers::settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.io",
+            refusal: trust_runtime::config::io_toml_refusal,
+        }),
     },
     ConfigFile {
         names: &["simulation.toml"],
@@ -68,6 +89,7 @@ static FILES: [ConfigFile; 8] = [
             "reference/config/simulation-toml/"
         ),
         settings_below: no_settings_below,
+        check: None,
     },
     ConfigFile {
         names: &["ads.toml"],
@@ -75,6 +97,10 @@ static FILES: [ConfigFile; 8] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/",
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.ads",
+            refusal: trust_runtime::config::ads_toml_refusal,
+        }),
     },
     ConfigFile {
         names: &["opcua_client.toml"],
@@ -84,6 +110,10 @@ static FILES: [ConfigFile; 8] = [
             "reference/config/opcua-client-toml/"
         ),
         settings_below: no_settings_below,
+        check: Some(RuntimeCheck {
+            code: "config.opcua_client",
+            refusal: trust_runtime::config::opcua_client_toml_refusal,
+        }),
     },
     ConfigFile {
         names: &["fleet.toml"],
@@ -91,6 +121,7 @@ static FILES: [ConfigFile; 8] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/fleet-toml/",
         settings_below: no_settings_below,
+        check: None,
     },
     ConfigFile {
         names: &["trust.toml"],
@@ -98,6 +129,7 @@ static FILES: [ConfigFile; 8] = [
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/",
         settings_below: no_settings_below,
+        check: None,
     },
     ConfigFile {
         names: crate::config::CONFIG_FILES,
@@ -107,6 +139,7 @@ static FILES: [ConfigFile; 8] = [
             "reference/config/trust-lsp-toml/"
         ),
         settings_below: no_settings_below,
+        check: None,
     },
 ];
 
@@ -121,6 +154,12 @@ pub(crate) fn is_settings_file(uri: &Url) -> bool {
     uri.path_segments()
         .and_then(|mut segments| segments.next_back())
         .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
+}
+
+/// Whether `uri` names a configuration document whose text the runtime checks: `runtime.toml`,
+/// `io.toml`, `ads.toml` or `opcua_client.toml`.
+pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
+    file_of(uri).is_some_and(|file| file.check.is_some())
 }
 
 /// Whether `uri` names a configuration document, which the server never reads as Structured
@@ -226,6 +265,20 @@ impl ConfigDocuments {
             .filter(|uri| is_settings_file(uri))
             .cloned()
             .collect()
+    }
+
+    /// The text of an open configuration document that the runtime checks, and the diagnostics of
+    /// the runtime's refusal of it: none where the runtime takes the text. `None` for any other
+    /// document, and for one that is not open (specification 14 §6.6.12).
+    pub(crate) fn refusal_diagnostics(&self, uri: &Url) -> Option<(String, Vec<Diagnostic>)> {
+        let file = file_of(uri)?;
+        let check = file.check.as_ref()?;
+        let text = self.texts.read().get(uri)?.clone();
+        let diagnostics = (check.refusal)(&text)
+            .map(|refused| refusal::diagnostic(&text, &file.schema, check.code, &refused))
+            .into_iter()
+            .collect();
+        Some((text, diagnostics))
     }
 
     /// Forgets a configuration document that closes. `false` for any other document.

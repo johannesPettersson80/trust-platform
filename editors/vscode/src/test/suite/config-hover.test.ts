@@ -65,6 +65,42 @@ async function diagnosticCodesWhen(uri: vscode.Uri, done: (codes: string[]) => b
   }
 }
 
+/**
+ * Opens `uri` as the user opens a file, so that closing its editor closes it at once: VS Code keeps a document that
+ * `openTextDocument` opened for up to 3 minutes after its editor closes, and the diagnostics of the file in Problems
+ * with it, such as the error that the runtime finds in a runtime.toml that gives only one section (specification 25
+ * §12.3), which would shut the gates of Start and Debug in later suites.
+ */
+async function openAsUser(uri: vscode.Uri): Promise<void> {
+  await vscode.commands.executeCommand("vscode.open", uri, { preview: false });
+  // The case's own text, not a document that an earlier case left open at the same path (checklist G637).
+  const written = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
+  const deadline = Date.now() + 10000;
+  let opened = vscode.window.activeTextEditor?.document;
+  while (opened?.getText() !== written && Date.now() < deadline) {
+    await delay(100);
+    opened = vscode.window.activeTextEditor?.document;
+  }
+  assert.strictEqual(opened?.uri.toString(), uri.toString(), `Expected ${uri.fsPath} in the active editor`);
+  assert.strictEqual(opened?.getText(), written, `Expected ${uri.fsPath} as the case wrote it, not an earlier case's`);
+}
+
+/** The files below `folder` for which Problems shows diagnostics, once there are none, or after 20 s. */
+async function filesWithProblemsWhenNone(folder: vscode.Uri): Promise<string[]> {
+  const below = folder.toString() + "/";
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const files = vscode.languages
+      .getDiagnostics()
+      .filter(([uri, diagnostics]) => uri.toString().startsWith(below) && diagnostics.length > 0)
+      .map(([uri]) => uri.fsPath);
+    if (files.length === 0 || Date.now() > deadline) {
+      return files;
+    }
+    await delay(250);
+  }
+}
+
 /** The hover texts at `position` once one of them mentions `expected`, which the server sends once it has started. */
 async function waitForHover(uri: vscode.Uri, position: vscode.Position, expected: string): Promise<string[]> {
   const deadline = Date.now() + 30000;
@@ -96,20 +132,34 @@ suite("Configuration file hover (VS Code)", function () {
     await vscode.extensions.getExtension("trust-platform.trust-lsp")?.activate();
   });
 
+  teardown(async () => {
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    // The next case writes the same paths: it starts once their documents are closed (checklist G637).
+    const below = folder.toString() + "/";
+    const deadline = Date.now() + 10000;
+    while (
+      vscode.workspace.textDocuments.some((document) => document.uri.toString().startsWith(below)) &&
+      Date.now() < deadline
+    ) {
+      await delay(100);
+    }
+  });
+
   suiteTeardown(async () => {
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    const left = await filesWithProblemsWhenNone(folder);
     try {
       await vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false });
     } catch {
       // Ignore cleanup failures in test teardown.
     }
+    assert.deepStrictEqual(left, [], "Expected no diagnostics of the suite's files once their editors are closed");
   });
 
   test("hovering a setting shows the runtime's description and the reference link; a value has none", async () => {
     const uri = vscode.Uri.joinPath(folder, "runtime.toml");
     await vscode.workspace.fs.writeFile(uri, Buffer.from('[runtime.mesh]\nconnect = ["tcp/10.0.0.2:5200"]\n'));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const texts = await waitForHover(uri, new vscode.Position(1, 2), "runtime.mesh.connect");
     const hover = texts.find((text) => text.includes("runtime.mesh.connect")) ?? "";
@@ -130,8 +180,7 @@ suite("Configuration file hover (VS Code)", function () {
   test("hovering a heading lists its settings, and a setting of fixed choices lists its values", async () => {
     const uri = vscode.Uri.joinPath(folder, "runtime.toml");
     await vscode.workspace.fs.writeFile(uri, Buffer.from('[runtime.web]\nauth = "token"\n'));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const headingTexts = await waitForHover(uri, new vscode.Position(0, 10), "**`runtime.web`**");
     const heading = headingTexts.find((text) => text.startsWith("**`runtime.web`**")) ?? "";
@@ -159,8 +208,7 @@ suite("Configuration file hover (VS Code)", function () {
       uri,
       Buffer.from('[[io.drivers]]\nname = "modbus-tcp"\nparams = { unit_id = 2 }\n')
     );
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const texts = await waitForHover(uri, new vscode.Position(1, 1), "io.drivers[].name");
     const hover = texts.find((text) => text.includes("io.drivers[].name")) ?? "";
@@ -189,8 +237,7 @@ suite("Configuration file hover (VS Code)", function () {
   test("hovering a setting in simulation.toml shows the runtime's description and the file's reference", async () => {
     const uri = vscode.Uri.joinPath(folder, "simulation.toml");
     await vscode.workspace.fs.writeFile(uri, Buffer.from('[simulation]\nseed = "random"\ntime_scale = 8\n'));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const texts = await waitForHover(uri, new vscode.Position(2, 3), "simulation.time_scale");
     const hover = texts.find((text) => text.includes("simulation.time_scale")) ?? "";
@@ -220,8 +267,7 @@ suite("Configuration file hover (VS Code)", function () {
       '[[plants]]\nid = "tank"\nmodel = "first_order"\ncommand_sources = ["%QL0"]\n' +
       'feedback_targets = ["%IL0"]\n[plants.parameters]\ntime_constant_s = 5.0\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "plants[].parameters.time_constant_s";
     const texts = await waitForHover(uri, new vscode.Position(6, 3), name);
@@ -245,8 +291,7 @@ suite("Configuration file hover (VS Code)", function () {
       '[[plants]]\nid = "mixer"\nmodel = "state_space"\ncommand_sources = ["%QL0", "%QL8"]\n' +
       'feedback_targets = ["%IL0"]\nactuators = [{ kind = "on-off", minimum = 0.0, maximum = 1.0 }, {}]\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "plants[].actuators[].kind";
     const texts = await waitForHover(uri, new vscode.Position(5, 16), name);
@@ -272,8 +317,7 @@ suite("Configuration file hover (VS Code)", function () {
       '[[connections]]\nname = "line1"\ntarget_net_id = "5.23.91.12.1.1"\nhost = "192.168.10.5"\n' +
       'transport = "plain"\ninsecure_transport = true\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "connections[].transport";
     const texts = await waitForHover(uri, new vscode.Position(4, 2), name);
@@ -292,8 +336,7 @@ suite("Configuration file hover (VS Code)", function () {
       '[[connections]]\nname = "line1"\nendpoint_url = "opc.tcp://192.168.10.20:4840"\n' +
       'security_policy = "basic256sha256"\nsecurity_mode = "sign_and_encrypt"\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "connections[].security_mode";
     const texts = await waitForHover(uri, new vscode.Position(4, 2), name);
@@ -317,8 +360,7 @@ suite("Configuration file hover (VS Code)", function () {
     const text =
       '[[runtime]]\nname = "cell-1"\npath = "cell-1"\ncontrol_endpoint = "tcp://127.0.0.1:9900"\nweb_port = 18080\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "runtime[].control_endpoint";
     const texts = await waitForHover(uri, new vscode.Position(3, 4), name);
@@ -334,8 +376,7 @@ suite("Configuration file hover (VS Code)", function () {
     const uri = vscode.Uri.joinPath(folder, "trust.toml");
     const text = '[services.recipe]\nheartbeat = "500ms"\ncredentials = "secrets/recipe.token"\n';
     await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document);
+    await openAsUser(uri);
 
     const name = "services.recipe.heartbeat";
     const texts = await waitForHover(uri, new vscode.Position(1, 3), name);

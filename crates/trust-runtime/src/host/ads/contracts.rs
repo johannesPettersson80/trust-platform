@@ -13,6 +13,7 @@ use super::transport::{AdsNotificationMode, AdsPointAddress};
 use super::values;
 use super::RuntimeError;
 use crate::config::choices;
+use crate::config::Refused;
 
 #[cfg(test)]
 mod tests;
@@ -169,9 +170,16 @@ pub fn ads_toml_schema() -> serde_json::Value {
 }
 
 pub fn parse_ads_toml(text: &str) -> Result<AdsClientConfig, RuntimeError> {
-    let raw: AdsToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("ads.toml: {err}").into()))?;
-    raw.into_config()
+    read_ads_toml(text).map_err(|refused| match refused {
+        Refused::Toml(err) => RuntimeError::InvalidConfig(format!("ads.toml: {err}").into()),
+        Refused::Settings(err) => err,
+    })
+}
+
+/// `ads.toml`'s text as the runtime reads it, or how the reading failed.
+pub(crate) fn read_ads_toml(text: &str) -> Result<AdsClientConfig, Refused> {
+    let raw: AdsToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
 }
 
 pub fn validate_ads_config_local_identity(

@@ -29,5 +29,24 @@ comment and a setting that the file does not take, such as a misspelt one, have 
 a package's setting is named below the name that you give the package, such as `dependencies.MyLib.path`. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
-truST adds nothing else to the file, beyond the warnings that it reports for `trust-lsp.toml`, so another
-extension's formatting or completion of TOML files works as before.
+
+While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open, VS Code shows what the runtime refuses in
+it as an error, in the runtime's own words, in the file and in Problems, and updates it as you type. It is the check
+that Compile makes of the file, so the error goes when the file passes it:
+
+- a text that is not TOML, such as one without its closing `"`, is marked where TOML's reading stops;
+- a setting that the file does not take, such as a misspelt one, is marked on its name, and a value of the wrong kind,
+  such as `cycle_interval_ms = "ten"`, on the value;
+- a setting that a section leaves out is marked on the section's heading;
+- a value that the runtime refuses is marked on the setting that the message names: `cycle_interval_ms = 0` shows
+  `resource.cycle_interval_ms must be >= 1` on `cycle_interval_ms`, and an empty name of the second driver in `io.toml`
+  shows `io.drivers[1].name must not be empty` on that driver's `name`, as the runtime counts the drivers from 0.
+
+One error shows at a time, the first that the runtime finds; once you fix it, the next one, if there is one, shows. The
+error goes when the file closes. A check that needs more than the file, such as whether the program declares the
+resource that `runtime.toml` names, comes with Compile and Start. While `runtime.toml` shows an error, Start, Update
+and Debug wait for the fix, with the reason `Fix runtime.toml to start.` (`to update.`, `to debug.`), as after a Compile
+that refuses the file.
+
+truST adds nothing else to the file, beyond these errors and the warnings that it reports for `trust-lsp.toml`, so
+another extension's formatting or completion of TOML files works as before.

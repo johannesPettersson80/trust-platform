@@ -3007,9 +3007,10 @@ that its easier to read them".)
 - The hover reads the file as it is typed: an unfinished line elsewhere in the
   file does not stop it, and a heading below an array or inline table that is
   not closed yet still heads the settings under it.
-- truST adds nothing else to the file, beyond the links and warnings of
-  `trust-lsp.toml` (specification 14 §6.6.12): another extension's formatting,
-  completion or outline of TOML files works as it does without truST.
+- truST adds nothing else to the file, beyond the errors of §12.3 and the
+  links and warnings of `trust-lsp.toml` (specification 14 §6.6.12): another
+  extension's formatting, completion or outline of TOML files works as it does
+  without truST.
 - The descriptions are those of the program that reads the file, the runtime,
   or for `trust-lsp.toml` the language server and, for the keys that the
   runtime reads when it builds and runs the project, the runtime too: a
@@ -3028,3 +3029,41 @@ that its easier to read them".)
   it takes, list no values; nor does a setting whose values follow a pattern,
   such as an `ads.toml` point's `type`, or that takes values of more than one
   kind, such as `seed`.
+
+### 12.3 Errors while typing
+
+- While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open,
+  VS Code shows what the runtime refuses in it, in the runtime's own words, as
+  an error in the file and in Problems, and updates it as the file is typed
+  (owner, 10 December 2026, checklist G587 D). The check is the one that
+  Compile makes of the file's text (`trust-runtime check`, §6.10), so the
+  error goes when the file passes it. A check that needs more than the file's
+  text, such as whether the program declares the `[resource]` that the file
+  names, comes with Compile and Start.
+- The runtime reports the first thing that it refuses, so one error shows at a
+  time; once it is fixed, the next one, if there is one, shows.
+- The error marks the place that the refusal names:
+  - where the text is not TOML, such as a text without its closing `"`: the
+    place where TOML's reading stops;
+  - a key that the file does not take, such as a misspelt one: the key;
+  - a value of the wrong kind, `cycle_interval_ms = "ten"`: the value;
+  - a setting that a section must give and leaves out: the section's heading;
+  - a value that the runtime refuses: the setting that its message names, as
+    the hover names it. `resource.cycle_interval_ms must be >= 1` marks
+    `cycle_interval_ms` in `[resource]`; `io.drivers[1].name must not be
+    empty` marks the `name` of the second driver, as the runtime counts from
+    0; `connections 'line-b' ams_port must be >= 1` marks the `ams_port` of
+    the connection `line-b`. Where the file leaves the setting out, as for
+    `runtime.tls.cert_path required when TLS is enabled`, the error marks the
+    nearest section around it that the file has, `[runtime.tls]`. Where
+    several entries of a list have the setting, such as two
+    `[[resource.tasks]]`, it marks the one in the entry that holds a text that
+    the message quotes; where the message quotes none, it marks the nearest
+    section around them that the file has once;
+  - a message that names no setting of the file but quotes a text that one key
+    of the file holds: that key;
+  - else the file's first line.
+- The error's code is that of Compile's issue for the file: `config.runtime`,
+  `config.io`, `config.ads` or `config.opcua_client`. The error goes when the
+  file closes; Compile's own issues stay until the next Compile, as they do
+  for the sources.

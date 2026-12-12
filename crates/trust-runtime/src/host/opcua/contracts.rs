@@ -1,4 +1,5 @@
 use crate::config::choices::one_of;
+use crate::config::Refused;
 use crate::config::values::{OPCUA_SECURITY_MODE, OPCUA_SECURITY_POLICY};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,10 +255,18 @@ pub fn opcua_client_toml_schema() -> serde_json::Value {
 }
 
 pub fn parse_opcua_client_toml(text: &str) -> Result<OpcUaClientConfig, RuntimeError> {
-    let raw: OpcUaClientToml = toml::from_str(text).map_err(|err| {
-        RuntimeError::InvalidConfig(format!("opcua_client.toml: {err}").into())
-    })?;
-    raw.into_config()
+    read_opcua_client_toml(text).map_err(|refused| match refused {
+        Refused::Toml(err) => {
+            RuntimeError::InvalidConfig(format!("opcua_client.toml: {err}").into())
+        }
+        Refused::Settings(err) => err,
+    })
+}
+
+/// `opcua_client.toml`'s text as the runtime reads it, or how the reading failed.
+pub(crate) fn read_opcua_client_toml(text: &str) -> Result<OpcUaClientConfig, Refused> {
+    let raw: OpcUaClientToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
 }
 
 impl OpcUaClientToml {

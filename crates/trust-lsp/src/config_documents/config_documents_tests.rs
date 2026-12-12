@@ -8,7 +8,9 @@ use tower_lsp::lsp_types::{
     TextDocumentItem, Url, VersionedTextDocumentIdentifier,
 };
 
-use super::{is_config_document, is_settings_file, registrations, ConfigDocuments};
+use super::{
+    is_checked_by_runtime, is_config_document, is_settings_file, registrations, ConfigDocuments,
+};
 
 const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.github.io/\
                          trust-platform/reference/config/runtime-toml/)";
@@ -789,4 +791,74 @@ fn the_server_registers_the_documents_and_their_hover_only() {
         .map(|registration| registration.id.as_str())
         .collect();
     assert_eq!(ids.len(), registrations.len());
+}
+
+/// The store gives the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or
+/// `opcua_client.toml`: none where the runtime takes the text, one diagnostic with the code of
+/// Compile's issue where it refuses it, and nothing for another configuration document or for a
+/// file that is not open (specification 14 §6.6.12). Wrong behaviour caught: an error in a file
+/// that the runtime takes, a refusal of a file that the runtime does not check, such as
+/// `simulation.toml`, or an error left after the file closes.
+#[test]
+fn an_open_file_that_the_runtime_checks_gives_its_refusal() {
+    let documents = ConfigDocuments::default();
+    let taken = "[[io.drivers]]\nname = \"loopback\"\n";
+    assert!(opened(&documents, "/io.toml", taken));
+    assert_eq!(
+        documents.refusal_diagnostics(&uri("/io.toml")),
+        Some((taken.to_owned(), Vec::new()))
+    );
+
+    assert!(opened(
+        &documents,
+        "/line/io.toml",
+        "[[io.drivers]]\nname = \"\"\n"
+    ));
+    let (_, diagnostics) = documents
+        .refusal_diagnostics(&uri("/line/io.toml"))
+        .expect("an open io.toml");
+    let found: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Some(tower_lsp::lsp_types::NumberOrString::String(
+                "config.io".into()
+            )),
+            "io.drivers[0].name must not be empty"
+        )]
+    );
+    assert!(documents.close(&uri("/line/io.toml")));
+    assert_eq!(documents.refusal_diagnostics(&uri("/line/io.toml")), None);
+
+    assert!(opened(
+        &documents,
+        "/simulation.toml",
+        "[simulation]\nseed = -1\n"
+    ));
+    assert_eq!(
+        documents.refusal_diagnostics(&uri("/simulation.toml")),
+        None
+    );
+    assert_eq!(documents.refusal_diagnostics(&uri("/runtime.toml")), None);
+
+    for checked in [
+        "/runtime.toml",
+        "/io.toml",
+        "/ads.toml",
+        "/opcua_client.toml",
+    ] {
+        assert!(is_checked_by_runtime(&uri(checked)), "{checked}");
+    }
+    for unchecked in [
+        "/simulation.toml",
+        "/fleet.toml",
+        "/trust.toml",
+        "/trust-lsp.toml",
+        "/main.st",
+    ] {
+        assert!(!is_checked_by_runtime(&uri(unchecked)), "{unchecked}");
+    }
 }

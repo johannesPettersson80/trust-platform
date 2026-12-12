@@ -73,8 +73,10 @@ async fn hover(server: &StLanguageServer, uri: &Url, line: u32, character: u32) 
 /// An open `runtime.toml` has a hover from its settings' descriptions, and the Structured Text
 /// features answer nothing for it: it is not among the sources; it has no symbols, semantic
 /// tokens, formatting, completion, signature help, definition, references, rename, code actions,
-/// folding, links or diagnostics; and it is not read from disk as a source either. Wrong behaviour
-/// caught: the file parsed as Structured Text, so that its keys show as syntax errors and symbols.
+/// folding or links; its diagnostics are the runtime's refusal of its text alone (specification
+/// 14 §6.6.12), here of a file without the required `[runtime.control]`; and it is not read from
+/// disk as a source either. Wrong behaviour caught: the file parsed as Structured Text, so that its
+/// keys show as syntax errors and symbols.
 #[tokio::test]
 async fn an_open_runtime_toml_is_described_and_no_source_feature_reads_it() {
     let server = server();
@@ -215,7 +217,19 @@ async fn an_open_runtime_toml_is_described_and_no_source_feature_reads_it() {
     else {
         panic!("a full diagnostics report");
     };
-    assert!(full.full_document_diagnostic_report.items.is_empty());
+    let found: Vec<_> = full
+        .full_document_diagnostic_report
+        .items
+        .iter()
+        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Some(NumberOrString::String("config.runtime".into())),
+            "missing field `control`"
+        )]
+    );
 
     assert!(server.state.ensure_document(&runtime_toml).is_none());
     assert!(server.state.get_document(&runtime_toml).is_none());

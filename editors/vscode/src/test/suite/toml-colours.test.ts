@@ -164,8 +164,23 @@ suite("TOML colours (specification 25 §12.1)", function () {
   this.timeout(60000);
 
   test("a file whose name ends in .toml is in the TOML language", async () => {
-    // Wrong behaviour caught: a project file opened as plain text, the grey file the owner saw.
-    const language = await withTomlFile(SAMPLE, async (file) => (await vscode.workspace.openTextDocument(file)).languageId);
+    // Wrong behaviour caught: a project file opened as plain text, the grey file the owner saw. The file is opened as
+    // the user opens it and closed at once, so that the error that the runtime finds in the sample (specification 25
+    // §12.3) leaves Problems with it instead of shutting the gates of Start and Debug in later suites.
+    const language = await withTomlFile(SAMPLE, async (file) => {
+      await vscode.commands.executeCommand("vscode.open", file, { preview: false });
+      const opened = vscode.window.activeTextEditor?.document;
+      const tabs = vscode.window.tabGroups.all
+        .flatMap((group) => group.tabs)
+        .filter((tab) => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === file.toString());
+      await vscode.window.tabGroups.close(tabs);
+      const deadline = Date.now() + 20000;
+      while (vscode.languages.getDiagnostics(file).length > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      assert.deepStrictEqual(vscode.languages.getDiagnostics(file), [], "Expected no diagnostics once the file closes");
+      return opened?.uri.toString() === file.toString() ? opened.languageId : `not opened: ${opened?.uri.toString()}`;
+    });
     assert.strictEqual(language, "toml");
   });
 
