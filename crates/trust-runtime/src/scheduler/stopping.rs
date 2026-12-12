@@ -36,6 +36,8 @@ pub(super) fn stop_resource<C: Clock + Clone>(
     shared: &LoopShared<'_>,
 ) {
     let safe_state = runner.runtime.apply_io_safe_state();
+    // Stopping the resource closes the socket blocks' connections (specification 49, §4 item 7).
+    runner.runtime.close_sockets();
     // The thread ends with the process, so identify ends and drives its output off
     // (specification 11, "Identify").
     runner.runtime.end_identify();
@@ -70,6 +72,8 @@ pub(super) fn stop_program<C: Clock + Clone>(
 /// (specification 34 STATE-08).
 fn stop_started_program<C: Clock + Clone>(runner: &mut ResourceRunner<C>, shared: &LoopShared<'_>) {
     let safe_state = runner.runtime.apply_io_safe_state();
+    // Stopping the resource closes the socket blocks' connections (specification 49, §4 item 7).
+    runner.runtime.close_sockets();
     let retain_save = runner.runtime.save_retain_store();
     let (next, stop_error) = stop_outcome(safe_state, retain_save);
     let _ = faulted::take_pending_restart(runner);

@@ -112,6 +112,8 @@ pub struct CompiledRuntime {
     hmi: super::hmi_subsystem::HmiSubsystem,
     /// The program's `Comm.Link` blocks, filled after the inputs (specification 42).
     links: super::link_subsystem::LinkSubsystem,
+    /// The program's `Comm.TcpClient` blocks and their connections (specification 49).
+    sockets: super::socket_subsystem::SocketSubsystem,
     /// The `io.toml` drivers of the process I/O, which the access point after the inputs reaches
     /// while the scan holds the cycle.
     io_drivers: process_io::SharedDrivers,
@@ -272,6 +274,7 @@ impl CompiledRuntime {
             simulation_enabled: false,
             hmi: super::hmi_subsystem::HmiSubsystem::default(),
             links: super::link_subsystem::LinkSubsystem::new(),
+            sockets: super::socket_subsystem::SocketSubsystem::default(),
             io_drivers,
             last_task_runs: Vec::new(),
             identify: crate::io::IdentifyHandle::default(),
@@ -382,6 +385,7 @@ impl CompiledRuntime {
             missed: vec![0; self.tasks.len()],
             physical_target: !simulated_target,
             links: &mut self.links,
+            sockets: replay.is_none().then_some(&mut self.sockets),
             drivers: &self.io_drivers,
             input_len,
             trace: self.trace.as_mut(),
@@ -566,6 +570,9 @@ impl CompiledRuntime {
         self.cycle.reset_task_timing(self.current_time);
         self.cycle_counter = 0;
         self.openot_telemetry.reset_scan_state();
+        // A restart closes every socket block's connection; each connects anew once the program
+        // calls it again (specification 49, §4 item 7).
+        self.sockets.reset();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();
@@ -647,6 +654,7 @@ impl CompiledRuntime {
         // The HMI finds the changed program's blocks again; the method commands queued for the old
         // program are withdrawn, never called on the new one (specification 39 §21.2).
         self.hmi.program_changed();
+        self.sockets.program_changed();
         if let Some(debug) = &self.debug {
             debug.begin_lifecycle(self.cycle.generation());
             // Control Studio's experiments, transactions and recordings of the old program end with

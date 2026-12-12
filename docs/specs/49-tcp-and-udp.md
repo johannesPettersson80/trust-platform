@@ -20,6 +20,10 @@ specification:
 - the 45 seconds in which a dead connection shows (§8 item 6);
 - the entries refused when `runtime.toml` is read, because they would allow nothing or something
   other than they seem to (§3 items 1 and 3);
+- a `VAR_TEMP` given as a buffer faults the program at the call, as it does for any function
+  block's in-out variable, so `NoBuffer` is left for a reference that fails a check for another
+  reason (§4 item 5);
+- the shortest `Timeout` and `RetryTime` the runtime takes, 1 ms and 100 ms (§4 item 1);
 - the Admin role for changing what a program may reach (§3 item 5).
 
 They are built in this order, each step its own pull request with its part of the guide and its
@@ -184,9 +188,18 @@ listen = [2000, "192.168.10.5:2222"]
 1. **Connecting:** while `Enable` is TRUE, the runtime checks `Host` and `Port` against `connect`,
    resolving a name as §3 item 2 says, and connects.
    - Each block has its own connection; two blocks may connect to the same host and port.
-   - An attempt that has not connected within `Timeout` fails. After a failed attempt or a lost
-     connection, the runtime waits `RetryTime` and tries again, for as long as `Enable` stays
-     TRUE.
+   - An attempt that has not connected within `Timeout` fails; the resolution of a name is part
+     of the attempt. After a failed attempt or a lost connection, the runtime waits `RetryTime`
+     and tries again, for as long as `Enable` stays TRUE.
+   - Windows tries again itself when a host refuses a connection, and reports the refusal only
+     after those tries, about 2 s later. So on Windows a block whose `Timeout` is shorter reports
+     `NoAnswer` where Linux and macOS report `Refused`.
+   - A block asks the name servers one query at a time: while its query is unanswered, its next
+     attempt waits for that query's answer, within its own `Timeout`, instead of asking again. An
+     answer that comes after its attempt failed is not used.
+   - A `Timeout` below 1 ms counts as 1 ms, and a `RetryTime` below 100 ms as 100 ms. So a block
+     whose attempts fail at once, such as one refused by its own computer, tries at most ten
+     times a second.
    - A change of `Host` or `Port` closes the connection and connects to the new address. A send
      in progress then ends with `Aborted` (§7).
    - `Enable` FALSE closes the connection. Bytes already handed to the network still go, and a
@@ -206,7 +219,11 @@ listen = [2000, "192.168.10.5:2222"]
    - Bytes that do not fit wait, in order, for the next write.
    - Elements beyond `Received` keep what they held.
    - A program that reads more slowly than the peer sends slows the peer down, through TCP's flow
-     control. No byte is lost or reordered.
+     control. No byte is lost or reordered. On a computer, the runtime keeps at most 64 KiB that a
+     block has not taken, and reads no more of its connection until the block takes some.
+   - The bytes of a connection that ended wait for the block until the next connection opens.
+     Those it has not taken then are dropped, so that a write never gives the bytes of two
+     connections.
 4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
    block notes `TxLength` and sets `Busy` in that call. Between the scans, the runtime takes the
    request and checks it, in this order:
@@ -220,25 +237,36 @@ listen = [2000, "192.168.10.5:2222"]
    `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
    `TxBuffer`, from its first element:
    - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;
-   - reading them from `TxBuffer` between the scans as the network takes them. So `TxBuffer` must
-     keep them while `Busy`, as the brands' send blocks require.
+   - reading them from `TxBuffer` between the scans, no later than the network takes them. So
+     `TxBuffer` must keep them while `Busy`, as the brands' send blocks require.
    - `Busy` stays TRUE until the runtime has handed all of them to the network. `Done` is then
      TRUE from the next write until the write after it.
+   - The runtime hands them to the network at most 16 KiB at a time, so that `Busy` follows what
+     the network has taken on every system. Handed a whole large send at once, Windows ended it at
+     once although the peer had read nothing.
    - A send that the connection's end interrupts ends with `Error` and the connection's cause,
      or with `Aborted` (item 1).
 5. **The buffers:** a block whose `RxBuffer` the runtime cannot reach (§2 item 5) receives
    nothing. Its bytes wait, and it reports `NoBuffer` (§7); the same holds for `TxBuffer` and a
    send.
-   - A buffer is out of reach when the program gave a variable that does not keep its value
-     between the scans, such as a function's variable or a `VAR_TEMP`, or gave none.
-   - The runtime reports it only for a block the program has called since the resource started
-     or since an online change.
+   - A program that builds gives buffers the runtime can reach:
+     - every call binds both buffers, as every call of a function block binds its in-out
+       variables; a call without one does not build;
+     - a variable of a program, of a function block instance or of a global list keeps its value
+       between the scans, located at `%I`, `%Q` or `%M` or not;
+     - a function's or a method's variable or a `VAR_TEMP` keeps none, and a call that gives one
+       faults the program with `ReferenceLifetime`, as it does for any function block's in-out
+       variable (specification 44 §7.3).
+   - So `NoBuffer` reports a reference that fails a check of §2 item 5 for another reason, and
+     only for a block the program has called since the resource started or since an online
+     change.
 6. **Online change:** a block that is in the new program at the same path, with the same `Host`
    and `Port`, keeps its connection. The connection of a block that is gone is closed.
    - An online change does not carry an in-out member (specification 44 §12.2). So the block's
      buffers are out of reach until the program calls it again.
-   - Until then, its received bytes wait (item 3). A send in progress waits, then goes on from
-     the byte where it stopped. No error is reported.
+   - Until then, its received bytes wait (item 3), and a send it asked for before the change
+     waits for that call; a send in progress goes on, since the runtime read its bytes when it
+     took the send. No error is reported.
 7. **Stop, start and the debugger:** stopping the resource closes every connection, and starting
    it connects anew. While the debugger holds the program, no scan starts, so nothing is written,
    and the connections stay open.
@@ -332,7 +360,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 |---|---|---|---|
 | `None` | 0 | empty | |
 | `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
-| `CannotResolve` | 2 | `cannot resolve <host>` | the name's spelling; the DNS servers that the computer or the chip uses |
+| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
 | `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |
@@ -357,7 +385,11 @@ three without a rule of its own. The events and the diagnosis name the same caus
    `connection refused by 10.0.1.7:102 (S7 communication)`.
 2. **The operating system's own code:** on a computer, a text of a cause that the operating system
    reported ends with that system's code, for example `(os error 111)`.
-3. **Length:** a text is cut to 120 characters, the length of `Comm.Link`'s `LastError`.
+3. **Length:** a text is cut to 120 characters, the length of `Comm.Link`'s `LastError`. A text
+   that ends with the operating system's code keeps the code whole: the text before it is cut and
+   ends with `...`. On Windows, for example, a reset connection reads `connection lost to
+   10.0.1.7:102 (S7 communication): An existing connection was forcibly closed by th... (os error
+   10054)`.
 
 ## 8. Fault tracing
 
@@ -585,8 +617,10 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - `Busy` rises in the call that sees the edge, holds while the send is in progress, and
        `Done` follows once (§4 item 4);
      - the refusals come in their order with their causes and texts: `SendBusy`, `NotConnected`,
-       `NoBuffer` (a `VAR_TEMP` given as the buffer), `TxLengthTooLarge`. A `TxLength` of 0 is
-       done at once (§4 items 4 and 5, §7);
+       `NoBuffer` (a reference the test makes fail a check of §2 item 5), `TxLengthTooLarge`. A
+       `TxLength` of 0 is done at once (§4 items 4 and 5, §7);
+     - a `VAR_TEMP` given as a buffer faults the program with `ReferenceLifetime` at the call
+       (§4 item 5);
      - `Enable` FALSE during a send ends it with `Aborted` (§4 item 1);
    - **Causes:**
      - a computer gives these with their `ErrorID` and text (§7): `NotAllowed`; `CannotResolve`, a
