@@ -24,6 +24,7 @@ use crate::value::Duration;
 use crate::value::Value;
 use crate::watchdog::{FaultPolicy, HangAction, RetainMode, WatchdogAction, WatchdogPolicy};
 
+mod connections_edit;
 /// The runtimes that this computer manages under a fleet root: `fleet.toml`, their control
 /// tokens and their status.
 pub mod fleet_manifest;
@@ -34,11 +35,13 @@ mod key_edit;
 mod key_removal;
 mod parser;
 mod refusal;
+mod table_set;
 pub(crate) mod values;
 /// The truST runtime projects of a folder.
 pub mod workspace_projects;
 
 use choices::Choice;
+pub(crate) use connections_edit::set_connections;
 pub use identify::IdentifyOutputConfig;
 pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};

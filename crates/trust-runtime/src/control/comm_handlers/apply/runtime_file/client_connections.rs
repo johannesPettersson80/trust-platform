@@ -1,8 +1,10 @@
 //! The OPC UA client's connections that a request writes, as the client file holds them
-//! (specification 11, communication apply mutation). The fleet topology gives each connection
-//! with facts that it derives, and without the connection's login, so a form that shows the client
-//! sends the facts back and never holds the login (checklist G584: a Save of the client's form was
-//! refused with ``unknown field `username_set` ``; G570: then until each login was typed again).
+//! (specification 11, communication apply mutation and security). The fleet topology gives each
+//! connection with facts that it derives, and without the connection's login, so a form that shows
+//! the client sends the facts back and never holds the login (checklist G584: a Save of the
+//! client's form was refused with ``unknown field `username_set` ``; G570: then until each login
+//! was typed again). An Add writes its connections beside those that the file holds (checklist
+//! G585: it wrote only its own, and every stored connection was gone).
 
 use toml::map::Map;
 use toml::Value;
@@ -31,6 +33,85 @@ pub(super) fn as_file_connections(connections: &mut [Value], stored: Option<&str
         }
         keep_login(connection, &stored);
     }
+}
+
+/// The connections that an Add of `added` writes into the client file whose text is `stored`
+/// (specification 11, communication apply mutation and security): every connection that the file
+/// holds, as it holds it, and after the last each connection of `added` that the file does not hold
+/// under its `name` for its `endpoint_url`. A connection that the file holds so gets each point of
+/// the added one that it does not bind yet, after its last point, and keeps everything else, its
+/// login among it. Any other connection or point is written as it is given, for the client file to
+/// refuse as a name declared twice or a variable bound twice.
+pub(super) fn with_added(added: &[Value], stored: Option<&str>) -> Vec<Value> {
+    let mut connections: Vec<Value> = stored_connections(stored)
+        .into_iter()
+        .map(Value::Table)
+        .collect();
+    for connection in added {
+        let held = connection.as_table().and_then(|given| {
+            let at = connections
+                .iter()
+                .position(|held| held.as_table().is_some_and(|held| same_server(held, given)))?;
+            Some((at, given))
+        });
+        match held {
+            Some((at, given)) => add_points(&mut connections[at], given),
+            None => connections.push(connection.clone()),
+        }
+    }
+    connections
+}
+
+/// Whether `held`, a connection of the client file, is the one that `given` names: the same `name`
+/// for the same `endpoint_url`, as the client file reads both.
+fn same_server(held: &Map<String, Value>, given: &Map<String, Value>) -> bool {
+    text(held, "name").is_some_and(|name| text(given, "name") == Some(name))
+        && text(held, "endpoint_url")
+            .is_some_and(|endpoint| text(given, "endpoint_url") == Some(endpoint))
+}
+
+/// Gives `held`, a connection of the client file, each point of `given` that it does not bind yet,
+/// after its last point. A stored `points` that is no list stays as it is, for the client file to
+/// refuse.
+fn add_points(held: &mut Value, given: &Map<String, Value>) {
+    let Some(held) = held.as_table_mut() else {
+        return;
+    };
+    let new: Vec<Value> = given
+        .get("points")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|point| !binds(held, point))
+        .cloned()
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    match held.get_mut("points") {
+        Some(Value::Array(points)) => points.extend(new),
+        Some(_) => {}
+        None => {
+            held.insert("points".to_owned(), Value::Array(new));
+        }
+    }
+}
+
+/// Whether `held`, a connection of the client file, binds `point`: holds a point of its `var` and
+/// its `node_id`.
+fn binds(held: &Map<String, Value>, point: &Value) -> bool {
+    let Some(point) = point.as_table() else {
+        return false;
+    };
+    held.get("points")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_table)
+        .any(|bound| {
+            text(bound, "var").is_some_and(|var| text(point, "var") == Some(var))
+                && text(bound, "node_id").is_some_and(|node| text(point, "node_id") == Some(node))
+        })
 }
 
 /// The connections of the client file whose text is `stored`; none where there is no file or it

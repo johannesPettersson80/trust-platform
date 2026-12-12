@@ -1,5 +1,6 @@
 use trust_ads_core::{
     AdsDataTypeDescriptor, ArrayDimension, IecDataType, SymbolDescriptor, SymbolFlag,
+    SymbolSnapshot,
 };
 
 use super::*;
@@ -115,6 +116,80 @@ fn iec_type_name_covers_all_supported_scalar_types() {
         let descriptor = AdsDataTypeDescriptor::scalar(expected, iec_type);
         assert_eq!(iec_type_name(&descriptor), expected);
     }
+}
+
+/// An import that changes nothing leaves a commented `ads.toml` as it is written (specification
+/// 11, ADS symbol-import apply and merge). Catches the import writing the whole file again from its
+/// values, which drops the file's line and every comment, as it did before G587 C2b.
+#[test]
+fn a_reimported_connection_leaves_the_files_lines_and_comments() {
+    let (stored, snapshots) = commented_two_lines();
+    let again = apply_symbol_import(
+        Some(&stored),
+        line("line1", "5.23.91.12.1.1", "192.168.10.5", snapshots),
+    )
+    .expect("line1 again");
+    assert_eq!(again.ads_toml, stored);
+}
+
+/// A connection that the file does not hold goes after its last connection, as a new file would
+/// hold it alone, and the stored connections and comments stay as written. Catches the import
+/// sorting the connections by name, which would put `line0` first.
+#[test]
+fn a_new_connection_goes_after_the_last_and_is_not_sorted_in() {
+    let (stored, snapshots) = commented_two_lines();
+    let added = apply_symbol_import(
+        Some(&stored),
+        line("line0", "5.23.91.12.1.3", "192.168.10.7", snapshots),
+    )
+    .expect("line0");
+    let alone = apply_symbol_import(
+        None,
+        line("line0", "5.23.91.12.1.3", "192.168.10.7", Vec::new()),
+    )
+    .expect("line0 alone");
+    assert_eq!(added.ads_toml, format!("{stored}\n{}", alone.ads_toml));
+}
+
+/// The import of `MAIN.Temperature` of the PLC at `ip` with the AMS Net ID `net_id` as the
+/// connection `connection`, whose point's name begins with `<connection>_`.
+fn line(
+    connection: &str,
+    net_id: &str,
+    ip: &str,
+    existing_snapshots: Vec<SymbolSnapshot>,
+) -> SymbolImportApplyRequest {
+    SymbolImportApplyRequest {
+        response: import_response(connection, &format!("{connection}_"), "MAIN.Temperature"),
+        target: target(net_id, ip),
+        local: local("192.168.10.20.1.1"),
+        existing_snapshots,
+        write_acknowledged: false,
+    }
+}
+
+/// The `ads.toml` that imports of `line1` and then `line2` write, with a line for the file and
+/// comments above the first connection and above the second connection's point, and the cached
+/// snapshots of both.
+fn commented_two_lines() -> (String, Vec<SymbolSnapshot>) {
+    let first = apply_symbol_import(
+        None,
+        line("line1", "5.23.91.12.1.1", "192.168.10.5", Vec::new()),
+    )
+    .expect("line1");
+    let both = apply_symbol_import(
+        Some(&first.ads_toml),
+        line("line2", "5.23.91.12.1.2", "192.168.10.6", first.snapshots),
+    )
+    .expect("line2");
+    let mut text = both.ads_toml;
+    let line2_point = text.rfind("[[connections.points]]").expect("line2's point");
+    text.insert_str(line2_point, "# The capping line's temperature\n");
+    let stored = format!(
+        "## ads.toml: the TwinCAT runtimes that this runtime reads and writes.\n\n\
+         # The filling line's PLC\n{text}"
+    );
+    (stored, both.snapshots)
 }
 
 fn import_response(connection: &str, prefix: &str, symbol: &str) -> SymbolImportResponse {

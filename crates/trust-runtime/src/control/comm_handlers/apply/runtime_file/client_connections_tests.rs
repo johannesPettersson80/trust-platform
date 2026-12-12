@@ -1,7 +1,8 @@
-//! The OPC UA client's form through `comm.apply`, by the in-process entry that Devices &
-//! Connections writes a project's files with (specification 11, communication apply mutation;
-//! checklist G584 and G570). The form gives the connections as the fleet topology gives them,
-//! written out below from specification 11's projection; every expected file is written out too.
+//! The OPC UA client's form and its Add through `comm.apply`, by the in-process entry that
+//! Devices & Connections writes a project's files with (specification 11, communication apply
+//! mutation and security; checklist G584, G570 and G585). The form gives the connections as the
+//! fleet topology gives them, written out below from specification 11's projection, and the Add as
+//! the browse pane builds them; every expected file is written out too.
 
 use std::fs;
 use std::path::PathBuf;
@@ -531,4 +532,149 @@ fn a_request_that_moves_the_client_file_keeps_its_logins() {
         project.section()["config_path"].as_str(),
         Some("opcua_client.toml")
     );
+}
+
+/// An Add of `connections` as the browse pane of Devices & Connections sends it: the client
+/// enabled and the connections, nothing else.
+fn added(connections: &[Value]) -> Value {
+    json!({ "enabled": true, "connections": connections })
+}
+
+/// A connection as the browse pane builds it for the server at `endpoint`, named `name`, from the
+/// ticked nodes `points`, `(var, node_id)` each, every one a `REAL` that it reads; without a login.
+fn browsed(name: &str, endpoint: &str, points: &[(&str, &str)]) -> Value {
+    let points: Vec<Value> = points
+        .iter()
+        .map(|(var, node_id)| {
+            json!({ "var": var, "node_id": node_id, "type": "REAL", "access": "read" })
+        })
+        .collect();
+    json!({
+        "name": name,
+        "endpoint_url": endpoint,
+        "security_policy": "none",
+        "security_mode": "none",
+        "auth": "anonymous",
+        "trust_server_certificate": false,
+        "points": points,
+    })
+}
+
+/// An Add of another server's connection writes it after `plant-a`, which stays as it is stored,
+/// its login among it (specification 11, communication apply mutation and security). Wrong
+/// behaviour caught: the client file written with the added connection alone, which removed
+/// `plant-a`, its points and its login (until checklist G585), and the added connection put in
+/// `plant-a`'s place.
+#[test]
+fn an_add_of_another_servers_connection_keeps_every_stored_connection_and_its_login() {
+    let project = Project::new("add-another-server");
+    let answer = project.apply(
+        "add",
+        added(&[browsed(
+            "plant-b",
+            "opc.tcp://10.0.0.6:4840",
+            &[("Flow", "ns=2;s=Flow")],
+        )]),
+        false,
+    );
+    assert_eq!(answer["applied"], json!(true), "{answer}");
+    assert!(gives_no_stored_login(&answer), "{answer}");
+    assert_eq!(
+        project.client_file(),
+        format!(
+            "{CLIENT_FILE}\n[[connections]]\nauth = \"anonymous\"\n\
+             endpoint_url = \"opc.tcp://10.0.0.6:4840\"\nname = \"plant-b\"\n\
+             security_mode = \"none\"\nsecurity_policy = \"none\"\n\
+             trust_server_certificate = false\n\n[[connections.points]]\naccess = \"read\"\n\
+             node_id = \"ns=2;s=Flow\"\ntype = \"REAL\"\nvar = \"Flow\"\n"
+        )
+    );
+}
+
+/// An Add for `plant-a`'s server under its name gives `plant-a` the ticked node that it does not
+/// bind yet, after its last point; the node that it binds already is no change, and its security,
+/// login and timing stay, though the browse pane gives none of them (specification 11,
+/// communication apply mutation and security). Wrong behaviour caught: `plant-a` replaced by the
+/// added connection, which loses its points, its security and its login (until checklist G585),
+/// and `Level` written twice.
+#[test]
+fn an_add_for_a_stored_connection_gives_it_only_the_points_that_it_does_not_bind() {
+    let project = Project::new("add-to-stored");
+    let answer = project.apply(
+        "add",
+        added(&[browsed(
+            "plant-a",
+            PLANT_A,
+            &[("Level", "ns=2;s=Level"), ("Speed", "ns=2;s=Speed")],
+        )]),
+        false,
+    );
+    assert_eq!(answer["applied"], json!(true), "{answer}");
+    assert!(gives_no_stored_login(&answer), "{answer}");
+    assert_eq!(
+        project.client_file(),
+        format!(
+            "{CLIENT_FILE}\n[[connections.points]]\naccess = \"read\"\n\
+             node_id = \"ns=2;s=Speed\"\ntype = \"REAL\"\nvar = \"Speed\"\n"
+        )
+    );
+}
+
+/// An Add that binds `Level`, which `plant-a` reads from `ns=2;s=Level`, to another node is refused
+/// as a variable bound twice, and the client file stays as it is (specification 11, communication
+/// apply mutation and security). Wrong behaviour caught: the stored binding moved to the other
+/// node, or the added point left out while the Add answers that it applied.
+#[test]
+fn an_add_that_binds_a_bound_variable_to_another_node_is_refused_and_changes_nothing() {
+    let project = Project::new("add-bound-twice");
+    let answer = project.apply(
+        "add",
+        added(&[browsed(
+            "plant-a",
+            PLANT_A,
+            &[("Level", "ns=2;s=Tank.Level")],
+        )]),
+        false,
+    );
+    assert_eq!(answer["applied"], json!(false), "{answer}");
+    assert!(gives_no_stored_login(&answer), "{answer}");
+    assert_eq!(
+        refusals(&answer),
+        [(
+            "_".to_owned(),
+            "invalid config 'OPC UA point 'Level' is bound more than once; one binding per \
+             declared variable is required'"
+                .to_owned()
+        )]
+    );
+    assert_eq!(project.client_file(), CLIENT_FILE);
+}
+
+/// An Add of a connection named `plant-a` for another server is refused as a name declared twice,
+/// and the client file stays as it is (specification 11, communication apply mutation and
+/// security). Wrong behaviour caught: the other server's node added to `plant-a`, which would read
+/// it from `plant-a`'s server with `plant-a`'s login.
+#[test]
+fn an_add_of_a_stored_name_for_another_server_is_refused_and_changes_nothing() {
+    let project = Project::new("add-name-twice");
+    let answer = project.apply(
+        "add",
+        added(&[browsed(
+            "plant-a",
+            "opc.tcp://10.0.0.9:4840",
+            &[("Flow", "ns=2;s=Flow")],
+        )]),
+        false,
+    );
+    assert_eq!(answer["applied"], json!(false), "{answer}");
+    assert!(gives_no_stored_login(&answer), "{answer}");
+    assert_eq!(
+        refusals(&answer),
+        [(
+            "_".to_owned(),
+            "invalid config 'OPC UA connection name 'plant-a' is declared more than once'"
+                .to_owned()
+        )]
+    );
+    assert_eq!(project.client_file(), CLIENT_FILE);
 }
