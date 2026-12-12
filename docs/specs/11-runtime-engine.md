@@ -5719,6 +5719,26 @@ such as the file's heading, stays with the file when that connection is
 removed. Every other line and comment of the sidecar stays. Without a stored
 sidecar, the operation writes a new one in the same form.
 
+An Add keeps every connection that the client sidecar holds, and writes each
+connection that it gives after the last one unless the sidecar already holds
+that connection. The ADS file holds a connection of the same target: the same
+`target_net_id`, `host` and `ams_port` (851 where it is left out); the Add
+writes nothing of it, since an ADS connection's points come from the symbol
+import ("ADS symbol-import apply and merge"). The OPC UA client file holds a
+connection of the same `name` with the same `endpoint_url`; the Add then gives
+that stored connection each of its points
+that the connection does not bind yet, after its last point, and changes
+nothing else of it, so that its settings and its login stay. The connection
+binds a point where it holds a point of the same `var` and `node_id`. A point
+whose `var` the client binds to another node, and an OPC UA connection whose
+`name` the file holds for another endpoint, are written as given: the client
+file refuses them as a variable bound twice or a name declared twice, and the
+Add changes nothing. The Devices & Connections browse pane saves the nodes
+that it ticks as such an Add of one connection (specification 25 §11.2).
+(12 December 2026, checklist G585: an OPC UA client Add wrote the client file
+with only the connection that it gave, so adding a second server's nodes
+removed every stored connection, its points and its login.)
+
 A successful `io.toml` authoring reply for `add`, `upsert`, and `edit` reports
 `instance_id` as the project-local identifier of the connection it wrote,
 `{protocol}:{index}`, where `protocol` is the canonical protocol ID and `index`

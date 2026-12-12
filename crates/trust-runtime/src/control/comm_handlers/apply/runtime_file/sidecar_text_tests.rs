@@ -186,3 +186,34 @@ fn an_ads_add_writes_the_new_connection_after_the_stored_one() {
         )
     );
 }
+
+/// An Add of a device that the stored connection reads, the same net ID, host and port (851 where
+/// the Add leaves it out), writes nothing of it, whatever its name, as Devices & Connections' Add
+/// device sends it, without points (specification 11, communication apply mutation and security).
+/// Catches an Add that writes the device a second time under its new name, which the ADS file
+/// refuses for its missing point, so that the Add of a stored device would fail.
+#[test]
+fn an_ads_add_of_a_stored_target_writes_nothing_of_it() {
+    let project = Project::new("ads-add-stored", "ads", "ads.toml", ADS);
+    let answer = project.apply(
+        "ads",
+        "add",
+        json!({
+            "enabled": true,
+            "config_path": "ads.toml",
+            "worker_tick_interval_ms": 20,
+            "connections": [{
+                "name": "line1-again",
+                "target_net_id": "5.23.91.12.1.1",
+                "host": "192.168.10.5",
+                "local_net_id": "192.168.10.2.1.1",
+                "transport": "plain",
+                "insecure_transport": true,
+                "auto_add_route": false,
+                "points": [],
+            }],
+        }),
+    );
+    assert_eq!(answer["applied"], json!(true), "{answer}");
+    assert_eq!(project.file("ads.toml"), ADS);
+}
