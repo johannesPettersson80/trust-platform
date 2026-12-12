@@ -71,8 +71,9 @@ pub(super) struct HostedCompiledScan<'a> {
     /// Whether the program drives physical I/O, so that a Control Studio commit needs the approval
     /// its request carries (specification 35 A2.4).
     pub(super) physical_target: bool,
-    /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42).
-    pub(super) links: &'a mut LinkSubsystem,
+    /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42);
+    /// none in a replay, which writes back what the blocks showed (specification 42 §4 item 10).
+    pub(super) links: Option<&'a mut LinkSubsystem>,
     /// The program's `Comm.TcpClient` blocks (specification 49); none in a replay, which has no
     /// network (specification 49 §11).
     pub(super) sockets: Option<&'a mut SocketSubsystem>,
@@ -382,18 +383,24 @@ impl CycleHooks for HostedCompiledScan<'_> {
                     }
                 }
                 // The program's `Comm.Link` blocks show their links before the program runs
-                // (specification 42, §4).
-                self.links.apply_link_states(
-                    &mut Access(variables),
-                    LinkSources {
-                        drivers: &mut lock_drivers(self.drivers),
-                        ads: &*self.ads,
-                        opcua: &*self.opcua,
-                        sockets: self.sockets.as_deref(),
-                        input_len: self.input_len,
-                    },
-                    i64::try_from(now_ms).unwrap_or(i64::MAX),
-                );
+                // (specification 42, §4), and a recording keeps what the runtime wrote into them
+                // as changes of this cycle (§4 item 10).
+                if let Some(links) = self.links.as_deref_mut() {
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    links.apply_link_states(
+                        &mut Access(variables),
+                        LinkSources {
+                            drivers: &mut lock_drivers(self.drivers),
+                            ads: &*self.ads,
+                            opcua: &*self.opcua,
+                            sockets: self.sockets.as_deref(),
+                            input_len: self.input_len,
+                        },
+                        i64::try_from(now_ms).unwrap_or(i64::MAX),
+                        !recordings.is_empty(),
+                    );
+                    record_link_writes(&mut recordings, &links.take_written(), &*variables);
+                }
                 // A recording keeps the input image as the scan samples it, once everything that
                 // writes it before the program has (specification 48 RU-59).
                 recordings(&mut self.trace, &mut self.flight)
@@ -532,8 +539,9 @@ fn take_forces(
 }
 
 /// Records each of `written`, what the runtime wrote into the program's `Comm` blocks before the
-/// program runs, as a change from a link (specification 49 §11): an output as the bytes the
-/// variable now holds, and a buffer's bytes as a write of part of the variable it names.
+/// program runs, as a change from a link (specification 49 §11, specification 42 §4 item 10): an
+/// output as the bytes the variable now holds, and a buffer's bytes as a write of part of the
+/// variable it names.
 fn record_link_writes(
     recordings: &mut Recordings<'_>,
     written: &[Written],

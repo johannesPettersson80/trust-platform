@@ -131,6 +131,14 @@ The Comm library (`libraries/comm`) holds the block:
    (its session and certificate state), as their status reports carry them. A TCP or UDP block
    gives the summary of specification 49 §9: its peer, how long it has been open and the bytes
    each way, or its failed attempts and when the next comes.
+10. **Record and replay:** the runtime's writes into the blocks are changes of the cycle they
+    precede, from source 8, a link (specification 48 Appendix C, C.6), as the writes into the TCP
+    and UDP blocks are (specification 49 §11). Each output whose value it changes is a variable's
+    write, kind 1; an output it writes with the value it holds changes nothing, and a trace keeps
+    nothing of it. `StateTime`, `LastGoodAge` and the counters change in most scans, so most
+    cycles keep them. A replay writes them back at their cycles and fills no block itself: the
+    links the recording runtime ran are not the replaying computer's, and so a block shows in each
+    replayed scan what it showed in the recorded one.
 
 ## 5. The HMI
 
@@ -168,7 +176,9 @@ The Comm library (`libraries/comm`) holds the block:
 The runtime tests drive a link through its states with a test driver and assert the block's
 outputs, an unknown name, a disabled driver and the alarm; the mappings of §3 are tested for every
 state of ADS and OPC UA client connections; the library and its faceplate are checked like the
-Plant library's (specification `trust-plant-library`).
+Plant library's (specification `trust-plant-library`). A cycle trace of blocks that show a TCP
+block's link and an unknown name keeps the outputs that change and no other, and replays without
+the links, its outputs the same in every cycle (§4 item 10).
 
 ## 7. Later steps
 

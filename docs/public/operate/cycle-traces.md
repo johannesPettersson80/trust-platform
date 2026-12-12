@@ -59,8 +59,9 @@ trust-dev replay pump-fault.trusttrace --project ./my-plc
 `trust-dev replay` builds the project as it is now and runs it in a simulator, on a clock that only the
 replay moves. It gives each cycle the recorded inputs, changes from outside and clock readings, and
 compares the cycle's outputs, and its fault, with the trace's. What the runtime wrote into the
-program's `Comm.TcpClient` blocks is among those changes, so the program gets the bytes they received
-in the same cycles, and the replay connects to nothing.
+program's `Comm.TcpClient` and `Comm.Link` blocks is among those changes, so the program gets the
+bytes the clients received and sees each link as it was, in the same cycles, and the replay connects
+to nothing.
 
 - **Every cycle matches.** It prints, for example,
   `Replayed 501 cycles of the same program: every cycle's outputs match the trace.` and ends with 0.

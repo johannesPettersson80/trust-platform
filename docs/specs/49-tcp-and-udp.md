@@ -626,7 +626,8 @@ The runtime's writes into the blocks are changes of the cycle they precede, from
   path of the variable that the block's reference names, as the debugger names it, its type's
   name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
   the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
-- The runtime's writes into `Comm.Link` blocks are recorded the same way.
+- The runtime's writes into `Comm.Link` blocks are recorded the same way (specification 42 §4
+  item 10).
 
 A replay writes them back at their cycles, so the program receives the same bytes in the same
 scans. A replay has no network: its sends go nowhere. A cycle whose changes outgrow the room a

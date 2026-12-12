@@ -165,6 +165,7 @@ fn apply(
                 input_len: 0,
             },
             now_ms,
+            false,
         );
     });
 }
@@ -335,7 +336,14 @@ END_PROGRAM
     };
     let mut scan = |readings: Vec<LinkReading>, now_ms: i64| {
         harness.runtime_mut().with_program(|program| {
-            links.apply(program, readings, Vec::new(), &FxHashSet::default(), now_ms);
+            links.apply(
+                program,
+                readings,
+                Vec::new(),
+                &FxHashSet::default(),
+                now_ms,
+                false,
+            );
         });
     };
     scan(vec![connected], 1_000);

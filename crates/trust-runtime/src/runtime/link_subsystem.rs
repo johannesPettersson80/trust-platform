@@ -21,7 +21,7 @@ use super::ads_subsystem::AdsSubsystem;
 use super::io_subsystem::{set_link_enabled, test_link, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
-use super::socket_subsystem::{SocketLink, SocketSubsystem};
+use super::socket_subsystem::{SocketLink, SocketSubsystem, Written};
 
 /// The block the runtime fills (§4).
 pub(crate) const LINK_BLOCK: &str = "Comm.Link";
@@ -268,6 +268,24 @@ impl Members {
             detail: member("Detail"),
         }
     }
+
+    /// The outputs the runtime writes, each by its declared name (§4 item 1).
+    fn outputs(&self) -> [(&'static str, Option<Located>); 12] {
+        [
+            ("State", self.state),
+            ("Connected", self.connected),
+            ("Disabled", self.disabled),
+            ("Known", self.known),
+            ("StateTime", self.state_time),
+            ("LastGoodAge", self.last_good_age),
+            ("LastError", self.last_error),
+            ("Exchanges", self.exchanges),
+            ("Failures", self.failures),
+            ("ResponseTime", self.response_time),
+            ("TestResult", self.test_result),
+            ("Detail", self.detail),
+        ]
+    }
 }
 
 /// A `Comm.Link` instance of the program, as the last walk found it (§4 item 5): where it and its
@@ -275,6 +293,8 @@ impl Members {
 /// for their rising edges.
 #[derive(Debug, Clone)]
 struct Block {
+    /// Its instance path, as the debugger names it.
+    path: SmolStr,
     at: Located,
     members: Members,
     /// The enumeration its `State` is of, which a written state names; none when its `State` is no
@@ -285,7 +305,13 @@ struct Block {
 }
 
 impl Block {
-    fn new<P: ProgramRead + ?Sized>(program: &P, at: Located, test: bool, reset: bool) -> Self {
+    fn new<P: ProgramRead + ?Sized>(
+        program: &P,
+        path: SmolStr,
+        at: Located,
+        test: bool,
+        reset: bool,
+    ) -> Self {
         let members = Members::of(program, &at);
         let state_type = members
             .state
@@ -295,6 +321,7 @@ impl Block {
                 _ => None,
             });
         Self {
+            path,
             at,
             members,
             state_type,
@@ -318,6 +345,9 @@ pub(super) struct LinkSubsystem {
     walked_ms: Option<i64>,
     /// The outcome of each link's last test, by name (§4 item 7).
     tests: FxHashMap<String, String>,
+    /// The outputs it changed while a trace recorded, since the runtime last took them (§4 item
+    /// 10).
+    written: Vec<Written>,
 }
 
 /// The scan's sources of the links' states (§3): the `io.toml` drivers, which the blocks switch off
@@ -350,12 +380,14 @@ impl LinkSubsystem {
     /// Fills the program's `Comm.Link` blocks with the state of their links, after the inputs
     /// are read and before the program runs (§4 item 1); first it does what the blocks asked in
     /// the last scan: switching `io.toml` drivers' links off or on, from the next read on, testing
-    /// them, starting their counters again. A program without the block is skipped.
+    /// them, starting their counters again. It notes each output whose value it changed when
+    /// `record`, while a cycle trace records (§4 item 10). A program without the block is skipped.
     pub(super) fn apply_link_states(
         &mut self,
         program: &mut dyn ProgramWrite,
         links: LinkSources<'_>,
         now_ms: i64,
+        record: bool,
     ) {
         let LinkSources {
             drivers,
@@ -416,7 +448,7 @@ impl LinkSubsystem {
         if let Some(sockets) = sockets {
             readings.extend(sockets.links().into_iter().map(socket_reading));
         }
-        self.apply(program, readings, tests, &resets, now_ms);
+        self.apply(program, readings, tests, &resets, now_ms, record);
     }
 
     /// Finds the program's blocks again once a second, and at once in a program other than the
@@ -447,17 +479,17 @@ impl LinkSubsystem {
             && found
                 .iter()
                 .zip(&self.blocks)
-                .all(|(at, block)| *at == block.at);
+                .all(|((_, at), block)| *at == block.at);
         if changed || !same {
             let previous = std::mem::take(&mut self.blocks);
             self.blocks = found
                 .into_iter()
-                .map(|at| {
+                .map(|(path, at)| {
                     let (test, reset) = previous
                         .iter()
                         .find(|block| block.at == at)
                         .map_or((false, false), |block| (block.test, block.reset));
-                    Block::new(program, at, test, reset)
+                    Block::new(program, path, at, test, reset)
                 })
                 .collect();
         }
@@ -489,7 +521,7 @@ impl LinkSubsystem {
     }
 
     /// Notes this scan's readings and the tests' outcomes, starts the asked counters again, then
-    /// writes every `Comm.Link` block of the program.
+    /// writes every `Comm.Link` block of the program, noting the outputs it changed when `record`.
     fn apply(
         &mut self,
         program: &mut dyn ProgramWrite,
@@ -497,6 +529,7 @@ impl LinkSubsystem {
         tests: Vec<(String, String)>,
         resets: &FxHashSet<String>,
         now_ms: i64,
+        record: bool,
     ) {
         let disabled = self.disabled.iter().map(|name| LinkReading {
             name: name.clone(),
@@ -522,7 +555,7 @@ impl LinkSubsystem {
         }
         self.tests.extend(tests);
         for index in 0..self.blocks.len() {
-            self.fill(program, index, now_ms);
+            self.fill(program, index, now_ms, record);
         }
     }
 
@@ -562,8 +595,9 @@ impl LinkSubsystem {
         }
     }
 
-    /// Writes the outputs of block `index` from the link its `Name` names (§4).
-    fn fill(&mut self, program: &mut dyn ProgramWrite, index: usize, now_ms: i64) {
+    /// Writes the outputs of block `index` from the link its `Name` names (§4), noting each output
+    /// whose value it changed when `record` (§4 item 10).
+    fn fill(&mut self, program: &mut dyn ProgramWrite, index: usize, now_ms: i64, record: bool) {
         let Some(block) = self.blocks.get(index) else {
             return;
         };
@@ -603,6 +637,7 @@ impl LinkSubsystem {
             .map(|link| link.detail.clone())
             .unwrap_or_default();
         let members = block.members;
+        let before = record.then(|| members.outputs().map(|(_, at)| read(&*program, at)));
         if let Some(type_name) = &block.state_type {
             let (word, value) = state.name_and_value();
             let next =
@@ -657,6 +692,20 @@ impl LinkSubsystem {
             members.detail,
             Value::String(SmolStr::new(clip(&detail))),
         );
+        if let Some(before) = before {
+            for ((name, at), old) in members.outputs().into_iter().zip(before) {
+                if read(&*program, at) != old {
+                    let path = format!("{}.{name}", block.path);
+                    self.written.push(Written::Output(SmolStr::new(path)));
+                }
+            }
+        }
+    }
+
+    /// The outputs it changed in the scans it noted them for, in the order it wrote them, since
+    /// the last call (§4 item 10).
+    pub(super) fn take_written(&mut self) -> Vec<Written> {
+        std::mem::take(&mut self.written)
     }
 }
 
@@ -676,13 +725,13 @@ fn declares_block(image: &Image<'_>) -> bool {
 /// Every instance of the block or of a block derived from it, at any depth of the program, where
 /// it is declared, in declaration order, at most [`MAX_LINKS`] (§4 item 1); a block's own members
 /// are not searched.
-fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<Located> {
+fn blocks_of<P: ProgramRead + ?Sized>(program: &P) -> Vec<(SmolStr, Located)> {
     let mut found = Vec::new();
-    program.instances(&mut |_, at| {
+    program.instances(&mut |path, at| {
         if !program.is_a(&at, LINK_BLOCK) {
             return Walk::Descend;
         }
-        found.push(at);
+        found.push((SmolStr::new(path), at));
         if found.len() >= MAX_LINKS {
             Walk::Stop
         } else {

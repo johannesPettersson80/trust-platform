@@ -1,5 +1,6 @@
-//! A recording of the runtime's writes into the program's `Comm.TcpClient` blocks, and its replay
-//! without a network (specification 49 §11).
+//! A recording of the runtime's writes into the program's `Comm.TcpClient` blocks (specification
+//! 49 §11) and into its `Comm.Link` blocks (specification 42 §4 item 10), and its replay without a
+//! network and without the links.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -121,6 +122,39 @@ END_VAR
         mix[i] := A[i];
         mix[4 + i] := B[i];
     END_FOR;
+END_PROGRAM
+{CONFIG}"
+    )
+}
+
+/// A program of one client connecting to the port of `ports` and two `Comm.Link` blocks: `l1`
+/// shows the client's link, `l2` names a link no runtime has. It copies what they show to its
+/// outputs.
+fn two_links(ports: &[u16]) -> String {
+    let [port] = ports else {
+        panic!("1 port, not {ports:?}");
+    };
+    format!(
+        "
+PROGRAM Main
+VAR
+    c1 : Comm.TcpClient;
+    Rx : ARRAY[0..3] OF BYTE;
+    Tx : ARRAY[0..3] OF BYTE;
+    l1 : Comm.Link;
+    l2 : Comm.Link;
+    up AT %QX0.0 : BOOL;
+    known AT %QX0.1 : BOOL;
+    exchanges AT %QD4 : UDINT;
+    waited AT %QD8 : DWORD;
+END_VAR
+    c1(Enable := TRUE, Host := '127.0.0.1', Port := {port}, RxBuffer := Rx, TxBuffer := Tx);
+    l1(Name := 'tcp:P1.c1');
+    l2(Name := 'tcp:P1.c9');
+    up := l1.Connected;
+    known := l2.Known;
+    exchanges := l1.Exchanges;
+    waited := TIME_TO_DWORD(l2.StateTime);
 END_PROGRAM
 {CONFIG}"
     )
@@ -434,4 +468,92 @@ fn a_buffer_names_the_array_of_bytes_that_starts_where_it_points_and_holds_its_e
     assert_eq!(named("P1.One", 4), array("P1.One[0]", 3));
     assert_eq!(named("P1.S", 4), array("P1.S.Raw", 3));
     assert_eq!(named("P1.S", 2), array("P1.S.Head", 1));
+}
+
+/// The bytes the write of `path` among `changes` gave the variable.
+fn written_value<'a>(changes: &'a [Change], path: &str) -> &'a [u8] {
+    changes
+        .iter()
+        .find_map(|change| match &change.kind {
+            ChangeKind::VariableWrite {
+                path: written,
+                value,
+                ..
+            } if written == path => Some(value.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a write of {path} among {changes:?}"))
+}
+
+#[test]
+fn a_recording_keeps_the_link_outputs_the_runtime_changed_and_a_replay_fills_no_link() {
+    // Specification 42 §4 item 10 (and specification 49 §11): the runtime's writes into the
+    // `Comm.Link` blocks are changes of the cycle they precede, from a link; each output whose
+    // value it changes is a variable's write, and an output it writes with the value it holds is
+    // kept nowhere. A replay writes them back and fills no block itself. Worked by hand from §4:
+    // `l1` shows the client's link, connected before the recording, so in each scan only its
+    // `StateTime`, 10 ms longer, and its `Exchanges`, one more (item 8), change, and its `Detail`
+    // when the time it has been open, in words, changes; `l2` names no link, so only its
+    // `StateTime` and `LastGoodAge` change, each 10 ms longer (item 3), a `TIME` counting
+    // nanoseconds (specification 44 §6.2). The replay, which runs none of the links, gives the
+    // same outputs in every cycle. Catches the blocks' writes not recorded; every output recorded
+    // at every write (`State`, `Known` and the rest in every cycle); an output's path not as the
+    // debugger names it; and a replay that fills the blocks itself (`l1` reads `Unknown`).
+    let (listeners, ports) = listeners(1);
+    let source = two_links(&ports);
+    // The client's connection stays open while the peer holds it.
+    let (mut harness, _peers) = connected(&source, &listeners, &ports);
+    let trace = recording(&mut harness, |_, _| false);
+
+    let mut exchanges = Vec::new();
+    let mut waited = Vec::new();
+    for (index, cycle) in trace.cycles.iter().enumerate() {
+        assert!(
+            cycle
+                .changes
+                .iter()
+                .all(|change| change.source == ChangeSource::Link),
+            "cycle {index}: {:?}",
+            cycle.changes
+        );
+        let paths: Vec<&str> = cycle
+            .changes
+            .iter()
+            .filter_map(|change| match &change.kind {
+                ChangeKind::VariableWrite { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .filter(|path| *path != "P1.l1.Detail")
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "P1.l1.StateTime",
+                "P1.l1.Exchanges",
+                "P1.l2.StateTime",
+                "P1.l2.LastGoodAge"
+            ],
+            "cycle {index}: {:?}",
+            cycle.changes
+        );
+        let count = written_value(&cycle.changes, "P1.l1.Exchanges");
+        exchanges.push(u32::from_le_bytes(count.try_into().expect("a UDINT")));
+        let age = written_value(&cycle.changes, "P1.l2.StateTime");
+        waited.push(i64::from_le_bytes(age.try_into().expect("a TIME")));
+    }
+    assert!(
+        exchanges.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "{exchanges:?}"
+    );
+    assert!(
+        waited
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] == 10_000_000),
+        "{waited:?}"
+    );
+
+    let report = replayed(&source, &trace);
+    assert_eq!(report.cycles, RECORDED);
+    assert_eq!(report.first_difference, None, "{report:?}");
+    assert_eq!(report.notes, Vec::<String>::new());
 }

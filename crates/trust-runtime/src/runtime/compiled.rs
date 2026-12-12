@@ -384,7 +384,7 @@ impl CompiledRuntime {
             task_runs: Vec::new(),
             missed: vec![0; self.tasks.len()],
             physical_target: !simulated_target,
-            links: &mut self.links,
+            links: replay.is_none().then_some(&mut self.links),
             sockets: replay.is_none().then_some(&mut self.sockets),
             drivers: &self.io_drivers,
             input_len,

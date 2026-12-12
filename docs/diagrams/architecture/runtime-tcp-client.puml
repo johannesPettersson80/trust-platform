@@ -73,13 +73,15 @@ socketSubsystem --> written : notes its writes while recording
 written --> reflectPaths : the variable RxBuffer names
 observer --> recorder : take_written(): written(path),\nchange(PartWrite at offset 0)
 replay --> instance : writes outputs and RxBuffer back
+replay --> linkInstance : writes outputs back
 socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only after a call)
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
 socketSubsystem --> historyRules : order / note / take / finish
 historyRules --> detailRules
-observer --> linkSubsystem : apply_link_states each scan
+observer --> linkSubsystem : apply_link_states(record) each scan\n(none in a replay, spec 42 §4 item 10)
+linkSubsystem --> written : notes its changed outputs while recording
 linkSubsystem --> socketSubsystem : links(): state, LastError, Detail
 linkSubsystem --> linkInstance : writes outputs
 observer --> eventStore

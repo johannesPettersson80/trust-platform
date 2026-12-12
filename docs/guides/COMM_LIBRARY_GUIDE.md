@@ -285,7 +285,8 @@ A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the
 a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
 `P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering
 computer writes them back in the same cycles, so the program gets the same bytes in the same scans,
-and the client connects to nothing.
+and the client connects to nothing. The trace keeps the outputs of the `Comm.Link` blocks the same
+way, so a replayed program sees each link as it was on the machine.
 
 ## Examples
 
