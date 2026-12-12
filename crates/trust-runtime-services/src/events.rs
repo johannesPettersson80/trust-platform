@@ -7,6 +7,7 @@
 //! have (specification 34, TARGET-06); their `time_ns` is then `null`. A computer records
 //! `ControlEndpointFileUnavailable` at its wall-clock time (specification 11 §6.8.0a).
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
@@ -198,8 +199,9 @@ pub enum RuntimeEvent {
     /// What a socket block's link recorded: a connection that opened or ended, or a failed attempt
     /// (specification 49 §8 item 2).
     Socket {
-        /// The event and its members.
-        record: SocketRecord,
+        /// The event and its members, boxed: inline, its strings and options made every event of
+        /// the 1,000-event store 168 bytes instead of 96 on a 64-bit target.
+        record: Box<SocketRecord>,
         /// Logical time of the scan at whose start the runtime recorded it.
         time: Duration,
     },

@@ -34,7 +34,7 @@ fn record(kind: Kind, link: &str, peer: &str) -> SocketRecord {
 fn the_specifications_closed_event_has_its_exact_json() {
     let silent = Failure::peer_silent("10.0.0.5", 44818, 45).with_os_code(110);
     let event = RuntimeEvent::Socket {
-        record: SocketRecord {
+        record: Box::new(SocketRecord {
             local: Some("10.0.0.2:50312".parse().expect("an address")),
             error: Some(silent.cause()),
             text: Some(String::from(silent.text())),
@@ -44,7 +44,7 @@ fn the_specifications_closed_event_has_its_exact_json() {
                 bytes_out: 380_226,
             }),
             ..record(Kind::Closed, "tcp:Main.Logix.Client", "10.0.0.5:44818")
-        },
+        }),
         time: Duration::from_secs(8_016),
     };
     assert_eq!(
@@ -64,13 +64,13 @@ fn the_specifications_closed_event_has_its_exact_json() {
 fn each_kind_gives_only_the_members_that_apply() {
     let time = Duration::from_millis(5);
     let failed = RuntimeEvent::Socket {
-        record: SocketRecord {
+        record: Box::new(SocketRecord {
             error: Some(Cause::CannotResolve),
             text: Some("cannot resolve plc7.plant.local".to_string()),
             attempts: Some(4),
             repeats: Some(3),
             ..record(Kind::Failed, "tcp:Main.Ads", "plc7.plant.local:48898")
-        },
+        }),
         time,
     };
     assert_eq!(
@@ -82,13 +82,13 @@ fn each_kind_gives_only_the_members_that_apply() {
     );
 
     let by_the_block = RuntimeEvent::Socket {
-        record: SocketRecord {
+        record: Box::new(SocketRecord {
             local: Some("10.0.0.2:50313".parse().expect("an address")),
             error: Some(Cause::None),
             open_ms: Some(2_000),
             carried: Some(Carried::default()),
             ..record(Kind::Closed, "tcp:Main.Client", "10.0.0.5:2000")
-        },
+        }),
         time,
     };
     assert_eq!(
@@ -99,12 +99,12 @@ fn each_kind_gives_only_the_members_that_apply() {
     );
 
     let connected = RuntimeEvent::Socket {
-        record: SocketRecord {
+        record: Box::new(SocketRecord {
             local: Some("10.0.0.2:50314".parse().expect("an address")),
             attempts: Some(37),
             down_ms: Some(185_000),
             ..record(Kind::Connected, "tcp:Main.Client", "10.0.0.5:2000")
-        },
+        }),
         time,
     };
     assert_eq!(

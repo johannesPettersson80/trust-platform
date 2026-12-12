@@ -166,7 +166,7 @@ impl CompiledRuntime {
         if let Some(debug) = &self.debug {
             for record in records {
                 debug.push_runtime_event(RuntimeEvent::Socket {
-                    record,
+                    record: Box::new(record),
                     time: self.current_time,
                 });
             }
