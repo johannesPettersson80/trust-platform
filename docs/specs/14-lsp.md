@@ -810,6 +810,23 @@ makes easy to read and to edit. The language server describes their settings
   declaration's place. A name that names nothing, or names what its setting
   does not take, such as an MQTT `tag` without its program instance, has no
   hover there, and Go to Definition answers nothing.
+
+  Such a name, and one that names an instance, which holds no value of its own,
+  is underlined: a diagnostic with the name's range, the source `truST`, the
+  code `config.variable`, the severity and message of specification 25 §12.6,
+  given beside the runtime's refusal of the document and as it is given: to a
+  client that does not pull diagnostics, published when the document opens
+  and each time it changes; to one that pulls them, in the answer to a pull.
+  A document that names a variable waits for the first pass of the
+  workspace's indexing before its diagnostics are given; one in a folder of
+  which the server reads no source has no underline. To a client that does
+  not pull diagnostics, the server publishes again the diagnostics of each
+  open document that names a variable after a change of the program: a source
+  that opens, changes or closes, a change of the files on disk, of the
+  workspace folders or of the editor's settings. The resolution gives how far
+  a name names something (`ProgramPaths::resolve_prefix`) and what a step
+  that names an instance is an instance of (`PathPart::instance_of`), which
+  the messages say.
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
@@ -894,8 +911,8 @@ makes easy to read and to edit. The language server describes their settings
 | Capability | Method | Status | Notes |
 |------------|--------|--------|-------|
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
-| Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
-| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` (§6.6.12) |
+| Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments); on a configuration document, the settings file's warnings, the runtime's refusal and the underline of a name of a variable of the program (§6.6.12) |
+| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`, and the underlines of its names of variables of the program (§6.6.12) |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
 | Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs; on a configuration document, its headings, keys and values (§6.6.12) |

@@ -3,7 +3,9 @@
 //! namespace where it has one, and a program instance by the name that the configuration gives it,
 //! or, in a project without a configuration, by its program's name (specification 10 §11.1.3);
 //! below them it names a member by its name and an array's element by its indices within the
-//! declared bounds. Names are compared without regard to case (IEC 61131-3 §6.1.2).
+//! declared bounds. A program's `VAR_GLOBAL` is a global, which the runtime lifts into the
+//! project's global table (specification 10). Names are compared without regard to case
+//! (IEC 61131-3 §6.1.2).
 //!
 //! A path names what the project declares in any of its sources, whether a source names it or not,
 //! so it reads the project's every declaration, as completion does.
@@ -52,6 +54,20 @@ pub struct PathPart {
     pub named: Named,
     /// Its declaration.
     pub declaration: DefinitionResult,
+    /// The program, function block or class whose instance the step names, which holds no value
+    /// of its own: a program instance's program, or the type of a variable, member or element
+    /// that is such an instance. `None` for a value and a namespace.
+    pub instance_of: Option<SmolStr>,
+}
+
+impl PathPart {
+    fn new(named: Named, declaration: DefinitionResult) -> Self {
+        Self {
+            named,
+            declaration,
+            instance_of: None,
+        }
+    }
 }
 
 /// The paths of the variables of the program of the project that a source belongs to.
@@ -89,17 +105,31 @@ impl<'db> ProgramPaths<'db> {
     /// What each step of `steps` names, the first step a namespace, a global or a program
     /// instance; `None` where a step names nothing.
     pub fn resolve(&self, steps: &[PathStep<'_>]) -> Option<Vec<PathPart>> {
+        let parts = self.resolve_prefix(steps);
+        (!steps.is_empty() && parts.len() == steps.len()).then_some(parts)
+    }
+
+    /// What each step of `steps` names, as [`Self::resolve`] finds it, up to the first step that
+    /// names nothing: as many parts as steps where the whole path names something, and none where
+    /// its first name names nothing.
+    pub fn resolve_prefix(&self, steps: &[PathStep<'_>]) -> Vec<PathPart> {
+        let mut parts = Vec::new();
         let Some(PathStep::Name(first)) = steps.first() else {
-            return None;
+            return parts;
         };
-        let (mut at, part) = self.root(first)?;
-        let mut parts = vec![part];
+        let Some(mut found) = self.root(first) else {
+            return parts;
+        };
         for step in &steps[1..] {
-            let (next, part) = self.step(&at, step)?;
-            parts.push(part);
-            at = next;
+            let next = self.step(&found.0, step);
+            parts.push(self.with_instance(found));
+            let Some(next) = next else {
+                return parts;
+            };
+            found = next;
         }
-        Some(parts)
+        parts.push(self.with_instance(found));
+        parts
     }
 
     /// The names of the program instances: each that the configuration names, or, in a project
@@ -118,9 +148,22 @@ impl<'db> ProgramPaths<'db> {
         instances.chain(programs).collect()
     }
 
+    /// `part`, which leaves the path at `at`, with the program, function block or class whose
+    /// instance it names.
+    fn with_instance(&self, (at, mut part): (At, PathPart)) -> PathPart {
+        if part.named != Named::Namespace {
+            part.instance_of = at
+                .owner
+                .and_then(|owner| self.symbols.get(owner))
+                .map(|symbol| symbol.name.clone());
+        }
+        part
+    }
+
     /// What the first name of a path names: a program instance by the name that the
-    /// configuration gives it, a global, in a project without a configuration a program by its
-    /// own name, or a namespace.
+    /// configuration gives it, a global that no namespace holds, in a project without a
+    /// configuration a program by its own name, or a namespace. A namespace's global keeps its
+    /// qualified name (specification 10) and is named below its namespace.
     fn root(&self, name: &str) -> Option<(At, PathPart)> {
         let configured = self.configured.iter().find(|(instance, _)| {
             self.symbols
@@ -137,7 +180,7 @@ impl<'db> ProgramPaths<'db> {
             .find(|symbol| match symbol.kind {
                 SymbolKind::Program => self.runs_under_own_name(symbol.id),
                 SymbolKind::Namespace => symbol.parent.is_none(),
-                _ => self.is_global(symbol.id),
+                _ => self.is_global(symbol.id) && !self.in_namespace(symbol.id),
             })?;
         let declaration = self.declaration(found.id)?;
         match found.kind {
@@ -145,10 +188,7 @@ impl<'db> ProgramPaths<'db> {
             SymbolKind::Namespace => Some(self.namespace(found.id, declaration)),
             _ => Some((
                 self.of_type(found.type_id, declaration.clone()),
-                PathPart {
-                    named: Named::Global,
-                    declaration,
-                },
+                PathPart::new(Named::Global, declaration),
             )),
         }
     }
@@ -161,11 +201,7 @@ impl<'db> ProgramPaths<'db> {
             ty: None,
             declaration: declaration.clone(),
         };
-        let part = PathPart {
-            named: Named::Instance,
-            declaration,
-        };
-        Some((at, part))
+        Some((at, PathPart::new(Named::Instance, declaration)))
     }
 
     /// A namespace, `namespace`, whose globals and namespaces follow it.
@@ -175,11 +211,7 @@ impl<'db> ProgramPaths<'db> {
             ty: None,
             declaration: declaration.clone(),
         };
-        let part = PathPart {
-            named: Named::Namespace,
-            declaration,
-        };
-        (at, part)
+        (at, PathPart::new(Named::Namespace, declaration))
     }
 
     /// What `step` names below `at`, and where it leaves the path.
@@ -205,10 +237,7 @@ impl<'db> ProgramPaths<'db> {
                 if !within {
                     return None;
                 }
-                let part = PathPart {
-                    named: Named::Element,
-                    declaration: at.declaration.clone(),
-                };
+                let part = PathPart::new(Named::Element, at.declaration.clone());
                 Some((self.of_type(*element, at.declaration.clone()), part))
             }
         }
@@ -217,7 +246,8 @@ impl<'db> ProgramPaths<'db> {
     /// The member `name` of `owner`, its own or inherited (IEC 61131-3 Edition 3, 6.6.5.3): a
     /// variable that an instance of it holds, or a global or a namespace of the namespace `owner`.
     /// A temporary, a `VAR_EXTERNAL` or a `VAR_IN_OUT` names a variable that the instance does not
-    /// hold, and names nothing here.
+    /// hold, and names nothing here; nor does a program's `VAR_GLOBAL`, a global named by its own
+    /// name.
     fn member(&self, owner: SymbolId, name: &str) -> Option<(At, PathPart)> {
         let owner_kind = &self.symbols.get(owner)?.kind;
         let id = self
@@ -231,13 +261,14 @@ impl<'db> ProgramPaths<'db> {
             }
             SymbolKind::Namespace if self.is_global(id) => Named::Global,
             SymbolKind::Namespace => return None,
+            SymbolKind::Program if self.is_global(id) => return None,
             SymbolKind::Program if holds_value(&symbol.kind) => Named::ProgramVariable,
             _ if holds_value(&symbol.kind) => Named::Member,
             _ => return None,
         };
         Some((
             self.of_type(symbol.type_id, declaration.clone()),
-            PathPart { named, declaration },
+            PathPart::new(named, declaration),
         ))
     }
 
@@ -257,10 +288,7 @@ impl<'db> ProgramPaths<'db> {
                 type_name: self.symbols.type_name(ty),
             },
         )?;
-        let part = PathPart {
-            named: Named::Member,
-            declaration: declaration.clone(),
-        };
+        let part = PathPart::new(Named::Member, declaration.clone());
         Some((self.of_type(field.type_id, declaration), part))
     }
 
@@ -299,8 +327,9 @@ impl<'db> ProgramPaths<'db> {
         })
     }
 
-    /// Whether `id` is a global variable or constant: declared by a configuration, a resource or
-    /// a namespace, or at the top of a source.
+    /// Whether `id` is a global variable or constant: declared by a configuration, a resource or a
+    /// namespace, at the top of a source, or by a program's `VAR_GLOBAL`, which the runtime lifts
+    /// into the project's global table (specification 10).
     fn is_global(&self, id: SymbolId) -> bool {
         let Some(symbol) = self.symbols.get(id) else {
             return false;
@@ -311,15 +340,33 @@ impl<'db> ProgramPaths<'db> {
                 qualifier: VarQualifier::Global
             } | SymbolKind::Constant
         );
+        let Some(parent) = symbol.parent else {
+            return global;
+        };
         global
-            && symbol.parent.is_none_or(|parent| {
-                self.symbols.get(parent).is_some_and(|owner| {
-                    matches!(
-                        owner.kind,
-                        SymbolKind::Namespace | SymbolKind::Configuration | SymbolKind::Resource
-                    )
+            && self
+                .symbols
+                .get(parent)
+                .is_some_and(|owner| match owner.kind {
+                    SymbolKind::Namespace | SymbolKind::Configuration | SymbolKind::Resource => {
+                        true
+                    }
+                    // A program's `VAR_GLOBAL`, constant or not; not its `VAR CONSTANT`.
+                    SymbolKind::Program => {
+                        matches!(symbol.kind, SymbolKind::Variable { .. })
+                            || symbol.declared_qualifier == Some(VarQualifier::Global)
+                    }
+                    _ => false,
                 })
-            })
+    }
+
+    /// Whether a namespace declares `id`.
+    fn in_namespace(&self, id: SymbolId) -> bool {
+        self.symbols
+            .get(id)
+            .and_then(|symbol| symbol.parent)
+            .and_then(|parent| self.symbols.get(parent))
+            .is_some_and(|owner| matches!(owner.kind, SymbolKind::Namespace))
     }
 
     /// Whether `id` is a program that runs under its own name: each program does in a project

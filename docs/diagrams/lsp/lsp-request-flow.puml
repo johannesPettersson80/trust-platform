@@ -499,6 +499,37 @@ note right of handlers
     nothing, and the key's hover stays.
 end note
 
+== Underline of a variable's name in a configuration file (push client) ==
+
+client -> server : didOpen / didChange\n(a configuration file, or a source)
+server -> lsp : did_open(params) / did_change(params)
+activate lsp
+lsp -> handlers : did_open / did_change (a source)
+lsp -> lsp : publish_open_naming_documents()\neach open runtime.toml, io.toml, ads.toml,\nopcua_client.toml that names a variable
+lsp -> lsp : checked_document_diagnostics(uri)\nwaits for the index's first pass;\nthe runtime's refusal of the text
+lsp -> handlers : config_name_diagnostics(state, uri, names)
+activate handlers
+handlers -> state : with_database(|db| ...)
+activate state
+state -> ide : ProgramPaths::resolve_prefix(steps)
+activate ide
+ide --> state : the parts as far as they name something,\neach with what it is an instance of
+deactivate ide
+state --> handlers
+deactivate state
+handlers -> handlers : the setting's rule and message;\nerror (tag, var) or warning (mesh)
+handlers --> lsp : Vec<Diagnostic> (code config.variable)
+deactivate handlers
+lsp -> client : textDocument/publishDiagnostics
+deactivate lsp
+
+note right of handlers
+    Also after a change of the files on disk,
+    of the workspace folders or of the editor's
+    settings. A client that pulls diagnostics
+    gets the same in its answer to a pull.
+end note
+
 ' ============================================================
 ' FIND REFERENCES SEQUENCE
 ' ============================================================
