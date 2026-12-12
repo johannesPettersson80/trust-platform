@@ -559,12 +559,26 @@ Its state:
 
 - Its latest error is `LastError` (§7).
 - Its `Detail` sums up the link:
-  - connected: the peer, how long the connection has been open, and the bytes each way, for
-    example `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB out`;
-  - failing: the peer, the attempt and when the next comes, for example
-    `10.0.0.5:44818, attempt 37, next in 4 s`;
+  - connected: the address and port the connection reached, how long it has been open, and the
+    bytes it carried each way, for example `10.0.0.5:44818, open 2 h 13 min, 1.2 MB in, 380 kB
+    out`;
+  - connecting, its first attempt underway: the block's `Host` and `Port`, for example
+    `10.0.0.5:44818`;
+  - failing: the block's `Host` and `Port`, the failed attempts since the connection was last
+    open, since `Enable` went TRUE or since `Host` or `Port` changed, and when the next attempt
+    comes, for example `10.0.0.5:44818, attempt 37, next in 4 s`. Right after a lost connection,
+    before an attempt failed, the attempts are left out: `10.0.0.5:44818, next in 5 s`. Once the
+    next attempt is due, `next in` gives way to `trying again`;
   - a server without a client: where it listens, for example `listening on every interface,
-    port 2000`.
+    port 2000`;
+  - switched off: nothing.
+  - A time is given in its two largest units of `d`, `h`, `min` and `s`, rounded down, and
+    without the smaller of the two when that is 0: `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`,
+    `3 d`. The time until the next attempt is first rounded up to the second, so that it reads at
+    least `1 s` until the attempt is due.
+  - Bytes are given in whole `B` below 1,000, and otherwise in the largest of `kB`, `MB` and
+    `GB`, each 1,000 of the one before, of which there is at least 1, rounded down, with one
+    decimal below 10: `999 B`, `1.0 kB`, `9.9 kB`, `380 kB`, `1.2 MB`.
 - `Comm.Link`, its alarm, the link faceplate and Devices & Connections therefore show each block
   like any other link.
 - `Comm.Link`'s `Enable` and `Test` do not reach these links, as they do not reach client

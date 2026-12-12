@@ -17,6 +17,7 @@ package "Authoring Artifacts" as authoring #LightYellow {
 package "Compiled Program" as program #LightGreen {
     component "Program's calls\nc(Enable, Host, Port, ..., RxBuffer, TxBuffer)" as calls
     component "Block instance\ninputs, outputs, hidden counters,\nin-out references (spec 44 §7.3)" as instance
+    component "Comm.Link instance named tcp:<path>\nState, LastError, counters, Detail, alarm" as linkInstance
 }
 
 package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise {
@@ -25,6 +26,11 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "buffer.rs\nchecks of an in-out reference (§2 item 5)" as bufferRules
     component "cause.rs\nSocketError values and texts (§7)" as causes
     component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
+    component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
+}
+
+package "trust-runtime::runtime::link_subsystem" as links #LightCyan {
+    component "LinkSubsystem\nfills the program's Comm.Link blocks\nafter the sockets (spec 42 §4)" as linkSubsystem
 }
 
 package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
@@ -58,6 +64,10 @@ socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
 socketSubsystem --> historyRules : order / note / take / finish
+historyRules --> detailRules
+observer --> linkSubsystem : apply_link_states each scan
+linkSubsystem --> socketSubsystem : links(): state, LastError, Detail
+linkSubsystem --> linkInstance : writes outputs
 observer --> eventStore
 stopping --> eventStore
 restart --> eventStore

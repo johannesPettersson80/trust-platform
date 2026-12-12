@@ -154,8 +154,24 @@ impl Default for Clock {
 
 impl Clock {
     fn now(&self) -> u64 {
-        u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX)
+        self.at(Instant::now())
     }
+
+    /// `instant` on this clock; 0 before it started.
+    fn at(&self, instant: Instant) -> u64 {
+        u64::try_from(instant.saturating_duration_since(self.0).as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+/// A block's link as `Comm.Link` shows it (specification 42 §3 item 4, specification 49 §9).
+pub(super) struct SocketLink {
+    /// `tcp:` and the block's instance path.
+    pub(super) name: SmolStr,
+    pub(super) state: LinkState,
+    /// The block's `LastError`.
+    pub(super) last_error: String,
+    /// The link summed up in words.
+    pub(super) detail: String,
 }
 
 impl SocketSubsystem {
@@ -200,6 +216,16 @@ impl SocketSubsystem {
             block.run(program, allow, network, now);
             records.extend(block.history.take(now));
         }
+    }
+
+    /// The blocks' links as they are now (§9), in the program's order: none before the program's
+    /// first scan, after a stop, or for a block an online change removed.
+    pub(super) fn links(&self) -> Vec<SocketLink> {
+        let now = self.clock.now();
+        self.blocks
+            .iter()
+            .map(|block| block.link(&self.clock, now))
+            .collect()
     }
 
     /// What the blocks' links recorded since the last call, oldest first, for the event store (§8
@@ -290,6 +316,22 @@ impl Block {
             .as_ref()
             .map_or_else(Carried::default, Connection::carried);
         self.history.finish(now, carried)
+    }
+
+    /// Its link at `now` on `clock` (§9).
+    fn link(&self, clock: &Clock, now: u64) -> SocketLink {
+        let connection = self.connection.as_ref();
+        let carried = connection.map_or_else(Carried::default, Connection::carried);
+        let next = connection
+            .and_then(Connection::next_attempt)
+            .map(|at| clock.at(at));
+        let state = self.client.state();
+        SocketLink {
+            name: SmolStr::new(self.history.link()),
+            state,
+            last_error: self.client.last_error().to_string(),
+            detail: self.history.detail(state, now, carried, next),
+        }
     }
 
     /// One scan of the block at `now` (§4): its connection after its inputs, what the connection

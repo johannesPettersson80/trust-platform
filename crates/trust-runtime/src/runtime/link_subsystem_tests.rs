@@ -1,15 +1,17 @@
-//! Specification 42, §3: every state of an ADS and an OPC UA client connection as a link's state;
-//! §4 items 1 and 5: the runtime finds every `Comm.Link` of a compiled program, at any depth and of
-//! a derived block too, and finds them again at once in a changed program.
+//! Specification 42, §3: every state of an ADS and an OPC UA client connection as a link's state,
+//! and a link the runtime stops running; §4 items 1 and 5: the runtime finds every `Comm.Link` of
+//! a compiled program, at any depth and of a derived block too, and finds them again at once in a
+//! changed program.
 
 use std::sync::{Arc, Mutex};
 
+use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
 
 use super::super::ads_subsystem::AdsSubsystem;
 use super::super::io_subsystem::IoDriverEntry;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
-use super::{ads_reading, opcua_reading, LinkSources, LinkState, LinkSubsystem};
+use super::{ads_reading, opcua_reading, LinkReading, LinkSources, LinkState, LinkSubsystem};
 use crate::ads::diagnostics::{AdsConnectionStatus, AdsConnectionStatusState};
 use crate::error::RuntimeError;
 use crate::harness::TestHarness;
@@ -159,6 +161,7 @@ fn apply(
                 drivers,
                 ads: &ads,
                 opcua: &opcua,
+                sockets: None,
                 input_len: 0,
             },
             now_ms,
@@ -302,4 +305,51 @@ END_PROGRAM
             "Main.Before[{index}] keeps its value"
         );
     }
+}
+
+/// Specification 42, §3 item 4 and §4 item 3: the link of a TCP block that an online change
+/// removed is unknown from the scan in which the runtime stopped running it. The link
+/// `tcp:Main.c` is unknown at 0.1 s, runs from 1 s and stops at 2 s, and the block is read at
+/// 2.5 s. Catches a removed block's link kept with its last state and words, and an unknown link's
+/// time counted from when it was first unknown (2.4 s instead of 0.5 s).
+#[test]
+fn a_link_the_runtime_stops_running_is_unknown_from_then() {
+    let mut harness = program(
+        r#"
+PROGRAM Main
+VAR
+    Client : Comm.Link;
+END_VAR
+    Client(Name := 'tcp:Main.c');
+END_PROGRAM
+"#,
+    );
+    let mut links = LinkSubsystem::new();
+    apply(&mut harness, &mut links, &mut [], 100);
+    let connected = LinkReading {
+        name: SmolStr::new("tcp:Main.c"),
+        state: LinkState::Connected,
+        error: Some(String::new()),
+        response_ms: 0,
+        detail: Some("10.0.0.5:2000, open 0 s, 0 B in, 0 B out".to_string()),
+    };
+    let mut scan = |readings: Vec<LinkReading>, now_ms: i64| {
+        harness.runtime_mut().with_program(|program| {
+            links.apply(program, readings, Vec::new(), &FxHashSet::default(), now_ms);
+        });
+    };
+    scan(vec![connected], 1_000);
+    scan(Vec::new(), 2_000);
+    scan(Vec::new(), 2_500);
+    assert_eq!(word(&harness, "Main.Client.State"), "Unknown");
+    assert_eq!(value(&harness, "Main.Client.Known"), Value::Bool(false));
+    assert_eq!(
+        word(&harness, "Main.Client.LastError"),
+        "no link tcp:Main.c in this runtime"
+    );
+    assert_eq!(word(&harness, "Main.Client.Detail"), "");
+    assert_eq!(
+        value(&harness, "Main.Client.StateTime"),
+        Value::Time(Duration::from_millis(500))
+    );
 }

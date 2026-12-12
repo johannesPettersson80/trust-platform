@@ -5,9 +5,12 @@
 //! their members reached through the image's symbol and type tables, and written through the
 //! runtime's checks at that access point (specification 44 §13.3).
 
+use std::collections::hash_map::Entry;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{type_kind, Header, Image, TypeRecord};
+use trust_runtime_core::sockets::client::LinkState as BlockState;
 
 use crate::ads::diagnostics::{AdsConnectionStatus, AdsConnectionStatusState};
 use crate::io::IoDriverHealth;
@@ -18,11 +21,14 @@ use super::ads_subsystem::AdsSubsystem;
 use super::io_subsystem::{set_link_enabled, test_link, IoDriverEntry, LinkIo};
 use super::opcua_client_subsystem::OpcUaClientSubsystem;
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
+use super::socket_subsystem::{SocketLink, SocketSubsystem};
 
 /// The block the runtime fills (§4).
 pub(crate) const LINK_BLOCK: &str = "Comm.Link";
 /// Most blocks filled.
 const MAX_LINKS: usize = 1_000;
+/// How the names of the program's TCP and UDP blocks' links begin (§2).
+const SOCKET_LINKS: [&str; 3] = ["tcp:", "tcp_server:", "udp:"];
 /// How often the program's blocks are found again (§4 item 5).
 const WALK_PERIOD_MS: i64 = 1_000;
 /// The length of `LastError` and `TestResult`.
@@ -118,6 +124,24 @@ fn driver_readings(drivers: &[IoDriverEntry]) -> impl Iterator<Item = LinkReadin
             entry.driver.detail().as_deref(),
         ))
     })
+}
+
+/// A TCP or UDP block's link (§3 item 4): it exchanges in the background, so its response time is
+/// 0.
+fn socket_reading(link: SocketLink) -> LinkReading {
+    let state = match link.state {
+        BlockState::Disabled => LinkState::Disabled,
+        BlockState::Connecting => LinkState::Connecting,
+        BlockState::Connected => LinkState::Connected,
+        BlockState::Failed => LinkState::Failed,
+    };
+    LinkReading {
+        name: link.name,
+        state,
+        error: Some(link.last_error),
+        response_ms: 0,
+        detail: Some(link.detail),
+    }
 }
 
 /// An ADS client connection's report as its link's state (§3 item 2).
@@ -303,6 +327,9 @@ pub(super) struct LinkSources<'a> {
     pub(super) drivers: &'a mut [IoDriverEntry],
     pub(super) ads: &'a AdsSubsystem,
     pub(super) opcua: &'a OpcUaClientSubsystem,
+    /// The program's TCP and UDP blocks, whose links the blocks show but neither switch nor test
+    /// (§4 items 6 and 7).
+    pub(super) sockets: Option<&'a SocketSubsystem>,
     /// The size of the input image the drivers read, for a link test's spare image.
     pub(super) input_len: usize,
 }
@@ -334,6 +361,7 @@ impl LinkSubsystem {
             drivers,
             ads,
             opcua,
+            sockets,
             input_len,
         } = links;
         if !self.find_blocks(&*program, now_ms) {
@@ -363,6 +391,12 @@ impl LinkSubsystem {
                 {
                     "a client connection is not tested this way".to_string()
                 }
+                None if SOCKET_LINKS
+                    .iter()
+                    .any(|kind| request.name.starts_with(kind)) =>
+                {
+                    "a TCP or UDP block is not tested this way".to_string()
+                }
                 None => format!("no link {} in this runtime", request.name),
             };
             tests.push((request.name.clone(), outcome));
@@ -378,6 +412,9 @@ impl LinkSubsystem {
         }
         if opcua.connection_count() > 0 {
             readings.extend(opcua.status_report().connections.iter().map(opcua_reading));
+        }
+        if let Some(sockets) = sockets {
+            readings.extend(sockets.links().into_iter().map(socket_reading));
         }
         self.apply(program, readings, tests, &resets, now_ms);
     }
@@ -469,6 +506,11 @@ impl LinkSubsystem {
             detail: None,
         });
         let all: Vec<LinkReading> = readings.into_iter().chain(disabled).collect();
+        // A link the runtime no longer runs, that of a block an online change removed, is
+        // unknown from now on (§3 item 4).
+        let running: FxHashSet<&str> = all.iter().map(|reading| reading.name.as_str()).collect();
+        self.tracked
+            .retain(|name, _| running.contains(name.as_str()));
         for reading in all {
             self.note(reading, now_ms);
         }
@@ -485,16 +527,23 @@ impl LinkSubsystem {
     }
 
     fn note(&mut self, reading: LinkReading, now_ms: i64) {
-        let tracked = self.tracked.entry(reading.name).or_insert(Tracked {
-            state: reading.state,
-            since_ms: now_ms,
-            last_good_ms: now_ms,
-            last_error: String::new(),
-            exchanges: 0,
-            failures: 0,
-            response_ms: 0,
-            detail: String::new(),
-        });
+        let tracked = match self.tracked.entry(reading.name) {
+            Entry::Occupied(tracked) => tracked.into_mut(),
+            Entry::Vacant(place) => {
+                // Should the link stop running, it is unknown from then (§4 item 3).
+                self.unknown_since.remove(place.key().as_str());
+                place.insert(Tracked {
+                    state: reading.state,
+                    since_ms: now_ms,
+                    last_good_ms: now_ms,
+                    last_error: String::new(),
+                    exchanges: 0,
+                    failures: 0,
+                    response_ms: 0,
+                    detail: String::new(),
+                })
+            }
+        };
         if tracked.state != reading.state {
             tracked.state = reading.state;
             tracked.since_ms = now_ms;

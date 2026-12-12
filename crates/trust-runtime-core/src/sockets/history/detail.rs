@@ -1,0 +1,106 @@
+//! A socket block's link summed up in words, the `Detail` that `Comm.Link` shows (specification
+//! 49 §9): the open connection with how long it has been open and the bytes it carried, or the
+//! address the block tries with its failed attempts and when the next comes. These words are the
+//! same on every runtime (§10 item 3).
+
+use alloc::format;
+use alloc::string::String;
+
+use super::History;
+use crate::sockets::client::{Carried, LinkState};
+
+/// The units of a time, each with its milliseconds, the largest first.
+const TIME_UNITS: [(u64, &str); 4] = [
+    (86_400_000, "d"),
+    (3_600_000, "h"),
+    (60_000, "min"),
+    (1_000, "s"),
+];
+
+/// The units of a count of bytes from 1,000 up, each with its bytes, the largest first.
+const BYTE_UNITS: [(u64, &str); 3] = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "kB")];
+
+impl History {
+    /// The link summed up at `now` (§9), the block being in `state`, its connection having carried
+    /// `carried` so far, and its next attempt coming at `next`: empty while the block is switched
+    /// off. A failing block gives its `Host` and `Port`, the attempts that failed since the link
+    /// was last up, left out before the first, and the time until the next attempt, or `trying
+    /// again` once it is due.
+    #[must_use]
+    pub fn detail(
+        &self,
+        state: LinkState,
+        now: u64,
+        carried: Carried,
+        next: Option<u64>,
+    ) -> String {
+        let target = self
+            .target
+            .as_ref()
+            .map(|(host, port)| format!("{host}:{port}"))
+            .unwrap_or_default();
+        match (state, &self.open) {
+            (LinkState::Disabled, _) => String::new(),
+            (LinkState::Connected, Some((ends, since))) => format!(
+                "{}, open {}, {} in, {} out",
+                ends.peer,
+                time(now.saturating_sub(*since)),
+                bytes(carried.bytes_in),
+                bytes(carried.bytes_out),
+            ),
+            (LinkState::Connected | LinkState::Connecting, _) => target,
+            (LinkState::Failed, _) => {
+                let attempts = if self.attempts > 0 {
+                    format!(", attempt {}", self.attempts)
+                } else {
+                    String::new()
+                };
+                let next = match next {
+                    Some(next) if next > now => {
+                        format!(
+                            ", next in {}",
+                            time((next - now).div_ceil(1_000).saturating_mul(1_000))
+                        )
+                    }
+                    _ => String::from(", trying again"),
+                };
+                format!("{target}{attempts}{next}")
+            }
+        }
+    }
+}
+
+/// `ms` in its two largest units, rounded down, without the smaller of the two when that is 0:
+/// `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`, `3 d`.
+fn time(ms: u64) -> String {
+    let mut units = TIME_UNITS.iter().skip_while(|(unit, _)| ms < *unit);
+    let Some(&(unit, name)) = units.next() else {
+        return String::from("0 s");
+    };
+    let rest = ms % unit;
+    match units.next() {
+        Some(&(smaller, smaller_name)) if rest >= smaller => {
+            format!("{} {name} {} {smaller_name}", ms / unit, rest / smaller)
+        }
+        _ => format!("{} {name}", ms / unit),
+    }
+}
+
+/// `count` bytes in whole `B` below 1,000, and otherwise in the largest unit of which there is at
+/// least 1, rounded down, with one decimal below 10: `999 B`, `1.0 kB`, `9.9 kB`, `380 kB`.
+fn bytes(count: u64) -> String {
+    for (unit, name) in BYTE_UNITS {
+        if count >= unit {
+            let tenths = count / (unit / 10);
+            return if tenths < 100 {
+                format!("{}.{} {name}", tenths / 10, tenths % 10)
+            } else {
+                format!("{} {name}", count / unit)
+            };
+        }
+    }
+    format!("{count} B")
+}
+
+#[cfg(test)]
+mod tests;

@@ -386,6 +386,7 @@ impl CycleHooks for HostedCompiledScan<'_> {
                         drivers: &mut lock_drivers(self.drivers),
                         ads: &*self.ads,
                         opcua: &*self.opcua,
+                        sockets: self.sockets.as_deref(),
                         input_len: self.input_len,
                     },
                     i64::try_from(now_ms).unwrap_or(i64::MAX),

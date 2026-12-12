@@ -139,6 +139,19 @@ struct State {
     incoming: VecDeque<u8>,
     /// The bytes the open connection, or the last one, carried each way (§8 item 2).
     carried: Carried,
+    /// When the next attempt comes, after a failed attempt or an end (§9).
+    next_attempt: Option<std::time::Instant>,
+}
+
+impl State {
+    /// Notes `event`, a failed attempt or an end, and when the next attempt comes: `RetryTime`
+    /// from now (§4 item 1, §9).
+    fn down(&mut self, event: Event) -> std::time::Instant {
+        self.events.push(event);
+        let next = std::time::Instant::now() + self.timing.retry;
+        self.next_attempt = Some(next);
+        next
+    }
 }
 
 impl Shared {
@@ -152,6 +165,7 @@ impl Shared {
                 events: Vec::new(),
                 incoming: VecDeque::new(),
                 carried: Carried::default(),
+                next_attempt: None,
             }),
             wake: Notify::new(),
         }
@@ -260,6 +274,15 @@ impl Connection {
         self.shared.lock().carried
     }
 
+    /// When the next attempt comes, after a failed attempt or an end; none before an attempt
+    /// failed (§9).
+    pub(super) fn next_attempt(&self) -> Option<std::time::Instant> {
+        self.waiting
+            .as_ref()
+            .map(|waiting| waiting.from)
+            .or_else(|| self.shared.lock().next_attempt)
+    }
+
     /// What the connection did since the last call, in order.
     pub(super) fn take_events(&self) -> Vec<Event> {
         std::mem::take(&mut self.shared.lock().events)
@@ -289,7 +312,8 @@ impl Drop for Connection {
 }
 
 /// The connection's task: an attempt, the exchange while it is open, and `RetryTime` before the
-/// next attempt, until the scan closes it.
+/// next attempt, until the scan closes it. The next attempt comes when the failed attempt or the
+/// end said it would (§9).
 async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>) {
     let mut lookup = Lookup::default();
     while let Some(timing) = shared.next_timing() {
@@ -298,19 +322,19 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
             () = shared.closed() => return,
             attempt = connect(&host, port, &timing, &allowed, &mut lookup) => attempt,
         };
-        match attempt {
+        let next = match attempt {
             Ok((stream, reached)) => {
                 let silence = tcp_options::silence(timing.keep_alive);
-                if !exchange(&shared, stream, reached, (&host, port), silence).await {
-                    return;
+                match exchange(&shared, stream, reached, (&host, port), silence).await {
+                    Some(next) => next,
+                    None => return,
                 }
             }
-            Err(failure) => shared.push(Event::Failed(failure)),
-        }
-        let retry = shared.lock().timing.retry;
+            Err(failure) => shared.lock().down(Event::Failed(failure)),
+        };
         tokio::select! {
             () = shared.closed() => return,
-            () = tokio::time::sleep(retry) => {}
+            () = tokio::time::sleep_until(Instant::from_std(next)) => {}
         }
     }
 }
@@ -455,15 +479,15 @@ struct Sending {
 
 /// Runs an open connection to `host` and `port`, which reached `peer`, until it ends: its reads
 /// and its sends, side by side, counting the bytes each way (§8 item 2). A peer that answered
-/// nothing for `silence` lost it (§8 item 6). False when the scan closed it; true when it ended
-/// otherwise, and the next attempt follows.
+/// nothing for `silence` lost it (§8 item 6). None when the scan closed it; when it ended
+/// otherwise, the time of the next attempt.
 async fn exchange(
     shared: &Shared,
     stream: TcpStream,
     peer: SocketAddrV4,
     (host, port): (&str, u16),
     silence: Duration,
-) -> bool {
+) -> Option<std::time::Instant> {
     let local = match stream.local_addr() {
         Ok(SocketAddr::V4(local)) => Some(local),
         _ => None,
@@ -472,7 +496,7 @@ async fn exchange(
     {
         let mut state = shared.lock();
         if state.closing {
-            return false;
+            return None;
         }
         state.open = true;
         // A write never gives the bytes of two connections: those of the last one that the block
@@ -506,7 +530,7 @@ async fn exchange(
         };
         let Some(room) = room else {
             linger(reader, writer).await;
-            return false;
+            return None;
         };
         // Reads and writes are cancel-safe: the branch that does not complete loses no byte.
         tokio::select! {
@@ -557,8 +581,7 @@ async fn exchange(
         state.events.push(Event::SendFailed(id, ended.clone()));
     }
     let carried = state.carried;
-    state.events.push(Event::Ended(ended, carried));
-    true
+    Some(state.down(Event::Ended(ended, carried)))
 }
 
 /// A count of bytes as the counters of a connection keep it.

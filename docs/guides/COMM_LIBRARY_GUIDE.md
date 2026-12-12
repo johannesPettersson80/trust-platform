@@ -45,6 +45,7 @@ A link's name is the identity Devices & Connections uses:
 | an `io.toml` driver | `<protocol>:<position>`, its position in `io.toml` from 0: `modbus_tcp:0`, `mqtt:1`, `ethercat:0`, `gpio:0`, `simulated:0`, `loopback:0` |
 | an ADS client connection | `ads:<connection>`, for example `ads:line` |
 | an OPC UA client connection | `opcua_client:<connection>`, for example `opcua_client:plant` |
+| a `TcpClient` of the program | `tcp:<instance path>`, for example `tcp:P1.Scale` ([TCP Client](#tcp-client)) |
 
 ## Blocks
 
@@ -229,6 +230,7 @@ USING Comm;
 PROGRAM Weighing
 VAR
     Scale : TcpClient;
+    ScaleLink : Link;
     Weigh : BOOL;
     Request : ARRAY[0..2] OF BYTE := [16#53, 16#0D, 16#0A];
     Reply : ARRAY[0..31] OF BYTE;
@@ -243,6 +245,7 @@ END_VAR
     IF Scale.Error THEN
         Fault := Scale.LastError;
     END_IF;
+    ScaleLink(Name := 'tcp:P1.Scale', AlarmDelay := T#30s);
 END_PROGRAM
 ```
 
@@ -267,6 +270,14 @@ night leaves `closed` (`PeerSilent`), `failed` (`NoAnswer`) and, in the morning:
 {"type": "socket", "link": "tcp:P1.Scale", "event": "connected", "local": "10.0.1.2:50312",
  "peer": "10.0.1.7:4001", "attempts": 3599, "down_ms": 36000000, "time_ns": 39600000000000}
 ```
+
+A `Link` that names the client shows it like any other link: `State` is `Connecting`,
+`Connected`, `Failed` or `Disabled`, with `LastError`, the counters and the alarm, which the
+station's `ScaleLink` raises when the scale is unreachable for 30 s. `Detail` sums the link up:
+`10.0.1.7:4001, open 2 h 13 min, 1.2 MB in, 380 kB out` while it is connected, and
+`10.0.1.7:4001, attempt 37, next in 4 s` while it fails, the attempts counted since the scale was
+last connected. The link's `Enable` and `Test` do not reach the client, whose own `Enable`
+switches it.
 
 ## Examples
 

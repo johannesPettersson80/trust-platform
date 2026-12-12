@@ -60,7 +60,8 @@ name: `modbus-tcp` and `modbus_tcp` are `modbus_tcp`, `modbus-rtu` and `modbus_r
 4. **TCP and UDP blocks** (specification 49 §9): an enabled block is `Connecting` while it
    resolves, connects or, as a server, waits for a client, `Connected` while its connection or
    socket is open, and `Failed` after a failed attempt, a lost connection or a refusal; a block
-   whose `Enable` is FALSE is `Disabled`.
+   whose `Enable` is FALSE is `Disabled`. A block that an online change removed runs no link, so
+   its name reads `Unknown` from then on (§4 item 3).
 5. **Since when:** the runtime notes when each link's state changes and when it was last
    `Connected` or `Degraded`, that is, when data was last exchanged.
 
@@ -97,7 +98,7 @@ The Comm library (`libraries/comm`) holds the block:
    then it reads `Unknown`.
 3. **An unknown name** reads `Unknown` with `Known` FALSE and `LastError` "no link `<Name>` in
    this runtime"; its `StateTime` and `LastGoodAge` count from the scan the runtime first looked
-   for it.
+   for it, or, for a link it ran before, from the scan in which it stopped running it.
 4. **The alarm** (decided on 3 October 2026 with the user's leave to choose): a misnamed link,
    or one that never finishes connecting, stops the process as a failed one does, so each raises
    the alarm once its delay has passed; the delay covers start-up, and the latest error tells the
@@ -112,7 +113,8 @@ The Comm library (`libraries/comm`) holds the block:
    connections are switched in their configuration; `Enable` does not reach them.
 7. **Testing a link:** on a rising edge of `Test`, the runtime reads the driver once into a spare
    image, which the process image does not take, and writes the outcome to `TestResult`. A
-   client connection is not tested this way; its `TestResult` says so.
+   client connection is not tested this way, nor is a TCP or UDP block (specification 49 §9);
+   its `TestResult` says so.
 8. **Counting:** each scan the link is `Connected` or `Degraded` counts one exchange, each scan it
    is `Failed` one failure; a rising edge of `Reset` sets both to 0 for every block of the link.
 9. **The protocol's own state** (decided on 3 October 2026, when the user asked to finish the
@@ -126,7 +128,9 @@ The Comm library (`libraries/comm`) holds the block:
    - GPIO: the chip and the number of lines it serves;
    - the simulated and loopback drivers report none.
    An ADS client connection gives its status summary and an OPC UA client connection its detail
-   (its session and certificate state), as their status reports carry them.
+   (its session and certificate state), as their status reports carry them. A TCP or UDP block
+   gives the summary of specification 49 §9: its peer, how long it has been open and the bytes
+   each way, or its failed attempts and when the next comes.
 
 ## 5. The HMI
 

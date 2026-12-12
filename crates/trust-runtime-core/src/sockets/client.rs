@@ -326,6 +326,18 @@ impl Client {
         }
     }
 
+    /// The block's state, which its link shows (§9).
+    #[must_use]
+    pub const fn state(&self) -> LinkState {
+        self.state
+    }
+
+    /// The block's `LastError`, which its link shows (§9).
+    #[must_use]
+    pub fn last_error(&self) -> &str {
+        &self.last_error
+    }
+
     /// The send in progress, which the connection's events name.
     #[must_use]
     pub const fn sending(&self) -> Option<u32> {

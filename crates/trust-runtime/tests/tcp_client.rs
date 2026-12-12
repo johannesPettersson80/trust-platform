@@ -14,6 +14,8 @@ mod exchange;
 mod keep_alive;
 #[path = "tcp_client/lifecycle.rs"]
 mod lifecycle;
+#[path = "tcp_client/links.rs"]
+mod links;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 #[path = "tcp_client/sending.rs"]

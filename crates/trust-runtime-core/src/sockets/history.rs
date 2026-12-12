@@ -115,6 +115,12 @@ impl History {
         }
     }
 
+    /// The link's name.
+    #[must_use]
+    pub fn link(&self) -> &str {
+        &self.link
+    }
+
     /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
     /// so far: a close or a change of address closes the open connection with no cause, and the
     /// attempts after a change of address or `Enable` going TRUE are counted anew.
@@ -348,5 +354,6 @@ impl Throttle {
     }
 }
 
+mod detail;
 #[cfg(test)]
 mod tests;
