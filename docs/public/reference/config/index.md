@@ -30,6 +30,22 @@ a package's setting is named below the name that you give the package, such as `
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.
 
+As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
+the suggestions at any place:
+
+- on a line that begins with `[`, the file's sections by their full names, such as `[runtime.web]`, and each list of
+  sections with its double brackets, such as `[[resource.tasks]]`. A section that the file has already is left out,
+  except one that each entry of a list may have, such as `[plants.parameters]` of a `[[plants]]` entry;
+- where a setting's name goes, the settings of the section that it does not give yet, each with the kind of value it
+  takes, whether the file must give it, and its hover. Choosing one writes `name = `, and for a setting with fixed
+  values, `true` and `false`, or a default, its values are suggested next. A setting that takes a section, such as a
+  driver's `params`, is written `params = { }`, and one that takes a list of sections, such as a plant's `actuators`,
+  `actuators = [{ }]`, with the cursor inside the braces; in a driver's `params`, the driver that the entry names
+  suggests its own settings;
+- after a setting's `=`, its values: its fixed choices, each with what it means, such as `"peer"`, `"client"` and
+  `"router"` for `role` in `[runtime.mesh]`; `true` and `false`; and its default, which is marked and selected first,
+  such as `"0.0.0.0:5200"` for the mesh's `listen`.
+
 While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open, VS Code shows what the runtime refuses in
 it as an error, in the runtime's own words, in the file and in Problems, and updates it as you type. It is the check
 that Compile makes of the file, so the error goes when the file passes it:
@@ -48,5 +64,6 @@ resource that `runtime.toml` names, comes with Compile and Start. While `runtime
 and Debug wait for the fix, with the reason `Fix runtime.toml to start.` (`to update.`, `to debug.`), as after a Compile
 that refuses the file.
 
-truST adds nothing else to the file, beyond these errors and the warnings that it reports for `trust-lsp.toml`, so
-another extension's formatting or completion of TOML files works as before.
+truST changes the file only when you choose a suggestion, and adds nothing else to it beyond these errors and the
+warnings that it reports for `trust-lsp.toml`. Another extension's formatting of TOML files works as before, and its
+suggestions show beside truST's.

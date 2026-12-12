@@ -541,8 +541,15 @@ impl LanguageServer for StLanguageServer {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        self.state.wait_for_index_first_pass().await;
         let uri = params.text_document_position.text_document.uri.clone();
+        if config_documents::is_config_document(&uri) {
+            let position = params.text_document_position.position;
+            return Ok(self
+                .config_documents
+                .completion(&uri, position)
+                .map(CompletionResponse::Array));
+        }
+        self.state.wait_for_index_first_pass().await;
         let start = Instant::now();
         let result = handlers::completion(&self.state, params);
         self.state

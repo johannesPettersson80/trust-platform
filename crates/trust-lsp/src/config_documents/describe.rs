@@ -92,7 +92,7 @@ fn hover(
 }
 
 /// The description that `schema` gives, or nothing.
-fn description(schema: &Value) -> &str {
+pub(super) fn description(schema: &Value) -> &str {
     schema
         .get("description")
         .and_then(Value::as_str)
@@ -100,13 +100,13 @@ fn description(schema: &Value) -> &str {
 }
 
 /// A value of a setting of fixed choices and what it means.
-struct Choice {
+pub(super) struct Choice {
     /// The value as TOML writes it: a text in quotes, a number or `true` or `false` as it is.
-    value: String,
+    pub(super) value: String,
     /// For a text, the text itself, as a description names it in a code span.
-    text: Option<String>,
+    pub(super) text: Option<String>,
     /// What the value means, when the schema says it.
-    meaning: Option<String>,
+    pub(super) meaning: Option<String>,
 }
 
 impl Choice {
@@ -145,7 +145,7 @@ fn values_of(root: &Value, property: &Value) -> (&'static str, Vec<Choice>) {
 /// The values of a setting of fixed choices, each with what it means: the `const` of each branch
 /// of its `oneOf` or `anyOf`, besides the null of an optional setting, when every branch has one;
 /// or else its `enum`. Nothing for a setting that takes other values too.
-fn choices(root: &Value, property: &Value) -> Vec<Choice> {
+pub(super) fn choices(root: &Value, property: &Value) -> Vec<Choice> {
     for schema in [property, resolved(root, property)] {
         for keyword in ["oneOf", "anyOf"] {
             let Some(branches) = schema.get(keyword).and_then(Value::as_array) else {
@@ -283,7 +283,11 @@ fn one_line(text: &str) -> String {
 
 /// The full name of the key `path` below `parent` in the table that `root` describes, the schema
 /// of the setting that it names, and whether its table must give it.
-fn walk<'s>(root: &'s Value, path: &[String], parent: &str) -> Option<(String, &'s Value, bool)> {
+pub(super) fn walk<'s>(
+    root: &'s Value,
+    path: &[String],
+    parent: &str,
+) -> Option<(String, &'s Value, bool)> {
     let mut name = parent.to_owned();
     let mut found = None;
     let mut table = root;
@@ -333,7 +337,7 @@ fn walk<'s>(root: &'s Value, path: &[String], parent: &str) -> Option<(String, &
 }
 
 /// Whether the table that `section` describes must give the key `part`.
-fn is_required(section: &Value, part: &str) -> bool {
+pub(super) fn is_required(section: &Value, part: &str) -> bool {
     section
         .get("required")
         .and_then(Value::as_array)
@@ -343,7 +347,7 @@ fn is_required(section: &Value, part: &str) -> bool {
 /// The table that `schema` stands for, as `resolved` reads it; for a value that is a table or of
 /// another kind, such as a package in `[dependencies]` of `trust-lsp.toml`, a table or the text of
 /// a folder, the table.
-fn table_of<'s>(root: &'s Value, schema: &'s Value) -> &'s Value {
+pub(super) fn table_of<'s>(root: &'s Value, schema: &'s Value) -> &'s Value {
     let schema = resolved(root, schema);
     if schema.get("properties").is_some() {
         return schema;
@@ -362,7 +366,7 @@ fn table_of<'s>(root: &'s Value, schema: &'s Value) -> &'s Value {
 
 /// The kind of value that a setting takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Text,
     WholeNumber,
     Number,
@@ -377,7 +381,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(root: &Value, schema: &Value) -> Option<Self> {
+    pub(super) fn of(root: &Value, schema: &Value) -> Option<Self> {
         let schema = resolved(root, schema);
         let kind = if has_type(schema, "string") {
             Self::Text
@@ -439,7 +443,7 @@ impl Kind {
             .then_some(kind)
     }
 
-    fn singular(&self) -> String {
+    pub(super) fn singular(&self) -> String {
         match self {
             Self::Text => "text".into(),
             Self::WholeNumber => "whole number".into(),
@@ -476,7 +480,7 @@ impl Kind {
 
 /// The schema that `schema` stands for: the definition that its `$ref` names, or the one branch of
 /// its `anyOf` that is not null, which is how an optional setting reads.
-fn resolved<'s>(root: &'s Value, mut schema: &'s Value) -> &'s Value {
+pub(super) fn resolved<'s>(root: &'s Value, mut schema: &'s Value) -> &'s Value {
     for _ in 0..MAX_STEPS {
         let next = if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
             reference
@@ -501,7 +505,7 @@ fn resolved<'s>(root: &'s Value, mut schema: &'s Value) -> &'s Value {
 
 /// Whether `schema` allows values of the JSON type `name`, alone or beside others, such as the
 /// `null` of an optional setting.
-fn has_type(schema: &Value, name: &str) -> bool {
+pub(super) fn has_type(schema: &Value, name: &str) -> bool {
     match schema.get("type") {
         Some(Value::String(only)) => only == name,
         Some(Value::Array(types)) => types.iter().any(|kind| kind.as_str() == Some(name)),

@@ -3067,3 +3067,55 @@ that its easier to read them".)
   `config.io`, `config.ads` or `config.opcua_client`. The error goes when the
   file closes; Compile's own issues stay until the next Compile, as they do
   for the sources.
+
+### 12.4 Completion
+
+- In the files that §12.2 names, VS Code's suggestions offer what the place in
+  the file takes, from the descriptions that the hover shows (owner, 10
+  December 2026, checklist G587 E). They open as the file is typed, and with
+  Ctrl+Space. A suggestion of a heading or a key shows the kind of value that
+  it takes and whether the file must give it, as the hover's first line does,
+  and beside it the hover itself.
+- **A heading.** On a line that begins with `[`: the file's sections by their
+  full names, `[runtime.web]`, and each list of sections with its double
+  brackets, `[[resource.tasks]]`, in the order of their names, each followed by
+  the sections below it. A section that the file has already is left out,
+  except one that belongs to an entry of a list, such as `[plants.parameters]`
+  of a `[[plants]]` entry, which each entry may have. Choosing one writes the
+  heading in place of the brackets on the line and what they hold.
+- **A key.** Where a key begins or is being typed, on a line of a section or in
+  an inline table, `{ … }`: the keys that the section takes and does not give
+  yet, in the order of their names, as the hover's **Settings** lists them. In
+  a `[runtime.mesh]` that gives `enabled = true`, they are `auth_token`,
+  `connect`, `listen`, `plugin_versions`, `publish`, `role`, `subscribe`, `tls`
+  and `zenohd_version`.
+  - Choosing a setting writes `name = `. Where the setting offers values
+    (below), their suggestions open at once.
+  - A key that takes a section or a table of names, such as a driver's
+    `params` or the mesh's `subscribe`, writes `name = { }` with the cursor
+    between the braces, and a key that takes a list of sections, such as a
+    plant's `actuators`, writes `name = [{ }]` with the cursor in the first
+    entry's braces, as the examples write them. For a section and a list of
+    sections, the suggestions of the keys of the section or entry open at
+    once.
+  - Where an `=` already follows the key at the cursor, choosing one changes
+    the name only.
+  - In `io.toml`, a driver's `params` offers the settings of the driver that
+    its entry names, as its hover lists them (§12.2).
+  - A key that the section gives already is left out, except the key at the
+    cursor. In an entry of a list, only the keys of that entry count, so each
+    `[[resource.tasks]]` entry offers `name`, and each inline table of
+    `actuators = [{ }]` an actuator's settings.
+- **A value.** After a setting's `=`: a setting of fixed choices offers its
+  values as the file writes them, each with what it means, such as `"peer"`,
+  `"client"` and `"router"` for the mesh's `role`; a `true` or `false` setting
+  offers `true` and `false`; and a setting whose default is one value offers
+  that value, such as `"0.0.0.0:5200"` for the mesh's `listen`. The default is
+  marked `default` and selected first. Choosing one writes it in place of the
+  value at the cursor, after a space where the `=` has none.
+- Nothing is offered in a comment, after the complete heading or entry of a
+  line, inside a list's brackets other than in an inline table there, such as
+  an entry of `actuators = [{ }]`, or on a line that TOML cannot read up to the
+  cursor.
+- The suggestions come from the language server. Another extension's
+  suggestions for TOML files show beside them.

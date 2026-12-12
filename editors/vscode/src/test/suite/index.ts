@@ -81,6 +81,7 @@ export function run(): Promise<void> {
   require("./toml-colours.test");
   require("./config-hover.test");
   require("./config-errors.test");
+  require("./config-completion.test");
   require("./debug-io.integration.test");
   require("./simulator-first-start.integration.test");
   require("./legacy-hmi-removed.test");
