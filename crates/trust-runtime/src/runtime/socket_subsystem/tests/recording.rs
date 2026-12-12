@@ -6,10 +6,13 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use trust_runtime_core::native::memory::Place;
+use trust_runtime_core::sockets::buffer::Buffer;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 use trust_runtime_core::trace::{encode, Change, ChangeKind, ChangeSource, Trace};
 
 use super::super::super::compiled::trace::{ended_trace, record_cycles};
+use super::super::written::buffer_variable;
 use super::{ALARM, COMM};
 use crate::harness::TestHarness;
 use crate::value::{Duration as PlcTime, Value};
@@ -44,9 +47,10 @@ const BUFFERS: [&str; 4] = ["P1.Rx", "P1.F.Data", "P1.Rows[2]", "P1.Raw"];
 
 /// A program of 4 clients, `c1` to `c4`, each connecting to its own port of `ports`, whose
 /// buffers are the places of specification 49 §11's examples: a variable, a structure's member and
-/// an element of an array of arrays; and a marker array located where an array of `WORD`s and a
-/// shorter array of bytes are located too. It counts in `seen` the bytes it received and copies
-/// its 4 buffers to `mix`, so that its outputs show what it got.
+/// an element of an array of arrays; and an array located in the markers, which lies in its own
+/// place, tied to its address, as every located variable does (specification 44 §12.2). It counts
+/// in `seen` the bytes it received and copies its 4 buffers to `mix`, so that its outputs show
+/// what it got.
 fn four_buffers(ports: &[u16]) -> String {
     let [p1, p2, p3, p4] = ports else {
         panic!("4 ports, not {ports:?}");
@@ -67,8 +71,6 @@ VAR
     Rx : ARRAY[0..3] OF BYTE;
     F : Frame;
     Rows : ARRAY[1..3] OF ARRAY[0..3] OF BYTE;
-    Words AT %MW0 : ARRAY[0..1] OF WORD;
-    Head AT %MB0 : ARRAY[0..1] OF BYTE;
     Raw AT %MB0 : ARRAY[0..3] OF BYTE;
     Tx : ARRAY[0..3] OF BYTE;
     i : INT;
@@ -268,12 +270,11 @@ fn a_recording_keeps_the_bytes_a_block_received_by_their_variable_and_the_output
     // (§4 item 3: "0 when none had arrived"); the blocks are written in the program's order.
     // `seen` then counts 16 and `mix` holds the 4 payloads, and the replay, which connects to
     // nothing, gives the same outputs in every cycle. Catches the bytes not recorded, or recorded
-    // by another variable that starts where the buffer does: the structure `P1.F` of `P1.F.Data`,
-    // or `P1.Words`, an array of `WORD`s, or `P1.Head`, a shorter array of bytes, both located
-    // where `P1.Raw` is; every output recorded at every write (`Connected` and the rest of each
-    // block's outputs in every cycle); a scan's changes recorded in another order; an output's
-    // path not as the debugger names it; a source other than a link; and a replay that skips the
-    // bytes (`mix` differs) or the outputs (`seen` differs).
+    // by another variable that starts where the buffer does, the structure `P1.F` of `P1.F.Data`;
+    // every output recorded at every write (`Connected` and the rest of each block's outputs in
+    // every cycle); a scan's changes recorded in another order; an output recorded under another
+    // output's name; a source other than a link; and a replay that skips the bytes (`mix`
+    // differs) or the outputs (`seen` differs).
     let (listeners, ports) = listeners(4);
     let source = four_buffers(&ports);
     let (mut harness, mut peers) = connected(&source, &listeners, &ports);
@@ -386,4 +387,51 @@ fn a_buffer_the_program_binds_anew_is_recorded_by_its_new_variable() {
     assert_eq!(report.cycles, RECORDED);
     assert_eq!(report.first_difference, None, "{report:?}");
     assert_eq!(report.notes, Vec::<String>::new());
+}
+
+/// A program whose variables start where others do: `One`, an array of one array of 4 bytes, where
+/// its element starts, and the members of a `STRUCT OVERLAP`, which share their bytes
+/// (specification 44 §6.2): `S.Head`, 2 bytes, `S.Pairs`, 2 `WORD`s, and `S.Raw`, 4 bytes.
+const SHARED_PLACES: &str = "
+TYPE Shared : STRUCT OVERLAP
+    Head AT %B0 : ARRAY[0..1] OF BYTE;
+    Pairs AT %B0 : ARRAY[0..1] OF WORD;
+    Raw AT %B0 : ARRAY[0..3] OF BYTE;
+END_STRUCT
+END_TYPE
+PROGRAM Main
+VAR
+    One : ARRAY[0..0] OF ARRAY[0..3] OF BYTE;
+    S : Shared;
+END_VAR
+END_PROGRAM
+";
+
+#[test]
+fn a_buffer_names_the_array_of_bytes_that_starts_where_it_points_and_holds_its_extent() {
+    // Specification 49 §11: the bytes are recorded by "the array of bytes that starts where the
+    // reference points and holds its extent". Worked by hand for places that several variables
+    // share: the 4 bytes at `One`'s place name `P1.One[0]`, as `One` is an array of arrays; the 4
+    // bytes at `S`'s place name `P1.S.Raw`, as `S` is a structure, `S.Pairs` an array of `WORD`s
+    // and `S.Head` 2 bytes long; the 2 bytes there name `P1.S.Head`. Catches a variable taken that
+    // is not an array (`P1.S`), whose elements are not bytes (`P1.One`, `P1.S.Pairs`), or that
+    // holds another number of bytes (`P1.S.Head` for the 4 bytes).
+    let harness = TestHarness::from_sources(&[&format!("{SHARED_PLACES}{CONFIG}")])
+        .expect("the program builds");
+    let named = |path: &str, len: usize| {
+        harness.runtime().with_program_view(|program| {
+            let at = program.locate(path).expect("the variable");
+            let Place::Area { area, offset } = at.place else {
+                panic!("{path} lies in an area: {at:?}");
+            };
+            let offset = usize::try_from(offset).expect("an offset");
+            buffer_variable(program, Buffer { area, offset, len })
+                .map(|(path, type_name)| (path.to_string(), type_name.to_string()))
+        })
+    };
+    let array =
+        |path: &str, last: u8| Some((path.to_string(), format!("ARRAY[0..{last}] OF BYTE")));
+    assert_eq!(named("P1.One", 4), array("P1.One[0]", 3));
+    assert_eq!(named("P1.S", 4), array("P1.S.Raw", 3));
+    assert_eq!(named("P1.S", 2), array("P1.S.Head", 1));
 }
