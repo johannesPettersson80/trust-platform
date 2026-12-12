@@ -1,6 +1,8 @@
 //! The timing a block's inputs give its attempts and its connections (specification 49 §4 item 1,
 //! §8 item 6), and a replay, which has no network (§11).
 
+mod recording;
+
 use std::net::TcpListener;
 use std::time::Duration;
 

@@ -6,13 +6,17 @@
 //! references of its in-out members, after the checks of a dereference (§2 item 5). Every
 //! connection is a task of one network thread, so a scan never waits for the network (§10 item 1).
 //! A block's rules are the runtime core's, the same on every runtime (§10 item 3), and so are the
-//! events its link records, which the runtime takes into its event store (§8 item 2).
+//! events its link records, which the runtime takes into its event store (§8 item 2). While a
+//! cycle trace records, it notes what it wrote, for the trace to keep (§11).
 
 mod connection;
 mod os_errors;
 mod tcp_options;
 #[cfg(test)]
 mod tests;
+mod written;
+
+pub(super) use self::written::Written;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -101,6 +105,20 @@ impl Members {
             send_length: member("SendLength"),
         }
     }
+
+    /// The outputs the runtime writes, each by its declared name (§4 item 2).
+    fn outputs(&self) -> [(&'static str, Option<Located>); 8] {
+        [
+            ("Connected", self.connected),
+            ("Received", self.received),
+            ("Busy", self.busy),
+            ("Done", self.done),
+            ("Error", self.error),
+            ("ErrorID", self.error_id),
+            ("LastError", self.last_error),
+            ("State", self.state),
+        ]
+    }
 }
 
 /// A `Comm.TcpClient` of the program: where its members lie in the program it was found in, its
@@ -117,6 +135,9 @@ struct Block {
     times: Option<Times>,
     /// What its link records (§8 item 2).
     history: History,
+    /// The variable its `RxBuffer` named when it last received while a trace recorded, by its path
+    /// and its type's name, with the buffer's place (§11).
+    buffer_named: Option<(Buffer, SmolStr, SmolStr)>,
 }
 
 /// A block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
@@ -140,6 +161,8 @@ pub(super) struct SocketSubsystem {
     clock: Clock,
     /// What the blocks' links recorded since the runtime last took it.
     records: Vec<Record>,
+    /// What the runtime wrote into the blocks while a trace recorded, since it last took it (§11).
+    written: Vec<Written>,
 }
 
 /// The clock of the links' events: milliseconds since the subsystem started, which only go
@@ -199,8 +222,9 @@ impl SocketSubsystem {
     }
 
     /// Runs the program's blocks after the inputs are read and before the program runs (§4 item
-    /// 2). A program without the block is skipped.
-    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite) {
+    /// 2), noting what it wrote into them when `record`, while a cycle trace records (§11). A
+    /// program without the block is skipped.
+    pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite, record: bool) {
         let now = self.clock.now();
         if !self.find_blocks(&*program, now) {
             return;
@@ -210,12 +234,25 @@ impl SocketSubsystem {
             network,
             blocks,
             records,
+            written,
             ..
         } = self;
         for block in blocks {
-            block.run(program, allow, network, now);
+            block.run(
+                program,
+                allow,
+                network,
+                now,
+                record.then_some(&mut *written),
+            );
             records.extend(block.history.take(now));
         }
+    }
+
+    /// What the runtime wrote into the blocks in the scans it noted them for, in the order it
+    /// wrote them, since the last call (§11).
+    pub(super) fn take_written(&mut self) -> Vec<Written> {
+        std::mem::take(&mut self.written)
     }
 
     /// The blocks' links as they are now (§9), in the program's order: none before the program's
@@ -305,6 +342,7 @@ impl Block {
             connection,
             times,
             history,
+            buffer_named: None,
         }
     }
 
@@ -336,13 +374,15 @@ impl Block {
 
     /// One scan of the block at `now` (§4): its connection after its inputs, what the connection
     /// did, its send requests, and the write, when the program called it since the last. Its link
-    /// notes each of them (§8 item 2).
+    /// notes each of them (§8 item 2), and `written`, when given, what it wrote: the bytes, then
+    /// each output whose value changed (§11).
     fn run(
         &mut self,
         program: &mut dyn ProgramWrite,
         allow: &Arc<AllowList>,
         network: &mut Network,
         now: u64,
+        mut written: Option<&mut Vec<Written>>,
     ) {
         let inputs = self.inputs(&*program);
         if !self.client.started(&inputs) {
@@ -394,9 +434,20 @@ impl Block {
         }
         self.send(program, &inputs);
         if self.client.called(&inputs) {
-            let received = self.receive(program);
+            let before = written
+                .is_some()
+                .then(|| self.members.outputs().map(|(_, at)| read(&*program, at)));
+            let received = self.receive(program, written.as_deref_mut());
             let outputs = self.client.write(&inputs, received);
             self.write(program, &outputs);
+            if let (Some(written), Some(before)) = (written, before) {
+                for ((name, at), old) in self.members.outputs().into_iter().zip(before) {
+                    if read(&*program, at) != old {
+                        let path = format!("{}.{name}", self.path);
+                        written.push(Written::Output(SmolStr::new(path)));
+                    }
+                }
+            }
         }
     }
 
@@ -464,8 +515,12 @@ impl Block {
 
     /// Writes the bytes that arrived into `RxBuffer`, as many as it holds, from its first element:
     /// how many (§4 item 3). A buffer out of reach receives nothing, and its bytes wait (§4 item
-    /// 5).
-    fn receive(&mut self, program: &mut dyn ProgramWrite) -> u32 {
+    /// 5). `written`, when given, takes the bytes, by the variable the buffer names (§11).
+    fn receive(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        written: Option<&mut Vec<Written>>,
+    ) -> u32 {
         let Some(connection) = &self.connection else {
             return 0;
         };
@@ -476,10 +531,45 @@ impl Block {
                 return 0;
             }
         };
+        let keep = written.is_some();
+        let mut kept = Vec::new();
         let count = connection.receive(buffer.len, |bytes| {
-            program.write_bytes(buffer.area, buffer.offset, bytes)
+            let delivered = program.write_bytes(buffer.area, buffer.offset, bytes);
+            if delivered && keep {
+                kept.extend_from_slice(bytes);
+            }
+            delivered
         });
+        // A checked reference names the whole of a declared array of bytes, as truST's pointers
+        // are typed and have no arithmetic (specification 02 §4.2), so its variable is found.
+        if let Some(written) = written
+            && count > 0
+            && let Some((path, type_name)) = self.buffer_variable(&*program, buffer)
+        {
+            written.push(Written::Bytes {
+                path,
+                type_name,
+                bytes: kept,
+            });
+        }
         u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// The variable `buffer` names, by its path and its type's name, found again only when the
+    /// buffer takes another place (§11).
+    fn buffer_variable<P: ProgramRead + ?Sized>(
+        &mut self,
+        program: &P,
+        buffer: Buffer,
+    ) -> Option<(SmolStr, SmolStr)> {
+        if let Some((named, path, type_name)) = &self.buffer_named
+            && *named == buffer
+        {
+            return Some((path.clone(), type_name.clone()));
+        }
+        let (path, type_name) = written::buffer_variable(program, buffer)?;
+        self.buffer_named = Some((buffer, path.clone(), type_name.clone()));
+        Some((path, type_name))
     }
 
     /// Writes `outputs` into the block's outputs, through the runtime's checks.

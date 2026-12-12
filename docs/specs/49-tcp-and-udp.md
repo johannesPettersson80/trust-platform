@@ -619,9 +619,13 @@ Its state:
 
 The runtime's writes into the blocks are changes of the cycle they precede, from source 8, a link
 (specification 48 Appendix C, C.6).
-- Each output it writes is a change of kind 1, a variable's write.
+- Each output whose value it changes is a change of kind 1, a variable's write. The runtime writes
+  every output in each scan that follows a call; an output it writes with the value it already
+  holds changes nothing, and the trace keeps nothing of it.
 - The bytes it writes into `RxBuffer` are one change of kind 8, a write of part of a variable: the
-  path of the variable that the block's reference names, the offset 0, and the bytes written.
+  path of the variable that the block's reference names, as the debugger names it, its type's
+  name, the offset 0, and the bytes written. That variable is the array of bytes that starts where
+  the reference points and holds its extent, such as `P1.Rx`, `P1.Frame.Data` or `P1.Rows[2]`.
 - The runtime's writes into `Comm.Link` blocks are recorded the same way.
 
 A replay writes them back at their cycles, so the program receives the same bytes in the same

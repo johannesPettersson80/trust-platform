@@ -281,6 +281,12 @@ station's `ScaleLink` raises when the scale is unreachable for 30 s. `Detail` su
 last connected. The link's `Enable` and `Test` do not reach the client, whose own `Enable`
 switches it.
 
+A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
+a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
+`P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering
+computer writes them back in the same cycles, so the program gets the same bytes in the same scans,
+and the client connects to nothing.
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:

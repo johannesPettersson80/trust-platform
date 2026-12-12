@@ -21,7 +21,7 @@ use super::super::io_subsystem::IoDriverEntry;
 use super::super::link_subsystem::{LinkSources, LinkSubsystem};
 use super::super::metrics_subsystem::MetricsSubsystem;
 use super::super::opcua_client_subsystem::OpcUaClientSubsystem;
-use super::super::socket_subsystem::SocketSubsystem;
+use super::super::socket_subsystem::{SocketSubsystem, Written};
 use super::process_io::lock_drivers;
 use super::tags::{apply_input_tags, capture_output_tags, ExtraImages, TagLink};
 use super::CompiledDebugger;
@@ -31,7 +31,7 @@ use crate::io::{IoSnapshot, IoSnapshotEntry, IoSnapshotValue};
 use crate::runtime::program_access::Access;
 use crate::value::Duration;
 use trust_runtime_core::trace::readings;
-use trust_runtime_core::trace::{ChangeSource, TraceEnd};
+use trust_runtime_core::trace::{ChangeRef, ChangeSource, TraceEnd};
 use trust_runtime_services::trace::{Begin, FlightCycle, Recorder, Recordings};
 
 use super::flight::FlightSession;
@@ -368,9 +368,12 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
                 // The program's `Comm.TcpClient` blocks take what their connections did and the
                 // bytes that arrived before the program runs (specification 49, §4 item 2), and
-                // what their links recorded goes into the event store (§8 item 2).
+                // what their links recorded goes into the event store (§8 item 2). A recording
+                // keeps what the runtime wrote into them as changes of this cycle (§11).
                 if let Some(sockets) = self.sockets.as_deref_mut() {
-                    sockets.apply(&mut Access(variables));
+                    let mut recordings = recordings(&mut self.trace, &mut self.flight);
+                    sockets.apply(&mut Access(variables), !recordings.is_empty());
+                    record_link_writes(&mut recordings, &sockets.take_written(), &*variables);
                     let records = sockets.take_records();
                     if let Some(debug) = &self.debug {
                         for record in records {
@@ -526,6 +529,39 @@ fn take_forces(
         });
     }
     *pending = false;
+}
+
+/// Records each of `written`, what the runtime wrote into the program's `Comm` blocks before the
+/// program runs, as a change from a link (specification 49 §11): an output as the bytes the
+/// variable now holds, and a buffer's bytes as a write of part of the variable it names.
+fn record_link_writes(
+    recordings: &mut Recordings<'_>,
+    written: &[Written],
+    variables: &dyn CompiledVariables,
+) {
+    if written.is_empty() {
+        return;
+    }
+    recordings.each(|recorder| {
+        for change in written {
+            match change {
+                Written::Output(path) => recorder.written(ChangeSource::Link, path, variables),
+                Written::Bytes {
+                    path,
+                    type_name,
+                    bytes,
+                } => recorder.change(
+                    ChangeSource::Link,
+                    &ChangeRef::PartWrite {
+                        path,
+                        type_name,
+                        offset: 0,
+                        bytes,
+                    },
+                ),
+            }
+        }
+    });
 }
 
 /// The recordings that a change made now feeds: the recording on demand of `trace` and the

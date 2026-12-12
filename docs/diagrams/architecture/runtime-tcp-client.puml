@@ -29,6 +29,10 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
 }
 
+package "trust-runtime-core::native::reflect" as reflect #PaleTurquoise {
+    component "paths.rs\nbyte_array_at: the array of bytes that a\nbuffer names, by its debugger path (§11)" as reflectPaths
+}
+
 package "trust-runtime::runtime::link_subsystem" as links #LightCyan {
     component "LinkSubsystem\nfills the program's Comm.Link blocks\nafter the sockets (spec 42 §4)" as linkSubsystem
 }
@@ -38,6 +42,7 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "connection.rs\nConnection: shared state + Notify" as connection
     component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken" as networkThread
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
+    component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -52,13 +57,22 @@ package "Event Store" as store #Lavender {
     component "DebugControl::push_runtime_event\nRuntimeEvent::Socket, its JSON (ctl events,\nevents.tail): each scan's records at its\nlogical time, a stop's or a restart's last ones" as eventStore
 }
 
+package "Cycle Trace" as cycleTrace #Wheat {
+    component "Recorder (trust-runtime-services::trace)\nthe cycle's changes from a link, source 8:\nkind 1 an output, kind 8 the bytes" as recorder
+    component "compiled/replay.rs\nwrites them back at their cycles;\nno network in a replay" as replay
+}
+
 cloud "Peer\n(PLC, device, server)" as peer #LightGray
 
 commSt --> instance : declares
 calls --> instance : inputs + counters
 runtimeToml --> bundleApply : parsed in RuntimeBundle
 bundleApply --> socketSubsystem : allow list,\nread by each attempt
-observer --> socketSubsystem : apply(program) each scan\n(none in a replay, spec 49 §11)
+observer --> socketSubsystem : apply(program, record) each scan\n(none in a replay, spec 49 §11)
+socketSubsystem --> written : notes its writes while recording
+written --> reflectPaths : the variable RxBuffer names
+observer --> recorder : take_written(): written(path),\nchange(PartWrite at offset 0)
+replay --> instance : writes outputs and RxBuffer back
 socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only after a call)
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
