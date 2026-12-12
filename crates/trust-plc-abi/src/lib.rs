@@ -20,6 +20,7 @@
 #![warn(missing_docs)]
 
 mod fault;
+pub mod guest;
 pub mod kernel;
 pub mod module;
 mod open;

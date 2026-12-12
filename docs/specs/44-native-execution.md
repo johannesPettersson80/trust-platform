@@ -616,6 +616,23 @@ A located structure or array is one record per leaf, each at its own address (sp
 in its variable from bit 8. The kernel builds its process image and task state from these records
 as it does today from `RESOURCE_META`.
 
+#### 5.6.1 Copying a directly represented value in WebAssembly
+
+The host and compiled code exchange a process image for directly represented variables
+(IEC 61131-3 §6.5.5.2, §6.8.2 and Table 62). At the beginning of a cycle the guest copies the
+input and marker bindings into their typed places. On success it copies the output and marker
+bindings back. An input never publishes and an output never samples. The sequence of copies is
+the binding order in §5.6. A reference to a field includes the field's byte offset.
+
+The width of a packed bit is zero. Its typed value is a byte, 0 or 1. Publishing a nonzero
+value sets just that bit. A raw scalar copies its 1, 2, 4 or 8 little-endian bytes. The time
+codec reads four unsigned bytes of milliseconds as eight signed bytes of nanoseconds. It
+publishes nonnegative whole milliseconds, truncating towards zero, with an overflow fault on
+a negative duration or a result above 4,294,967,295. Before writing any destination, check
+the whole operation for range, width, bit number, codec and overflow errors. All three
+images precede the typed storage, so no copy can alter a later copy's source. A malformed
+binding reports a module error. A failed operation leaves all destinations unchanged.
+
 ### 5.7 Symbol table
 
 Sorted by canonical name (IEC §6.1.2: identifiers are case-insensitive; the canonical name is the
