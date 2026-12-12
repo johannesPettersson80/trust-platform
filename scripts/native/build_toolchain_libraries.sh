@@ -7,6 +7,11 @@
 #
 # Usage: scripts/native/build_toolchain_libraries.sh <folder> [<triple>...]
 #   The triples default to every module target of specification 44 §4.4, as a bundle holds them.
+#   TRUST_TOOLCHAIN_RUSTC names the rustc of the same release for another computer, whose folder
+#   this computer then builds: linux-armhf's, for which GitHub has no runner, is built on linux-x64
+#   with rustup's ARMv7 rustc, which runs under QEMU's user emulation (§4.6). The folder links that
+#   compiler, which builds the procedural macro library; this computer's own compiler builds the
+#   libraries, from which the other one links the same modules.
 set -euo pipefail
 out=${1:?usage: build_toolchain_libraries.sh <folder> [<triple>...]}
 shift
@@ -18,8 +23,9 @@ else
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-sysroot=$(rustc --print sysroot)
-host=$(rustc -vV | sed -n 's/^host: //p')
+rustc=${TRUST_TOOLCHAIN_RUSTC:-rustc}
+sysroot=$("$rustc" --print sysroot)
+host=$("$rustc" -vV | sed -n 's/^host: //p')
 # Git Bash's own tools open files by POSIX paths: its tar takes a Windows folder such as the
 # runner's `D:\a\_temp` for another host's (`D:`) and cannot open it (#599's first run). The folder
 # is named the POSIX way once, and Git Bash gives the compiler's tools its Windows name again.
@@ -186,9 +192,12 @@ done
 # of the folder's own depends on trust-plc-macros, its graph patched to `sdk/` and `vendor/`,
 # so that no registry is reached. The bundle's compiler loads the library, so a Linux bundle's
 # must load on every Linux the packages support, glibc 2.28 or newer (specification 24): the
-# release names in TRUST_MACROS_IMAGE a container image of this computer's architecture with
-# that glibc and a C compiler, in which the library is built. Cargo builds a procedural macro
-# for the computer it runs on, so each platform builds its own. Like the script's other builds,
+# release names in TRUST_MACROS_IMAGE a container image with that glibc, or an older one, and a C
+# compiler for the computer, in which the library is built: the manylinux_2_28 image of the
+# computer's architecture, or linux-armhf's, `cross`'s ARMv7 image, whose C compiler for ARMv7
+# links it while the ARMv7 compiler and its cargo run under QEMU's user emulation, which the
+# runner registers for ARM programs. Cargo builds a procedural macro for the computer it runs
+# on, so each platform builds its own. Like the script's other builds,
 # it takes no compiler flags of its caller's, in the container or out of it: another caller's
 # flags would give another library, and a CI job's RUSTFLAGS=-Dwarnings failed it on libm's
 # warnings (17 November 2026), which cargo reports here as a project's own, the crates being

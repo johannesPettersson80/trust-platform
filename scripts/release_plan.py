@@ -87,14 +87,18 @@ MAIN_BRANCHES = ("main", "master")
 
 
 # The platforms of the release packages (specification 24): the runner that builds each one's toolchain bundle, and the
-# runner and Rust target that build its packages. Both Linux platforms build in `cross`'s images, whose old glibc keeps
-# the binaries running on every Linux with glibc 2.28 or newer; a build on the runner's own Ubuntu needs that Ubuntu's
-# glibc (0.35.0 to 0.41.1 needed glibc 2.43 on linux-x64).
+# runner and Rust target that build its packages. The three Linux platforms build in `cross`'s images, whose old glibc
+# keeps the binaries running on every Linux with glibc 2.28 or newer; a build on the runner's own Ubuntu needs that
+# Ubuntu's glibc (0.35.0 to 0.41.1 needed glibc 2.43 on linux-x64). GitHub has no ARMv7 runner, so linux-armhf's
+# toolchain bundle is written on a linux-x64 runner, its ARMv7 programs under QEMU's user emulation (specification 44
+# §4.6).
 TARGETS = (
     {"platform": "linux-x64", "toolchain_os": "ubuntu-latest", "os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu",
      "cross": True},
     {"platform": "linux-arm64", "toolchain_os": "ubuntu-24.04-arm", "os": "ubuntu-latest", "target": "aarch64-unknown-linux-gnu",
      "cross": True},
+    {"platform": "linux-armhf", "toolchain_os": "ubuntu-latest", "os": "ubuntu-latest",
+     "target": "armv7-unknown-linux-gnueabihf", "cross": True},
     {"platform": "darwin-x64", "toolchain_os": "macos-15-intel", "os": "macos-latest", "target": "x86_64-apple-darwin"},
     {"platform": "darwin-arm64", "toolchain_os": "macos-latest", "os": "macos-latest", "target": "aarch64-apple-darwin"},
     {"platform": "win32-x64", "toolchain_os": "windows-latest", "os": "windows-latest", "target": "x86_64-pc-windows-msvc"},

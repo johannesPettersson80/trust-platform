@@ -15,7 +15,7 @@ use crate::native::image::{
     EntryRecord, FileRecord, Image, ImageWriter, MemoryFigure, Record, RetainRecord, SectionId,
     StmtRecord, Target, TaskRecord, TABLE_PREFIX_BYTES,
 };
-use crate::native::memory::ProgramMemory;
+use crate::native::memory::{type_name, unaliased_type, Place, ProgramMemory};
 use crate::native::reflect::resolve_path;
 use crate::native::{read_value, Types};
 use crate::value::Value;
@@ -156,6 +156,56 @@ impl ProgramMemory for RecordedMemory<'_> {
 #[must_use]
 pub fn names_variable(image: &Image<'_>, path: &str) -> bool {
     resolve_path(image, path).is_ok()
+}
+
+/// Why a build does not take a recorded write of part of a variable (Appendix C, C.6 kind 8;
+/// RU-60, "Each cycle").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartRefusal {
+    /// The build has no variable of the path.
+    Lacks,
+    /// The build declares the variable with another type, whose name this is.
+    OtherType(SmolStr),
+    /// The bytes written reach past the variable's end.
+    PastEnd,
+}
+
+/// Where the build whose image is `image` takes a recorded write of `len` bytes from `offset`
+/// within the variable `path` of the type `traced_type` (specification 49 §11; RU-60, "Each
+/// cycle"): the area and the offset in it of the first byte written. The build takes it when it
+/// declares the variable with that type, its name compared without case, and the bytes lie within
+/// the variable.
+///
+/// # Errors
+///
+/// The [`PartRefusal`] that says why the build does not take it.
+pub fn part_place(
+    image: &Image<'_>,
+    path: &str,
+    traced_type: &str,
+    offset: u32,
+    len: usize,
+) -> Result<(u8, usize), PartRefusal> {
+    let located = resolve_path(image, path).map_err(|_| PartRefusal::Lacks)?;
+    let declared = type_name(image, located.type_index);
+    if !declared.eq_ignore_ascii_case(traced_type) {
+        return Err(PartRefusal::OtherType(declared));
+    }
+    // A path names a variable of an area; a place in a call frame is a held scan's.
+    let Place::Area {
+        area,
+        offset: start,
+    } = located.place
+    else {
+        return Err(PartRefusal::Lacks);
+    };
+    let size = unaliased_type(image, located.type_index)
+        .and_then(|base| Types::of(image)?.get(base))
+        .map_or(0, |record| record.size as usize);
+    match (offset as usize).checked_add(len) {
+        Some(end) if end <= size => Ok((area, start as usize + offset as usize)),
+        _ => Err(PartRefusal::PastEnd),
+    }
 }
 
 /// A recorded value as a request gave it to the runtime: an integer or a bit string as the integer

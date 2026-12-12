@@ -9,7 +9,8 @@ it at runtime with `[runtime.ads]` in `runtime.toml`.
 Unknown fields are rejected. Use `trust-runtime ads validate --offline` to
 prove the checked-in generated ST still matches this config and the committed
 symbol snapshot without connecting to a PLC. In VS Code, hovering a heading or
-a setting of `ads.toml` shows what it does.
+a setting of `ads.toml` shows what it does, and the open file shows what the
+runtime refuses in it as an error while you type ([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ## Minimal Example
 

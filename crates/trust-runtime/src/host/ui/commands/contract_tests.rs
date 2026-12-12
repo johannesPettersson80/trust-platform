@@ -3,8 +3,8 @@ use std::io::{BufRead, Write};
 
 use super::super::tests::render_snapshot;
 use super::control_config::{
-    config_set, is_bool_value, parse_bool_value, parse_toml_value, set_simple_response,
-    set_toml_value,
+    config_set, is_bool_value, parse_bool_value, parse_toml_value, runtime_toml_with_setting,
+    set_simple_response, update_runtime_toml,
 };
 use super::io_nav::{handle_io_command, open_io_select};
 use super::settings::{apply_setting, settings_menu_lines};
@@ -139,12 +139,64 @@ fn toml_scalar_parser_preserves_boolean_integer_and_trimmed_string_types() {
     );
 }
 
+/// The console writes a setting that it changed at its key of `runtime.toml` and keeps the rest of
+/// the file as it is written (specification 11, the `trust-runtime ui` console): the lines that the
+/// descriptions give the examples, the user's comments, the comment after the replaced value and
+/// the blank lines. Wrong behaviour caught: the file written again from its values, which dropped
+/// every comment, as the console did until G587 C2, or a whole number written as text.
+#[test]
+fn a_console_setting_is_written_at_its_key_and_every_comment_stays() {
+    let text = "## runtime.toml: the runtime's settings. Reference: https://example.invalid/\n\
+                ## The resource this runtime runs.\n\
+                [resource]\n\
+                name = \"MainRes\" # the cell's resource\n\
+                cycle_interval_ms = 10\n\
+                \n\
+                # Logging, as the line's other runtimes log.\n\
+                [runtime.log]\n\
+                level = \"info\"\n";
+    assert_eq!(
+        runtime_toml_with_setting(text, "resource.cycle_interval_ms", "20").expect("written"),
+        text.replace("cycle_interval_ms = 10", "cycle_interval_ms = 20")
+    );
+    assert_eq!(
+        runtime_toml_with_setting(text, "resource.name", " Line2 ").expect("written"),
+        text.replace("\"MainRes\"", "\"Line2\"")
+    );
+}
+
+/// The console persists a setting into a project's real `runtime.toml`, the room_heating
+/// example's, which the runtime loads: the file gets the new value at its key and stays as it is
+/// written otherwise. Wrong behaviour caught: the file read as one TOML value, which fails at its
+/// first line, so that the menu answered "Failed to persist setting" for every setting and the
+/// runtime lost the change at its next start, as the console did until G587 C2.
+#[test]
+fn a_console_setting_is_persisted_into_the_projects_runtime_toml() {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/room_heating/runtime.toml");
+    let text = std::fs::read_to_string(example).expect("the example's runtime.toml");
+    assert!(text.contains("\ncycle_interval_ms = 10\n"), "{text}");
+    let root = trust_test_support::unique_temp_path("console-persists-a-setting");
+    std::fs::create_dir_all(&root).expect("a project folder");
+    std::fs::write(root.join("runtime.toml"), &text).expect("the project's runtime.toml");
+
+    update_runtime_toml(&root, "resource.cycle_interval_ms", "20").expect("persisted");
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("runtime.toml")).expect("read runtime.toml"),
+        text.replace("\ncycle_interval_ms = 10\n", "\ncycle_interval_ms = 20\n")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A setting whose table the file lacks creates the table, and the other keys stay. Wrong
+/// behaviour caught: a missing table refused, a sibling key lost, or a Boolean written as text.
 #[test]
 fn nested_toml_update_creates_tables_and_preserves_siblings() {
-    let mut document: toml::Value =
-        toml::from_str("title = \"line-a\"\n[runtime]\nkeep = 7\n").expect("parse TOML");
-    set_toml_value(&mut document, "runtime.web.auth", "token").expect("set nested value");
-    set_toml_value(&mut document, "runtime.enabled", "true").expect("set Boolean value");
+    let text = "title = \"line-a\"\n[runtime]\nkeep = 7\n";
+    let written = runtime_toml_with_setting(text, "runtime.web.auth", "token").expect("written");
+    let written = runtime_toml_with_setting(&written, "runtime.enabled", "true").expect("written");
+    let document: toml::Value = toml::from_str(&written).expect("parse TOML");
 
     assert_eq!(document["title"].as_str(), Some("line-a"));
     assert_eq!(document["runtime"]["keep"].as_integer(), Some(7));
@@ -152,14 +204,17 @@ fn nested_toml_update_creates_tables_and_preserves_siblings() {
     assert_eq!(document["runtime"]["enabled"].as_bool(), Some(true));
 }
 
+/// A setting whose path passes through a value is refused, and a name without a table too. Wrong
+/// behaviour caught: the value replaced by a table, or a key written outside every table.
 #[test]
 fn nested_toml_update_rejects_traversing_a_scalar() {
-    let mut document: toml::Value =
-        toml::from_str("runtime = \"not-a-table\"\n").expect("parse TOML");
-    let error = set_toml_value(&mut document, "runtime.web.auth", "token")
+    let text = "runtime = \"not-a-table\"\n";
+    let error = runtime_toml_with_setting(text, "runtime.web.auth", "token")
         .expect_err("scalar traversal must fail");
-    assert!(error.to_string().contains("invalid toml path"));
-    assert_eq!(document["runtime"].as_str(), Some("not-a-table"));
+    assert!(error.to_string().contains("holds no table"), "{error}");
+    let error =
+        runtime_toml_with_setting(text, "name", "Line2").expect_err("a key without a table");
+    assert!(error.to_string().contains("invalid toml path"), "{error}");
 }
 
 #[test]

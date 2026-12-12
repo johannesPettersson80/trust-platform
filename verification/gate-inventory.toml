@@ -1825,6 +1825,28 @@ rationale = "Required PR job builds each chip's firmware from the change and che
 
 [[surfaces]]
 schema_version = 1
+id = "GATE_JOB_CI_ARMV7_EMULATED"
+discovery_id = "DISC_AC7BDEA09082BCC3929D"
+source_kind = "github_workflow_job"
+path = ".github/workflows/ci.yml"
+name = "CI / armv7-emulated"
+command = "workflow job .github/workflows/ci.yml#armv7-emulated"
+variant = "Linux ARMv7 Clippy, kernel tests, CPU check and runtime vertical under QEMU's Cortex-A8"
+command_role = "entrypoint"
+disposition = "assigned"
+suite_ids = ["pr"]
+owner = "trust-runtime"
+duration_class = "medium"
+environment = "github_ubuntu"
+artifact_kind = "ci_artifact"
+artifact_paths = ["gate-armv7-emulated"]
+artifact_retention = "repository_default"
+enforcement = "required"
+required_env = []
+rationale = "Required PR job gives Linux ARMv7 the emulated CI of specification 24: GitHub has no ARMv7 runner, so the kernel and the runtime, built for armv7-unknown-linux-gnueabihf, run their tests under QEMU's user emulation of the Cortex-A8."
+
+[[surfaces]]
+schema_version = 1
 id = "GATE_JOB_RELEASE_TOOLCHAIN_BUNDLE"
 discovery_id = "DISC_4B755BB541782AB0627C"
 source_kind = "github_workflow_job"

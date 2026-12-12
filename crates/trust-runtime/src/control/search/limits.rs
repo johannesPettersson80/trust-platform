@@ -7,12 +7,18 @@ pub(super) fn available() -> bool {
 }
 #[cfg(target_os = "linux")]
 pub(super) fn apply() -> Result<u64, String> {
-    use nix::sys::resource::{getrlimit, setrlimit, Resource};
+    use nix::sys::resource::{getrlimit, rlim_t, setrlimit, Resource};
     let (_, hard) = getrlimit(Resource::RLIMIT_AS).map_err(|e| e.to_string())?;
-    let limit = hard.min(LIMIT as u64);
+    // `rlim_t` is 32 bits wide on 32-bit Linux, such as ARMv7's, and 1 GiB fits it.
+    let limit = hard.min(rlim_t::try_from(LIMIT).map_err(|e| e.to_string())?);
     setrlimit(Resource::RLIMIT_AS, limit, limit)
         .map_err(|e| format!("worker memory limit unavailable: {e}"))?;
     let (actual, _) = getrlimit(Resource::RLIMIT_AS).map_err(|e| e.to_string())?;
+    #[allow(
+        clippy::useless_conversion,
+        reason = "`rlim_t` is `u32` on 32-bit Linux"
+    )]
+    let actual = u64::from(actual);
     Ok(actual)
 }
 #[cfg(not(target_os = "linux"))]

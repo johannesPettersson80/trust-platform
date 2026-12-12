@@ -4,7 +4,9 @@
 surfaces, and participates in discovery, mesh, and runtime-cloud workflows.
 
 Unknown fields are rejected. The file is validated by the same schema path used
-by `trust-runtime validate`, the browser IDE, and runtime startup.
+by `trust-runtime validate`, the browser IDE, and runtime startup. In VS Code,
+the open file shows what the runtime refuses in it as an error while you type
+([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 This is the main reference for runtime retain policy, watchdog settings, and
 runtime fault policy.
@@ -394,7 +396,8 @@ endpoint; it does not look for other meshes on the network, and `[runtime.discov
 mesh. A `subscribe` entry `"<peer>:<path>"` names a peer of the runtime's own site by its resource
 name and a peer of another site by `<site>/<resource>`; the runtime's mesh keys are under its own
 `[runtime.cloud] site`. A mesh that listens on a network address accepts every runtime that connects to it unless
-`auth_token` is set.
+`auth_token` is set. Set it to a long random secret of your own, the same on every runtime of the mesh; the examples
+ship none.
 
 Validation constraints:
 
@@ -871,6 +874,18 @@ Validation constraints:
 
 A malformed entry is refused when `runtime.toml` is read, with the list, the entry and what to
 write instead.
+
+An Admin can change either list while the program runs, without a restart:
+
+```bash
+trust-runtime ctl --project ./my-plc config-set sockets.connect '["10.0.0.5:44818", "10.0.1.0/24:102"]'
+```
+
+- The value is the whole list, as this file writes it, and a malformed entry refuses the change.
+- Each block's next attempt reads the new list, and an open connection stays open.
+- `config-set` does not write `runtime.toml`: the next start, or a restart of the stopped
+  program, reads this file's lists again.
+- `config-get` shows the lists in use.
 
 ## Validation Workflow
 

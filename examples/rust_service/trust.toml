@@ -1,5 +1,7 @@
+## trust.toml: the project's Rust settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/
 # The project's service (specification 48 §13): the price service, which runs beside the runtime. It
 # names no endpoint, so it connects to the one the project's running runtime publishes.
+## The project's services, one `[services.<name>]` each, whose name is an identifier.
 [services.price]
 package = "price-service"            # the Cargo package in price-service/
 credentials = "secrets/price.token"  # its service token, never in version control

@@ -237,6 +237,7 @@ fn control_test_state_with_status_reports(
                 | ResourceCommand::Pause
                 | ResourceCommand::Resume
                 | ResourceCommand::UpdateSchedulerPolicies(_)
+                | ResourceCommand::UpdateSocketAllowList { .. }
                 | ResourceCommand::UpdateIoSafeState(_) => {}
             }
         }

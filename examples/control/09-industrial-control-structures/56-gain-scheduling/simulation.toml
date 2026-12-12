@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -9,6 +11,7 @@ plant_step_ms = 1000
 # Six identical gravity tanks of Lesson 45 (A = 0.5 m², c = 0.020 m^(5/2)/s): fixed and scheduled PI at 0.09, 0.25 and 0.49 m,
 # each starting at rest with its holding inflow c·√h0. Inputs: inflows in m³/s; outputs: levels in m, read within ±0.0005 m.
 
+## The simulated plants.
 [[plants]]
 id = "low-fixed-tank"
 model = "gravity_tank"
@@ -17,10 +20,12 @@ feedback_targets = ["%IL0"]
 initial_state = [0.09]
 initial_input = [0.006]
 
+## The parameters of the plant's model.
 [plants.parameters]
 area_m2 = 0.5
 outflow_coefficient_m2_sqrt_m_per_s = 0.02
 
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "low-fixed-level-noise"
 target = "measurement"

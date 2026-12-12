@@ -7,10 +7,13 @@ It is also the only maintained source for projects bundled by the VS Code
 projects; the extension build generates `editors/vscode/media/examples/` from
 this directory. Do not edit the generated package copy.
 
-Bundled projects use the explicit non-secret token `trust-example-token` so
-their runtime configurations validate and run locally. Replace it with a
-deployment-managed credential before exposing a runtime beyond the example
-environment.
+The examples commit no token. Their runtime configurations use each
+platform's default control endpoint, which needs none, and leave the mesh's
+`auth_token` out. Set a token of your own before you turn on what needs one: a
+`tcp://` control endpoint, the web's token authentication, or a mesh that
+listens on a network address, which otherwise accepts every runtime that
+reaches it (see the
+[runtime.toml reference](https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/)).
 
 The canonical public navigation is the docs-site examples section:
 
@@ -143,6 +146,16 @@ trust-runtime build --project examples/siemens_scl_v1 --sources src
 trust-runtime build --project examples/mitsubishi_gxworks3_v1 --sources src
 trust-runtime build --project examples/vendor_library_stubs --sources src --sources vendor/siemens
 ```
+
+The lines that begin with `##` in the examples' configuration files come from the descriptions that the hover
+shows (specification 25 §12.5), and a test of `trust-lsp` fails while they differ. After adding an example or changing
+a description, write them with:
+
+```bash
+TRUST_WRITE_EXAMPLE_CONFIG_COMMENTS=1 cargo test -p trust-lsp --lib -- config_documents::comments
+```
+
+Write your own comments with a single `#`: the test rewrites every line that begins with `##`.
 
 Tutorial regression checks:
 

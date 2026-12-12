@@ -1,7 +1,10 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
+## The project's sources and library folders.
 [project]
 name = "plcopen-xml-st-complete"
 include_paths = ["src"]
 vendor_profile = "codesys"
 
+## The running runtime that the editor reads values from.
 [runtime]
 cycle_ms = 100

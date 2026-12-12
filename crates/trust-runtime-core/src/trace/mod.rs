@@ -305,6 +305,9 @@ pub enum ChangeSource {
     ProtocolServer = 6,
     /// A plant of the simulation.
     Plant = 7,
+    /// A link: the runtime's own writes into the Comm library's blocks and the buffers they name
+    /// (specification 49 §11).
+    Link = 8,
 }
 
 impl ChangeSource {
@@ -317,12 +320,13 @@ impl ChangeSource {
             5 => Self::Mesh,
             6 => Self::ProtocolServer,
             7 => Self::Plant,
+            8 => Self::Link,
             _ => return None,
         })
     }
 }
 
-/// What a change changed (Appendix C, C.6, kinds 1 to 7).
+/// What a change changed (Appendix C, C.6, kinds 1 to 8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeKind {
     /// A variable's write (kind 1): its value's bytes at the declared size.
@@ -394,6 +398,18 @@ pub enum ChangeKind {
         /// Each reading of the wall clock the call made, in order: the UTC time in milliseconds,
         /// as `CURRENT_DT` encodes it.
         readings: Vec<i64>,
+    },
+    /// A write of part of a variable (kind 8, specification 49 §11): bytes written from an offset
+    /// within the variable, the rest of which stays as it is.
+    PartWrite {
+        /// The variable's path.
+        path: String,
+        /// Its type's name.
+        type_name: String,
+        /// The offset within the variable of the first byte written.
+        offset: u32,
+        /// The bytes written.
+        bytes: Vec<u8>,
     },
 }
 

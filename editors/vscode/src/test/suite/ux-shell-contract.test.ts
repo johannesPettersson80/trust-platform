@@ -924,20 +924,18 @@ suite("Phase 5b — examples manifest + bundle (v5 shell)", () => {
           continue;
         }
         const text = fs.readFileSync(full, "utf8");
-        const withoutReservedExampleToken = text
-          .replace(/auth_token\s*=\s*"trust-example-token"/g, "")
-          .replace(/password\s*=\s*"([^"]+)"/g, (line, hash: string) => (isPublicHmiDemoHash(hash) ? "" : line));
-        if (/(auth_token|password|secret|api[_-]?key)\s*[:=]\s*["']?[^"'\s]/i.test(withoutReservedExampleToken)) {
+        // The examples commit no token (specification 11, 6.8.0a): only the public HMI demo
+        // passwords are allowed.
+        const withoutPublicDemoPasswords = text.replace(/password\s*=\s*"([^"]+)"/g, (line, hash: string) =>
+          isPublicHmiDemoHash(hash) ? "" : line,
+        );
+        if (/(auth_token|password|secret|api[_-]?key)\s*[:=]\s*["']?[^"'\s]/i.test(withoutPublicDemoPasswords)) {
           offenders.push(full);
         }
       }
     };
     walk(EXAMPLES_DIR);
-    assert.deepStrictEqual(
-      offenders,
-      [],
-      "example fixtures may contain only the reserved token and verified public HMI demo passwords",
-    );
+    assert.deepStrictEqual(offenders, [], "example fixtures may contain only verified public HMI demo passwords");
   });
 });
 

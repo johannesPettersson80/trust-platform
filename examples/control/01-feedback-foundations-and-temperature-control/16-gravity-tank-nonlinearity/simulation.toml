@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -6,6 +8,7 @@ max_plant_substeps_per_cycle = 100
 plant_trace_capacity = 2000
 plant_step_ms = 1000
 
+## The simulated plants.
 [[plants]]
 id = "gravity-drained-tank"
 model = "gravity_tank"
@@ -13,11 +16,13 @@ command_sources = ["%QL0"]
 feedback_targets = ["%IL0"]
 initial_state = [0.25]
 
+## The parameters of the plant's model.
 [plants.parameters]
 area_m2 = 0.5
 outflow_coefficient_m2_sqrt_m_per_s = 0.02
 
 # The level sensor reads within ±0.0005 m.
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "level-noise"
 target = "measurement"

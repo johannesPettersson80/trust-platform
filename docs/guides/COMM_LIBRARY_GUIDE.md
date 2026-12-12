@@ -151,7 +151,9 @@ connect = ["10.0.1.7:4001", "10.0.2.0/24:502", "plc7.plant.local:48898"]
 ```
 
 A block whose `Host` and `Port` the list does not allow fails with `NotAllowed`, and its
-`LastError` names the entry to add.
+`LastError` names the entry to add. An Admin can change the list while the program runs, with
+`ctl config-set sockets.connect` and the whole list, as the `runtime.toml` reference shows under
+`[runtime.sockets]`; the block's next attempt reads it.
 
 | Member | Kind | Meaning |
 | --- | --- | --- |
@@ -180,6 +182,8 @@ How the block works:
   `RxBuffer` at the start of a scan, and only once the program has called the block since the
   last write, so no byte is written over before the program has seen it. A block the program does
   not call keeps its connection, and the bytes that arrive wait.
+- A port nothing listens on gives `Refused`. Windows reports that refusal only after about 2 s,
+  because it tries again itself, so on Windows a `Timeout` shorter than that gives `NoAnswer`.
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.

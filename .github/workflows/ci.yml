@@ -641,6 +641,72 @@ jobs:
           name: gate-test-${{ matrix.os }}
           path: gate-artifacts/test-${{ matrix.os }}.txt
 
+  armv7-emulated:
+    name: Linux ARMv7 (emulated)
+    runs-on: ubuntu-latest
+    # Linux ARMv7 has emulated CI (specification 24): GitHub has no ARMv7 runner, so the kernel and
+    # the runtime, built for armv7-unknown-linux-gnueabihf, run their tests under QEMU's user
+    # emulation of the platform's baseline CPU, the Cortex-A8 (specification 44 §4.4). QEMU's own
+    # default CPU has the integer divide instructions that the Cortex-A8 lacks, and would hide a
+    # break of the baseline. The emulated runtime compiles each test's program with the toolchain's
+    # rustc, which runs on the runner's own CPU, as QEMU hands a program of the runner to its
+    # kernel, into an ARMv7 module that the runtime then runs, as on the device. armv7_cpu_check
+    # starts the runtime on a Cortex-A9 without NEON, whose VFP has 16 double-precision registers,
+    # and on the Cortex-A8.
+    env:
+      RUSTFLAGS: -Dwarnings
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER: qemu-arm -cpu cortex-a8
+      CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+      CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++
+      AR_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-ar
+      # QEMU's sysroot, the ARMv7 C library that the runtime links, and the qemu-arm that
+      # armv7_cpu_check starts.
+      QEMU_LD_PREFIX: /usr/arm-linux-gnueabihf
+      TRUST_QEMU_ARM: /usr/bin/qemu-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy, rustfmt, rust-src
+          targets: armv7-unknown-linux-gnueabihf
+      # No Rust cache: the repository's caches fill GitHub's 10 GiB (9.8 GiB on 11 December 2026),
+      # and one more would push the Test and Clippy jobs' caches out. This job's cold build runs
+      # beside the longer Test jobs.
+      - name: Install the ARMv7 cross compiler and QEMU
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci_apt_install.sh"
+          gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+      # Clippy, with warnings denied, on the code that compiles only for 32-bit ARM, which the Linux
+      # Clippy job never compiles (specification 22, CI reliability).
+      - name: Lint the kernel and the runtime for ARMv7
+        run: |
+          cargo clippy --locked --target armv7-unknown-linux-gnueabihf -p trust-plc-abi --features host --all-targets -- -D warnings
+          cargo clippy --locked --target armv7-unknown-linux-gnueabihf -p trust-runtime --lib --bin trust-runtime --test armv7_cpu_check -- -D warnings
+      - name: Toolchain for compiled programs, ARMv7 module target (specification 44 §4.6)
+        run: |
+          folder="${RUNNER_TEMP}/trust-toolchain"
+          bash scripts/native/build_toolchain_libraries.sh "${folder}" armv7-unknown-linux-gnueabihf
+          echo "TRUST_TOOLCHAIN=${folder}" >> "${GITHUB_ENV}"
+      - name: Test the kernel on the Cortex-A8
+        run: cargo test --locked --target armv7-unknown-linux-gnueabihf -p trust-plc-abi --features host
+      - name: Test the runtime on the Cortex-A8
+        run: >-
+          cargo test --locked --target armv7-unknown-linux-gnueabihf -p trust-runtime
+          --test armv7_cpu_check --test api_smoke --test debug_control --test complete_program
+          --test runtime_reliability
+      - name: Mark gate success
+        if: ${{ success() }}
+        run: |
+          mkdir -p gate-artifacts
+          echo "job=armv7-emulated result=success" > gate-artifacts/armv7-emulated.txt
+      - name: Upload gate marker
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: gate-armv7-emulated
+          path: gate-artifacts/armv7-emulated.txt
+
   conformance:
     name: Conformance
     runs-on: ubuntu-latest
@@ -1275,7 +1341,7 @@ jobs:
   release-gate-report:
     name: Release Gate Report
     runs-on: ubuntu-latest
-    needs: [portable-core, firmware, fmt, clippy, test, conformance, architecture-safety, msrv, docs, browser-analysis, vscode-extension, hmi-screen-tests, editor-expansion, mp001-parity, supply-chain, version-release-guard]
+    needs: [portable-core, firmware, fmt, clippy, test, armv7-emulated, conformance, architecture-safety, msrv, docs, browser-analysis, vscode-extension, hmi-screen-tests, editor-expansion, mp001-parity, supply-chain, version-release-guard]
     if: ${{ always() }}
     steps:
       - uses: actions/checkout@v7
@@ -1297,6 +1363,7 @@ jobs:
           NEED_FMT: ${{ needs.fmt.result }}
           NEED_CLIPPY: ${{ needs.clippy.result }}
           NEED_TEST: ${{ needs.test.result }}
+          NEED_ARMV7_EMULATED: ${{ needs['armv7-emulated'].result }}
           NEED_CONFORMANCE: ${{ needs.conformance.result }}
           NEED_ARCHITECTURE_SAFETY: ${{ needs['architecture-safety'].result }}
           NEED_MSRV: ${{ needs.msrv.result }}
@@ -1321,6 +1388,7 @@ jobs:
             --required-gate gate-test-ubuntu-latest \
             --required-gate gate-test-macos-latest \
             --required-gate gate-test-windows-latest \
+            --required-gate gate-armv7-emulated \
             --required-gate gate-conformance \
             --required-gate gate-architecture-safety \
             --required-gate gate-msrv \
@@ -1337,6 +1405,7 @@ jobs:
             --job-status "firmware=${NEED_FIRMWARE}" \
             --job-status "clippy=${NEED_CLIPPY}" \
             --job-status "test=${NEED_TEST}" \
+            --job-status "armv7-emulated=${NEED_ARMV7_EMULATED}" \
             --job-status "conformance=${NEED_CONFORMANCE}" \
             --job-status "architecture-safety=${NEED_ARCHITECTURE_SAFETY}" \
             --job-status "msrv=${NEED_MSRV}" \

@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -10,6 +12,7 @@ plant_step_ms = 100
 # second toward the position it is given; the program decides that position (command path and friction).
 
 # Valve with a command deadband in its positioner: the stem follows the accepted target.
+## The simulated plants.
 [[plants]]
 id = "deadband-valve"
 model = "piecewise_linear"
@@ -18,10 +21,12 @@ feedback_targets = ["%IL0"]
 actuator_feedback_targets = [{ address = "%IL16" }]
 initial_input = [75.0]
 
+## The parameters of the plant's model.
 [plants.parameters]
 input_points = [0.000000, 5.000000, 10.000000, 15.000000, 20.000000, 25.000000, 30.000000, 35.000000, 40.000000, 45.000000, 50.000000, 55.000000, 60.000000, 65.000000, 70.000000, 75.000000, 80.000000, 85.000000, 90.000000, 95.000000, 100.000000]
 output_points = [0.000000, 0.100000, 0.200000, 0.300000, 0.400000, 0.500000, 0.600000, 0.700000, 0.800000, 0.900000, 1.000000, 1.100000, 1.200000, 1.300000, 1.400000, 1.500000, 1.600000, 1.700000, 1.800000, 1.900000, 2.000000]
 
+## The actuator between the command and the model's input, for a plant with one command.
 [plants.actuator]
 minimum = 0.0
 maximum = 100.0
@@ -29,6 +34,7 @@ rate_up_per_s = 0.5
 rate_down_per_s = 0.5
 initial_applied = 75.0
 
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "deadband-valve-noise"
 target = "measurement"

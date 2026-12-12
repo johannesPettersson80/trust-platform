@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -11,6 +13,7 @@ plant_step_ms = 100
 # at rest at 30 °C with both heaters at 50 %, where Control Studio's decoupled controllers start inside 0–100 %.
 # Inputs: heater commands in % (0–100); outputs: both temperatures, read exactly.
 
+## The simulated plants.
 [[plants]]
 id = "coupled-vessels"
 model = "state_space"
@@ -21,6 +24,7 @@ initial_input = [50.0, 50.0]
 output_offset = [20.0, 20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 50.0 }, { minimum = 0.0, maximum = 100.0, initial_applied = 50.0 }]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.36, 0.16], [0.16, -0.36]]
 b = [[0.04, 0.0], [0.0, 0.04]]

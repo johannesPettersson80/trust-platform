@@ -52,7 +52,7 @@ REQUIRED_EVIDENCE_ASSETS = {
     "conformance-status.md",
 }
 # Every platform the Release workflow packages a VS Code extension for.
-MARKETPLACE_TARGETS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64")
+MARKETPLACE_TARGETS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-armhf", "linux-x64", "win32-x64")
 # The Marketplace lists a published version after a delay; an hour leaves room for a slow one.
 DEFAULT_MARKETPLACE_WAIT_SECONDS = 60 * 60
 MARKETPLACE_QUERY_URL = "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery"

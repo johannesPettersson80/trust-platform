@@ -281,7 +281,11 @@ fn validate_opcua_client_value(
     Ok(())
 }
 
-fn opcua_client_global_storage_name(point_var: &str) -> &str {
+/// The name of the global that an OPC UA client point's `var` binds: the text without a leading
+/// `global.`, which the client accepts in any case, so that the editor reads the name as the
+/// client does (specification 25 §12.6).
+#[must_use]
+pub fn opcua_client_global_storage_name(point_var: &str) -> &str {
     point_var
         .split_once('.')
         .filter(|(prefix, name)| prefix.eq_ignore_ascii_case("global") && !name.is_empty())

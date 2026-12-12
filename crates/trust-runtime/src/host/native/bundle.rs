@@ -74,18 +74,79 @@ pub struct ManifestFile {
     pub executable: bool,
 }
 
+/// A platform the release builds tools for (§4.6).
+struct Platform {
+    /// Its operating system as Rust names it (`std::env::consts::OS`).
+    os: &'static str,
+    /// Its CPU as Rust names it (`std::env::consts::ARCH`).
+    arch: &'static str,
+    /// The release's name of it, which its assets carry.
+    name: &'static str,
+    /// The host of the compiler that its bundle carries, rustup's toolchain for the platform, as
+    /// `rustc -vV` names it.
+    compiler_host: &'static str,
+}
+
+/// The platforms the release builds tools for. Rust names every 32-bit ARM CPU `arm`; the
+/// release's tools for 32-bit ARM Linux, `linux-armhf`, are built for ARMv7 with hardware floating
+/// point (specification 24), so no other runs them.
+static PLATFORMS: [Platform; 6] = [
+    Platform {
+        os: "linux",
+        arch: "x86_64",
+        name: "linux-x64",
+        compiler_host: "x86_64-unknown-linux-gnu",
+    },
+    Platform {
+        os: "linux",
+        arch: "aarch64",
+        name: "linux-arm64",
+        compiler_host: "aarch64-unknown-linux-gnu",
+    },
+    Platform {
+        os: "linux",
+        arch: "arm",
+        name: "linux-armhf",
+        compiler_host: "armv7-unknown-linux-gnueabihf",
+    },
+    Platform {
+        os: "macos",
+        arch: "x86_64",
+        name: "darwin-x64",
+        compiler_host: "x86_64-apple-darwin",
+    },
+    Platform {
+        os: "macos",
+        arch: "aarch64",
+        name: "darwin-arm64",
+        compiler_host: "aarch64-apple-darwin",
+    },
+    Platform {
+        os: "windows",
+        arch: "x86_64",
+        name: "win32-x64",
+        compiler_host: "x86_64-pc-windows-msvc",
+    },
+];
+
 /// The platform of this computer as the release names it (§4.6), or `None` for one the release
 /// builds no tools for.
 #[must_use]
 pub fn platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("linux-x64"),
-        ("linux", "aarch64") => Some("linux-arm64"),
-        ("macos", "x86_64") => Some("darwin-x64"),
-        ("macos", "aarch64") => Some("darwin-arm64"),
-        ("windows", "x86_64") => Some("win32-x64"),
-        _ => None,
-    }
+    this_platform().map(|platform| platform.name)
+}
+
+/// This computer's platform, or `None` for one the release builds no tools for.
+fn this_platform() -> Option<&'static Platform> {
+    platform_of(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The platform whose operating system and CPU Rust names `os` and `arch`, or `None` for one the
+/// release builds no tools for.
+fn platform_of(os: &str, arch: &str) -> Option<&'static Platform> {
+    PLATFORMS
+        .iter()
+        .find(|platform| platform.os == os && platform.arch == arch)
 }
 
 /// The archive's name of the bundle of `platform`: `trust-toolchain-<platform>.tar.gz`.

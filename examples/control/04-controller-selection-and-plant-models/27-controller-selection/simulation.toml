@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -7,6 +9,7 @@ plant_trace_capacity = 3000
 plant_step_ms = 20
 
 # The heater of Lessons 18–22: water balance with a one-second delivered-power delay.
+## The simulated plants.
 [[plants]]
 id = "heater"
 model = "state_space"
@@ -17,6 +20,7 @@ initial_input = [0.0, 0.0]
 input_offset = [-75.0, 0.0]
 output_offset = [35.0, 35.0]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.2]]
 b = [[0.04, -0.02]]
@@ -24,6 +28,7 @@ c = [[1.0], [1.0]]
 d = [[0.0, 0.0], [0.0, 0.0]]
 input_delays_s = [1.0, 0.0]
 
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "temperature-noise"
 target = "measurement"
