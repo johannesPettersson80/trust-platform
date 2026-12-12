@@ -29,6 +29,11 @@ mod completions;
 mod config_ui;
 #[path = "trust-runtime/conformance.rs"]
 mod conformance;
+// The check of the CPU at the start on 32-bit ARM Linux (specification 44 §4.4); its tests run on
+// every computer.
+#[cfg(any(test, all(target_arch = "arm", target_os = "linux")))]
+#[path = "trust-runtime/cpu.rs"]
+mod cpu;
 #[path = "trust-runtime/ctl.rs"]
 mod ctl;
 #[path = "trust-runtime/deploy.rs"]
@@ -125,6 +130,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn main() -> anyhow::Result<()> {
+    // First: a 32-bit ARM CPU without the registers that truST's code uses ends here, naming them.
+    #[cfg(all(target_arch = "arm", target_os = "linux"))]
+    cpu::require_vfp_d32();
     let raw_args: Vec<String> = std::env::args().collect();
     let ci_mode = raw_args.iter().any(|arg| arg == "--ci");
     // A program that asked for JSON words its own guidance; the command-line tip is for a person (specification 11, 6.8.1d).

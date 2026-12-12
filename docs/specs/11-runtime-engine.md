@@ -3663,8 +3663,14 @@ missing, cannot be read or parsed, or names another process is left alone and is
 request that is refused after the token was withdrawn, for example by a full scheduler queue,
 puts the token back.
 
-The shipped examples (`examples/**/runtime*.toml`) omit `[runtime.control] endpoint` and
-`auth_token`, so each platform uses its default and no example commits a token. An example keeps an
+The shipped examples (`examples/**/runtime*.toml`) and the libraries' examples
+(`libraries/*/examples/**/runtime*.toml`) omit `[runtime.control] endpoint` and `auth_token`, so
+each platform uses its default, and they commit no `auth_token` of any section, the mesh's
+included, nor a placeholder in its place: a project made from an example whose mesh the user turns
+on would otherwise keep a token that every truST user can read, and the mesh would accept every
+runtime that knows it (ten examples shipped `[runtime.mesh] auth_token = "trust-example-token"`
+until 12 December 2026, checklist G588). An example whose instructions have the reader add a token
+says where in a comment, as the Runtime Cloud profiles do. An example keeps an
 explicit Unix socket only where its own instructions tell the reader that socket: its README or
 another Markdown file, or a start script, beside its runtime configuration. `hardware_8do` does so
 for its StateChart editor on a Raspberry Pi. A `trust-lsp.toml` that names the socket is

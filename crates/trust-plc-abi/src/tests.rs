@@ -623,11 +623,30 @@ fn returning(value: u8) -> [u8; 8] {
     code
 }
 
+/// A module whose entry point returns `value`, in this computer's machine code: `mov r0, #value`
+/// and `bx lr` in the ARM (A32) instruction set of a 32-bit ARM CPU.
+#[cfg(all(feature = "host", target_arch = "arm", target_os = "linux"))]
+fn returning(value: u8) -> [u8; 8] {
+    let mut code = [0; 8];
+    code[..4].copy_from_slice(&(0xE3A0_0000_u32 | u32::from(value)).to_le_bytes());
+    code[4..].copy_from_slice(&0xE12F_FF1E_u32.to_le_bytes());
+    code
+}
+
 /// Each module is mapped after the one before it was unmapped, mostly at the same address, and must
 /// run its own instructions. Without the instruction cache's invalidation after the copy, an ARM
-/// CPU can run the instructions of the module before it there (specification 44 §10.3).
+/// CPU can run the instructions of the module before it there (specification 44 §10.3). Under
+/// QEMU's user emulation, which sees each write to code itself, it proves the mapping and the call
+/// of a 32-bit ARM module and that the call of `cacheflush` is taken; a device run proves the caches.
 #[test]
-#[cfg(all(feature = "host", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(
+    feature = "host",
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        all(target_arch = "arm", target_os = "linux")
+    )
+))]
 fn a_module_mapped_where_another_ran_runs_its_own_instructions() {
     let mut cx = context();
     for round in 0..1000_u32 {
