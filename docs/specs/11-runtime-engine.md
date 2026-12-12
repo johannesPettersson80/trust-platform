@@ -4491,7 +4491,15 @@ semantics, or a general performance claim.
 The historian samples the scan's published copy of the program, the copy that the HMI and the
 OPC UA server read (specification 44 NX-14), so an enabled historian records whether or not
 debugging is enabled (`runtime.control.debug_enabled`). It names a program instance's variable
-by its full path, such as `P1.Counter`, and a global by its declared name.
+by its full path, such as `P1.Counter`, and a global by its declared name. A structure, and an
+instance, it records by each of its members, `P1.Recipe.Temp`; an array by each of its elements,
+named by its declared subscripts in brackets and separated by commas, as Structured Text writes
+them (IEC 61131-3 Ed.3 §6.4.4.5.1): `P1.Levels[1]` is the first element of
+`Levels : ARRAY[1..3] OF REAL`, and `P1.Grid[0,2]` an element of `Grid : ARRAY[0..1, 1..2] OF INT`.
+So a trend's history from the historian (specification 39 §5.7), which asks for a binding's path,
+and an alert's `variable` name the element that the program names. Until 12 December 2026 the
+historian numbered an array's elements from 0 whatever their declared bounds, so `P1.Levels[0]`
+was the first element; samples recorded before keep that name.
 
 An enabled historian in `all` mode records the reviewed global BOOL, integer,
 floating-point, and string values with their runtime types. An accepted capture
@@ -4501,7 +4509,10 @@ after that boundary records the current snapshot. Queries for the reviewed
 paths return the recorded values in capture order.
 
 In `allowlist` mode, exact configured names and the reviewed `retain.*` prefix
-are recorded; unmatched globals are absent. A file-backed historian reloads
+are recorded; unmatched globals are absent. An `include` entry records the name
+that it equals, as well as each name that it matches as a glob pattern (`*`, `?`,
+`[...]`): `P1.Levels[2]` records that element, though as a pattern its `[2]`
+would match only the character `2`. A file-backed historian reloads
 the reviewed persisted sample when a new service instance opens the same
 history path. A relative history path, and a relative alert file, lie in the
 folder of the runtime's files (section 6.8.0a), so a store runtime keeps its

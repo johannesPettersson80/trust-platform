@@ -272,8 +272,9 @@ fn compiled_vat_members(symbol: u32) -> Vec<CompiledVariable> {
 
 /// A compiled program's storage is empty, so its samples come from its variables, under the paths
 /// an interpreted program's samples take: the program instance's variables and the globals by
-/// their declared full names, a structure's members and an array's elements (`.Temp`, `[0]` for
-/// the first element), an instance by its members (`Vat.Timer.Q`), and retained variables by their
+/// their declared full names, a structure's members and an array's elements (`.Temp`, and `[1]` for
+/// the first element of `Steps : ARRAY [1..2] OF INT`, its declared subscript), an instance by its
+/// members (`Vat.Timer.Q`), and retained variables by their
 /// names only, as an interpreted program has no retain bank either; every sample is stamped with
 /// the scan's logical time. Catches a compiled program that records nothing, an instance recorded
 /// by a value or not at all, a `retain.` copy an interpreted program does not record, and a sample
@@ -299,8 +300,8 @@ fn a_compiled_program_records_the_samples_of_an_interpreted_one() {
             ("Vat.RegState", HistorianValue::Integer(1)),
             ("Vat.Count", HistorianValue::Integer(7)),
             ("Vat.Recipe.Temp", HistorianValue::Float(72.5)),
-            ("Vat.Recipe.Steps[0]", HistorianValue::Integer(3)),
-            ("Vat.Recipe.Steps[1]", HistorianValue::Integer(4)),
+            ("Vat.Recipe.Steps[1]", HistorianValue::Integer(3)),
+            ("Vat.Recipe.Steps[2]", HistorianValue::Integer(4)),
             ("Vat.Timer.Q", HistorianValue::Bool(true)),
             ("Speed", HistorianValue::Integer(5)),
             ("Persist", HistorianValue::Bool(true)),
@@ -309,6 +310,73 @@ fn a_compiled_program_records_the_samples_of_an_interpreted_one() {
     assert!(samples
         .iter()
         .all(|sample| sample.timestamp_ms == 4_000 && sample.source_time_ns == 250_000_000));
+}
+
+/// Specification 11, "Runtime historian recording and export contract": an array's elements are
+/// named by their declared subscripts, separated by commas, the rightmost changing fastest (IEC
+/// 61131-3 Ed.3 §6.4.4.5): `Offsets : ARRAY[-1..0] OF INT` holding 7 and 8 gives `Offsets[-1]` = 7
+/// and `Offsets[0]` = 8, and `Grid : ARRAY[0..1, 1..2] OF INT` holding 1, 2, 3, 4 gives
+/// `Grid[0,1]` = 1, `Grid[0,2]` = 2, `Grid[1,1]` = 3 and `Grid[1,2]` = 4. Catches elements numbered
+/// from 0 whatever their bounds, the leftmost subscript changing fastest, and subscripts written
+/// otherwise than Structured Text writes them.
+#[test]
+fn an_arrays_elements_are_named_by_their_declared_subscripts() {
+    let array = |elements: &[i16], dimensions: Vec<(i64, i64)>| {
+        Value::Array(Box::new(ArrayValue::from_canonical_parts(
+            elements.iter().copied().map(Value::Int).collect(),
+            dimensions,
+        )))
+    };
+    let config = basic_config(PathBuf::new());
+    let mut recorded = Vec::new();
+    let offsets = array(&[7, 8], vec![(-1, 0)]);
+    flatten_value("Offsets", &offsets, None, &config, &[], &mut recorded);
+    let grid = array(&[1, 2, 3, 4], vec![(0, 1), (1, 2)]);
+    flatten_value("Grid", &grid, None, &config, &[], &mut recorded);
+    let recorded: Vec<_> = recorded
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![
+            ("Offsets[-1]", HistorianValue::Integer(7)),
+            ("Offsets[0]", HistorianValue::Integer(8)),
+            ("Grid[0,1]", HistorianValue::Integer(1)),
+            ("Grid[0,2]", HistorianValue::Integer(2)),
+            ("Grid[1,1]", HistorianValue::Integer(3)),
+            ("Grid[1,2]", HistorianValue::Integer(4)),
+        ]
+    );
+}
+
+/// Specification 11: an `include` entry records the name that it equals, so `Vat.Recipe.Steps[2]`
+/// records the second element of `Steps : ARRAY [1..2] OF INT`, 4, and nothing else, though as a
+/// glob pattern its `[2]` matches only the character `2`. Catches an element that an allowlist
+/// cannot name.
+#[test]
+fn an_include_entry_records_the_element_that_it_names() {
+    let mut config = basic_config(PathBuf::new());
+    config.mode = RecordingMode::Allowlist;
+    config.include = vec![SmolStr::new("Vat.Recipe.Steps[2]")];
+    let patterns = compile_patterns(&config.include).expect("patterns");
+    let samples = compiled_samples(
+        &compiled_vat(),
+        &compiled_vat_value,
+        &compiled_vat_members,
+        PlcDuration::from_millis(250),
+        &config,
+        &patterns,
+        4_000,
+    );
+    let recorded: Vec<_> = samples
+        .iter()
+        .map(|sample| (sample.variable.as_str(), sample.value.clone()))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![("Vat.Recipe.Steps[2]", HistorianValue::Integer(4))]
+    );
 }
 
 /// In allowlist mode a compiled program records the paths the configured names match, as an
