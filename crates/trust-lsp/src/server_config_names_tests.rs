@@ -1,6 +1,7 @@
 //! Specification 25 §12.6: a configuration file's name of a variable of the program shows the
-//! hover of the variable's declaration and goes to it, as its setting names a variable. Each
-//! expected place is the declaration in the sources below, found by hand.
+//! hover of the variable's declaration and goes to it, as its setting names a variable, and is
+//! underlined where it names none (`underline`). Each expected place is the declaration in the
+//! sources below, found by hand.
 
 use std::fs;
 use std::path::PathBuf;
@@ -18,6 +19,10 @@ VAR
     Mode : INT;
     Tank : TankData;
     Levels : ARRAY[1..3] OF REAL;
+    P101 : Pump;
+END_VAR
+VAR_TEMP
+    Scratch : INT;
 END_VAR
 END_PROGRAM
 ";
@@ -44,6 +49,12 @@ TYPE
         Level : REAL;
     END_STRUCT;
 END_TYPE
+
+FUNCTION_BLOCK Pump
+VAR_OUTPUT
+    Running : BOOL;
+END_VAR
+END_FUNCTION_BLOCK
 ";
 
 const CONFIGURATION: &str = "\
@@ -119,24 +130,44 @@ symbol = \"GVL.Pressure\"
 var = \"Utility.Pressure\"
 ";
 
+/// The project's sources, each with its file's name.
+const SOURCES: [(&str, &str); 5] = [
+    ("src/Main.st", MAIN),
+    ("src/Standby.st", STANDBY),
+    ("src/Utility.st", UTILITY),
+    ("src/Types.st", TYPES),
+    ("src/Configuration.st", CONFIGURATION),
+];
+
 /// A server whose project's sources and configuration files are open, with the URI of each file
 /// by its name.
 async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
     let server = StLanguageServer::new(test_client());
     server.state.mark_index_first_pass_done();
+    let configs = [
+        ("runtime.toml", RUNTIME_TOML),
+        ("io.toml", IO_TOML),
+        ("opcua_client.toml", OPCUA_CLIENT_TOML),
+        ("ads.toml", ADS_TOML),
+    ];
+    let uri_of = open_project(&server, &SOURCES, &configs).await;
+    (server, uri_of)
+}
+
+/// Writes the sources `sources` and configuration files `configs`, each with its file's name, into
+/// a new project folder and opens them on `server`, the sources first, and gives the URI of each
+/// file by its name.
+async fn open_project(
+    server: &StLanguageServer,
+    sources: &[(&str, &str)],
+    configs: &[(&str, &str)],
+) -> impl Fn(&str) -> Url + use<> {
     let folder = trust_test_support::unique_temp_path("config-names");
     fs::create_dir_all(folder.join("src")).expect("the project folder");
-    let files = [
-        ("src/Main.st", "structured-text", MAIN),
-        ("src/Standby.st", "structured-text", STANDBY),
-        ("src/Utility.st", "structured-text", UTILITY),
-        ("src/Types.st", "structured-text", TYPES),
-        ("src/Configuration.st", "structured-text", CONFIGURATION),
-        ("runtime.toml", "toml", RUNTIME_TOML),
-        ("io.toml", "toml", IO_TOML),
-        ("opcua_client.toml", "toml", OPCUA_CLIENT_TOML),
-        ("ads.toml", "toml", ADS_TOML),
-    ];
+    let files = sources
+        .iter()
+        .map(|(name, text)| (*name, "structured-text", *text))
+        .chain(configs.iter().map(|(name, text)| (*name, "toml", *text)));
     let uri_of = {
         let folder = folder.clone();
         move |name: &str| Url::from_file_path(folder.join(name)).expect("a file URI")
@@ -154,7 +185,7 @@ async fn project() -> (StLanguageServer, impl Fn(&str) -> Url) {
             })
             .await;
     }
-    (server, uri_of)
+    uri_of
 }
 
 /// The position of the first byte of `name` in the first place that `marker` starts in `text`.
@@ -474,3 +505,6 @@ async fn the_examples_names_go_to_their_declarations() {
         }
     }
 }
+
+#[path = "server_config_name_underline_tests.rs"]
+mod underline;
