@@ -7,9 +7,8 @@
 use std::path::Path;
 
 use super::{
-    cargo_build, crate_build, front, front_of, generate_source_with_conversions, init, model,
-    recursion, rust_pous, service_table, write_layer_one, NativeError, Options, RustDiagnostic,
-    Toolchain,
+    cargo_build, crate_build, front, front_of, generate_source_with_conversions, init, prepare,
+    rust_pous, service_table, write_layer_one, NativeError, Options, RustDiagnostic, Toolchain,
 };
 use crate::harness::SourceFile;
 use crate::stdlib::conversions::ConversionProfile;
@@ -43,17 +42,17 @@ pub fn check_project(
         } else {
             let front = front::Front::analyze(sources, &[], conversions)?;
             init::check_declared_conversions(&front, conversions)?;
-            let ids = front.statement_ids();
-            let registry = front.lowered.builder.registry().clone();
-            let mut model =
-                model::Model::new(&front.lowered, registry, &[], &front.direct_addresses()?)?;
-            model.conversions = conversions;
-            let generated =
-                recursion::generate(&front, &mut model, &ids, options.target, options.hooks)?;
-            service_table::check_against_program(
+            let mut prepared = prepare::generate(
                 &front,
-                &mut model,
-                &generated,
+                &[],
+                conversions,
+                prepare::Generation::for_target(options.target),
+                options.hooks,
+            )?;
+            service_table::check_against_program(
+                prepared.front,
+                &mut prepared.model,
+                &prepared.generated,
                 options.target,
                 &services,
             )?;
@@ -66,17 +65,19 @@ pub fn check_project(
         NativeError::Compile(format!("lock the build of {}: {error}", project.display()))
     })?;
     let front = front_of(sources, &[], conversions, Some(&crate_build.krate))?;
-    let ids = front.statement_ids();
-    let registry = front.lowered.builder.registry().clone();
-    let mut model = model::Model::new(&front.lowered, registry, &[], &front.direct_addresses()?)?;
-    model.conversions = conversions;
-    let generated = recursion::generate(&front, &mut model, &ids, options.target, options.hooks)?;
+    let mut prepared = prepare::generate(
+        &front,
+        &[],
+        conversions,
+        prepare::Generation::for_target(options.target),
+        options.hooks,
+    )?;
     write_layer_one(
         &front,
         &[],
         conversions,
         options,
-        &generated,
+        &prepared.generated,
         Some(&crate_build.project),
     )?;
     let toolchain = toolchain().map_err(|error| {
@@ -87,16 +88,16 @@ pub fn check_project(
     })?;
     let warnings = cargo_build::check(
         &toolchain,
-        &generated.source,
+        &prepared.generated.source,
         options.target,
         work,
         &crate_build.project,
     )?;
     // The services' paths after the crate, as the build checks them once the module is compiled.
     service_table::check_against_program(
-        &front,
-        &mut model,
-        &generated,
+        prepared.front,
+        &mut prepared.model,
+        &prepared.generated,
         options.target,
         &services,
     )?;

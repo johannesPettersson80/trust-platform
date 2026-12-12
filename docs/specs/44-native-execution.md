@@ -181,6 +181,24 @@ The build's steps and their outputs:
 6. **Record.** The deployment record of specification 34 §5.1.1 is written, naming the image's
    hash (§10.1).
 
+### 3.1 Shared program generation
+
+The compiler prepares the checked declarations, statement identifiers, layout, generated
+entries and initial values before linking. Programs and task bindings keep their declaration
+order (IEC 61131-3 §6.8.2, Table 62). The same preparation serves a project written entirely in
+Structured Text and a project with Rust POUs (specification 48 §9). Preparation preserves the
+project's conversion profile, direct addresses, test instances, recursion checks and debug setting.
+Computing the starting bytes (§7.4) precedes linking. In a native build, layer-one generation and
+the Rust budget checks still precede computing those bytes.
+
+The generator takes the calling convention (§8.3) and the need for the freestanding memory
+functions (§4.5) from the output it is preparing. The same convention applies to program,
+lifecycle and tool entries. The computer targets link `trust-plc-mem`. The microcontroller
+targets use their compiler's built-ins. An output that uses WebAssembly has the C calling
+convention and compiler built-ins. It has no CPU image identifier. The native linker, stack
+analysis, image checks, signatures, loader and device admission continue to use only §4.4's
+CPU targets.
+
 ## 4. The build and the toolchain
 
 ### 4.1 Inputs and outputs
