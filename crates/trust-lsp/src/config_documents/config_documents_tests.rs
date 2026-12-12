@@ -8,7 +8,9 @@ use tower_lsp::lsp_types::{
     TextDocumentItem, Url, VersionedTextDocumentIdentifier,
 };
 
-use super::{is_config_document, is_settings_file, registrations, ConfigDocuments};
+use super::{
+    is_checked_by_runtime, is_config_document, is_settings_file, registrations, ConfigDocuments,
+};
 
 const REFERENCE: &str = "[runtime.toml reference](https://johannespettersson80.github.io/\
                          trust-platform/reference/config/runtime-toml/)";
@@ -130,6 +132,65 @@ fn a_configuration_document_is_told_by_its_file_name() {
     assert!(!is_config_document(
         &Url::parse("untitled:Untitled-1").expect("a URI")
     ));
+}
+
+/// A file of the HMI with a configuration file's name, such as the page `hmi/pages/io.toml`, is
+/// none (specification 14 §6.6.12, specification 39 §15.1): the server keeps it apart from the
+/// sources, since the client sends it by its name, and answers nothing for it, in each folder of
+/// the HMI. A configuration file of a library named `hmi`, or directly in a folder of that name,
+/// or in a folder named as one of the HMI's that is not in `hmi`, stays one. Wrong behaviour
+/// caught: the runtime's refusal of an HMI page named `io.toml` shown in Problems, where it shuts
+/// the gates of Start and Debug, the page's headings described or completed as the runtime's
+/// settings, the page read as Structured Text, or a library named `hmi` that loses its settings
+/// file.
+#[test]
+fn a_file_of_the_hmi_with_a_configuration_files_name_is_none() {
+    let documents = ConfigDocuments::default();
+    // As `io.toml`, the runtime refuses the text for `unknown`, `[io]` has its hover, and the empty
+    // line offers the keys of `[io]`.
+    let text = "[io]\ndriver = \"modbus-tcp\"\nunknown = 1\n\n";
+    assert!(opened(&documents, "/io.toml", text));
+    assert!(documents
+        .refusal_diagnostics(&uri("/io.toml"))
+        .is_some_and(|(_, diagnostics)| diagnostics.len() == 1));
+    assert!(documents
+        .hover(&uri("/io.toml"), Position::new(0, 1))
+        .is_some());
+    assert!(documents
+        .completion(&uri("/io.toml"), Position::new(3, 0))
+        .is_some_and(|items| !items.is_empty()));
+    for folder in ["pages", "popups", "pairs", "panels", "symbols", "texts"] {
+        let path = format!("/hmi/{folder}/io.toml");
+        let file = uri(&path);
+        assert!(
+            opened(&documents, &path, text),
+            "{path} is never read as Structured Text"
+        );
+        assert!(is_config_document(&file), "{path}");
+        assert!(!is_checked_by_runtime(&file), "{path}");
+        assert!(documents.refusal_diagnostics(&file).is_none(), "{path}");
+        assert!(
+            documents.hover(&file, Position::new(0, 1)).is_none(),
+            "{path}"
+        );
+        assert!(
+            documents.completion(&file, Position::new(3, 0)).is_none(),
+            "{path}"
+        );
+    }
+    assert!(opened(
+        &documents,
+        "/hmi/texts/trust-lsp.toml",
+        "[project]\n"
+    ));
+    assert!(!is_settings_file(&uri("/hmi/texts/trust-lsp.toml")));
+    assert!(documents
+        .settings_file_text(&uri("/hmi/texts/trust-lsp.toml"))
+        .is_none());
+    assert!(is_settings_file(&uri("/libraries/hmi/trust-lsp.toml")));
+    assert!(is_checked_by_runtime(&uri("/hmi/io.toml")));
+    assert!(is_checked_by_runtime(&uri("/pages/io.toml")));
+    assert!(is_checked_by_runtime(&uri("/hmi/pages/line/io.toml")));
 }
 
 /// The hover of a key gives the key's description, ends with the link to the file's reference
@@ -735,12 +796,15 @@ fn a_source_is_left_to_the_sources() {
 /// `ads.toml`, `opcua_client.toml`, `fleet.toml`, `trust.toml` and settings file, by each of its
 /// three names,
 /// their changes sent as incremental edits (LSP's `TextDocumentSyncKind.Incremental`, 2) as the
-/// sources' are, and hover on them, each under its own registration. Wrong behaviour caught: an
+/// sources' are, and hover and completion on them, completion with the characters that ask for it
+/// (specification 14 §6.6.12: a heading's `[`, a dotted name's `.`, an entry's `=`, a text's `"`
+/// and an inline table's `{` and `,`), each under its own registration. Wrong behaviour caught: an
 /// `io.toml`, a `simulation.toml`, an `ads.toml`, an `opcua_client.toml`, a `fleet.toml` or a
-/// `.trust-lsp.toml` that the client never sends, or a configuration document for which truST also
-/// offers formatting that does nothing, beside another extension's formatter.
+/// `.trust-lsp.toml` that the client never sends, a configuration document for which truST also
+/// offers formatting that does nothing, beside another extension's formatter, or completion that
+/// opens only with Ctrl+Space.
 #[test]
-fn the_server_registers_the_documents_and_their_hover_only() {
+fn the_server_registers_the_documents_their_hover_and_completion_only() {
     let selector = json!([
         { "scheme": "file", "pattern": "**/runtime.toml" },
         { "scheme": "file", "pattern": "**/io.toml" },
@@ -782,6 +846,13 @@ fn the_server_registers_the_documents_and_their_hover_only() {
                 "textDocument/hover",
                 Some(&json!({ "documentSelector": selector }))
             ),
+            (
+                "textDocument/completion",
+                Some(&json!({
+                    "documentSelector": selector,
+                    "triggerCharacters": ["[", ".", "=", "\"", "{", ","]
+                }))
+            ),
         ]
     );
     let ids: FxHashSet<&str> = registrations
@@ -789,4 +860,74 @@ fn the_server_registers_the_documents_and_their_hover_only() {
         .map(|registration| registration.id.as_str())
         .collect();
     assert_eq!(ids.len(), registrations.len());
+}
+
+/// The store gives the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or
+/// `opcua_client.toml`: none where the runtime takes the text, one diagnostic with the code of
+/// Compile's issue where it refuses it, and nothing for another configuration document or for a
+/// file that is not open (specification 14 §6.6.12). Wrong behaviour caught: an error in a file
+/// that the runtime takes, a refusal of a file that the runtime does not check, such as
+/// `simulation.toml`, or an error left after the file closes.
+#[test]
+fn an_open_file_that_the_runtime_checks_gives_its_refusal() {
+    let documents = ConfigDocuments::default();
+    let taken = "[[io.drivers]]\nname = \"loopback\"\n";
+    assert!(opened(&documents, "/io.toml", taken));
+    assert_eq!(
+        documents.refusal_diagnostics(&uri("/io.toml")),
+        Some((taken.to_owned(), Vec::new()))
+    );
+
+    assert!(opened(
+        &documents,
+        "/line/io.toml",
+        "[[io.drivers]]\nname = \"\"\n"
+    ));
+    let (_, diagnostics) = documents
+        .refusal_diagnostics(&uri("/line/io.toml"))
+        .expect("an open io.toml");
+    let found: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Some(tower_lsp::lsp_types::NumberOrString::String(
+                "config.io".into()
+            )),
+            "io.drivers[0].name must not be empty"
+        )]
+    );
+    assert!(documents.close(&uri("/line/io.toml")));
+    assert_eq!(documents.refusal_diagnostics(&uri("/line/io.toml")), None);
+
+    assert!(opened(
+        &documents,
+        "/simulation.toml",
+        "[simulation]\nseed = -1\n"
+    ));
+    assert_eq!(
+        documents.refusal_diagnostics(&uri("/simulation.toml")),
+        None
+    );
+    assert_eq!(documents.refusal_diagnostics(&uri("/runtime.toml")), None);
+
+    for checked in [
+        "/runtime.toml",
+        "/io.toml",
+        "/ads.toml",
+        "/opcua_client.toml",
+    ] {
+        assert!(is_checked_by_runtime(&uri(checked)), "{checked}");
+    }
+    for unchecked in [
+        "/simulation.toml",
+        "/fleet.toml",
+        "/trust.toml",
+        "/trust-lsp.toml",
+        "/main.st",
+    ] {
+        assert!(!is_checked_by_runtime(&uri(unchecked)), "{unchecked}");
+    }
 }

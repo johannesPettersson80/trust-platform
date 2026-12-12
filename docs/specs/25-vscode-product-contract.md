@@ -2863,7 +2863,9 @@ HMI authoring workflows are specified in `docs/specs/39-hmi-builder.md`.
 A truST project keeps its settings in TOML files: `runtime.toml`, `io.toml`,
 `trust-lsp.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml` and
 `trust.toml`, and a fleet root lists its runtimes in `fleet.toml` (§5.1);
-`docs/public/reference/config/` describes them. The extension
+`docs/public/reference/config/` describes them. A file of the HMI with one of
+these names, such as the page `hmi/pages/io.toml`, is none of them
+(specification 14 §6.6.12, specification 39 §15.1). The extension
 makes them easy to read and to edit. (10 December 2026, checklist G587; the
 owner, after opening an example's `runtime.toml`: "how can a user know their
 options? how can they know what the different settings do and what they are
@@ -3012,9 +3014,10 @@ that its easier to read them".)
 - The hover reads the file as it is typed: an unfinished line elsewhere in the
   file does not stop it, and a heading below an array or inline table that is
   not closed yet still heads the settings under it.
-- truST adds nothing else to the file, beyond the links and warnings of
-  `trust-lsp.toml` (specification 14 §6.6.12): another extension's formatting,
-  completion or outline of TOML files works as it does without truST.
+- truST adds nothing else to the file, beyond the errors of §12.3 and the
+  links and warnings of `trust-lsp.toml` (specification 14 §6.6.12): another
+  extension's formatting, completion or outline of TOML files works as it does
+  without truST.
 - The descriptions are those of the program that reads the file, the runtime,
   or for `trust-lsp.toml` the language server and, for the keys that the
   runtime reads when it builds and runs the project, the runtime too: a
@@ -3033,3 +3036,93 @@ that its easier to read them".)
   it takes, list no values; nor does a setting whose values follow a pattern,
   such as an `ads.toml` point's `type`, or that takes values of more than one
   kind, such as `seed`.
+
+### 12.3 Errors while typing
+
+- While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open,
+  VS Code shows what the runtime refuses in it, in the runtime's own words, as
+  an error in the file and in Problems, and updates it as the file is typed
+  (owner, 10 December 2026, checklist G587 D). The check is the one that
+  Compile makes of the file's text (`trust-runtime check`, §6.10), so the
+  error goes when the file passes it. A check that needs more than the file's
+  text, such as whether the program declares the `[resource]` that the file
+  names, comes with Compile and Start.
+- The runtime reports the first thing that it refuses, so one error shows at a
+  time; once it is fixed, the next one, if there is one, shows.
+- The error marks the place that the refusal names:
+  - where the text is not TOML, such as a text without its closing `"`: the
+    place where TOML's reading stops;
+  - a key that the file does not take, such as a misspelt one: the key;
+  - a value of the wrong kind, `cycle_interval_ms = "ten"`: the value;
+  - a setting that a section must give and leaves out: the section's heading;
+  - a value that the runtime refuses: the setting that its message names, as
+    the hover names it. `resource.cycle_interval_ms must be >= 1` marks
+    `cycle_interval_ms` in `[resource]`; `io.drivers[1].name must not be
+    empty` marks the `name` of the second driver, as the runtime counts from
+    0; `connections 'line-b' ams_port must be >= 1` marks the `ams_port` of
+    the connection `line-b`. Where the file leaves the setting out, as for
+    `runtime.tls.cert_path required when TLS is enabled`, the error marks the
+    nearest section around it that the file has, `[runtime.tls]`. Where
+    several entries of a list have the setting, such as two
+    `[[resource.tasks]]`, it marks the one in the entry that holds a text that
+    the message quotes; where the message quotes none, it marks the nearest
+    section around them that the file has once;
+  - a message that names no setting of the file but quotes a text that one key
+    of the file holds: that key;
+  - else the file's first line.
+- The error's code is that of Compile's issue for the file: `config.runtime`,
+  `config.io`, `config.ads` or `config.opcua_client`. The error goes when the
+  file closes; Compile's own issues stay until the next Compile, as they do
+  for the sources.
+
+### 12.4 Completion
+
+- In the files that §12.2 names, VS Code's suggestions offer what the place in
+  the file takes, from the descriptions that the hover shows (owner, 10
+  December 2026, checklist G587 E). They open as the file is typed, and with
+  Ctrl+Space. A suggestion of a heading or a key shows the kind of value that
+  it takes and whether the file must give it, as the hover's first line does,
+  and beside it the hover itself.
+- **A heading.** On a line that begins with `[`: the file's sections by their
+  full names, `[runtime.web]`, and each list of sections with its double
+  brackets, `[[resource.tasks]]`, in the order of their names, each followed by
+  the sections below it. A section that the file has already is left out,
+  except one that belongs to an entry of a list, such as `[plants.parameters]`
+  of a `[[plants]]` entry, which each entry may have. Choosing one writes the
+  heading in place of the brackets on the line and what they hold.
+- **A key.** Where a key begins or is being typed, on a line of a section or in
+  an inline table, `{ … }`: the keys that the section takes and does not give
+  yet, in the order of their names, as the hover's **Settings** lists them. In
+  a `[runtime.mesh]` that gives `enabled = true`, they are `auth_token`,
+  `connect`, `listen`, `plugin_versions`, `publish`, `role`, `subscribe`, `tls`
+  and `zenohd_version`.
+  - Choosing a setting writes `name = `. Where the setting offers values
+    (below), their suggestions open at once.
+  - A key that takes a section or a table of names, such as a driver's
+    `params` or the mesh's `subscribe`, writes `name = { }` with the cursor
+    between the braces, and a key that takes a list of sections, such as a
+    plant's `actuators`, writes `name = [{ }]` with the cursor in the first
+    entry's braces, as the examples write them. For a section and a list of
+    sections, the suggestions of the keys of the section or entry open at
+    once.
+  - Where an `=` already follows the key at the cursor, choosing one changes
+    the name only.
+  - In `io.toml`, a driver's `params` offers the settings of the driver that
+    its entry names, as its hover lists them (§12.2).
+  - A key that the section gives already is left out, except the key at the
+    cursor. In an entry of a list, only the keys of that entry count, so each
+    `[[resource.tasks]]` entry offers `name`, and each inline table of
+    `actuators = [{ }]` an actuator's settings.
+- **A value.** After a setting's `=`: a setting of fixed choices offers its
+  values as the file writes them, each with what it means, such as `"peer"`,
+  `"client"` and `"router"` for the mesh's `role`; a `true` or `false` setting
+  offers `true` and `false`; and a setting whose default is one value offers
+  that value, such as `"0.0.0.0:5200"` for the mesh's `listen`. The default is
+  marked `default` and selected first. Choosing one writes it in place of the
+  value at the cursor, after a space where the `=` has none.
+- Nothing is offered in a comment, after the complete heading or entry of a
+  line, inside a list's brackets other than in an inline table there, such as
+  an entry of `actuators = [{ }]`, or on a line that TOML cannot read up to the
+  cursor.
+- The suggestions come from the language server. Another extension's
+  suggestions for TOML files show beside them.

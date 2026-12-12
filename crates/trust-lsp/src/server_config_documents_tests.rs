@@ -72,9 +72,13 @@ async fn hover(server: &StLanguageServer, uri: &Url, line: u32, character: u32) 
 
 /// An open `runtime.toml` has a hover from its settings' descriptions, and the Structured Text
 /// features answer nothing for it: it is not among the sources; it has no symbols, semantic
-/// tokens, formatting, completion, signature help, definition, references, rename, code actions,
-/// folding, links or diagnostics; and it is not read from disk as a source either. Wrong behaviour
-/// caught: the file parsed as Structured Text, so that its keys show as syntax errors and symbols.
+/// tokens, formatting, signature help, definition, references, rename, code actions, folding or
+/// links; its completion offers the settings of its section, from the same descriptions, here the
+/// mesh's in place of `connect`, each written as its name alone before the `=` that follows; its
+/// diagnostics are the runtime's refusal of its text alone (specification 14 §6.6.12), here of a
+/// file without the required `[runtime.control]`; and it is not read from disk as a source either.
+/// Wrong behaviour caught: the file parsed as Structured Text, so that its keys show as syntax
+/// errors and symbols, or Structured Text's keywords offered in it.
 #[tokio::test]
 async fn an_open_runtime_toml_is_described_and_no_source_feature_reads_it() {
     let server = server();
@@ -132,7 +136,38 @@ async fn an_open_runtime_toml_is_described_and_no_source_feature_reads_it() {
         })
         .await
         .expect("a completion answer");
-    assert!(completion.is_none());
+    let Some(CompletionResponse::Array(items)) = completion else {
+        panic!("the mesh's settings, not {completion:?}");
+    };
+    let written: Vec<(&str, Option<String>)> = items
+        .iter()
+        .map(|item| {
+            let edit = match &item.text_edit {
+                Some(CompletionTextEdit::Edit(edit)) => Some(edit.new_text.clone()),
+                _ => None,
+            };
+            (item.label.as_str(), edit)
+        })
+        .collect();
+    let names = [
+        "auth_token",
+        "connect",
+        "enabled",
+        "listen",
+        "plugin_versions",
+        "publish",
+        "role",
+        "subscribe",
+        "tls",
+        "zenohd_version",
+    ];
+    assert_eq!(
+        written,
+        names
+            .iter()
+            .map(|name| (*name, Some((*name).to_owned())))
+            .collect::<Vec<_>>()
+    );
     let signature = server
         .signature_help(SignatureHelpParams {
             context: None,
@@ -215,7 +250,19 @@ async fn an_open_runtime_toml_is_described_and_no_source_feature_reads_it() {
     else {
         panic!("a full diagnostics report");
     };
-    assert!(full.full_document_diagnostic_report.items.is_empty());
+    let found: Vec<_> = full
+        .full_document_diagnostic_report
+        .items
+        .iter()
+        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            Some(NumberOrString::String("config.runtime".into())),
+            "missing field `control`"
+        )]
+    );
 
     assert!(server.state.ensure_document(&runtime_toml).is_none());
     assert!(server.state.get_document(&runtime_toml).is_none());

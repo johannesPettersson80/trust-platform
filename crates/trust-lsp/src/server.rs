@@ -42,12 +42,26 @@ impl StLanguageServer {
         }
     }
 
-    /// Publishes the diagnostics of the project's settings file `uri` (`trust-lsp.toml`) to a
-    /// client that does not pull them, as for a source: its configuration warnings from its text
-    /// while it is open, none once it closes (specification 14 §6.6.12). Nothing for any other
-    /// configuration document.
-    async fn publish_settings_file(&self, uri: &Url) {
-        if self.state.use_pull_diagnostics() || !config_documents::is_settings_file(uri) {
+    /// Publishes the diagnostics of the configuration document `uri` to a client that does not pull
+    /// them, as for a source, while it is open, and none once it closes (specification 14
+    /// §6.6.12): the project's settings file's configuration warnings, the runtime's refusal of a
+    /// file that the runtime checks. Nothing for any other configuration document.
+    async fn publish_config_document(&self, uri: &Url) {
+        if self.state.use_pull_diagnostics() {
+            return;
+        }
+        if config_documents::is_checked_by_runtime(uri) {
+            let diagnostics = self
+                .config_documents
+                .refusal_diagnostics(uri)
+                .map(|(_, diagnostics)| diagnostics)
+                .unwrap_or_default();
+            self.client
+                .publish_diagnostics(uri.clone(), diagnostics, None)
+                .await;
+            return;
+        }
+        if !config_documents::is_settings_file(uri) {
             return;
         }
         self.state.wait_for_index_first_pass().await;
@@ -66,7 +80,7 @@ impl StLanguageServer {
     /// rest on as well as on its text.
     async fn publish_open_settings_files(&self) {
         for uri in self.config_documents.open_settings_files() {
-            self.publish_settings_file(&uri).await;
+            self.publish_config_document(&uri).await;
         }
     }
 }
@@ -413,7 +427,8 @@ impl LanguageServer for StLanguageServer {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         if self.config_documents.open(&params.text_document) {
-            self.publish_settings_file(&params.text_document.uri).await;
+            self.publish_config_document(&params.text_document.uri)
+                .await;
             return;
         }
         let uri = params.text_document.uri.clone();
@@ -425,7 +440,8 @@ impl LanguageServer for StLanguageServer {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if self.config_documents.change(&params) {
-            self.publish_settings_file(&params.text_document.uri).await;
+            self.publish_config_document(&params.text_document.uri)
+                .await;
             return;
         }
         handlers::did_change(&self.client, &self.state, params).await;
@@ -440,7 +456,8 @@ impl LanguageServer for StLanguageServer {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         if self.config_documents.close(&params.text_document.uri) {
-            self.publish_settings_file(&params.text_document.uri).await;
+            self.publish_config_document(&params.text_document.uri)
+                .await;
             return;
         }
         handlers::did_close(&self.client, &self.state, params).await;
@@ -470,9 +487,12 @@ impl LanguageServer for StLanguageServer {
         // sibling files (e.g. Types.st), surfacing as false-positive `cannot resolve
         // type` errors.
         self.state.wait_for_index_first_pass().await;
-        let result = match self.config_documents.settings_file_text(&uri) {
-            Some(text) => handlers::settings_file_diagnostic_result(&self.state, params, &text)?,
-            None => handlers::document_diagnostic_result(&self.state, params)?,
+        let result = if let Some(text) = self.config_documents.settings_file_text(&uri) {
+            handlers::settings_file_diagnostic_result(&self.state, params, &text)?
+        } else if let Some((text, diagnostics)) = self.config_documents.refusal_diagnostics(&uri) {
+            handlers::config_document_diagnostic_result(&self.state, params, &text, diagnostics)?
+        } else {
+            handlers::document_diagnostic_result(&self.state, params)?
         };
         self.state
             .record_telemetry(TelemetryEvent::Diagnostic, start.elapsed(), Some(&uri));
@@ -521,8 +541,15 @@ impl LanguageServer for StLanguageServer {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        self.state.wait_for_index_first_pass().await;
         let uri = params.text_document_position.text_document.uri.clone();
+        if config_documents::is_config_document(&uri) {
+            let position = params.text_document_position.position;
+            return Ok(self
+                .config_documents
+                .completion(&uri, position)
+                .map(CompletionResponse::Array));
+        }
+        self.state.wait_for_index_first_pass().await;
         let start = Instant::now();
         let result = handlers::completion(&self.state, params);
         self.state
@@ -890,6 +917,9 @@ impl LanguageServer for StLanguageServer {
 #[cfg(test)]
 #[path = "server_config_documents_tests.rs"]
 mod config_documents_tests;
+#[cfg(test)]
+#[path = "server_config_refusal_tests.rs"]
+mod config_refusal_tests;
 #[cfg(test)]
 #[path = "server_settings_file_tests.rs"]
 mod settings_file_tests;

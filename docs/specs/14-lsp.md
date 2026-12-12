@@ -647,10 +647,11 @@ makes easy to read and to edit. The language server describes their settings
   `**/simulation.toml`, `**/ads.toml`, `**/opcua_client.toml`,
   `**/fleet.toml`, `**/trust.toml`, `**/trust-lsp.toml`, `**/.trust-lsp.toml`,
   `**/trustlsp.toml`), their changes
-  sent as incremental edits as the sources' are, and hover on them. It registers
-  nothing else for them, so a client offers none of truST's other features
-  there, and another extension's formatting or completion of TOML files works
-  alone. The VS Code client's own document selector names only the Structured
+  sent as incremental edits as the sources' are, and hover and completion on
+  them, completion with the trigger characters `[`, `.`, `=`, `"`, `{` and `,`.
+  It registers nothing else for them, so a client offers none of truST's other
+  features there; another extension's formatting of TOML files works alone,
+  and its completion beside truST's. The VS Code client's own document selector names only the Structured
   Text documents.
 - **Kept apart.** The server tells a configuration document by its file name,
   whatever language the client gives it, also in a request that it did not
@@ -660,8 +661,17 @@ makes easy to read and to edit. The language server describes their settings
   - it never adds the document to the analysis, also not when a diagnostics
     pull or another request names it;
   - every Structured Text feature answers nothing for it: diagnostics,
-    symbols, semantic tokens, completion, formatting and the rest, except the
-    settings file's links and warnings below.
+    symbols, semantic tokens, completion, formatting and the rest. What it
+    answers in their place, the settings file's links and warnings, the
+    runtime's refusal, and the hover and completion below, is read from the
+    document as TOML.
+- **A file of the HMI.** A file of a project's or a library's HMI that has one
+  of these names is none: a file in `hmi/pages/`, `hmi/popups/`, `hmi/pairs/`,
+  `hmi/panels/`, `hmi/symbols/` or `hmi/texts/` (specification 39 §8.7, §14.4
+  and §15.1), such as the page `hmi/pages/io.toml`. The server keeps it apart
+  from the sources as it keeps a configuration document, since the client sends
+  it by its name, and answers nothing for it: no links, warnings or refusal, no
+  hover and no completion.
 - **The settings file's links and warnings.** The project's settings file keeps
   its document links (§7.1) and its configuration warnings (§7.7), which the
   server reads from the file's text as it is open, with the file's folder as
@@ -674,6 +684,47 @@ makes easy to read and to edit. The language server describes their settings
   an empty list when the file closes. It publishes nothing for the file to a
   client that pulls diagnostics. The workspace report (§7.1) gives the
   warnings of the file as it is saved, as it does for a file that is not open.
+- **The runtime's refusal.** The server checks the text of an open
+  `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` with the
+  runtime's own check of the file's text, the one that `trust-runtime check`
+  makes (specification 25 §12.3): `trust_runtime::config::runtime_toml_refusal`,
+  `io_toml_refusal`, `ads_toml_refusal` and `opcua_client_toml_refusal`. Each
+  gives the runtime's first refusal of the text: its message, and where TOML's
+  reading refuses the text (its syntax, a key that the file does not take, a
+  value of the wrong kind, a setting that a table leaves out), the bytes that
+  the reading names, with TOML's message. A refusal of a setting's value gives
+  the runtime's message, without the file's name before it, and no bytes. The
+  runtime's message for the file on disk is unchanged. The diagnostic has the
+  severity Error, the source `truST`, the
+  code of `trust-runtime check`'s issue for the file (`config.runtime`,
+  `config.io`, `config.ads`, `config.opcua_client`), the refusal's message,
+  and as its range:
+  - the bytes that TOML's reading names;
+  - else the setting that the message names: its first dotted name that the
+    file's schema describes, `resource.tasks[].interval_ms` or
+    `io.drivers[1].name`, else its first single name that is the last name of
+    a key of the document, `poll_interval_ms`, else of a heading. A word of
+    the message leaves out the brackets of a heading around it, a `[]` at its
+    end and a full stop after it. The setting's places are the document's
+    headings and keys, as the hover reads them, whose names are the setting's
+    (for a single name, whose last name it is), by the bytes of their last
+    name, of a heading or of a key before its `=`; where the name gives the
+    place of an entry of a list, `[1]`, counted from 0 as the runtime counts,
+    only those inside that entry. One place: that one. Several: the one
+    inside an entry of a list that holds a text that the message quotes in
+    `'`, `"` or `` ` ``, where there is one such; an entry is a `[[...]]`
+    heading's table, up to the next heading that is not inside it, or an
+    inline table in a list. Else, for a dotted name, the same for the name
+    without its last name, the section around it;
+  - else the key whose text the message quotes, where the document has one
+    such;
+  - else the document's first line.
+
+  As for the settings file's warnings, to a client that does not pull
+  diagnostics, the server publishes the diagnostic when the document opens and
+  each time it changes, and an empty list when it closes; to a client that
+  pulls them, it publishes nothing, and a pull for the open document answers
+  it.
 - **Hover.** Hover on a configuration document reads the document's text as it
   is open, with TOML's own parser (`toml_parser`), which recovers from errors.
   It finds the heading or key at the position and answers with its description
@@ -687,6 +738,59 @@ makes easy to read and to edit. The language server describes their settings
     so an array of arrays keeps the elements that begin its lines.
   - From a `[` where an inline table expects a key, the parser recovers by
     closing an array that it never opened. That close ends no value.
+- **Completion.** Completion on a configuration document reads the document's
+  text as it is open, as the hover does, and answers from the file's schema
+  (below) what the place at the position takes (specification 25 §12.4). The
+  parser's events up to the position give the place:
+  - **In a heading**, from its `[` or `[[` up to its closing brackets: the
+    file's sections. Each table that the schema describes at names that the
+    file gives, not below a name that the user chooses, is a heading `[a.b]`,
+    and each list of sections `[[a.b]]`, each followed by those below it, in
+    the order of their names. A `[a.b]` that another heading of the document
+    gives is left out, unless a list of sections holds it. The edit replaces
+    the heading from its first `[` up to the `]` or `]]` after the position on
+    its line, or else up to the end of the name at the position.
+  - **At a key**, where an entry's key may begin or the position is in its
+    names before its `=`: at the start of a line outside every value, after an
+    inline table's `{` or a `,` in it, or after a `.` of the key. The key's
+    table is the last heading's, or the inline table's, with the key's names
+    before the position's. The answer is the keys of that table that the
+    schema describes; below a driver's `params` in `io.toml`, the keys of the
+    driver's schema, as the hover reads them. A key
+    is left out where the table gives it already, other than the key at the
+    position: as a key's name below the table, or a heading's, in the table's
+    part of the document, from the heading before the position up to the next
+    heading that is not below the table or that is the table's own, or else
+    inside the inline table. The edit replaces the name at the position with
+    `name = `, or with the name alone where an `=` follows it on the line; a
+    key whose value is a section or a table of names gets the snippet
+    `name = { $0 }`, and one whose value is a list of sections
+    `name = [{ $0 }]`.
+  - **In a value**, after an entry's `=` up to the end of the value's first
+    token: the setting's fixed choices, as its hover lists its **Values**;
+    `true` and `false` for a `true` or `false` setting; and the default, where
+    the description's `Absent:` sentence is one value in a code span: as it is
+    where TOML reads it as a value of the setting's kind, and else, for a text,
+    in quotes. The edit replaces the value's token at the position, or inserts
+    at the position, with a space before the value where an `=` is right before
+    it.
+  - **Nowhere else**: in a comment; after the value of an entry, or the
+    closing brackets of a heading, until a `,` follows; inside an array, other
+    than in an inline table that is an element of it; and on a line where the
+    parser recovered from an error before the position.
+
+  Each item has as its label the name, the heading or the value as the file
+  writes it, and as its kind `Property` for a setting, `Module` for a section,
+  `EnumMember` for a fixed choice and `Value` for `true`, `false` and a
+  default. A key's or heading's item has as its detail the kind of value and
+  `required` or `optional`, as the hover's first line gives them, and as its
+  documentation the hover of its key, with the link to the reference; a value's
+  item has the detail `default` where it is the default, and a fixed choice's
+  meaning as its documentation. The items keep the order of the schema
+  (`sortText`), and the default is preselected. An item of a setting with values
+  to offer, or of a key whose value is a section or a list of sections, carries
+  the command
+  `editor.action.triggerSuggest`, so that the client asks again after the edit.
 - **The descriptions.** The program that reads a configuration file keeps the
   description of each of its settings beside the field that it reads the
   setting into, as the field's documentation, and gives them as a JSON Schema
@@ -772,10 +876,10 @@ makes easy to read and to edit. The language server describes their settings
 |------------|--------|--------|-------|
 | Text Sync | `textDocument/didOpen`, etc. | ✅ | Incremental sync with full-change fallback; configuration documents registered at `initialized` (§6.6.12) |
 | Diagnostics | `textDocument/publishDiagnostics` | ✅ | Parse + semantic diagnostics (undefined names, type mismatch, invalid assignments) |
-| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches |
+| Pull Diagnostics | `textDocument/diagnostic` | ✅ | Per-file result IDs; unchanged when `previousResultId` matches; the runtime's refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` (§6.6.12) |
 | Workspace Diagnostics | `workspace/diagnostic` | ✅ | Full/unchanged reports per document across indexed workspace; an empty report for a file that left the analysis (§6.2) |
 | Diagnostics Refresh | `workspace/diagnostic/refresh` | ✅ | Server requests refresh on config/profile or workspace changes (client-supported) |
-| Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs |
+| Completion | `textDocument/completion` | ✅ | Scope-aware + member access + parameter-name completion + standard docs; on a configuration document, its headings, keys and values (§6.6.12) |
 | Hover | `textDocument/hover` | ✅ | Shows type + qualifiers; on a configuration document, the setting's description (§6.6.12) |
 | Signature Help | `textDocument/signatureHelp` | ✅ | Call signatures with active parameter |
 | Definition | `textDocument/definition` | ✅ | Project-wide (workspace indexed; file watching updates) |

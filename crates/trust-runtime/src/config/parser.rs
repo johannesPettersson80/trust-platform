@@ -9,28 +9,37 @@ pub(super) fn parse_runtime_toml_from_text(
     text: &str,
     file_name: &str,
 ) -> Result<RuntimeConfig, RuntimeError> {
-    let raw: RuntimeToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()))?;
-    raw.into_config()
-        .map_err(|err| prefix_invalid_config(file_name, err))
+    read_runtime_toml(text).map_err(|refused| file_error(file_name, refused))
 }
 
 pub(super) fn parse_io_toml_from_text(
     text: &str,
     file_name: &str,
 ) -> Result<IoConfig, RuntimeError> {
-    let raw: IoToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()))?;
-    raw.into_config()
-        .map_err(|err| prefix_invalid_config(file_name, err))
+    read_io_toml(text).map_err(|refused| file_error(file_name, refused))
 }
 
-fn prefix_invalid_config(file_name: &str, err: RuntimeError) -> RuntimeError {
-    match err {
-        RuntimeError::InvalidConfig(message) => {
+/// `runtime.toml`'s text as the runtime reads it, or how the reading failed.
+pub(super) fn read_runtime_toml(text: &str) -> Result<RuntimeConfig, Refused> {
+    let raw: RuntimeToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
+}
+
+/// `io.toml`'s text as the runtime reads it, or how the reading failed.
+pub(super) fn read_io_toml(text: &str) -> Result<IoConfig, Refused> {
+    let raw: IoToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
+}
+
+/// The error of the file `file_name` whose reading failed as `refused`: TOML's error and a
+/// refusal of a setting's value each after the file's name.
+fn file_error(file_name: &str, refused: Refused) -> RuntimeError {
+    match refused {
+        Refused::Toml(err) => RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()),
+        Refused::Settings(RuntimeError::InvalidConfig(message)) => {
             RuntimeError::InvalidConfig(format!("{file_name}: {message}").into())
         }
-        other => other,
+        Refused::Settings(other) => other,
     }
 }
 

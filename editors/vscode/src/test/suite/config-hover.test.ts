@@ -67,8 +67,10 @@ async function diagnosticCodesWhen(uri: vscode.Uri, done: (codes: string[]) => b
 
 /**
  * Opens `uri` as the user opens a file, so that closing its editor closes it at once: VS Code keeps a document that
- * `openTextDocument` opened for up to 3 minutes after its editor closes, and returns that document, with the earlier
- * case's text, to a later case that writes the same path (checklist G637).
+ * `openTextDocument` opened for up to 3 minutes after its editor closes. It returns that document, with the earlier
+ * case's text, to a later case that writes the same path (checklist G637), and keeps the diagnostics of the file in
+ * Problems with it, such as the error that the runtime finds in a runtime.toml that gives only one section
+ * (specification 25 §12.3), which would shut the gates of Start and Debug in later suites.
  */
 async function openAsUser(uri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("vscode.open", uri, { preview: false });
@@ -82,6 +84,22 @@ async function openAsUser(uri: vscode.Uri): Promise<void> {
   }
   assert.strictEqual(opened?.uri.toString(), uri.toString(), `Expected ${uri.fsPath} in the active editor`);
   assert.strictEqual(opened?.getText(), written, `Expected ${uri.fsPath} as the case wrote it, not an earlier case's`);
+}
+
+/** The files below `folder` for which Problems shows diagnostics, once there are none, or after 20 s. */
+async function filesWithProblemsWhenNone(folder: vscode.Uri): Promise<string[]> {
+  const below = folder.toString() + "/";
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const files = vscode.languages
+      .getDiagnostics()
+      .filter(([uri, diagnostics]) => uri.toString().startsWith(below) && diagnostics.length > 0)
+      .map(([uri]) => uri.fsPath);
+    if (files.length === 0 || Date.now() > deadline) {
+      return files;
+    }
+    await delay(250);
+  }
 }
 
 /** The hover texts at `position` once one of them mentions `expected`, which the server sends once it has started. */
@@ -130,11 +148,13 @@ suite("Configuration file hover (VS Code)", function () {
 
   suiteTeardown(async () => {
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    const left = await filesWithProblemsWhenNone(folder);
     try {
       await vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false });
     } catch {
       // Ignore cleanup failures in test teardown.
     }
+    assert.deepStrictEqual(left, [], "Expected no diagnostics of the suite's files once their editors are closed");
   });
 
   test("hovering a setting shows the runtime's description and the reference link; a value has none", async () => {

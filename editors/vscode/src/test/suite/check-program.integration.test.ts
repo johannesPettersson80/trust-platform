@@ -92,15 +92,19 @@ suite("Compile diagnostics integration (VS Code)", function () {
       Buffer.from("[runtime]\nextra =\n", "utf8")
     );
 
-    const doc = await vscode.workspace.openTextDocument(runtimeToml);
-    await vscode.window.showTextDocument(doc);
+    // Opened as the user opens a file, so that closing its editor closes it at once: VS Code keeps a
+    // document that `openTextDocument` opened for up to 3 minutes after its editor closes, and the
+    // language server's error for the invalid runtime.toml in Problems with it (specification 25 §12.3).
+    await vscode.commands.executeCommand("vscode.open", runtimeToml, { preview: false });
   });
 
   suiteTeardown(async () => {
     // The invalid runtime.toml's errors would stay in Problems after the project is gone, and shut
-    // the Start and Debug gates of every later suite (specification 25 §6.6).
+    // the Start and Debug gates of every later suite (specification 25 §6.6): Compile's, which the
+    // test clears, and the language server's, which go when the file closes (specification 25 §12.3).
     __testClearCompileDiagnostics();
     await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    await waitForDiagnostics(runtimeToml, (items) => items.length === 0);
     try {
       await vscode.workspace.fs.delete(projectRoot, {
         recursive: true,
@@ -118,9 +122,8 @@ suite("Compile diagnostics integration (VS Code)", function () {
     assert.ok(response, "Expected Compile command to return a report.");
     assert.strictEqual(response?.ok, false);
 
-    const diagnostics = await waitForDiagnostics(
-      runtimeToml,
-      (items) => items.some((diag) => diag.source === "truST")
+    const diagnostics = await waitForDiagnostics(runtimeToml, (items) =>
+      items.some((diag) => diag.message.includes("runtime.toml is invalid"))
     );
     const runtimeDiagnostic = diagnostics.find((diag) =>
       diag.message.includes("runtime.toml is invalid")
