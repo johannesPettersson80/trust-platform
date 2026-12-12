@@ -44,6 +44,17 @@ fn points_key(direction: MappingDirection) -> &'static str {
     }
 }
 
+/// The refusal of the tag of mapping `index`, which names no program instance's variable by its
+/// full name: a variable's name alone, which exactly one program instance declares, is told the
+/// full name to write (specification 32 §5).
+fn unresolved_tag(program: &CompiledRuntime, index: usize, tag: &str) -> RuntimeError {
+    let reason = match program.program_variable_full_name(tag) {
+        Some(full) => format!("leaves out its program instance: write '{full}'"),
+        None => "names no variable of a program instance".to_owned(),
+    };
+    RuntimeError::InvalidConfig(format!("io.params.mappings[{index}].tag: '{tag}' {reason}").into())
+}
+
 #[derive(Debug, Clone)]
 struct MqttScalarLayout {
     data_type: &'static str,
@@ -72,16 +83,18 @@ pub struct MqttTagLink {
 }
 
 /// Resolves MQTT tag mappings into typed point maps (specification 44 §13.3): each tag names a
-/// program instance's variable, `Instance.Variable`, found through the program's symbol table. A
+/// program instance's variable by its full name, `Instance.Variable` (specification 32 §5), found
+/// through the program's symbol table. A
 /// variable the program binds at a process-image address of the mapping's direction keeps that
 /// address; any other takes the next address past the program's own process image, and its
 /// [`MqttTagLink`] copies it at the scan's boundaries.
 ///
 /// # Errors
 ///
-/// [`RuntimeError::InvalidConfig`] for a tag that names no variable of a program instance, a
-/// variable that is no supported MQTT scalar, or a variable bound at more than one address or at an
-/// address of another width.
+/// [`RuntimeError::InvalidConfig`] for a tag that names no variable of a program instance by its
+/// full name (the refusal of a variable's name alone, which one program instance declares, names
+/// the full name to write), a variable that is no supported MQTT scalar, or a variable bound at
+/// more than one address or at an address of another width.
 pub fn resolve_compiled_mqtt_tag_mappings(
     program: &CompiledRuntime,
     params: &TomlValue,
@@ -98,15 +111,7 @@ pub fn resolve_compiled_mqtt_tag_mappings(
     for (index, mapping) in mappings.into_iter().enumerate() {
         let variable = program
             .program_variable(mapping.tag.as_str())
-            .ok_or_else(|| {
-                RuntimeError::InvalidConfig(
-                    format!(
-                        "io.params.mappings[{index}].tag: '{}' names no variable of a program instance",
-                        mapping.tag
-                    )
-                    .into(),
-                )
-            })?;
+            .ok_or_else(|| unresolved_tag(program, index, mapping.tag.as_str()))?;
         let layout = compiled_scalar_layout(&variable.shape).ok_or_else(|| {
             RuntimeError::InvalidConfig(
                 format!(
