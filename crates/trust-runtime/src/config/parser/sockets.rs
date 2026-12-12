@@ -22,12 +22,16 @@ pub(super) struct SocketsSection {
     listen: Option<Vec<ListenSetting>>,
 }
 
-/// A `listen` entry: a port, or the text `"<IPv4 address>:<port>"`.
+/// A `listen` entry: a port, or the text `"<IPv4 address>:<port>"`. A value of another kind is
+/// kept, so that its refusal names the list and says what to write, as a malformed entry's does
+/// (specification 49 §3 item 4).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(untagged)]
 enum ListenSetting {
     Port(i64),
     Interface(String),
+    #[schemars(skip)]
+    Other(toml::Value),
 }
 
 /// The lists of `section`. An absent section, like an absent or empty list, allows nothing. Each
@@ -57,6 +61,11 @@ pub(super) fn allow_list(section: Option<SocketsSection>) -> Result<SocketAllowL
                 .trim()
                 .parse::<ListenEntry>()
                 .map_err(|error| refused("listen", &format!("'{text}'"), &error)),
+            ListenSetting::Other(value) => Err(refused(
+                "listen",
+                &value.to_string(),
+                &EntryError::BadListen,
+            )),
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SocketAllowList::new(connect, listen))

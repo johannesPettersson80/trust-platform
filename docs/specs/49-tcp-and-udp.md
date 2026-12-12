@@ -115,7 +115,9 @@ listen = [2000, "192.168.10.5:2222"]
      `0.0.0.0/0` is every address);
    - a host name such as `plc7.plant.local`: labels of letters, digits, hyphens and underscores
      joined by dots, as RFC 1123 has them with the underscore added. Its last label is not all
-     digits, so that a mistyped address such as `10.0.0.256` is refused, not taken as a name.
+     digits, so that a mistyped address such as `10.0.0.256` is refused, not taken as a name. A
+     final dot, as in `plc7.plant.local.`, names the same host, in an entry and in a block's
+     `Host`.
 
    What the entries allow:
    - A host-name entry allows that name as a block gives it, letters in any case, whatever
@@ -123,10 +125,12 @@ listen = [2000, "192.168.10.5:2222"]
    - An address entry allows that address, and a network entry the addresses in it. Either
      applies whether a block gives the address itself or a name that resolves to it.
    - A broadcast goes only to an address that an address entry names, such as `10.0.1.255:2222`
-     above. A network entry allows neither `255.255.255.255` nor its own last address, when it has
-     four addresses or more: that address is the network's broadcast address.
-   - `0.0.0.0` is no address a block can reach. No entry allows it, and an entry that names it is
-     refused (item 4), since a reader of the file could take it for every address.
+     above. A network entry never allows `255.255.255.255`, so the entry `255.255.255.255/32`,
+     which would allow nothing, is refused (item 4). A network of four addresses or more does not
+     allow its own last address either: that address is the network's broadcast address.
+   - `0.0.0.0` is no address a block can reach. No entry allows it, and an entry that names it,
+     `0.0.0.0` or `0.0.0.0/32`, is refused (item 4), since a reader of the file could take it for
+     every address.
    - A multicast address (224.0.0.0 to 239.255.255.255) is refused until multicast is specified
      (§13). An entry that names one, or a network inside 224.0.0.0/4, is refused (item 4).
 2. **How a name is checked:** the runtime checks it against the name entries first.

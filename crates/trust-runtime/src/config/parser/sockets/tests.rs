@@ -114,10 +114,21 @@ fn a_malformed_entry_is_refused_naming_its_list_and_itself() {
 
 /// A `listen` entry is a number or a text, and the section has no other key. Catches a value of
 /// another kind, or a misspelt key, accepted and ignored, which leaves a list other than the one
-/// meant.
+/// meant; and a refusal that names an internal type instead of the list, the entry and what to
+/// write (§3 item 4).
 #[test]
 fn a_listen_value_of_another_kind_or_an_unknown_key_is_refused() {
-    read("[runtime.sockets]\nlisten = [true]").expect_err("a listen entry that is a Boolean");
+    for (value, shown) in [("true", "true"), ("2000.5", "2000.5"), ("[2000]", "[2000]")] {
+        let error = read(&format!("[runtime.sockets]\nlisten = [{value}]"))
+            .expect_err("a listen entry that is no port and no text");
+        assert!(
+            error.to_string().contains(&format!(
+                "runtime.sockets.listen entry {shown}: write a port as a number, or a port on one \
+                 interface as <IPv4 address>:<port>"
+            )),
+            "{error}"
+        );
+    }
     let error = read("[runtime.sockets]\nallow = [\"10.0.0.5:502\"]").expect_err("an unknown key");
     assert!(
         error.to_string().contains("unknown field `allow`"),
