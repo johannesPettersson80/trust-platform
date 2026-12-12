@@ -366,7 +366,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |
 | `ClosedByPeer` | 6 | `closed by <host>:<port>` | the peer's own log: its limit of connections, a request it refused, an idle timeout |
 | `ConnectionLost` | 7 | `connection lost to <host>:<port>: <reason>` | the peer, or a device between, reset the connection (a firewall's idle timeout, a restarted peer) |
-| `PeerSilent` | 8 | `no keep-alive answer from <host>:<port>`, or `<host>:<port> acknowledged nothing for <n> s` | the cable, a switch or the peer went down (§8 item 6) |
+| `PeerSilent` | 8 | `<host>:<port> answered nothing for <n> s`, `<n>` the connection's limit of §8 item 6 | the cable, a switch or the peer went down (§8 item 6) |
 | `PortInUse` | 9 | `port <port> is in use` | another program, or another socket of this one, holds that local port |
 | `PortDenied` | 10 | `port <port> is refused by the operating system` | the operating system's rights: on Linux a port below 1024 needs the right to bind it |
 | `SendBusy` | 11 | `send refused: the previous send is busy` | the program waits for `Done` before the next rising edge of `Send` |
@@ -504,14 +504,22 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - An address the program computes is checked when the block uses it (§3).
 6. **A dead connection shows within 45 seconds:**
    - A TCP connection that has carried nothing for `KeepAlive` is probed. `KeepAlive` is 30 s
-     unless the block gives another, counted in whole seconds, rounded up; `T#0s` sends no probes.
+     unless the block gives another, counted in whole seconds, rounded up, and at most 32,767 s,
+     the largest Linux takes; `T#0s`, or a negative time, sends no probes. A connection keeps the
+     `KeepAlive` its block gave when it opened, so a changed `KeepAlive` applies from the next one.
    - When its peer has answered nothing 15 s later, the connection is lost with `PeerSilent`.
    - A connection whose sent bytes its peer has not acknowledged for `KeepAlive` plus 15 s, or for
      45 s when it sends no probes, is lost the same way.
+   - Either way its peer answered nothing for that limit, which `PeerSilent`'s text gives (§7).
+     An operating system reports both as a timeout of the connection; Windows reports probes that
+     went unanswered as `WSAENETRESET` (10052), which is `PeerSilent` too.
    - A computer sets these limits in its operating system's TCP options.
-     - The keep-alive: `KeepAlive` idle, 5 s between probes, and 3 probes.
+     - The keep-alive: `KeepAlive` idle, 5 s between probes, and 3 probes. A Windows before
+       Windows 10 version 1703 has no setting for the number of probes and sends 10, so there a
+       peer that answers no probe shows 50 s after `KeepAlive`.
      - The limit for unacknowledged bytes: `TCP_USER_TIMEOUT` on Linux, `TCP_MAXRT` on Windows
-       and `TCP_RXT_CONNDROPTIME` on macOS.
+       and `TCP_RXT_CONNDROPTIME` on macOS. Linux applies it also to a peer that keeps its
+       receive window shut, taking no bytes, for that long.
    - A chip sets its network's keep-alive interval to `KeepAlive` and its timeout to `KeepAlive`
      plus 15 s (45 s without probes), which bounds both.
    - Left to its own defaults, an operating system notices an idle dead connection after two

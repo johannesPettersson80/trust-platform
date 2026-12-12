@@ -160,6 +160,7 @@ A block whose `Host` and `Port` the list does not allow fails with `NotAllowed`,
 | `Port` | input | the peer's port |
 | `Timeout` | input | how long an attempt to connect may take, `T#5s` by default |
 | `RetryTime` | input | how long the block waits after a failed attempt or a lost connection, `T#5s` by default |
+| `KeepAlive` | input | how long a connection may carry nothing before it is probed, `T#30s` by default; `T#0s` sends no probes |
 | `TxLength` | input | how many bytes of `TxBuffer` a send sends, from its first element |
 | `Send` | input | a rising edge starts a send |
 | `RxBuffer` | in-out | the `ARRAY[*] OF BYTE` the received bytes are written into |
@@ -184,6 +185,11 @@ How the block works:
 - `Received` counts the bytes of the latest write only, so a program that keeps them copies them
   before the next scan. A message longer than `RxBuffer` arrives over several scans.
 - One send at a time: a rising edge of `Send` while `Busy` fails with `SendBusy`.
+- A dead connection shows within `KeepAlive` plus 15 s, 45 s by default. A connection that has
+  carried nothing for `KeepAlive` is probed every 5 s; when the peer has answered nothing three
+  times, or has acknowledged no sent byte for that long, the connection is lost with
+  `PeerSilent`, and the block connects again after `RetryTime`. `KeepAlive` counts in whole
+  seconds, rounded up, and a changed `KeepAlive` applies from the next connection.
 - `RxBuffer` and `TxBuffer` are variables that keep their values between the scans: variables of
   a program, of a function block instance or of a global list. A `VAR_TEMP` given as a buffer
   faults the program at the call.
@@ -200,6 +206,7 @@ How the block works:
 | `Unreachable` | 5 | the computer's network: the cable, the address and mask, the gateway |
 | `ClosedByPeer` | 6 | the peer's log: its limit of connections, an idle timeout |
 | `ConnectionLost` | 7 | the peer, or a device between, reset the connection |
+| `PeerSilent` | 8 | the cable, a switch or the peer went down; `LastError` gives how long the peer answered nothing |
 | `SendBusy` | 11 | the program waits for `Done` before the next rising edge of `Send` |
 | `NotConnected` | 12 | the program sends only while `Connected` |
 | `TxLengthTooLarge` | 13 | `TxLength`, or the size of `TxBuffer` |
@@ -207,8 +214,8 @@ How the block works:
 | `NoBuffer` | 16 | buffers that keep their values between the scans |
 | `Other` | 19 | the operating system's reason, which `LastError` gives |
 
-The TCP client gives none of the other values, `PeerSilent`, `PortInUse`, `PortDenied`,
-`DatagramTooLarge`, `NoFreeSocket` and `NoNetwork`; specification 49 §7 lists them all.
+The TCP client gives none of the other values, `PortInUse`, `PortDenied`, `DatagramTooLarge`,
+`NoFreeSocket` and `NoNetwork`; specification 49 §7 lists them all.
 
 An engineer who knows the brands' blocks finds their job in `TcpClient`: Siemens `TCON` (active)
 with `TSEND` and `TRCV`, CODESYS `TCP_Client` with `TCP_Write` and `TCP_Read`, and TwinCAT

@@ -1,4 +1,5 @@
-//! A block's query to the name servers across its attempts (specification 49 §4 item 1).
+//! A block's query to the name servers across its attempts (specification 49 §4 item 1), and the
+//! options a connection carries (§4 item 4, §8 item 6).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,6 +11,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::{next_part, Answer, Lookup, Sending, CHUNK};
+#[cfg(target_os = "linux")]
+use crate::value::Duration as PlcTime;
 
 /// A query that counts itself in `asked` and answers `address`: once `answer` fires, or at once
 /// without one.
@@ -112,6 +115,79 @@ fn a_block_asks_the_name_servers_one_query_at_a_time() {
         );
         assert_eq!(asked.load(Ordering::SeqCst), 4, "queries after attempt 6");
     });
+}
+
+/// Specification 49 §8 item 6 and §12 item 2, worked by hand: the default `KeepAlive`, T#30s,
+/// gives a connection the keep-alive with 30 s idle, 5 s between probes and 3 probes, and 45 s for
+/// bytes its peer has not acknowledged (`TCP_USER_TIMEOUT`); T#1500ms, rounded up to 2 s, gives
+/// 2 s idle and 17 s; T#0s no keep-alive and 45 s. Each connection sends at once (`TCP_NODELAY`,
+/// §4 item 4). Read back from the operating system.
+///
+/// Catches a connection left with the system's own keep-alive (two hours idle, or none) or without
+/// a limit, a limit counted without the probes' 15 s, probes sent at T#0s, and a time not rounded
+/// up to whole seconds.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_carries_the_keep_alive_and_the_limit_its_block_gives() {
+    use socket2::SockRef;
+    use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
+
+    use super::super::{timing, Times};
+    use super::connect;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("its address").port();
+    let entry: ConnectEntry = format!("127.0.0.1:{port}").parse().expect("an entry");
+    let allow = SocketAllowList::new(vec![entry], Vec::new());
+    for (keep_alive, idle) in [(30_000, Some(30)), (1_500, Some(2)), (0, None)] {
+        let timing = timing(Times {
+            timeout: PlcTime::from_millis(5_000),
+            retry: PlcTime::from_millis(5_000),
+            keep_alive: PlcTime::from_millis(keep_alive),
+        });
+        let stream = runtime
+            .block_on(connect(
+                "127.0.0.1",
+                port,
+                &timing,
+                &allow,
+                &mut Lookup::default(),
+            ))
+            .expect("connected");
+        let socket = SockRef::from(&stream);
+        let what = format!("KeepAlive {keep_alive} ms");
+        assert!(socket.tcp_nodelay().expect("TCP_NODELAY"), "{what}");
+        let limit = socket.tcp_user_timeout().expect("TCP_USER_TIMEOUT");
+        match idle {
+            Some(idle) => {
+                assert!(socket.keepalive().expect("SO_KEEPALIVE"), "{what}");
+                assert_eq!(
+                    (
+                        socket.tcp_keepalive_time().expect("TCP_KEEPIDLE"),
+                        socket.tcp_keepalive_interval().expect("TCP_KEEPINTVL"),
+                        socket.tcp_keepalive_retries().expect("TCP_KEEPCNT"),
+                        limit,
+                    ),
+                    (
+                        Duration::from_secs(idle),
+                        Duration::from_secs(5),
+                        3,
+                        Some(Duration::from_secs(idle + 15)),
+                    ),
+                    "{what}"
+                );
+            }
+            None => {
+                assert!(!socket.keepalive().expect("SO_KEEPALIVE"), "{what}");
+                assert_eq!(limit, Some(Duration::from_secs(45)), "{what}");
+            }
+        }
+    }
 }
 
 #[test]

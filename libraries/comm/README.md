@@ -10,7 +10,9 @@ The program opens TCP connections of its own with `Comm.TcpClient`. The block co
 host and a port that the runtime's `[runtime.sockets]` list in `runtime.toml` allows. It sends the
 bytes of one `ARRAY[*] OF BYTE` and receives into another, and it says why a connection failed in
 `ErrorID`, a `Comm.SocketError`, and in `LastError`. The runtime runs the connections on a
-network thread of its own, so a scan never waits for the network. The contract is
+network thread of its own, so a scan never waits for the network. A dead connection shows within
+45 seconds: the runtime probes a connection that has carried nothing for `KeepAlive`, and a peer
+that answers nothing loses it with `PeerSilent`. The contract is
 [specification 49](../../docs/specs/49-tcp-and-udp.md).
 
 The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,

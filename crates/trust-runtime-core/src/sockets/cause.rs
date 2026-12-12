@@ -294,6 +294,16 @@ impl Failure {
         )
     }
 
+    /// The peer answered nothing for `seconds`: neither the keep-alive's probes nor the bytes it was
+    /// sent (§8 item 6).
+    #[must_use]
+    pub fn peer_silent(host: &str, port: u16, seconds: u64) -> Self {
+        Self::new(
+            Cause::PeerSilent,
+            &format!("{} answered nothing for {seconds} s", peer(host, port)),
+        )
+    }
+
     /// A send asked for while the previous one is busy.
     #[must_use]
     pub fn send_busy() -> Self {

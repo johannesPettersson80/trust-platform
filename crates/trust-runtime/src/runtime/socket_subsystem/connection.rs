@@ -12,6 +12,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use socket2::SockRef;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
@@ -24,6 +25,7 @@ use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
+use super::tcp_options;
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +50,8 @@ pub(super) struct Timing {
     pub(super) timeout_text: String,
     /// `RetryTime`.
     pub(super) retry: Duration,
+    /// `KeepAlive` in whole seconds; none for no probes (§8 item 6).
+    pub(super) keep_alive: Option<Duration>,
 }
 
 /// `[runtime.sockets]` as the attempts read it: a changed list reaches each connection's next
@@ -289,7 +293,8 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
         };
         match attempt {
             Ok(stream) => {
-                if !exchange(&shared, stream, &host, port).await {
+                let silence = tcp_options::silence(timing.keep_alive);
+                if !exchange(&shared, stream, (&host, port), silence).await {
                     return;
                 }
             }
@@ -304,7 +309,9 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
 }
 
 /// One attempt, which ends within `Timeout`, a name's resolution included (§4 item 1): the
-/// addresses `allow` lets the block reach, each tried in turn until one connects.
+/// addresses `allow` lets the block reach, each tried in turn until one connects. The connection
+/// sends a PLC protocol's requests at once, without waiting to gather more (§4 item 4), and its
+/// keep-alive and its limit for unacknowledged bytes make a dead peer show (§8 item 6).
 async fn connect(
     host: &str,
     port: u16,
@@ -318,7 +325,15 @@ async fn connect(
     for address in addresses(host, port, allow, deadline, timing, lookup).await? {
         let to = SocketAddr::V4(SocketAddrV4::new(address, port));
         match within(deadline, TcpStream::connect(to)).await {
-            Some(Ok(stream)) => return Ok(stream),
+            Some(Ok(stream)) => {
+                return match stream
+                    .set_nodelay(true)
+                    .and_then(|()| tcp_options::set(&SockRef::from(&stream), timing.keep_alive))
+                {
+                    Ok(()) => Ok(stream),
+                    Err(error) => Err(os_errors::other("set the connection's options", &error)),
+                };
+            }
             Some(Err(error)) => {
                 failure = Some(os_errors::connect_failure(
                     &error,
@@ -430,17 +445,15 @@ struct Sending {
     sent: usize,
 }
 
-/// Runs an open connection until it ends: its reads and its sends, side by side. False when the
-/// scan closed it; true when it ended otherwise, and the next attempt follows.
-async fn exchange(shared: &Shared, stream: TcpStream, host: &str, port: u16) -> bool {
-    // A PLC protocol's requests go at once, without waiting to gather more (§4 item 4).
-    if let Err(error) = stream.set_nodelay(true) {
-        shared.push(Event::Failed(os_errors::other(
-            "set the connection's options",
-            &error,
-        )));
-        return true;
-    }
+/// Runs an open connection to `host` and `port` until it ends: its reads and its sends, side by
+/// side. A peer that answered nothing for `silence` lost it (§8 item 6). False when the scan
+/// closed it; true when it ended otherwise, and the next attempt follows.
+async fn exchange(
+    shared: &Shared,
+    stream: TcpStream,
+    (host, port): (&str, u16),
+    silence: Duration,
+) -> bool {
     let (mut reader, mut writer) = stream.into_split();
     {
         let mut state = shared.lock();
@@ -485,13 +498,15 @@ async fn exchange(shared: &Shared, stream: TcpStream, host: &str, port: u16) -> 
             read = reader.read(&mut buffer[..room]), if room > 0 => match read {
                 Ok(0) => break Failure::closed_by_peer(host, port),
                 Ok(count) => shared.lock().incoming.extend(&buffer[..count]),
-                Err(error) => break os_errors::lost(&error, host, port, Doing::Receiving),
+                Err(error) => {
+                    break os_errors::lost(&error, (host, port), Doing::Receiving, silence);
+                }
             },
             written = write_some(&mut writer, sending.as_ref()), if sending.is_some() => {
                 match written {
                     Ok(0) => {
                         let error = io::Error::from(io::ErrorKind::WriteZero);
-                        break os_errors::lost(&error, host, port, Doing::Sending);
+                        break os_errors::lost(&error, (host, port), Doing::Sending, silence);
                     }
                     Ok(count) => {
                         if let Some(send) = sending.as_mut() {
@@ -502,7 +517,9 @@ async fn exchange(shared: &Shared, stream: TcpStream, host: &str, port: u16) -> 
                             }
                         }
                     }
-                    Err(error) => break os_errors::lost(&error, host, port, Doing::Sending),
+                    Err(error) => {
+                        break os_errors::lost(&error, (host, port), Doing::Sending, silence);
+                    }
                 }
             },
             () = shared.wake.notified() => {}

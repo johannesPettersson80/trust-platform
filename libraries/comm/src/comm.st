@@ -80,7 +80,8 @@ END_TYPE
    §4). While Enable is TRUE it connects, and connects again RetryTime after a failure. Before each
    scan the program called the block in, the runtime puts the bytes that arrived into RxBuffer and
    writes the outputs. A rising edge of Send sends the first TxLength bytes of TxBuffer, which must
-   keep them while Busy. *)
+   keep them while Busy. A connection idle for KeepAlive is probed, and one whose peer answers
+   nothing for KeepAlive plus 15 s is lost with PeerSilent (§8 item 6). *)
 FUNCTION_BLOCK TcpClient
 VAR_INPUT
     Enable : BOOL;
@@ -88,6 +89,7 @@ VAR_INPUT
     Port : UINT;
     Timeout : TIME := T#5s;
     RetryTime : TIME := T#5s;
+    KeepAlive : TIME := T#30s;
     TxLength : UDINT;
     Send : BOOL;
 END_VAR

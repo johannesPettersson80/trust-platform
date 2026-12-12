@@ -117,6 +117,11 @@ fn each_text_is_worded_as_the_table_words_it() {
             "connection lost to 10.0.0.5:2000: Connection reset by peer (os error 104)",
         ),
         (
+            Failure::peer_silent("10.0.1.7", 102, 45),
+            Cause::PeerSilent,
+            "10.0.1.7:102 (S7 communication) answered nothing for 45 s",
+        ),
+        (
             Failure::send_busy(),
             Cause::SendBusy,
             "send refused: the previous send is busy",
