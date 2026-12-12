@@ -440,6 +440,51 @@ mappings = [
     assert_installed_nothing(&mut runtime);
 }
 
+/// Spec 32 §5: a variable's name alone is a missing tag even where exactly one program instance
+/// declares it, and the error names the full name to write. Catches a runtime that takes `Green`
+/// for `NorthLight.Green` (a second program declaring `Green` would then stop the start), and a
+/// refusal that does not say what to write.
+#[test]
+fn mqtt_install_unqualified_tag_of_one_instance_is_rejected_with_its_full_name() {
+    let mut runtime = compiled_program(
+        r#"
+PROGRAM NorthProgram
+VAR
+    Red : BOOL := TRUE;
+    Green : BOOL := FALSE;
+END_VAR
+END_PROGRAM
+
+CONFIGURATION TrafficConfig
+RESOURCE CommMqttRes ON PLC
+    TASK MainTask (INTERVAL := T#100ms, PRIORITY := 1);
+    PROGRAM NorthLight WITH MainTask : NorthProgram;
+END_RESOURCE
+END_CONFIGURATION
+"#,
+    );
+    let params: toml::Value = toml::from_str(
+        r#"
+broker = "tcp://127.0.0.1:1883"
+mappings = [
+  { tag = "NorthLight.Red", topic = "traffic/north/red", direction = "write" },
+  { tag = "Green", topic = "traffic/north/green", direction = "write" }
+]
+"#,
+    )
+    .expect("parse unqualified mapping");
+
+    let error = install_tag_mappings(&mut runtime, &params)
+        .expect_err("a tag without its program instance must be refused");
+
+    assert_eq!(
+        error.to_string(),
+        "invalid config 'io.params.mappings[1].tag: 'Green' leaves out its program instance: \
+         write 'NorthLight.Green''"
+    );
+    assert_installed_nothing(&mut runtime);
+}
+
 /// The scan drives an empty output image: no tag was bound.
 fn assert_installed_nothing(runtime: &mut trust_runtime::CompiledRuntime) {
     let probe = ImageProbe::default();

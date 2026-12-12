@@ -1,7 +1,7 @@
 //! A compiled program's variables as a computer's protocols bind to them by name (specification 44
-//! §13.3): a client's point binds a global, an MQTT tag a program instance's variable. Each is found
-//! through the symbol table, with the shape of the type the binding is checked against, and
-//! whether it is retained.
+//! §13.3): a client's point binds a global, an MQTT tag a program instance's variable by its full
+//! name (specification 32 §5). Each is found through the symbol table, with the shape of the type
+//! the binding is checked against, and whether it is retained.
 
 use smol_str::SmolStr;
 use trust_runtime_core::native::image::{
@@ -31,8 +31,22 @@ pub(super) fn global(image: &Image<'_>, name: &str) -> Option<NamedVariable> {
 }
 
 /// The variable of a program instance of `image` that `name`, `Instance.Variable`, names, compared
-/// without regard to case; none for a name that names no program instance's own variable.
+/// without regard to case; none for a name that names no program instance's own variable, and for
+/// a variable's name alone, which a tag does not take (specification 32 §5).
 pub(super) fn program_variable(image: &Image<'_>, name: &str) -> Option<NamedVariable> {
+    instance_variable(image, name).filter(|variable| variable.name.eq_ignore_ascii_case(name))
+}
+
+/// The full name, `Main.Green`, of the program instance's variable that `name` names as
+/// [`Image::find_variable`] resolves it: by its full name, or by its name alone, `Green`, where
+/// exactly one program instance declares it.
+pub(super) fn program_variable_full_name(image: &Image<'_>, name: &str) -> Option<SmolStr> {
+    instance_variable(image, name).map(|variable| variable.name)
+}
+
+/// The variable of a program instance of `image` that `name` names as [`Image::find_variable`]
+/// resolves it: by its full name, or by its name alone where exactly one program declares it.
+fn instance_variable(image: &Image<'_>, name: &str) -> Option<NamedVariable> {
     named(image, name, |parent| {
         parent.is_some_and(|parent| parent.flags & SYMBOL_PROGRAM != 0)
     })
