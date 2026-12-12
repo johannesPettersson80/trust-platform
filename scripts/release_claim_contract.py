@@ -70,9 +70,11 @@ def audit_platform_matrix() -> dict[str, Any]:
         built = tuple(entry["platform"] for entry in matrix)
         if built != PLATFORMS:
             raise ReleaseEvidenceError(f"release platform matrix: a release's {name} build {list(built)}, not {list(PLATFORMS)}")
+    # The full tier tests on all three systems: main's CI after every merge, from whose commits the releases come,
+    # and a full-tier pull request's (specification 22, "Pull-request tiers").
     _require(
         ci,
-        ["os: [ubuntu-latest, macos-latest, windows-latest]"],
+        ["""|| fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}"""],
         "native CI matrix",
     )
     readme = _text("README.md")
