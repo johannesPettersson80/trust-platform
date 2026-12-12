@@ -12,6 +12,7 @@ use core::str::FromStr;
 pub mod buffer;
 pub mod cause;
 pub mod client;
+pub mod history;
 
 /// The host of a `connect` entry (§3 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]

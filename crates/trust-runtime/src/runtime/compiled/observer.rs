@@ -367,9 +367,16 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 self.ads.apply_inputs_compiled(variables, now_ms)?;
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
                 // The program's `Comm.TcpClient` blocks take what their connections did and the
-                // bytes that arrived before the program runs (specification 49, §4 item 2).
+                // bytes that arrived before the program runs (specification 49, §4 item 2), and
+                // what their links recorded goes into the event store (§8 item 2).
                 if let Some(sockets) = self.sockets.as_deref_mut() {
                     sockets.apply(&mut Access(variables));
+                    let records = sockets.take_records();
+                    if let Some(debug) = &self.debug {
+                        for record in records {
+                            debug.push_runtime_event(RuntimeEvent::Socket { record, time: now });
+                        }
+                    }
                 }
                 // The program's `Comm.Link` blocks show their links before the program runs
                 // (specification 42, §4).

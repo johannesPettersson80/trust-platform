@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
-use trust_runtime_core::sockets::client::Event;
+use trust_runtime_core::sockets::client::{Carried, Ends, Event};
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
@@ -137,6 +137,8 @@ struct State {
     events: Vec<Event>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
+    /// The bytes the open connection, or the last one, carried each way (§8 item 2).
+    carried: Carried,
 }
 
 impl Shared {
@@ -149,6 +151,7 @@ impl Shared {
                 outgoing: None,
                 events: Vec::new(),
                 incoming: VecDeque::new(),
+                carried: Carried::default(),
             }),
             wake: Notify::new(),
         }
@@ -252,6 +255,11 @@ impl Connection {
         }
     }
 
+    /// The bytes the open connection, or the last one, carried each way so far.
+    pub(super) fn carried(&self) -> Carried {
+        self.shared.lock().carried
+    }
+
     /// What the connection did since the last call, in order.
     pub(super) fn take_events(&self) -> Vec<Event> {
         std::mem::take(&mut self.shared.lock().events)
@@ -291,9 +299,9 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
             attempt = connect(&host, port, &timing, &allowed, &mut lookup) => attempt,
         };
         match attempt {
-            Ok(stream) => {
+            Ok((stream, reached)) => {
                 let silence = tcp_options::silence(timing.keep_alive);
-                if !exchange(&shared, stream, (&host, port), silence).await {
+                if !exchange(&shared, stream, reached, (&host, port), silence).await {
                     return;
                 }
             }
@@ -310,26 +318,27 @@ async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>
 /// One attempt, which ends within `Timeout`, a name's resolution included (§4 item 1): the
 /// addresses `allow` lets the block reach, each tried in turn until one connects. The connection
 /// sends a PLC protocol's requests at once, without waiting to gather more (§4 item 4), and its
-/// keep-alive and its limit for unacknowledged bytes make a dead peer show (§8 item 6).
+/// keep-alive and its limit for unacknowledged bytes make a dead peer show (§8 item 6). The open
+/// connection comes with the address and port it reached.
 async fn connect(
     host: &str,
     port: u16,
     timing: &Timing,
     allow: &SocketAllowList,
     lookup: &mut Lookup,
-) -> Result<TcpStream, Failure> {
+) -> Result<(TcpStream, SocketAddrV4), Failure> {
     // A `Timeout` past what the clock counts leaves the attempt to the closing alone.
     let deadline = Instant::now().checked_add(timing.timeout);
     let mut failure = None;
     for address in addresses(host, port, allow, deadline, timing, lookup).await? {
-        let to = SocketAddr::V4(SocketAddrV4::new(address, port));
-        match within(deadline, TcpStream::connect(to)).await {
+        let to = SocketAddrV4::new(address, port);
+        match within(deadline, TcpStream::connect(SocketAddr::V4(to))).await {
             Some(Ok(stream)) => {
                 return match stream
                     .set_nodelay(true)
                     .and_then(|()| tcp_options::set(&SockRef::from(&stream), timing.keep_alive))
                 {
-                    Ok(()) => Ok(stream),
+                    Ok(()) => Ok((stream, to)),
                     Err(error) => Err(os_errors::other("set the connection's options", &error)),
                 };
             }
@@ -444,15 +453,21 @@ struct Sending {
     sent: usize,
 }
 
-/// Runs an open connection to `host` and `port` until it ends: its reads and its sends, side by
-/// side. A peer that answered nothing for `silence` lost it (§8 item 6). False when the scan
-/// closed it; true when it ended otherwise, and the next attempt follows.
+/// Runs an open connection to `host` and `port`, which reached `peer`, until it ends: its reads
+/// and its sends, side by side, counting the bytes each way (§8 item 2). A peer that answered
+/// nothing for `silence` lost it (§8 item 6). False when the scan closed it; true when it ended
+/// otherwise, and the next attempt follows.
 async fn exchange(
     shared: &Shared,
     stream: TcpStream,
+    peer: SocketAddrV4,
     (host, port): (&str, u16),
     silence: Duration,
 ) -> bool {
+    let local = match stream.local_addr() {
+        Ok(SocketAddr::V4(local)) => Some(local),
+        _ => None,
+    };
     let (mut reader, mut writer) = stream.into_split();
     {
         let mut state = shared.lock();
@@ -463,7 +478,8 @@ async fn exchange(
         // A write never gives the bytes of two connections: those of the last one that the block
         // has not taken are dropped (§4 item 3).
         state.incoming.clear();
-        state.events.push(Event::Connected);
+        state.carried = Carried::default();
+        state.events.push(Event::Connected(Ends { local, peer }));
     }
     let mut buffer = vec![0u8; CHUNK];
     let mut sending: Option<Sending> = None;
@@ -496,7 +512,11 @@ async fn exchange(
         tokio::select! {
             read = reader.read(&mut buffer[..room]), if room > 0 => match read {
                 Ok(0) => break Failure::closed_by_peer(host, port),
-                Ok(count) => shared.lock().incoming.extend(&buffer[..count]),
+                Ok(count) => {
+                    let mut state = shared.lock();
+                    state.incoming.extend(&buffer[..count]);
+                    state.carried.bytes_in = state.carried.bytes_in.saturating_add(bytes(count));
+                }
                 Err(error) => {
                     break os_errors::lost(&error, (host, port), Doing::Receiving, silence);
                 }
@@ -508,6 +528,10 @@ async fn exchange(
                         break os_errors::lost(&error, (host, port), Doing::Sending, silence);
                     }
                     Ok(count) => {
+                        let mut state = shared.lock();
+                        state.carried.bytes_out =
+                            state.carried.bytes_out.saturating_add(bytes(count));
+                        drop(state);
                         if let Some(send) = sending.as_mut() {
                             send.sent += count;
                             if send.sent >= send.bytes.len() {
@@ -532,8 +556,14 @@ async fn exchange(
     if let Some(id) = unsent {
         state.events.push(Event::SendFailed(id, ended.clone()));
     }
-    state.events.push(Event::Failed(ended));
+    let carried = state.carried;
+    state.events.push(Event::Ended(ended, carried));
     true
+}
+
+/// A count of bytes as the counters of a connection keep it.
+fn bytes(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 /// Hands the next of `send`'s bytes to the network: how many it took.

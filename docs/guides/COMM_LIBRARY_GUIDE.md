@@ -246,6 +246,28 @@ END_VAR
 END_PROGRAM
 ```
 
+Each client is a link named `tcp:` and its instance path: `tcp:P1.Scale` when the configuration
+runs `Weighing` as `P1`. The runtime keeps the link's history in its event store, which
+`trust-runtime ctl events` prints:
+
+- `connected`: a connection opened, with the local and the peer's address and port; after
+  failures also `attempts`, how many failed, and `down_ms`, how long the link was down;
+- `closed`: a connection ended, with its cause, how long it was open, and the bytes each way. The
+  cause is `None` when the program closed it: `Enable` went FALSE, the address changed, the
+  program stopped or restarted, or an online change removed the block;
+- `failed`: the first failed attempt, and each change of its cause, with `attempts`.
+
+A link records each kind at once. For a minute after it, the link counts further events of that
+kind, then records the last of them with how many came as `repeats` and waits twice as long, up to
+an hour, so a connection that keeps failing never crowds the faults out of the store. A stop, a
+restart or an online change records what the link counted at once. A scale that was off for a
+night leaves `closed` (`PeerSilent`), `failed` (`NoAnswer`) and, in the morning:
+
+```json
+{"type": "socket", "link": "tcp:P1.Scale", "event": "connected", "local": "10.0.1.2:50312",
+ "peer": "10.0.1.7:4001", "attempts": 3599, "down_ms": 36000000, "time_ns": 39600000000000}
+```
+
 ## Examples
 
 A transfer pump stops when the link to its remote I/O fails:

@@ -4327,7 +4327,8 @@ image in `rust_pous`, in the order of the image's Rust POU table (specification
 `over_budget` calls since the program started; a release image measures no
 call, so its list is empty and it records no such event. A computer and a chip
 record and report them alike.
-Overruns, faults, refused writes, online-change and retained-value events and
+Overruns, faults, refused writes, online-change and retained-value events, the
+`socket` events of a program's socket blocks (specification 49 §8 item 2) and
 the control events stay in the store. A debug control delivers the four, with
 every other event, to the callers that drain it or listen to it. A debug control with no event sender
 attached buffers events for callers that drain them directly, such as embedders

@@ -5,6 +5,7 @@
 //! are the same on every runtime (§10 item 3).
 
 use alloc::string::{String, ToString};
+use core::net::SocketAddrV4;
 
 use super::buffer::OutOfReach;
 use super::cause::{BufferName, Cause, Failure};
@@ -43,13 +44,33 @@ pub struct Inputs {
     pub tx_length: u32,
 }
 
+/// The two ends of an open connection (§8 item 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ends {
+    /// This runtime's address and port, when the operating system gives them.
+    pub local: Option<SocketAddrV4>,
+    /// The address and port the connection reached.
+    pub peer: SocketAddrV4,
+}
+
+/// The bytes a connection carried each way (§8 item 2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Carried {
+    /// The bytes that arrived.
+    pub bytes_in: u64,
+    /// The bytes handed to the network.
+    pub bytes_out: u64,
+}
+
 /// What the block's connection did, in the order it did it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// The connection opened.
-    Connected,
-    /// An attempt failed, or the open connection ended, for the failure's cause.
+    /// The connection opened, between its ends.
+    Connected(Ends),
+    /// An attempt failed, for the failure's cause.
     Failed(Failure),
+    /// The open connection ended, for the failure's cause, having carried the bytes.
+    Ended(Failure, Carried),
     /// Send `id` handed all its bytes to the network.
     Sent(u32),
     /// Send `id` ended with the failure, as the connection ended.
@@ -195,12 +216,12 @@ impl Client {
     /// cause, whether or not the connection had taken the send (§4 item 4).
     pub fn note(&mut self, event: Event) {
         match event {
-            Event::Connected if self.target.is_some() => {
+            Event::Connected(_) if self.target.is_some() => {
                 self.connected = true;
                 self.state = LinkState::Connected;
                 self.error = None;
             }
-            Event::Failed(failure) if self.target.is_some() => {
+            Event::Failed(failure) | Event::Ended(failure, _) if self.target.is_some() => {
                 self.connected = false;
                 self.state = LinkState::Failed;
                 self.sending = None;

@@ -400,25 +400,40 @@ to trace a block's communication in the runtime, always, for every block, on eve
 2. **The history:** the runtime records events of type `socket` in its event store, which
    `events.tail` and `ctl events` read (specification 11).
    - `connected`: a connection opens, with the local and the remote address and port. After
-     failures, it also gives `attempts`, the failed attempts since the connection was last open
-     or since `Enable` went TRUE, and `down_ms`, how long the link was down.
-   - `closed`: a connection ends, with its cause (`ClosedByPeer`, `ConnectionLost`, `PeerSilent`,
-     or `None` when the block closed it), how long it was open, and the bytes each way.
-   - `failed`: the first failed attempt after the block was enabled or after its connection
-     ended, and each change of the cause after it. Further attempts that fail for the same cause
-     are counted in `attempts`, not recorded.
+     failures, it also gives `attempts`, the failed attempts since the connection was last open,
+     since `Enable` went TRUE or since `Host` or `Port` changed, and `down_ms`, how long the link
+     was down since then.
+   - `closed`: a connection ends, with its cause, how long it was open, and the bytes each way.
+     The cause is `ClosedByPeer`, `ConnectionLost`, `PeerSilent`, or `Other` for another error of
+     the operating system. It is `None` when the block closed the connection because `Enable`
+     went FALSE or `Host` or `Port` changed, and when the runtime closed it because the program
+     stopped or restarted or an online change removed the block (§4 items 6 and 7).
+   - `failed`: the first failed attempt after the block was enabled, after `Host` or `Port`
+     changed or after its connection ended, and each change of the cause after it, with the
+     failed attempts so far as `attempts`. Further attempts that fail for the same cause are
+     counted in `attempts`, not recorded. A refused send is no attempt and records nothing.
    - `turned_away`: a server closed a client that found no free block (§5 item 1).
    - A link records an event of a kind at once. For a minute after it, the link counts further
      events of that kind instead of recording them. When the minute ends, it records the last of
-     them with the count as `repeats`, and waits twice as long before it records the next, up to
-     an hour; a minute without one ends the doubling. So a link that keeps failing, or a client
-     that knocks all night, leaves some thirty events of a kind, not thousands. The other events
-     of the store, faults included, keep their room.
+     them, with how many came as `repeats`, and waits twice as long before it records the next,
+     up to an hour. A minute without one ends the doubling: when the last of them came a minute
+     or more before the wait ended, or none came, the next is recorded at once again. So a link
+     that keeps failing, or a client that knocks all night, leaves some thirty events of a kind,
+     not thousands. The other events of the store, faults included, keep their room.
+   - When the program stops or restarts, or an online change removes the block, the link records
+     at once the last event of each kind that it counted, with its `repeats`, and then `closed`
+     for the open connection, so nothing it counted is lost.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
    - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),
      `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
-     `repeats`, as they apply, and the event store's time.
+     `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
+     runtime recorded it. `peer` is the address and port that the connection reached, or for
+     `failed` the block's `Host` and `Port`. For example `{"type": "socket", "link":
+     "tcp:Main.Logix.Client", "event": "closed", "local": "10.0.0.2:50312", "peer":
+     "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818 (EtherNet/IP) answered
+     nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in": 1200512, "bytes_out":
+     380226, "time_ns": 8016000000000}`.
 3. **The traffic:** each block always keeps its latest traffic, so the bytes of a fault are there
    when the engineer looks, without a capture set up beforehand.
    - It keeps the bytes it sent and received, in the pieces the runtime read and wrote. Each

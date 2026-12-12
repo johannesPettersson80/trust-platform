@@ -5,7 +5,8 @@
 //! block the program called since the last write. It reaches a block's buffers through the
 //! references of its in-out members, after the checks of a dereference (§2 item 5). Every
 //! connection is a task of one network thread, so a scan never waits for the network (§10 item 1).
-//! A block's rules are the runtime core's, the same on every runtime (§10 item 3).
+//! A block's rules are the runtime core's, the same on every runtime (§10 item 3), and so are the
+//! events its link records, which the runtime takes into its event store (§8 item 2).
 
 mod connection;
 mod os_errors;
@@ -14,7 +15,7 @@ mod tcp_options;
 mod tests;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
 use smol_str::SmolStr;
@@ -23,8 +24,9 @@ use trust_runtime_core::native::memory::Place;
 use trust_runtime_core::sockets::buffer::{self, Buffer, OutOfReach, IN_OUT_SIZE};
 use trust_runtime_core::sockets::cause::{BufferName, Failure, TEXT_LENGTH};
 use trust_runtime_core::sockets::client::{
-    Client, Event, Inputs, LinkState, Order, Outputs, Request,
+    Carried, Client, Event, Inputs, LinkState, Order, Outputs, Request,
 };
+use trust_runtime_core::sockets::history::{History, Record};
 use trust_runtime_core::sockets::SocketAllowList;
 
 use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
@@ -113,6 +115,8 @@ struct Block {
     connection: Option<Connection>,
     /// The times its connection was last given.
     times: Option<Times>,
+    /// What its link records (§8 item 2).
+    history: History,
 }
 
 /// A block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
@@ -133,6 +137,25 @@ pub(super) struct SocketSubsystem {
     /// block at all.
     program: Option<(Header, bool)>,
     blocks: Vec<Block>,
+    clock: Clock,
+    /// What the blocks' links recorded since the runtime last took it.
+    records: Vec<Record>,
+}
+
+/// The clock of the links' events: milliseconds since the subsystem started, which only go
+/// forward (§8 item 2).
+struct Clock(Instant);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Clock {
+    fn now(&self) -> u64 {
+        u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
 }
 
 impl SocketSubsystem {
@@ -143,9 +166,13 @@ impl SocketSubsystem {
     }
 
     /// Closes every connection and forgets the blocks: the resource stopped or restarted, and a
-    /// block connects anew once the program calls it again (§4 item 7).
+    /// block connects anew once the program calls it again (§4 item 7). Each link's last records
+    /// wait for [`Self::take_records`] (§8 item 2).
     pub(super) fn reset(&mut self) {
-        self.blocks.clear();
+        let now = self.clock.now();
+        for block in self.blocks.drain(..) {
+            self.records.extend(block.finish(now));
+        }
         self.program = None;
     }
 
@@ -158,25 +185,35 @@ impl SocketSubsystem {
     /// Runs the program's blocks after the inputs are read and before the program runs (§4 item
     /// 2). A program without the block is skipped.
     pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite) {
-        if !self.find_blocks(&*program) {
+        let now = self.clock.now();
+        if !self.find_blocks(&*program, now) {
             return;
         }
         let Self {
             allow,
             network,
             blocks,
+            records,
             ..
         } = self;
         for block in blocks {
-            block.run(program, allow, network);
+            block.run(program, allow, network, now);
+            records.extend(block.history.take(now));
         }
+    }
+
+    /// What the blocks' links recorded since the last call, oldest first, for the event store (§8
+    /// item 2).
+    pub(super) fn take_records(&mut self) -> Vec<Record> {
+        std::mem::take(&mut self.records)
     }
 
     /// Finds the program's blocks in a program other than the one they were found in: at the
     /// start, and after an online change, whose places are that program's alone. A block found at
     /// the same path keeps its connection, and the connection of a block that is gone closes (§4
-    /// item 6). False for a program whose types do not hold the block.
-    fn find_blocks<P: ProgramRead + ?Sized>(&mut self, program: &P) -> bool {
+    /// item 6), at `now` for its link's last records (§8 item 2). False for a program whose types
+    /// do not hold the block.
+    fn find_blocks<P: ProgramRead + ?Sized>(&mut self, program: &P, now: u64) -> bool {
         let image = program.program_image();
         let header = *image.header();
         if let Some((found_in, declares)) = self.program
@@ -195,6 +232,11 @@ impl SocketSubsystem {
                 let kept = previous.remove(&path);
                 self.blocks.push(Block::new(program, path, &at, kept));
             }
+        }
+        let mut gone: Vec<Block> = previous.into_values().collect();
+        gone.sort_by(|one, other| one.path.cmp(&other.path));
+        for block in gone {
+            self.records.extend(block.finish(now));
         }
         declares
     }
@@ -215,13 +257,18 @@ impl Block {
                 Some(Value::Enum(value)) => Some(value.type_name().clone()),
                 _ => None,
             };
-        let (client, connection, times) = match kept {
+        let (client, connection, times, history) = match kept {
             Some(block) => {
                 let mut client = block.client;
                 client.program_changed(count(program, members.calls));
-                (client, block.connection, block.times)
+                (client, block.connection, block.times, block.history)
             }
-            None => (Client::default(), None, None),
+            None => (
+                Client::default(),
+                None,
+                None,
+                History::new(format!("tcp:{path}")),
+            ),
         };
         Self {
             path,
@@ -231,23 +278,54 @@ impl Block {
             client,
             connection,
             times,
+            history,
         }
     }
 
-    /// One scan of the block (§4): its connection after its inputs, what the connection did, its
-    /// send requests, and the write, when the program called it since the last.
+    /// The link's last records as the runtime closes the block's connection at `now`, dropping
+    /// the block (§8 item 2).
+    fn finish(mut self, now: u64) -> Vec<Record> {
+        let carried = self
+            .connection
+            .as_ref()
+            .map_or_else(Carried::default, Connection::carried);
+        self.history.finish(now, carried)
+    }
+
+    /// One scan of the block at `now` (§4): its connection after its inputs, what the connection
+    /// did, its send requests, and the write, when the program called it since the last. Its link
+    /// notes each of them (§8 item 2).
     fn run(
         &mut self,
         program: &mut dyn ProgramWrite,
         allow: &Arc<AllowList>,
         network: &mut Network,
+        now: u64,
     ) {
         let inputs = self.inputs(&*program);
         if !self.client.started(&inputs) {
             return;
         }
         let times = self.times(&*program);
-        match self.client.order(&inputs) {
+        let order = self.client.order(&inputs);
+        // The link notes what the connection did before the order, which may close or replace it,
+        // so that it records each connection with its own end and bytes (§8 item 2). The block
+        // takes those events from a connection that it keeps only.
+        let earlier = self
+            .connection
+            .as_ref()
+            .map(Connection::take_events)
+            .unwrap_or_default();
+        for event in &earlier {
+            self.history.note(event, now);
+        }
+        let carried = self
+            .connection
+            .as_ref()
+            .map_or_else(Carried::default, Connection::carried);
+        self.history.order(&order, now, carried);
+        let kept = matches!(order, Order::Keep);
+        match order {
             Order::Keep => {}
             Order::Connect { host, port } => {
                 // The connection to the old address closes as the new one starts.
@@ -263,7 +341,12 @@ impl Block {
                 connection.set_timing(timing(times));
                 self.times = Some(times);
             }
-            for event in connection.take_events() {
+            let later = connection.take_events();
+            for event in &later {
+                self.history.note(event, now);
+            }
+            let earlier = if kept { earlier } else { Vec::new() };
+            for event in earlier.into_iter().chain(later) {
                 self.client.note(event);
             }
         }

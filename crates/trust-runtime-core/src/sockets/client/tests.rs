@@ -4,6 +4,13 @@
 
 use super::*;
 use alloc::string::ToString;
+use core::net::Ipv4Addr;
+
+/// The ends of a connection to the block's server.
+const ENDS: Ends = Ends {
+    local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_312)),
+    peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 2000),
+};
 
 /// The block's inputs after `calls` calls, switched on or off, having noted `requests` send
 /// requests, the last for `tx_length` bytes.
@@ -24,7 +31,7 @@ fn connected() -> Client {
     let first = inputs(1, true, 0, 0);
     assert!(client.started(&first));
     client.order(&first);
-    client.note(Event::Connected);
+    client.note(Event::Connected(ENDS));
     client
 }
 
@@ -118,7 +125,7 @@ fn a_failed_attempt_shows_failed_until_it_connects_again() {
         client.write(&inputs(2, true, 0, 0), 0).state,
         LinkState::Failed
     );
-    client.note(Event::Connected);
+    client.note(Event::Connected(ENDS));
     let open = client.write(&inputs(3, true, 0, 0), 0);
     assert_eq!(
         (
@@ -305,7 +312,7 @@ fn a_send_the_connections_end_interrupts_ends_with_its_cause() {
     client.take_request(&inputs(2, true, 1, 4), || Ok(10));
     let lost = Failure::connection_lost("10.0.0.5", 2000, "Connection reset by peer");
     client.note(Event::SendFailed(0, lost.clone()));
-    client.note(Event::Failed(lost));
+    client.note(Event::Ended(lost, Carried::default()));
     let shown = client.write(&inputs(3, true, 1, 4), 0);
     assert_eq!(
         (
@@ -333,14 +340,17 @@ fn a_connections_end_alone_ends_the_send_in_progress() {
     let mut client = connected();
     let request = client.take_request(&inputs(2, true, 1, 4), || Ok(10));
     assert_eq!(request, Some(Request::Send { id: 0, len: 4 }));
-    client.note(Event::Failed(Failure::closed_by_peer("10.0.0.5", 2000)));
+    client.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.5", 2000),
+        Carried::default(),
+    ));
     let shown = client.write(&inputs(2, true, 1, 4), 0);
     assert_eq!(
         (shown.busy, shown.done, shown.error_id),
         (false, false, Cause::ClosedByPeer)
     );
     assert_eq!(client.sending(), None);
-    client.note(Event::Connected);
+    client.note(Event::Connected(ENDS));
     client.note(Event::Sent(0));
     let shown = client.write(&inputs(3, true, 1, 4), 0);
     assert_eq!((shown.busy, shown.done), (false, false), "a stale report");
@@ -398,8 +408,11 @@ fn a_switched_off_block_ignores_its_old_connections_reports() {
     let mut client = connected();
     let off = inputs(2, false, 0, 0);
     client.order(&off);
-    client.note(Event::Connected);
-    client.note(Event::Failed(Failure::closed_by_peer("10.0.0.5", 2000)));
+    client.note(Event::Connected(ENDS));
+    client.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.5", 2000),
+        Carried::default(),
+    ));
     let shown = client.write(&off, 0);
     assert_eq!(
         (shown.state, shown.connected, shown.error),

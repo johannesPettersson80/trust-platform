@@ -150,7 +150,7 @@ fn a_connection_carries_the_keep_alive_and_the_limit_its_block_gives() {
             retry: PlcTime::from_millis(5_000),
             keep_alive: PlcTime::from_millis(keep_alive),
         });
-        let stream = runtime
+        let (stream, reached) = runtime
             .block_on(connect(
                 "127.0.0.1",
                 port,
@@ -159,6 +159,7 @@ fn a_connection_carries_the_keep_alive_and_the_limit_its_block_gives() {
                 &mut Lookup::default(),
             ))
             .expect("connected");
+        assert_eq!(reached.to_string(), format!("127.0.0.1:{port}"));
         let socket = SockRef::from(&stream);
         let what = format!("KeepAlive {keep_alive} ms");
         assert!(socket.tcp_nodelay().expect("TCP_NODELAY"), "{what}");

@@ -1,0 +1,352 @@
+//! What a socket block's link records in the runtime's event store (specification 49 §8 item 2):
+//! its connections' openings and ends and its failed attempts, each kind at once and then less and
+//! less often while it repeats. The runtime that runs the block gives the times, the ends of a
+//! connection and the bytes it carried; these rules are the same on every runtime (§10 item 3).
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::net::SocketAddrV4;
+
+use super::cause::{Cause, Failure};
+use super::client::{Carried, Ends, Event, Order};
+
+/// How long a link counts the events of a kind after it recorded one, at first: a minute, in
+/// milliseconds.
+const MINUTE: u64 = 60_000;
+
+/// The longest it counts them: an hour.
+const HOUR: u64 = 60 * MINUTE;
+
+/// A kind of event a link records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A connection opened.
+    Connected,
+    /// A connection ended.
+    Closed,
+    /// An attempt failed.
+    Failed,
+}
+
+impl Kind {
+    /// Its name, the `event` member of the record.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::Closed => "closed",
+            Self::Failed => "failed",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Connected => 0,
+            Self::Closed => 1,
+            Self::Failed => 2,
+        }
+    }
+}
+
+/// An event a link records, with the members that apply to its kind (§8 item 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    /// The link's name, for example `tcp:Main.Logix.Client`.
+    pub link: String,
+    /// Its kind.
+    pub kind: Kind,
+    /// This runtime's address and port, for an opened or an ended connection.
+    pub local: Option<SocketAddrV4>,
+    /// The address and port the connection reached, or for a failed attempt the block's `Host`
+    /// and `Port`.
+    pub peer: String,
+    /// The cause: of a failed attempt, of a connection's end, or `None` when the block closed it.
+    pub error: Option<Cause>,
+    /// The cause's text, `LastError`; none when the block closed the connection.
+    pub text: Option<String>,
+    /// The failed attempts since the link was last up, after a failure.
+    pub attempts: Option<u32>,
+    /// How long the link was down before the connection opened, after a failure.
+    pub down_ms: Option<u64>,
+    /// How long the ended connection was open.
+    pub open_ms: Option<u64>,
+    /// The bytes the ended connection carried each way.
+    pub carried: Option<Carried>,
+    /// How many of its kind came while the link counted them, the record being the last.
+    pub repeats: Option<u32>,
+}
+
+/// The events of one block's link, between the scans: what it records, at the times the runtime
+/// gives in milliseconds from a clock of its own that only goes forward.
+#[derive(Debug, Clone)]
+pub struct History {
+    link: String,
+    /// The block's `Host` and `Port` while it is enabled.
+    target: Option<(String, u16)>,
+    /// The open connection's ends, and since when it is open.
+    open: Option<(Ends, u64)>,
+    /// The failed attempts since the connection was last open, `Enable` went TRUE or the address
+    /// changed.
+    attempts: u32,
+    /// Since when the link is down: since its connection ended, `Enable` went TRUE or the address
+    /// changed.
+    down_since: u64,
+    /// The cause of the latest failed attempt since then.
+    failed: Option<Cause>,
+    throttles: [Throttle; 3],
+    /// What the link recorded since the runtime last took it.
+    due: Vec<Record>,
+}
+
+impl History {
+    /// The history of the link named `link`.
+    #[must_use]
+    pub fn new(link: String) -> Self {
+        Self {
+            link,
+            target: None,
+            open: None,
+            attempts: 0,
+            down_since: 0,
+            failed: None,
+            throttles: Default::default(),
+            due: Vec::new(),
+        }
+    }
+
+    /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
+    /// so far: a close or a change of address closes the open connection with no cause, and the
+    /// attempts after a change of address or `Enable` going TRUE are counted anew.
+    pub fn order(&mut self, order: &Order, now: u64, carried: Carried) {
+        match order {
+            Order::Keep => {}
+            Order::Connect { host, port } => {
+                self.close(now, carried);
+                self.target = Some((host.clone(), *port));
+                self.down(now);
+            }
+            Order::Close => {
+                self.close(now, carried);
+                self.target = None;
+            }
+        }
+    }
+
+    /// Notes what the block's connection did, as the runtime took it at `now`.
+    pub fn note(&mut self, event: &Event, now: u64) {
+        if self.target.is_none() {
+            return;
+        }
+        match event {
+            Event::Connected(ends) => {
+                let after_failures = self.attempts > 0;
+                let record = Record {
+                    local: ends.local,
+                    attempts: after_failures.then_some(self.attempts),
+                    down_ms: after_failures.then(|| now.saturating_sub(self.down_since)),
+                    ..self.record(Kind::Connected, ends.peer.to_string())
+                };
+                self.offer(record, now);
+                self.open = Some((*ends, now));
+                self.attempts = 0;
+                self.failed = None;
+            }
+            Event::Failed(failure) => {
+                self.attempts = self.attempts.saturating_add(1);
+                if self.failed != Some(failure.cause()) {
+                    self.failed = Some(failure.cause());
+                    let peer = self
+                        .target
+                        .as_ref()
+                        .map(|(host, port)| format!("{host}:{port}"))
+                        .unwrap_or_default();
+                    let record = Record {
+                        attempts: Some(self.attempts),
+                        ..self.with_cause(Kind::Failed, peer, failure)
+                    };
+                    self.offer(record, now);
+                }
+            }
+            Event::Ended(failure, carried) => {
+                if let Some((ends, since)) = self.open.take() {
+                    let record = Record {
+                        local: ends.local,
+                        open_ms: Some(now.saturating_sub(since)),
+                        carried: Some(*carried),
+                        ..self.with_cause(Kind::Closed, ends.peer.to_string(), failure)
+                    };
+                    self.offer(record, now);
+                }
+                self.down(now);
+            }
+            Event::Sent(_) | Event::SendFailed(..) => {}
+        }
+    }
+
+    /// What the link recorded by `now`, oldest first: the events it recorded at once, and the last
+    /// of those it counted whose wait has ended, with how many came.
+    pub fn take(&mut self, now: u64) -> Vec<Record> {
+        for throttle in &mut self.throttles {
+            throttle.flush(now, &mut self.due);
+        }
+        core::mem::take(&mut self.due)
+    }
+
+    /// The link's last records, when the runtime closes the block's connection at `now` because
+    /// the program stops or restarts or an online change removes the block, `carried` being what
+    /// the connection carried: what the link recorded and has not been taken, the last event of
+    /// each kind that it counted so far, with how many came, and `closed` with no cause for the
+    /// open connection. The link records nothing after them.
+    pub fn finish(&mut self, now: u64, carried: Carried) -> Vec<Record> {
+        for throttle in &mut self.throttles {
+            throttle.flush(now, &mut self.due);
+            throttle.finish(&mut self.due);
+        }
+        if let Some(record) = self.closing(now, carried) {
+            self.due.push(record);
+        }
+        self.target = None;
+        core::mem::take(&mut self.due)
+    }
+
+    /// The block closed its open connection at `now`: `closed`, with no cause.
+    fn close(&mut self, now: u64, carried: Carried) {
+        if let Some(record) = self.closing(now, carried) {
+            self.offer(record, now);
+        }
+    }
+
+    /// `closed` with no cause for the open connection, which closes at `now`; none when no
+    /// connection is open.
+    fn closing(&mut self, now: u64, carried: Carried) -> Option<Record> {
+        let (ends, since) = self.open.take()?;
+        Some(Record {
+            local: ends.local,
+            error: Some(Cause::None),
+            open_ms: Some(now.saturating_sub(since)),
+            carried: Some(carried),
+            ..self.record(Kind::Closed, ends.peer.to_string())
+        })
+    }
+
+    /// The link is down from `now`: its attempts are counted anew.
+    fn down(&mut self, now: u64) {
+        self.attempts = 0;
+        self.down_since = now;
+        self.failed = None;
+    }
+
+    /// A record of `kind` with `peer` and no other member.
+    fn record(&self, kind: Kind, peer: String) -> Record {
+        Record {
+            link: self.link.clone(),
+            kind,
+            local: None,
+            peer,
+            error: None,
+            text: None,
+            attempts: None,
+            down_ms: None,
+            open_ms: None,
+            carried: None,
+            repeats: None,
+        }
+    }
+
+    /// A record of `kind` with `peer` and the cause and text of `failure`.
+    fn with_cause(&self, kind: Kind, peer: String, failure: &Failure) -> Record {
+        Record {
+            error: Some(failure.cause()),
+            text: Some(failure.text().to_string()),
+            ..self.record(kind, peer)
+        }
+    }
+
+    fn offer(&mut self, record: Record, now: u64) {
+        self.throttles[record.kind.index()].offer(record, now, &mut self.due);
+    }
+}
+
+/// How often a link records the events of one kind: one at once, then, for a wait of a minute,
+/// it counts those that follow, and when the wait ends records the last of them with how many
+/// came, and waits twice as long, up to an hour. A minute without one ends the doubling: when
+/// the last of them came a minute or more before the wait ended, or none came, the next is
+/// recorded at once again.
+#[derive(Debug, Clone)]
+struct Throttle {
+    /// How long the current or the next wait is.
+    wait: u64,
+    /// When the current wait ends; none while the next event is recorded at once.
+    until: Option<u64>,
+    /// The last event counted in the current wait, and how many came.
+    counted: Option<(Record, u32)>,
+    /// When the last event came.
+    last: u64,
+}
+
+impl Default for Throttle {
+    fn default() -> Self {
+        Self {
+            wait: MINUTE,
+            until: None,
+            counted: None,
+            last: 0,
+        }
+    }
+}
+
+impl Throttle {
+    /// Takes `record`, which came at `now`: recorded into `due` at once, or counted.
+    fn offer(&mut self, record: Record, now: u64, due: &mut Vec<Record>) {
+        self.flush(now, due);
+        self.last = now;
+        if self.until.is_some() {
+            let count = self.counted.as_ref().map_or(0, |(_, count)| *count);
+            self.counted = Some((record, count.saturating_add(1)));
+        } else {
+            due.push(record);
+            self.until = Some(now.saturating_add(self.wait));
+        }
+    }
+
+    /// Ends each wait that has ended by `now`, recording the last event it counted into `due`.
+    fn flush(&mut self, now: u64, due: &mut Vec<Record>) {
+        while let Some(until) = self.until
+            && now >= until
+        {
+            match self.counted.take() {
+                Some((mut record, count)) => {
+                    record.repeats = Some(count);
+                    due.push(record);
+                    if until.saturating_sub(self.last) >= MINUTE {
+                        self.end();
+                    } else {
+                        self.wait = self.wait.saturating_mul(2).min(HOUR);
+                        self.until = Some(until.saturating_add(self.wait));
+                    }
+                }
+                None => self.end(),
+            }
+        }
+    }
+
+    /// Records the last event counted in the current wait into `due` before the wait ends, with
+    /// how many came: the link records nothing after it.
+    fn finish(&mut self, due: &mut Vec<Record>) {
+        if let Some((mut record, count)) = self.counted.take() {
+            record.repeats = Some(count);
+            due.push(record);
+        }
+        self.end();
+    }
+
+    /// Ends the doubling: the next event is recorded at once.
+    fn end(&mut self) {
+        self.wait = MINUTE;
+        self.until = None;
+    }
+}
+
+#[cfg(test)]
+mod tests;

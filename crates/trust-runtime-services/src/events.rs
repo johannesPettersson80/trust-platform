@@ -19,6 +19,7 @@ use trust_runtime_core::fault::{FaultMessage, FaultRecord, FaultSite, NO_TASK};
 use trust_runtime_core::io_address::IoAddress;
 use trust_runtime_core::native::change::CarriedValueEvent;
 use trust_runtime_core::retain::RetainApplyEvent;
+use trust_runtime_core::sockets::history::Record as SocketRecord;
 use trust_runtime_core::value::{Duration, Value};
 
 /// Runtime scheduling and diagnostic events.
@@ -192,6 +193,14 @@ pub enum RuntimeEvent {
         /// Why the endpoint file could not be written.
         error: String,
         /// Time when the failure was observed.
+        time: Duration,
+    },
+    /// What a socket block's link recorded: a connection that opened or ended, or a failed attempt
+    /// (specification 49 §8 item 2).
+    Socket {
+        /// The event and its members.
+        record: SocketRecord,
+        /// Logical time of the scan at whose start the runtime recorded it.
         time: Duration,
     },
 }
@@ -533,7 +542,48 @@ pub fn runtime_event_to_json_placed(
             "error": error,
             "time_ns": time.as_nanos(),
         }),
+        RuntimeEvent::Socket { record, time } => socket_json(&record, time),
     }
+}
+
+/// The JSON form of a `socket` event: the members that apply to its kind, and no others
+/// (specification 49 §8 item 2).
+fn socket_json(record: &SocketRecord, time: Duration) -> serde_json::Value {
+    let mut members = serde_json::Map::new();
+    let mut put = |name: &str, value: serde_json::Value| {
+        members.insert(String::from(name), value);
+    };
+    put("type", json!("socket"));
+    put("link", json!(record.link));
+    put("event", json!(record.kind.name()));
+    if let Some(local) = record.local {
+        put("local", json!(format!("{local}")));
+    }
+    put("peer", json!(record.peer));
+    if let Some(error) = record.error {
+        put("error", json!(error.name()));
+    }
+    if let Some(text) = &record.text {
+        put("text", json!(text));
+    }
+    if let Some(attempts) = record.attempts {
+        put("attempts", json!(attempts));
+    }
+    if let Some(down_ms) = record.down_ms {
+        put("down_ms", json!(down_ms));
+    }
+    if let Some(open_ms) = record.open_ms {
+        put("open_ms", json!(open_ms));
+    }
+    if let Some(carried) = record.carried {
+        put("bytes_in", json!(carried.bytes_in));
+        put("bytes_out", json!(carried.bytes_out));
+    }
+    if let Some(repeats) = record.repeats {
+        put("repeats", json!(repeats));
+    }
+    put("time_ns", json!(time.as_nanos()));
+    serde_json::Value::Object(members)
 }
 
 /// The JSON form of an `online_change_value` event: the variable's path as `name`, null for the
@@ -671,3 +721,6 @@ fn retain_value_kind(value: &Value) -> &'static str {
 
 #[cfg(test)]
 mod contract_tests;
+
+#[cfg(test)]
+mod socket_tests;
