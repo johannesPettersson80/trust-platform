@@ -73,7 +73,8 @@ The tools do not deploy the HMI or operate the controller. For an MCP client, ru
 
 ## Requirements
 
-- VS Code 1.109 or later on Windows x64, macOS (Intel or Apple silicon) or Linux (x64 or arm64).
+- VS Code 1.109 or later on Windows x64, macOS (Intel or Apple silicon) or Linux (x64, arm64 or
+  armhf).
 - About 650 MB of disk space for the installed compiler toolchain.
 
 ## Settings
