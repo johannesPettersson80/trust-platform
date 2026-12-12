@@ -115,6 +115,9 @@ ads = { version = "=0.4.4", optional = true }
 encoding_rs = { version = "0.8.42", optional = true }
 crossbeam-channel = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+# The socket blocks' keep-alive and limit for unacknowledged bytes (specification 49 §8 item 6),
+# whose setters `all` holds.
+socket2 = { workspace = true, features = ["all"], optional = true }
 tokio-util = { version = "0.7.20", features = ["compat"], optional = true }
 tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls"], optional = true }
 [target.'cfg(unix)'.dependencies]
@@ -203,6 +206,7 @@ full = [
     "dep:trust-plc-decl",
     # The socket blocks' connections run on a network thread (specification 49 §10 item 1).
     "dep:tokio",
+    "dep:socket2",
     "dep:syn",
     "dep:proc-macro2",
     "dep:rustc-demangle",

@@ -10,6 +10,9 @@ mod causes;
 mod config_set;
 #[path = "tcp_client/exchange.rs"]
 mod exchange;
+#[cfg(target_os = "linux")]
+#[path = "tcp_client/keep_alive.rs"]
+mod keep_alive;
 #[path = "tcp_client/lifecycle.rs"]
 mod lifecycle;
 #[path = "support/runtime_process.rs"]

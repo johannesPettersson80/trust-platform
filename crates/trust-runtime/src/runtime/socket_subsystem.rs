@@ -9,6 +9,7 @@
 
 mod connection;
 mod os_errors;
+mod tcp_options;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +43,10 @@ const SHORTEST_TIMEOUT: Duration = Duration::from_millis(1);
 const SHORTEST_RETRY: Duration = Duration::from_millis(100);
 /// The defaults of `Timeout` and `RetryTime`, in milliseconds (§4).
 const DEFAULT_MILLIS: i64 = 5_000;
+/// The default of `KeepAlive`, in milliseconds (§4).
+const DEFAULT_KEEP_ALIVE_MILLIS: i64 = 30_000;
+/// The longest idle time before the first probe, the largest Linux takes (§8 item 6).
+const LONGEST_KEEP_ALIVE: Duration = Duration::from_secs(32_767);
 
 /// Where the members of a block that the runtime reads and writes lie, each by its declared name;
 /// a member the block's type lacks is none.
@@ -52,6 +57,7 @@ struct Members {
     port: Option<Located>,
     timeout: Option<Located>,
     retry_time: Option<Located>,
+    keep_alive: Option<Located>,
     rx_buffer: Option<Located>,
     tx_buffer: Option<Located>,
     connected: Option<Located>,
@@ -77,6 +83,7 @@ impl Members {
             port: member("Port"),
             timeout: member("Timeout"),
             retry_time: member("RetryTime"),
+            keep_alive: member("KeepAlive"),
             rx_buffer: member("RxBuffer"),
             tx_buffer: member("TxBuffer"),
             connected: member("Connected"),
@@ -104,8 +111,16 @@ struct Block {
     error_type: Option<SmolStr>,
     client: Client,
     connection: Option<Connection>,
-    /// The `Timeout` and `RetryTime` its connection was last given.
-    times: Option<(PlcTime, PlcTime)>,
+    /// The times its connection was last given.
+    times: Option<Times>,
+}
+
+/// A block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Times {
+    timeout: PlcTime,
+    retry: PlcTime,
+    keep_alive: PlcTime,
 }
 
 /// The program's `Comm.TcpClient` blocks and what they may reach.
@@ -279,13 +294,17 @@ impl Block {
         }
     }
 
-    /// The block's `Timeout` and `RetryTime` (§4 item 1).
-    fn times<P: ProgramRead + ?Sized>(&self, program: &P) -> (PlcTime, PlcTime) {
-        let time = |member: Option<Located>| match read(program, member) {
+    /// The block's `Timeout`, `RetryTime` and `KeepAlive` (§4 item 1, §8 item 6).
+    fn times<P: ProgramRead + ?Sized>(&self, program: &P) -> Times {
+        let time = |member: Option<Located>, default: i64| match read(program, member) {
             Some(Value::Time(time)) => time,
-            _ => PlcTime::from_millis(DEFAULT_MILLIS),
+            _ => PlcTime::from_millis(default),
         };
-        (time(self.members.timeout), time(self.members.retry_time))
+        Times {
+            timeout: time(self.members.timeout, DEFAULT_MILLIS),
+            retry: time(self.members.retry_time, DEFAULT_MILLIS),
+            keep_alive: time(self.members.keep_alive, DEFAULT_KEEP_ALIVE_MILLIS),
+        }
     }
 
     /// Takes the block's send requests in their order, each checked as §4 item 4 says, and hands
@@ -367,15 +386,21 @@ impl Block {
     }
 }
 
-/// The timing of a block's attempts from its `Timeout` and its `RetryTime`, each at least the
-/// shortest the runtime takes (§4 item 1).
-fn timing((timeout, retry): (PlcTime, PlcTime)) -> Timing {
+/// The timing of a block's connection from its times: `Timeout` and `RetryTime` each at least the
+/// shortest the runtime takes (§4 item 1); `KeepAlive` in whole seconds, rounded up, at most
+/// 32,767 s, and no probes for `T#0s` or less (§8 item 6).
+fn timing(times: Times) -> Timing {
     let length =
         |time: PlcTime| u64::try_from(time.as_nanos()).map_or(Duration::ZERO, Duration::from_nanos);
+    let keep_alive = length(times.keep_alive);
     Timing {
-        timeout: length(timeout).max(SHORTEST_TIMEOUT),
-        timeout_text: format_user_value(&Value::Time(timeout)),
-        retry: length(retry).max(SHORTEST_RETRY),
+        timeout: length(times.timeout).max(SHORTEST_TIMEOUT),
+        timeout_text: format_user_value(&Value::Time(times.timeout)),
+        retry: length(times.retry).max(SHORTEST_RETRY),
+        keep_alive: (!keep_alive.is_zero()).then(|| {
+            let seconds = keep_alive.as_secs() + u64::from(keep_alive.subsec_nanos() > 0);
+            Duration::from_secs(seconds).min(LONGEST_KEEP_ALIVE)
+        }),
     }
 }
 
