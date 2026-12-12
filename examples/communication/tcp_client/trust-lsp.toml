@@ -1,0 +1,10 @@
+[project]
+vendor_profile = "codesys"
+include_paths = ["src"]
+stdlib = "iec"
+
+# The Comm library and the Alarm library that it uses, copied unchanged into this example so that
+# it stands on its own.
+[dependencies]
+Comm = { path = "libraries/comm", version = "0.1.0" }
+Alarm = { path = "libraries/alarm", version = "0.1.0" }

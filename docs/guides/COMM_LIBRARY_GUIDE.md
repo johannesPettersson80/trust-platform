@@ -292,6 +292,11 @@ computer writes them back in the same cycles, so the program gets the same bytes
 and the client connects to nothing. The trace keeps the outputs of the `Comm.Link` blocks the same
 way, so a replayed program sees each link as it was on the machine.
 
+The example project `examples/communication/tcp_client` runs such a station step by step, on one
+computer with `trust-runtime` alone: a second program plays the scale with a `TcpServer`. Its README
+shows the reading collected from a stream, the scale switched off and on, the causes, the alarm and
+the events, as a real run gave them.
+
 ## TCP Server
 
 `TcpServer` serves a device or a computer that connects to the program, such as a barcode scanner,

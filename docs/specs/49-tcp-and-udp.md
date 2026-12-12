@@ -686,6 +686,12 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
    - The fault-tracing chapter shows a refused connection, a missing `[runtime.sockets]` entry and
      a peer that falls silent, as `LastError`, the events, the traffic and the diagnosis show each.
    - The guide maps each block to the brands' blocks (§2), for engineers who come from them.
+   - Example projects in `examples/communication` teach the blocks step by step, each README as
+     specification 25 §3.5 sets it out, with the real output of a run. Each runs with
+     `trust-runtime` alone, its device simulated by a block of the same project, and a native test
+     runs it as its README does. `tcp_client` is a weighing station whose `TcpClient` asks a scale
+     for its weight, a reading that comes in two parts, and that loses the scale and finds it
+     again: the causes, the retries, the link's alarm and the events (§4, §7, §8 item 2, §9).
 2. **Native tests of the runtime.** Each takes its expected values from this specification and
    names the rule it holds. None needs the rights of an administrator.
    - **Exchange:**
