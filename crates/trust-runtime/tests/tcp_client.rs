@@ -7,6 +7,9 @@
 mod causes;
 #[path = "tcp_client/exchange.rs"]
 mod exchange;
+#[cfg(target_os = "linux")]
+#[path = "tcp_client/keep_alive.rs"]
+mod keep_alive;
 #[path = "tcp_client/lifecycle.rs"]
 mod lifecycle;
 #[path = "tcp_client/sending.rs"]

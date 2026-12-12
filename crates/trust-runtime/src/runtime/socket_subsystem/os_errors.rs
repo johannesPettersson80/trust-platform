@@ -2,6 +2,7 @@
 //! each error names, and its text, which ends with the system's own code (§7 item 2).
 
 use std::io;
+use std::time::Duration;
 
 use trust_runtime_core::sockets::cause::{peer, Failure};
 
@@ -30,9 +31,24 @@ pub(super) enum Doing {
     Sending,
 }
 
+/// Windows' code for a connection whose keep-alive probes went unanswered, `WSAENETRESET`.
+const KEEP_ALIVE_RESET: i32 = 10_052;
+
 /// The failure of an open connection to `host` and `port` that ended with `error` while it was
-/// `doing` it: a reset is a lost connection, anything else the operating system's own reason.
-pub(super) fn lost(error: &io::Error, host: &str, port: u16, doing: Doing) -> Failure {
+/// `doing` it: a peer that answered nothing for `silence`, which the operating system reports as a
+/// timeout, or on Windows as a keep-alive reset, is silent (§8 item 6); a reset is a lost
+/// connection; anything else the operating system's own reason.
+pub(super) fn lost(
+    error: &io::Error,
+    (host, port): (&str, u16),
+    doing: Doing,
+    silence: Duration,
+) -> Failure {
+    if error.kind() == io::ErrorKind::TimedOut
+        || (cfg!(windows) && error.raw_os_error() == Some(KEEP_ALIVE_RESET))
+    {
+        return with_code(Failure::peer_silent(host, port, silence.as_secs()), error);
+    }
     match error.kind() {
         io::ErrorKind::ConnectionReset
         | io::ErrorKind::ConnectionAborted

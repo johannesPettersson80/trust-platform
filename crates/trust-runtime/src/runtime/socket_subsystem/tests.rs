@@ -1,5 +1,5 @@
-//! The timing a block's inputs give its attempts (specification 49 §4 item 1), and a replay, which
-//! has no network (§11).
+//! The timing a block's inputs give its attempts and its connections (specification 49 §4 item 1,
+//! §8 item 6), and a replay, which has no network (§11).
 
 use std::net::TcpListener;
 use std::time::Duration;
@@ -8,19 +8,25 @@ use smol_str::SmolStr;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 use trust_runtime_services::trace::requests::{RecordRequest, TraceName, TraceState, Until};
 
-use super::timing;
+use super::{timing, Times};
 use crate::harness::TestHarness;
 use crate::value::Duration as PlcTime;
 
 const ALARM: &str = include_str!("../../../../../libraries/alarm/src/alarm.st");
 const COMM: &str = include_str!("../../../../../libraries/comm/src/comm.st");
 
+/// A block's times in milliseconds, its `KeepAlive` the default 30 s.
+fn block_times(timeout_ms: i64, retry_ms: i64) -> Times {
+    Times {
+        timeout: PlcTime::from_millis(timeout_ms),
+        retry: PlcTime::from_millis(retry_ms),
+        keep_alive: PlcTime::from_millis(30_000),
+    }
+}
+
 /// The `Timeout` and `RetryTime` attempts take from the block's `Timeout` and `RetryTime`.
 fn times(timeout_ms: i64, retry_ms: i64) -> (Duration, Duration) {
-    let timing = timing((
-        PlcTime::from_millis(timeout_ms),
-        PlcTime::from_millis(retry_ms),
-    ));
+    let timing = timing(block_times(timeout_ms, retry_ms));
     (timing.timeout, timing.retry)
 }
 
@@ -48,8 +54,31 @@ fn timeout_counts_as_at_least_1_ms_and_retry_time_as_at_least_100_ms() {
 fn a_missing_answers_text_gives_the_blocks_timeout() {
     // Specification 49 §7: `no answer from <host>:<port> within <Timeout>`, the block's `Timeout`
     // as a `TIME` literal. Catches the text of another unit or of the floor of §4 item 1.
-    let timing = timing((PlcTime::from_millis(300), PlcTime::from_millis(5_000)));
+    let timing = timing(block_times(300, 5_000));
     assert_eq!(timing.timeout_text, "T#300ms");
+}
+
+#[test]
+fn keep_alive_counts_in_whole_seconds_rounded_up_and_none_at_0_s() {
+    // Specification 49 §8 item 6: `KeepAlive` is counted in whole seconds, rounded up, at most
+    // 32,767 s; `T#0s`, or a negative time, sends no probes. Worked by hand: T#30s is 30 s,
+    // T#1500ms 2 s, T#1ms 1 s, T#10h (36,000 s) 32,767 s, and T#0s and T#-5s none. Catches a time
+    // cut down to whole seconds (T#1500ms as 1 s, T#1ms as none), a value Linux refuses past
+    // 32,767 s, and probes at 0 s.
+    let keep_alive = |millis: i64| {
+        timing(Times {
+            keep_alive: PlcTime::from_millis(millis),
+            ..block_times(5_000, 5_000)
+        })
+        .keep_alive
+    };
+    let seconds = |seconds: u64| Some(Duration::from_secs(seconds));
+    assert_eq!(keep_alive(30_000), seconds(30));
+    assert_eq!(keep_alive(1_500), seconds(2));
+    assert_eq!(keep_alive(1), seconds(1));
+    assert_eq!(keep_alive(36_000_000), seconds(32_767));
+    assert_eq!(keep_alive(0), None);
+    assert_eq!(keep_alive(-5_000), None);
 }
 
 /// A program whose client connects to `port` of this computer from its first call, in a task of

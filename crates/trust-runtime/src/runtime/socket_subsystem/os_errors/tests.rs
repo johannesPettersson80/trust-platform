@@ -3,6 +3,7 @@
 //! and the text of §7's table, ending with that code (§7 item 2).
 
 use std::io;
+use std::time::Duration;
 
 use trust_runtime_core::sockets::cause::Cause;
 
@@ -110,12 +111,15 @@ fn no_route_and_an_unreachable_network_are_unreachable() {
     );
 }
 
+/// The limit of a block whose `KeepAlive` is the default 30 s (§8 item 6).
+const SILENCE: Duration = Duration::from_secs(45);
+
 /// Catches a reset connection given another cause than `ConnectionLost`, or a text without the
 /// system's reason and code, whether it was receiving or sending.
 #[test]
 fn a_reset_connection_is_lost_with_the_systems_reason() {
     for doing in [Doing::Receiving, Doing::Sending] {
-        let failure = lost(&error(CODES.reset), "10.0.1.7", 102, doing);
+        let failure = lost(&error(CODES.reset), ("10.0.1.7", 102), doing, SILENCE);
         assert_eq!(failure.cause(), Cause::ConnectionLost);
         let text = failure.text();
         assert!(
@@ -135,8 +139,18 @@ fn a_reset_connection_is_lost_with_the_systems_reason() {
 fn any_other_error_is_other_and_says_what_failed() {
     let code = format!("(os error {})", CODES.access);
     let connect = connect_failure(&error(CODES.access), "10.0.1.7", 102, "T#5s");
-    let receive = lost(&error(CODES.access), "10.0.1.7", 102, Doing::Receiving);
-    let send = lost(&error(CODES.access), "10.0.1.7", 102, Doing::Sending);
+    let receive = lost(
+        &error(CODES.access),
+        ("10.0.1.7", 102),
+        Doing::Receiving,
+        SILENCE,
+    );
+    let send = lost(
+        &error(CODES.access),
+        ("10.0.1.7", 102),
+        Doing::Sending,
+        SILENCE,
+    );
     for (failure, what) in [
         (connect, "connect to 10.0.1.7:102 (S7 communication): "),
         (receive, "receive from 10.0.1.7:102 (S7 communication): "),
@@ -146,4 +160,50 @@ fn any_other_error_is_other_and_says_what_failed() {
         assert!(failure.text().starts_with(what), "{}", failure.text());
         assert!(failure.text().ends_with(&code), "{}", failure.text());
     }
+}
+
+/// Specification 49 §8 item 6 and §7: an open connection whose peer answered nothing for its
+/// limit, `KeepAlive` plus 15 s, which the operating system reports as a timeout, is lost with
+/// `PeerSilent` and the text `<host>:<port> answered nothing for <n> s`, ending with the system's
+/// code; worked by hand for the default `KeepAlive` (45 s) and for `T#2s` (17 s). Catches a silent
+/// peer given `Other` or `ConnectionLost`, a text without the limit or with another, and one
+/// without the code, whether the connection was receiving or sending.
+#[test]
+fn a_peer_that_answered_nothing_is_silent() {
+    for doing in [Doing::Receiving, Doing::Sending] {
+        for seconds in [45, 17] {
+            let failure = lost(
+                &error(CODES.timed_out),
+                ("10.0.1.7", 102),
+                doing,
+                Duration::from_secs(seconds),
+            );
+            assert_eq!(failure.cause(), Cause::PeerSilent);
+            assert_eq!(
+                failure.text(),
+                format!(
+                    "10.0.1.7:102 (S7 communication) answered nothing for {seconds} s (os error {})",
+                    CODES.timed_out
+                )
+            );
+        }
+    }
+}
+
+/// Specification 49 §8 item 6: Windows reports a connection whose keep-alive probes went
+/// unanswered as `WSAENETRESET` (10052), which is a silent peer too. Catches it given `Other`.
+#[cfg(windows)]
+#[test]
+fn a_windows_keep_alive_reset_is_a_silent_peer() {
+    let failure = lost(
+        &error(10_052),
+        ("10.0.0.5", 2000),
+        Doing::Receiving,
+        SILENCE,
+    );
+    assert_eq!(failure.cause(), Cause::PeerSilent);
+    assert_eq!(
+        failure.text(),
+        "10.0.0.5:2000 answered nothing for 45 s (os error 10052)"
+    );
 }
