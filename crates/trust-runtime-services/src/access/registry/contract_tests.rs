@@ -421,6 +421,8 @@ fn every_security_or_exposure_config_key_requires_admin() {
         "runtime_cloud.links.transports",
         "runtime_cloud.profile",
         "runtime_cloud.wan.allow_write",
+        "sockets.connect",
+        "sockets.listen",
         "web.auth",
     ];
     for key in admin_keys {

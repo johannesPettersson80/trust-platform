@@ -29,5 +29,8 @@ include!("config_handlers_validate.rs");
 #[path = "config_handlers/handler_contract_tests.rs"]
 mod handler_contract_tests;
 #[cfg(test)]
+#[path = "config_handlers/socket_list_tests.rs"]
+mod socket_list_tests;
+#[cfg(test)]
 #[path = "config_handlers/validation_contract_tests.rs"]
 mod validation_contract_tests;

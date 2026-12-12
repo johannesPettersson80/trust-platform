@@ -160,6 +160,21 @@ listen = [2000, "192.168.10.5:2222"]
 5. **Who may change the lists:** they are what keeps a program from reaching other systems. So
    changing either over the control protocol (`config.set` with `sockets.connect` or
    `sockets.listen`) needs the Admin role, as the other security settings do (specification 11).
+   - The value is the whole list, written as `runtime.toml` writes it: `sockets.connect` an array
+     of texts, `sockets.listen` an array of ports and texts. Any other value refuses the request,
+     `invalid config value for 'sockets.connect': expected array of strings`, or for `listen`
+     `expected array of ports and strings`.
+   - Each entry is checked as item 4 says, and a malformed one refuses the whole request, naming
+     the key and the entry, for example `invalid config value for 'sockets.connect': entry
+     '10.0.1.5/24:102': write the network with its first address, 10.0.1.0/24`.
+   - A changed list applies at once, as the list of `runtime.toml` does when a program starts:
+     each block's next attempt reads it, those of the blocks already connecting included, and an
+     open connection stays open.
+   - `config.set` does not write `runtime.toml`. Whenever the runtime reads that file again, at
+     its next start or when a restart loads a stopped program again, the file's lists apply.
+   - `config.get` gives both lists as `runtime.toml` writes them: an entry of `listen` that names
+     no interface as its port, a number, and every other entry as its text, a host name in lower
+     case and without a final dot.
 6. **A chip** never reads `runtime.toml`, so it takes both lists from its deployment record (§10).
 
 ## 4. `Comm.TcpClient`

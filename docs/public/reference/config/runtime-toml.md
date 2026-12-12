@@ -872,6 +872,18 @@ Validation constraints:
 A malformed entry is refused when `runtime.toml` is read, with the list, the entry and what to
 write instead.
 
+An Admin can change either list while the program runs, without a restart:
+
+```bash
+trust-runtime ctl --project ./my-plc config-set sockets.connect '["10.0.0.5:44818", "10.0.1.0/24:102"]'
+```
+
+- The value is the whole list, as this file writes it, and a malformed entry refuses the change.
+- Each block's next attempt reads the new list, and an open connection stays open.
+- `config-set` does not write `runtime.toml`: the next start, or a restart of the stopped
+  program, reads this file's lists again.
+- `config-get` shows the lists in use.
+
 ## Validation Workflow
 
 Use this loop whenever you edit `runtime.toml`:

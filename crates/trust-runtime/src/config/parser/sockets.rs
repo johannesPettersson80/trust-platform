@@ -45,30 +45,58 @@ pub(super) fn allow_list(section: Option<SocketsSection>) -> Result<SocketAllowL
         .unwrap_or_default()
         .iter()
         .map(|entry| {
-            entry
-                .trim()
-                .parse::<ConnectEntry>()
-                .map_err(|error| refused("connect", &format!("'{entry}'"), &error))
+            connect_entry(entry).map_err(|(shown, error)| refused("connect", &shown, &error))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let listen = listen
         .unwrap_or_default()
         .iter()
-        .map(|entry| match entry {
-            ListenSetting::Port(port) => ListenEntry::every_interface(*port)
-                .map_err(|error| refused("listen", &port.to_string(), &error)),
-            ListenSetting::Interface(text) => text
-                .trim()
-                .parse::<ListenEntry>()
-                .map_err(|error| refused("listen", &format!("'{text}'"), &error)),
-            ListenSetting::Other(value) => Err(refused(
-                "listen",
-                &value.to_string(),
-                &EntryError::BadListen,
-            )),
+        .map(|entry| {
+            listen_entry(match entry {
+                ListenSetting::Port(port) => ListenValue::Port(*port),
+                ListenSetting::Interface(text) => ListenValue::Text(text),
+                ListenSetting::Other(value) => ListenValue::Other(value.to_string()),
+            })
+            .map_err(|(shown, error)| refused("listen", &shown, &error))
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SocketAllowList::new(connect, listen))
+}
+
+/// A `listen` entry as a reader of the lists finds it, in `runtime.toml` or in a `config.set`.
+pub(crate) enum ListenValue<'a> {
+    /// A port, which allows it on every interface.
+    Port(i64),
+    /// A text, `<IPv4 address>:<port>`.
+    Text(&'a str),
+    /// A value of another kind, shown as it is written.
+    Other(String),
+}
+
+/// A refused entry: the entry as its refusal shows it, and why.
+pub(crate) type Refusal = (String, EntryError);
+
+/// A `connect` entry, `<host>:<port>`, trimmed as in the file's other lists and checked
+/// (specification 49 §3 items 1 and 4).
+pub(crate) fn connect_entry(text: &str) -> Result<ConnectEntry, Refusal> {
+    text.trim()
+        .parse()
+        .map_err(|error| (format!("'{text}'"), error))
+}
+
+/// A `listen` entry: a port on every interface, or `<IPv4 address>:<port>` trimmed and checked
+/// (specification 49 §3 items 3 and 4).
+pub(crate) fn listen_entry(value: ListenValue<'_>) -> Result<ListenEntry, Refusal> {
+    match value {
+        ListenValue::Port(port) => {
+            ListenEntry::every_interface(port).map_err(|error| (port.to_string(), error))
+        }
+        ListenValue::Text(text) => text
+            .trim()
+            .parse()
+            .map_err(|error| (format!("'{text}'"), error)),
+        ListenValue::Other(shown) => Err((shown, EntryError::BadListen)),
+    }
 }
 
 fn refused(list: &str, entry: &str, error: &EntryError) -> RuntimeError {

@@ -783,6 +783,8 @@ fn config_handler_contract_config_get_contains_complete_stable_key_set() {
             "simulation.mode",
             "simulation.time_scale",
             "simulation.warning",
+            "sockets.connect",
+            "sockets.listen",
             "watchdog.action",
             "watchdog.enabled",
             "watchdog.hang_action",

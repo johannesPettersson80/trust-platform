@@ -8,6 +8,13 @@ pub enum ResourceCommand {
     Pause,
     Resume,
     UpdateSchedulerPolicies(SchedulerPolicies),
+    /// What the program's socket blocks may reach, which a `config.set` changed (specification 49
+    /// §3 item 5), with the scheduler policies the same request changed: one command, so a full
+    /// queue refuses all of it or none (specification 11 §6.8.1).
+    UpdateSocketAllowList {
+        allow: trust_runtime_core::sockets::SocketAllowList,
+        policies: Option<SchedulerPolicies>,
+    },
     UpdateIoSafeState(crate::io::IoSafeState),
     ReloadBytecode {
         bytes: Vec<u8>,
@@ -137,6 +144,7 @@ fn command_class(command: &ResourceCommand) -> CommandClass {
         ResourceCommand::ReloadBytecode { .. } => CommandClass::Reload,
         ResourceCommand::MeshApply { .. } => CommandClass::VariableWrite,
         ResourceCommand::UpdateSchedulerPolicies(_)
+        | ResourceCommand::UpdateSocketAllowList { .. }
         | ResourceCommand::UpdateIoSafeState(_)
         | ResourceCommand::MeshSnapshot { .. }
         | ResourceCommand::Snapshot { .. }

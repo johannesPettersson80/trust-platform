@@ -3738,9 +3738,10 @@ file and its line counted from 1.
 `ctl config-set <key> <value>` sends `config.set` with the one parameter `key`.
 Its value is `null`, `true`, `false` or a whole number as that JSON value; a
 value that begins with `[` or `{` as the JSON array or object it is, as an array
-or object key such as `runtime_cloud.wan.allow_write` or `discovery.interfaces`
-takes it; any other value as a string. A value that begins with `[` or `{` and is
-no JSON is refused, naming the key, before `ctl` connects. When the answer names
+or object key such as `runtime_cloud.wan.allow_write`, `discovery.interfaces` or
+`sockets.connect` takes it; any other value as a string. A value that begins
+with `[` or `{` and is no JSON is refused, naming the key, before `ctl`
+connects. When the answer names
 keys in `restart_required`, the running service keeps their values and the next
 start reads `runtime.toml`, which `config-set` does not write, so `ctl` writes to
 its error output that those keys take effect only after a restart and that the
@@ -4393,8 +4394,11 @@ never returned, and never included in success or error text.
 order. `restart_required` is the lexical subset whose effective runtime service
 cannot change in place: retain mode; web, discovery, mesh, runtime-cloud, and
 control-mode settings. Log level, watchdog settings, fault policy, retain save
-interval, control token, and debug-enabled state are live updates and do not
-claim restart. A rejected request returns neither list.
+interval, control token, debug-enabled state, and the lists of what a program's
+socket blocks may reach (`sockets.connect` and `sockets.listen`, specification 49
+§3 item 5) are live updates and do not claim restart. A rejected request returns
+neither list. The socket lists travel to the scan in the same command as the
+request's scheduler policies, so a full queue refuses both or neither.
 
 `config.get` returns the complete effective key projection without credential
 values. Control and mesh credentials expose only presence; control additionally

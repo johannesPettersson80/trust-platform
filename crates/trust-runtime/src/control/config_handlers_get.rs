@@ -186,7 +186,27 @@ pub(super) fn handle_config_get(id: u64, state: &ControlState) -> ControlRespons
     if let serde_json::Value::Object(host) = host {
         result.extend(host);
     }
+    insert_socket_lists(&mut result, &settings.sockets);
     ControlResponse::ok(id, serde_json::Value::Object(result))
+}
+
+/// What the program's socket blocks may reach, as `runtime.toml` writes it: an entry of `listen`
+/// that names no interface as its port, a number, and every other entry as its text
+/// (specification 49 §3 item 5).
+fn insert_socket_lists(
+    result: &mut serde_json::Map<String, serde_json::Value>,
+    sockets: &trust_runtime_core::sockets::SocketAllowList,
+) {
+    let connect = sockets
+        .connect()
+        .iter()
+        .map(|entry| serde_json::Value::String(entry.to_string()));
+    let listen = sockets.listen().iter().map(|entry| match entry.address {
+        Some(_) => serde_json::Value::String(entry.to_string()),
+        None => serde_json::Value::from(entry.port),
+    });
+    result.insert("sockets.connect".to_string(), connect.collect());
+    result.insert("sockets.listen".to_string(), listen.collect());
 }
 
 /// The settings every runtime has (specification 11, the runtime configuration contract), from the

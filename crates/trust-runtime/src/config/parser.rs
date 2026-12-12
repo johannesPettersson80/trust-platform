@@ -3,6 +3,7 @@ use schemars::JsonSchema;
 use super::*;
 
 mod sockets;
+pub(crate) use sockets::{connect_entry, listen_entry, ListenValue};
 mod validation;
 
 pub(super) fn parse_runtime_toml_from_text(
