@@ -150,12 +150,14 @@ fn a_name_that_does_not_resolve_cannot_resolve() {
 }
 
 /// Catches a port nothing listens on reported with another cause, or a text without the system's
-/// code (§7).
+/// code (§7). Windows reports the refusal only after its own retries, about 2 s (§4 item 1), so
+/// the attempt has a `Timeout` well beyond them.
 #[test]
 fn a_port_nothing_listens_on_refuses_the_connection() {
     let refused = trust_test_support::refused_loopback_port();
     let port = refused.port();
     let mut plc = Plc::new(&[entry(port)]);
+    plc.set("timeout", Value::Time(PlcTime::from_millis(10_000)));
     plc.set("port", Value::UInt(port));
     plc.set("enable", Value::Bool(true));
     assert_eq!(

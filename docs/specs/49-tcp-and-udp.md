@@ -191,6 +191,9 @@ listen = [2000, "192.168.10.5:2222"]
    - An attempt that has not connected within `Timeout` fails; the resolution of a name is part
      of the attempt. After a failed attempt or a lost connection, the runtime waits `RetryTime`
      and tries again, for as long as `Enable` stays TRUE.
+   - Windows tries again itself when a host refuses a connection, and reports the refusal only
+     after those tries, about 2 s later. So on Windows a block whose `Timeout` is shorter reports
+     `NoAnswer` where Linux and macOS report `Refused`.
    - A block asks the name servers one query at a time: while its query is unanswered, its next
      attempt waits for that query's answer, within its own `Timeout`, instead of asking again. An
      answer that comes after its attempt failed is not used.
@@ -379,7 +382,11 @@ three without a rule of its own. The events and the diagnosis name the same caus
    `connection refused by 10.0.1.7:102 (S7 communication)`.
 2. **The operating system's own code:** on a computer, a text of a cause that the operating system
    reported ends with that system's code, for example `(os error 111)`.
-3. **Length:** a text is cut to 120 characters, the length of `Comm.Link`'s `LastError`.
+3. **Length:** a text is cut to 120 characters, the length of `Comm.Link`'s `LastError`. A text
+   that ends with the operating system's code keeps the code whole: the text before it is cut and
+   ends with `...`. On Windows, for example, a reset connection reads `connection lost to
+   10.0.1.7:102 (S7 communication): An existing connection was forcibly closed by th... (os error
+   10054)`.
 
 ## 8. Fault tracing
 

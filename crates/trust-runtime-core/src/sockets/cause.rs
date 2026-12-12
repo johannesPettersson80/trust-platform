@@ -9,6 +9,9 @@ use core::net::Ipv4Addr;
 /// The longest text a block's `LastError` holds (§7 item 3).
 pub const TEXT_LENGTH: usize = 120;
 
+/// What ends a text cut before the operating system's code (§7 item 3).
+const CUT: &str = "...";
+
 /// A cause, as `Comm.SocketError` names it (§7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
@@ -174,10 +177,22 @@ impl Failure {
     }
 
     /// The same failure, its text ending with the operating system's own code, as a computer's
-    /// texts of the causes the operating system reported end (§7 item 2).
+    /// texts of the causes the operating system reported end (§7 item 2). The code stays whole: a
+    /// text too long for both is cut before it, with `...` (§7 item 3).
     #[must_use]
     pub fn with_os_code(self, code: i32) -> Self {
-        Self::new(self.cause, &format!("{} (os error {code})", self.text))
+        let end = format!(" (os error {code})");
+        let room = TEXT_LENGTH - end.chars().count();
+        let text = if self.text.chars().count() <= room {
+            format!("{}{end}", self.text)
+        } else {
+            let head: String = self.text.chars().take(room - CUT.len()).collect();
+            format!("{head}{CUT}{end}")
+        };
+        Self {
+            cause: self.cause,
+            text,
+        }
     }
 
     /// `connect` allows no entry for the host and the port.
