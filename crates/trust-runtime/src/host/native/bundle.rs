@@ -29,11 +29,12 @@ pub const RELEASES: &str =
 
 /// The module targets of §4.4, for each of which a bundle carries the compiler's `core` and the
 /// program library.
-pub const MODULE_TARGETS: [Target; 4] = [
+pub const MODULE_TARGETS: [Target; 5] = [
     Target::Rv32imac,
     Target::ThumbV8mMainHf,
     Target::X86_64,
     Target::Aarch64,
+    Target::Armv7,
 ];
 
 /// The truST version whose bundle these tools use, the kernel's.

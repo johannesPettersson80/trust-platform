@@ -204,6 +204,9 @@ pub enum Target {
     X86_64 = 3,
     /// AArch64, every 64-bit ARM computer.
     Aarch64 = 4,
+    /// ARMv7-A with hardware floating point in the ARM instruction set, every 32-bit ARM computer
+    /// that runs Linux.
+    Armv7 = 5,
 }
 
 impl Target {
@@ -215,17 +218,22 @@ impl Target {
             Self::ThumbV8mMainHf,
             Self::X86_64,
             Self::Aarch64,
+            Self::Armv7,
         ]
         .into_iter()
         .find(|target| *target as u32 == raw)
     }
 
-    /// The target of the CPU this code is compiled for, if it is one.
+    /// The target of the CPU this code is compiled for, if it is one: a 32-bit ARM CPU that runs
+    /// Linux is an ARMv7 computer, the release's `linux-armhf`, and one without an operating system
+    /// the STM32U5A9.
     #[must_use]
     pub fn this_cpu() -> Option<Self> {
         if cfg!(target_arch = "riscv32") {
             Some(Self::Rv32imac)
-        } else if cfg!(target_arch = "arm") {
+        } else if cfg!(all(target_arch = "arm", target_os = "linux")) {
+            Some(Self::Armv7)
+        } else if cfg!(all(target_arch = "arm", target_os = "none")) {
             Some(Self::ThumbV8mMainHf)
         } else if cfg!(target_arch = "x86_64") {
             Some(Self::X86_64)
@@ -247,17 +255,17 @@ impl Target {
     /// hold them.
     #[must_use]
     pub fn is_computer(self) -> bool {
-        matches!(self, Self::X86_64 | Self::Aarch64)
+        matches!(self, Self::X86_64 | Self::Aarch64 | Self::Armv7)
     }
 
     /// The bytes of an address on the target, which a reference or a pointer of a program built
-    /// for it takes (specification 29 §1): 4 on the 32-bit chips, 8 on a 64-bit computer.
+    /// for it takes (specification 29 §1): 8 on a 64-bit computer, 4 on the 32-bit chips and on
+    /// an ARMv7 computer.
     #[must_use]
     pub fn pointer_bytes(self) -> u64 {
-        if self.is_computer() {
-            8
-        } else {
-            4
+        match self {
+            Self::X86_64 | Self::Aarch64 => 8,
+            Self::Rv32imac | Self::ThumbV8mMainHf | Self::Armv7 => 4,
         }
     }
 }

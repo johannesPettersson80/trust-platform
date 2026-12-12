@@ -1,5 +1,6 @@
 //! The module's rules for Rust code (specification 48 RU-13, RU-17, RU-18, RU-45) on call graphs
-//! written by hand; the end-to-end refusals of a built project are `tests/native_rust_pous.rs`'s.
+//! written by hand; the end-to-end refusals of a built project are
+//! `tests/native_rust_module_rules.rs`'s.
 
 use super::super::call_graph::{CallGraph, Function};
 use super::{is_inexact_math, rust_cycles, target_math};
@@ -15,6 +16,7 @@ fn graph(names: &[(&str, &str)], edges: &[(usize, usize)]) -> CallGraph {
                 end: index * 16 + 16,
                 raw: (*raw).to_string(),
                 name: (*name).to_string(),
+                thumb: false,
             })
             .collect(),
         edges: edges.to_vec(),

@@ -177,8 +177,8 @@ pub enum Command {
         json: bool,
         /// Compile the project into a program image for this target, in the project's build
         /// folder, instead of this computer's program image (specification 44 §4.1): a device
-        /// (esp32c6, stm32u5a9), a CPU (x86_64, aarch64, riscv32imac, thumbv8m), a Rust target
-        /// triple, or `host`.
+        /// (esp32c6, stm32u5a9), a CPU (x86_64, aarch64, armv7, riscv32imac, thumbv8m), a Rust
+        /// target triple, or `host`.
         #[arg(long)]
         target: Option<String>,
         /// With --target: keep the generated Rust crate next to the image.

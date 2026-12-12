@@ -2,6 +2,7 @@
 //! its example lists. Each test names the wrong behaviour it catches.
 
 use super::*;
+use alloc::format;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -154,6 +155,15 @@ fn a_name_entry_allows_its_name_in_any_case() {
     assert_eq!(list.check_name("plc7.plant.local", 102), NameCheck::Resolve);
 }
 
+/// §3 item 1: a name entry allows its name, not the addresses at its port. Catches a name entry
+/// taken as allowing every address at its port, given or resolved.
+#[test]
+fn a_name_entry_allows_no_address() {
+    let list = example();
+    assert!(!list.allows_address(ip("10.0.0.77"), 48898));
+    assert!(!list.allows_resolved(NameCheck::Resolve, ip("10.0.0.77"), 48898));
+}
+
 /// §3 item 2: port 102 has the network entry, 9999 no entry, 48898 only a name entry. Catches
 /// resolving every name, a lookup for what nothing can allow.
 #[test]
@@ -185,6 +195,20 @@ fn a_resolved_name_reaches_only_what_its_check_allows() {
     assert!(!list.allows_resolved(NameCheck::Allowed, ip("255.255.255.255"), 48898));
     assert!(!list.allows_resolved(NameCheck::Allowed, ip("0.0.0.0"), 48898));
     assert!(!list.allows_resolved(NameCheck::Refused, ip("10.0.1.20"), 102));
+}
+
+/// §3 item 1: an address entry applies whether a block gives the address or a name that resolves
+/// to it, so a name entry beside it takes nothing away. Catches a name allowed by its entry that is
+/// then refused the limited broadcast an address entry at its port names.
+#[test]
+fn an_address_entry_still_applies_to_a_name_a_name_entry_allows() {
+    let list = list(&["plc7.plant.local:2222", "255.255.255.255:2222"]);
+    assert_eq!(
+        list.check_name("plc7.plant.local", 2222),
+        NameCheck::Allowed
+    );
+    assert!(list.allows_resolved(NameCheck::Allowed, ip("255.255.255.255"), 2222));
+    assert!(!list.allows_resolved(NameCheck::Allowed, ip("255.255.255.255"), 2223));
 }
 
 /// Catches resolving a `Host` that is no host name, such as a mistyped address.
@@ -251,6 +275,46 @@ fn connect_entries_read_and_write_as_the_section_writes_them() {
             prefix: 2
         }
     );
+    // 224.0.0.0/3 runs from 224.0.0.0 to 255.255.255.255: it holds more than multicast, so it is
+    // no network inside 224.0.0.0/4.
+    assert_eq!(
+        entry("224.0.0.0/3:5000").host,
+        ConnectHost::Network {
+            first: ip("224.0.0.0"),
+            prefix: 3
+        }
+    );
+    // A one-address network that is a destination, and a two-address network that holds
+    // 255.255.255.255 beside an address it allows.
+    assert_eq!(
+        entry("10.0.1.255/32:2222").host,
+        ConnectHost::Network {
+            first: ip("10.0.1.255"),
+            prefix: 32
+        }
+    );
+    assert_eq!(
+        entry("255.255.255.254/31:2222").to_string(),
+        "255.255.255.254/31:2222"
+    );
+    // RFC 1123 with the underscore, labels of up to 63 characters, names of up to 253.
+    assert_eq!(
+        entry("_srv.plant_1.local:80").host,
+        ConnectHost::Name("_srv.plant_1.local".into())
+    );
+    let long_label = "a".repeat(63) + ".local";
+    assert_eq!(
+        entry(&format!("{long_label}:80")).host,
+        ConnectHost::Name(long_label)
+    );
+    let longest = ["a"; 127].join(".");
+    assert_eq!(longest.len(), 253);
+    assert_eq!(
+        entry(&format!("{longest}:80")).host,
+        ConnectHost::Name(longest)
+    );
+    assert_eq!(entry("10.0.0.5:1").port, 1);
+    assert_eq!(entry("10.0.0.5:65535").port, 65535);
     assert_eq!(entry("10.0.1.0/24:102").to_string(), "10.0.1.0/24:102");
     assert_eq!(
         entry("Scanner-1.local:9100").to_string(),
@@ -261,8 +325,10 @@ fn connect_entries_read_and_write_as_the_section_writes_them() {
 /// §3 items 1 and 4: a malformed entry is refused, and its text says what to write. Catches an
 /// entry that reads as something it does not say: a port of 0 or past 65,535, a signed port, an
 /// IPv6 host, a network written with an address in it, a mistyped address taken as a name, or
-/// `0.0.0.0` or a multicast address or network, which can allow nothing. A network inside
-/// 224.0.0.0/4 is refused as multicast before its first address is checked.
+/// `0.0.0.0` or a multicast address or network, which can allow nothing, as can the one-address
+/// networks `0.0.0.0/32` and `255.255.255.255/32`. A network inside 224.0.0.0/4 is refused as
+/// multicast before its first address is checked. A name's label is at most 63 characters and the
+/// name at most 253; its last label is not all digits, and no label starts or ends with a hyphen.
 #[test]
 fn malformed_connect_entries_are_refused() {
     let refused = |text: &str| text.parse::<ConnectEntry>().expect_err(text);
@@ -290,8 +356,27 @@ fn malformed_connect_entries_are_refused() {
         refused("10.0.1.5/24:102"),
         EntryError::NotFirstAddress(ip("10.0.1.0"), 24)
     );
+    assert_eq!(refused("0.0.0.0/32:502"), EntryError::Unspecified);
+    assert_eq!(
+        refused("255.255.255.255/32:2222"),
+        EntryError::BroadcastNetwork
+    );
+    assert_eq!(
+        EntryError::BroadcastNetwork.to_string(),
+        "a network allows no broadcast; write 255.255.255.255 without /32 to allow it"
+    );
     assert_eq!(refused("10.0.0.256:502"), EntryError::BadHost);
+    assert_eq!(refused("plc.123:502"), EntryError::BadHost);
     assert_eq!(refused("-plc.local:502"), EntryError::BadHost);
+    assert_eq!(refused("plc-.local:502"), EntryError::BadHost);
+    assert_eq!(
+        refused(&format!("{}.local:502", "a".repeat(64))),
+        EntryError::BadHost
+    );
+    assert_eq!(
+        refused(&format!("{}:502", ["a"; 127].join(".") + "a")),
+        EntryError::BadHost
+    );
     assert_eq!(refused("plc..local:502"), EntryError::BadHost);
     assert_eq!(refused(":502"), EntryError::BadHost);
     assert_eq!(refused(" 10.0.0.5:502"), EntryError::BadHost);

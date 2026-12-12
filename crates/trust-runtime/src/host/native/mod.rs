@@ -168,6 +168,7 @@ pub fn target_named(name: &str) -> Option<Target> {
         "aarch64" | "arm64" | "aarch64-unknown-linux-gnu" | "aarch64-apple-darwin" => {
             Some(Target::Aarch64)
         }
+        "armv7" | "armhf" | "armv7-unknown-linux-gnueabihf" => Some(Target::Armv7),
         _ => None,
     }
 }
@@ -476,11 +477,12 @@ pub fn build_with_conversions(
 }
 
 /// The module targets whose scan crate graphs the audit reads (specification 44 §4.4).
-const AUDITED_TARGETS: [Target; 4] = [
+const AUDITED_TARGETS: [Target; 5] = [
     Target::Rv32imac,
     Target::ThumbV8mMainHf,
     Target::X86_64,
     Target::Aarch64,
+    Target::Armv7,
 ];
 
 /// The crates of the scan crate graph of the project in folder `project` that an advisory of the

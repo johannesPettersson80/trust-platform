@@ -69,9 +69,13 @@ pub enum EntryError {
     /// The host is neither an IPv4 address, nor a network, nor a host name.
     #[error("the host must be an IPv4 address, a network such as 10.0.1.0/24, or a host name")]
     BadHost,
-    /// The host is `0.0.0.0`, which is no address a block can reach.
+    /// The host is `0.0.0.0`, or the network of that one address, which is no address a block
+    /// can reach.
     #[error("0.0.0.0 is no address to reach; write 0.0.0.0/0 to allow every address")]
     Unspecified,
+    /// The host is `255.255.255.255/32`, a network of the one address no network allows.
+    #[error("a network allows no broadcast; write 255.255.255.255 without /32 to allow it")]
+    BroadcastNetwork,
     /// The host is a multicast address or a network of them, which are refused until multicast is
     /// specified (§13).
     #[error("multicast addresses are not supported")]
@@ -268,12 +272,17 @@ impl SocketAllowList {
         }
     }
 
-    /// Whether a block may reach `address`, which a name resolved to, at `port`, as `check` found
-    /// the name. A name entry allows any address but a multicast one, `0.0.0.0` and
-    /// `255.255.255.255`, since a broadcast goes only to an address an address entry names.
+    /// Whether a block may reach `address`, which a name resolved to, at `port`, as `check`, the
+    /// answer of [`check_name`](Self::check_name) for the name at `port`, found the name. A name
+    /// entry allows any address but a multicast one, `0.0.0.0` and `255.255.255.255`, since a
+    /// broadcast goes only to an address an address entry names; and an address or a network
+    /// entry allows what it allows for the address itself.
     pub fn allows_resolved(&self, check: NameCheck, address: Ipv4Addr, port: u16) -> bool {
         match check {
-            NameCheck::Allowed => is_destination(address) && !address.is_broadcast(),
+            NameCheck::Allowed => {
+                (is_destination(address) && !address.is_broadcast())
+                    || self.allows_address(address, port)
+            }
             NameCheck::Resolve => self.allows_address(address, port),
             NameCheck::Refused => false,
         }
@@ -317,6 +326,13 @@ fn parse_host(text: &str) -> Result<ConnectHost, EntryError> {
         }
         if first != address {
             return Err(EntryError::NotFirstAddress(first, prefix));
+        }
+        // A network of one address that no network allows would allow nothing.
+        if prefix == 32 && first.is_unspecified() {
+            return Err(EntryError::Unspecified);
+        }
+        if prefix == 32 && first.is_broadcast() {
+            return Err(EntryError::BroadcastNetwork);
         }
         return Ok(ConnectHost::Network { first, prefix });
     }
