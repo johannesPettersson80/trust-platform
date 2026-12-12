@@ -123,6 +123,22 @@ fn the_last_free_slot_takes_the_whole_policy_set_and_one_step_applies_it() {
     );
 }
 
+/// Catches a socket-list command that applies the lists and drops the policies of the same
+/// request, which `config.set` sends in it (specification 49 §3 item 5).
+#[test]
+fn the_socket_list_command_applies_the_requests_policies_too() {
+    let mut runtime = fresh_runtime();
+    let requested = changed_policies(policies_of(&runtime));
+    apply_resource_command(
+        &mut runtime,
+        ResourceCommand::UpdateSocketAllowList {
+            allow: trust_runtime_core::sockets::SocketAllowList::default(),
+            policies: Some(requested),
+        },
+    );
+    assert_eq!(policies_of(&runtime), requested, "every policy applies");
+}
+
 #[test]
 fn the_faulted_wait_applies_the_whole_policy_set_without_ending_the_wait() {
     let runtime = fresh_runtime();

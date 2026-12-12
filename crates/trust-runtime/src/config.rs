@@ -47,6 +47,7 @@ pub(crate) use io_driver_edit::set_io_driver_params;
 pub(crate) use io_driver_list_edit::{add_io_driver, remove_io_driver, replace_io_drivers};
 pub use key_edit::{edit_runtime_toml_keys, RuntimeTomlKey, RuntimeTomlValue};
 pub use key_removal::remove_runtime_toml_key;
+pub(crate) use parser::{connect_entry, listen_entry, ListenValue};
 pub use parser::{io_driver_settings_schema, io_toml_schema, runtime_toml_schema, ControlMode};
 pub(crate) use refusal::Refused;
 pub use refusal::{

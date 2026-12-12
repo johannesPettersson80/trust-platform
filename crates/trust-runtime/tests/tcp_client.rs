@@ -1,14 +1,19 @@
-//! `Comm.TcpClient` against servers the test runs on this computer (specification 49 §4, §7 and
-//! §12 item 2). Each test takes its expected values from the specification and names the rule it
-//! holds. A connection runs on the runtime's network thread in real time, so a test runs scans
-//! until what it waits for shows, within a deadline.
+//! `Comm.TcpClient` against servers the test runs on this computer (specification 49 §3 item 5,
+//! §4, §7 and §12 item 2). Each test takes its expected values from the specification and names
+//! the rule it holds. A connection runs on the runtime's network thread in real time, so a test
+//! runs scans until what it waits for shows, within a deadline. The tests of `config_set` run the
+//! real `trust-runtime` and change its lists with `ctl`.
 
 #[path = "tcp_client/causes.rs"]
 mod causes;
+#[path = "tcp_client/config_set.rs"]
+mod config_set;
 #[path = "tcp_client/exchange.rs"]
 mod exchange;
 #[path = "tcp_client/lifecycle.rs"]
 mod lifecycle;
+#[path = "support/runtime_process.rs"]
+mod runtime_process;
 #[path = "tcp_client/sending.rs"]
 mod sending;
 
