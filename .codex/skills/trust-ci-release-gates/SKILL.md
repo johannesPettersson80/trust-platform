@@ -156,7 +156,7 @@ Check it once, before the first push:
 5. **Verify**: `release_candidate_guard.py verify-release --candidate-head <head> --branch <branch>`
    with `TMPDIR` on a large disk (the assets are 2.7 GB). It checks the tag on `main`, the Release
    run named by the release's provenance, GitHub Latest, the assets against their checksums, and the
-   Marketplace version for darwin-arm64, darwin-x64, linux-arm64, linux-x64 and win32-x64.
+   Marketplace version for darwin-arm64, darwin-x64, linux-arm64, linux-armhf, linux-x64 and win32-x64.
 6. **Clean up**: `verify-release` runs `audit-post-merge`; remove only the targets it lists, fetch
    with prune and rerun the audit until it reports `clean`.
 

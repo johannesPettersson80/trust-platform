@@ -58,24 +58,30 @@ compiler loads, keeps the same baseline: cargo builds a procedural macro for
 the computer it runs on, so the linux-x64 and linux-arm64 bundle jobs build it
 on their own runners in the `manylinux_2_28` image of that architecture (glibc
 2.28), and linux-armhf's, which has neither such a runner nor such an image, in
-the ARMv7 image of Debian 10 (glibc 2.28) under QEMU's user emulation, each
-pinned by digest; each refuses it as the binaries are refused before it writes
-the bundle. Until 0.41.1 linux-x64 was built on the runner's own
+the ARMv7 image of `cross` that builds its binaries (glibc 2.23), whose C
+compiler for ARMv7 links it while rustup's ARMv7 compiler runs under QEMU's
+user emulation (specification 44 §4.6), each image pinned by digest; each
+refuses the library as the binaries are refused before it writes the bundle.
+The binaries and the library of linux-armhf need glibc 2.18 at most (12
+December 2026). Until 0.41.1 linux-x64 was built on the runner's own
 Ubuntu: from 0.35.0 its `trust-runtime` and `trust-dev` needed glibc 2.43
 (`asinf`) and did not start on Ubuntu 24.04 or Debian 13, and its `trust-lsp`
 needed glibc 2.38.
 
 A Linux package's build fits its runner, 16 GB with four cores. The release
 profile links each binary with fat LTO in one codegen unit (`lto = true`,
-`codegen-units = 1`), which takes up to 10 GB, and four build jobs let those
+`codegen-units = 1`), which takes up to 11 GB, and four build jobs let those
 links overlap: the linux-arm64 build needed 14.1 GB over its start with four
 jobs and 16.8 GB with three, and lost its runner (checklist W22, 19 November
-2026). So linux-arm64 first builds the libraries of `trust-lsp`,
+2026), and the linux-armhf build needed 16.9 GB with four jobs (12 December
+2026, measured in `cross`'s ARMv7 image limited to four processors). So
+linux-arm64 and linux-armhf first build the libraries of `trust-lsp`,
 `trust-debug`, `trust-runtime` and `trust-control-studio` with every job,
 which compiles each dependency in parallel and links no binary, and then the
-binaries with one job, one link at a time (at most 9.9 GB), in one command
-that names the same five packages as linux-x64's, so that their features unify
-alike. linux-x64 needs 11.0 GB with four jobs and builds in its one command.
+binaries with one job, one link at a time (at most 9.9 GB for linux-arm64 and
+11.1 GB for linux-armhf), in one command that names the same five packages as
+linux-x64's, so that their features unify alike. linux-x64 needs 11.0 GB with
+four jobs and builds in its one command.
 
 ## Source Builds
 

@@ -461,3 +461,119 @@ fn a_release_download_offers_the_hybrid_post_quantum_key_exchange_first() {
     .expect_err("the listener answers nothing");
     assert_eq!(recorder.offered(), OFFERED_GROUPS, "the bundle's file");
 }
+
+/// Specification 44 §4.6 and specification 24: each computer that the release builds tools for
+/// names its platform as the release's assets do, 32-bit ARM Linux `linux-armhf`, and any other
+/// computer none. Wrong behaviour caught: the tools on 32-bit ARM Linux naming no platform, so
+/// that they neither write linux-armhf's bundle nor install it ("the release builds no toolchain
+/// for this computer's platform"), or naming one whose bundle another computer's compiler holds.
+#[test]
+fn each_computer_of_the_release_names_its_platform() {
+    let computers = [
+        ("linux", "x86_64", "linux-x64"),
+        ("linux", "aarch64", "linux-arm64"),
+        ("linux", "arm", "linux-armhf"),
+        ("macos", "x86_64", "darwin-x64"),
+        ("macos", "aarch64", "darwin-arm64"),
+        ("windows", "x86_64", "win32-x64"),
+    ];
+    for (os, arch, platform) in computers {
+        assert_eq!(
+            platform_of(os, arch).map(|platform| platform.name),
+            Some(platform),
+            "{os} on {arch}"
+        );
+    }
+    let others = [
+        ("linux", "riscv64"),
+        ("linux", "x86"),
+        ("macos", "arm"),
+        ("windows", "arm"),
+        ("windows", "aarch64"),
+    ];
+    for (os, arch) in others {
+        assert!(platform_of(os, arch).is_none(), "{os} on {arch}");
+    }
+}
+
+/// Specification 44 §4.6: each platform's bundle carries the compiler of rustup's toolchain for
+/// that platform's computers, which `rustc -vV` names as its host. Wrong behaviour caught: a
+/// platform whose bundle accepts another computer's compiler, such as linux-armhf's taking the
+/// x86-64 compiler of the linux-x64 runner that writes it, so that no ARMv7 computer can run it.
+#[test]
+fn each_platforms_bundle_carries_the_compiler_of_its_own_computers() {
+    let hosts = [
+        ("linux-x64", "x86_64-unknown-linux-gnu"),
+        ("linux-arm64", "aarch64-unknown-linux-gnu"),
+        ("linux-armhf", "armv7-unknown-linux-gnueabihf"),
+        ("darwin-x64", "x86_64-apple-darwin"),
+        ("darwin-arm64", "aarch64-apple-darwin"),
+        ("win32-x64", "x86_64-pc-windows-msvc"),
+    ];
+    let found: Vec<(&str, &str)> = PLATFORMS
+        .iter()
+        .map(|platform| (platform.name, platform.compiler_host))
+        .collect();
+    assert_eq!(found, hosts);
+}
+
+/// Specification 44 §4.6: `trust-runtime toolchain bundle` refuses a folder whose compiler is one
+/// for another platform's computers, naming both hosts, and writes no archive; with the compiler
+/// of its own platform it goes on to the folder's parts. Wrong behaviour caught: linux-armhf's
+/// bundle, written on a linux-x64 runner, packing the runner's own x86-64 compiler when the folder
+/// links it instead of rustup's ARMv7 one, which installs and passes its manifest's check but
+/// cannot run on an ARMv7 computer.
+#[cfg(unix)]
+#[test]
+fn a_folder_with_another_computers_compiler_writes_no_bundle() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(this) = this_platform() else {
+        return;
+    };
+    let other = if this.compiler_host == "armv7-unknown-linux-gnueabihf" {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "armv7-unknown-linux-gnueabihf"
+    };
+    let folder = Folder::new("other-compiler");
+    let rustc = folder.0.join("bin").join("rustc");
+    let archive = folder.0.join("bundle.tar.gz");
+    let write_rustc = |host: &str| {
+        std::fs::create_dir_all(rustc.parent().expect("bin")).expect("bin");
+        let sysroot = folder.0.join("sysroot");
+        std::fs::write(
+            &rustc,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --print ]; then echo '{}'; else printf 'rustc 1.99.0\\n\
+                 binary: rustc\\nhost: {host}\\nrelease: 1.99.0\\n'; fi\n",
+                sysroot.display()
+            ),
+        )
+        .expect("the compiler");
+        std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable compiler");
+    };
+
+    write_rustc(other);
+    let refused = write_bundle(&folder.0, &archive).expect_err("another computer's compiler");
+    assert_eq!(
+        refused.to_string(),
+        NativeError::Toolchain(format!(
+            "{} is a compiler for {other}; the bundle of {} carries one for {}",
+            rustc.display(),
+            this.name,
+            this.compiler_host
+        ))
+        .to_string()
+    );
+    assert!(!archive.exists(), "no archive is written");
+
+    write_rustc(this.compiler_host);
+    let next =
+        write_bundle(&folder.0, &archive).expect_err("a folder without the compiler's parts");
+    assert!(
+        !next.to_string().contains("is a compiler for"),
+        "its own platform's compiler passes the check: {next}"
+    );
+}

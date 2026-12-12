@@ -11,7 +11,7 @@ use flate2::Compression;
 
 use super::super::toolchain::MACRO_LIBRARY;
 use super::{
-    file_sha256, files_below, platform, relative, Manifest, ManifestFile, MANIFEST_FILE,
+    file_sha256, files_below, relative, this_platform, Manifest, ManifestFile, MANIFEST_FILE,
     MANIFEST_FORMAT, MODULE_TARGETS, TRUST_VERSION,
 };
 use crate::native::{triple, NativeError};
@@ -27,15 +27,17 @@ const STD_PARTS: [&str; 2] = ["libcore-", "libcompiler_builtins-"];
 ///
 /// # Errors
 ///
-/// [`NativeError::Toolchain`] when the folder's compiler cannot be asked for its folder, a part of
-/// the bundle is missing (a module target's libraries, the compiler's linker), the libraries name
-/// different program libraries, or a file cannot be read or written.
+/// [`NativeError::Toolchain`] when the folder's compiler cannot be asked for its folder or is a
+/// compiler for another platform's computers, a part of the bundle is missing (a module target's
+/// libraries, the compiler's linker), the libraries name different program libraries, or a file
+/// cannot be read or written.
 pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeError> {
-    let platform = platform().ok_or_else(|| {
+    let this = this_platform().ok_or_else(|| {
         NativeError::Toolchain(String::from(
             "the release builds no toolchain for this computer's platform",
         ))
     })?;
+    let platform = this.name;
     let rustc = Some(folder.join("bin").join(executable("rustc")))
         .filter(|rustc| rustc.is_file())
         .unwrap_or_else(|| PathBuf::from("rustc"));
@@ -50,6 +52,16 @@ pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeErr
     };
     let host = field("host:")?;
     let release = field("release:")?;
+    // The bundle carries its own platform's compiler: a folder that links another computer's,
+    // such as the runner's own where linux-armhf's ARMv7 compiler was meant, writes no bundle in
+    // this platform's name.
+    if host != this.compiler_host {
+        return Err(NativeError::Toolchain(format!(
+            "{} is a compiler for {host}; the bundle of {platform} carries one for {}",
+            rustc.display(),
+            this.compiler_host
+        )));
+    }
 
     let mut parts: Vec<(String, PathBuf)> = vec![
         (

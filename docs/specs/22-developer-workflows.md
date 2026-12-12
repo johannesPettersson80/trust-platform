@@ -1012,7 +1012,12 @@ the runner's DNS and failed a release rehearsal's darwin-x64 toolchain bundle.
 The workflow tests check that each setup step installs the file's channel and
 components and that no other step installs a toolchain, component or target.
 A job that needs nightly, for Miri or fuzzing, installs it in a setup step of
-its own and names the toolchain in each `cargo` command.
+its own and names the toolchain in each `cargo` command. linux-armhf's
+toolchain bundle job installs rustup's ARMv7 compiler of the file's release,
+which that bundle carries (specification 44 §4.6), in a setup step of its own,
+after QEMU's emulation and the ARMv7 C library that the setup's own run of it
+needs; the toolchain file never picks it, so it takes none of the file's
+components.
 
 A clone of the repository builds with that toolchain alone: the repository's
 cargo configuration (`.cargo/config.toml`) names no compiler wrapper, and a

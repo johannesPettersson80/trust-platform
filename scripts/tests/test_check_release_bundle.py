@@ -109,14 +109,14 @@ class ReleaseBundleTests(unittest.TestCase):
         # Catches a check that refuses the layout the rehearsal keeps, so that every promotion fails, and a promoted
         # release that publishes the rehearsal's provenance, which names the rehearsed commit and run, as its own.
         listed = bundle.check_bundle(self.root, tag=TAG, tree=TREE, run_id=RUN)
-        self.assertEqual(len(listed), 23, "five platforms of four packages, two conformance files, the provenance")
+        self.assertEqual(len(listed), 27, "six platforms of four packages, two conformance files, the provenance")
         self.assertEqual(self.promote(), (0, ""))
         self.assertEqual(sorted(path.name for path in (self.workspace / "rehearsal-evidence").iterdir()),
                          ["SHA256SUMS", "release-notes.md", "release-provenance.json"])
         self.assertEqual(sorted(path.name for path in (self.workspace / "release-evidence").iterdir()),
                          ["conformance-status.json", "conformance-status.md"])
         for folder in bundle.FOLDERS[:4]:
-            self.assertEqual(len(list((self.workspace / folder).iterdir())), 5, folder)
+            self.assertEqual(len(list((self.workspace / folder).iterdir())), 6, folder)
         self.assertFalse((self.workspace / "release-notes.md").exists())
         self.assertEqual(list(self.root.iterdir()), [], "everything moved out of the download folder")
 

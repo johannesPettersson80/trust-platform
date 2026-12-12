@@ -353,13 +353,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for path in copied:
             self.assertTrue(any(ci_changes.pattern_regex(pattern).match(path) for pattern in patterns), path)
 
-    def test_the_linux_arm64_binaries_link_one_at_a_time_with_the_features_of_one_command(self) -> None:
-        # Specification 24: a Linux package's build fits its 16 GB runner. linux-arm64 builds the four packages'
-        # libraries first with every job, then the same five packages as linux-x64 in one command with one job, so
-        # that one fat-LTO link runs at a time and the features unify as in linux-x64's single command. Catches a
-        # build whose overlapping links lose the runner (14.1 GB with four jobs, 16.8 GB with three, checklist W22),
-        # a split into a command per binary, which would unify each binary's features apart, and linux-x64 slowed
-        # down without need.
+    def test_the_linux_arm_binaries_link_one_at_a_time_with_the_features_of_one_command(self) -> None:
+        # Specification 24: a Linux package's build fits its 16 GB runner. linux-arm64 and linux-armhf build the four
+        # packages' libraries first with every job, then the same five packages as linux-x64 in one command with one
+        # job, so that one fat-LTO link runs at a time and the features unify as in linux-x64's single command.
+        # Catches a build whose overlapping links lose the runner (linux-arm64 14.1 GB with four jobs, 16.8 GB with
+        # three, checklist W22; linux-armhf 16.9 GB with four), a split into a command per binary, which would unify
+        # each binary's features apart, and linux-x64 slowed down without need.
         script = run_block(steps(self.jobs["build"])["Build binaries"])
         commands = [
             line.strip() for line in script.splitlines() if line.strip().startswith(("cross build", "cargo build"))
@@ -375,13 +375,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 f"cargo build --release {target} {five}",
             ],
         )
-        arm64 = script.index('if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then')
+        arm64 = script.index(
+            'if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ] '
+            '|| [ "${{ matrix.target }}" = "armv7-unknown-linux-gnueabihf" ]; then'
+        )
         container = script.index('export CROSS_CONTAINER_OPTS="--env RUSTC_WRAPPER="')
         first, second, x64 = (script.index(command) for command in commands[:3])
         self.assertLess(container, arm64)
         self.assertLess(arm64, first)
         self.assertLess(first, second)
-        self.assertIn("\n  else\n", script[second:x64], "linux-x64's command is the aarch64 branch's other side")
+        self.assertIn("\n  else\n", script[second:x64], "linux-x64's command is the ARM branch's other side")
 
     def test_every_linux_binary_a_package_ships_is_checked_against_the_glibc_baseline(self) -> None:
         # Specification 24: the Linux packages run on every Linux with glibc 2.28 or newer. Catches a Linux binary that
@@ -405,28 +408,88 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # Specification 24, specification 48 RU-74: the bundle's compiler loads the SDK's procedural macro library, so a
         # Linux bundle's must load on every Linux with glibc 2.28 or newer. Built on the runner's own Ubuntu (glibc 2.43)
         # it needed glibc 2.39 (pidfd_spawnp, 17 November 2026). Cargo builds a procedural macro for the computer it runs
-        # on, so each Linux platform builds its own on its own runner. Catches a Linux library built on the runner or in
-        # an image that is not pinned, not glibc 2.28 or not of the runner's architecture, an image given to a platform
-        # that is not Linux, and a library that reaches the bundle unchecked.
+        # on, so each Linux platform builds its own: linux-x64 and linux-arm64 on their own runners in the manylinux_2_28
+        # image of that architecture, and linux-armhf, for which GitHub has no runner nor manylinux an image, in the image
+        # of `cross` that builds its binaries, glibc 2.23, where its ARMv7 compiler runs under QEMU (specification 44
+        # §4.6). Catches a Linux library built on the runner or in an image that is not pinned, not glibc 2.28 or older
+        # or not for the platform's computer, an image given to a platform that is not Linux, and a library that reaches
+        # the bundle unchecked.
         write = steps(self.jobs["toolchain-bundle"])["Write the bundle"]
         image = field(write, "TRUST_MACROS_IMAGE", 10)
-        architectures = {"linux-x64": "x86_64", "linux-arm64": "aarch64"}
+        images = {
+            "linux-x64": r"quay\.io/pypa/manylinux_2_28_x86_64",
+            "linux-arm64": r"quay\.io/pypa/manylinux_2_28_aarch64",
+            "linux-armhf": r"ghcr\.io/cross-rs/armv7-unknown-linux-gnueabihf",
+        }
+        runners = {"linux-x64": "ubuntu-latest", "linux-arm64": "ubuntu-24.04-arm", "linux-armhf": "ubuntu-latest"}
         for target in release_plan.TARGETS:
             chosen = evaluate(image, {"matrix.platform": target["platform"]}, {})
-            if target["platform"] in architectures:
-                self.assertRegex(
-                    str(chosen),
-                    rf"^quay\.io/pypa/manylinux_2_28_{architectures[target['platform']]}@sha256:[0-9a-f]{{64}}$",
-                )
-                self.assertEqual(
-                    target["toolchain_os"], {"linux-x64": "ubuntu-latest", "linux-arm64": "ubuntu-24.04-arm"}[target["platform"]]
-                )
+            if target["platform"] in images:
+                self.assertRegex(str(chosen), rf"^{images[target['platform']]}@sha256:[0-9a-f]{{64}}$")
+                self.assertEqual(target["toolchain_os"], runners[target["platform"]])
             else:
                 self.assertFalse(chosen, target["platform"])
         script = run_block(write)
         check = script.index('python3 scripts/check_glibc_baseline.py "${folder}/macros/libtrust_plc_macros.so"')
         self.assertLess(script.index("bash scripts/native/build_toolchain_libraries.sh"), check)
         self.assertLess(check, script.index("toolchain bundle"))
+
+    def test_linux_armhf_bundle_carries_the_armv7_compiler_and_is_written_by_the_armv7_runtime(self) -> None:
+        # Specification 44 §4.6: GitHub has no ARMv7 runner, so linux-armhf's bundle is written on a linux-x64 runner.
+        # Its compiler, which the folder links, is rustup's ARMv7 one of the pinned release, installed in a setup step
+        # of its own once QEMU's emulation and the armhf C library are there, since the setup runs it; the release's own
+        # ARMv7 trust-runtime, built in `cross`'s image as the package's is, writes and installs the bundle. Catches a
+        # linux-armhf bundle that carries the runner's x86-64 compiler, which no ARMv7 computer runs, one written by the
+        # x86-64 trust-runtime, whose manifest names linux-x64, a setup that runs the ARMv7 compiler before it can run,
+        # and another platform's bundle built with the ARMv7 compiler or runtime.
+        job = self.jobs["toolchain-bundle"]
+        names = list(steps(job))
+        emulation = "Run ARMv7 programs under QEMU (linux-armhf)"
+        library = "Install the armhf C library and cross (linux-armhf)"
+        compiler = "Install the ARMv7 compiler of the pinned release (linux-armhf)"
+        for name in (emulation, library, compiler):
+            self.assertEqual(field(steps(job)[name], "if"), "matrix.platform == 'linux-armhf'", name)
+            self.assertLess(names.index(name), names.index("Write the bundle"), name)
+        self.assertLess(names.index(emulation), names.index(compiler))
+        self.assertLess(names.index(library), names.index(compiler))
+        self.assertRegex(field(steps(job)[emulation], "uses"), r"^docker/setup-qemu-action@v\d+$")
+        self.assertRegex(
+            field(steps(job)[emulation], "image", 10), r"^docker\.io/tonistiigi/binfmt:\S+@sha256:[0-9a-f]{64}$"
+        )
+        self.assertEqual(field(steps(job)[emulation], "platforms", 10), "arm")
+        self.assertIn('echo "QEMU_LD_PREFIX=/usr/arm-linux-gnueabihf" >> "${GITHUB_ENV}"', run_block(steps(job)[library]))
+        # The setup action installs the ARMv7 compiler of the release that the job's own setup pins, with the job's own
+        # targets, at a commit of the action: at a release's tag the action installs that release for the runner and
+        # has no `toolchain` input, which left the ARMv7 compiler without its targets (#1175's first run).
+        toolchain = field(steps(job)[compiler], "toolchain", 10)
+        self.assertRegex(toolchain, r"^\d+\.\d+\.\d+-armv7-unknown-linux-gnueabihf$")
+        self.assertRegex(field(steps(job)[compiler], "uses"), r"^dtolnay/rust-toolchain@[0-9a-f]{40}$")
+        own = steps(job)["Install Rust toolchain"]
+        self.assertEqual(field(own, "uses"), f"dtolnay/rust-toolchain@{toolchain.split('-')[0]}")
+        self.assertEqual(field(steps(job)[compiler], "targets", 10), field(own, "targets", 10))
+
+        script = run_block(steps(job)["Write the bundle"])
+        branch = 'if [[ "${{ matrix.platform }}" == "linux-armhf" ]]; then'
+        first = script.index(branch)
+        second = script.index(branch, first + 1)
+        compiler_at = script.index(f"TRUST_TOOLCHAIN_RUSTC=$(rustup which --toolchain {toolchain} rustc)")
+        libraries = script.index("bash scripts/native/build_toolchain_libraries.sh")
+        self.assertLess(first, compiler_at)
+        self.assertLess(compiler_at, script.index("fi", compiler_at))
+        self.assertLess(script.index("fi", compiler_at), libraries)
+        armhf = script.index("--target armv7-unknown-linux-gnueabihf -p trust-runtime --bin trust-runtime")
+        armhf_runtime = script.index("runtime=target/armv7-unknown-linux-gnueabihf/release/trust-runtime")
+        other = script.index("else", armhf_runtime)
+        own = script.index("cargo build --locked --release -p trust-runtime --bin trust-runtime")
+        own_runtime = script.index("runtime=target/release/trust-runtime")
+        end = script.index("fi", own_runtime)
+        self.assertLess(second, script.index("cross build --locked --release"))
+        for earlier, later in ((second, armhf), (armhf, armhf_runtime), (armhf_runtime, other), (other, own),
+                               (own, own_runtime), (own_runtime, end)):
+            self.assertLess(earlier, later)
+        self.assertLess(end, script.index('"${runtime}" toolchain bundle "${folder}" "${archive}"'))
+        self.assertLess(end, script.index('"${runtime}" toolchain install --from "${archive}"'))
+        self.assertNotIn("target/release/trust-runtime toolchain", script)
 
     def test_every_build_of_the_toolchain_script_takes_its_own_compiler_flags(self) -> None:
         # Specification 48 RU-74, specification 44 §4.6: what the toolchain script builds does not depend on who runs it.

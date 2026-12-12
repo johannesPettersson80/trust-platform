@@ -41,7 +41,8 @@ site-specific assets. See [Offline Install](operate/offline-install.md).
 ## What hardware does it run on?
 
 See [Hardware Compatibility](reference/hardware-compatibility.md). truST runs
-on Linux hosts including Raspberry Pi and other ARM64 systems. Windows and
+on Linux hosts including Raspberry Pi and other ARM systems, 64-bit and
+32-bit (ARMv7). Windows and
 macOS are commonly used for tooling.
 
 ## How is truST different from other PLC runtimes or vendor IDEs?

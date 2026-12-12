@@ -976,6 +976,8 @@ through it with its outputs.
   `installed` (with `folder`) or `failed` (with `error`).
 - `bundle <folder> <archive>` writes the bundle of this computer from a
   development toolchain folder (`scripts/native/build_toolchain_libraries.sh`).
+  It refuses a folder whose compiler is one for another platform's computers,
+  as `rustc -vV` names its host, and names both hosts.
 
 ```text
 trust-runtime toolchain status --json

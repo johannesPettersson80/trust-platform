@@ -16,7 +16,11 @@ Start from the latest GitHub release:
 <https://github.com/johannesPettersson80/trust-platform/releases/latest>
 
 For Raspberry Pi and other ARM64 Linux targets, download the Linux ARM64
-runtime bundle. The release bundle is the supported install path.
+runtime bundle, `trust-runtime-linux-arm64.tar.gz`. Under a 32-bit Linux, such
+as the 32-bit Raspberry Pi OS, download the Linux ARMv7 bundle,
+`trust-runtime-linux-armhf.tar.gz`, and use its name in the commands below:
+`dpkg --print-architecture` prints `arm64` or `armhf`. The release bundle is
+the supported install path.
 
 ## 2. Install The Runtime
 

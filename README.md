@@ -230,14 +230,16 @@ A microcontroller does not run the development tools: you program it from one of
 
 | Platform | VS Code extension and command line | Runs PLC programs |
 | --- | --- | --- |
-| Linux x86-64 and AArch64 | yes | yes |
+| Linux x86-64, AArch64 and ARMv7 | yes | yes |
 | macOS, Intel and Apple silicon | yes | yes |
 | Windows x86-64 | yes | yes |
 | ESP32-C6 | programmed from a computer above | yes: truST firmware, installed over USB, with Wi-Fi and firmware updates |
 | STM32U5A9 | programmed from a computer above | not yet: the firmware builds; it has not run on hardware |
 
-A Raspberry Pi runs the Linux AArch64 build; a board model counts as qualified only after it has
-passed truST's device-in-the-loop tests.
+A Raspberry Pi runs the Linux AArch64 build, or under a 32-bit Linux the ARMv7 build; a board model
+counts as qualified only after it has passed truST's device-in-the-loop tests. The ARMv7 build needs
+a CPU with the 32 double-precision registers of VFPv3-D32, as every ARMv7 CPU with NEON and every
+64-bit ARM CPU has; the ARMv6 Raspberry Pi 1, Zero and Zero W run neither build.
 [Linux PREEMPT_RT](https://johannespettersson80.github.io/trust-platform/operate/preempt-rt/) is a
 supported deployment, not a deterministic-latency certification: latency depends on the kernel,
 the hardware and the workload. Hardware behaviour is proven on the target where it is tested; see
@@ -247,7 +249,7 @@ the hardware and the workload. Hardware behaviour is proven on the target where 
 ## Downloads
 
 Every [release](https://github.com/johannesPettersson80/trust-platform/releases/latest) is built for
-`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64` and `win32-x64`:
+`linux-x64`, `linux-arm64`, `linux-armhf` (32-bit ARM), `darwin-x64`, `darwin-arm64` and `win32-x64`:
 
 | Asset | Contents |
 | --- | --- |
