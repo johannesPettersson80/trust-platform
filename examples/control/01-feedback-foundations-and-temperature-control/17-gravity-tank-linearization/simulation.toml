@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -8,6 +10,7 @@ plant_step_ms = 1000
 
 # Two identical tanks of Lesson 45 (A = 0.5 m², c = 0.020 m^(5/2)/s), both at 0.25 m, so a small and a large inflow
 # step run from the same starting state. Inputs: inflows (%QL0, %QL8) in m³/s; outputs: levels (%IL0, %IL8) in m.
+## The simulated plants.
 [[plants]]
 id = "small-step-tank"
 model = "gravity_tank"
@@ -15,10 +18,12 @@ command_sources = ["%QL0"]
 feedback_targets = ["%IL0"]
 initial_state = [0.25]
 
+## The parameters of the plant's model.
 [plants.parameters]
 area_m2 = 0.5
 outflow_coefficient_m2_sqrt_m_per_s = 0.02
 
+## Effects that make the plant imperfect, as a real process is.
 [[plants.uncertainties]]
 id = "small-level-noise"
 target = "measurement"

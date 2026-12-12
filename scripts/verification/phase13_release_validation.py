@@ -112,6 +112,8 @@ def validate_payload(payload: Mapping[str, Any], *, expected_state=None) -> list
     for row in platforms:
         if row.get("support_tier") == "artifact_only" and "native_ci_test" in row.get("required_proof", []):
             failures.append(f"artifact-only platform {row.get('id')} claims native execution proof")
+        if row.get("support_tier") == "emulated_ci" and "native_ci_test" in row.get("required_proof", []):
+            failures.append(f"emulated CI platform {row.get('id')} claims native execution proof")
         if row.get("public_assets_present") is not (set(row.get("expected_public_assets", [])) <= set(public.get("assets", []) if public else [])):
             failures.append(f"platform {row.get('id')} public asset flag is not derived")
     if conformance:

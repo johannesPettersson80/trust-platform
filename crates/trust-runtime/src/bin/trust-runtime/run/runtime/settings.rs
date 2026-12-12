@@ -125,6 +125,7 @@ fn build_runtime_settings(
             bundle.runtime.runtime_cloud_link_preferences.clone();
         settings.realtime = bundle.runtime.realtime.clone();
         settings.event_capacity = bundle.runtime.event_store_capacity();
+        settings.sockets = bundle.runtime.sockets.clone();
     }
     settings.execution_backend_source = execution_backend_source;
     settings.watchdog_hang_action = bundle

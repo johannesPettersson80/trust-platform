@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260829
@@ -11,6 +13,7 @@ plant_step_ms = 100
 # at rest at Tj = 38 °C, Tv = 35 °C with the heater at 15 %. Inputs: heater uh and cooler uc in % (0–100; 2 kW and 1 kW
 # per point) and the jacket extraction Dj in kW (negative: heat entering); outputs: jacket and vessel temperatures.
 
+## The simulated plants.
 [[plants]]
 id = "heater-only-inflow"
 model = "state_space"
@@ -21,6 +24,7 @@ initial_input = [15.0, 0.0, 0.0]
 output_offset = [20.0, 20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 15.0 }, { minimum = 0.0, maximum = 100.0, initial_applied = 0.0 }, {}]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-2.0, 2.0], [0.2, -0.24]]
 b = [[0.4, -0.2, -0.2], [0.0, 0.0, 0.0]]

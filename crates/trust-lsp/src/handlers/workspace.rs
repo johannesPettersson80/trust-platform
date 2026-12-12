@@ -55,8 +55,8 @@ pub async fn register_file_watchers(client: &Client) {
     }
 }
 
-/// Registers the opening, changes, closing and hover of the configuration documents, and nothing
-/// else for them (specification 14 §6.6.12).
+/// Registers the opening, changes, closing, hover and completion of the configuration documents,
+/// and nothing else for them (specification 14 §6.6.12).
 pub async fn register_config_documents(client: &Client) {
     if let Err(err) = client
         .register_capability(crate::config_documents::registrations())

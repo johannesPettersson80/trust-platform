@@ -101,5 +101,9 @@ docker run --rm -v "$PWD":/workspace trust-runtime-ci:0.44.1 trust-runtime valid
 docker run --rm -v "$PWD":/workspace trust-runtime-ci:0.44.1 trust-dev test --project . --ci --output junit
 ```
 
+The image installs the release archive of the platform it is built for: `linux/amd64`, `linux/arm64` or
+`linux/arm/v7`, such as `docker buildx build --platform linux/arm/v7` for a 32-bit ARM computer. `linux/arm/v7`
+needs a release that publishes `trust-runtime-linux-armhf.tar.gz`; the image refuses every other platform.
+
 The image runs as root, Docker's default user, whose data folder holds the toolchain, so the build writes
 `program.tpi` and `build/` into the project as root.

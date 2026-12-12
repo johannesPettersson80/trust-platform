@@ -89,15 +89,22 @@ pub(super) fn handle_config_set(
         None
     };
 
-    // The scheduler takes its policy set as one command, so a full queue refuses all of it or none.
-    // A request that changes no scheduler policy sends nothing, so a full queue cannot refuse it.
-    if let Some(policies) = staged.changed_policies()
-        && let Err(error) =
-            state
-                .resource
-                .send_command(crate::scheduler::ResourceCommand::UpdateSchedulerPolicies(
-                    policies,
-                ))
+    // The scheduler takes its policy set, with the socket lists the request changed, as one
+    // command, so a full queue refuses all of it or none. A request that changes neither sends
+    // nothing, so a full queue cannot refuse it.
+    let sockets_changed = staged.updated.iter().any(|key| key.starts_with("sockets."));
+    let command = match (staged.changed_policies(), sockets_changed) {
+        (policies, true) => Some(crate::scheduler::ResourceCommand::UpdateSocketAllowList {
+            allow: settings.sockets.clone(),
+            policies,
+        }),
+        (Some(policies), false) => Some(
+            crate::scheduler::ResourceCommand::UpdateSchedulerPolicies(policies),
+        ),
+        (None, false) => None,
+    };
+    if let Some(command) = command
+        && let Err(error) = state.resource.send_command(command)
     {
         if let Some(withdrawn) = withdrawn {
             // The old token stays valid, so the endpoint file offers it again. A failed restore
@@ -320,6 +327,14 @@ fn stage_host_key(
             settings.runtime_cloud.link_preferences =
                 stage!(expect_link_preference_rules(key, value));
             "runtime_cloud.links.transports"
+        }
+        // What the program's socket blocks may reach: the scan takes a changed list at once,
+        // each block from its next attempt, so it needs no restart (specification 49 §3 item 5).
+        "sockets.connect" | "sockets.listen" => {
+            let (sockets, name) = stage!(changed_socket_lists(key, value, &settings.sockets));
+            settings.sockets = sockets;
+            staged.updated.push(name);
+            return Some(Ok(()));
         }
         "simulation.time_scale" => {
             if !settings.simulation.enabled {

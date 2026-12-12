@@ -103,9 +103,9 @@ fn sections() -> Value {
         },
         "resource": {
             "type": "object",
-            "description": "The resource of a Rust-first project (`[rust] crate = \".\"`), \
-                whose configuration the build generates in Structured Text from this file; \
-                another project declares its configuration in Structured Text.",
+            "description": "The resource of a Rust-first project (`[rust] crate = \".\"`). \
+                The build generates the project's configuration in Structured Text from this \
+                file; another project declares its configuration in Structured Text.",
             "required": ["name"],
             "properties": {
                 "name": {
@@ -116,13 +116,13 @@ fn sections() -> Value {
         },
         "tasks": {
             "type": "object",
-            "description": "The tasks of a Rust-first project's resource, one \
+            "description": "The tasks of a Rust-first project's resource: one \
                 `[tasks.<name>]` each, whose name is an identifier.",
             "additionalProperties": { "$ref": "#/$defs/Task" }
         },
         "programs": {
             "type": "object",
-            "description": "The program instances of a Rust-first project's resource, one \
+            "description": "The program instances of a Rust-first project's resource: one \
                 `[programs.<name>]` each, whose name is an identifier.",
             "additionalProperties": { "$ref": "#/$defs/Program" }
         },

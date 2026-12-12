@@ -1,5 +1,7 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
 # Simulated I/O so the project runs with no hardware or brokers, on any machine. Devices & Connections
 # ("Set up runtime…" → add a device) writes real drivers here when you wire one up.
+## The project's I/O.
 [io]
 driver = "simulated"
 params = {}

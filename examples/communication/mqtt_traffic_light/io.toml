@@ -1,12 +1,16 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
+## The project's I/O.
 [io]
 driver = "mqtt"
 
+## The settings of `driver`, as a table.
 [io.params]
 broker = "127.0.0.1:1883"
 reconnect_ms = 500
 keep_alive_s = 5
 allow_insecure_remote = false
 
+## Program variables that the runtime exchanges with topics.
 [[io.params.mappings]]
 tag = "MainInstance.Green"
 topic = "traffic/north/green"
