@@ -2863,7 +2863,9 @@ HMI authoring workflows are specified in `docs/specs/39-hmi-builder.md`.
 A truST project keeps its settings in TOML files: `runtime.toml`, `io.toml`,
 `trust-lsp.toml`, `simulation.toml`, `ads.toml`, `opcua_client.toml` and
 `trust.toml`, and a fleet root lists its runtimes in `fleet.toml` (§5.1);
-`docs/public/reference/config/` describes them. The extension
+`docs/public/reference/config/` describes them. A file of the HMI with one of
+these names, such as the page `hmi/pages/io.toml`, is none of them
+(specification 14 §6.6.12, specification 39 §15.1). The extension
 makes them easy to read and to edit. (10 December 2026, checklist G587; the
 owner, after opening an example's `runtime.toml`: "how can a user know their
 options? how can they know what the different settings do and what they are

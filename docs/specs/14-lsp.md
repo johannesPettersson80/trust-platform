@@ -665,6 +665,13 @@ makes easy to read and to edit. The language server describes their settings
     answers in their place, the settings file's links and warnings, the
     runtime's refusal, and the hover and completion below, is read from the
     document as TOML.
+- **A file of the HMI.** A file of a project's or a library's HMI that has one
+  of these names is none: a file in `hmi/pages/`, `hmi/popups/`, `hmi/pairs/`,
+  `hmi/panels/`, `hmi/symbols/` or `hmi/texts/` (specification 39 §8.7, §14.4
+  and §15.1), such as the page `hmi/pages/io.toml`. The server keeps it apart
+  from the sources as it keeps a configuration document, since the client sends
+  it by its name, and answers nothing for it: no links, warnings or refusal, no
+  hover and no completion.
 - **The settings file's links and warnings.** The project's settings file keeps
   its document links (§7.1) and its configuration warnings (§7.7), which the
   server reads from the file's text as it is open, with the file's folder as

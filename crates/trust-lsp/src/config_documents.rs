@@ -151,17 +151,42 @@ static FILES: [ConfigFile; 8] = [
     },
 ];
 
-/// The configuration file that `uri` names, by its file name.
+/// The configuration file that `uri` names, by its file name, other than a file of the HMI with
+/// such a name.
 fn file_of(uri: &Url) -> Option<&'static ConfigFile> {
+    named(uri).filter(|_| !is_hmi_file(uri))
+}
+
+/// The configuration file whose name `uri` has, in any folder, also where it names a file of the
+/// HMI.
+fn named(uri: &Url) -> Option<&'static ConfigFile> {
     let name = uri.path_segments()?.next_back()?;
     FILES.iter().find(|file| file.names.contains(&name))
 }
 
+/// The folders of a project's or a library's HMI that hold its files (specification 39 §8.7,
+/// §14.4 and §15.1).
+const HMI_FOLDERS: [&str; 6] = ["pages", "popups", "pairs", "panels", "symbols", "texts"];
+
+/// Whether `uri` names a file in a folder of the HMI, such as the page `hmi/pages/io.toml`, which
+/// is no configuration file whatever its name (specification 14 §6.6.12).
+fn is_hmi_file(uri: &Url) -> bool {
+    let Some(mut segments) = uri.path_segments() else {
+        return false;
+    };
+    let _file = segments.next_back();
+    let folder = segments.next_back();
+    folder.is_some_and(|folder| HMI_FOLDERS.contains(&folder))
+        && segments.next_back() == Some("hmi")
+}
+
 /// Whether `uri` names the project's settings file, `trust-lsp.toml` by any of its names.
 pub(crate) fn is_settings_file(uri: &Url) -> bool {
-    uri.path_segments()
-        .and_then(|mut segments| segments.next_back())
-        .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
+    !is_hmi_file(uri)
+        && uri
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .is_some_and(|name| crate::config::CONFIG_FILES.contains(&name))
 }
 
 /// Whether `uri` names a configuration document whose text the runtime checks: `runtime.toml`,
@@ -170,10 +195,11 @@ pub(crate) fn is_checked_by_runtime(uri: &Url) -> bool {
     file_of(uri).is_some_and(|file| file.check.is_some())
 }
 
-/// Whether `uri` names a configuration document, which the server never reads as Structured
-/// Text.
+/// Whether `uri` has the name of a configuration document, which the server never reads as
+/// Structured Text: also a file of the HMI with such a name, which the client sends by its name and
+/// which has nothing of the file's.
 pub(crate) fn is_config_document(uri: &Url) -> bool {
-    file_of(uri).is_some()
+    named(uri).is_some()
 }
 
 /// What the server asks the client for, at the start of the session, about the configuration

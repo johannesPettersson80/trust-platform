@@ -25,7 +25,8 @@ full name, the kind of value it takes, whether the file must give it, what it do
 allowed values, and a link to the file's page here. The descriptions come from the program that reads the
 file, the runtime or, for `trust-lsp.toml`, the language server and the runtime, each saying what it does with a
 setting, so they match what each reads. A value, a
-comment and a setting that the file does not take, such as a misspelt one, have no hover. In `trust-lsp.toml`,
+comment and a setting that the file does not take, such as a misspelt one, have no hover. An HMI file with one
+of these names, such as the page `hmi/pages/io.toml`, is not a configuration file and has none of this. In `trust-lsp.toml`,
 a package's setting is named below the name that you give the package, such as `dependencies.MyLib.path`. In `io.toml`, a setting inside a driver's `params` is described by the driver that its
 entry names, such as `unit_id` of a `modbus-tcp` driver, `broker` of an `mqtt` driver, `debounce_ms` of a
 `gpio` input, `model` of an `ethercat` module, `frequency_hz` of a `pwm` output or `bitrate` of a `can` bus.

@@ -134,6 +134,65 @@ fn a_configuration_document_is_told_by_its_file_name() {
     ));
 }
 
+/// A file of the HMI with a configuration file's name, such as the page `hmi/pages/io.toml`, is
+/// none (specification 14 §6.6.12, specification 39 §15.1): the server keeps it apart from the
+/// sources, since the client sends it by its name, and answers nothing for it, in each folder of
+/// the HMI. A configuration file of a library named `hmi`, or directly in a folder of that name,
+/// or in a folder named as one of the HMI's that is not in `hmi`, stays one. Wrong behaviour
+/// caught: the runtime's refusal of an HMI page named `io.toml` shown in Problems, where it shuts
+/// the gates of Start and Debug, the page's headings described or completed as the runtime's
+/// settings, the page read as Structured Text, or a library named `hmi` that loses its settings
+/// file.
+#[test]
+fn a_file_of_the_hmi_with_a_configuration_files_name_is_none() {
+    let documents = ConfigDocuments::default();
+    // As `io.toml`, the runtime refuses the text for `unknown`, `[io]` has its hover, and the empty
+    // line offers the keys of `[io]`.
+    let text = "[io]\ndriver = \"modbus-tcp\"\nunknown = 1\n\n";
+    assert!(opened(&documents, "/io.toml", text));
+    assert!(documents
+        .refusal_diagnostics(&uri("/io.toml"))
+        .is_some_and(|(_, diagnostics)| diagnostics.len() == 1));
+    assert!(documents
+        .hover(&uri("/io.toml"), Position::new(0, 1))
+        .is_some());
+    assert!(documents
+        .completion(&uri("/io.toml"), Position::new(3, 0))
+        .is_some_and(|items| !items.is_empty()));
+    for folder in ["pages", "popups", "pairs", "panels", "symbols", "texts"] {
+        let path = format!("/hmi/{folder}/io.toml");
+        let file = uri(&path);
+        assert!(
+            opened(&documents, &path, text),
+            "{path} is never read as Structured Text"
+        );
+        assert!(is_config_document(&file), "{path}");
+        assert!(!is_checked_by_runtime(&file), "{path}");
+        assert!(documents.refusal_diagnostics(&file).is_none(), "{path}");
+        assert!(
+            documents.hover(&file, Position::new(0, 1)).is_none(),
+            "{path}"
+        );
+        assert!(
+            documents.completion(&file, Position::new(3, 0)).is_none(),
+            "{path}"
+        );
+    }
+    assert!(opened(
+        &documents,
+        "/hmi/texts/trust-lsp.toml",
+        "[project]\n"
+    ));
+    assert!(!is_settings_file(&uri("/hmi/texts/trust-lsp.toml")));
+    assert!(documents
+        .settings_file_text(&uri("/hmi/texts/trust-lsp.toml"))
+        .is_none());
+    assert!(is_settings_file(&uri("/libraries/hmi/trust-lsp.toml")));
+    assert!(is_checked_by_runtime(&uri("/hmi/io.toml")));
+    assert!(is_checked_by_runtime(&uri("/pages/io.toml")));
+    assert!(is_checked_by_runtime(&uri("/hmi/pages/line/io.toml")));
+}
+
 /// The hover of a key gives the key's description, ends with the link to the file's reference
 /// page, and covers the key's own characters, counted in UTF-16 as the client counts them, also
 /// after letters that take more bytes. Wrong behaviour caught: a byte offset used as a column, so
