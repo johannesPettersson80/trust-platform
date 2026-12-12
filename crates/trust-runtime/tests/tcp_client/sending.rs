@@ -89,7 +89,13 @@ fn busy_holds_across_scans_until_the_network_has_taken_every_byte() {
     );
     plc.set("send", Value::Bool(true));
     plc.scan_for(Duration::from_millis(500));
-    assert!(plc.bool("c.Busy"), "Busy while the server reads nothing");
+    assert!(
+        plc.bool("c.Busy"),
+        "Busy while the server reads nothing: Done {}, Error {}, {:?}",
+        plc.bool("c.Done"),
+        plc.bool("c.Error"),
+        plc.text("c.LastError")
+    );
     assert!(!plc.bool("c.Done"));
 
     go.send(()).expect("the server waits");
