@@ -42,6 +42,7 @@ pub use serial_port::{SerialLine, SerialStream, SERIAL_FRAME_BYTES};
 pub use target_status::{probe, ProbeTimeouts, TargetProbe};
 pub use transport::ByteStream;
 
+pub mod oip;
 pub mod project_files;
 pub mod replay;
 pub mod trace;
