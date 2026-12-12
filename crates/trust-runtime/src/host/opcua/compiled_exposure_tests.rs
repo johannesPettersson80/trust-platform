@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use smol_str::SmolStr;
 
 use super::{
-    compile_exposure_patterns, compiled_exposed_nodes, unmatched_expose_patterns, OpcUaDataType,
-    OpcUaVariant,
+    compile_exposure_patterns, compiled_exposed_nodes, names_matching, publishable_names,
+    unmatched_expose_patterns, OpcUaDataType, OpcUaVariant,
 };
 use crate::value::{Duration, Value};
 use crate::CompiledVariable;
@@ -179,4 +179,31 @@ fn the_patterns_that_match_no_publishable_variable_are_found() {
         unmatched,
         ["Vat.Timer", "Vat.Secret", "Key", "Vat", "Tank*", "Vat.Elapsed"].map(SmolStr::new)
     );
+}
+
+/// The names that the server can publish, in its order: the globals `Speed` and `Level`, then
+/// `Vat.RegState`, and not the instance `Vat.Timer`, the hidden `Vat.Secret` and `Key`, nor
+/// `Vat.Elapsed`, a `TIME` (specification 11). Of them, `Vat.*` matches `Vat.RegState`, and
+/// `vat.*` matches nothing, since letter case counts; `Vat.[` is no glob pattern. Catches a list
+/// that the editor's hover and underline would read otherwise than the server publishes
+/// (specification 25 §12.6).
+#[test]
+fn the_names_the_server_can_publish_and_those_a_pattern_matches_are_listed() {
+    let mut variables = vat().to_vec();
+    variables.push(variable(6, "Vat.Elapsed", "TIME"));
+    let names = publishable_names(&variables, |symbol| match symbol {
+        6 => Some(Value::Time(Duration::ZERO)),
+        other => value_of(other),
+    });
+    assert_eq!(names, ["Speed", "Level", "Vat.RegState"].map(SmolStr::new));
+    let matching = |pattern: &str| names_matching(&SmolStr::new(pattern), &names);
+    assert_eq!(
+        matching("Vat.*").expect("a glob pattern"),
+        [SmolStr::new("Vat.RegState")]
+    );
+    assert_eq!(
+        matching("vat.*").expect("a glob pattern"),
+        Vec::<SmolStr>::new()
+    );
+    assert!(matching("Vat.[").is_err(), "an unclosed set is no glob pattern");
 }

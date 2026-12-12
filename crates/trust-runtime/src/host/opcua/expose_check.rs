@@ -62,6 +62,63 @@ pub fn unmatched_expose_patterns(
     Ok(Vec::new())
 }
 
+/// The names of the variables of a compiled program that the OPC UA server can publish, in the
+/// order it publishes them: the globals, then the program instances' own variables, that are
+/// neither instances nor hidden and whose values, read through `value_of`, the server's
+/// projection keeps. `max_nodes` does not count. The language server lists with them what an
+/// `expose` pattern matches (specification 25 §12.6).
+#[cfg(feature = "opcua-wire")]
+#[must_use]
+pub fn publishable_names(
+    variables: &[crate::CompiledVariable],
+    value_of: impl Fn(u32) -> Option<Value>,
+) -> Vec<SmolStr> {
+    super::compiled_exposed_nodes(variables, value_of, &[], usize::MAX)
+        .into_iter()
+        .map(|node| node.name)
+        .collect()
+}
+
+/// A build without the `opcua-wire` feature has no OPC UA server, so it publishes no variable.
+#[cfg(not(feature = "opcua-wire"))]
+#[must_use]
+pub fn publishable_names(
+    _variables: &[crate::CompiledVariable],
+    _value_of: impl Fn(u32) -> Option<Value>,
+) -> Vec<SmolStr> {
+    Vec::new()
+}
+
+/// The names of `names`, in their order, that the `expose` pattern `pattern` matches, as the
+/// server matches a variable's name: letter case counts.
+///
+/// # Errors
+///
+/// [`RuntimeError::InvalidConfig`] for a text that is not a glob pattern, which the configuration
+/// refuses.
+#[cfg(feature = "opcua-wire")]
+pub fn names_matching(pattern: &SmolStr, names: &[SmolStr]) -> Result<Vec<SmolStr>, RuntimeError> {
+    let patterns = super::compile_exposure_patterns(std::slice::from_ref(pattern))?;
+    Ok(names
+        .iter()
+        .filter(|name| patterns.iter().any(|pattern| pattern.matches(name)))
+        .cloned()
+        .collect())
+}
+
+/// A build without the `opcua-wire` feature has no OPC UA server, so a pattern matches nothing.
+///
+/// # Errors
+///
+/// None: the signature is the same as with the feature.
+#[cfg(not(feature = "opcua-wire"))]
+pub fn names_matching(
+    _pattern: &SmolStr,
+    _names: &[SmolStr],
+) -> Result<Vec<SmolStr>, RuntimeError> {
+    Ok(Vec::new())
+}
+
 /// The server's check of its `expose` patterns, made once, from the first snapshot it reads.
 #[cfg(feature = "opcua-wire")]
 pub(super) struct UnmatchedCheck {

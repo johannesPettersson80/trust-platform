@@ -3279,6 +3279,48 @@ that its easier to read them".)
   is a name of a file in a folder whose program the editor does not analyse.
   It is not the runtime's refusal of the file's text (§12.3), and both show
   where both apply.
+- **Patterns.** Three lists of `runtime.toml` hold glob patterns over the
+  names of the program's variables, in which `*` stands for any text, `?` for
+  one character and `[...]` for one of a set (owner, 10 December 2026, checklist
+  G589, the proposal that a pattern shows its matches on hover and a pattern
+  that matches nothing is underlined). The runtime compares letter case in
+  them, so `main.speed` does not match `Main.Speed`:
+
+  | Setting | The names that its patterns match |
+  | --- | --- |
+  | `expose` in `[runtime.opcua]` | the variables that the OPC UA server can publish: each global by its name and each variable of a program instance as `Instance.Variable`, but no instance of a function block or a class, no hidden variable (specification 10 §4.8) and no variable of a type that the server does not publish (specification 11, "OPC UA server surface, security, and cold start") |
+  | `expose` in `[runtime.ads_server]` | the globals that the ADS server can publish, each as `global.Name`, or `<namespace>.global.Name` with a `symbol_namespace`, and by its name alone, but no instance and no global of a type that the server does not publish (specification 11, "ADS server runtime publication and lifecycle") |
+  | `writable` in `[runtime.ads_server]` | the globals that the patterns of `expose` publish, named as there |
+
+  A name is the variable's as its declaration writes it, as the runtime names
+  it; the server's limit on how many it publishes, `max_nodes` or
+  `max_symbols`, does not count here.
+  - **Hover.** Hovering a pattern shows how many names it matches, then those
+    names, one on each line and in the order of their names: **Matches 3 of
+    the 12 variables that the OPC UA server can publish**, then `Main.Level`,
+    `Main.Speed` and `Pressure`. The ADS server's names are listed as it
+    publishes them, `global.Level`. The hover lists at most 20 names and then
+    says how many more the pattern matches. Hovering the setting's key still
+    describes the setting (§12.2).
+  - **Underline.** A pattern that matches no name is underlined as a warning,
+    and Problems lists it from truST with the code `config.pattern`:
+    ``No variable that the OPC UA server can publish matches `Main.Spd*`: the
+    server publishes nothing for it.``, ``No global that the ADS server can
+    publish matches `global.Lvl`: the server publishes nothing for it.``, or
+    ``No global that `expose` publishes matches `global.Setpont`: it makes
+    nothing writable.`` Where a name matches it when letter case is ignored,
+    the message ends with the first such name: `` Letter case counts:
+    `Main.Speed` differs from it only in case.``
+
+  A text that is no glob pattern, such as `Main.[`, is neither listed nor
+  underlined here: the runtime refuses the file (§12.3); nor is a pattern of
+  `writable` while a pattern of `expose` is no glob pattern. A pattern that
+  holds a `%`, which only the name of a directly represented variable such as
+  `%IX0.1` holds (IEC 61131-3 §6.5.5, Table 16), is neither listed nor
+  underlined either: the editor does not list those variables. An empty text
+  is not underlined, nor is a pattern of a file in a folder whose program the
+  editor does not analyse. The hover and the underline follow the program, as
+  a name's do.
 - The program is what the editor analyses for the project, its sources and
   libraries, with the text of each open source as it is typed. A name that
   names nothing of the program shows no variable's hover and goes nowhere.

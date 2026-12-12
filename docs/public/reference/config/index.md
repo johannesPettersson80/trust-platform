@@ -74,6 +74,24 @@ in an MQTT `tag`, stays as it is, and so does the name before a `subscribe` valu
 those in the folder of your runtime project, the folder with `runtime.toml` above the source, and in each workspace
 folder's runtime project, as the editor holds them where they are open.
 
+The glob patterns of `runtime.toml` that choose what a server publishes show what they match: `expose` in
+`[runtime.opcua]`, and `expose` and `writable` in `[runtime.ads_server]`. Hover over a pattern to see how many names it
+matches of those that its server can publish, and which, one on each line: in the example `communication/opcua`,
+hovering `"TankLevel"` in `expose` shows **Matches 1 of the 2 variables that the OPC UA server can publish** and
+`TankLevel`. The names are the server's own: the OPC UA server's are the globals by their names and each program
+instance's own variables as `Instance.Variable`; the ADS server's are its globals as `global.Name`, or
+`Plant.global.Name` with `symbol_namespace = "Plant"`, and `writable` matches those that `expose` publishes. A variable
+that its server does not publish, such as a structure for the OPC UA server or a function block's instance, is not
+among them (see [runtime.toml](runtime-toml.md)). The hover lists at most 20 names, then how many more there are.
+
+A pattern that matches nothing is underlined as a warning, because its server publishes nothing for it:
+``No variable that the OPC UA server can publish matches `Main.Spd*`: the server publishes nothing for it.``. Letter
+case counts in a pattern, so where a name differs from the pattern only in case, the message names it:
+``No variable that the OPC UA server can publish matches `main.speed`: the server publishes nothing for it. Letter case
+counts: `Main.Speed` differs from it only in case.``. A pattern with a `%`, which only the address of a directly
+represented variable such as `%IX0.1` holds, shows no list and is not underlined. Like a name's, the list and the
+underline follow your program as you type in its sources.
+
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:
 

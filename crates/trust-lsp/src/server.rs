@@ -501,6 +501,19 @@ impl LanguageServer for StLanguageServer {
                     return Ok(Some(hover));
                 }
             }
+            // A pattern over the variables' names lists those that it matches (§12.6).
+            if let Some((patterns, at, range)) = self
+                .state
+                .config_documents
+                .program_pattern_at(&uri, position)
+            {
+                self.state.wait_for_index_first_pass().await;
+                if let Some(hover) =
+                    handlers::config_pattern_hover(&self.state, &uri, &patterns, at, range)
+                {
+                    return Ok(Some(hover));
+                }
+            }
             return Ok(self.state.config_documents.hover(&uri, position));
         }
         self.state.wait_for_index_first_pass().await;

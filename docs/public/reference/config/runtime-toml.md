@@ -795,7 +795,9 @@ A pattern that matches no variable the server can publish publishes nothing; mos
 often its name is misspelt or stale. The runtime warns of each such pattern once
 the server has read the program's variables, with the event
 `opcua_expose_unmatched`, and `trust-runtime validate` prints a `warning:` line
-for it before `Project ok`. The project still starts.
+for it before `Project ok`. The project still starts. In VS Code, such a pattern
+is underlined as you type, and hovering a pattern lists the variables that it
+matches ([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ### `[runtime.opcua_client]`
 

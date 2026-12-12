@@ -23,7 +23,9 @@ patterns every variable is published, at most `max_nodes` of them, the globals
 first. Instances of function blocks and classes, the members of instances and
 structures, and variables marked `{attribute 'hide'}` are not published. A
 pattern that matches no variable the server can publish, such as a misspelt name,
-is warned about once the server runs and by `trust-runtime validate`. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
+is warned about once the server runs and by `trust-runtime validate`, and VS
+Code underlines it as you type; hovering a pattern there lists the variables
+that it matches. See [runtime.toml -> runtime.opcua](../../reference/config/runtime-toml.md).
 
 ## Example and commissioning guide
 
