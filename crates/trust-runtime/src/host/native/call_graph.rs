@@ -153,3 +153,7 @@ pub(super) fn cycles(graph: &CallGraph) -> Vec<Vec<usize>> {
 pub(super) fn demangled(name: &str) -> String {
     format!("{:#}", rustc_demangle::demangle(name))
 }
+
+#[cfg(test)]
+#[path = "call_graph_tests.rs"]
+mod tests;
