@@ -3,34 +3,44 @@ use schemars::JsonSchema;
 use super::*;
 
 mod sockets;
+pub(crate) use sockets::{connect_entry, listen_entry, ListenValue};
 mod validation;
 
 pub(super) fn parse_runtime_toml_from_text(
     text: &str,
     file_name: &str,
 ) -> Result<RuntimeConfig, RuntimeError> {
-    let raw: RuntimeToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()))?;
-    raw.into_config()
-        .map_err(|err| prefix_invalid_config(file_name, err))
+    read_runtime_toml(text).map_err(|refused| file_error(file_name, refused))
 }
 
 pub(super) fn parse_io_toml_from_text(
     text: &str,
     file_name: &str,
 ) -> Result<IoConfig, RuntimeError> {
-    let raw: IoToml = toml::from_str(text)
-        .map_err(|err| RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()))?;
-    raw.into_config()
-        .map_err(|err| prefix_invalid_config(file_name, err))
+    read_io_toml(text).map_err(|refused| file_error(file_name, refused))
 }
 
-fn prefix_invalid_config(file_name: &str, err: RuntimeError) -> RuntimeError {
-    match err {
-        RuntimeError::InvalidConfig(message) => {
+/// `runtime.toml`'s text as the runtime reads it, or how the reading failed.
+pub(super) fn read_runtime_toml(text: &str) -> Result<RuntimeConfig, Refused> {
+    let raw: RuntimeToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
+}
+
+/// `io.toml`'s text as the runtime reads it, or how the reading failed.
+pub(super) fn read_io_toml(text: &str) -> Result<IoConfig, Refused> {
+    let raw: IoToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
+}
+
+/// The error of the file `file_name` whose reading failed as `refused`: TOML's error and a
+/// refusal of a setting's value each after the file's name.
+fn file_error(file_name: &str, refused: Refused) -> RuntimeError {
+    match refused {
+        Refused::Toml(err) => RuntimeError::InvalidConfig(format!("{file_name}: {err}").into()),
+        Refused::Settings(RuntimeError::InvalidConfig(message)) => {
             RuntimeError::InvalidConfig(format!("{file_name}: {message}").into())
         }
-        other => other,
+        Refused::Settings(other) => other,
     }
 }
 
@@ -138,7 +148,7 @@ struct RuntimeSection {
     log: LogSection,
     /// The event store, where the runtime keeps its newest events. Absent: the default capacity.
     events: Option<EventsSection>,
-    /// The flight recorder, which keeps the most recent cycles so that a fault leaves a trace of
+    /// The flight recorder, which keeps the most recent cycles: a fault then leaves a trace of
     /// what led to it. Absent: no flight recorder.
     trace: Option<TraceSection>,
     /// The output that `trust-runtime identify` blinks. Absent: no identify output.
@@ -537,9 +547,9 @@ struct OpenOtSection {
     /// such as `Main.OotProducer`, drained in the order listed into one ring. No duplicates. Needed
     /// when `source` is `st-fb`; refused with `heartbeat`.
     producer_instances: Option<Vec<String>>,
-    /// Writes the telemetry records to a database in the background, off the scan, when both
-    /// `[runtime.openot] enabled` and this section's `enabled` are `true`. Only the table of the
-    /// chosen `backend` is allowed. Absent: off.
+    /// Writes the telemetry records to a database, in the background and off the scan. It writes
+    /// when both `[runtime.openot] enabled` and this section's `enabled` are `true`. Only the
+    /// table of the chosen `backend` is allowed. Absent: off.
     persistence: Option<OpenOtPersistenceSection>,
 }
 
@@ -899,9 +909,9 @@ struct IoSection {
     /// `params` and, optionally, `enabled`. Not together with `driver` or `params`. Absent: the
     /// driver comes from `driver`.
     drivers: Option<Vec<IoDriverSection>>,
-    /// The outputs that the runtime drives to a safe value when the watchdog halts the resource,
-    /// and when a fault halts it under the fault policy `safe_halt`: each entry gives an output's
-    /// `address` and its `value`. Absent: none.
+    /// The outputs that the runtime drives to a safe value when it halts the resource: when the
+    /// watchdog halts it, and when a fault halts it under the fault policy `safe_halt`. Each entry
+    /// gives an output's `address` and its `value`. Absent: none.
     safe_state: Option<Vec<IoSafeEntry>>,
 }
 

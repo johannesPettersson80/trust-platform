@@ -1,11 +1,14 @@
+## trust-lsp.toml: the project's libraries, dependencies and editor settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-lsp-toml/
 # StateChart Hardware Test Project
 # Minimal trust project for running StateCharts with real hardware
 
+## The project's sources and library folders.
 [project]
 vendor_profile = "codesys"
 include_paths = ["src"]
 stdlib = "iec"
 
+## The running runtime that the editor reads values from.
 [runtime]
 # Control endpoint for StateChart editor communication
 control_endpoint = "unix:///tmp/trust-debug.sock"
@@ -15,5 +18,6 @@ control_endpoint = "unix:///tmp/trust-debug.sock"
 # control_auth_token = "your-secret-token"
 
 # The HMI library, copied unchanged into this example so it stands on its own.
+## The truST packages that this project uses, each under a name that you choose.
 [dependencies]
 Hmi = { path = "libraries/hmi", version = "0.1.0" }

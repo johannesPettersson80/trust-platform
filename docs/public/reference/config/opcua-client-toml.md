@@ -9,7 +9,8 @@ connection. The runtime loads it when
 `runtime.toml` is enabled.
 
 Unknown keys are rejected. In VS Code, hovering a heading or a setting of
-`opcua_client.toml` shows what it does.
+`opcua_client.toml` shows what it does, and the open file shows what the runtime
+refuses in it as an error while you type ([Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 ## Minimal Example
 

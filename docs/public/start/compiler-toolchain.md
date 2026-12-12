@@ -12,8 +12,8 @@ Their outputs come from truST 0.44.1 on a Linux x86-64 computer.
 
 - truST: the VS Code extension, which carries the toolchain, or `trust-runtime` from a release
   archive.
-- About 605 to 740 MB of disk for the installed toolchain, depending on your computer, and up to
-  240 MB more while a downloaded bundle installs.
+- About 605 to 835 MB of disk for the installed toolchain, depending on your computer, and up to
+  285 MB more while a downloaded bundle installs.
 
 ## In VS Code
 
@@ -71,7 +71,9 @@ once take turns.
 1. On a computer with internet, open the release of your truST version, such as
    <https://github.com/johannesPettersson80/trust-platform/releases/tag/v0.44.1>, and download
    the bundle of the offline computer: `trust-toolchain-linux-x64.tar.gz`,
-   `trust-toolchain-linux-arm64.tar.gz` (a Raspberry Pi), `trust-toolchain-darwin-x64.tar.gz`,
+   `trust-toolchain-linux-arm64.tar.gz` (a Raspberry Pi under a 64-bit Linux),
+   `trust-toolchain-linux-armhf.tar.gz` (32-bit ARM, such as a Raspberry Pi under a 32-bit Linux),
+   `trust-toolchain-darwin-x64.tar.gz`,
    `trust-toolchain-darwin-arm64.tar.gz` or `trust-toolchain-win32-x64.tar.gz`. Check its SHA-256
    against its line in the release's `SHA256SUMS`.
 2. Copy it to the offline computer and install it from the file:

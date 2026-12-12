@@ -21,7 +21,7 @@ import check_published_release as published  # noqa: E402
 
 REPOSITORY = "johannesPettersson80/trust-platform"
 TAG = "v0.31.0"
-PLATFORMS = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64")
+PLATFORMS = ("linux-x64", "linux-arm64", "linux-armhf", "darwin-x64", "darwin-arm64", "win32-x64")
 
 
 def package_names() -> list[str]:
