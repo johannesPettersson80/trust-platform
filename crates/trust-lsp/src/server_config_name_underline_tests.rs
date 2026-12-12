@@ -36,6 +36,9 @@ tag = \"Main.Speed\"
 tag = \"Speed\"
 
 [[io.params.mappings]]
+tag = \"Mode\"
+
+[[io.params.mappings]]
 tag = \"TempA\"
 
 [[io.params.mappings]]
@@ -160,7 +163,8 @@ async fn pulled(server: &StLanguageServer, uri: Url) -> Vec<Diagnostic> {
 /// severity of specification 25 §12.6: errors for an MQTT tag and a point's `var`, warnings for
 /// the mesh's names, and the runtime's refusal of the file's text beside them. Catches a name
 /// left without its underline, a warning where the runtime refuses to start or an error where it
-/// runs, a message that names the wrong part, a namespace's global named by its name alone, a
+/// runs, a message that names the wrong part, a tag without its program instance not told its full
+/// name, or told one that two instances declare, a namespace's global named by its name alone, a
 /// temporary taken for a variable, an instance taken for a value, an empty text underlined, and an
 /// underline in place of the runtime's refusal.
 #[tokio::test]
@@ -184,6 +188,11 @@ async fn each_name_that_names_no_variable_as_its_setting_names_one_is_underlined
             error(
                 IO_TOML,
                 "Speed",
+                "`Speed` leaves out its program instance: write `Main.Speed`."
+            ),
+            error(
+                IO_TOML,
+                "Mode",
                 "An MQTT tag names a program instance's variable, as `Instance.Variable`."
             ),
             error(

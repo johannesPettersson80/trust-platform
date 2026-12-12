@@ -3210,7 +3210,10 @@ that its easier to read them".)
     `line1_tmp`.`` for a point's `var`, or ``The program declares no namespace
     `Utilty`.`` where a name follows it; ``The program has no program instance
     `Mian`.`` for a `tag`; ``The program declares no variable `Speedd`.`` for
-    `publish` and `subscribe`. A `tag` of one name, or a text that is no
+    `publish` and `subscribe`. A `tag` of one name that exactly one program
+    instance declares as a variable, as the runtime's refusal says
+    (specification 32 §5): ``Speed` leaves out its program instance: write
+    `Main.Speed`.``; a `tag` of another single name, or a text that is no
     path, such as `Main..Speed`: ``An MQTT tag names a program instance's
     variable, as `Instance.Variable`.``; in another setting, a text that is no
     path has the message of a first name that names nothing;

@@ -171,17 +171,8 @@ fn read(
             })
         }
     };
-    let mut declaring: Vec<SmolStr> = paths
-        .program_instances()
-        .into_iter()
-        .filter(|instance| {
-            paths
-                .resolve(&[PathStep::Name(instance.as_str()), PathStep::Name(first)])
-                .is_some()
-        })
-        .collect();
+    let mut declaring = declaring(paths, first);
     if declaring.len() > 1 {
-        declaring.sort_by_key(|instance| instance.to_ascii_lowercase());
         return Err(declaring);
     }
     let Some(instance) = declaring.pop() else {
@@ -235,7 +226,7 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
         return None;
     }
     let message = match path_of(name) {
-        None => names_nothing(name.rule, &[PathStep::Name(text_of_name(name))]),
+        None => names_nothing(paths, name.rule, &[PathStep::Name(text_of_name(name))]),
         Some(path) => {
             let steps = steps_of(&path);
             match read(paths, name.rule, &steps) {
@@ -254,7 +245,7 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
                     let instance = read.instance.as_ref().map(|it| PathStep::Name(it.as_str()));
                     let full: Vec<PathStep<'_>> =
                         instance.into_iter().chain(steps.iter().copied()).collect();
-                    why_not(name, &full, &read.parts)?
+                    why_not(paths, name, &full, &read.parts)?
                 }
             }
         }
@@ -267,10 +258,15 @@ fn refusal(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<String> {
 
 /// Why `name`, read as the steps `full`, of which the first `parts.len()` name what `parts` say,
 /// names no variable as its setting names one; `None` where it names one.
-fn why_not(name: &ProgramName, full: &[PathStep<'_>], parts: &[PathPart]) -> Option<String> {
+fn why_not(
+    paths: &ProgramPaths<'_>,
+    name: &ProgramName,
+    full: &[PathStep<'_>],
+    parts: &[PathPart],
+) -> Option<String> {
     let count = parts.len();
     if count == 0 {
-        return Some(names_nothing(name.rule, full));
+        return Some(names_nothing(paths, name.rule, full));
     }
     if let Some(step) = full.get(count) {
         let before = text_of(full, count);
@@ -304,9 +300,25 @@ fn why_not(name: &ProgramName, full: &[PathStep<'_>], parts: &[PathPart]) -> Opt
     ))
 }
 
+/// The program instances that declare a variable named `name`, in order of name.
+fn declaring(paths: &ProgramPaths<'_>, name: &str) -> Vec<SmolStr> {
+    let mut declaring: Vec<SmolStr> = paths
+        .program_instances()
+        .into_iter()
+        .filter(|instance| {
+            paths
+                .resolve(&[PathStep::Name(instance.as_str()), PathStep::Name(name)])
+                .is_some()
+        })
+        .collect();
+    declaring.sort_by_key(|instance| instance.to_ascii_lowercase());
+    declaring
+}
+
 /// Why the steps `full` of a name of a setting of `rule`, whose first name names nothing, name no
-/// variable.
-fn names_nothing(rule: NameRule, full: &[PathStep<'_>]) -> String {
+/// variable. An MQTT tag that is a variable's name alone, which one program instance declares, is
+/// told the full name to write, as the runtime's refusal tells it (specification 32 §5).
+fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]) -> String {
     let first = text_of(full, 1);
     match rule {
         NameRule::Global | NameRule::PrefixedGlobal if full.len() == 1 => {
@@ -315,7 +327,12 @@ fn names_nothing(rule: NameRule, full: &[PathStep<'_>]) -> String {
         NameRule::Global | NameRule::PrefixedGlobal => {
             format!("The program declares no namespace `{first}`.")
         }
-        NameRule::InstanceVariable if full.len() == 1 => capitalized(TAG_TAKES),
+        NameRule::InstanceVariable if full.len() == 1 => match declaring(paths, &first).as_slice() {
+            [instance] => {
+                format!("`{first}` leaves out its program instance: write `{instance}.{first}`.")
+            }
+            _ => capitalized(TAG_TAKES),
+        },
         NameRule::InstanceVariable => format!("The program has no program instance `{first}`."),
         NameRule::Path | NameRule::Variable => {
             format!("The program declares no variable `{first}`.")
