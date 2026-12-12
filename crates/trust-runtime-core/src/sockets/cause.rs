@@ -218,6 +218,16 @@ impl Failure {
         Self::new(Cause::CannotResolve, &format!("cannot resolve {host}"))
     }
 
+    /// The name did not resolve within `timeout`, the block's `Timeout` as a `TIME` literal: the
+    /// name servers did not answer in time.
+    #[must_use]
+    pub fn cannot_resolve_within(host: &str, timeout: &str) -> Self {
+        Self::new(
+            Cause::CannotResolve,
+            &format!("cannot resolve {host} within {timeout}"),
+        )
+    }
+
     /// Nothing listens on the port.
     #[must_use]
     pub fn refused(host: &str, port: u16) -> Self {

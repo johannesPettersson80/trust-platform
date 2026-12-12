@@ -325,6 +325,27 @@ fn a_send_the_connections_end_interrupts_ends_with_its_cause() {
     );
 }
 
+/// The connection ended between the scan that saw it open and the scan's send: the send never
+/// reached it, and only the end is reported. Catches `Busy` held until the next connection, and a
+/// send that then goes out on it, outside the session it was meant for (§4 item 4).
+#[test]
+fn a_connections_end_alone_ends_the_send_in_progress() {
+    let mut client = connected();
+    let request = client.take_request(&inputs(2, true, 1, 4), || Ok(10));
+    assert_eq!(request, Some(Request::Send { id: 0, len: 4 }));
+    client.note(Event::Failed(Failure::closed_by_peer("10.0.0.5", 2000)));
+    let shown = client.write(&inputs(2, true, 1, 4), 0);
+    assert_eq!(
+        (shown.busy, shown.done, shown.error_id),
+        (false, false, Cause::ClosedByPeer)
+    );
+    assert_eq!(client.sending(), None);
+    client.note(Event::Connected);
+    client.note(Event::Sent(0));
+    let shown = client.write(&inputs(3, true, 1, 4), 0);
+    assert_eq!((shown.busy, shown.done), (false, false), "a stale report");
+}
+
 /// Catches a write of a block the program has not called since the last write, which would
 /// overwrite what the program has not seen (§4 item 2).
 #[test]
@@ -395,6 +416,32 @@ fn after_an_online_change_a_block_is_written_once_called_again() {
     client.program_changed(7);
     assert!(!client.called(&inputs(7, true, 0, 0)));
     assert!(client.called(&inputs(8, true, 0, 0)));
+}
+
+/// A request noted in the scan before an online change waits for the block's next call in the
+/// new program, whose in-out members are bound only by that call. Catches the request refused
+/// with `NoBuffer`, which §4 item 5 gives only for a block called since the change, and a request
+/// that waits on after that call (§4 items 5 and 6).
+#[test]
+fn after_an_online_change_a_request_waits_for_the_next_call() {
+    let mut client = connected();
+    client.write(&inputs(7, true, 0, 0), 0);
+    client.program_changed(7);
+    let pending = inputs(7, true, 1, 4);
+    let request = client.take_request(&pending, || panic!("TxBuffer looked at before the call"));
+    assert_eq!(request, None);
+    let called = inputs(8, true, 1, 4);
+    assert_eq!(
+        client.take_request(&called, || Ok(10)),
+        Some(Request::Send { id: 0, len: 4 })
+    );
+    let shown = client.write(&called, 0);
+    assert_eq!((shown.busy, shown.error), (true, false));
+    assert_eq!(
+        client.take_request(&inputs(9, true, 2, 4), || Ok(10)),
+        Some(Request::Settled),
+        "SendBusy"
+    );
 }
 
 /// Catches a `TxBuffer` looked at before the checks that come first, a send in progress and no

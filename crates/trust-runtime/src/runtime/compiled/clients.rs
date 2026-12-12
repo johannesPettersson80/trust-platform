@@ -144,7 +144,8 @@ impl CompiledRuntime {
     }
 
     /// Takes `allow`, `[runtime.sockets]`, as what the program's socket blocks may reach from
-    /// their next attempt on (specification 49 §3).
+    /// their next attempt on, those of the blocks already connecting included (specification 49
+    /// §3).
     pub fn set_socket_allow_list(&mut self, allow: trust_runtime_core::sockets::SocketAllowList) {
         self.sockets.set_allow_list(allow);
     }

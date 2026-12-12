@@ -3,12 +3,14 @@
 //! are read and before the program runs. It reads what the program's calls left, takes what each
 //! connection did and the send requests, and writes the outputs and the received bytes into each
 //! block the program called since the last write. It reaches a block's buffers through the
-//! references of its in-out members, after the checks of a dereference (§2 item 5). Each
-//! connection runs on worker threads, so a scan never waits for the network (§10 item 1). A
-//! block's rules are the runtime core's, the same on every runtime (§10 item 3).
+//! references of its in-out members, after the checks of a dereference (§2 item 5). Every
+//! connection is a task of one network thread, so a scan never waits for the network (§10 item 1).
+//! A block's rules are the runtime core's, the same on every runtime (§10 item 3).
 
 mod connection;
 mod os_errors;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +28,7 @@ use trust_runtime_core::sockets::SocketAllowList;
 
 use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
-use self::connection::{Connection, Timing};
+use self::connection::{AllowList, Connection, Network, Timing};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
 /// The block the runtime runs (§4).
@@ -110,7 +112,8 @@ struct Block {
 #[derive(Default)]
 pub(super) struct SocketSubsystem {
     /// `[runtime.sockets]` (§3).
-    allow: Arc<SocketAllowList>,
+    allow: Arc<AllowList>,
+    network: Network,
     /// The program the blocks were found in, by its image's header, and whether its types hold the
     /// block at all.
     program: Option<(Header, bool)>,
@@ -118,9 +121,10 @@ pub(super) struct SocketSubsystem {
 }
 
 impl SocketSubsystem {
-    /// Takes `allow` for the attempts that follow (§3).
-    pub(super) fn set_allow_list(&mut self, allow: SocketAllowList) {
-        self.allow = Arc::new(allow);
+    /// Takes `allow` for the attempts that follow, those of the open connections' blocks
+    /// included (§3).
+    pub(super) fn set_allow_list(&self, allow: SocketAllowList) {
+        self.allow.set(allow);
     }
 
     /// Closes every connection and forgets the blocks: the resource stopped or restarted, and a
@@ -130,14 +134,26 @@ impl SocketSubsystem {
         self.program = None;
     }
 
+    /// Notes an online change: the blocks are found again in the changed program before its first
+    /// scan, even one whose image is the same (§4 item 6).
+    pub(super) fn program_changed(&mut self) {
+        self.program = None;
+    }
+
     /// Runs the program's blocks after the inputs are read and before the program runs (§4 item
     /// 2). A program without the block is skipped.
     pub(super) fn apply(&mut self, program: &mut dyn ProgramWrite) {
         if !self.find_blocks(&*program) {
             return;
         }
-        for block in &mut self.blocks {
-            block.run(program, &self.allow);
+        let Self {
+            allow,
+            network,
+            blocks,
+            ..
+        } = self;
+        for block in blocks {
+            block.run(program, allow, network);
         }
     }
 
@@ -205,7 +221,12 @@ impl Block {
 
     /// One scan of the block (§4): its connection after its inputs, what the connection did, its
     /// send requests, and the write, when the program called it since the last.
-    fn run(&mut self, program: &mut dyn ProgramWrite, allow: &Arc<SocketAllowList>) {
+    fn run(
+        &mut self,
+        program: &mut dyn ProgramWrite,
+        allow: &Arc<AllowList>,
+        network: &mut Network,
+    ) {
         let inputs = self.inputs(&*program);
         if !self.client.started(&inputs) {
             return;
@@ -215,17 +236,14 @@ impl Block {
             Order::Keep => {}
             Order::Connect { host, port } => {
                 // The connection to the old address closes as the new one starts.
-                self.connection = Some(Connection::open(
-                    &host,
-                    port,
-                    timing(times),
-                    Arc::clone(allow),
-                ));
+                self.connection =
+                    Some(Connection::open(network, &host, port, timing(times), allow));
                 self.times = Some(times);
             }
             Order::Close => self.connection = None,
         }
-        if let Some(connection) = &self.connection {
+        if let Some(connection) = &mut self.connection {
+            connection.start(network, allow);
             if self.times != Some(times) {
                 connection.set_timing(timing(times));
                 self.times = Some(times);

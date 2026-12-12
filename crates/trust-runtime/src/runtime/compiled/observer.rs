@@ -73,8 +73,9 @@ pub(super) struct HostedCompiledScan<'a> {
     pub(super) physical_target: bool,
     /// The program's `Comm.Link` blocks and the drivers whose links they show (specification 42).
     pub(super) links: &'a mut LinkSubsystem,
-    /// The program's `Comm.TcpClient` blocks (specification 49).
-    pub(super) sockets: &'a mut SocketSubsystem,
+    /// The program's `Comm.TcpClient` blocks (specification 49); none in a replay, which has no
+    /// network (specification 49 §11).
+    pub(super) sockets: Option<&'a mut SocketSubsystem>,
     pub(super) drivers: &'a Mutex<Vec<IoDriverEntry>>,
     /// The bytes of the input image, the MQTT tags' included, which a link's test reads into.
     pub(super) input_len: usize,
@@ -367,7 +368,9 @@ impl CycleHooks for HostedCompiledScan<'_> {
                 self.opcua.apply_inputs_compiled(variables, now_ms)?;
                 // The program's `Comm.TcpClient` blocks take what their connections did and the
                 // bytes that arrived before the program runs (specification 49, §4 item 2).
-                self.sockets.apply(&mut Access(variables));
+                if let Some(sockets) = self.sockets.as_deref_mut() {
+                    sockets.apply(&mut Access(variables));
+                }
                 // The program's `Comm.Link` blocks show their links before the program runs
                 // (specification 42, §4).
                 self.links.apply_link_states(

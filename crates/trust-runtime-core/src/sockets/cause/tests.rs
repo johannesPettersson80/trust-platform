@@ -87,6 +87,11 @@ fn each_text_is_worded_as_the_table_words_it() {
             "cannot resolve plc.invalid",
         ),
         (
+            Failure::cannot_resolve_within("plc7.plant.local", "T#5s"),
+            Cause::CannotResolve,
+            "cannot resolve plc7.plant.local within T#5s",
+        ),
+        (
             Failure::no_answer("10.0.0.5", 44818, "T#5s"),
             Cause::NoAnswer,
             "no answer from 10.0.0.5:44818 (EtherNet/IP) within T#5s",

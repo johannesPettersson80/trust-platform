@@ -129,6 +129,9 @@ pub struct Client {
     /// The latest failure, until a connection opens or a send is done.
     error: Option<Failure>,
     last_error: String,
+    /// An online change came since the last write: the block's buffers are out of reach until
+    /// the program calls it again (§4 items 5 and 6).
+    changed: bool,
 }
 
 impl Default for Client {
@@ -145,6 +148,7 @@ impl Default for Client {
             connected: false,
             error: None,
             last_error: String::new(),
+            changed: false,
         }
     }
 }
@@ -187,7 +191,8 @@ impl Client {
     }
 
     /// Notes what the connection did (§4, §9). A connection that opens or a send that is done ends
-    /// the error; `LastError` keeps its text.
+    /// the error; `LastError` keeps its text. A connection's end ends the send in progress with its
+    /// cause, whether or not the connection had taken the send (§4 item 4).
     pub fn note(&mut self, event: Event) {
         match event {
             Event::Connected if self.target.is_some() => {
@@ -198,6 +203,7 @@ impl Client {
             Event::Failed(failure) if self.target.is_some() => {
                 self.connected = false;
                 self.state = LinkState::Failed;
+                self.sending = None;
                 self.fail(failure);
             }
             Event::Sent(id) if self.sending == Some(id) => {
@@ -216,12 +222,16 @@ impl Client {
     /// Takes the block's next send request, if it noted one, and checks it in the order of §4
     /// item 4: a send in progress, no open connection, a `TxBuffer` out of reach, a `TxLength`
     /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed. A
-    /// refusal shows at the next write.
+    /// refusal shows at the next write. After an online change, the requests wait until the
+    /// program calls the block again, which binds its buffers (§4 items 5 and 6).
     pub fn take_request(
         &mut self,
         inputs: &Inputs,
         tx: impl FnOnce() -> Result<usize, OutOfReach>,
     ) -> Option<Request> {
+        if self.changed && !self.called(inputs) {
+            return None;
+        }
         if inputs.requests.wrapping_sub(self.taken) >= RESTARTED {
             self.taken = 0;
         }
@@ -266,10 +276,11 @@ impl Client {
     }
 
     /// Notes an online change, the block's count of calls being `calls` in the new program: the
-    /// block is written again once the program calls it there, as its buffers are out of reach
-    /// until then (§4 items 2 and 6).
+    /// block is written again, and its requests taken, once the program calls it there, as its
+    /// buffers are out of reach until then (§4 items 2, 5 and 6).
     pub fn program_changed(&mut self, calls: u32) {
         self.written = Some(calls);
+        self.changed = true;
     }
 
     /// Notes that `RxBuffer` is out of reach, for `why` (§4 item 5).
@@ -281,6 +292,7 @@ impl Client {
     /// `RxBuffer`: `Done` shows a send done since the last write for this write only.
     pub fn write(&mut self, inputs: &Inputs, received: u32) -> Outputs {
         self.written = Some(inputs.calls);
+        self.changed = false;
         Outputs {
             connected: self.connected,
             received,

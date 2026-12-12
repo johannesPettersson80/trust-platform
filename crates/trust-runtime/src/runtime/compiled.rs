@@ -385,7 +385,7 @@ impl CompiledRuntime {
             missed: vec![0; self.tasks.len()],
             physical_target: !simulated_target,
             links: &mut self.links,
-            sockets: &mut self.sockets,
+            sockets: replay.is_none().then_some(&mut self.sockets),
             drivers: &self.io_drivers,
             input_len,
             trace: self.trace.as_mut(),
@@ -654,6 +654,7 @@ impl CompiledRuntime {
         // The HMI finds the changed program's blocks again; the method commands queued for the old
         // program are withdrawn, never called on the new one (specification 39 §21.2).
         self.hmi.program_changed();
+        self.sockets.program_changed();
         if let Some(debug) = &self.debug {
             debug.begin_lifecycle(self.cycle.generation());
             // Control Studio's experiments, transactions and recordings of the old program end with

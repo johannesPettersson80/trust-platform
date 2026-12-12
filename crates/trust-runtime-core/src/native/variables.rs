@@ -165,12 +165,30 @@ impl<C: ModuleCode> NativeProgram<'_, C> {
         let Place::Area { area, offset } = place else {
             return Ok(());
         };
+        self.hold_bound_bytes(area, offset, 1)
+    }
+
+    /// Writes the variables bound among the `length` bytes from `offset` of area `area` out to
+    /// their input or marker images, as [`Self::hold_bound`] writes one variable's: each bound leaf
+    /// that starts among them, such as each element of a located `ARRAY OF BYTE` (specification
+    /// 49 §2 item 5).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hold_bound`].
+    pub fn hold_bound_bytes(
+        &mut self,
+        area: u8,
+        offset: u32,
+        length: u32,
+    ) -> Result<(), RuntimeError> {
+        let bytes = offset..offset.saturating_add(length);
         // By index: holding allocates nothing, as the sample does.
         for index in 0..self.bindings.len() {
             let binding = self.bindings[index];
             if binding.image != 2
                 && binding.area == area
-                && binding.offset == offset
+                && bytes.contains(&binding.offset)
                 && let Err(error) = self.publish_binding(binding)
             {
                 self.resample_millis(binding);
@@ -261,8 +279,10 @@ pub trait CompiledVariables {
 
     /// Writes `data` at `offset` of area `id` (specification 44 §7.1), all of it or, outside the
     /// area, none: the bytes a socket block received, into the buffer the block's in-out
-    /// reference names once it passed a dereference's checks (specification 49 §2 item 5). The
-    /// default, a program without areas, writes nothing and gives false.
+    /// reference names once it passed a dereference's checks (specification 49 §2 item 5). A
+    /// buffer located at an input or a marker address is held there too, where the sample reads
+    /// it before the tasks run ([`ProgramMemory::hold_bound_bytes`]). The default, a program
+    /// without areas, writes nothing and gives false.
     fn write_area_bytes(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
         let _ = (id, offset, data);
         false
@@ -386,6 +406,10 @@ impl<C: ModuleCode> ProgramMemory for NativeProgram<'_, C> {
     fn hold_bound(&mut self, place: Place) -> Result<(), RuntimeError> {
         NativeProgram::hold_bound(self, place)
     }
+
+    fn hold_bound_bytes(&mut self, area: u8, offset: u32, length: u32) -> Result<(), RuntimeError> {
+        NativeProgram::hold_bound_bytes(self, area, offset, length)
+    }
 }
 
 /// Every program memory takes Live Values' writes the same way: between scans, and while a
@@ -418,7 +442,11 @@ impl<M: ProgramMemory + ?Sized> CompiledVariables for M {
     }
 
     fn write_area_bytes(&mut self, id: u8, offset: usize, data: &[u8]) -> bool {
-        self.write_area(id, offset, data)
+        // A buffer's elements are bytes, whose hold cannot fail as a `TIME`'s can.
+        let (Ok(start), Ok(length)) = (u32::try_from(offset), u32::try_from(data.len())) else {
+            return false;
+        };
+        self.write_area(id, offset, data) && self.hold_bound_bytes(id, start, length).is_ok()
     }
 
     fn display_path(&self, name: &str) -> Option<alloc::string::String> {

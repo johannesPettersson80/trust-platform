@@ -184,9 +184,12 @@ listen = [2000, "192.168.10.5:2222"]
 1. **Connecting:** while `Enable` is TRUE, the runtime checks `Host` and `Port` against `connect`,
    resolving a name as §3 item 2 says, and connects.
    - Each block has its own connection; two blocks may connect to the same host and port.
-   - An attempt that has not connected within `Timeout` fails. After a failed attempt or a lost
-     connection, the runtime waits `RetryTime` and tries again, for as long as `Enable` stays
-     TRUE.
+   - An attempt that has not connected within `Timeout` fails; the resolution of a name is part
+     of the attempt. After a failed attempt or a lost connection, the runtime waits `RetryTime`
+     and tries again, for as long as `Enable` stays TRUE.
+   - A block asks the name servers one query at a time: while its query is unanswered, its next
+     attempt waits for that query's answer, within its own `Timeout`, instead of asking again. An
+     answer that comes after its attempt failed is not used.
    - A `Timeout` below 1 ms counts as 1 ms, and a `RetryTime` below 100 ms as 100 ms. So a block
      whose attempts fail at once, such as one refused by its own computer, tries at most ten
      times a second.
@@ -209,7 +212,11 @@ listen = [2000, "192.168.10.5:2222"]
    - Bytes that do not fit wait, in order, for the next write.
    - Elements beyond `Received` keep what they held.
    - A program that reads more slowly than the peer sends slows the peer down, through TCP's flow
-     control. No byte is lost or reordered.
+     control. No byte is lost or reordered. On a computer, the runtime keeps at most 64 KiB that a
+     block has not taken, and reads no more of its connection until the block takes some.
+   - The bytes of a connection that ended wait for the block until the next connection opens.
+     Those it has not taken then are dropped, so that a write never gives the bytes of two
+     connections.
 4. **Sending:** a rising edge of `Send`, as the block sees it when called, asks for a send. The
    block notes `TxLength` and sets `Busy` in that call. Between the scans, the runtime takes the
    request and checks it, in this order:
@@ -223,8 +230,8 @@ listen = [2000, "192.168.10.5:2222"]
    `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
    `TxBuffer`, from its first element:
    - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;
-   - reading them from `TxBuffer` between the scans as the network takes them. So `TxBuffer` must
-     keep them while `Busy`, as the brands' send blocks require.
+   - reading them from `TxBuffer` between the scans, no later than the network takes them. So
+     `TxBuffer` must keep them while `Busy`, as the brands' send blocks require.
    - `Busy` stays TRUE until the runtime has handed all of them to the network. `Done` is then
      TRUE from the next write until the write after it.
    - A send that the connection's end interrupts ends with `Error` and the connection's cause,
@@ -247,8 +254,9 @@ listen = [2000, "192.168.10.5:2222"]
    and `Port`, keeps its connection. The connection of a block that is gone is closed.
    - An online change does not carry an in-out member (specification 44 §12.2). So the block's
      buffers are out of reach until the program calls it again.
-   - Until then, its received bytes wait (item 3). A send in progress waits, then goes on from
-     the byte where it stopped. No error is reported.
+   - Until then, its received bytes wait (item 3), and a send it asked for before the change
+     waits for that call; a send in progress goes on, since the runtime read its bytes when it
+     took the send. No error is reported.
 7. **Stop, start and the debugger:** stopping the resource closes every connection, and starting
    it connects anew. While the debugger holds the program, no scan starts, so nothing is written,
    and the connections stay open.
@@ -342,7 +350,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 |---|---|---|---|
 | `None` | 0 | empty | |
 | `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
-| `CannotResolve` | 2 | `cannot resolve <host>` | the name's spelling; the DNS servers that the computer or the chip uses |
+| `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
 | `Unreachable` | 5 | `no route to <host>`, or `network unreachable for <host>` | the network of the computer or the chip: the cable or the Wi-Fi, the address and network mask, the gateway |

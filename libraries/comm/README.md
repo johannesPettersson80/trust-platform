@@ -9,8 +9,8 @@ runtime fills its outputs at the start of every scan. The contract is
 The program opens TCP connections of its own with `Comm.TcpClient`. The block connects to a
 host and a port that the runtime's `[runtime.sockets]` list in `runtime.toml` allows. It sends the
 bytes of one `ARRAY[*] OF BYTE` and receives into another, and it says why a connection failed in
-`ErrorID`, a `Comm.SocketError`, and in `LastError`. The runtime runs each connection on worker
-threads, so a scan never waits for the network. The contract is
+`ErrorID`, a `Comm.SocketError`, and in `LastError`. The runtime runs the connections on a
+network thread of its own, so a scan never waits for the network. The contract is
 [specification 49](../../docs/specs/49-tcp-and-udp.md).
 
 The public namespace contains `Comm.Link`, with its alarm `LinkFailed`, the enum `Comm.LinkState`,

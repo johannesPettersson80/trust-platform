@@ -1,28 +1,39 @@
-//! One `Comm.TcpClient`'s connection, run on worker threads of the runtime (specification 49 §4,
+//! One `Comm.TcpClient`'s connection, a task of the runtime's network thread (specification 49 §4,
 //! §10 item 1). It checks the block's address against `[runtime.sockets]` and resolves a name
 //! (§3), connects within `Timeout`, and connects again `RetryTime` after a failed attempt or a lost
 //! connection. It hands each send to the network and keeps the bytes that arrive for the block.
-//! The scan gives it its orders and takes what it did, and never waits for the network.
+//! The scan gives it its orders and takes what it did, and never waits for the network. Closing it
+//! ends an attempt at once, the resolution of a name included.
 
 use std::collections::VecDeque;
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::future::Future;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::TcpStream;
+use tokio::runtime::{Builder, Runtime};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use trust_runtime_core::sockets::cause::Failure;
 use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::{AddressCheck, NameCheck, SocketAllowList};
 
 use super::os_errors::{self, Doing};
 
+#[cfg(test)]
+mod tests;
+
 /// The most received bytes a connection keeps that its block has not taken. Past it the connection
 /// reads no more, so TCP's flow control slows a peer that sends faster than the program reads (§4
 /// item 3).
 const RECEIVE_LIMIT: usize = 64 * 1024;
-/// How often a waiting reader looks whether its connection is closing.
-const POLL: Duration = Duration::from_millis(200);
+/// The most bytes one read takes.
+const CHUNK: usize = 16 * 1024;
 /// How long a closed connection reads on, so that the bytes already handed to the network go before
 /// its socket closes (§4 item 1).
 const LINGER: Duration = Duration::from_secs(5);
@@ -32,123 +43,192 @@ const LINGER: Duration = Duration::from_secs(5);
 pub(super) struct Timing {
     /// `Timeout`.
     pub(super) timeout: Duration,
-    /// `Timeout` as its `TIME` literal, which the text of `NoAnswer` gives.
+    /// `Timeout` as its `TIME` literal, which the texts of `NoAnswer` and `CannotResolve` give.
     pub(super) timeout_text: String,
     /// `RetryTime`.
     pub(super) retry: Duration,
 }
 
-/// A block's connection: what its worker threads share with the scan. Dropping it closes the
-/// connection; the bytes already handed to the network still go.
+/// `[runtime.sockets]` as the attempts read it: a changed list reaches each connection's next
+/// attempt (§3).
+#[derive(Default)]
+pub(super) struct AllowList(Mutex<Arc<SocketAllowList>>);
+
+impl AllowList {
+    /// Takes `allow` for the attempts that follow.
+    pub(super) fn set(&self, allow: SocketAllowList) {
+        *self.lock() = Arc::new(allow);
+    }
+
+    fn current(&self) -> Arc<SocketAllowList> {
+        Arc::clone(&self.lock())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Arc<SocketAllowList>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The runtime's network thread (§10 item 1), started with the first connection: every connection
+/// of the program's blocks is one of its tasks.
+#[derive(Default)]
+pub(super) struct Network(Option<Runtime>);
+
+impl Network {
+    /// The thread's runtime, started now when it was not.
+    fn runtime(&mut self) -> io::Result<&Runtime> {
+        let runtime = match self.0.take() {
+            Some(runtime) => runtime,
+            None => Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("trust-sockets")
+                .enable_io()
+                .enable_time()
+                .build()?,
+        };
+        Ok(self.0.insert(runtime))
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        // The runtime's end waits neither for a connection's last bytes nor for a name's
+        // resolution.
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// A block's connection: what its task shares with the scan. Dropping it closes the connection;
+/// the bytes already handed to the network still go.
 pub(super) struct Connection {
     shared: Arc<Shared>,
+    /// Until its task starts: the address to connect to, and when to start it.
+    waiting: Option<Waiting>,
+}
+
+/// A connection whose task has not started.
+struct Waiting {
+    host: String,
+    port: u16,
+    from: std::time::Instant,
 }
 
 struct Shared {
     state: Mutex<State>,
-    changed: Condvar,
+    /// Wakes the connection's task: the scan closed it, handed it a send or took received bytes.
+    wake: Notify,
 }
 
 struct State {
     timing: Timing,
     /// The scan closed the connection.
     closing: bool,
+    /// A connection is open, which a send can reach.
+    open: bool,
     /// The send the scan handed over, with its number, until the connection takes it.
     outgoing: Option<(u32, Vec<u8>)>,
     /// What the connection did since the scan last took it, in order.
     events: Vec<Event>,
     /// The bytes that arrived, in order, which the block has not taken.
     incoming: VecDeque<u8>,
-    /// Why the open connection ended, as its reader found.
-    ended: Option<Failure>,
-    /// The number of the open connection, counted from 1: the reader of an earlier one reports
-    /// nothing more.
-    opened: u64,
-    /// A handle of the open connection, which closing shuts for sending.
-    stream: Option<TcpStream>,
 }
 
 impl Shared {
+    fn new(timing: Timing) -> Self {
+        Self {
+            state: Mutex::new(State {
+                timing,
+                closing: false,
+                open: false,
+                outgoing: None,
+                events: Vec::new(),
+                incoming: VecDeque::new(),
+            }),
+            wake: Notify::new(),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
-        self.changed
-            .wait(state)
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn wait_for<'a>(&self, state: MutexGuard<'a, State>, time: Duration) -> MutexGuard<'a, State> {
-        self.changed
-            .wait_timeout(state, time)
-            .map_or_else(|error| error.into_inner().0, |(state, _)| state)
     }
 
     fn push(&self, event: Event) {
         self.lock().events.push(event);
     }
 
-    /// Notes why open connection `which` ended, unless it ended already or a later one opened,
-    /// and wakes its sending thread.
-    fn end(&self, which: u64, failure: Failure) {
-        let mut state = self.lock();
-        if state.opened == which {
-            state.ended.get_or_insert(failure);
-        }
-        drop(state);
-        self.changed.notify_all();
+    fn closing(&self) -> bool {
+        self.lock().closing
     }
 
-    /// Waits `time` unless the scan closes the connection first: true when it did. A time past
-    /// what the clock counts waits for the closing alone.
-    fn closed_within(&self, time: Duration) -> bool {
-        let until = Instant::now().checked_add(time);
-        let mut state = self.lock();
-        while !state.closing {
-            state = match until {
-                Some(until) => {
-                    let now = Instant::now();
-                    if now >= until {
-                        return false;
-                    }
-                    self.wait_for(state, until - now)
-                }
-                None => self.wait(state),
-            };
+    /// The timing of the next attempt, unless the scan closed the connection.
+    fn next_timing(&self) -> Option<Timing> {
+        let state = self.lock();
+        (!state.closing).then(|| state.timing.clone())
+    }
+
+    /// Ends once the scan closed the connection.
+    async fn closed(&self) {
+        while !self.closing() {
+            self.wake.notified().await;
         }
-        true
     }
 }
 
 impl Connection {
-    /// Starts connecting to `host` and `port` with `timing`, as `allow` allows, on a worker thread.
-    pub(super) fn open(host: &str, port: u16, timing: Timing, allow: Arc<SocketAllowList>) -> Self {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                timing,
-                closing: false,
-                outgoing: None,
-                events: Vec::new(),
-                incoming: VecDeque::new(),
-                ended: None,
-                opened: 0,
-                stream: None,
+    /// Starts connecting to `host` and `port` with `timing`, as `allow` allows, as a task of the
+    /// network thread.
+    pub(super) fn open(
+        network: &mut Network,
+        host: &str,
+        port: u16,
+        timing: Timing,
+        allow: &Arc<AllowList>,
+    ) -> Self {
+        let mut connection = Self {
+            shared: Arc::new(Shared::new(timing)),
+            waiting: Some(Waiting {
+                host: host.to_string(),
+                port,
+                from: std::time::Instant::now(),
             }),
-            changed: Condvar::new(),
-        });
-        let worker = Arc::clone(&shared);
-        let target = (host.to_string(), port);
-        let started = thread::Builder::new()
-            .name(format!("trust-tcp {host}:{port}"))
-            .spawn(move || run(&worker, &target.0, target.1, &allow));
-        if let Err(error) = started {
-            shared.push(Event::Failed(os_errors::other(
-                "start the connection's thread",
-                &error,
-            )));
+        };
+        connection.start(network, allow);
+        connection
+    }
+
+    /// Starts the connection's task, unless it runs or its next try is not due. A computer that
+    /// cannot start the network thread, out of threads, fails the attempt, and the next try comes
+    /// `RetryTime` later (§4 item 1).
+    pub(super) fn start(&mut self, network: &mut Network, allow: &Arc<AllowList>) {
+        let Some(waiting) = self
+            .waiting
+            .take_if(|waiting| waiting.from <= std::time::Instant::now())
+        else {
+            return;
+        };
+        match network.runtime() {
+            Ok(runtime) => {
+                runtime.spawn(run(
+                    Arc::clone(&self.shared),
+                    waiting.host,
+                    waiting.port,
+                    Arc::clone(allow),
+                ));
+            }
+            Err(error) => {
+                let retry = self.shared.lock().timing.retry;
+                self.shared.push(Event::Failed(os_errors::other(
+                    "start the network thread",
+                    &error,
+                )));
+                self.waiting = Some(Waiting {
+                    from: std::time::Instant::now() + retry,
+                    ..waiting
+                });
+            }
         }
-        Self { shared }
     }
 
     /// Takes `timing` for the attempts that follow.
@@ -156,10 +236,16 @@ impl Connection {
         self.shared.lock().timing = timing;
     }
 
-    /// Hands `bytes` to the network as send `id`.
+    /// Hands `bytes` to the open connection as send `id`. A connection that ended before the send
+    /// reached it takes nothing: its block notes the end, which ends the send with its cause (§4
+    /// item 4), and the next connection never sends it.
     pub(super) fn send(&self, id: u32, bytes: Vec<u8>) {
-        self.shared.lock().outgoing = Some((id, bytes));
-        self.shared.changed.notify_all();
+        let mut state = self.shared.lock();
+        if state.open {
+            state.outgoing = Some((id, bytes));
+            drop(state);
+            self.shared.wake.notify_one();
+        }
     }
 
     /// What the connection did since the last call, in order.
@@ -177,65 +263,62 @@ impl Connection {
         }
         state.incoming.drain(..count);
         drop(state);
-        // A reader that waits for room reads on.
-        self.shared.changed.notify_all();
+        // A connection that waits for room reads on.
+        self.shared.wake.notify_one();
         count
     }
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        state.closing = true;
-        if let Some(stream) = state.stream.take() {
-            // The bytes already handed to the network go before the connection's end; a send
-            // blocked in the middle ends at once.
-            let _ = stream.shutdown(Shutdown::Write);
-        }
-        drop(state);
-        self.shared.changed.notify_all();
+        self.shared.lock().closing = true;
+        self.shared.wake.notify_one();
     }
 }
 
-/// The connection's thread: an attempt, the exchange while it is open, and `RetryTime` before the
+/// The connection's task: an attempt, the exchange while it is open, and `RetryTime` before the
 /// next attempt, until the scan closes it.
-fn run(shared: &Arc<Shared>, host: &str, port: u16, allow: &SocketAllowList) {
-    loop {
-        let timing = {
-            let state = shared.lock();
-            if state.closing {
-                return;
-            }
-            state.timing.clone()
+async fn run(shared: Arc<Shared>, host: String, port: u16, allow: Arc<AllowList>) {
+    let mut lookup = Lookup::default();
+    while let Some(timing) = shared.next_timing() {
+        let allowed = allow.current();
+        let attempt = tokio::select! {
+            () = shared.closed() => return,
+            attempt = connect(&host, port, &timing, &allowed, &mut lookup) => attempt,
         };
-        match connect(host, port, &timing, allow) {
+        match attempt {
             Ok(stream) => {
-                if !exchange(shared, stream, host, port) {
+                if !exchange(&shared, stream, &host, port).await {
                     return;
                 }
             }
             Err(failure) => shared.push(Event::Failed(failure)),
         }
         let retry = shared.lock().timing.retry;
-        if shared.closed_within(retry) {
-            return;
+        tokio::select! {
+            () = shared.closed() => return,
+            () = tokio::time::sleep(retry) => {}
         }
     }
 }
 
-/// One attempt: the addresses `allow` lets the block reach, each tried in turn within `Timeout`.
-fn connect(
+/// One attempt, which ends within `Timeout`, a name's resolution included (§4 item 1): the
+/// addresses `allow` lets the block reach, each tried in turn until one connects.
+async fn connect(
     host: &str,
     port: u16,
     timing: &Timing,
     allow: &SocketAllowList,
+    lookup: &mut Lookup,
 ) -> Result<TcpStream, Failure> {
+    // A `Timeout` past what the clock counts leaves the attempt to the closing alone.
+    let deadline = Instant::now().checked_add(timing.timeout);
     let mut failure = None;
-    for address in addresses(host, port, allow)? {
+    for address in addresses(host, port, allow, deadline, timing, lookup).await? {
         let to = SocketAddr::V4(SocketAddrV4::new(address, port));
-        match TcpStream::connect_timeout(&to, timing.timeout) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => {
+        match within(deadline, TcpStream::connect(to)).await {
+            Some(Ok(stream)) => return Ok(stream),
+            Some(Err(error)) => {
                 failure = Some(os_errors::connect_failure(
                     &error,
                     host,
@@ -243,15 +326,59 @@ fn connect(
                     &timing.timeout_text,
                 ));
             }
+            None => return Err(Failure::no_answer(host, port, &timing.timeout_text)),
         }
     }
     Err(failure.unwrap_or_else(|| Failure::cannot_resolve(host)))
 }
 
+/// What `future` gives, unless `deadline` passes first.
+async fn within<T>(deadline: Option<Instant>, future: impl Future<Output = T>) -> Option<T> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, future).await.ok(),
+        None => Some(future.await),
+    }
+}
+
+/// The addresses a name resolves to, or why it does not.
+type Answer = io::Result<Vec<SocketAddr>>;
+
+/// A block's query to the name servers, which may outlast the attempt that asked it (§4 item 1):
+/// while it is unanswered, the next attempt waits for it rather than asking again, so that name
+/// servers that do not answer hold one query of each block, and one thread, at a time.
+#[derive(Default)]
+struct Lookup(Option<JoinHandle<Answer>>);
+
+impl Lookup {
+    /// The answer to the block's query, unless `deadline` passes first: to the query an earlier
+    /// attempt asked, while it is unanswered, or else to the one `ask` asks now. An answer that came
+    /// after its attempt failed is not used.
+    async fn answer(
+        &mut self,
+        deadline: Option<Instant>,
+        ask: impl FnOnce() -> JoinHandle<Answer>,
+    ) -> Option<Answer> {
+        if self.0.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.0 = None;
+        }
+        let query = self.0.get_or_insert_with(ask);
+        let answer = within(deadline, query).await?;
+        self.0 = None;
+        Some(answer.unwrap_or_else(|error| Err(io::Error::other(error))))
+    }
+}
+
 /// The addresses the block may reach for `host` at `port` (§3 items 1 and 2): an IPv4 address the
-/// lists allow, or those a name resolves to that they allow; a name that cannot be allowed is
-/// refused without being resolved.
-fn addresses(host: &str, port: u16, allow: &SocketAllowList) -> Result<Vec<Ipv4Addr>, Failure> {
+/// lists allow, or those a name resolves to before `deadline` that they allow; a name that cannot
+/// be allowed is refused without being resolved.
+async fn addresses(
+    host: &str,
+    port: u16,
+    allow: &SocketAllowList,
+    deadline: Option<Instant>,
+    timing: &Timing,
+    lookup: &mut Lookup,
+) -> Result<Vec<Ipv4Addr>, Failure> {
     if let Ok(address) = host.parse::<Ipv4Addr>() {
         return match allow.check_address(address, port) {
             AddressCheck::Allowed => Ok(vec![address]),
@@ -264,14 +391,24 @@ fn addresses(host: &str, port: u16, allow: &SocketAllowList) -> Result<Vec<Ipv4A
     if check == NameCheck::Refused {
         return Err(Failure::not_in_connect(host, port));
     }
-    let resolved: Vec<Ipv4Addr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| Failure::cannot_resolve(host))?
-        .filter_map(|address| match address {
-            SocketAddr::V4(address) => Some(*address.ip()),
-            SocketAddr::V6(_) => None,
+    // The operating system's resolver blocks, so it runs on a thread of its own.
+    let ask = || {
+        let name = host.to_string();
+        tokio::task::spawn_blocking(move || -> Answer {
+            Ok((name.as_str(), port).to_socket_addrs()?.collect())
         })
-        .collect();
+    };
+    let resolved: Vec<Ipv4Addr> = match lookup.answer(deadline, ask).await {
+        None => return Err(Failure::cannot_resolve_within(host, &timing.timeout_text)),
+        Some(Err(_)) => return Err(Failure::cannot_resolve(host)),
+        Some(Ok(found)) => found
+            .into_iter()
+            .filter_map(|address| match address {
+                SocketAddr::V4(address) => Some(*address.ip()),
+                SocketAddr::V6(_) => None,
+            })
+            .collect(),
+    };
     if resolved.is_empty() {
         return Err(Failure::cannot_resolve(host));
     }
@@ -285,9 +422,16 @@ fn addresses(host: &str, port: u16, allow: &SocketAllowList) -> Result<Vec<Ipv4A
     Ok(allowed)
 }
 
-/// Runs an open connection until it ends: its reader on a thread of its own, its sends on this
-/// one. False when the scan closed it; true when it ended otherwise, and the next attempt follows.
-fn exchange(shared: &Arc<Shared>, mut stream: TcpStream, host: &str, port: u16) -> bool {
+/// A send the connection took: its number, its bytes and how many went.
+struct Sending {
+    id: u32,
+    bytes: Vec<u8>,
+    sent: usize,
+}
+
+/// Runs an open connection until it ends: its reads and its sends, side by side. False when the
+/// scan closed it; true when it ended otherwise, and the next attempt follows.
+async fn exchange(shared: &Shared, stream: TcpStream, host: &str, port: u16) -> bool {
     // A PLC protocol's requests go at once, without waiting to gather more (§4 item 4).
     if let Err(error) = stream.set_nodelay(true) {
         shared.push(Event::Failed(os_errors::other(
@@ -296,147 +440,101 @@ fn exchange(shared: &Arc<Shared>, mut stream: TcpStream, host: &str, port: u16) 
         )));
         return true;
     }
-    let handles = stream
-        .try_clone()
-        .and_then(|reader| stream.try_clone().map(|closer| (reader, closer)));
-    let (reader, closer) = match handles {
-        Ok(handles) => handles,
-        Err(error) => {
-            shared.push(Event::Failed(os_errors::other(
-                "open the connection",
-                &error,
-            )));
-            return true;
-        }
-    };
-    let which = {
+    let (mut reader, mut writer) = stream.into_split();
+    {
         let mut state = shared.lock();
         if state.closing {
-            let _ = stream.shutdown(Shutdown::Write);
             return false;
         }
-        state.opened += 1;
-        state.stream = Some(closer);
-        state.ended = None;
+        state.open = true;
+        // A write never gives the bytes of two connections: those of the last one that the block
+        // has not taken are dropped (§4 item 3).
+        state.incoming.clear();
         state.events.push(Event::Connected);
-        state.opened
-    };
-    let receiving = Arc::clone(shared);
-    let peer = host.to_string();
-    let started = thread::Builder::new()
-        .name(format!("trust-tcp-read {host}:{port}"))
-        .spawn(move || read(&receiving, reader, &peer, port, which));
-    if let Err(error) = started {
-        shared.end(
-            which,
-            os_errors::other("start the connection's reader", &error),
-        );
     }
-    loop {
-        let mut state = shared.lock();
-        while !state.closing && state.ended.is_none() && state.outgoing.is_none() {
-            state = shared.wait(state);
-        }
-        if state.closing {
-            return false;
-        }
-        if let Some(failure) = state.ended.take() {
-            if let Some((id, _)) = state.outgoing.take() {
-                state.events.push(Event::SendFailed(id, failure.clone()));
-            }
-            state.events.push(Event::Failed(failure));
-            state.stream = None;
-            drop(state);
-            let _ = stream.shutdown(Shutdown::Both);
-            return true;
-        }
-        let Some((id, bytes)) = state.outgoing.take() else {
-            continue;
-        };
-        drop(state);
-        let written = stream.write_all(&bytes);
-        let mut state = shared.lock();
-        if state.closing {
-            return false;
-        }
-        match written {
-            Ok(()) => state.events.push(Event::Sent(id)),
-            Err(error) => {
-                let failure = os_errors::lost(&error, host, port, Doing::Sending);
-                state.events.push(Event::SendFailed(id, failure.clone()));
-                state.ended.get_or_insert(failure);
-            }
-        }
-    }
-}
-
-/// The reader of open connection `which`: keeps what arrives, at most [`RECEIVE_LIMIT`] bytes the
-/// block has not taken, until the connection ends or a later one opens. Once the scan closed it, it
-/// reads on for at most [`LINGER`] and drops what arrives.
-fn read(shared: &Shared, mut stream: TcpStream, host: &str, port: u16, which: u64) {
-    if let Err(error) = stream.set_read_timeout(Some(POLL)) {
-        shared.end(
-            which,
-            os_errors::other("set the connection's options", &error),
-        );
-        return;
-    }
-    let mut buffer = vec![0u8; 16 * 1024];
-    let mut closed_at: Option<Instant> = None;
-    loop {
+    let mut buffer = vec![0u8; CHUNK];
+    let mut sending: Option<Sending> = None;
+    let ended = loop {
         let room = {
             let mut state = shared.lock();
-            loop {
-                if state.opened != which {
-                    return;
+            if state.closing {
+                state.open = false;
+                None
+            } else {
+                if sending.is_none() {
+                    sending =
+                        state
+                            .outgoing
+                            .take()
+                            .map(|(id, bytes)| Sending { id, bytes, sent: 0 });
                 }
-                if state.closing {
-                    closed_at.get_or_insert_with(Instant::now);
-                    break buffer.len();
-                }
-                let room = RECEIVE_LIMIT.saturating_sub(state.incoming.len());
-                if room > 0 {
-                    break room.min(buffer.len());
-                }
-                state = shared.wait_for(state, POLL);
+                Some(
+                    RECEIVE_LIMIT
+                        .saturating_sub(state.incoming.len())
+                        .min(CHUNK),
+                )
             }
         };
-        if closed_at.is_some_and(|at| at.elapsed() >= LINGER) {
-            return;
+        let Some(room) = room else {
+            linger(reader, writer).await;
+            return false;
+        };
+        // Reads and writes are cancel-safe: the branch that does not complete loses no byte.
+        tokio::select! {
+            read = reader.read(&mut buffer[..room]), if room > 0 => match read {
+                Ok(0) => break Failure::closed_by_peer(host, port),
+                Ok(count) => shared.lock().incoming.extend(&buffer[..count]),
+                Err(error) => break os_errors::lost(&error, host, port, Doing::Receiving),
+            },
+            written = write_some(&mut writer, sending.as_ref()), if sending.is_some() => {
+                match written {
+                    Ok(0) => {
+                        let error = io::Error::from(io::ErrorKind::WriteZero);
+                        break os_errors::lost(&error, host, port, Doing::Sending);
+                    }
+                    Ok(count) => {
+                        if let Some(send) = sending.as_mut() {
+                            send.sent += count;
+                            if send.sent >= send.bytes.len() {
+                                shared.push(Event::Sent(send.id));
+                                sending = None;
+                            }
+                        }
+                    }
+                    Err(error) => break os_errors::lost(&error, host, port, Doing::Sending),
+                }
+            },
+            () = shared.wake.notified() => {}
         }
-        match stream.read(&mut buffer[..room]) {
-            Ok(0) => {
-                if closed_at.is_none() {
-                    shared.end(which, Failure::closed_by_peer(host, port));
-                }
-                return;
-            }
-            Ok(count) => {
-                let mut state = shared.lock();
-                if closed_at.is_none() && state.opened == which {
-                    state.incoming.extend(&buffer[..count]);
-                }
-            }
-            Err(error) if waited(&error) => {}
-            Err(error) => {
-                if closed_at.is_none() {
-                    shared.end(which, os_errors::lost(&error, host, port, Doing::Receiving));
-                }
-                return;
-            }
-        }
+    };
+    let mut state = shared.lock();
+    state.open = false;
+    let unsent = sending
+        .map(|send| send.id)
+        .or_else(|| state.outgoing.take().map(|(id, _)| id));
+    if let Some(id) = unsent {
+        state.events.push(Event::SendFailed(id, ended.clone()));
+    }
+    state.events.push(Event::Failed(ended));
+    true
+}
+
+/// Hands the next of `send`'s bytes to the network: how many it took.
+async fn write_some(writer: &mut OwnedWriteHalf, send: Option<&Sending>) -> io::Result<usize> {
+    match send {
+        Some(send) => writer.write(&send.bytes[send.sent..]).await,
+        None => std::future::pending().await,
     }
 }
 
-/// Whether this system reports a read that waited past its timeout as `TimedOut`, as Windows does.
-/// The other systems report it as a read that would block, and `TimedOut` there is a connection the
-/// system gave up on.
-const READ_TIMEOUT_IS_TIMED_OUT: bool = cfg!(windows);
-
-/// Whether a read ended only because nothing arrived within [`POLL`].
-fn waited(error: &io::Error) -> bool {
-    let kind = error.kind();
-    kind == io::ErrorKind::WouldBlock
-        || kind == io::ErrorKind::Interrupted
-        || (READ_TIMEOUT_IS_TIMED_OUT && kind == io::ErrorKind::TimedOut)
+/// After the scan closed the connection: the bytes already handed to the network go before its end,
+/// and what arrives is dropped until the peer closes too, for at most [`LINGER`], so that the
+/// socket closes without resetting the connection (§4 item 1).
+async fn linger(mut reader: OwnedReadHalf, mut writer: OwnedWriteHalf) {
+    let _ = writer.shutdown().await;
+    let mut buffer = [0u8; 4096];
+    let _ = tokio::time::timeout(LINGER, async {
+        while matches!(reader.read(&mut buffer).await, Ok(count) if count > 0) {}
+    })
+    .await;
 }

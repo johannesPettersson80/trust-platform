@@ -127,6 +127,23 @@ pub trait ProgramMemory {
     fn hold_bound(&mut self, _place: Place) -> Result<(), RuntimeError> {
         Ok(())
     }
+
+    /// Writes the variables bound among the `length` bytes from `offset` of area `area` out to
+    /// their input or marker images, as [`hold_bound`](Self::hold_bound) writes one variable's: the
+    /// bytes a socket block received into a located buffer, which the sample would otherwise
+    /// replace before the program runs (specification 49 §2 item 5). The default holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`hold_bound`](Self::hold_bound).
+    fn hold_bound_bytes(
+        &mut self,
+        _area: u8,
+        _offset: u32,
+        _length: u32,
+    ) -> Result<(), RuntimeError> {
+        Ok(())
+    }
 }
 
 fn read_bytes<M: ProgramMemory + ?Sized>(memory: &M, place: Place, out: &mut [u8]) -> bool {

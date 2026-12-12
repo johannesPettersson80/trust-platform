@@ -60,7 +60,7 @@ pub(super) fn resolve(types: &Types<'_>, index: u32) -> Result<Ty, RuntimeError>
     for _ in 0..=MAX_TYPE_NESTING {
         let record = types.get(index)?;
         if record.kind != kind::ALIAS {
-            return if sound(&record) {
+            return if sound(types, &record)? {
                 Ok(Ty { index, record })
             } else {
                 Err(damaged("type table"))
@@ -80,17 +80,48 @@ pub(super) fn word(types: &Types<'_>, record: &TypeRecord) -> Result<u32, Runtim
         .ok_or_else(|| damaged("type table"))
 }
 
-/// Whether a record's size is the one its kind gives.
-fn sound(record: &TypeRecord) -> bool {
+/// Whether a record's size is the one its kind gives. A reference or a pointer takes 16 bytes, and
+/// 16 more for each dimension of the open array it names, whose bounds follow it (specification 44
+/// §5.8, §7.3).
+fn sound(types: &Types<'_>, record: &TypeRecord) -> Result<bool, RuntimeError> {
     let size = u64::from(record.size);
     let count = u64::from(record.count);
-    match record.kind {
+    Ok(match record.kind {
         kind::ENUM | kind::SUBRANGE => matches!(size, 1 | 2 | 4 | 8),
         kind::STRING => size >= 2 + count,
         kind::WSTRING => size >= 2 + 2 * count,
-        kind::REFERENCE | kind::POINTER | kind::INTERFACE => size == 16,
+        kind::REFERENCE | kind::POINTER => {
+            size == 16 + 16 * open_rank(types, word(types, record)?)?
+        }
+        kind::INTERFACE => size == 16,
         other => width(other).is_none_or(|width| width as u64 == size),
+    })
+}
+
+/// The bounds of each dimension of an open array, `ARRAY[*]` (specification 44 §5.8).
+const OPEN: (i64, i64) = (0, i64::MAX);
+
+/// The number of dimensions of type `index`, its aliases resolved, when it is an open array; 0 for
+/// any other type.
+fn open_rank(types: &Types<'_>, index: u32) -> Result<u64, RuntimeError> {
+    let mut index = index;
+    for _ in 0..=MAX_TYPE_NESTING {
+        let record = types.get(index)?;
+        match record.kind {
+            kind::ALIAS => index = word(types, &record)?,
+            kind::ARRAY => {
+                let (_, mut bounds) = types.array(&record)?;
+                let rank = bounds.len() as u64;
+                return Ok(if rank > 0 && bounds.all(|dimension| dimension == OPEN) {
+                    rank
+                } else {
+                    0
+                });
+            }
+            _ => return Ok(0),
+        }
     }
+    Err(damaged("type table"))
 }
 
 /// Whether type `old` of the running program's table and type `new` of the new program's have the

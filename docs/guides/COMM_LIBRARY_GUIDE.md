@@ -139,8 +139,8 @@ role = "engineer"
 ## TCP Client
 
 `TcpClient` opens a TCP connection of the program's own, to a device or a server that speaks its
-protocol over TCP, and exchanges bytes with it. The runtime connects, sends and receives on worker
-threads, so a scan never waits for the network.
+protocol over TCP, and exchanges bytes with it. The runtime connects, sends and receives on a
+network thread of its own, so a scan never waits for the network.
 
 The runtime connects only where `runtime.toml` allows it. `[runtime.sockets]` lists each host and
 port, a network as `<address>/<prefix>:<port>`, or a name:
