@@ -15,7 +15,7 @@ use trust_runtime_core::native::memory::pou_symbol;
 use trust_runtime_core::native::variables::CompiledVariables;
 use trust_runtime_core::trace::replay::{
     as_requested, differing_outputs, located_address, located_bytes, located_value, names_variable,
-    path_value, recorded_image, same_layout, task_names, RecordedMemory,
+    part_place, path_value, recorded_image, same_layout, task_names, PartRefusal, RecordedMemory,
 };
 use trust_runtime_core::trace::{
     decode, readings, Change, ChangeKind, Cycle, CycleFault, IoArea, Located,
@@ -180,14 +180,16 @@ impl CompiledRuntime {
     /// Applies a change from outside as the runtime applied it before the recorded cycle (RU-60,
     /// "Each cycle"): a variable's write through the checked write; a force set or released through
     /// Live Values, which holds it from the cycle's start on; an address's write into the process
-    /// image; a method call between the scans. A recorded value is read by the recorded program's
-    /// image `traced`, and a number is given back as the literal the request gave
-    /// ([`as_requested`]), which the checked write types for the build's variable. A trace names a
-    /// forced variable by its path, a global's name or an instance member's path as the debugger
-    /// names it, and Live Values forces a variable named so through the checked write, which
-    /// reaches either; the checked write takes the forced value first, so that a value the build
-    /// refuses is noted rather than dropped at the cycle's start. A variable, address or method
-    /// the build lacks, or a value it refuses, is noted once and skipped.
+    /// image; a method call between the scans; a write of part of a variable as its bytes at their
+    /// offset in it, the rest of it as it is, when the build declares the variable with the recorded
+    /// type ([`part_place`]). A recorded value is read by the recorded program's image `traced`,
+    /// and a number is given back as the literal the request gave ([`as_requested`]), which the
+    /// checked write types for the build's variable. A trace names a forced variable by its path, a
+    /// global's name or an instance member's path as the debugger names it, and Live Values forces
+    /// a variable named so through the checked write, which reaches either; the checked write takes
+    /// the forced value first, so that a value the build refuses is noted rather than dropped at
+    /// the cycle's start. A variable, address or method the build lacks, or a value it refuses, is
+    /// noted once and skipped.
     fn apply_change(&mut self, change: &Change, traced: &Image<'_>, notes: &mut Vec<String>) {
         let image = self.image.image();
         let lacks = |what: &str, path: &str| {
@@ -304,6 +306,31 @@ impl CompiledRuntime {
                     );
                 }
             }
+            ChangeKind::PartWrite {
+                path,
+                type_name,
+                offset,
+                bytes,
+            } => match part_place(&image, path, type_name, *offset, bytes.len()) {
+                Ok((area, at)) => {
+                    let program = self.cycle.program_mut();
+                    if !CompiledVariables::write_area_bytes(program, area, at, bytes) {
+                        note_once(notes, &format!("the build refuses a write of {path}"));
+                    }
+                }
+                Err(PartRefusal::Lacks) => note_once(notes, &lacks("variable", path)),
+                Err(PartRefusal::OtherType(declared)) => note_once(
+                    notes,
+                    &format!(
+                        "the build declares {path} as {declared}, the trace as {type_name}: \
+                         the writes of part of it are skipped"
+                    ),
+                ),
+                Err(PartRefusal::PastEnd) => note_once(
+                    notes,
+                    &format!("a write of part of {path} reaches past its end: it is skipped"),
+                ),
+            },
         }
     }
 
@@ -491,3 +518,6 @@ fn fault_place_text(
 fn build_fault_text(error: &RuntimeError, fault: &CycleFault, build: &Image<'_>) -> String {
     format!("{error}{}", fault_place_text(fault, build, build, true))
 }
+
+#[cfg(test)]
+mod tests;
