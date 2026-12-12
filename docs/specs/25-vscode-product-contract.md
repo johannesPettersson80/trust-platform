@@ -2576,6 +2576,11 @@ The HMI Builder editor and its pages are specified in
 - Connection assembly requires a usable endpoint and at least one usable
   point. Browse failures use one product recovery action and human-facing text,
   never raw backend status tokens.
+- Saving the ticked leaves adds one connection to the project's OPC UA client
+  (specification 11, communication apply mutation and security): every
+  connection that the client file holds stays with its login, and a server
+  that it already reads under the same name and endpoint gets the leaves that
+  it does not bind yet.
 - Browse follows the server's continuation points up to the configured depth and
   node limits. When a limit stops the tree, the browse result carries a warning
   naming that limit, and no truncated tree looks complete.

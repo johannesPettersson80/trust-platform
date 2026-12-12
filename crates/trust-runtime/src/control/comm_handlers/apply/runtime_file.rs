@@ -275,8 +275,9 @@ fn apply_opcua_client_protocol(
         toml::Value::String(normalized_config_path),
     );
     // The connections as the client file holds them, with each stored login that the topology
-    // never gives, from the file that runtime.toml names (specification 11, communication apply
-    // mutation), which only a request that gives connections reads.
+    // never gives, and an Add's beside those that the file holds, from the file that runtime.toml
+    // names (specification 11, communication apply mutation and security), which only a request
+    // that gives connections reads.
     if let Some(connections) = params
         .get_mut("connections")
         .and_then(toml::Value::as_array_mut)
@@ -290,6 +291,9 @@ fn apply_opcua_client_protocol(
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok());
         client_connections::as_file_connections(connections, stored.as_deref());
+        if request.action == CommApplyAction::Add {
+            *connections = client_connections::with_added(connections, stored.as_deref());
+        }
     }
     let connections = params.get("connections");
     let mut field_errors = Vec::new();
