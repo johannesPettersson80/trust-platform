@@ -381,21 +381,32 @@ fn test_programs_live_beside_a_configuration_or_in_the_oscat_test_projects() {
     );
 }
 
-/// The shipped examples omit the control endpoint and token, so every platform uses its default
-/// and no example commits a token. An example keeps an explicit Unix socket only where its own
-/// instructions name that socket: a Markdown file or a start script beside its runtime
-/// configuration; a trust-lsp.toml is configuration and does not count (spec 11, section 6.8.0a).
-/// Catches a committed token, an endpoint the platform default should give, and a socket pinned
-/// in an example's configuration files alone, as examples' trust-lsp.toml files pinned a socket
-/// that no runtime of theirs bound.
+/// The shipped examples and the libraries' examples omit the control endpoint, so every platform
+/// uses its default, and commit no token of any section. An example keeps an explicit Unix socket
+/// only where its own instructions name that socket: a Markdown file or a start script beside its
+/// runtime configuration; a trust-lsp.toml is configuration and does not count (spec 11, section
+/// 6.8.0a). Catches a committed token or a placeholder in its place, in any section: ten examples
+/// shipped `[runtime.mesh] auth_token = "trust-example-token"`, which every truST user can read,
+/// and the plant library's examples a control token (G588). Also catches an endpoint the platform
+/// default should give, and a socket pinned in an example's configuration files alone, as
+/// examples' trust-lsp.toml files pinned a socket that no runtime of theirs bound.
 #[test]
-fn every_example_omits_the_control_endpoint_and_token_or_names_its_socket_in_its_instructions() {
+fn every_example_commits_no_token_and_omits_the_control_endpoint_or_names_its_socket() {
     let repo = repository_root();
     let mut configs = Vec::new();
     collect_runtime_configs(&repo.join("examples"), &mut configs);
+    let libraries = fs::read_dir(repo.join("libraries")).expect("the libraries folder");
+    for library in libraries.flatten() {
+        collect_runtime_configs(&library.path().join("examples"), &mut configs);
+    }
     assert!(
-        !configs.is_empty(),
-        "no example runtime configuration found"
+        configs
+            .iter()
+            .any(|config| config.starts_with(repo.join("examples")))
+            && configs
+                .iter()
+                .any(|config| config.starts_with(repo.join("libraries"))),
+        "no runtime configuration found among the examples or among the libraries' examples"
     );
 
     let mut failures = Vec::new();
@@ -410,6 +421,13 @@ fn every_example_omits_the_control_endpoint_and_token_or_names_its_socket_in_its
                 continue;
             }
         };
+        let mut tokens = Vec::new();
+        committed_tokens(&value, "", &mut tokens);
+        failures.extend(
+            tokens
+                .iter()
+                .map(|token| format!("{name}: commits {token}")),
+        );
         let Some(control) = value
             .get("runtime")
             .and_then(|runtime| runtime.get("control"))
@@ -417,9 +435,6 @@ fn every_example_omits_the_control_endpoint_and_token_or_names_its_socket_in_its
         else {
             continue;
         };
-        if control.contains_key("auth_token") {
-            failures.push(format!("{name}: commits runtime.control.auth_token"));
-        }
         let Some(endpoint) = control.get("endpoint") else {
             continue;
         };
@@ -443,11 +458,37 @@ fn every_example_omits_the_control_endpoint_and_token_or_names_its_socket_in_its
     }
     assert!(
         failures.is_empty(),
-        "{} of {} example runtime configurations break the control endpoint rule:\n{}",
+        "{} of {} example runtime configurations break the token or control endpoint rule:\n{}",
         failures.len(),
         configs.len(),
         failures.join("\n")
     );
+}
+
+/// Pushes onto `found` the dotted path of every `auth_token` key in `value`, below `path`, in any
+/// table or array of tables.
+fn committed_tokens(value: &toml::Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        toml::Value::Table(table) => {
+            for (key, item) in table {
+                let below = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                if key == "auth_token" {
+                    found.push(below.clone());
+                }
+                committed_tokens(item, &below, found);
+            }
+        }
+        toml::Value::Array(items) => {
+            for item in items {
+                committed_tokens(item, path, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Collects every `runtime*.toml` below `folder`, leaving out [`SKIPPED_ENTRIES`].
