@@ -171,19 +171,22 @@ fn the_end_by_the_server_and_a_stop_are_recorded() {
     assert_eq!(events[1].peer, format!("127.0.0.1:{}", server.port));
 }
 
-/// Catches a link that credits a connection with the end of the next one: the server ends the
-/// first connection, and the client's next attempt, 100 ms later, connects before the program's
-/// next scan, in which `Enable` goes FALSE. The link records the first connection closed by the
-/// peer, as it was, not by the block.
+/// Catches a link that credits a connection with the end of the next one: the program calls the
+/// block with `Enable` FALSE, which the runtime acts on at the start of the next scan, as the
+/// block's last call left it (§4 item 1).
+/// Before that scan, the server ends the connection and the client's next attempt, 100 ms later,
+/// connects. The link records the first connection closed by the peer, as it was, not by the
+/// block.
 #[test]
 fn a_connection_that_ended_between_two_scans_keeps_its_own_end() {
     let (server, close, _) = closing_server();
     let (mut plc, debug) = plc(&[entry(server.port)]);
     plc.set("retry", Value::Time(PlcTime::from_millis(100)));
     plc.connect(server.port);
+    plc.set("enable", Value::Bool(false));
+    plc.scan();
     close.send(false).expect("the server waits");
     wait_for("the next connection", || server.connections() == 2);
-    plc.set("enable", Value::Bool(false));
     plc.scan();
     assert_eq!(
         summary(&socket_events(&debug)),
