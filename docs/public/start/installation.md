@@ -44,9 +44,17 @@ Choose the package that matches your machine:
 
 - `trust-runtime-linux-x64.tar.gz`
 - `trust-runtime-linux-arm64.tar.gz`
+- `trust-runtime-linux-armhf.tar.gz`
 - `trust-runtime-darwin-x64.tar.gz`
 - `trust-runtime-darwin-arm64.tar.gz`
 - `trust-runtime-win32-x64.zip`
+
+`linux-arm64` is for a 64-bit ARM Linux, and `linux-armhf` for a 32-bit one on
+a CPU with the 32 double-precision registers of VFPv3-D32, as every ARMv7 CPU
+with NEON and every 64-bit ARM CPU has, such as a Raspberry Pi 2, 3, 4 or 5
+under the 32-bit Raspberry Pi OS. On Debian and its derivatives, `dpkg
+--print-architecture` prints `arm64` or `armhf`: a 32-bit Raspberry Pi OS can
+run a 64-bit kernel, so `uname -m` does not tell them apart.
 
 The Linux packages run on every Linux with glibc 2.28 or newer: Debian 10,
 Ubuntu 18.10, Red Hat Enterprise Linux 8 and their later releases. The first

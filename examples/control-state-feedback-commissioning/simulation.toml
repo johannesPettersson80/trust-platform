@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260929
@@ -10,6 +12,7 @@ plant_step_ms = 100
 # into tank 2, tank 2 drains away:
 #   0.5·dh1/dt = q − 0.020·√h1,   0.5·dh2/dt = 0.020·√h1 − 0.020·√h2,
 # at rest at 0.25 m in both tanks with the pump at q = 0.010 m³/s.
+## The simulated plants.
 [[plants]]
 id = "tanks"
 model = "gravity_tank_cascade"
@@ -18,6 +21,7 @@ feedback_targets = ["%IL0", "%IL8"]
 initial_state = [0.25, 0.25]
 initial_input = [0.010]
 
+## The parameters of the plant's model.
 [plants.parameters]
 area_m2 = 0.5
 outflow_coefficient_m2_sqrt_m_per_s = 0.020

@@ -115,7 +115,7 @@ fn type_definition_for_type_id(
     definition_of_symbol(db, file_id, symbol.id)
 }
 
-fn definition_of_field(db: &Database, field: &FieldTarget) -> Option<DefinitionResult> {
+pub(crate) fn definition_of_field(db: &Database, field: &FieldTarget) -> Option<DefinitionResult> {
     for candidate_file_id in db.file_ids() {
         let source = db.source_text(candidate_file_id);
         if !contains_ascii_case_insensitive(&source, &field.name) {

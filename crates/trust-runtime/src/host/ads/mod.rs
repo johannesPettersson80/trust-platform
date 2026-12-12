@@ -35,6 +35,7 @@ pub use client::{
     resolve_compiled_bindings, AdsBinding, AdsBridgeError, AdsConnectionBridge, AdsConnectionState,
     AdsConnectionWorker, AdsLiveValue, AdsWorkerThread,
 };
+pub(crate) use contracts::read_ads_toml;
 pub use contracts::{
     ads_toml_schema, parse_ads_toml, validate_ads_config_local_identity, AdsClientConfig,
     AdsConnectionConfig, AdsPointConfig,

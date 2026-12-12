@@ -83,27 +83,34 @@ fn required_role_for_ads_doctor(params: Option<&serde_json::Value>) -> AccessRol
     }
 }
 
+/// Whether a `config.set` of `key` needs the Admin role: a security or exposure setting, among
+/// them what a program's socket blocks may reach (specification 11, the operation matrix;
+/// specification 49 §3 item 5). Every other configuration key needs Engineer.
+#[must_use]
+pub fn config_key_requires_admin(key: &str) -> bool {
+    matches!(
+        key,
+        "control.auth_token"
+            | "control.debug_enabled"
+            | "mesh.auth_token"
+            | "mesh.role"
+            | "mesh.zenohd_version"
+            | "mesh.plugin_versions"
+            | "control.mode"
+            | "web.auth"
+            | "runtime_cloud.profile"
+            | "runtime_cloud.wan.allow_write"
+            | "runtime_cloud.links.transports"
+            | "sockets.connect"
+            | "sockets.listen"
+    )
+}
+
 fn required_role_for_config_set(params: Option<&serde_json::Value>) -> AccessRole {
     let Some(params) = params.and_then(serde_json::Value::as_object) else {
         return AccessRole::Engineer;
     };
-    let requires_admin = params.keys().any(|key| {
-        matches!(
-            key.as_str(),
-            "control.auth_token"
-                | "control.debug_enabled"
-                | "mesh.auth_token"
-                | "mesh.role"
-                | "mesh.zenohd_version"
-                | "mesh.plugin_versions"
-                | "control.mode"
-                | "web.auth"
-                | "runtime_cloud.profile"
-                | "runtime_cloud.wan.allow_write"
-                | "runtime_cloud.links.transports"
-        )
-    });
-    if requires_admin {
+    if params.keys().any(|key| config_key_requires_admin(key)) {
         AccessRole::Admin
     } else {
         AccessRole::Engineer

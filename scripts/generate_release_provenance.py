@@ -21,7 +21,7 @@ from typing import Iterable
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
-PLATFORMS = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64")
+PLATFORMS = ("linux-x64", "linux-arm64", "linux-armhf", "darwin-x64", "darwin-arm64", "win32-x64")
 
 
 def _sha256(path: Path) -> str:

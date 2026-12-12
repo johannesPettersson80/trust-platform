@@ -180,30 +180,32 @@ pub fn build_symbol_import_response(
 
 /// Merge one imported ADS connection into canonical project artifacts.
 ///
-/// The imported connection is replaced by name, other connections are preserved
-/// semantically, `local_net_id` is pinned to the runtime-host identity, and the
-/// single generated ST file is regenerated from all cached snapshots.
+/// The imported connection takes the place of the connection of its name, or goes after the last
+/// connection, and every other connection, line and comment of `ads.toml` stays as it is written;
+/// `local_net_id` is pinned to the runtime-host identity, and the single generated ST file is
+/// regenerated from all cached snapshots.
 pub fn apply_symbol_import(
     existing_ads_toml: Option<&str>,
     request: SymbolImportApplyRequest,
 ) -> Result<SymbolImportArtifacts, SymbolImportApplyError> {
-    let mut document = existing_ads_toml
-        .filter(|text| !text.trim().is_empty())
+    let stored = existing_ads_toml.filter(|text| !text.trim().is_empty());
+    let mut document = stored
         .map(parse_ads_document)
         .transpose()?
         .unwrap_or_default();
     let connection_name = request.response.connection_name.clone();
     let mut used_names = used_point_names_except(document.connections.as_slice(), &connection_name);
     let connection = imported_connection(&request, &mut used_names)?;
-    document
+    let ads_toml = with_imported_connection(stored.unwrap_or_default(), &connection)?;
+    match document
         .connections
-        .retain(|connection| connection.name != connection_name);
-    document.connections.push(connection);
-    document
-        .connections
-        .sort_by(|left, right| left.name.cmp(&right.name));
+        .iter_mut()
+        .find(|stored| stored.name == connection_name)
+    {
+        Some(stored) => *stored = connection,
+        None => document.connections.push(connection),
+    }
 
-    let ads_toml = serialize_ads_document(&document)?;
     let config = parse_ads_toml(ads_toml.as_str())
         .map_err(|error| SymbolImportApplyError::InvalidMergedToml(error.to_string()))?;
     let mut snapshots = merged_snapshots(
@@ -293,13 +295,37 @@ fn parse_ads_document(text: &str) -> Result<AdsTomlDocument, SymbolImportApplyEr
         .map_err(|error| SymbolImportApplyError::InvalidExistingToml(error.to_string()))
 }
 
-fn serialize_ads_document(document: &AdsTomlDocument) -> Result<String, SymbolImportApplyError> {
-    let mut text = toml::to_string_pretty(document)
-        .map_err(|error| SymbolImportApplyError::SerializeToml(error.to_string()))?;
-    if !text.ends_with('\n') {
-        text.push('\n');
+/// `stored`, the project's `ads.toml` or the empty text of a new one, with `connection` set in the
+/// place of the connection of its name, or after the last connection (specification 11, ADS
+/// symbol-import apply and merge). The connection keeps the comments above it and its parts, and
+/// each point that it keeps, named by its `var`, keeps its own; every other connection, line and
+/// comment stays as it is written.
+fn with_imported_connection(
+    stored: &str,
+    connection: &ConnectionToml,
+) -> Result<String, SymbolImportApplyError> {
+    let rendering =
+        |error: serde_json::Error| SymbolImportApplyError::SerializeToml(error.to_string());
+    let parsed: toml::Table = toml::from_str(stored)
+        .map_err(|error| SymbolImportApplyError::InvalidExistingToml(error.to_string()))?;
+    let mut connections = match parsed.get("connections") {
+        Some(toml::Value::Array(connections)) => connections
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(rendering)?,
+        _ => Vec::new(),
+    };
+    let imported = serde_json::to_value(connection).map_err(rendering)?;
+    let named = |stored: &serde_json::Value| {
+        stored.get("name").and_then(serde_json::Value::as_str) == Some(connection.name.as_str())
+    };
+    match connections.iter().position(named) {
+        Some(at) => connections[at] = imported,
+        None => connections.push(imported),
     }
-    Ok(text)
+    crate::config::set_connections(stored, &connections)
+        .map_err(|error| SymbolImportApplyError::SerializeToml(error.to_string()))
 }
 
 fn used_point_names_except(

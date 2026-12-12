@@ -13,5 +13,5 @@ mod role;
 pub use auth::{resolve_role, AuthFailure};
 pub use credential_channel::{credential_channel_for_client, stamp_credential_channel_param};
 pub use pairing::PairingService;
-pub use policy::{is_debug_request, required_role_for_control_request};
+pub use policy::{config_key_requires_admin, is_debug_request, required_role_for_control_request};
 pub use role::{constant_time_eq, AccessRole};
