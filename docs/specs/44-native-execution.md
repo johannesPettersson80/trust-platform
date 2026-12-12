@@ -337,8 +337,12 @@ and `trust-plc-mem` for the computers' targets, §4.5), for each target a `LIBRA
 program library, `trust-plc-lib <version>` (§5.2), and a manifest with every hash. The bundle
 is installed into truST's own data folder (the user's own Rust installation, if any, is never used
 or touched), verified against its manifest before use, and needs no administrator rights. The
-bundle file is about 185 to 240 MB, which the extension's package carries, and the installed bundle
-about 605 to 740 MB, by the platform (linux-x64: 241 MB and 739 MB with the ARMv7 module target,
+bundle file is about 185 to 285 MB, which the extension's package carries, and the installed bundle
+about 605 to 835 MB, by the platform (linux-armhf, the largest: 282 MB and 831 MB on 12 December
+2026, since its compiler links LLVM into both the compiler's library and rust-lld, where the other
+platforms' compilers share one LLVM library, and rustup's ARMv7 compiler folder also holds 17
+procedural macro libraries of the compiler's own build, about 68 MB, which `lib/*.so*` takes
+although the compiler loads none of them; linux-x64: 241 MB and 739 MB with the ARMv7 module target,
 which takes 61 MB of it, on 11 December 2026; before, 222 MB and 676 MB with what a project with
 Rust POUs builds with, 44 MB of it unpacked, cargo 35 MB of that, on 17 November 2026; before,
 207 MB and 632 MB, and linux-arm64 180 MB, on 27 October 2026, where 0.1 estimated 250 MB and
@@ -383,12 +387,29 @@ folder (`scripts/native/build_toolchain_libraries.sh`): it copies the files abov
 compiler's own folder and from the folder's `lib/`, writes the manifest and packs the archive. The
 compiler is the folder's `bin/rustc`, a link to rustup's pinned rustc, or else `rustc` on the path,
 the same release: a Windows folder has no `bin/`, since `rustc.exe` runs only beside its own
-libraries, so a Windows computer that builds from source installs the bundle it writes. The release builds each platform's bundle on that
-platform with the release's own `trust-runtime`, linux-armhf's, for which GitHub has no runner, in
-an ARMv7 container under QEMU's user emulation on a linux-x64 runner; it packs the bundle into that
+libraries, so a Windows computer that builds from source installs the bundle it writes. A bundle
+carries the compiler of its own platform's computers, and the command refuses a folder whose
+compiler names another host in `rustc -vV`, naming both: `x86_64-unknown-linux-gnu` for
+linux-x64, `aarch64-unknown-linux-gnu` for linux-arm64, `armv7-unknown-linux-gnueabihf` for
+linux-armhf, `x86_64-apple-darwin` for darwin-x64, `aarch64-apple-darwin` for darwin-arm64 and
+`x86_64-pc-windows-msvc` for win32-x64. The release builds each platform's bundle on that
+platform with the release's own `trust-runtime`; it packs the bundle into that
 platform's VS Code extension
 as `bin/trust-toolchain-<platform>.tar.gz`, publishes it among the release's assets and lists it
 in the release's `SHA256SUMS`.
+
+GitHub has no runner for linux-armhf, so a linux-x64 runner builds its bundle. The runner's own
+compiler of the pinned release builds the folder's `lib/`, `sdk/` and `vendor/`; the folder links
+rustup's ARMv7 compiler of that release (the script's `TRUST_TOOLCHAIN_RUSTC`), which builds the
+procedural macro library in `cross`'s ARMv7 image (specification 24); and the release's own ARMv7
+`trust-runtime` writes and installs the bundle. These ARMv7 programs run under QEMU's user
+emulation. From the same libraries the ARMv7 compiler links the same module as the runner's own
+compiler, byte for byte, for every target of §4.4 (12 December 2026). The bundle is not built in an
+ARMv7 container, where every program would run under the emulation: on a 64-bit Linux the emulation
+gives a 32-bit program the 64-bit positions of an ext4 folder's entries, which a program built
+without large-file support cannot read (`EOVERFLOW`), and cargo's git library read none of its
+checkouts' folders (12 December 2026). An ARMv7 computer's own Linux gives such a program 32-bit
+positions.
 
 **Where the tools find it.** `TRUST_TOOLCHAIN`, when set, names the toolchain folder, a development
 checkout's, and nothing is downloaded. Otherwise the tools use the bundle of their own release in
@@ -418,7 +439,7 @@ or that none is installed (`--json`: `{"installed": <bool>, "folder": <path or n
 **When none is installed.** `trust-runtime toolchain status`, and every command that needs the
 toolchain and finds none, `trust-dev test` among them, name it once, in one sentence with what
 installs it: ``the truST toolchain <version> is not installed: `trust-runtime toolchain install`
-installs it, from the bundle beside the tools or downloaded (about 185 to 240 MB, once)``. A build
+installs it, from the bundle beside the tools or downloaded (about 185 to 285 MB, once)``. A build
 without a terminal ends the sentence with `` ; or build again with `--install-toolchain` ``
 (27 November 2026: `trust-dev test` said ``the tests need the toolchain: the Rust toolchain: the
 truST toolchain 0.44.1 is not installed: …``, and the build and `toolchain status` began with
@@ -2441,6 +2462,7 @@ the runtime error `RustFault`, `Rust fault <number> (<first>, <second>)`, stable
 | 0.65 | 11 December 2026 | Linux ARMv7, `armv7-unknown-linux-gnueabihf` (owner, 10 December 2026, issue #1128; checklist G553): its module in §4.4, in the ARM (A32) instruction set with the Thumb-2 divisions of `compiler_builtins`, and with the target's own features (`+v7,+vfp3d16,+thumb2,-neon`: VFPv3, no NEON instruction, no integer divide instruction), which runs on an ARMv7-A CPU with the 32 double-precision registers of VFPv3-D32, as every one with NEON has, and on an ARMv8-A in its 32-bit state, since the code that rustc gives for the target, its `core` and `compiler_builtins` too, uses them although its features name 16; `trust-runtime` ends at its start, naming them, on a CPU that Linux lists as `vfpv3d16`, and starts where Linux names neither that nor `vfpd32`, as a 64-bit ARM kernel does for a 32-bit program; its target id 5 in §5.2; the platform `linux-armhf` and the ARMv7 module target in every toolchain bundle in §4.6; the linker script's discarding of the ARM unwind tables in §4.5; its call relocation `R_ARM_CALL` in §8.5; its 4-byte references and pointers in §7.2; its floating point in §9; and the system call `cacheflush` that makes a copied module the instructions its CPU fetches in §10.3. |
 | 0.66 | 11 December 2026 | §4.6: the sizes of the toolchain bundle with the ARMv7 module target, measured on a linux-x64 bundle and added to each platform's bundle of 0.45.0: the bundle file about 185 to 240 MB and the installed bundle about 605 to 740 MB, where 0.45.0's were 168 to 223 MB and 545 to 677 MB (this section gave 195 to 225 MB and 680 MB). |
 | 0.67 | 11 December 2026 | §10.3: a failed `cacheflush` fails the module's load with Linux's error, as a failed mapping does. |
+| 0.68 | 12 December 2026 | §4.6: linux-armhf's bundle is built on a linux-x64 runner, not in an ARMv7 container, whose emulated 32-bit programs could not read ext4's folders: the runner's compiler builds its libraries, rustup's ARMv7 compiler, which the bundle carries, its procedural macro library in `cross`'s ARMv7 image, and the release's own ARMv7 `trust-runtime` writes it, the ARMv7 programs under QEMU's user emulation. The bundle's sizes with linux-armhf's, measured: the bundle file about 185 to 285 MB and the installed bundle about 605 to 835 MB (linux-armhf 282 MB and 831 MB). `trust-runtime toolchain bundle` refuses a folder whose compiler is one for another platform's computers. |
 | 0.42 | 6 November 2026 | A recursive call that finds no depth left is reported as the runtime error `CallDepthExceeded`, `call depth exceeded`, with its stable code `vm_call_stack_overflow` (§6.4, Appendix A). Before, the kernel reported it through the bytecode engine's fault type, which the deletion of the engine (0.22) had left with this one fault and a text for the others, `invalid bytecode '<detail>'`, that nothing produced any more. The error's text and stable code are unchanged (checklist G61). |
 | 0.41 | 6 November 2026 | Round 2 of the CODESYS vendor conversions of specification 07 §2.10 (`docs/IEC_DEVIATIONS.md` DEV-045), which the type checker accepts under the CODESYS rules, compiled (§6.8): an integer (its low-order 32 bits) and a real to a `TIME` as a count of milliseconds, a `DWORD` to a time of day, and a text to an integer or a bit string by the vendor's parse. The build refused the first three, and parsed a text by the IEC rules. And a `TIME` or an `LTIME` as text, the vendor's text measured on a PFC200 (`T#1s500ms`), which the build refused (NX-09). |
 | 0.40 | 6 November 2026 | The CODESYS vendor conversions of specification 07 §2.4 and §2.7 (`docs/IEC_DEVIATIONS.md` DEV-036), which the type checker accepted under the CODESYS rules since 31 October 2026, compiled (§6.8): a duration to an integer, a time of day to a `DWORD`, a `BOOL` and an enumerated value as text. The build refused the first three, and spelled an enumerated value as its number. `TO_STRING` of a duration stays refused (NX-09) until the vendor's text is measured. |

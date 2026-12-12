@@ -11,8 +11,9 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 ARG TRUST_VERSION=0.44.1
-# Set by BuildKit for the platform the image is built for.
+# Set by BuildKit for the platform the image is built for: `arm` and `v7` for linux/arm/v7.
 ARG TARGETARCH
+ARG TARGETVARIANT
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -24,6 +25,8 @@ RUN set -eu; \
     case "${TARGETARCH:-amd64}" in \
         amd64) platform=linux-x64 ;; \
         arm64) platform=linux-arm64 ;; \
+        arm) [ "${TARGETVARIANT:-}" = v7 ] || { echo "truST releases no tools for arm/${TARGETVARIANT:-}" >&2; exit 1; }; \
+             platform=linux-armhf ;; \
         *) echo "truST releases no tools for ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     archive="trust-runtime-${platform}.tar.gz"; \

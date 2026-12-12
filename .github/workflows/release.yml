@@ -326,26 +326,74 @@ jobs:
           "C:\Strawberry\perl\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "PERL=C:\Strawberry\perl\bin\perl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      # GitHub has no ARMv7 runner, so linux-armhf's bundle is written on a linux-x64 runner
+      # (specification 44 §4.6): its compiler is rustup's ARMv7 one of the pinned release, which
+      # builds the procedural macro library, and the release's own ARMv7 trust-runtime writes and
+      # installs the bundle. Those ARMv7 programs run under QEMU's user emulation, which the runner
+      # registers for every 32-bit ARM program, in a container too, and which takes their C library
+      # from the armhf one in QEMU_LD_PREFIX. The runner's own compiler builds the libraries.
+      - name: Run ARMv7 programs under QEMU (linux-armhf)
+        if: matrix.platform == 'linux-armhf'
+        uses: docker/setup-qemu-action@v4
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm
+
+      - name: Install the armhf C library and cross (linux-armhf)
+        if: matrix.platform == 'linux-armhf'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/ci_apt_install.sh" libc6-armhf-cross libgcc-s1-armhf-cross
+          echo "QEMU_LD_PREFIX=/usr/arm-linux-gnueabihf" >> "${GITHUB_ENV}"
+          cargo install cross --version 0.2.5 --locked
+          bash "$GITHUB_WORKSPACE/scripts/ci_pull_cross_image.sh" armv7-unknown-linux-gnueabihf
+
+      # The setup runs the compiler it installs, so the emulation and the C library come first. The
+      # repository's rust-toolchain.toml still picks the runner's own compiler for every build.
+      - name: Install the ARMv7 compiler of the pinned release (linux-armhf)
+        if: matrix.platform == 'linux-armhf'
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          toolchain: 1.99.0-armv7-unknown-linux-gnueabihf
+          targets: riscv32imac-unknown-none-elf,thumbv8m.main-none-eabihf,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
+
       - name: Write the bundle
         shell: bash
         env:
           # The Linux bundles' procedural macro library, which the bundle's compiler loads, is built
-          # in the manylinux_2_28 image of the runner's architecture, glibc 2.28, the oldest the
-          # Linux packages support (specification 24; specification 48 RU-74).
-          TRUST_MACROS_IMAGE: ${{ matrix.platform == 'linux-x64' && 'quay.io/pypa/manylinux_2_28_x86_64@sha256:d086f64cddcace250ef0f0073583c51b8298159303290a730c9f59bd91edfd2c' || matrix.platform == 'linux-arm64' && 'quay.io/pypa/manylinux_2_28_aarch64@sha256:34a5e614a4eb26f73f8bf44cbbf2acf8011620453d03ea35a58537bb3cde44de' || '' }}
+          # in an image whose glibc is 2.28, the oldest the Linux packages support, or older: the
+          # manylinux_2_28 image of the runner's architecture, and for linux-armhf `cross`'s ARMv7
+          # image, glibc 2.23, whose C compiler for ARMv7 links it while the ARMv7 compiler runs
+          # under QEMU (specification 24; specification 48 RU-74).
+          TRUST_MACROS_IMAGE: ${{ matrix.platform == 'linux-x64' && 'quay.io/pypa/manylinux_2_28_x86_64@sha256:d086f64cddcace250ef0f0073583c51b8298159303290a730c9f59bd91edfd2c' || matrix.platform == 'linux-arm64' && 'quay.io/pypa/manylinux_2_28_aarch64@sha256:34a5e614a4eb26f73f8bf44cbbf2acf8011620453d03ea35a58537bb3cde44de' || matrix.platform == 'linux-armhf' && 'ghcr.io/cross-rs/armv7-unknown-linux-gnueabihf@sha256:4a08bebb60f08d52c1885b643a768f163c7318c05f91cf119f6c02855ea52699' || '' }}
         run: |
           set -euo pipefail
           folder="${RUNNER_TEMP}/trust-toolchain"
+          if [[ "${{ matrix.platform }}" == "linux-armhf" ]]; then
+            # The folder links rustup's ARMv7 compiler, which builds its procedural macro library.
+            TRUST_TOOLCHAIN_RUSTC=$(rustup which --toolchain 1.99.0-armv7-unknown-linux-gnueabihf rustc)
+            export TRUST_TOOLCHAIN_RUSTC
+          fi
           bash scripts/native/build_toolchain_libraries.sh "${folder}"
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
             python3 scripts/check_glibc_baseline.py "${folder}/macros/libtrust_plc_macros.so"
           fi
-          cargo build --locked --release -p trust-runtime --bin trust-runtime
+          # The platform's own trust-runtime of the release writes the bundle: linux-armhf's is built
+          # in `cross`'s image, as its package's is, and runs under QEMU.
+          if [[ "${{ matrix.platform }}" == "linux-armhf" ]]; then
+            CROSS_CONTAINER_OPTS="--env RUSTC_WRAPPER=" cross build --locked --release \
+              --target armv7-unknown-linux-gnueabihf -p trust-runtime --bin trust-runtime
+            runtime=target/armv7-unknown-linux-gnueabihf/release/trust-runtime
+          else
+            cargo build --locked --release -p trust-runtime --bin trust-runtime
+            runtime=target/release/trust-runtime
+          fi
           mkdir -p toolchain-artifacts
           archive="toolchain-artifacts/trust-toolchain-${{ matrix.platform }}.tar.gz"
-          target/release/trust-runtime toolchain bundle "${folder}" "${archive}"
+          "${runtime}" toolchain bundle "${folder}" "${archive}"
           # The bundle installs as a user's would.
-          target/release/trust-runtime toolchain install --from "${archive}"
+          "${runtime}" toolchain install --from "${archive}"
           ls -l toolchain-artifacts
 
       - name: Upload toolchain bundle
@@ -406,15 +454,16 @@ jobs:
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then
             export CROSS_CONTAINER_OPTS="--env RUSTC_WRAPPER="
-            if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-              # The release profile's fat-LTO links (lto = true, codegen-units = 1) take up to 10 GB each, and with the
+            if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ] || [ "${{ matrix.target }}" = "armv7-unknown-linux-gnueabihf" ]; then
+              # The release profile's fat-LTO links (lto = true, codegen-units = 1) take up to 11 GB each, and with the
               # runner's four build jobs they overlap: the aarch64 build needed 14.1 GB over its baseline with 4 jobs
               # and 16.8 GB with 3, more than a 16 GB runner holds, which then lost its runner after about 58 minutes,
-              # three times on 19 November 2026 (checklist W22). So its libraries build first with every job, which
-              # compiles each dependency in parallel and links nothing, and then the same command as below builds the
-              # binaries with one job, so that one link runs at a time (at most 9.9 GB). That command unifies the
-              # features as before, so the binaries are the same. The x86-64 build needs 11.0 GB with 4 jobs and keeps
-              # its single command.
+              # three times on 19 November 2026 (checklist W22), and the ARMv7 build 16.9 GB with 4 jobs (12 December
+              # 2026). So their libraries build first with every job, which compiles each dependency in parallel and
+              # links nothing, and then the same command as below builds the binaries with one job, so that one link
+              # runs at a time (at most 9.9 GB for aarch64 and 11.1 GB for ARMv7). That command unifies the features as
+              # before, so the binaries are the same. The x86-64 build needs 11.0 GB with 4 jobs and keeps its single
+              # command.
               cross build --release --target ${{ matrix.target }} --lib -p trust-lsp -p trust-debug -p trust-runtime -p trust-control-studio
               cross build --jobs 1 --release --target ${{ matrix.target }} -p trust-lsp -p trust-debug -p trust-runtime -p trust-dev -p trust-control-studio
             else

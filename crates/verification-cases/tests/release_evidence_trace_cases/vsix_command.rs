@@ -52,7 +52,9 @@ fn vsix_contract_rejects_unlocked_tool_missing_target_and_missing_binaries() {
             let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(result["embedded_binaries"], 3);
             assert_eq!(result["carried_toolchain"], true);
-            assert_eq!(result["targets"].as_array().unwrap().len(), 5);
+            // Specification 24: an extension for each of the release's six platforms, linux-armhf
+            // among them.
+            assert_eq!(result["targets"].as_array().unwrap().len(), 6);
         } else {
             assert!(!output.status.success(), "accepted missing {label}");
             assert!(

@@ -14,6 +14,17 @@ from scripts.tests.test_release_workflow import ROOT, jobs, run_block, step_text
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 SETUP = re.compile(r"(?m)^        uses: dtolnay/rust-toolchain@(\S+)$")
 COMPONENTS = re.compile(r"(?m)^          components: (.+)$")
+# The compiler that a setup step names, `<release>-<host>`, such as linux-armhf's ARMv7 one.
+NAMED_TOOLCHAIN = re.compile(r"(?m)^          toolchain: (\S+)$")
+# The hosts of GitHub's runners: the toolchain file picks the file's release for these, so a setup step that names one
+# installs the file's components with it.
+RUNNER_HOSTS = (
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+)
 RUSTUP_DOWNLOAD = re.compile(r"\brustup\s+(?:target\s+add|component\s+add|toolchain\s+install)\b|--install-missing\b")
 
 
@@ -46,13 +57,22 @@ class RustToolchainSetupTests(unittest.TestCase):
         # `cargo` or `rustc` then makes rustup fetch the channel again, outside the setup's retry. On
         # 14 November 2026 that second fetch failed on the runner's DNS and failed #504's darwin-x64
         # toolchain bundle; none of the 24 setup steps of the file's release installed all of its
-        # components. Also catches a step pinned to another release than the file's channel.
+        # components. Also catches a step pinned to another release than the file's channel, and
+        # another computer's compiler of another release: linux-armhf's bundle carries rustup's ARMv7
+        # compiler of the file's release (specification 44 §4.6), which the toolchain file never
+        # picks on a runner, so its setup step needs none of the file's components; a step that names
+        # a runner's own compiler, which the toolchain file does pick, still needs them all.
         channel, components = toolchain_file()
         for workflow, job, toolchain, step in setups():
             if toolchain == "nightly":
                 continue
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(toolchain, channel)
+                named = NAMED_TOOLCHAIN.search(step)
+                if named:
+                    self.assertRegex(named.group(1), rf"^{re.escape(channel)}-[a-z0-9_]+(?:-[a-z0-9_.]+)+$")
+                    if named.group(1).removeprefix(f"{channel}-") not in RUNNER_HOSTS:
+                        continue
                 self.assertEqual(components - installed_components(step), set())
 
     def test_the_release_and_ci_setups_are_read(self) -> None:

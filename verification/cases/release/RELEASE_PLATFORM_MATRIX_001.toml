@@ -6,12 +6,12 @@ owner = "release"
 status = "planned"
 invariant = "RELEASE_PLATFORM_MATRIX_001"
 case_provenance_kind = "hand_authored_state_machine_v1"
-trace_definition_digest = "sha256:2ef0228294ca1f203688fd4b4d361aa97a6001b1f6eb4dbe664cde1384cd4902"
-source_digest = "sha256:26ff1faeff3885c3251caf93ebcb5dfc393d8cfd925d93bfeb2f5ec0b4974af6"
+trace_definition_digest = "sha256:a7e4ea130c4ba8d416ade9c2b3d1881e1eba37b46212fab51b52ae6ef313c8e6"
+source_digest = "sha256:e15bfaaeea38d033effb2a2dfc0ef0742c423b82cc49ceb53c7beff823fb7aae"
 last_reviewed = "2026-07-17"
 [[case]]
 id = "RELEASE_PLATFORM_MATRIX_001_TARGETS"
 family = "platform_or_filesystem_variation"
 input = { scenario = "PLATFORM_SUPPORT_MATRIX" }
 expect = { outcome = "accept_value", oracle_ref = "SPEC_RELEASE_EVIDENCE_001#platform-support-matrix", delta = { target = "set_to_expected", siblings = "unchanged", retain = "not_applicable", process_image = "not_applicable", diagnostics = "none", status = "unchanged" } }
-trace = [{ sequence = 0, stimulus = { source = "ci_and_release_workflows" }, expected = { targets = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"], raspberry_pi_tier = "artifact_only", preempt_rt_certified = false }, oracle_ref = "SPEC_RELEASE_EVIDENCE_001#platform-support-matrix" }]
+trace = [{ sequence = 0, stimulus = { source = "ci_and_release_workflows" }, expected = { targets = ["linux-x64", "linux-arm64", "linux-armhf", "darwin-x64", "darwin-arm64", "win32-x64"], raspberry_pi_tier = "artifact_only", preempt_rt_certified = false }, oracle_ref = "SPEC_RELEASE_EVIDENCE_001#platform-support-matrix" }]

@@ -12,8 +12,8 @@ Their outputs come from truST 0.44.1 on a Linux x86-64 computer.
 
 - truST: the VS Code extension, which carries the toolchain, or `trust-runtime` from a release
   archive.
-- About 605 to 740 MB of disk for the installed toolchain, depending on your computer, and up to
-  240 MB more while a downloaded bundle installs.
+- About 605 to 835 MB of disk for the installed toolchain, depending on your computer, and up to
+  285 MB more while a downloaded bundle installs.
 
 ## In VS Code
 

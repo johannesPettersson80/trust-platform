@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLATFORMS = (
     "linux-x64",
     "linux-arm64",
+    "linux-armhf",
     "darwin-x64",
     "darwin-arm64",
     "win32-x64",
