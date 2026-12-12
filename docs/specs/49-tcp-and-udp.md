@@ -284,16 +284,33 @@ listen = [2000, "192.168.10.5:2222"]
 
 1. **Listening:** while `Enable` is TRUE and `listen` allows `LocalHost` and `Port` (§3), the
    runtime listens on them.
+   - `LocalHost` is empty, for every interface, or an IPv4 address of the computer. Any other
+     text, a name or `0.0.0.0` among them, is no entry of `listen` and is refused with
+     `NotAllowed` (§7).
    - Several blocks may give the same address and port, as several passive connections of an
      S7-1500 may. The runtime listens once. It gives each new client to the first block, in the
      order of the walk, that is enabled on that address and port and has no client.
    - A client that finds no such block is closed at once and recorded as `turned_away` (§8
-     item 2).
+     item 2) by the link of the first block, in the order of the walk, that is enabled on that
+     address and port. So one link records the clients a port turns away, and one throttle
+     counts them.
    - A failure to listen (`NotAllowed`, `PortInUse`, `PortDenied`, §7) is tried again after
-     `RetryTime`, for as long as `Enable` stays TRUE.
+     `RetryTime`, for as long as `Enable` stays TRUE. Each block enabled on the address and port
+     that has no client shows the failure. When their `RetryTime` differ, the shortest of them
+     applies, so that no block waits longer than its own.
    - The runtime stops listening on a port when no enabled block gives it.
 2. **A client's connection that ends** frees the block for the next client, whether the client
-   closed it, it was lost, or `Enable` went FALSE. `LastError` says how it ended.
+   closed it, it was lost, or `Enable` went FALSE.
+   - `Connected` goes FALSE, `ClientHost` and `ClientPort` become empty and 0, and `State`
+     `Connecting`, as the block listens again (item 3).
+   - A connection the client closed or that was lost shows its cause, as a `TcpClient`'s does:
+     `Error` is TRUE with `ClosedByPeer`, `ConnectionLost`, `PeerSilent` or `Other`, and
+     `LastError` says how it ended, with the client's address and port. `Error` stays TRUE until
+     the next client connects or a send is done (§4).
+   - `Enable` FALSE closes the client's connection without an error, as it closes a `TcpClient`'s
+     (§4 item 1). A send in progress then ends with `Aborted`.
+   - A change of `LocalHost` or `Port` closes the client's connection and listens on the new
+     address. A send in progress then ends with `Aborted`.
 3. **Without a client**, the block's link is `Connecting`, and its `Detail` says where it listens
    (§9). A program that watches it with `Comm.Link` gets the alarm when no client comes within the
    alarm's delay, as for any link that does not finish connecting (specification 42 §4 item 4).
@@ -356,7 +373,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |
-| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
+| `NotAllowed` | 1 | `not allowed: <host>:<port> is not in [runtime.sockets] connect`, or `not allowed: port <port> is not in [runtime.sockets] listen` for a server on every interface, or `not allowed: <LocalHost>:<port> is not in [runtime.sockets] listen` for a server on one address, or `not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty for every interface`, or `not allowed: <address> is a broadcast address; name it in [runtime.sockets] connect`, or `not allowed: <address> is no address to reach` for `0.0.0.0` and a multicast address, which no entry allows (§3 item 1) | the entry to add to `runtime.toml`, which the text names; for an address no entry allows, the block's `Host` |
 | `CannotResolve` | 2 | `cannot resolve <host>`, or `cannot resolve <host> within <Timeout>` when the name servers have not answered within the attempt's `Timeout` | the name's spelling; the DNS servers that the computer or the chip uses |
 | `Refused` | 3 | `connection refused by <host>:<port>` | nothing listens on that port of the host: whether the device's server for that protocol is switched on, and whether the port is right |
 | `NoAnswer` | 4 | `no answer from <host>:<port> within <Timeout>` | whether the host is on and the address right; a firewall that drops the connection |
@@ -370,7 +387,7 @@ three without a rule of its own. The events and the diagnosis name the same caus
 | `NotConnected` | 12 | `send refused: not connected` | the program sends only while `Connected` (`Ready` for UDP) |
 | `TxLengthTooLarge` | 13 | `send refused: TxLength <n> exceeds TxBuffer (<m> bytes)` | `TxLength`, or the size of `TxBuffer` |
 | `DatagramTooLarge` | 14 | `send refused: <n> bytes exceed a datagram (65,507)` | the message's size: UDP carries at most 65,507 bytes in one datagram |
-| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
+| `Aborted` | 15 | `send aborted: Enable went FALSE`, or `send aborted: Host or Port changed`, or for a server `send aborted: LocalHost or Port changed` | the program waits for `Done` or `Error` before it switches the block off or changes its address |
 | `NoBuffer` | 16 | `no RxBuffer: <why>`, or `no TxBuffer: <why>` | pass a variable that keeps its value between the scans: one of a program, of a function block instance or of a global list |
 | `NoFreeSocket` | 17 | `no free socket: the device has <n> for blocks` | fewer blocks open at once on that chip, or a chip with more (§10) |
 | `NoNetwork` | 18 | `the device serves no network: name one in device.toml` | the chip's `device.toml` (§10) |
@@ -406,13 +423,25 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - `closed`: a connection ends, with its cause, how long it was open, and the bytes each way.
      The cause is `ClosedByPeer`, `ConnectionLost`, `PeerSilent`, or `Other` for another error of
      the operating system. It is `None` when the block closed the connection because `Enable`
-     went FALSE or `Host` or `Port` changed, and when the runtime closed it because the program
-     stopped or restarted or an online change removed the block (§4 items 6 and 7).
+     went FALSE or `Host` or `Port` changed (a server's `LocalHost` or `Port`), and when the
+     runtime closed it because the program stopped or restarted or an online change removed the
+     block (§4 items 6 and 7).
    - `failed`: the first failed attempt after the block was enabled, after `Host` or `Port`
      changed or after its connection ended, and each change of the cause after it, with the
      failed attempts so far as `attempts`. Further attempts that fail for the same cause are
      counted in `attempts`, not recorded. A refused send is no attempt and records nothing.
-   - `turned_away`: a server closed a client that found no free block (§5 item 1).
+   - `turned_away`: a server closed a client that found no free block (§5 item 1), with the
+     local and the client's address and port.
+   - `listening`: a server's port listens for the block, after `Enable` went TRUE or `LocalHost`
+     or `Port` changed, and again after it failed to listen. After failures, it gives `attempts`
+     and `down_ms` as `connected` does, `down_ms` counting from when the port stopped listening,
+     or from `Enable` going TRUE or the change when it has not listened since. A block that
+     serves a client records neither the port's failure to listen nor its listening again, as
+     it shows neither (§5 item 1).
+   - For a server, `connected` is a client's connection, its `peer` the client, and `failed` an
+     attempt to listen. For `failed` and `listening`, `peer` is where the block listens: `every
+     interface, port 2000` or `192.168.10.5, port 2000`. After `listening`, the attempts are
+     counted anew, as after a connection's end.
    - A link records an event of a kind at once. For a minute after it, the link counts further
      events of that kind instead of recording them. When the minute ends, it records the last of
      them, with how many came as `repeats`, and waits twice as long before it records the next,
@@ -429,7 +458,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
      `text` (the `LastError`), `attempts`, `down_ms`, `open_ms`, `bytes_in`, `bytes_out` and
      `repeats`, as they apply, and `time_ns`, the logical time of the scan at whose start the
      runtime recorded it, or of the stop or the restart at which it recorded it. `peer` is the
-     address and port that the connection reached, or for `failed` the block's `Host` and `Port`.
+     address and port that the connection reached, or for `failed` the block's `Host` and `Port`
+     (for a server, where it listens).
      For example `{"type": "socket", "link": "tcp:Main.Logix.Client", "event": "closed", "local":
      "10.0.0.2:50312", "peer": "10.0.0.5:44818", "error": "PeerSilent", "text": "10.0.0.5:44818
      (EtherNet/IP) answered nothing for 45 s (os error 110)", "open_ms": 8013000, "bytes_in":
@@ -570,7 +600,9 @@ Its state:
     before an attempt failed, the attempts are left out: `10.0.0.5:44818, next in 5 s`. Once the
     next attempt is due, `next in` gives way to `trying again`;
   - a server without a client: where it listens, for example `listening on every interface,
-    port 2000`;
+    port 2000` or `listening on 192.168.10.5, port 2000`; with a client, the client's address and
+    port as for a connection; failing to listen, where it listens in place of `Host` and `Port`,
+    for example `every interface, port 2000, attempt 3, next in 4 s`;
   - switched off: nothing.
   - A time is given in its two largest units of `d`, `h`, `min` and `s`, rounded down, and
     without the smaller of the two when that is 0: `0 s`, `45 s`, `12 min 5 s`, `2 h 13 min`,

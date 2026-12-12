@@ -138,6 +138,14 @@ pub fn peer(host: &str, port: u16) -> String {
     }
 }
 
+/// `port`, with the protocol a well-known port names after it (§7 item 1).
+fn port_named(port: u16) -> String {
+    match protocol(port) {
+        Some(protocol) => format!("{port} ({protocol})"),
+        None => format!("{port}"),
+    }
+}
+
 /// Which of a block's buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BufferName {
@@ -203,6 +211,52 @@ impl Failure {
             &format!(
                 "not allowed: {} is not in [runtime.sockets] connect",
                 peer(host, port)
+            ),
+        )
+    }
+
+    /// `listen` allows no entry for a server's `LocalHost`, empty for every interface, and port
+    /// (§3 item 3, §5 item 1).
+    #[must_use]
+    pub fn not_in_listen(local_host: &str, port: u16) -> Self {
+        let place = if local_host.is_empty() {
+            format!("port {}", port_named(port))
+        } else {
+            peer(local_host, port)
+        };
+        Self::new(
+            Cause::NotAllowed,
+            &format!("not allowed: {place} is not in [runtime.sockets] listen"),
+        )
+    }
+
+    /// A server's `LocalHost` `0.0.0.0`, which is no address of the computer (§5 item 1).
+    #[must_use]
+    pub fn unspecified_local_host() -> Self {
+        Self::new(
+            Cause::NotAllowed,
+            "not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty \
+             for every interface",
+        )
+    }
+
+    /// Another socket holds the local `port`.
+    #[must_use]
+    pub fn port_in_use(port: u16) -> Self {
+        Self::new(
+            Cause::PortInUse,
+            &format!("port {} is in use", port_named(port)),
+        )
+    }
+
+    /// The operating system refuses the local `port` to the runtime.
+    #[must_use]
+    pub fn port_denied(port: u16) -> Self {
+        Self::new(
+            Cause::PortDenied,
+            &format!(
+                "port {} is refused by the operating system",
+                port_named(port)
             ),
         )
     }
@@ -335,6 +389,12 @@ impl Failure {
     #[must_use]
     pub fn aborted_by_address() -> Self {
         Self::new(Cause::Aborted, "send aborted: Host or Port changed")
+    }
+
+    /// A server's `LocalHost` or `Port` changed during a send (§5 item 2).
+    #[must_use]
+    pub fn aborted_by_local_address() -> Self {
+        Self::new(Cause::Aborted, "send aborted: LocalHost or Port changed")
     }
 
     /// A buffer out of reach, for `why` (§4 item 5).

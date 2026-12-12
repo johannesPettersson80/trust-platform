@@ -1,7 +1,8 @@
 //! What a socket block's link records in the runtime's event store (specification 49 §8 item 2):
-//! its connections' openings and ends and its failed attempts, each kind at once and then less and
-//! less often while it repeats. The runtime that runs the block gives the times, the ends of a
-//! connection and the bytes it carried; these rules are the same on every runtime (§10 item 3).
+//! its connections' openings and ends and its failed attempts, and a server's listening and the
+//! clients it turns away, each kind at once and then less and less often while it repeats. The
+//! runtime that runs the block gives the times, the ends of a connection and the bytes it carried;
+//! these rules are the same on every runtime (§10 item 3).
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -25,8 +26,12 @@ pub enum Kind {
     Connected,
     /// A connection ended.
     Closed,
-    /// An attempt failed.
+    /// An attempt failed; for a server, listening failed.
     Failed,
+    /// A server closed a client that found no free block (§5 item 1).
+    TurnedAway,
+    /// A server's port listens for the block.
+    Listening,
 }
 
 impl Kind {
@@ -37,6 +42,8 @@ impl Kind {
             Self::Connected => "connected",
             Self::Closed => "closed",
             Self::Failed => "failed",
+            Self::TurnedAway => "turned_away",
+            Self::Listening => "listening",
         }
     }
 
@@ -45,6 +52,8 @@ impl Kind {
             Self::Connected => 0,
             Self::Closed => 1,
             Self::Failed => 2,
+            Self::TurnedAway => 3,
+            Self::Listening => 4,
         }
     }
 }
@@ -58,8 +67,9 @@ pub struct Record {
     pub kind: Kind,
     /// This runtime's address and port, for an opened or an ended connection.
     pub local: Option<SocketAddrV4>,
-    /// The address and port the connection reached, or for a failed attempt the block's `Host`
-    /// and `Port`.
+    /// The address and port the connection reached, a server's client, or for a failed attempt
+    /// the block's `Host` and `Port`; for a server's listening or its failure, where it listens,
+    /// for example `every interface, port 2000`.
     pub peer: String,
     /// The cause: of a failed attempt, of a connection's end, or `None` when the block closed it.
     pub error: Option<Cause>,
@@ -67,7 +77,8 @@ pub struct Record {
     pub text: Option<String>,
     /// The failed attempts since the link was last up, after a failure.
     pub attempts: Option<u32>,
-    /// How long the link was down before the connection opened, after a failure.
+    /// How long the link was down before the connection opened or a server's port listened, after
+    /// a failure.
     pub down_ms: Option<u64>,
     /// How long the ended connection was open.
     pub open_ms: Option<u64>,
@@ -82,8 +93,12 @@ pub struct Record {
 #[derive(Debug, Clone)]
 pub struct History {
     link: String,
-    /// The block's `Host` and `Port` while it is enabled.
+    /// The block's `Host` and `Port` while it is enabled; a server's `LocalHost` and `Port`.
     target: Option<(String, u16)>,
+    /// Whether the block serves: its last order was to listen (§5).
+    listens: bool,
+    /// Whether a server's port listens for the block, since its last order.
+    listening: bool,
     /// The open connection's ends, and since when it is open.
     open: Option<(Ends, u64)>,
     /// The failed attempts since the connection was last open, `Enable` went TRUE or the address
@@ -94,7 +109,7 @@ pub struct History {
     down_since: u64,
     /// The cause of the latest failed attempt since then.
     failed: Option<Cause>,
-    throttles: [Throttle; 3],
+    throttles: [Throttle; 5],
     /// What the link recorded since the runtime last took it.
     due: Vec<Record>,
 }
@@ -106,6 +121,8 @@ impl History {
         Self {
             link,
             target: None,
+            listens: false,
+            listening: false,
             open: None,
             attempts: 0,
             down_since: 0,
@@ -127,14 +144,17 @@ impl History {
     pub fn order(&mut self, order: &Order, now: u64, carried: Carried) {
         match order {
             Order::Keep => {}
-            Order::Connect { host, port } => {
+            Order::Connect { host, port } | Order::Listen { host, port } => {
                 self.close(now, carried);
                 self.target = Some((host.clone(), *port));
+                self.listens = matches!(order, Order::Listen { .. });
+                self.listening = false;
                 self.down(now);
             }
             Order::Close => {
                 self.close(now, carried);
                 self.target = None;
+                self.listening = false;
             }
         }
     }
@@ -158,15 +178,18 @@ impl History {
                 self.attempts = 0;
                 self.failed = None;
             }
+            // A block that serves a client shows no failure of its port's listening (§5 item 1).
+            Event::Failed(_) if self.listens && self.open.is_some() => {}
             Event::Failed(failure) => {
+                if self.listening {
+                    // The server's port stopped listening: its link is down from now.
+                    self.listening = false;
+                    self.down_since = now;
+                }
                 self.attempts = self.attempts.saturating_add(1);
                 if self.failed != Some(failure.cause()) {
                     self.failed = Some(failure.cause());
-                    let peer = self
-                        .target
-                        .as_ref()
-                        .map(|(host, port)| format!("{host}:{port}"))
-                        .unwrap_or_default();
+                    let peer = self.place();
                     let record = Record {
                         attempts: Some(self.attempts),
                         ..self.with_cause(Kind::Failed, peer, failure)
@@ -186,7 +209,46 @@ impl History {
                 }
                 self.down(now);
             }
-            Event::Sent(_) | Event::SendFailed(..) => {}
+            // A server's port listens for a block without a client: recorded once, after
+            // failures with their attempts and how long the link was down, which are then
+            // counted anew.
+            Event::Listening if self.listens && self.open.is_none() && !self.listening => {
+                let after_failures = self.attempts > 0;
+                let record = Record {
+                    attempts: after_failures.then_some(self.attempts),
+                    down_ms: after_failures.then(|| now.saturating_sub(self.down_since)),
+                    ..self.record(Kind::Listening, self.place())
+                };
+                self.offer(record, now);
+                self.listening = true;
+                self.attempts = 0;
+                self.failed = None;
+            }
+            Event::Listening | Event::Sent(_) | Event::SendFailed(..) => {}
+        }
+    }
+
+    /// Notes that the server closed a client at `ends` at `now`, as no block was free for it (§5
+    /// item 1, §8 item 2): `turned_away`, with this runtime's end and the client's.
+    pub fn turned_away(&mut self, ends: Ends, now: u64) {
+        if self.target.is_none() {
+            return;
+        }
+        let record = Record {
+            local: ends.local,
+            ..self.record(Kind::TurnedAway, ends.peer.to_string())
+        };
+        self.offer(record, now);
+    }
+
+    /// Where the block connects, `<Host>:<Port>`, or where a server listens: `every interface,
+    /// port <Port>`, or `<LocalHost>, port <Port>`; empty while it is switched off.
+    fn place(&self) -> String {
+        match &self.target {
+            None => String::new(),
+            Some((host, port)) if !self.listens => format!("{host}:{port}"),
+            Some((host, port)) if host.is_empty() => format!("every interface, port {port}"),
+            Some((host, port)) => format!("{host}, port {port}"),
         }
     }
 
@@ -355,5 +417,7 @@ impl Throttle {
 }
 
 mod detail;
+#[cfg(test)]
+mod server_tests;
 #[cfg(test)]
 mod tests;

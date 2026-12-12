@@ -1,7 +1,7 @@
 //! A socket block's link summed up in words, the `Detail` that `Comm.Link` shows (specification
-//! 49 §9): the open connection with how long it has been open and the bytes it carried, or the
-//! address the block tries with its failed attempts and when the next comes. These words are the
-//! same on every runtime (§10 item 3).
+//! 49 §9): the open connection with how long it has been open and the bytes it carried, the
+//! address the block tries with its failed attempts and when the next comes, or where a server
+//! listens. These words are the same on every runtime (§10 item 3).
 
 use alloc::format;
 use alloc::string::String;
@@ -25,7 +25,8 @@ impl History {
     /// `carried` so far, and its next attempt coming at `next`: empty while the block is switched
     /// off. A failing block gives its `Host` and `Port`, the attempts that failed since the link
     /// was last up, left out before the first, and the time until the next attempt, or `trying
-    /// again` once it is due.
+    /// again` once it is due. A server gives where it listens in their place, and without a
+    /// client `listening on` it (§5 item 3).
     #[must_use]
     pub fn detail(
         &self,
@@ -34,11 +35,7 @@ impl History {
         carried: Carried,
         next: Option<u64>,
     ) -> String {
-        let target = self
-            .target
-            .as_ref()
-            .map(|(host, port)| format!("{host}:{port}"))
-            .unwrap_or_default();
+        let target = self.place();
         match (state, &self.open) {
             (LinkState::Disabled, _) => String::new(),
             (LinkState::Connected, Some((ends, since))) => format!(
@@ -48,6 +45,9 @@ impl History {
                 bytes(carried.bytes_in),
                 bytes(carried.bytes_out),
             ),
+            (LinkState::Connected | LinkState::Connecting, _) if self.listens => {
+                format!("listening on {target}")
+            }
             (LinkState::Connected | LinkState::Connecting, _) => target,
             (LinkState::Failed, _) => {
                 let attempts = if self.attempts > 0 {

@@ -1,0 +1,247 @@
+//! Specification 49 §5: a `Comm.TcpServer`'s rules. Each expected value is worked out by hand from
+//! the section's rules, for a block on every interface and `Port` 2000 whose client is
+//! `10.0.0.9:51000`. Each test names the wrong behaviour it catches.
+
+use super::*;
+use alloc::string::ToString;
+use core::net::Ipv4Addr;
+
+/// The server's client.
+const CLIENT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 9), 51_000);
+
+/// The ends of the client's connection: this computer's port 2000 and the client.
+const ENDS: Ends = Ends {
+    local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 2000)),
+    peer: CLIENT,
+};
+
+/// The block's inputs after `calls` calls, switched on or off, on `local_host` and `port`, having
+/// noted `requests` send requests, the last for `tx_length` bytes.
+fn inputs(
+    calls: u32,
+    enable: bool,
+    local_host: &str,
+    port: u16,
+    requests: u32,
+    tx_length: u32,
+) -> Inputs {
+    Inputs {
+        calls,
+        enable,
+        host: local_host.to_string(),
+        port,
+        requests,
+        tx_length,
+    }
+}
+
+/// The block after `calls` calls, switched on on every interface and port 2000, with no request.
+fn on(calls: u32) -> Inputs {
+    inputs(calls, true, "", 2000, 0, 0)
+}
+
+/// A server called once, switched on, listening, with a client.
+fn serving() -> Client {
+    let mut server = Client::server();
+    let first = on(1);
+    assert!(server.started(&first));
+    server.order(&first);
+    server.note(Event::Listening);
+    server.note(Event::Connected(ENDS));
+    server
+}
+
+/// Catches a server that connects instead of listening, that shows another state than
+/// `Connecting` while it listens without a client (§5 items 1 and 3), or that keeps listening
+/// after `Enable` went FALSE.
+#[test]
+fn a_server_listens_on_its_address_and_stops_when_switched_off() {
+    let mut server = Client::server();
+    let first = on(1);
+    assert!(server.started(&first));
+    assert_eq!(
+        server.order(&first),
+        Order::Listen {
+            host: String::new(),
+            port: 2000
+        }
+    );
+    server.note(Event::Listening);
+    let outputs = server.write(&first, 0);
+    assert_eq!(
+        (
+            outputs.state,
+            outputs.connected,
+            outputs.client,
+            outputs.error
+        ),
+        (LinkState::Connecting, false, None, false)
+    );
+    assert_eq!(server.order(&on(2)), Order::Keep);
+    let off = inputs(3, false, "", 2000, 0, 0);
+    assert_eq!(server.order(&off), Order::Close);
+    assert_eq!(server.write(&off, 0).state, LinkState::Disabled);
+}
+
+/// Catches a server that keeps its client's address after the connection ended, that shows
+/// `Failed` as a `TcpClient` does instead of listening again, that does not show how the
+/// connection ended, whose error a port that listens already ends, or whose error outlasts the
+/// next client (§5 item 2).
+#[test]
+fn a_clients_end_shows_how_it_ended_and_the_server_listens_again() {
+    let mut server = serving();
+    let outputs = server.write(&on(2), 0);
+    assert_eq!(
+        (
+            outputs.connected,
+            outputs.client,
+            outputs.state,
+            outputs.error
+        ),
+        (true, Some(CLIENT), LinkState::Connected, false)
+    );
+    server.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.9", 51_000),
+        Carried::default(),
+    ));
+    let outputs = server.write(&on(3), 0);
+    assert_eq!(
+        (outputs.connected, outputs.client, outputs.state),
+        (false, None, LinkState::Connecting)
+    );
+    assert_eq!(
+        (outputs.error, outputs.error_id),
+        (true, Cause::ClosedByPeer)
+    );
+    assert_eq!(outputs.last_error, "closed by 10.0.0.9:51000");
+    // Another block joining the port, which listens already, leaves the error (§5 item 2).
+    server.note(Event::Listening);
+    assert_eq!(server.write(&on(4), 0).error_id, Cause::ClosedByPeer);
+    // The next client ends the error, and `LastError` keeps its text (§4, §5 item 2).
+    server.note(Event::Connected(ENDS));
+    let outputs = server.write(&on(5), 0);
+    assert_eq!(
+        (outputs.connected, outputs.error, outputs.error_id),
+        (true, false, Cause::None)
+    );
+    assert_eq!(outputs.last_error, "closed by 10.0.0.9:51000");
+}
+
+/// Catches a server that does not show a failure to listen, that stays `Failed` once it listens
+/// again, or whose error outlasts the failure (§5 item 1).
+#[test]
+fn a_server_that_cannot_listen_fails_until_it_listens_again() {
+    let mut server = Client::server();
+    let first = on(1);
+    assert!(server.started(&first));
+    server.order(&first);
+    server.note(Event::Failed(Failure::port_in_use(2000)));
+    let outputs = server.write(&first, 0);
+    assert_eq!(
+        (outputs.state, outputs.error, outputs.error_id),
+        (LinkState::Failed, true, Cause::PortInUse)
+    );
+    assert_eq!(outputs.last_error, "port 2000 is in use");
+    server.note(Event::Listening);
+    let outputs = server.write(&on(2), 0);
+    assert_eq!(
+        (outputs.state, outputs.error, outputs.error_id),
+        (LinkState::Connecting, false, Cause::None)
+    );
+    assert_eq!(outputs.last_error, "port 2000 is in use");
+}
+
+/// Catches a listening failure shown by a block that serves a client, whose connection stays
+/// open (§5 item 1).
+#[test]
+fn a_listening_failure_leaves_a_block_with_a_client_serving_it() {
+    let mut server = serving();
+    server.note(Event::Failed(Failure::port_in_use(2000)));
+    let outputs = server.write(&on(2), 0);
+    assert_eq!(
+        (
+            outputs.state,
+            outputs.connected,
+            outputs.client,
+            outputs.error
+        ),
+        (LinkState::Connected, true, Some(CLIENT), false)
+    );
+}
+
+/// Catches a server whose send a change of `LocalHost` or `Port` aborts with a client's words
+/// (`Host or Port changed`), that keeps its client on the new address, or whose send goes on
+/// (§5 item 2, §7).
+#[test]
+fn a_change_of_local_host_or_port_closes_the_client_and_aborts_the_send() {
+    let aborted_by_change = "send aborted: LocalHost or Port changed";
+    for (changed, order, text) in [
+        (
+            inputs(3, true, "", 2001, 1, 4),
+            Order::Listen {
+                host: String::new(),
+                port: 2001,
+            },
+            aborted_by_change,
+        ),
+        (
+            inputs(3, true, "10.0.0.2", 2000, 1, 4),
+            Order::Listen {
+                host: "10.0.0.2".to_string(),
+                port: 2000,
+            },
+            aborted_by_change,
+        ),
+        (
+            inputs(3, false, "", 2000, 1, 4),
+            Order::Close,
+            "send aborted: Enable went FALSE",
+        ),
+    ] {
+        let mut server = serving();
+        let asking = inputs(2, true, "", 2000, 1, 4);
+        assert_eq!(
+            server.take_request(&asking, || Ok(8)),
+            Some(Request::Send { id: 0, len: 4 })
+        );
+        assert_eq!(server.order(&changed), order);
+        let outputs = server.write(&changed, 0);
+        assert_eq!(
+            (outputs.busy, outputs.connected, outputs.client),
+            (false, false, None)
+        );
+        assert_eq!((outputs.error, outputs.error_id), (true, Cause::Aborted));
+        assert_eq!(outputs.last_error, text);
+    }
+}
+
+/// Catches a `TcpClient` that shows a client's address, which only a server has, that takes a
+/// server's listening for its own recovery, or that listens again after its connection ended
+/// (§4, §5).
+#[test]
+fn a_client_block_shows_no_client_and_ignores_listening() {
+    let host = "10.0.0.5";
+    let mut client = Client::default();
+    let first = inputs(1, true, host, 2000, 0, 0);
+    assert!(client.started(&first));
+    assert_eq!(
+        client.order(&first),
+        Order::Connect {
+            host: host.to_string(),
+            port: 2000
+        }
+    );
+    client.note(Event::Failed(Failure::refused(host, 2000)));
+    client.note(Event::Listening);
+    let outputs = client.write(&first, 0);
+    assert_eq!((outputs.state, outputs.error), (LinkState::Failed, true));
+    client.note(Event::Connected(ENDS));
+    let outputs = client.write(&inputs(2, true, host, 2000, 0, 0), 0);
+    assert_eq!((outputs.connected, outputs.client), (true, None));
+    client.note(Event::Ended(
+        Failure::closed_by_peer(host, 2000),
+        Carried::default(),
+    ));
+    let outputs = client.write(&inputs(3, true, host, 2000, 0, 0), 0);
+    assert_eq!(outputs.state, LinkState::Failed);
+}

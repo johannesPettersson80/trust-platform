@@ -416,6 +416,8 @@ impl Block {
                 self.times = Some(times);
             }
             Order::Close => self.connection = None,
+            // A client's rules never order a server's listening (§5).
+            Order::Listen { .. } => {}
         }
         if let Some(connection) = &mut self.connection {
             connection.start(network, allow);
