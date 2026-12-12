@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260828
@@ -11,6 +13,7 @@ plant_step_ms = 100
 # dT/dt = (surroundings - T - 0.05 * compressor_encoding) / 20.
 # ST confines compressor_encoding to 0 (OFF) or 100 (ON). No shared actuator
 # clamp: surroundings is a temperature, not an actuator command.
+## The simulated plants.
 [[plants]]
 id = "cold-storage-room"
 model = "state_space"
@@ -19,6 +22,7 @@ feedback_targets = ["%IL0"]
 initial_state = [4.0]
 initial_input = [0.0, 4.0]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.05]]
 b = [[-0.0025, 0.05]]

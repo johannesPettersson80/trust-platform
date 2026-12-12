@@ -52,8 +52,8 @@ pub struct AdsPointConfig {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AdsToml {
-    /// The TwinCAT systems that the runtime connects to, one entry for each, with the variables
-    /// that it reads or writes there. A file without connections binds nothing.
+    /// The TwinCAT systems that the runtime connects to, one entry for each. Each gives the
+    /// variables that the runtime reads or writes there. A file without connections binds nothing.
     #[serde(default)]
     connections: Vec<ConnectionSection>,
 }
@@ -88,8 +88,8 @@ struct ConnectionSection {
     /// Reserved: the runtime never writes AMS routes, so a connection with `true` does not
     /// connect. Add the route on the TwinCAT system. Absent: `false`.
     auto_add_route: Option<bool>,
-    /// The TwinCAT variables that the connection reads or writes, each bound to a global variable
-    /// of the program. A connection has at least one.
+    /// The TwinCAT variables that the connection reads or writes: each is bound to a global
+    /// variable of the program. A connection has at least one.
     #[serde(default)]
     points: Vec<PointSection>,
 }

@@ -3126,3 +3126,34 @@ that its easier to read them".)
   cursor.
 - The suggestions come from the language server. Another extension's
   suggestions for TOML files show beside them.
+
+### 12.5 Comments in the examples
+
+- The configuration files of the examples and tutorials carry comment lines
+  written from the descriptions that the hover shows (owner, 10 December 2026,
+  checklist G587 C: "comments in all examples and tuturials", and, with the
+  hover in place, one line for the file and one for each section, "yes to all
+  your suggestions"). They are every file that §12.2 names below `examples/`
+  and below a library's `examples/` folder. A reader without the hover, on a
+  device over SSH, in the Web IDE, on GitHub or in a support mail, still sees
+  what the file and each of its sections are.
+- **The file.** Its first line names the file, says what it is and links its
+  reference page:
+  `## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/`.
+- **A section.** Directly above the first heading of each section that the
+  file's description describes, one short line, of at most 100 characters, says
+  what the section is: the first sentence of its description, which ends with a
+  period where the description goes on after a colon. Above `[runtime.web]` it
+  is `## The built-in web server.`. A section that later headings repeat, an
+  entry of a list of sections or a section below one, such as each
+  `[[resource.tasks]]` or each driver's `[io.drivers.params]`, has the line
+  above its first heading only. A section that the user names, such as
+  `[tasks.Fast]` in `trust.toml`, has the line of the table that holds such
+  sections, above the first of them. A heading that the description does not
+  describe has none. A description whose first sentence is too long for the
+  line is shortened at its source, which the hover shows as well.
+- No line describes a single setting: the hover and the reference page do.
+- The lines that begin with `##` are written from the descriptions: a test
+  fails while an example's lines differ from what the descriptions give, and
+  the same code rewrites them. Every other comment stays as it is written,
+  above the section's line where it stands above a heading.

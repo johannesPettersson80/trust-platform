@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20260929
@@ -10,6 +12,7 @@ plant_step_ms = 100
 #   10·dT1/dt = 0.3·u1 − (T1 − 20) − 0.5·(T1 − T2),   10·dT2/dt = 0.3·u2 − (T2 − 20) − 0.5·(T2 − T1),
 # at rest at 26 °C in both zones with both heaters at 20 %. Inputs: heater commands u1, u2 in % (0–100);
 # outputs: the zone temperatures. Each heater warms its own zone three times as much as the other one.
+## The simulated plants.
 [[plants]]
 id = "two-zones"
 model = "state_space"
@@ -20,6 +23,7 @@ initial_input = [20.0, 20.0]
 output_offset = [20.0, 20.0]
 actuators = [{ minimum = 0.0, maximum = 100.0, initial_applied = 20.0 }, { minimum = 0.0, maximum = 100.0, initial_applied = 20.0 }]
 
+## The parameters of the plant's model.
 [plants.parameters]
 a = [[-0.15, 0.05], [0.05, -0.15]]
 b = [[0.03, 0.0], [0.0, 0.03]]

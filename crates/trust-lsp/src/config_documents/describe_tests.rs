@@ -79,8 +79,8 @@ fn a_section_says_what_it_is_for_and_whether_the_file_must_have_it() {
              receive on. Default: the blocks reach nothing.",
             "- **`tls`** · section: The certificate set that the web server and the mesh use for \
              TLS. Default: TLS is off.",
-            "- **`trace`** · section: The flight recorder, which keeps the most recent cycles so \
-             that a fault leaves a trace of what led to it. Default: no flight recorder.",
+            "- **`trace`** · section: The flight recorder, which keeps the most recent cycles: a \
+             fault then leaves a trace of what led to it. Default: no flight recorder.",
             "- **`watchdog`** · section · required: Supervises the scan time and acts when a scan \
              takes too long or hangs.",
             "- **`web`** · section: The built-in web server: the web interface, the runtime HMI at \

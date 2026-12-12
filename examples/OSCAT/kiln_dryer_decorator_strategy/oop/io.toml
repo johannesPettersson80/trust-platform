@@ -1,9 +1,12 @@
+## io.toml: the project's I/O drivers and the safe values of its outputs. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/
+## The project's I/O.
 [io]
 drivers = [
   { name = "modbus-tcp", params = { address = "127.0.0.1:1513", unit_id = 180, input_start = 0, output_start = 0, timeout_ms = 500, on_error = "warn" } },
   { name = "mqtt", params = { broker = "127.0.0.1:1883", topic_in = "kiln/dryer/01/cmd", topic_out = "kiln/dryer/01/snapshot", reconnect_ms = 500, keep_alive_s = 5, allow_insecure_remote = false, on_error = "warn" } }
 ]
 
+## The outputs that the runtime drives to a safe value when it halts the resource.
 [[io.safe_state]]
 address = "%QW0"
 value = "0"

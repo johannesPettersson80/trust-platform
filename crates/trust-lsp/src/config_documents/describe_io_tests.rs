@@ -55,9 +55,8 @@ fn the_io_section_and_both_of_its_forms_are_described() {
             "- **`params`** · section: The settings of `driver`, as a table. Default: an empty \
              table.",
             "- **`safe_state`** · list of sections: The outputs that the runtime drives to a safe \
-             value when the watchdog halts the resource, and when a fault halts it under the fault \
-             policy `safe_halt`: each entry gives an output's `address` and its `value`. Default: \
-             none.",
+             value when it halts the resource: when the watchdog halts it, and when a fault \
+             halts it under the fault policy `safe_halt`. Default: none.",
         ])
     );
     assert_eq!(
@@ -205,9 +204,9 @@ fn a_safe_state_entry_gives_the_output_and_its_value() {
         hover(&["io", "safe_state"]),
         shows(&[
             "**`io.safe_state`** · list of sections · optional",
-            "The outputs that the runtime drives to a safe value when the watchdog halts the \
-             resource, and when a fault halts it under the fault policy `safe_halt`: each entry \
-             gives an output's `address` and its `value`.",
+            "The outputs that the runtime drives to a safe value when it halts the resource: when \
+             the watchdog halts it, and when a fault halts it under the fault policy `safe_halt`. \
+             Each entry gives an output's `address` and its `value`.",
             "**Settings of each entry**",
             "- **`address`** · text · required: The address of the output, such as `%QX0.0` for a \
              bit or `%QW2` for a word.",

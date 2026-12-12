@@ -68,3 +68,28 @@ that refuses the file.
 truST changes the file only when you choose a suggestion, and adds nothing else to it beyond these errors and the
 warnings that it reports for `trust-lsp.toml`. Another extension's formatting of TOML files works as before, and its
 suggestions show beside truST's.
+
+## Comments in the examples
+
+The configuration files of the examples and tutorials say what they are, also where no hover helps, such as in a
+terminal on a device, in the Web IDE or on GitHub. Their first line names the file, says what it holds and links its
+page here, and a line directly above each section says what the section is, the first sentence of its description:
+
+```toml
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
+[bundle]
+version = 1
+
+## The resource this runtime runs.
+[resource]
+name = "Main"
+cycle_interval_ms = 100
+
+## The built-in web server.
+[runtime.web]
+enabled = true
+```
+
+A list of sections, such as `[[resource.tasks]]`, has the line above its first entry. These lines begin with `##` and
+come from the same descriptions as the hover; the other comments, which begin with `#`, are the example's own.

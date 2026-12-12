@@ -6,6 +6,8 @@
 //! configuration warnings are read from its text that this store keeps, and so is the runtime's
 //! refusal of an open `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml`.
 
+#[cfg(test)]
+mod comments;
 mod completion;
 mod describe;
 mod hover_text;
@@ -44,6 +46,10 @@ struct ConfigFile {
     schema: LazyLock<Value>,
     /// The file's page of the configuration reference.
     reference: &'static str,
+    /// What the file is, as the first line of an example's file says it after the file's name
+    /// (specification 25 §12.5).
+    #[cfg_attr(not(test), allow(dead_code))]
+    summary: &'static str,
     /// For a table whose keys the file's schema leaves open, and which another setting of the
     /// document describes, or a key inside it: how many of the key's names reach that table, all
     /// of them for the table itself, and the table's schema. In `io.toml`, a driver's `params`,
@@ -72,6 +78,7 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::config::runtime_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/",
+        summary: "the runtime's settings",
         settings_below: no_settings_below,
         check: Some(RuntimeCheck {
             code: "config.runtime",
@@ -83,6 +90,7 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::config::io_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/io-toml/",
+        summary: "the project's I/O drivers and the safe values of its outputs",
         settings_below: io_drivers::settings_below,
         check: Some(RuntimeCheck {
             code: "config.io",
@@ -96,6 +104,7 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/simulation-toml/"
         ),
+        summary: "the simulated plants, their wiring and timed faults",
         settings_below: no_settings_below,
         check: None,
     },
@@ -104,6 +113,7 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::ads::ads_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/ads-toml/",
+        summary: "the Beckhoff ADS client's connections",
         settings_below: no_settings_below,
         check: Some(RuntimeCheck {
             code: "config.ads",
@@ -117,6 +127,7 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/opcua-client-toml/"
         ),
+        summary: "the OPC UA client's connections",
         settings_below: no_settings_below,
         check: Some(RuntimeCheck {
             code: "config.opcua_client",
@@ -128,6 +139,7 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::config::fleet_manifest::fleet_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/fleet-toml/",
+        summary: "the runtimes that this fleet root manages",
         settings_below: no_settings_below,
         check: None,
     },
@@ -136,6 +148,7 @@ static FILES: [ConfigFile; 8] = [
         schema: LazyLock::new(trust_runtime::native::rust_pous::trust_toml_schema),
         reference:
             "https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/",
+        summary: "the project's Rust settings",
         settings_below: no_settings_below,
         check: None,
     },
@@ -146,6 +159,7 @@ static FILES: [ConfigFile; 8] = [
             "https://johannespettersson80.github.io/trust-platform/",
             "reference/config/trust-lsp-toml/"
         ),
+        summary: "the project's libraries, dependencies and editor settings",
         settings_below: no_settings_below,
         check: None,
     },

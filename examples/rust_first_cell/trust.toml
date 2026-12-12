@@ -1,20 +1,26 @@
+## trust.toml: the project's Rust settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/trust-toml/
 # The cell's configuration (specification 48 §14.2): truST writes it into
 # src/generated/trust/configuration.st, which the build runs.
+## Where the project's Rust crate lies.
 [rust]
 crate = "."
 
+## The resource of a Rust-first project (`[rust] crate = "."`).
 [resource]
 name = "CellRes"
 
+## The tasks of a Rust-first project's resource.
 [tasks.CellTask]
 interval = "10ms"
 priority = 1
 
+## The program instances of a Rust-first project's resource.
 [programs.Cell]
 type = "PRESS_CELL"
 task = "CellTask"
 
 # The fixture's button, sensors, valves and lamp.
+## The I/O of a Rust-first project.
 [bindings]
 "Cell.start" = "%IX0.0"
 "Cell.part_present" = "%IX0.1"

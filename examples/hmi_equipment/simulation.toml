@@ -1,3 +1,5 @@
+## simulation.toml: the simulated plants, their wiring and timed faults. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/simulation-toml/
+## How the simulation runs.
 [simulation]
 enabled = true
 seed = 20261002
@@ -8,6 +10,7 @@ plant_trace_capacity = 2000
 
 # Tank T-101: a gravity-drained tank of 0.2 m² with an outlet of c = 0.02 m^(5/2)/s. Input: the
 # inflow in m³/s; output: the level in m. It starts at rest at 1.5 m with its holding inflow c·√h.
+## The simulated plants.
 [[plants]]
 id = "tank-t101"
 model = "gravity_tank"
@@ -16,6 +19,7 @@ feedback_targets = ["%IL0"]
 initial_state = [1.5]
 initial_input = [0.0245]
 
+## The parameters of the plant's model.
 [plants.parameters]
 area_m2 = 0.2
 outflow_coefficient_m2_sqrt_m_per_s = 0.02

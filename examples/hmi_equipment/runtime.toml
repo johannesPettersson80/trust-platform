@@ -1,30 +1,39 @@
+## runtime.toml: the runtime's settings. Reference: https://johannespettersson80.github.io/trust-platform/reference/config/runtime-toml/
+## Identifies the file format of this `runtime.toml`.
 [bundle]
 version = 1
 
+## The resource this runtime runs.
 [resource]
 name = "Cpu"
 cycle_interval_ms = 100
 
+## How tools such as `trust-runtime ctl` and the VS Code extension reach this runtime.
 [runtime.control]
 mode = "production"
 debug_enabled = false
 
+## How much the runtime writes to its log.
 [runtime.log]
 level = "info"
 
+## How the values of `RETAIN` variables are kept across a restart or a power loss.
 [runtime.retain]
 mode = "file"
 path = "retain.bin"
 save_interval_ms = 1000
 
+## Supervises the scan time and acts when a scan takes too long or hangs.
 [runtime.watchdog]
 enabled = false
 timeout_ms = 5000
 action = "halt"
 
+## What the runtime does when the program faults.
 [runtime.fault]
 policy = "halt"
 
+## The built-in web server.
 [runtime.web]
 enabled = true
 listen = "127.0.0.1:8080"
@@ -33,9 +42,11 @@ tls = false
 
 # The runtime display's users and what they may change (specification 39, §12). The demo
 # passwords equal the names; replace them with `trust-runtime hmi-password` before real use.
+## Users, sessions and the write policy of the runtime HMI at `/hmi`.
 [runtime.web.hmi]
 idle_minutes = 15
 
+## The users who may log in to the runtime HMI.
 [[runtime.web.hmi.user]]
 name = "operator"
 role = "operator"
@@ -52,6 +63,7 @@ password = "pbkdf2-sha256:600000:873e36ejrtKwjB9IofRyiA:sdVsEMdpyBQ00M52cd2-jB-E
 
 # LIC-101 is ordinary code around Control.PID: its panel writes the loop's variables, so the
 # operator's mode, setpoint and manual output have write rules, as Create PLC code adds them.
+## The write policy of the runtime HMI.
 [[runtime.web.hmi.write]]
 path = "Main.LIC101_Manual"
 role = "operator"

@@ -34,8 +34,9 @@ fn the_lists_of_connections_and_points_say_what_they_hold() {
         hover(&["connections"]),
         shows(&[
             "**`connections`** · list of sections · optional",
-            "The TwinCAT systems that the runtime connects to, one entry for each, with the \
-             variables that it reads or writes there. A file without connections binds nothing.",
+            "The TwinCAT systems that the runtime connects to, one entry for each. Each gives the \
+             variables that the runtime reads or writes there. A file without connections binds \
+             nothing.",
             "**Settings of each entry**",
             "- **`ams_port`** · whole number: The AMS port of the ADS server on the TwinCAT \
              system: `851` is its first PLC runtime, `852` and up the next ones, `301` its I/O and \
@@ -53,7 +54,7 @@ fn the_lists_of_connections_and_points_say_what_they_hold() {
             "- **`name`** · text · required: The connection's name, unique in the file, by which \
              the runtime's status and messages name it.",
             "- **`points`** · list of sections · required: The TwinCAT variables that the \
-             connection reads or writes, each bound to a global variable of the program.",
+             connection reads or writes: each is bound to a global variable of the program.",
             "- **`target_net_id`** · text · required: The AMS Net ID of the TwinCAT system: six \
              numbers from 0 to 255 joined by dots, without leading zeros, such as \
              `5.23.91.12.1.1`.",
@@ -64,7 +65,7 @@ fn the_lists_of_connections_and_points_say_what_they_hold() {
         hover(&["connections", "points"]),
         shows(&[
             "**`connections[].points`** · list of sections · required",
-            "The TwinCAT variables that the connection reads or writes, each bound to a global \
+            "The TwinCAT variables that the connection reads or writes: each is bound to a global \
              variable of the program. A connection has at least one.",
             "**Settings of each entry**",
             "- **`access`** · text: `\"read\"`, `\"write\"` or `\"read_write\"`. Default: \
