@@ -507,6 +507,7 @@ worker_tick_interval_ms = 20
 
 #[test]
 fn ads_sidecar_renderer_emits_parseable_connections_table() {
+    let project = ApplyProject::new("ads-sidecar-new");
     let params = normalized_params(&request(
         "ads",
         CommApplyAction::Validate,
@@ -514,7 +515,11 @@ fn ads_sidecar_renderer_emits_parseable_connections_table() {
         true,
     ))
     .unwrap();
-    let text = render_ads_toml(connections_array(params.get("connections")).unwrap()).unwrap();
+    let text = sidecar_text::ads_toml(
+        &project.root.join("ads.toml"),
+        connections_array(params.get("connections")).unwrap(),
+    )
+    .unwrap();
     crate::ads::parse_ads_toml(&text).expect("rendered ADS sidecar");
     assert!(text.contains("[[connections]]"));
     assert!(text.contains("name = \"line1\""));
@@ -522,6 +527,7 @@ fn ads_sidecar_renderer_emits_parseable_connections_table() {
 
 #[test]
 fn opcua_sidecar_renderer_inherits_default_poll_interval() {
+    let project = ApplyProject::new("opcua-sidecar-default-poll");
     let params = normalized_params(&request(
         "opcua_client",
         CommApplyAction::Validate,
@@ -529,7 +535,8 @@ fn opcua_sidecar_renderer_inherits_default_poll_interval() {
         true,
     ))
     .unwrap();
-    let text = render_opcua_client_toml(
+    let text = sidecar_text::opcua_client_toml(
+        &project.root.join("opcua_client.toml"),
         connections_array(params.get("connections")).unwrap(),
         Some(333),
     )
@@ -540,6 +547,7 @@ fn opcua_sidecar_renderer_inherits_default_poll_interval() {
 
 #[test]
 fn opcua_sidecar_renderer_preserves_connection_specific_poll_interval() {
+    let project = ApplyProject::new("opcua-sidecar-own-poll");
     let connections = vec![toml::toml! {
         name = "line1"
         endpoint_url = "opc.tcp://127.0.0.1:4840/trust"
@@ -551,7 +559,12 @@ fn opcua_sidecar_renderer_preserves_connection_specific_poll_interval() {
         points = []
     }
     .into()];
-    let text = render_opcua_client_toml(&connections, Some(333)).unwrap();
+    let text = sidecar_text::opcua_client_toml(
+        &project.root.join("opcua_client.toml"),
+        &connections,
+        Some(333),
+    )
+    .unwrap();
     assert!(text.contains("poll_interval_ms = 777"));
     assert!(!text.contains("poll_interval_ms = 333"));
 }
