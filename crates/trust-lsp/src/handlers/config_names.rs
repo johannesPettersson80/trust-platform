@@ -327,12 +327,16 @@ fn names_nothing(paths: &ProgramPaths<'_>, rule: NameRule, full: &[PathStep<'_>]
         NameRule::Global | NameRule::PrefixedGlobal => {
             format!("The program declares no namespace `{first}`.")
         }
-        NameRule::InstanceVariable if full.len() == 1 => match declaring(paths, &first).as_slice() {
-            [instance] => {
-                format!("`{first}` leaves out its program instance: write `{instance}.{first}`.")
+        NameRule::InstanceVariable if full.len() == 1 => {
+            match declaring(paths, &first).as_slice() {
+                [instance] => {
+                    format!(
+                        "`{first}` leaves out its program instance: write `{instance}.{first}`."
+                    )
+                }
+                _ => capitalized(TAG_TAKES),
             }
-            _ => capitalized(TAG_TAKES),
-        },
+        }
         NameRule::InstanceVariable => format!("The program has no program instance `{first}`."),
         NameRule::Path | NameRule::Variable => {
             format!("The program declares no variable `{first}`.")
