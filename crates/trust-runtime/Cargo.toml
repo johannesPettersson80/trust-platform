@@ -201,6 +201,8 @@ full = [
     "dep:trust-plc-abi",
     "dep:trust-plc-lib",
     "dep:trust-plc-decl",
+    # The socket blocks' connections run on a network thread (specification 49 §10 item 1).
+    "dep:tokio",
     "dep:syn",
     "dep:proc-macro2",
     "dep:rustc-demangle",

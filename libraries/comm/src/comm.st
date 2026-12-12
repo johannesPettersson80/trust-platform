@@ -1,6 +1,6 @@
-(* The truST communication library (specification 42): the state of each link the runtime runs,
-   for the program and the HMI. The runtime fills a Link's outputs at the start of every scan
-   from the link its Name names. *)
+(* The truST communication library: the state of each link the runtime runs, for the program and
+   the HMI (specification 42), and the TCP connections a program runs itself (specification 49).
+   The runtime fills a Link's outputs at the start of every scan from the link its Name names. *)
 NAMESPACE Comm
 
 USING Alarm;
@@ -48,6 +48,91 @@ END_VAR
        one switched off on purpose does not. *)
     LinkFailed(Condition := NOT Connected AND State <> LinkState#Disabled, OnDelay := AlarmDelay,
         Message := CONCAT(Name, ' failed'), Priority := AlarmPriority#Medium);
+END_FUNCTION_BLOCK
+
+(* Why the latest attempt of a socket block failed (specification 49, §7). *)
+TYPE SocketError :
+(
+    None := 0,
+    NotAllowed := 1,
+    CannotResolve := 2,
+    Refused := 3,
+    NoAnswer := 4,
+    Unreachable := 5,
+    ClosedByPeer := 6,
+    ConnectionLost := 7,
+    PeerSilent := 8,
+    PortInUse := 9,
+    PortDenied := 10,
+    SendBusy := 11,
+    NotConnected := 12,
+    TxLengthTooLarge := 13,
+    DatagramTooLarge := 14,
+    Aborted := 15,
+    NoBuffer := 16,
+    NoFreeSocket := 17,
+    NoNetwork := 18,
+    Other := 19
+);
+END_TYPE
+
+(* A TCP connection to Host and Port, which the runtime runs between the scans (specification 49,
+   §4). While Enable is TRUE it connects, and connects again RetryTime after a failure. Before each
+   scan the program called the block in, the runtime puts the bytes that arrived into RxBuffer and
+   writes the outputs. A rising edge of Send sends the first TxLength bytes of TxBuffer, which must
+   keep them while Busy. *)
+FUNCTION_BLOCK TcpClient
+VAR_INPUT
+    Enable : BOOL;
+    Host : STRING[80];
+    Port : UINT;
+    Timeout : TIME := T#5s;
+    RetryTime : TIME := T#5s;
+    TxLength : UDINT;
+    Send : BOOL;
+END_VAR
+VAR_IN_OUT
+    RxBuffer : ARRAY[*] OF BYTE;
+    TxBuffer : ARRAY[*] OF BYTE;
+END_VAR
+VAR_OUTPUT
+    Connected : BOOL;
+    Received : UDINT;
+    Busy : BOOL;
+    Done : BOOL;
+    Error : BOOL;
+    ErrorID : SocketError := SocketError#None;
+    LastError : STRING[120];
+    State : LinkState := LinkState#Unknown;
+END_VAR
+VAR
+    (* What the runtime reads between the scans: how often the program called the block, and the
+       send requests its calls noted (§4 items 2 and 4). Each count goes back to 0 past its
+       largest value. *)
+    {attribute 'hide'}
+    Calls : UDINT;
+    {attribute 'hide'}
+    SendLast : BOOL;
+    {attribute 'hide'}
+    SendRequests : UDINT;
+    {attribute 'hide'}
+    SendLength : UDINT;
+END_VAR
+    IF Calls < UDINT#4294967295 THEN
+        Calls := Calls + 1;
+    ELSE
+        Calls := 0;
+    END_IF;
+    IF Send AND NOT SendLast THEN
+        IF SendRequests < UDINT#4294967295 THEN
+            SendRequests := SendRequests + 1;
+        ELSE
+            SendRequests := 0;
+        END_IF;
+        SendLength := TxLength;
+        Busy := TRUE;
+    END_IF;
+    SendLast := Send;
 END_FUNCTION_BLOCK
 
 END_NAMESPACE

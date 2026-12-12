@@ -35,6 +35,9 @@ pub struct RuntimeSettings {
     pub realtime: LinuxRtConfig,
     pub opcua: OpcUaSettings,
     pub simulation: SimulationSettings,
+    /// What the program's socket blocks may reach: `[runtime.sockets]`, or the lists a
+    /// `config.set` gave since (specification 49 §3 item 5).
+    pub sockets: trust_runtime_core::sockets::SocketAllowList,
     /// Whether the runtime published its endpoint file (spec 11, section 6.8.0a).
     pub control_endpoint_file: EndpointFileState,
     /// The address the web listener bound, once it is bound: with a configured port 0, the port
@@ -72,6 +75,7 @@ impl RuntimeSettings {
             realtime: LinuxRtConfig::default(),
             opcua: OpcUaSettings::default(),
             simulation,
+            sockets: trust_runtime_core::sockets::SocketAllowList::default(),
             control_endpoint_file: EndpointFileState::default(),
             web_bound_address: None,
             web_url: None,

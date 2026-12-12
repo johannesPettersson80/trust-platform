@@ -8,6 +8,7 @@ use toml_edit::{
 };
 
 use super::key_edit::{format_inline, toml_value};
+use super::table_set::{give_list_heading, list_heading};
 use crate::error::RuntimeError;
 
 /// The parameters of a driver to write, in the order in which they are written.
@@ -78,12 +79,12 @@ pub(crate) fn remove_io_driver(text: &str, place: usize) -> Result<String, Runti
             if place >= drivers.len() {
                 return Err(no_driver(place));
             }
-            let heading = (place == 0).then(|| file_heading(drivers)).flatten();
+            let heading = (place == 0).then(|| list_heading(drivers)).flatten();
             drivers.remove(place);
             if drivers.is_empty() {
                 drivers.push(driver_table(LAST_DRIVER, &[])?);
             }
-            give_heading(drivers, heading);
+            give_list_heading(drivers, 0, heading);
         }
         Form::List => {
             let drivers = list(io)?;
@@ -120,10 +121,10 @@ pub(crate) fn replace_io_drivers(
         Form::Single => set_single_driver(io, name, params)?,
         Form::Tables => {
             let drivers = tables(io)?;
-            let heading = file_heading(drivers);
+            let heading = list_heading(drivers);
             drivers.clear();
             drivers.push(driver_table(name, params)?);
-            give_heading(drivers, heading);
+            give_list_heading(drivers, 0, heading);
         }
         Form::List => replace_entries(list(io)?, driver_inline(name, params)?),
         Form::Empty => put_driver_tables(io, vec![driver_table(name, params)?]),
@@ -196,41 +197,6 @@ fn single_driver_entry(io: &mut Table) -> Table {
         entry.insert_formatted(&key, params);
     }
     entry
-}
-
-/// The comment before the first of `drivers` that is not its own: what stands above the last blank
-/// line in it, such as the file's heading above the first driver's comment. A driver's own comment
-/// goes with it; this one stays with the file.
-fn file_heading(drivers: &ArrayOfTables) -> Option<String> {
-    let prefix = drivers.get(0)?.decor().prefix()?.as_str()?;
-    let mut end = 0;
-    let mut offset = 0;
-    let mut text_seen = false;
-    for line in prefix.split_inclusive('\n') {
-        offset += line.len();
-        if !line.trim().is_empty() {
-            text_seen = true;
-        } else if text_seen {
-            end = offset;
-        }
-    }
-    (end > 0).then(|| prefix[..end].to_owned())
-}
-
-/// Puts `heading`, the file's heading of [`file_heading`], before the first of `drivers`, above its
-/// own comment.
-fn give_heading(drivers: &mut ArrayOfTables, heading: Option<String>) {
-    let (Some(heading), Some(first)) = (heading, drivers.get_mut(0)) else {
-        return;
-    };
-    let own = first
-        .decor()
-        .prefix()
-        .and_then(|prefix| prefix.as_str())
-        .unwrap_or_default()
-        .trim_start()
-        .to_owned();
-    first.decor_mut().set_prefix(format!("{heading}{own}"));
 }
 
 /// Writes `entries` as the `[[io.drivers]]` of `io`, in the place of what held its drivers, and

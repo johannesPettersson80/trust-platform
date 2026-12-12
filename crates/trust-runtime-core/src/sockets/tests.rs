@@ -449,3 +449,22 @@ fn a_listen_address_that_is_no_interface_is_refused() {
         "the address must be one of the computer's own; write the port alone to allow it on every interface"
     );
 }
+
+/// With the example's `10.0.1.0/24:102` and `10.0.1.255:2222`: 10.0.1.255 at 102 is that network's
+/// broadcast address, which no address entry names at 102, while an address entry names it at
+/// 2222. Catches a refusal that gives another reason than the one the address fails by, which its
+/// text would then misstate (§3 item 1, §7).
+#[test]
+fn a_refused_address_says_why() {
+    let list = example();
+    let check = |address, port| list.check_address(ip(address), port);
+    assert_eq!(check("10.0.1.7", 102), AddressCheck::Allowed);
+    assert_eq!(check("10.0.1.255", 2222), AddressCheck::Allowed);
+    assert_eq!(check("10.0.1.255", 102), AddressCheck::Broadcast);
+    assert_eq!(check("255.255.255.255", 102), AddressCheck::Broadcast);
+    assert_eq!(check("255.255.255.255", 7), AddressCheck::Broadcast);
+    assert_eq!(check("10.0.2.7", 102), AddressCheck::NotListed);
+    assert_eq!(check("10.0.1.7", 103), AddressCheck::NotListed);
+    assert_eq!(check("0.0.0.0", 102), AddressCheck::NoDestination);
+    assert_eq!(check("224.0.0.1", 102), AddressCheck::NoDestination);
+}

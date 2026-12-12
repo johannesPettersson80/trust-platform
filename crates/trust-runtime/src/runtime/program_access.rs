@@ -31,6 +31,11 @@ pub trait ProgramRead {
     /// The error of a place that holds no value, an instance.
     fn read_at(&self, at: &Located) -> Result<Value, RuntimeError>;
 
+    /// Copies the bytes at `offset` of area `area` (specification 44 §7.1) into `out`, as many as
+    /// `out` holds: a socket block's buffer, which no value describes (specification 49 §2 item
+    /// 5). False outside the area, and nothing copied.
+    fn read_bytes(&self, area: u8, offset: usize, out: &mut [u8]) -> bool;
+
     /// Where the variable, member or element `path` names lies (`Main.Pumps[2].Running`).
     ///
     /// # Errors
@@ -93,6 +98,11 @@ pub trait ProgramWrite: ProgramRead {
     ///
     /// The error of a value the place's type refuses.
     fn write_at(&mut self, at: &Located, value: &Value) -> Result<(), RuntimeError>;
+
+    /// Writes `data` at `offset` of area `area` (specification 44 §7.1): the bytes a socket block
+    /// received, into its buffer (specification 49 §2 item 5). False outside the area, and nothing
+    /// written.
+    fn write_bytes(&mut self, area: u8, offset: usize, data: &[u8]) -> bool;
 }
 
 impl ProgramRead for CompiledState {
@@ -102,6 +112,10 @@ impl ProgramRead for CompiledState {
 
     fn read_at(&self, at: &Located) -> Result<Value, RuntimeError> {
         read_place(self, at.place, at.type_index)
+    }
+
+    fn read_bytes(&self, area: u8, offset: usize, out: &mut [u8]) -> bool {
+        trust_runtime_core::native::memory::ProgramMemory::read_area(self, area, offset, out)
     }
 }
 
@@ -113,11 +127,19 @@ impl ProgramRead for dyn CompiledVariables + '_ {
     fn read_at(&self, at: &Located) -> Result<Value, RuntimeError> {
         self.read_located(at)
     }
+
+    fn read_bytes(&self, area: u8, offset: usize, out: &mut [u8]) -> bool {
+        self.read_area_bytes(area, offset, out)
+    }
 }
 
 impl ProgramWrite for dyn CompiledVariables + '_ {
     fn write_at(&mut self, at: &Located, value: &Value) -> Result<(), RuntimeError> {
         self.write_located(at, value)
+    }
+
+    fn write_bytes(&mut self, area: u8, offset: usize, data: &[u8]) -> bool {
+        self.write_area_bytes(area, offset, data)
     }
 }
 
@@ -133,11 +155,19 @@ impl ProgramRead for Access<'_> {
     fn read_at(&self, at: &Located) -> Result<Value, RuntimeError> {
         self.0.read_located(at)
     }
+
+    fn read_bytes(&self, area: u8, offset: usize, out: &mut [u8]) -> bool {
+        self.0.read_area_bytes(area, offset, out)
+    }
 }
 
 impl ProgramWrite for Access<'_> {
     fn write_at(&mut self, at: &Located, value: &Value) -> Result<(), RuntimeError> {
         self.0.write_located(at, value)
+    }
+
+    fn write_bytes(&mut self, area: u8, offset: usize, data: &[u8]) -> bool {
+        self.0.write_area_bytes(area, offset, data)
     }
 }
 
@@ -152,5 +182,9 @@ impl ProgramRead for View<'_> {
 
     fn read_at(&self, at: &Located) -> Result<Value, RuntimeError> {
         self.0.read_located(at)
+    }
+
+    fn read_bytes(&self, area: u8, offset: usize, out: &mut [u8]) -> bool {
+        self.0.read_area_bytes(area, offset, out)
     }
 }

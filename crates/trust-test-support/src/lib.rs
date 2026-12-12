@@ -140,6 +140,71 @@ pub fn held_loopback_port() -> HeldPort {
     HeldPort { socket, port }
 }
 
+/// Closes `stream` with a reset rather than the end of the stream, on every system, so that the
+/// peer's next read fails with "connection reset". Linux resets a connection whose socket closes
+/// with bytes it has not read, but not every system does.
+///
+/// # Panics
+///
+/// The operating system refuses a linger time of 0.
+pub fn reset_connection(stream: std::net::TcpStream) {
+    socket2::SockRef::from(&stream)
+        .set_linger(Some(std::time::Duration::ZERO))
+        .expect("a linger time of 0");
+    drop(stream);
+}
+
+/// A loopback TCP port whose listener answers no new connection ([`unanswered_loopback_port`]).
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub struct UnansweredPort {
+    _listener: socket2::Socket,
+    _waiting: Vec<std::net::TcpStream>,
+    port: u16,
+}
+
+#[cfg(target_os = "linux")]
+impl UnansweredPort {
+    /// The port.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+/// A loopback TCP port whose listener's queue of waiting connections is full, so that Linux drops
+/// each new attempt, which then fails only at its own timeout: an endpoint that does not answer.
+/// Linux only: Windows refuses an attempt that finds the queue full.
+///
+/// # Panics
+///
+/// The operating system gives no socket or no port, or the queue does not fill.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn unanswered_loopback_port() -> UnansweredPort {
+    let listener = loopback_socket();
+    // Linux keeps one more waiting connection than the backlog: here one.
+    listener.listen(0).expect("listen on the port");
+    let port = bound_port(&listener);
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut waiting = Vec::new();
+    while waiting.len() < 16 {
+        match std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250))
+        {
+            Ok(stream) => waiting.push(stream),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                return UnansweredPort {
+                    _listener: listener,
+                    _waiting: waiting,
+                    port,
+                };
+            }
+            Err(error) => panic!("fill the listener's queue: {error}"),
+        }
+    }
+    panic!("the listener's queue did not fill");
+}
+
 /// A TCP socket bound to a free loopback port.
 fn loopback_socket() -> socket2::Socket {
     let socket = socket2::Socket::new(

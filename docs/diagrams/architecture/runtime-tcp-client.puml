@@ -1,0 +1,69 @@
+@startuml runtime-tcp-client
+!theme plain
+allowmixing
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 55
+skinparam ranksep 40
+
+title truST Runtime: Comm.TcpClient (specification 49)
+
+package "Authoring Artifacts" as authoring #LightYellow {
+    artifact "runtime.toml\n[runtime.sockets] connect / listen" as runtimeToml
+    artifact "libraries/comm/src/comm.st\nComm.TcpClient: counts its calls\nand the rising edges of Send" as commSt
+}
+
+package "Compiled Program" as program #LightGreen {
+    component "Program's calls\nc(Enable, Host, Port, ..., RxBuffer, TxBuffer)" as calls
+    component "Block instance\ninputs, outputs, hidden counters,\nin-out references (spec 44 §7.3)" as instance
+}
+
+package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise {
+    component "SocketAllowList\ncheck_address / check_name (§3)" as allowList
+    component "client.rs\nlink state, send requests and refusals,\nwhen a block is written (§4)" as clientRules
+    component "buffer.rs\nchecks of an in-out reference (§2 item 5)" as bufferRules
+    component "cause.rs\nSocketError values and texts (§7)" as causes
+}
+
+package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
+    component "SocketSubsystem\nfinds the blocks in the image's tables,\nruns them after the inputs (scan thread)" as socketSubsystem
+    component "connection.rs\nConnection: shared state + Notify" as connection
+    component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken" as networkThread
+    component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
+}
+
+package "Resource Lifecycle" as lifecycle #MistyRose {
+    component "bundle_apply.rs\nset_socket_allow_list" as bundleApply
+    component "scheduler/stopping.rs\nclose_sockets on stop" as stopping
+    component "CompiledRuntime::restart_from\ncloses every connection" as restart
+    component "CompiledRuntime::apply_online_change_bytes\nthe blocks are found again" as onlineChange
+    component "HostedCompiledScan\nAfterInputs hook" as observer
+}
+
+cloud "Peer\n(PLC, device, server)" as peer #LightGray
+
+commSt --> instance : declares
+calls --> instance : inputs + counters
+runtimeToml --> bundleApply : parsed in RuntimeBundle
+bundleApply --> socketSubsystem : allow list,\nread by each attempt
+observer --> socketSubsystem : apply(program) each scan\n(none in a replay, spec 49 §11)
+socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only after a call)
+socketSubsystem --> clientRules : order / note / take_request / write
+socketSubsystem --> bufferRules : RxBuffer, TxBuffer
+clientRules --> causes
+socketSubsystem --> connection : open / send / receive / drop
+connection --> networkThread : spawns its task
+networkThread --> allowList : check before each attempt
+networkThread --> osErrors
+networkThread <--> peer : TCP
+stopping --> socketSubsystem : reset
+restart --> socketSubsystem : reset
+onlineChange --> socketSubsystem : program_changed
+
+note bottom of socketSubsystem
+  The scan never waits for the network (§10 item 1):
+  it hands orders and sends to the connection and
+  takes its events and received bytes under a mutex.
+end note
+@enduml
