@@ -97,6 +97,7 @@ fn test_bundle() -> trust_runtime::config::RuntimeBundle {
             ads_server: trust_runtime::ads::server::AdsServerRuntimeConfig::default(),
             opcua_client: trust_runtime::config::OpcUaClientRuntimeConfig::default(),
             opcua: trust_runtime::opcua::OpcUaRuntimeConfig::default(),
+            sockets: trust_runtime_core::sockets::SocketAllowList::default(),
             tasks: None,
         },
         io: trust_runtime::config::IoConfig {

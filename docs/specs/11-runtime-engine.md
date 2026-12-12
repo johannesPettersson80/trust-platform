@@ -8465,9 +8465,9 @@ Parameter-sensitive operations retain these boundaries:
   `control.mode`, `control.debug_enabled`, `web.auth`, `mesh.auth_token`,
   `mesh.role`, `mesh.zenohd_version`, `mesh.plugin_versions`,
   `runtime_cloud.profile`, `runtime_cloud.wan.allow_write`,
-  `runtime_cloud.links.transports`, `runtime.sockets.connect`, or
-  `runtime.sockets.listen` (what a program's blocks may reach, specification 49
-  §3). Other currently supported configuration keys require Engineer.
+  `runtime_cloud.links.transports`, `sockets.connect`, or `sockets.listen`
+  (what a program's blocks may reach, specification 49 §3). Other currently
+  supported configuration keys require Engineer.
 - Debug variable and I/O write, force, and release operations require Engineer
   for every address class. Viewer and Operator requests are denied before any
   queued write or force state changes. Enabling the debug surface itself

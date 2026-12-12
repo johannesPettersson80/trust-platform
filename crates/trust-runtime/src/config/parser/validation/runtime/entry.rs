@@ -39,6 +39,7 @@ impl RuntimeToml {
             ads_server,
             opcua_client,
             opcua,
+            sockets: sockets_section,
         } = self.runtime;
         // `runtime.execution_backend` selects nothing: every runtime runs the compiled program
         // (specification 44 §15). A project that names the bytecode engine's `vm` or `native` still
@@ -96,6 +97,7 @@ impl RuntimeToml {
         let ads_server = parse_ads_server_section(ads_server)?;
         let opcua_client = parse_opcua_client_section(opcua_client)?;
         let opcua = parse_opcua_section(opcua)?;
+        let sockets = sockets::allow_list(sockets_section)?;
 
         Ok(RuntimeConfig {
             bundle_version,
@@ -154,6 +156,7 @@ impl RuntimeToml {
             ads_server,
             opcua_client,
             opcua,
+            sockets,
             tasks,
         })
     }

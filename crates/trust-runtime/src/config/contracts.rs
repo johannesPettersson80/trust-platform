@@ -55,6 +55,9 @@ pub struct RuntimeConfig {
     pub ads_server: AdsServerRuntimeConfig,
     pub opcua_client: OpcUaClientRuntimeConfig,
     pub opcua: OpcUaRuntimeConfig,
+    /// `[runtime.sockets]`: what the program's socket blocks may reach (specification 49 §3).
+    /// Empty, which allows nothing, when the project lists nothing.
+    pub sockets: trust_runtime_core::sockets::SocketAllowList,
     pub tasks: Option<Vec<TaskOverride>>,
 }
 
