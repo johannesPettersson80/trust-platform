@@ -12,6 +12,7 @@
 //! cycle trace records, it notes what it wrote, for the trace to keep (§11).
 
 mod connection;
+mod diagnosis;
 mod os_errors;
 mod tcp_options;
 #[cfg(test)]
@@ -19,7 +20,8 @@ mod tests;
 mod traffic;
 mod written;
 
-pub use self::traffic::{new_traffic, LinkView, SharedTraffic, TrafficStore};
+pub use self::diagnosis::diagnose_link;
+pub use self::traffic::{new_traffic, LinkTimes, LinkView, SharedTraffic, TrafficStore};
 pub(super) use self::written::Written;
 
 use std::sync::Arc;
@@ -590,6 +592,12 @@ impl Block {
             cause: self.client.last_cause(),
             detail,
             counts: self.history.counts(),
+            times: self.times.map(LinkTimes::of),
+            // The time it opened on the clock, as the computer's clock read it then.
+            open: self.history.open_connection().map(|(peer, since)| {
+                let ago_us = now.saturating_sub(since).saturating_mul(1_000);
+                (peer, utc_us().saturating_sub(ago_us))
+            }),
         }
     }
 
@@ -879,12 +887,13 @@ fn timing(times: Times) -> Timing {
 
 /// A link state's name and value in `Comm.LinkState` (specification 42 §3).
 fn state_of(state: LinkState) -> (&'static str, i64) {
-    match state {
-        LinkState::Connecting => ("Connecting", 1),
-        LinkState::Connected => ("Connected", 2),
-        LinkState::Failed => ("Failed", 4),
-        LinkState::Disabled => ("Disabled", 5),
-    }
+    let value = match state {
+        LinkState::Connecting => 1,
+        LinkState::Connected => 2,
+        LinkState::Failed => 4,
+        LinkState::Disabled => 5,
+    };
+    (state.name(), value)
 }
 
 /// The value `name`, `value` of the enumeration `type_name`.

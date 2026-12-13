@@ -356,6 +356,30 @@ connection did since the last scan, as the traffic does, and then stay until the
 again and they count from 0. The fleet topology gives them in the client's `live` payload
 (specification 11).
 
+When a link fails, `trust-runtime ctl diagnose` tests it step by step and names the cause in one
+sentence. It takes the host and port that the client's link shows, as the last scan left them, and
+gives a line per step: for a host name, the addresses it resolves to; the entry of
+`[runtime.sockets]` that allows each address, or the entry to add; the address of this computer
+that reaches it; a test connection to the port, which it closes at once; and the client's own
+connection, with its latest error and its counters. The steps up to the test connection end within
+the client's `Timeout` together, as an attempt does. The diagnosis makes no test connection to an
+address that the lists do not allow, nor while the client's own connection is open, since a device
+that serves one connection at a time could refuse it or drop the client's. The station of the
+example, its scale switched off:
+
+```text
+$ trust-runtime ctl diagnose tcp:Station.Scale
+list        ok        0 ms  allowed by "127.0.0.1:4001"
+route       ok        0 ms  127.0.0.1 from 127.0.0.1
+port        failed    0 ms  connection refused by 127.0.0.1:4001 (os error 111)
+connection  failed    0 ms  Failed · 127.0.0.1:4001, attempt 2, next in 1 s; connection refused by 127.0.0.1:4001 (os error 111); 1 connection, 4 failures, 742 B in, 162 B out
+Nothing listens on port 4001 of 127.0.0.1: the host refused the test connection in 0 ms.
+```
+
+The command ends with 1 when a step failed, so that a script can act on it. For a
+`Comm.TcpServer` it gives the `listen` entry, the port and the client, and tests nothing. Only the
+Engineer role diagnoses (`comm.diagnose`), since the test connection goes out on the network.
+
 A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
 a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
 `P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering
@@ -553,8 +577,8 @@ cargo test -p trust-runtime --lib link_subsystem
 the alarm; `comm_link_actions` switches a driver's link off and on, tests it and checks its
 counters, their reset and its response time against a simulated device; `comm_faceplates` checks the pair and the faceplate against the library; `comm_guide`
 compiles and runs every example of this guide; `tcp_client` runs the TCP client against servers
-the test starts (the exchange, the sends and their refusals, each cause, the retry, and this
-guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
+the test starts (the exchange, the sends and their refusals, each cause, the retry, `ctl
+diagnose`, and this guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
 (blocks sharing a port, a client turned away, each end of a client's connection, a port in use or
 not allowed, a changed address, an online change, and this guide's scanning example); the unit
 tests map every state of ADS and OPC UA client connections.

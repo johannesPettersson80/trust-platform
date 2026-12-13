@@ -31,6 +31,19 @@ pub enum LinkState {
     Failed,
 }
 
+impl LinkState {
+    /// Its name in `Comm.LinkState` (specification 42 §3).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Disabled => "Disabled",
+            Self::Connecting => "Connecting",
+            Self::Connected => "Connected",
+            Self::Failed => "Failed",
+        }
+    }
+}
+
 /// What the program's calls left in a block, read before a scan (§4 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {

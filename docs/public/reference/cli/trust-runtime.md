@@ -820,6 +820,10 @@ Important control subcommands:
   oldest first, a piece per line: its number, its time in UTC, its cycle, `in` or `out`, its length
   and its bytes in hexadecimal and as text, or an event's members; with `--pcapng`, saved as a
   pcapng file for Wireshark, by default `traffic-<UTC date and time>.pcapng`; Engineer)
+- `diagnose <link>` (a TCP or UDP block's link tested step by step: the name, the
+  `[runtime.sockets]` entry, the route, a test connection to the port and the block's own
+  connection, a line each, then the cause in one sentence; it ends with 1 when a step failed;
+  Engineer)
 - `device-get`, `device-set <device.toml>`, `device-reset` (a chip's own settings: name, network,
   control token, time server, trusted keys; they apply at the chip's next boot)
 - `shutdown [--exit]`

@@ -21,7 +21,7 @@ package "Compiled Program" as program #LightGreen {
 }
 
 package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise {
-    component "SocketAllowList\ncheck_address / check_name (§3)" as allowList
+    component "SocketAllowList\ncheck_address / check_name (§3);\nthe entry that allows an address,\na name or a port" as allowList
     component "client.rs\nlink state, send requests and refusals,\nwhen a block is written (§4)" as clientRules
     component "buffer.rs\nchecks of an in-out reference (§2 item 5)" as bufferRules
     component "cause.rs\nSocketError values and texts (§7)" as causes
@@ -30,6 +30,7 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "history/counts.rs\nthe link's counters: connections, failures,\nbytes each way and when they last went,\nfrom the program's start (§8 item 7)" as countRules
     component "traffic.rs\nwhat a block's traffic keeps: the newest\n64 KiB and 4,096 pieces; a part of 256\npieces and 4,096 bytes, after a piece (§8 item 3)" as trafficRules
     component "pcapng.rs\nrebuilds a block's traffic as IPv4/TCP\npackets between its connections' ends,\nthe events as packets and comments" as pcapngWriter
+    component "diagnose.rs\na link tested step by step: name, list,\nroute, port, connection, within Timeout;\nno test beside an open connection;\nthe cause in one sentence (§8 item 4)" as diagnoseRules
 }
 
 package "trust-runtime-core::native::reflect" as reflect #PaleTurquoise {
@@ -46,11 +47,13 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken; notes its\nevents and bytes in order, each with its\nUTC time and the scans' cycle" as networkThread
     component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\nand each block's LinkView as the scans\nlast showed it, stopped after a stop;\noutlives a stop, drops a block that is gone;\nkeeps the latest capture" as trafficStore
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
+    component "diagnosis.rs\nthe probe of a diagnosis: resolves a name\non a thread, finds the route by a UDP\nconnect that sends nothing, tests a port\nwith a connection closed at once" as networkProbe
     component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
 }
 
 package "Control Requests" as requests #Honeydew {
     component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic:\na part, or a pcapng capture and its parts;\nctl traffic [--pcapng]" as commTraffic
+    component "comm.diagnose (Engineer)\ntrust-runtime-services::sockets::diagnose:\nthe steps and the cause, through\nhost_ports.rs: the link's view and the\nruntime's [runtime.sockets] lists" as commDiagnose
     component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime, its counters and latest\nerror in live (spec 11 §6.8.1a)" as fleetTopology
 }
 
@@ -108,6 +111,13 @@ trafficStore --> trafficRules
 commTraffic --> trafficStore : part / pieces /\nkeep_capture / capture_part
 commTraffic --> pcapngWriter : write(link, pieces)
 fleetTopology --> trafficStore : link_views()
+commDiagnose --> trafficStore : link_view(link)
+commDiagnose --> networkProbe : diagnose_link(view, allow list)
+networkProbe --> diagnoseRules : diagnose(block, allow list, probe)
+diagnoseRules --> allowList : the entry that allows\nthe name, each address, the port
+diagnoseRules --> causes : the attempt's texts
+networkProbe --> osErrors
+networkProbe --> peer : one test connection,\nclosed at once
 devicesView --> fleetTopology : the runtime's endpoints
 scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
@@ -118,14 +128,16 @@ stopping --> socketSubsystem : reset
 restart --> socketSubsystem : reset
 onlineChange --> socketSubsystem : program_changed
 
-package "Clients of the traffic" as trafficClients #Lavender {
+package "Clients of the traffic and the diagnosis" as trafficClients #Lavender {
     component "trust_runtime_client::traffic\na part as rows (time, cycle, direction,\nlength, hex, text); a capture read\npart by part, CRC-32 and SHA-256 checked" as trafficClient
     component "ctl traffic [--pcapng]\nprints the rows, writes the capture" as ctlTraffic
+    component "trust_runtime_client::diagnose\nthe steps as lines in columns;\nctl diagnose prints them and the cause,\nends with 1 when a step failed" as diagnoseClient
     component "trust-lsp.devicesTraffic\ntrust_devices::canvas::traffic: read,\ncapture written by the server, name\n(spec 25 §5.15)" as devicesTraffic
 }
 ctlTraffic --> trafficClient
 devicesTraffic --> trafficClient
 trafficClient --> commTraffic : comm.traffic
+diagnoseClient --> commDiagnose : comm.diagnose
 
 note bottom of socketSubsystem
   The scan never waits for the network (§10 item 1):

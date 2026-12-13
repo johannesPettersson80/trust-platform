@@ -151,6 +151,13 @@ impl History {
             .map(|(host, port)| (host.as_str(), *port))
     }
 
+    /// The open connection: the address and port it reached, or a server's client, and since when
+    /// it is open, at the times the runtime gives (§8 item 4).
+    #[must_use]
+    pub fn open_connection(&self) -> Option<(SocketAddrV4, u64)> {
+        self.open.as_ref().map(|(ends, since)| (ends.peer, *since))
+    }
+
     /// Notes the block's order at `now` (§4 item 1), `carried` being what its connection carried
     /// so far: a close or a change of address closes the open connection with no cause, and the
     /// attempts after a change of address or `Enable` going TRUE are counted anew.

@@ -206,7 +206,8 @@ pub fn listening_on(local_host: &str, port: u16) -> String {
 }
 
 /// `port`, with the protocol a well-known port names after it (§7 item 1).
-fn port_named(port: u16) -> String {
+#[must_use]
+pub fn port_named(port: u16) -> String {
     match protocol(port) {
         Some(protocol) => format!("{port} ({protocol})"),
         None => format!("{port}"),

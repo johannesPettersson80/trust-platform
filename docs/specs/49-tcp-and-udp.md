@@ -629,13 +629,115 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - A `TcpServer` has no host to test. Its diagnosis gives the `listen` entry, whether the port
      is held, and its client, if it has one.
    - The diagnosis never touches the block's own connection.
+   - It tests the address that the block's link shows in Devices & Connections (specification 11
+     §6.8.1a), as the program's last scan left it, or the program's stop: a client's `Host` and
+     `Port`, or a server's `LocalHost` and `Port`, with the block's `Timeout` and `KeepAlive`. A
+     block switched off shows no address, and has step 5 alone.
+   - A client's steps 1 to 4 follow its attempt (§3 item 2, §4 item 1), and end, as it does,
+     within the block's `Timeout`, the four together:
+     - Step 1 runs for a `Host` that is a name, and only when the list could allow the name,
+       since an attempt resolves no other. It resolves the name to IPv4 addresses, as an attempt
+       does, and gives them in the order the name servers gave them.
+     - Step 2 gives the entry of `connect` that allows the address, or each address the name
+       resolved to, as `runtime.toml` writes it; for a name that did not resolve, the name entry
+       that allows it. For what it refuses, it gives the §7 text. Step 2 is left out for a name
+       that did not resolve and that no name entry allows, since only its addresses could be
+       checked.
+     - Steps 3 and 4 take the addresses the list allows, in that order, as an attempt tries them:
+       step 3 finds each one's route, and step 4 tests each one that has a route until one
+       accepts the test connection or `Timeout` has passed, which leaves the addresses after it
+       untested, as it ends an attempt. Step 3 asks the computer which of its own addresses it
+       would send from, which sends nothing on the network.
+     - While the block's own connection is open, steps 3 and 4 take the address it reached, and
+       step 4 makes no test connection: a device that serves one connection at a time could
+       refuse it, or drop the block's. Its result is then `not tested: the block's connection to
+       <peer> is open`, which does not fail.
+   - A client's results, with a well-known port's protocol after the port as §7 item 1 gives it.
+     A step that took several addresses gives each one's result, joined by `; `:
+     - `name`: `plc7.plant.local resolves to 10.0.1.7, 10.0.1.8`, or the §7 text of
+       `CannotResolve`, then after a colon the reason: the name servers' own, or `no IPv4
+       address` for a name that resolves to IPv6 addresses only.
+     - `list`: for an address, `allowed by "10.0.1.0/24:102"`; for a name that resolved, each
+       address, `10.0.1.7 allowed by "plc7.plant.local:102"`, or `10.0.1.8 in no entry`; for a
+       name that did not resolve, `allowed by "plc7.plant.local:102"`. A refusal is the §7 text
+       of `NotAllowed` that an attempt gives, which names the entry to add; for a name none of
+       whose addresses is allowed, it follows them.
+     - `route`: `10.0.1.7 from 10.0.1.2`, the local address, or `no network of this computer
+       reaches 10.0.1.7`, with the operating system's code.
+     - `port`: `10.0.1.7:102 (S7 communication) accepted the test connection`, or the §7 text
+       that an attempt gives for the same failure: `connection refused by …`, `no answer from …
+       within <Timeout>`, `no route to …` or `network unreachable for …`.
+     - `connection`: what the block's own connection is, then the counters. An open connection is
+       `open since <UTC> to <peer>`, then `last in <UTC>` and `last out <UTC>` once bytes went
+       that way, and `keep-alive <KeepAlive>`, or `no keep-alive` for `T#0s`, joined by `, `.
+       One that is not open is the link's state (§9) and its `Detail` joined by ` · ` (`Failed ·
+       10.0.1.7:4001, attempt 37, next in 4 s`), or `Disabled` for a block switched off, or `the
+       program stopped`; then its latest error, if it has one. The counters are `<n>
+       connections, <n> failures, <bytes> in, <bytes> out`, the words singular for 1, the bytes
+       in the units of `Detail` (§9). The parts are joined by `; `.
+   - A step fails when its result is not what a working link gives: a name that does not
+     resolve, a list that refuses every address, no route to any address, no address that
+     accepted the test connection, and a block's own connection that is not open, which includes
+     a block switched off and a stopped program's block. After a failed step 1, 2 or 3, the steps
+     that test the network do not run; step 5, which tests nothing, does.
+   - The cause is the first failed step's, in one sentence; `<n>` is how long the test
+     connection took and `<protocol>` the port's protocol in parentheses:
+     - `name`: `<Host> does not resolve: <the reason>.`, or `The name servers did not answer for
+       <Host> within <Timeout>.`
+     - `list`: `[runtime.sockets] connect does not allow <Host>:<Port>; add "<Host>:<Port>" to
+       it.`, `<address> is a broadcast address; name it in [runtime.sockets] connect.`, or
+       `<address> is no address to reach.`, as the §7 text that the step gives.
+     - `route`: `No network of this computer reaches <address>: check its cable or Wi-Fi, its
+       address and network mask, and its gateway.`
+     - `port`: `Nothing listens on port <port> <protocol> of <address>: the host refused the test
+       connection in <n> ms.`, `<address> did not answer on port <port> <protocol> within
+       <Timeout>: the host is off, its address is wrong, or a firewall drops the connection.`, or
+       `<address> cannot be reached: <the port step's result>.`, for the last address it took.
+     - `connection`: `The block is switched off.`, `The program is stopped.`, or `The port
+       accepts a test connection, but the block's own connection is not open: <its latest
+       error>.`, or without one `… is not open yet.`
+     - No failed step: `The link works: its connection to <peer> is open.`
+   - A server's steps are `list`, `port` and `connection`; it tests nothing on the network:
+     - `list`: `allowed by 2000` or `allowed by "192.168.10.5:2222"`, the entry of `listen` as
+       `runtime.toml` writes it, or the §7 text of `NotAllowed` that the block gives.
+     - `port`: `listening on port 2000 of every interface`, or `of 192.168.10.5`, while the link
+       is `Connecting` or `Connected`, which a server is only while its port listens (§9); or,
+       while it is `Failed`, its latest error, such as `port 2000 is in use`. It makes no test,
+       since a listener of its own would take the port from the block. A stopped program's
+       server has no `port` step, since the stop closed its port.
+     - `connection`: an open connection as a client's, `open since <UTC> to <its client>`, or
+       `waiting for a client`, which does not fail, then the counters.
+     - The cause is the first failed step's:
+       - `list`: `[runtime.sockets] listen does not allow port <Port>; add <Port> to it.` for an
+         empty `LocalHost`, `[runtime.sockets] listen does not allow <LocalHost>:<Port>; add
+         "<LocalHost>:<Port>" to it.` for an address, and for any other `LocalHost` the step's
+         §7 text as a sentence, its first letter a capital: `Not allowed: LocalHost 0.0.0.0 is
+         no address of this computer; leave LocalHost empty for every interface.`
+       - `port`: `The block cannot listen on port <port>: <its latest error>.`
+       - `connection`: `The block is switched off.` or `The program is stopped.`
+       - No failed step: `The server listens on port <port>; it serves <client>.`, or `The
+         server listens on port <port>; no client is connected.`
    - For example: "Nothing listens on port 102 (S7 communication) of 10.0.1.7: the host refused
      the test connection in 1 ms."
    - `comm.diagnose` answers `{"steps": [{"step": "name", "result": "...", "ok": true, "ms": <n>},
      ...], "cause": "..."}`, with those of the steps `name`, `list`, `route`, `port` and
-     `connection` that apply.
-   - `ctl diagnose` prints a step per line and the cause. It ends with 0 when no step failed and 1
-     otherwise.
+     `connection` that apply, `ms` in whole milliseconds. A name that no TCP or UDP block of the
+     program has as its link is refused: `no block for '<name>': no TCP or UDP block has this
+     link`.
+   - `ctl diagnose` prints a line per step, its name, `ok` or `failed`, its time and its result in
+     columns, then the cause. It ends with 0 when no step failed and 1 otherwise. It waits up to
+     3 minutes for the answer: the steps end within the block's `Timeout`, and an operating
+     system gives up a connection or a name well within that.
+
+     ```text
+     $ trust-runtime ctl diagnose tcp:Station.Scale
+     name        ok        3 ms  scale.plant.local resolves to 10.0.1.7
+     list        ok        0 ms  10.0.1.7 allowed by "10.0.1.0/24:4001"
+     route       ok        0 ms  10.0.1.7 from 10.0.1.2
+     port        failed    1 ms  connection refused by 10.0.1.7:4001 (os error 111)
+     connection  failed    0 ms  Failed · scale.plant.local:4001, attempt 37, next in 4 s; connection refused by scale.plant.local:4001 (os error 111); 0 connections, 37 failures, 0 B in, 0 B out
+     Nothing listens on port 4001 of 10.0.1.7: the host refused the test connection in 1 ms.
+     ```
 5. **Before the program runs:** the language server and `trust-runtime build` warn when the
    project's `runtime.toml` does not allow a block's address, naming the entry to add.
    - They check an address written as literals, in the block's call or in its instance's initial
@@ -848,8 +950,17 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        3);
      - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
        length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
-   - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
-     and makes no test connection to an address the list does not allow (§8 item 4);
+   - **Diagnosis** (§8 item 4):
+     - it names a refusal, a missing answer and a missing entry at the right step, with the
+       results and the cause that item 4 words;
+     - it makes no test connection to an address the list does not allow, nor while the block's
+       own connection is open;
+     - of a name that resolves to two addresses, the first refusing, it tests both in order and
+       the second accepts, and once `Timeout` has passed it leaves the second untested; steps 1
+       to 4 end within `Timeout` together;
+     - a server's steps give its entry, its port and its client, and test nothing;
+     - `ctl diagnose` prints the steps and the cause and ends with 0 or 1, and a link that no
+       block has is refused;
    - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and
      not about one it allows (§8 item 5);
    - **Keep-alive:**

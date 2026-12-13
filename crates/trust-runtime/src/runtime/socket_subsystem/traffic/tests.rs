@@ -162,6 +162,8 @@ fn failing(path: &str) -> LinkView {
             failures: 2,
             ..Counts::default()
         },
+        times: None,
+        open: None,
     }
 }
 
