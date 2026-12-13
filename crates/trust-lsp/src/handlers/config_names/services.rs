@@ -111,8 +111,8 @@ fn variable(paths: &ProgramPaths<'_>, name: &ProgramName) -> Option<Variable> {
         .collect();
     let steps = parts
         .iter()
-        .map(|part| match (part.overlaid, part.named) {
-            (Some(overlaid), _) => Step::Overlaid(overlaid),
+        .map(|part| match (&part.overlaid, part.named) {
+            (Some(overlaid), _) => Step::Overlaid(overlaid.clone()),
             (None, Named::Element) => Step::Element,
             (None, _) => Step::Declared(part.declaration.file_id, part.declaration.range),
         })

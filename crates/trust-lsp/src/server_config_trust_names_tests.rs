@@ -310,10 +310,15 @@ fn refused_by_the_build(trust: &Url) -> Vec<String> {
 
 /// A program whose members share their storage: a `STRUCT OVERLAP` with members at the same
 /// relative address, of one type and of others, one at another address, two structures of one
-/// type at one address, and `BOOL`s at two bits of one byte and again at the first; and a union
-/// with two variants of one type, which do not share their storage (specification 02 §3.7).
+/// type at one address, `BOOL`s at two bits of one byte and again at the first, a `WORD` and a
+/// member of `Code`, a type that names `WORD`, at one address, two arrays of them at one address,
+/// and members of two subranges of `INT` with the same bounds and an `INT` at one address; and a
+/// union with two variants of one type, which do not share their storage (specification 02 §3.7).
 const SHARED_PROGRAM: &str = "\
 TYPE
+    Code : WORD;
+    Small : INT(0..10);
+    Tiny : INT(0..10);
     Pair : STRUCT
         x : INT;
         y : INT;
@@ -329,6 +334,13 @@ TYPE
         flag_a AT %X8.1 : BOOL;
         flag_b AT %X8.2 : BOOL;
         flag_c AT %X8.1 : BOOL;
+        code_a AT %B10 : Code;
+        code_b AT %B10 : WORD;
+        codes_a AT %B12 : ARRAY[0..1] OF Code;
+        codes_b AT %B12 : ARRAY[0..1] OF WORD;
+        small_a AT %B16 : Small;
+        small_b AT %B16 : Tiny;
+        level AT %B16 : INT;
     END_STRUCT;
     Cell : UNION
         count : INT;
@@ -356,23 +368,31 @@ END_CONFIGURATION
 /// Two services in dotted keys: `recipe`, named first by its heartbeat, writes after `dosing` in
 /// the file, so the build reads `recipe`'s writes first. `dosing` writes again what `recipe`
 /// writes: the same variable, an overlap's member at the same relative address and of the same
-/// type, the same member of the overlap's other structure at that address, and the `BOOL` at the
-/// same bit; and it writes the union's other variant, a variable of its own.
+/// type, the same member of the overlap's other structure at that address, the `BOOL` at the
+/// same bit, the `WORD` at the address of the member of `Code`, the element of the array of
+/// `WORD`s that the array of `Code`s holds at the same index, and the member of the subrange `Tiny`
+/// at the address of the member of `Small`, a subrange of the same bounds; and it writes the
+/// union's other variant, a variable of its own, and `recipe` writes `level`, an `INT` there, as
+/// another variable than `Small`'s member.
 const SHARED_TRUST: &str = "\
 services.recipe.heartbeat = \"500ms\"
-services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\"]
-services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\"]
+services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\"]
+services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \"Main.frame.small_a\", \"Main.frame.level\"]
 ";
 
 /// Specification 25 §12.6 with specification 48 RU-63: the services are read in the order in which
 /// the file first names each, so `dosing`'s texts are the later ones, though the file writes them
 /// first; and two members of a `STRUCT OVERLAP` at the same relative address that are of one type
-/// are one variable, as is the same member below two structures of one type there. Members of
-/// other types, at other addresses or at other bits are other variables, and so are a union's
-/// variants (specification 02 §3.7). The underlines are exactly what the build's check refuses.
-/// Catches `recipe`'s texts underlined, as the file's text order would underline them, a member
-/// that shares another's storage taken for another variable, and a union's variant taken for its
-/// other variant.
+/// are one variable, as is the same member below two structures of one type there; a type that
+/// names another type is that type, as the build keeps it, within an array too, and two subranges
+/// of one base with the same bounds are one type. Members of other types, a subrange's and its
+/// base's among them, at other addresses or at other bits are other variables, and so are a
+/// union's variants (specification 02 §3.7). The underlines are exactly what the build's check
+/// refuses. Catches `recipe`'s texts underlined, as the file's text order would underline them, a
+/// member that shares another's storage taken for another variable, a member of a type that names
+/// `WORD` taken for another variable than a `WORD` there, in an array too, a subrange's member
+/// told apart from another's by its name or taken for its base's, and a union's variant taken for
+/// its other variant.
 #[tokio::test]
 async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_variable() {
     let server = StLanguageServer::new(test_client());
@@ -402,6 +422,9 @@ async fn writes_are_read_in_the_order_of_the_services_and_shared_storage_is_one_
             again("Main.frame.word_b", "Main.frame.word_a"),
             again("Main.frame.pair_b.x", "Main.frame.pair_a.x"),
             again("Main.frame.flag_c", "Main.frame.flag_a"),
+            again("Main.frame.code_b", "Main.frame.code_a"),
+            again("Main.frame.codes_b[1]", "Main.frame.codes_a[1]"),
+            again("Main.frame.small_b", "Main.frame.small_a"),
         ]
     );
     let told: Vec<String> = underlined

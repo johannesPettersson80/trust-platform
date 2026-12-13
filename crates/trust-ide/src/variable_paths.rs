@@ -77,12 +77,29 @@ pub struct PathPart {
 /// structure, which the other members share: two members of one structure at the same first bit
 /// and of the same type are one value, as the runtime keeps a value by its place and its type
 /// (specification 02 §3.6; specification 44 §5.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Overlaid {
     /// Its first bit in its structure's backing.
     pub first_bit: u128,
-    /// Its type, as its declaration writes it.
-    pub type_id: TypeId,
+    /// Its type, as the build tells types apart.
+    pub storage: Storage,
+}
+
+/// The deepest nesting of arrays that [`Storage`] follows, deeper than any type that a program
+/// declares.
+const STORAGE_DEPTH: u8 = 8;
+
+/// A type as the build tells types apart, which keeps one type for each layout and meaning
+/// (trust-runtime's native `Types::intern`; specification 44 §5.8): a type that names another
+/// type, `Code` of `TYPE Code : WORD; END_TYPE`, is that type, and an array is its element's type
+/// and its bounds. The symbol table already keeps one type for each subrange of a base and bounds,
+/// whatever its name, as the build does.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Storage {
+    /// An array: its element's type, told apart so too, and its bounds.
+    Array(Box<Storage>, Vec<(i64, i64)>),
+    /// Every other type: itself.
+    Type(TypeId),
 }
 
 impl PathPart {
@@ -361,7 +378,7 @@ impl<'db> ProgramPaths<'db> {
                         .and_then(|address| relative_address_bit_interval(address, 0))
                         .map(|(first_bit, _)| Overlaid {
                             first_bit,
-                            type_id: field.type_id,
+                            storage: self.storage(field.type_id, 0),
                         });
                     (field.name.clone(), field.type_id, overlaid)
                 })?,
@@ -384,6 +401,22 @@ impl<'db> ProgramPaths<'db> {
             ..PathPart::new(Named::Member, declaration.clone())
         };
         Some((self.of_type(member_type, declaration), part))
+    }
+
+    /// The type `ty` as the build tells types apart ([`Storage`]). `depth` counts the arrays that
+    /// it lies within, which a type that holds itself cannot make endless.
+    fn storage(&self, ty: TypeId, depth: u8) -> Storage {
+        let ty = self.symbols.resolve_alias_type(ty);
+        match self.symbols.type_by_id(ty) {
+            Some(Type::Array {
+                element,
+                dimensions,
+            }) if depth < STORAGE_DEPTH => Storage::Array(
+                Box::new(self.storage(*element, depth + 1)),
+                dimensions.clone(),
+            ),
+            _ => Storage::Type(ty),
+        }
     }
 
     /// Where a variable of type `ty` declared at `declaration` leaves the path: below an instance

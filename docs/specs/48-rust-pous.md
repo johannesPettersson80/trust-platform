@@ -1385,8 +1385,12 @@ that is not elementary, and a variable that a service gives twice or that two se
 variable has one service that writes it, naming the service and the path. Two paths give one
 variable where they reach the same place with the same type: the same variable, member or element,
 and also two members of a `STRUCT OVERLAP` at the same relative address, of one type, which share
-their storage (specification 02 §3.6), and the same member or element below two such members; a
-union's variants are variables of their own (§3.7). The services are read in the order in which
+their storage (specification 02 §3.6), and the same member or element below two such members. The
+build keeps one type for each layout and meaning (specification 44 §5.8): a type that names another
+type, `Code` of `TYPE Code : WORD; END_TYPE`, is that type, also as an array's element type, and
+two subranges of one base with the same bounds are one type, whatever their names. So a member of
+`Code` and a `WORD` at one address are one variable, and a member of a subrange of `INT` and an
+`INT` there are two. A union's variants are variables of their own (§3.7). The services are read in the order in which
 `trust.toml` first names each, and each service's `writes` in its order; the signed
 image carries each service's `writes` (specification 44 §5.14), so that a chip holds a service to
 them as a computer does. A service without `writes` writes no variable but its heartbeat. A

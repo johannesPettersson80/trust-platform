@@ -3387,8 +3387,9 @@ that its easier to read them".)
       name two members of one `STRUCT OVERLAP` at the same relative address
       that are of the same type, which share their storage (specification 02
       §3.6), or the same member or element below two such members, as the
-      build tells variables apart by their place and their type
-      (specification 48 RU-63); a union's variants are variables of their own
+      build tells variables apart by their place and their type, one type for
+      each layout and meaning (specification 48 RU-63); a union's variants
+      are variables of their own
       (specification 02 §3.7). The services are read in the order in
       which the file first names each, by a heading or a key, and each
       `writes` in its order, as the build reads them: after

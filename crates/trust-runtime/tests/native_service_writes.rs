@@ -248,9 +248,14 @@ fn the_check_refuses_each_path_no_service_may_write_as_the_build_does() {
 
 /// A program whose members share their storage: a `STRUCT OVERLAP` with members at the same
 /// relative address, of one type and of others, one at another address, two structures of one
-/// type at one address, and `BOOL`s at two bits of one byte and again at the first; and a union
-/// with two variants of one type, which do not share their storage (specification 02 §3.7).
+/// type at one address, `BOOL`s at two bits of one byte and again at the first, a `WORD` and a
+/// member of `Code`, a type that names `WORD`, at one address, two arrays of them at one address,
+/// and members of two subranges of `INT` with the same bounds and an `INT` at one address; and a
+/// union with two variants of one type, which do not share their storage (specification 02 §3.7).
 const SHARED: &str = "TYPE
+    Code : WORD;
+    Small : INT(0..10);
+    Tiny : INT(0..10);
     Pair : STRUCT
         x : INT;
         y : INT;
@@ -266,6 +271,13 @@ const SHARED: &str = "TYPE
         flag_a AT %X8.1 : BOOL;
         flag_b AT %X8.2 : BOOL;
         flag_c AT %X8.1 : BOOL;
+        code_a AT %B10 : Code;
+        code_b AT %B10 : WORD;
+        codes_a AT %B12 : ARRAY[0..1] OF Code;
+        codes_b AT %B12 : ARRAY[0..1] OF WORD;
+        small_a AT %B16 : Small;
+        small_b AT %B16 : Tiny;
+        level AT %B16 : INT;
     END_STRUCT;
     Cell : UNION
         count : INT;
@@ -296,19 +308,23 @@ fn the_check_reads_the_services_in_their_order_and_shared_storage_as_one_variabl
     // each, so `recipe`, named first by its heartbeat, writes first though the file writes
     // `dosing`'s writes before its own; and two paths give one variable where they reach the same
     // place with the same type: two members of a STRUCT OVERLAP at one relative address, of one
-    // type, and the same member below two structures of one type there. Members of other types,
-    // at another address or another bit, are other variables, and so are a union's variants
-    // (specification 02 §3.7). Catches `recipe`'s writes refused, as the file's text order would
-    // refuse them, storage that two services share, and a union's variants taken for one.
+    // type, also where one is of a type that names the other's, in an array too, or where both are
+    // subranges of one base with the same bounds, and the same member below two structures of one
+    // type there. Members of other types, a subrange's and its base's among them, at another
+    // address or another bit, are other variables, and so are a union's variants (specification
+    // 02 §3.7). Catches `recipe`'s writes refused, as the file's text order would refuse them,
+    // storage that two services share, and a union's variants taken for one.
     let root = project_of(
         "service-writes-shared",
         "services.recipe.heartbeat = \"500ms\"\n\
          services.dosing.writes = [\"Main.target\", \"Main.frame.word_b\", \
-         \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\"]\n\
+         \"Main.frame.pair_b.x\", \"Main.frame.flag_c\", \"Main.cell.level\", \
+         \"Main.frame.code_b\", \"Main.frame.codes_b[1]\", \"Main.frame.small_b\"]\n\
          services.recipe.writes = [\"Main.target\", \"Main.frame.word_a\", \"Main.frame.low\", \
          \"Main.frame.whole\", \"Main.frame.word_c\", \"Main.frame.pair_a.x\", \
          \"Main.frame.pair_a.y\", \"Main.frame.flag_a\", \"Main.frame.flag_b\", \
-         \"Main.cell.count\"]\n",
+         \"Main.cell.count\", \"Main.frame.code_a\", \"Main.frame.codes_a[1]\", \
+         \"Main.frame.small_a\", \"Main.frame.level\"]\n",
         SHARED,
     );
     let Err(error) = check(&root) else {
@@ -323,6 +339,9 @@ fn the_check_reads_the_services_in_their_order_and_shared_storage_as_one_variabl
         ("Main.frame.word_b", "Main.frame.word_a"),
         ("Main.frame.pair_b.x", "Main.frame.pair_a.x"),
         ("Main.frame.flag_c", "Main.frame.flag_a"),
+        ("Main.frame.code_b", "Main.frame.code_a"),
+        ("Main.frame.codes_b[1]", "Main.frame.codes_a[1]"),
+        ("Main.frame.small_b", "Main.frame.small_a"),
     ];
     assert_eq!(named.len(), expected.len(), "{error}");
     for ((path, earlier), line) in expected.iter().zip(&named) {
