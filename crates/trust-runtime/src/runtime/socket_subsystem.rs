@@ -37,7 +37,7 @@ use trust_runtime_core::sockets::SocketAllowList;
 
 use crate::value::{format_user_value, Duration as PlcTime, EnumValue, Value};
 
-use self::connection::{AllowList, Connection, Listeners, Network, Timing};
+use self::connection::{AllowList, Connection, Last, Listeners, Network, Timing};
 use super::program_access::{Located, ProgramRead, ProgramWrite, Walk};
 
 /// The client block the runtime runs (§4).
@@ -406,14 +406,23 @@ impl Block {
     /// the block (§8 item 2): what the connection did since the last scan, which the close takes,
     /// then the history's last records.
     fn finish(mut self, now: u64) -> Vec<Record> {
-        let (last, carried) = self
+        let last = self
             .connection
             .take()
-            .map_or_else(Default::default, Connection::close);
-        for event in &last {
+            .map_or_else(Last::default, Connection::close);
+        self.note_last(&last, now);
+        self.history.finish(now, last.carried)
+    }
+
+    /// Notes at `now` what the block's connection did since the scan last took it: its events,
+    /// then the clients its port turned away (§5 item 1, §8 item 2).
+    fn note_last(&mut self, last: &Last, now: u64) {
+        for event in &last.events {
             self.history.note(event, now);
         }
-        self.history.finish(now, carried)
+        for ends in &last.turned_away {
+            self.history.turned_away(*ends, now);
+        }
     }
 
     /// Its link at `now` on `clock` (§9).
@@ -452,24 +461,27 @@ impl Block {
         let times = self.times(&*program);
         let order = self.client.order(&inputs);
         // The link notes what the connection did before the order, which may close or replace it,
-        // so that it records each connection with its own end and bytes (§8 item 2). A connection
-        // that the order ends gives them as it closes, so that none comes between. The block
-        // takes those events from a connection that it keeps only.
+        // so that it records each connection with its own end and bytes, and the clients a
+        // server's port turned away with that port (§5 item 1, §8 item 2). A connection that the
+        // order ends gives them as it closes, so that none comes between. The block takes those
+        // events from a connection that it keeps only.
         let kept = matches!(order, Order::Keep);
-        let (earlier, carried) = match self.connection.take() {
+        let last = match self.connection.take() {
             Some(connection) if kept => {
-                let earlier = connection.take_events();
-                let carried = connection.carried();
+                let last = Last {
+                    events: connection.take_events(),
+                    turned_away: connection.take_turned_away(),
+                    carried: connection.carried(),
+                };
                 self.connection = Some(connection);
-                (earlier, carried)
+                last
             }
             Some(connection) => connection.close(),
-            None => Default::default(),
+            None => Last::default(),
         };
-        for event in &earlier {
-            self.history.note(event, now);
-        }
-        self.history.order(&order, now, carried);
+        self.note_last(&last, now);
+        self.history.order(&order, now, last.carried);
+        let earlier = last.events;
         let mut ports_changed = self.serves && !kept;
         match order {
             Order::Keep => {}

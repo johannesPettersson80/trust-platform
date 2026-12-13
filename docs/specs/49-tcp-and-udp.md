@@ -479,11 +479,14 @@ to trace a block's communication in the runtime, always, for every block, on eve
      that keeps failing, or a client that knocks all night, leaves some thirty events of a kind,
      not thousands. The other events of the store, faults included, keep their room.
    - When the program stops or restarts, or an online change removes the block, the link records
-     at once what its connection did since the last scan, the last event of each kind that it
-     counted, with its `repeats`, and then `closed` for a connection still open, so nothing is
-     lost: a connection that opened, or that the peer ended, after the last scan is recorded as
-     it was. The runtime takes those events in the same step in which it closes the connection,
-     here and when the program closes it or changes its address, so that none comes between.
+     at once what its connection did since the last scan, and for a server the clients its port
+     turned away since then (§5 item 1), the last event of each kind that it counted, with its
+     `repeats`, and then `closed` for a connection still open, so nothing is lost: a connection
+     that opened, or that the peer ended, after the last scan is recorded as it was. The runtime
+     takes those events in the same step in which it closes the connection, here and when the
+     program closes it or changes its address, so that none comes between. A server that the
+     program switches off or moves records the clients turned away from its old port before its
+     `closed`.
    - For example, a peer that goes away for a night leaves `closed` (`PeerSilent`), `failed`
      (`NoAnswer`) and, in the morning, `connected` with the night's `attempts` and `down_ms`.
    - Each event has the members `link`, `event`, `local`, `peer`, `error` (the `ErrorID` name),

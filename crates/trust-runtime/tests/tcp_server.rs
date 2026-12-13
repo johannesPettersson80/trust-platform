@@ -7,6 +7,8 @@
 
 #[path = "tcp_server/config_set.rs"]
 mod config_set;
+#[path = "tcp_server/last_records.rs"]
+mod last_records;
 #[path = "support/runtime_process.rs"]
 mod runtime_process;
 
@@ -74,7 +76,7 @@ const S2_CALL: &str =
 struct Plc {
     harness: TestHarness,
     debug: DebugControl,
-    /// The links' records the scans took so far, oldest first.
+    /// The links' records taken so far, oldest first.
     events: Vec<Record>,
 }
 
@@ -154,6 +156,12 @@ impl Plc {
             "the scan faulted: {:?}",
             result.errors
         );
+        self.take_events();
+    }
+
+    /// Takes what the links recorded since the last call: in the scans, and as the runtime closed
+    /// the connections outside a scan.
+    fn take_events(&mut self) {
         self.events.extend(
             self.debug
                 .drain_runtime_events()

@@ -122,6 +122,17 @@ pub(super) struct Connection {
     waiting: Option<Waiting>,
 }
 
+/// What a connection did since the scan last took it, as the runtime closes it (§8 item 2).
+#[derive(Default)]
+pub(super) struct Last {
+    /// What it did, in order.
+    pub(super) events: Vec<Event>,
+    /// For a server's first block: the clients its port turned away (§5 item 1).
+    pub(super) turned_away: Vec<Ends>,
+    /// The bytes it, or the last one, carried each way.
+    pub(super) carried: Carried,
+}
+
 /// A connection whose task has not started.
 struct Waiting {
     host: String,
@@ -317,14 +328,17 @@ impl Connection {
         std::mem::take(&mut self.shared.lock().turned_away)
     }
 
-    /// Closes the connection: what it did since [`Self::take_events`] was last called, in order,
-    /// and the bytes it, or the last one, carried each way. Both are taken in the same step as the
-    /// close, under one lock, so that nothing the connection does after the close counts (§8
-    /// item 2).
-    pub(super) fn close(self) -> (Vec<Event>, Carried) {
+    /// Closes the connection and gives what it did since the scan last took it. That is taken in
+    /// the same step as the close, under one lock, so that nothing the connection does after the
+    /// close counts (§8 item 2).
+    pub(super) fn close(self) -> Last {
         let mut state = self.shared.lock();
         state.closing = true;
-        let last = (std::mem::take(&mut state.events), state.carried);
+        let last = Last {
+            events: std::mem::take(&mut state.events),
+            turned_away: std::mem::take(&mut state.turned_away),
+            carried: state.carried,
+        };
         drop(state);
         last
     }
