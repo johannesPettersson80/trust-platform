@@ -213,6 +213,79 @@ given, the generated Rust crate for inspection. The target is a device from Devi
 (whose capabilities give its triple and kernel interface version, specification 34 COMPAT-02) or a
 triple of §4.4. Without `--target`, the build targets the computer it runs on.
 
+#### 4.1.1 WebAssembly output
+
+`trust-runtime build --project <dir> --target wasm` selects a portable controller.
+`--adapter oip` on that target selects the Open Industry Project controller interface v1.
+The project lock, source selection, vendor conversions and project resource check are shared
+with the native build. No WebAssembly build writes or signs a native image or installation
+record. Only the CPU targets of §4.4 can be installed on a truST device.
+
+Each successful build publishes one immutable generation below `build/wasm/portable` or
+`build/wasm/oip`, then replaces that folder's `build.json` with its report. The report
+identifies the adapter, generation, module, description and source map by their paths and
+SHA-256 digests. A failure leaves the previously published generation selected. The
+`--json` and `--ci` modes retain the build command's success and failure conventions.
+The portable pair is `program.wasm` and `program.trust.json`. The simulator takes
+`program.wasm` and `program.oip.json`. Only the local `program.map.json` maps statement
+identifiers to source files and positions. `--emit-source` keeps the generated Rust.
+The map also associates each configured program instance with its declared program
+type. An editor can resolve a single instance of a type or ask the engineer which
+instance to observe without guessing from a local variable's spelling.
+
+The linker targets `wasm32v1-none` directly. Each module has its own unshared 32-bit memory.
+The description binds the final bytes by SHA-256, records the source identity and compiler,
+and lists tasks in call order and variables at byte offsets in that memory. DWORD and larger
+scalars occupy their natural alignment. Values are little-endian. A packed BOOL names its
+byte and bit. A binding on a direct address uses the process image (§5.6), including the typed
+place's conversion for milliseconds. A variable of a program instance retains its qualified
+name and its declared input or output direction (IEC 61131-3 §6.6.5, Table 47). A global
+retains its bare name. A directly represented variable takes its direction from its address.
+An internal function block's pins remain visible to observers. They are arguments to a
+block call (IEC 61131-3 §6.6.3), so their parameter directions do not declare connections
+from a simulated part to the program.
+No pointer, stack frame or kernel context is a tag.
+
+The portable module ends with a custom section named `trust.layout`. Its payload is
+SHA-256 of the compact UTF-8 description with object keys sorted and `module` omitted.
+The host checks both digests before cold start. This catches accidental edits to either
+file. The digests do not authenticate the publisher. A reference host write must fit
+entirely in the input image, the marker image, or one declared unlocated input's
+`at` and `bytes` range. The host rejects empty and out-of-bounds ranges before writing.
+
+#### 4.1.2 Calling the controller
+
+The portable module imports nothing. It exports `memory` and these functions, returning
+32-bit integers. A new instance starts uninitialized. Lifecycle operations return zero on
+success, a positive fault code (Appendix A), or a negative invalid request. An invalid
+request leaves the state unchanged.
+
+| Export | Contract |
+|---|---|
+| `trust_interface()` | Interface version 1. |
+| `trust_data()` | Aligned start of this instance's storage. Both adapters expose this offset for the linker to resolve the final cell addresses. |
+| `trust_init()` | Once per instance, install starting values, fix references and run cold initialization. |
+| `trust_begin(now_ns: i64)` | Begin one cycle at a nonnegative, nondecreasing logical time. Freeze input and marker bindings. |
+| `trust_run_task(index: i32)` | Run this task once in the open cycle. An invalid index returns −2. A wrong lifecycle state or invalid time returns −1. |
+| `trust_end()` | Publish outputs and markers on success and close the cycle. |
+| `trust_fault_code()`, `trust_fault_stmt()`, `trust_fault_task()`, `trust_fault_entry()` | Read the latched code and location. An absent task or entry has all bits set. |
+
+Task calls execute their programs in configuration order and then the function blocks
+assigned independently (IEC 61131-3 §6.8.2, Table 62). Each call receives the declared
+interval and logical time. There is no due-time check in a selected task entry. At a fault
+the host discards the cycle, including every pending output. The fault is latched. Restart
+uses a fresh instance. This does not roll back internal statements that already ran.
+
+The [OIP interface](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/controller-module.md)
+exports `oip_interface() -> i32` (1), `oip_init()` and `oip_run_task(index: i32)`.
+One call is one complete cycle with the selected task. The imports are `oip.now_ns` for
+simulated nanoseconds and `oip.fault` for a terminal fault. Division by zero maps to 1,
+index out of bounds to 2, and other codes to 1000 plus the truST code. No host time,
+file system, network or WASI import is required. The OIP v1 limits are a 16 MiB file,
+64 MiB memory and 65,536 table entries. The simulator owns scheduling. Its first periodic
+release can be one interval later than truST's release at time zero. Report that difference
+without changing the PLC task scheduler or synthesizing a scan.
+
 ### 4.2 Determinism of the build
 
 **NX-07.** The same project, target and toolchain bundle produce the same image bytes, apart from

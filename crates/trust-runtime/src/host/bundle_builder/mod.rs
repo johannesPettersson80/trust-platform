@@ -15,6 +15,10 @@ include!("deps.rs");
 include!("identify.rs");
 include!("profile.rs");
 
+pub mod wasm;
+
+pub use wasm::{adapter_name, build_wasm, WasmArtifact, WasmBuildReport};
+
 #[cfg(test)]
 mod tests {
     //! The tests that build a project need the toolchain of specification 44 §4.6 at `TRUST_TOOLCHAIN`.

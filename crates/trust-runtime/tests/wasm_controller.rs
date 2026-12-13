@@ -1,0 +1,333 @@
+//! Host-driven execution of the actual linked bytes (specification 44 §4.1.1 and §4.1.2).
+//! These tests require the release toolchain including wasm32v1-none at TRUST_TOOLCHAIN.
+
+use serde_json::Value;
+use std::{fs, path::PathBuf};
+use trust_runtime::bundle_builder::{build_wasm, WasmBuildReport};
+use trust_runtime::native::wasm::{host::Controller, Adapter};
+use trust_runtime::native::Toolchain;
+
+struct Project(PathBuf);
+
+/// A part must be able to drive a declared program input even when it has no direct address.
+/// A normal local must not become an output just because it has a public name.
+#[test]
+fn program_directions_follow_the_declaration_for_every_instance() {
+    let project = Project::new(
+        r"
+PROGRAM Drive
+VAR_INPUT Start, Stop : BOOL; END_VAR
+VAR_OUTPUT Run : BOOL; END_VAR
+VAR previous : BOOL; Delay : TON; END_VAR
+previous := Run;
+Delay(IN := Start, PT := T#100ms);
+Run := Start AND NOT Stop;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM Left WITH Tick : Drive;
+PROGRAM Right WITH Tick : Drive;
+END_CONFIGURATION",
+    );
+    let build = project.build(Adapter::Oip);
+    let (_, manifest) = artifacts(&build);
+    let map: Value = serde_json::from_slice(&fs::read(build.source_map.path).unwrap()).unwrap();
+    assert_eq!(
+        map["instances"],
+        serde_json::json!([{"name":"Left","program":"Drive"},{"name":"Right","program":"Drive"}])
+    );
+    for instance in ["Left", "Right"] {
+        assert_eq!(tag(&manifest, &format!("{instance}.Start"))["dir"], "in");
+        assert_eq!(tag(&manifest, &format!("{instance}.Stop"))["dir"], "in");
+        assert_eq!(tag(&manifest, &format!("{instance}.Run"))["dir"], "out");
+        for name in ["previous", "Delay.IN", "Delay.Q"] {
+            assert!(tag(&manifest, &format!("{instance}.{name}"))
+                .get("dir")
+                .is_none());
+        }
+    }
+    let (module, mut portable) = artifacts(&project.build(Adapter::Portable));
+    let mut line = Controller::load(&module, &portable).unwrap();
+    let start = offset(&portable, "Left.Start");
+    let run = offset(&portable, "Left.Run");
+    for (address, value) in [
+        (0, &[1][..]),
+        (start, &[]),
+        (start, &[1, 1]),
+        (run, &[1]),
+        (usize::MAX, &[1]),
+        (offset(&portable, "Left.previous"), &[1]),
+        (offset(&portable, "Left.Delay.IN"), &[1]),
+    ] {
+        assert!(line.write(address, value).is_err());
+    }
+    line.write(start, &[1]).unwrap();
+    line.cycle(0, &[0]).unwrap();
+    assert_eq!(line.memory()[run], 1);
+    assert_eq!(line.memory()[offset(&portable, "Right.Run")], 0);
+    portable["variables"][0]["at"] = 0.into();
+    assert!(Controller::load(&module, &portable).is_err());
+}
+
+impl Project {
+    fn new(source: &str) -> Self {
+        let path = trust_test_support::unique_temp_path("wasm-controller");
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(path.join("src/Main.st"), source).unwrap();
+        Self(path)
+    }
+
+    fn conveyor() -> Self {
+        let project = Self::new(include_str!("../../../examples/conveyor/src/Main.st"));
+        fs::write(
+            project.0.join("src/Configuration.st"),
+            include_str!("../../../examples/conveyor/src/Configuration.st"),
+        )
+        .unwrap();
+        project
+    }
+
+    fn build(&self, adapter: Adapter) -> WasmBuildReport {
+        build_wasm(&self.0, &[], &Toolchain::find().unwrap(), adapter, false).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn artifacts(build: &WasmBuildReport) -> (Vec<u8>, Value) {
+    let bytes = fs::read(&build.module.path).unwrap();
+    let manifest = serde_json::from_slice(&fs::read(&build.description.path).unwrap()).unwrap();
+    (bytes, manifest)
+}
+
+fn tag<'a>(manifest: &'a Value, name: &str) -> &'a Value {
+    manifest["variables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == name)
+        .unwrap_or_else(|| panic!("missing {name} in {manifest}"))
+}
+
+fn offset(manifest: &Value, name: &str) -> usize {
+    usize::try_from(tag(manifest, name)["at"].as_u64().unwrap()).unwrap()
+}
+
+/// A body call without I/O sampling or publication cannot stop the moving belt.
+/// At scan 20 speed reaches 100. Scan 21 increments the count and resets speed.
+#[test]
+fn conveyor_round_trip_samples_the_stop_bit_and_commits_the_typed_outputs() {
+    let project = Project::conveyor();
+    fs::write(project.0.join("program.tpi"), b"native").unwrap();
+    let build = project.build(Adapter::Portable);
+    let (bytes, manifest) = artifacts(&build);
+    assert_eq!(manifest["tasks"][0]["intervalNs"], 50_000_000);
+    assert_eq!(tag(&manifest, "P1.e_stop")["address"], "%IX0.0");
+    assert_eq!(tag(&manifest, "P1.running")["bit"], 0);
+    let stop = offset(&manifest, "P1.e_stop");
+    let running = offset(&manifest, "P1.running");
+    let speed = offset(&manifest, "P1.conveyor_speed");
+    let count = offset(&manifest, "P1.part_count");
+    let mut belt = Controller::load(&bytes, &manifest).unwrap();
+    let idle = Controller::load(&bytes, &manifest).unwrap();
+    for index in 0..21 {
+        belt.cycle(index * 50_000_000, &[0]).unwrap();
+        let wanted = if index == 20 { 0 } else { (index + 1) * 5 };
+        assert_eq!(belt.memory()[speed], u8::try_from(wanted).unwrap());
+        assert_eq!(belt.memory()[running] & 1, 1);
+        assert_eq!(belt.memory()[count], u8::from(index == 20));
+    }
+    assert_eq!(idle.memory()[count], 0);
+    belt.cycle(1_050_000_000, &[0]).unwrap();
+    assert_eq!(belt.memory()[speed], 5);
+    belt.write(stop, &[1]).unwrap();
+    belt.cycle(1_100_000_000, &[0]).unwrap();
+    assert_eq!(belt.memory()[speed..speed + 2], [0, 0]);
+    assert_eq!(belt.memory()[running] & 1, 0);
+    assert_eq!(belt.memory()[count], 1);
+    assert_eq!(fs::read(project.0.join("program.tpi")).unwrap(), b"native");
+    assert!(!project.0.join("deployment-record.bin").exists());
+    let rebuilt = Project::conveyor().build(Adapter::Portable);
+    assert_eq!(build.generation, rebuilt.generation);
+}
+
+/// Two requests at zero must run twice. No task is due inside the controller.
+/// An invalid index or backwards clock must not run even the first task in the request.
+#[test]
+fn selected_tasks_run_exactly_once_per_call_in_host_order() {
+    let project = Project::new(
+        r"
+PROGRAM Count
+VAR n : INT := 17; END_VAR
+n := n + 1;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);
+TASK Slow(INTERVAL := T#20ms, PRIORITY := 2);
+PROGRAM A WITH Fast : Count;
+PROGRAM B WITH Slow : Count;
+END_CONFIGURATION",
+    );
+    let (bytes, mut description) = artifacts(&project.build(Adapter::Portable));
+    let mut controller = Controller::load(&bytes, &description).unwrap();
+    let a = offset(&description, "A.n");
+    let b = offset(&description, "B.n");
+    controller.cycle(0, &[1, 1]).unwrap();
+    assert_eq!((controller.memory()[a], controller.memory()[b]), (17, 19));
+    controller.cycle(100_000_000, &[0]).unwrap();
+    assert!(controller.cycle(110_000_000, &[0, 2]).is_err());
+    assert!(controller.cycle(99_000_000, &[1]).is_err());
+    controller.cycle(100_000_000, &[1]).unwrap();
+    assert_eq!((controller.memory()[a], controller.memory()[b]), (18, 20));
+    description["module"] = Value::from("mismatched");
+    assert!(Controller::load(&bytes, &description).is_err());
+}
+
+/// A later fault must not publish the earlier assignment or allow the next scan to run.
+#[test]
+fn a_fault_latches_and_preserves_the_last_successful_output() {
+    let project = Project::new(
+        r"
+PROGRAM Divide
+VAR
+    divisor AT %IW0 : INT;
+    result AT %QW0 : INT;
+END_VAR
+result := 9;
+result := 12 / divisor;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : Divide;
+END_CONFIGURATION",
+    );
+    let (bytes, desc) = artifacts(&project.build(Adapter::Portable));
+    let mut controller = Controller::load(&bytes, &desc).unwrap();
+    let input = offset(&desc, "A.divisor");
+    let output = offset(&desc, "A.result");
+    controller.write(input, &[2, 0]).unwrap();
+    controller.cycle(0, &[0]).unwrap();
+    assert_eq!(controller.memory()[output], 6);
+    controller.write(input, &[0, 0]).unwrap();
+    let error = controller.cycle(10_000_000, &[0]).unwrap_err().to_string();
+    assert!(
+        error.contains("truST fault 1, task 0, entry 0, statement 1"),
+        "{error}"
+    );
+    assert_eq!(controller.memory()[output], 6);
+    assert!(controller.cycle(20_000_000, &[0]).is_err());
+    assert!(controller.write(input, &[2, 0]).is_err());
+    let mut restarted = Controller::load(&bytes, &desc).unwrap();
+    assert_eq!(restarted.memory()[output], 0);
+    restarted.write(input, &[3, 0]).unwrap();
+    restarted.cycle(0, &[0]).unwrap();
+    assert_eq!(restarted.memory()[output], 4);
+}
+
+/// Repeated calls at one instant are separate scans. Modulo by zero is truST fault 2,
+/// which must never be reported as OIP fault 2 (an array subscript).
+#[test]
+fn oip_calls_execute_once_and_translate_the_fault_before_publication() {
+    let source = r"
+PROGRAM Arithmetic
+VAR
+    operand AT %IW0 : INT;
+    count AT %QW0 : INT;
+    result AT %QW2 : INT;
+    data : ARRAY[1..2] OF INT := [11, 12];
+END_VAR
+count := count + 1;
+IF operand = 0 THEN
+    result := 12 / operand;
+ELSIF operand = -1 THEN
+    result := 12 MOD (operand + 1);
+ELSE
+    result := data[operand];
+END_IF;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : Arithmetic;
+END_CONFIGURATION";
+    let (bytes, desc) = artifacts(&Project::new(source).build(Adapter::Oip));
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, &bytes).unwrap();
+    let mut linker = wasmi::Linker::new(&engine);
+    linker.func_wrap("oip", "now_ns", || 10_000_000i64).unwrap();
+    linker
+        .func_wrap(
+            "oip",
+            "fault",
+            |mut caller: wasmi::Caller<'_, u32>, code: u32, _: u32, _: u32| {
+                *caller.data_mut() = code;
+            },
+        )
+        .unwrap();
+    for (bad_input, expected) in [(0i16, 1), (-1, 1002), (3, 2)] {
+        let mut store = wasmi::Store::new(&engine, 0);
+        let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
+        let memory = instance.get_memory(&store, "memory").unwrap();
+        let init = instance
+            .get_typed_func::<(), ()>(&store, "oip_init")
+            .unwrap();
+        let task = instance
+            .get_typed_func::<u32, ()>(&store, "oip_run_task")
+            .unwrap();
+        init.call(&mut store, ()).unwrap();
+        let input = offset(&desc, "A.operand");
+        memory.write(&mut store, input, &[2, 0]).unwrap();
+        let count = offset(&desc, "A.count");
+        let result = offset(&desc, "A.result");
+        for scan in 1..=2 {
+            task.call(&mut store, 0).unwrap();
+            assert_eq!(memory.data(&store)[count], scan);
+            assert_eq!(memory.data(&store)[result], 12);
+        }
+        memory
+            .write(&mut store, input, &bad_input.to_le_bytes())
+            .unwrap();
+        assert!(task.call(&mut store, 0).is_err());
+        assert_eq!(*store.data(), expected);
+        assert_eq!(memory.data(&store)[count], 2);
+        assert_eq!(memory.data(&store)[result], 12);
+    }
+}
+
+/// Catch an OIP pair that was linked for the portable host or names another generation's bytes.
+#[test]
+fn oip_pair_uses_its_own_exports_and_describes_the_linked_cells() {
+    use sha2::{Digest, Sha256};
+    let project = Project::conveyor();
+    let portable = project.build(Adapter::Portable);
+    let oip = project.build(Adapter::Oip);
+    assert_ne!(portable.directory, oip.directory);
+    assert!(portable.module.path.is_file());
+    let (module, manifest) = artifacts(&oip);
+    assert_eq!(manifest["oip"], 1);
+    assert_eq!(manifest["module"], hex::encode(Sha256::digest(&module)));
+    assert_eq!(manifest["tasks"][0]["programs"][0], "P1");
+    assert_eq!(tag(&manifest, "P1.conveyor_speed")["type"], "INT");
+    assert_eq!(tag(&manifest, "P1.e_stop")["dir"], "in");
+    assert!(oip.warnings.iter().any(|w| w.contains("time zero")));
+    let engine = wasmi::Engine::default();
+    let compiled = wasmi::Module::new(&engine, &module).unwrap();
+    let mut exports: Vec<_> = compiled
+        .exports()
+        .map(|item| item.name().to_owned())
+        .collect();
+    exports.sort();
+    assert_eq!(
+        exports,
+        [
+            "memory",
+            "oip_init",
+            "oip_interface",
+            "oip_run_task",
+            "trust_data"
+        ]
+    );
+}

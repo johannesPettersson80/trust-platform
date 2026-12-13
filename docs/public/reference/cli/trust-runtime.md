@@ -23,7 +23,7 @@ them before `new` was added; the table below lists `new`.
 | [`identify`](#identify) | make a runtime show where it is by blinking its identify output |
 | [`discover`](#discover) | search for devices: truST runtimes, ADS, Modbus TCP, MQTT, OPC UA, EtherCAT and GPIO |
 | [`check`](#check) | validate sources/config without writing a program image |
-| [`build`](#build) | compile the project into the program image `program.tpi` |
+| [`build`](#build) | compile the project into a native image or a WebAssembly controller |
 | [`validate`](#validate) | validate project config + program image |
 | [`hmi check`](#hmi-check) | check the project's HMI files against its program, for CI |
 | [`hmi test`](#hmi-test) | compare every HMI page's look with its approved screenshot, for CI |
@@ -178,12 +178,13 @@ Primary options:
 - `--ci`
 - `--json`
 - `--target`
+- `--adapter` (WebAssembly only)
 - `--emit-source`
 
 The default source root is `<project>/src`; relative `--sources` values are
-resolved from the project. A successful build writes the program image
+resolved from the project. A successful default build writes the program image
 `program.tpi` and its deployment record `deployment-record.bin` into the
-project, and its report to `build/build.json`. `--target` builds for a device
+project, and its report to `build/build.json`. A native `--target` builds for a device
 (`esp32c6`, `stm32u5a9`), a CPU (`x86_64`, `aarch64`, `armv7`, `riscv32imac`,
 `thumbv8m`) or a Rust target triple instead, and writes
 `build/program.<triple>.tpi` and `build/deployment-record.<triple>.bin`;
@@ -198,12 +199,50 @@ compiler's diagnostics or those constructs, one issue each, as `check` reports
 them.
 Build failures exit 11 with `--ci`, and 1 otherwise.
 
-Every build also writes `build/install.<triple>.bin`, the container that
+Every native build also writes `build/install.<triple>.bin`, the container that
 `trust-runtime ctl install` sends. A computer's module is built for the Linux
 target of its CPU on every operating system, so the names read
 `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` on Windows and macOS
 too: the module is freestanding and calls nothing of the operating system
 (specification 44 §4.4).
+
+#### Export a WebAssembly controller
+
+From the repository root, build the conveyor for a host that supplies the simulation
+time and chooses each task to run.
+
+```bash
+trust-runtime build --project examples/conveyor --target wasm --json
+```
+
+The report at `examples/conveyor/build/wasm/portable/build.json` identifies the
+matching `program.wasm` and `program.trust.json`. Use the reported `module.path`
+and `description.path` together. The Rust reference host is
+`trust_runtime::native::wasm::host::Controller`. Load the module and description,
+write the inputs, then call `cycle` with the simulated time in nanoseconds and an
+ordered slice of task indices. Start the conveyor with task 0 at time zero. With
+the stop input clear, the first two calls at 0 and 50,000,000 ns give speeds 5
+and 10. Set bit 0 of the byte for `P1.e_stop` before the next call to stop it.
+
+For [Open Industry Project](https://www.openindustryproject.org), select its v1
+controller interface. The [jam detection example](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/oip/jam-detect)
+uses a ready-made OIP scene and its headless tests.
+
+```bash
+trust-runtime build --project examples/conveyor --target wasm --adapter oip --json
+```
+
+Open `build/wasm/oip/build.json` in the project. Under **PLC → Load Compiled Program**
+in OIP, choose the reported `program.wasm` and `program.oip.json` from the same
+generation. Wire the machine to its input and output tags before loading. A reload
+restarts the controller and loses its simulated state. Keep `program.map.json` locally
+to locate a reported statement in the source.
+
+OIP controls the simulated clock and calls each task when it is due. Its first
+periodic call can come one interval after startup. The native truST scheduler releases
+periodic tasks at startup. For a test with a short input pulse, compare the actual
+sample times. Building these files leaves the native image and deployment record
+untouched.
 
 ### Validate
 

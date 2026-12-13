@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use trust_runtime::bundle::detect_bundle_path;
-use trust_runtime::bundle_builder::{build_program_image, BundleBuildReport};
+use trust_runtime::bundle_builder::{
+    adapter_name, build_program_image, build_wasm, BundleBuildReport,
+};
+use trust_runtime::native::wasm::Adapter;
 
 use crate::check::{compile_issues, rust_issue, CheckIssue};
 use crate::{ci, style};
@@ -18,12 +21,32 @@ pub fn run_build_command(
     ci: bool,
     json: bool,
     target: Option<String>,
+    adapter: Option<String>,
     emit_source: bool,
 ) -> anyhow::Result<()> {
     let output = Output { ci, json };
+    if target.as_deref() == Some("wasm") {
+        let adapter = wasm_adapter(adapter.as_deref())?;
+        return run_wasm_build(bundle, sources, adapter, emit_source, output);
+    }
+    if adapter.is_some() {
+        anyhow::bail!("--adapter is only for --target wasm");
+    }
     match target {
         Some(target) => run_native_build(bundle, sources, &target, emit_source, output, false),
         None => run_native_build(bundle, sources, "host", emit_source, output, true),
+    }
+}
+
+/// The controller interface `--adapter` names for `--target wasm` (specification 44 §4.1.1):
+/// `oip` for the Open Industry Project interface v1, and `portable` for the default.
+fn wasm_adapter(name: Option<&str>) -> anyhow::Result<Adapter> {
+    match name {
+        None | Some("portable") => Ok(Adapter::Portable),
+        Some("oip") => Ok(Adapter::Oip),
+        Some(other) => anyhow::bail!(
+            "unknown adapter '{other}' for --target wasm (expected 'portable' or 'oip')"
+        ),
     }
 }
 
@@ -39,6 +62,82 @@ impl Output {
     fn machine_readable(self) -> bool {
         self.ci || self.json
     }
+}
+
+/// A failed build as `--json` and `--ci` print it (specification 11 §6.8.1d): the sources'
+/// diagnostics, one per diagnostic, with the failure's exit class; `error` itself when it carries
+/// no source diagnostics. Native and WebAssembly builds share it.
+fn build_failure(bundle_root: &Path, error: anyhow::Error, output: Output) -> anyhow::Result<()> {
+    let issues = if output.machine_readable() {
+        compile_issues(&error)
+    } else {
+        None
+    };
+    let Some(issues) = issues else {
+        return Err(error);
+    };
+    let errors = issues.iter().filter(|issue| issue.is_error()).count();
+    let failure = BuildFailure {
+        version: 1,
+        command: "build",
+        ok: false,
+        status: "failed",
+        project: bundle_root.display().to_string(),
+        errors,
+        warnings: issues.len() - errors,
+        issues,
+    };
+    outln!("{}", serde_json::to_string_pretty(&failure)?);
+    // The exit code a failure has without the JSON (specification 11 §6.8.1d).
+    std::process::exit(if output.ci { ci::EXIT_BUILD_FAILED } else { 1 });
+}
+
+/// `trust-runtime build --target wasm`: the project's module, description and source map in one
+/// immutable generation, or `--adapter oip` for the Open Industry Project interface
+/// (specification 44 §4.1.1).
+fn run_wasm_build(
+    bundle: Option<PathBuf>,
+    sources: Vec<PathBuf>,
+    adapter: Adapter,
+    emit_source: bool,
+    output: Output,
+) -> anyhow::Result<()> {
+    let bundle_root = match bundle {
+        Some(path) => path,
+        None => detect_bundle_path(None).unwrap_or(std::env::current_dir()?),
+    };
+    let toolchain = match crate::toolchain::build_toolchain() {
+        Ok(toolchain) => toolchain,
+        Err(error) => return build_failure(&bundle_root, error.into(), output),
+    };
+    let built = match build_wasm(&bundle_root, &sources, &toolchain, adapter, emit_source) {
+        Ok(built) => built,
+        Err(error) => return build_failure(&bundle_root, error, output),
+    };
+    if output.machine_readable() {
+        outln!("{}", serde_json::to_string_pretty(&built.json)?);
+        return Ok(());
+    }
+    outln!(
+        "{}",
+        style::success(format!("Wrote {}", built.module.path.display()))
+    );
+    outln!("Wrote {}", built.description.path.display());
+    outln!("Wrote {}", built.source_map.path.display());
+    if let Some(source) = &built.source {
+        outln!("Wrote {}", source.path.display());
+    }
+    outln!(
+        "Generation {}: adapter {}, {} bytes, {} warning(s)",
+        built.generation,
+        adapter_name(built.adapter),
+        built.module.bytes,
+        built.warnings.len()
+    );
+    for warning in &built.warnings {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
 }
 
 /// A build whose sources have errors, as `--json` and `--ci` print it (specification 11 §6.8.1d):
@@ -91,30 +190,7 @@ pub fn run_native_build(
         for_this_computer,
     ) {
         Ok(built) => built,
-        Err(error) => {
-            let issues = if output.machine_readable() {
-                compile_issues(&error)
-            } else {
-                None
-            };
-            let Some(issues) = issues else {
-                return Err(error);
-            };
-            let errors = issues.iter().filter(|issue| issue.is_error()).count();
-            let failure = BuildFailure {
-                version: 1,
-                command: "build",
-                ok: false,
-                status: "failed",
-                project: bundle_root.display().to_string(),
-                errors,
-                warnings: issues.len() - errors,
-                issues,
-            };
-            outln!("{}", serde_json::to_string_pretty(&failure)?);
-            // The exit code a failure has without the JSON (specification 11 §6.8.1d).
-            std::process::exit(if output.ci { ci::EXIT_BUILD_FAILED } else { 1 });
-        }
+        Err(error) => return build_failure(&bundle_root, error, output),
     };
     if output.machine_readable() {
         // The warnings of the project's Rust crate, each an issue where it is (specification 48

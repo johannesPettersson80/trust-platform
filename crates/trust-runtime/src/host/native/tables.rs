@@ -30,20 +30,20 @@ mod run_tables;
 use run_tables::{bindings, entries, statements, tasks};
 
 /// A symbol before the table is sorted.
-struct Pending {
-    canonical: String,
-    display: String,
-    type_index: u32,
-    area: u8,
-    flags: u8,
+pub(super) struct Pending {
+    pub(super) canonical: String,
+    pub(super) display: String,
+    pub(super) type_index: u32,
+    pub(super) area: u8,
+    pub(super) flags: u8,
     /// Marked `{attribute 'noinit'}` (§5.7; specification 10 §4.8).
     noinit: bool,
     /// Hidden from the lists a reader browses, `{attribute 'hide'}` (§5.7; specification 10 §4.8).
-    hidden: bool,
+    pub(super) hidden: bool,
     /// The owning task of a global or of a member of one (§5.7), [`OWNER_UNKNOWN`] otherwise.
     owner: u8,
-    offset: u32,
-    size: u32,
+    pub(super) offset: u32,
+    pub(super) size: u32,
     parent: Option<String>,
     /// The program instance's number for a program root (§5.7), [`NONE`] otherwise.
     pou: u32,
@@ -540,6 +540,17 @@ pub(super) fn symbols(
     pous: &[PouFrame],
     tools: &[Tool],
 ) -> Result<Sorted, NativeError> {
+    let sorted = Sorted(collect_symbols(model, front, pous, tools)?);
+    write_symbols(writer, pool, model, sorted)
+}
+
+/// Logical names and typed places, independent of the output's representation of a symbol.
+pub(super) fn collect_symbols(
+    model: &mut Model<'_>,
+    front: &Front,
+    pous: &[PouFrame],
+    tools: &[Tool],
+) -> Result<Vec<Pending>, NativeError> {
     let owners = owner_bytes(&front.global_owners, &model.tasks);
     let mut symbols = Symbols {
         model,
@@ -563,7 +574,15 @@ pub(super) fn symbols(
         )));
     }
     pending.dedup_by(|a, b| a.canonical == b.canonical);
-    let sorted = Sorted(pending);
+    Ok(pending)
+}
+
+fn write_symbols(
+    writer: &mut ImageWriter,
+    pool: &mut StringPool,
+    model: &mut Model<'_>,
+    sorted: Sorted,
+) -> Result<Sorted, NativeError> {
     let records: Vec<SymbolRecord> = sorted
         .0
         .iter()
@@ -964,25 +983,4 @@ fn retain_capture(writer: &ImageWriter) -> Result<u64, NativeError> {
 }
 
 #[cfg(test)]
-mod bookkeeping_tests {
-    use super::bookkeeping;
-
-    /// The kernel's per-program memory of specification 44 §10.4, worked out by hand for 2 tasks, 168
-    /// statements, 10 bindings at hierarchical addresses and process images of 16 input, 8 output and
-    /// 32 marker bytes: 128 + 21 + 80 + 256 = 485 for the record, the tasks and the breakpoint bits
-    /// (the reference workload's figure), 16 + 2 * 8 + 32 = 64 for the cycle's copies of the images,
-    /// and for a debug image with the files `src/main.st` (11 bytes) and
-    /// `src/vat/pasteurizer_control.st` (30 bytes) the line table: 28 * 168 = 4,704 and
-    /// (24 + 32) + (24 + 48) = 128 for the labels. Catches a figure that leaves out the copies a
-    /// cycle keeps or a debug image's line table, which a chip then lacks the memory for at the load.
-    #[test]
-    fn the_bookkeeping_counts_the_image_copies_and_a_debug_images_line_table() {
-        let images = [16, 8, 32];
-        assert_eq!(bookkeeping(2, 168, 10, images, None), 485 + 64);
-        let labels = ["src/main.st", "src/vat/pasteurizer_control.st"];
-        assert_eq!(
-            bookkeeping(2, 168, 10, images, Some(&labels)),
-            485 + 64 + 4_704 + 128
-        );
-    }
-}
+mod bookkeeping_tests;

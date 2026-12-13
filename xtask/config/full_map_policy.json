@@ -2836,6 +2836,14 @@
     "status": "tracked_by_unsafe_concurrency_hardening_board",
     "unsafe_site_register": [
       {
+        "path": "crates/trust-runtime/src/host/native/wasm/guest/kernel.rs",
+        "line": 30,
+        "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+        "invariant": "Each instance has unshared linear memory and one thread. The guest refuses builds with atomics. Access is checked by RefCell and no borrow spans a host call.",
+        "test_evidence": "cargo test -p trust-runtime --test wasm_controller",
+        "review_date": "2026-12-13"
+      },
+      {
         "path": "crates/trust-runtime/tests/borrowed_reference_allocations.rs",
         "line": 21,
         "owner": "runtime portability",
@@ -4526,6 +4534,27 @@
     ],
     "delegated_unsafe_path_register": [
       {
+        "path_prefix": "crates/trust-runtime/src/host/native/wasm/guest/oip.rs",
+        "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+        "invariant": "The fixed interface, init and selected task exports and trust_data use the C ABI with scalar arguments. Each symbol occurs once in an OIP module.",
+        "test_evidence": "cargo test -p trust-runtime --test wasm_controller",
+        "review_date": "2026-12-13"
+      },
+      {
+        "path_prefix": "crates/trust-runtime/src/host/native/wasm/guest/portable.rs",
+        "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+        "invariant": "The portable control, fault and layout exports use the C ABI and scalar arguments. Each symbol occurs once in a portable module.",
+        "test_evidence": "cargo test -p trust-runtime --test wasm_controller",
+        "review_date": "2026-12-13"
+      },
+      {
+        "path_prefix": "crates/trust-runtime/src/host/native/wasm/guest/imports.rs",
+        "owner": "OIP controller imports (specification 44 section 4.1.2)",
+        "invariant": "Only two WebAssembly imports are declared. The clock takes no arguments. The fault import receives a live byte slice for a synchronous call and the guest traps if it returns.",
+        "test_evidence": "cargo test -p trust-runtime --test wasm_controller",
+        "review_date": "2026-12-13"
+      },
+      {
         "path_prefix": "third_party/tiverse-mmap/src/",
         "owner": "release engineering",
         "invariant": "vendored mmap unsafe remains isolated behind typed mapping/file-lock abstractions and is excluded from the workspace member set",
@@ -4721,6 +4750,15 @@
       }
     ],
     "concurrency_boundaries": [
+      {
+        "path_prefix": "crates/trust-runtime/src/host/native/wasm/guest/kernel.rs",
+        "primitive": "static",
+        "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+        "shared_state": "One controller per unshared WebAssembly instance",
+        "invariant": "The clock and fault imports run outside the controller borrow. One invocation exclusively borrows this instance and cannot access the storage of another instance.",
+        "test_evidence": "cargo test -p trust-runtime --test wasm_controller",
+        "review_date": "2026-12-13"
+      },
       {
         "path_prefix": "crates/trust-runtime/src/scheduler/",
         "primitive": "*",
@@ -5238,5 +5276,26 @@
       "evidence"
     ]
   },
-  "unbuilt_source_allowlist": []
+  "unbuilt_source_allowlist": [
+    {
+      "path": "crates/trust-runtime/src/host/native/wasm/guest/imports.rs",
+      "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+      "reason": "A wasm32v1-none source fragment included by wasm/layout.rs and compiled by the pinned rustc with the project. The wasm_controller tests build and execute this module."
+    },
+    {
+      "path": "crates/trust-runtime/src/host/native/wasm/guest/kernel.rs",
+      "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+      "reason": "A wasm32v1-none source fragment included by wasm/layout.rs and compiled by the pinned rustc with the project. The wasm_controller tests build and execute this module."
+    },
+    {
+      "path": "crates/trust-runtime/src/host/native/wasm/guest/oip.rs",
+      "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+      "reason": "A wasm32v1-none source fragment included by wasm/layout.rs and compiled by the pinned rustc with the project. The wasm_controller tests build and execute this module."
+    },
+    {
+      "path": "crates/trust-runtime/src/host/native/wasm/guest/portable.rs",
+      "owner": "WebAssembly controller (specification 44 section 4.1.2)",
+      "reason": "A wasm32v1-none source fragment included by wasm/layout.rs and compiled by the pinned rustc with the project. The wasm_controller tests build and execute this module."
+    }
+  ]
 }

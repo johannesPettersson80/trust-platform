@@ -192,7 +192,7 @@ pub(super) fn entries(
         }
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
+            "#[allow(unsafe_code)]\n#[cfg_attr(not(target_arch = \"wasm32\"), unsafe(no_mangle))]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
         );
         entries.push(Entry {
             symbol,
@@ -208,7 +208,7 @@ pub(super) fn entries(
         let call = block_body(model, block)?;
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
+            "#[allow(unsafe_code)]\n#[cfg_attr(not(target_arch = \"wasm32\"), unsafe(no_mangle))]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
         );
         entries.push(Entry {
             symbol,
@@ -248,7 +248,7 @@ pub(super) fn entries(
         };
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    {initialization}\n}}\n"
+            "#[allow(unsafe_code)]\n#[cfg_attr(not(target_arch = \"wasm32\"), unsafe(no_mangle))]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    {initialization}\n}}\n"
         );
         entries.push(Entry {
             symbol: symbol.to_string(),
@@ -331,7 +331,7 @@ fn lifecycle_entries(
     let mut entry = |source: &mut String, symbol: String, call: &str, kind, variable| {
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
+            "#[allow(unsafe_code)]\n#[cfg_attr(not(target_arch = \"wasm32\"), unsafe(no_mangle))]\npub extern \"{abi}\" fn {symbol}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        {call}\n    }})\n}}\n"
         );
         entries.push(Entry {
             symbol,

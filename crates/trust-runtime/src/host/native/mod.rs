@@ -50,6 +50,7 @@ mod tables;
 mod toolchain;
 mod tools;
 mod types;
+pub mod wasm;
 
 use std::path::Path;
 

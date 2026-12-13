@@ -347,7 +347,7 @@ pub(super) fn emit(
         structure(source, &block.rust, &fields, block.size, false);
         let _ = writeln!(
             source,
-            "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"{abi}\" fn {}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        let b: &{} = areas.view(cx, abi::AREA_STACK)?;\n{}        Ok(())\n    }})\n}}\n",
+            "#[allow(unsafe_code)]\n#[cfg_attr(not(target_arch = \"wasm32\"), unsafe(no_mangle))]\npub extern \"{abi}\" fn {}(cx: *mut Cx) -> u32 {{\n    run(cx, |cx, areas| {{\n        let w = World::new(cx, &areas)?;\n        let b: &{} = areas.view(cx, abi::AREA_STACK)?;\n{}        Ok(())\n    }})\n}}\n",
             block.entry, block.rust, block.code
         );
         entries.push(Entry {

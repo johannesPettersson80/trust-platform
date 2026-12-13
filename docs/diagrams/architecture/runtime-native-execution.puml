@@ -33,6 +33,14 @@ package "Engineering computer: trust-runtime build" as buildPkg #LightYellow {
     buildSetting ..> generator
     buildSetting --> testRunner : tests the kind of image the project builds
     generator --> toolchain
+    component "host/native/wasm (§4.1.2)\npinned rustc, wasm32v1-none\ncontroller and selected adapter" as wasmLink
+    artifact "program.wasm, description and source map" as wasmProgram
+    component "Reference host (wasmi)\nor OIP interface 1" as wasmHost
+    generator --> wasmLink : Rust entries
+    library --> wasmLink
+    abiModule --> wasmLink : sample / publish
+    wasmLink --> wasmProgram
+    wasmProgram --> wasmHost : initialize, logical time, selected tasks
     library --> toolchain
     abiModule --> toolchain
     memModule --> toolchain

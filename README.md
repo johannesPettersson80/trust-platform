@@ -71,6 +71,7 @@ you review, version and test like any other code.
 ```bash
 trust-runtime new --parent . --name my-plc   # create a project
 trust-runtime build --project ./my-plc       # compile it to native code for this computer
+trust-runtime build --project ./my-plc --target wasm  # export a portable WebAssembly controller
 trust-runtime play --project ./my-plc        # run it
 ```
 

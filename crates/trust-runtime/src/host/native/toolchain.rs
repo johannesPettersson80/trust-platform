@@ -225,7 +225,11 @@ impl Toolchain {
 
     /// The program library's and the interface's compiled crates for `target`.
     fn library(&self, target: Target, name: &str) -> Result<PathBuf, NativeError> {
-        let folder = self.libraries.join(triple(target));
+        self.library_for(triple(target), name)
+    }
+
+    pub(super) fn library_for(&self, target: &str, name: &str) -> Result<PathBuf, NativeError> {
+        let folder = self.libraries.join(target);
         let prefix = format!("lib{name}");
         let entries = std::fs::read_dir(&folder)
             .map_err(|error| NativeError::Toolchain(format!("{}: {error}", folder.display())))?;
@@ -245,9 +249,8 @@ impl Toolchain {
         match found.as_slice() {
             [one] => Ok(one.clone()),
             [] => Err(NativeError::Toolchain(format!(
-                "{} has no {name} for {}",
-                folder.display(),
-                triple(target)
+                "{} has no {name} for {target}",
+                folder.display()
             ))),
             _ => Err(NativeError::Toolchain(format!(
                 "{} has more than one {name}",

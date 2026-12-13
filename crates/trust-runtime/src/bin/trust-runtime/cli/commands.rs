@@ -181,6 +181,11 @@ pub enum Command {
         /// target triple, or `host`.
         #[arg(long)]
         target: Option<String>,
+        /// With --target wasm: the controller interface the module exports, `portable` (the
+        /// default) or `oip` (Open Industry Project v1); refused for every other target
+        /// (specification 44 §4.1.1).
+        #[arg(long)]
+        adapter: Option<String>,
         /// With --target: keep the generated Rust crate next to the image.
         #[arg(long, action = ArgAction::SetTrue)]
         emit_source: bool,

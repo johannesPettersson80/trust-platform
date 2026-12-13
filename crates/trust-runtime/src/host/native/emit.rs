@@ -28,6 +28,7 @@ use super::NativeError;
 use crate::program_model::{FunctionBlockBase, FunctionDef, MethodDef, Param};
 use bodies::{body, BodyContext};
 pub(super) use bodies::{find_pou, method_body};
+pub(super) use connections::parameters;
 use smol_str::SmolStr;
 
 use super::prepare::Generation;
@@ -266,7 +267,9 @@ pub(super) fn generate<'a>(
     let mut entries = entries(&mut source, model, generation, &references, &lifecycle)?;
     entries.extend(super::tools::emit(&mut source, model, &tools, generation));
     source.push_str(
-        "\n#[panic_handler]\nfn panic(_: &core::panic::PanicInfo<'_>) -> ! {\n    loop {}\n}\n",
+        "\n#[panic_handler]\nfn panic(_: &core::panic::PanicInfo<'_>) -> ! {\n    \
+         #[cfg(target_arch = \"wasm32\")] core::arch::wasm32::unreachable();\n    \
+         #[cfg(not(target_arch = \"wasm32\"))] loop {}\n}\n",
     );
     // No construct that a later step met and left out may reach the crate (NX-09).
     if let Some(refused) = NativeError::refusals(std::mem::take(&mut model.refused)) {

@@ -9,6 +9,8 @@ rust-version.workspace = true
 autobins = false
 
 [dependencies]
+tempfile = { version = "3.27.0", optional = true }
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"], optional = true }
 
 trust-syntax = { workspace = true, optional = true }
 trust-hir = { workspace = true, optional = true }
@@ -191,6 +193,8 @@ default = [
 ]
 # Current full-controller tooling metadata uses HIR. It is not compiler-free.
 full = [
+    "dep:tempfile",
+    "dep:wasmi",
     "trust-runtime-core/hir",
     "dep:trust-syntax",
     "dep:trust-hir",

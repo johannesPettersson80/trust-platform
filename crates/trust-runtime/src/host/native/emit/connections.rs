@@ -97,7 +97,7 @@ pub(super) fn connections(
 }
 
 /// The names the program `pou` declares in `VAR_INPUT` and in `VAR_OUTPUT`.
-fn parameters(pou: &SyntaxNode) -> (Vec<SmolStr>, Vec<SmolStr>) {
+pub(in crate::native) fn parameters(pou: &SyntaxNode) -> (Vec<SmolStr>, Vec<SmolStr>) {
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     for block in pou
