@@ -100,3 +100,39 @@ fn a_global_of_a_namespace_commands_the_plant_and_receives_its_feedback() {
 
     assert!((value(harness.runtime(), "GVL_IO.Measurement") - 19.0).abs() < 1e-12);
 }
+
+/// Specification 46 §13.2 and IEC 61131-3 §6.5.2.1 (`CONSTANT`: the variable cannot be modified):
+/// a symbolic feedback target is written as every named write is, so a constant of the program and
+/// a constant global of a namespace each fault the plant at its first publish, naming the target
+/// and saying why, and keep their value. Worked by hand: the static gain 0.5 of the command 38.0
+/// would write 19.0; each constant still reads its declared value, 5.0 and 7.0. Catches the read
+/// path's resolution, which wrote the constant at every publish (G670).
+#[test]
+fn a_constant_feedback_target_faults_the_plant_and_keeps_its_value() {
+    let source = "NAMESPACE GVL_IO VAR_GLOBAL CONSTANT Ceiling : LREAL := 7.0; END_VAR \
+                  END_NAMESPACE \
+                  PROGRAM Main VAR Command : LREAL := 38.0; Measurement : LREAL; END_VAR \
+                  VAR CONSTANT Limit : LREAL := 5.0; END_VAR END_PROGRAM";
+    for (target, declared) in [("Main.Limit", 5.0), ("GVL_IO.Ceiling", 7.0)] {
+        let config =
+            load(&plants(&[target])).expect("a target is checked when the plant publishes");
+        let mut harness = TestHarness::from_source(source).unwrap();
+        let mut system = PlantSystem::new(&config.plant_system);
+        system
+            .advance(Duration::from_millis(100), harness.runtime())
+            .unwrap();
+        let error = system
+            .publish(harness.runtime_mut())
+            .expect_err("a constant is never written");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("plant signal {target}"))
+                && message.contains("is a constant"),
+            "{target}: {message}"
+        );
+        assert!(
+            (value(harness.runtime(), target) - declared).abs() < 1e-12,
+            "{target} keeps its value"
+        );
+    }
+}

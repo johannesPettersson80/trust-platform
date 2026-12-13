@@ -1309,7 +1309,10 @@ runtime's checked numeric-conversion rules otherwise.
 Each feedback target shall be a concrete `%I` address backed by compiled scalar
 numeric process-image metadata, or the symbolic path of a compiled scalar
 numeric variable of the program that has no address, rooted as a command
-source's is (`GVL_IO.lrLT101_Level`). The completed scaled feedback is
+source's is (`GVL_IO.lrLT101_Level`). A symbolic target is written as every
+named write is (specification 44 §13.3), so a target that names a constant
+(IEC 61131-3 §6.5.2.1, `CONSTANT`: the variable cannot be modified) faults the
+plant at its first publish, naming the target, with nothing written. The completed scaled feedback is
 converted to the declared target type using the runtime's checked conversion
 rules. A symbolic target is written into program storage at the same boundary as
 an input, before the program runs. The program must only read it: a value the
