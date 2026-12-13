@@ -402,3 +402,34 @@ async fn a_pattern_is_listed_in_a_program_whose_types_hold_themselves() {
         )
     );
 }
+
+/// A program whose globals the ADS server publishes by their declared types, each worked out by
+/// hand from specification 11: `Note`, a `STRING[255]`, and `Count`, an `INT`; not `Log`, a
+/// `STRING[5000]` of more characters than the server's default limit of 4,096, nor `Rows`, an
+/// array of arrays.
+const DECLARED: &str = "\
+VAR_GLOBAL
+    Note : STRING[255];
+    Log : STRING[5000];
+    Rows : ARRAY[1..2] OF ARRAY[1..3] OF INT;
+    Count : INT;
+END_VAR
+";
+
+/// Hovering a pattern of the ADS server's `expose` lists the globals that the server publishes by
+/// their declared types, as the runtime does (specification 11, "ADS server runtime publication
+/// and lifecycle"): `global.*` matches `global.Count` and `global.Note` of 2. Catches the globals
+/// listed by the values that they start with, by which every `STRING`, empty as it starts, and
+/// the array of arrays were listed, 4 of 4.
+#[tokio::test]
+async fn the_ads_server_lists_the_globals_that_their_declared_types_publish() {
+    let text = "[runtime.ads_server]\nexpose = [\"global.*\"]\n";
+    let (server, runtime) = project(&[("src/Declared.st", DECLARED)], text).await;
+    assert_eq!(
+        listed(&server, &runtime, text, "global.*").await.as_deref(),
+        Some(
+            "**Matches 2 of the 2 globals that the ADS server can publish**\n\n\
+             - `global.Count`\n- `global.Note`"
+        )
+    );
+}

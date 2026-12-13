@@ -6235,19 +6235,47 @@ and writable globs match either the canonical ADS name or the bare runtime
 global name, and an invalid glob fails publication rather than broadening it.
 Publication considers the complete eligible runtime-global set, orders it by
 canonical ADS name, and only then applies `max_symbols`; storage insertion
-order must not choose the bounded subset. The v1 supported descriptors are the
-scalars `BOOL`, signed and unsigned 8/16/32/64-bit integers, `REAL`, `LREAL`,
-`BYTE`/`WORD`/`DWORD`/`LWORD` and `STRING`, and an array whose elements all
-have the same one of these descriptors, with its declared bounds. A `WSTRING`,
-`CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3 §6.4.4.3),
-time or date value, structure, reference or instance has none.
-A symbol is always readable and becomes writable only when both the global
-write gate and a writable glob authorize it. Runtime values for which
-descriptor conversion returns no supported descriptor are omitted without
-suppressing supported sibling symbols. (Until 12 December 2026, checklist
-G657, this paragraph left the `STRING` and array descriptors open, which the
-server already published as above; the size of a `STRING` symbol is checklist
-G658.)
+order must not choose the bounded subset.
+
+A global's descriptor comes from its declared type, as the compiled program's
+type table gives it (specification 44 §5.8), and names and sizes the type as
+TwinCAT does. It never depends on the value that the global holds, so the
+symbol table does not change while the program runs. The v1 supported
+descriptors are:
+
+- the scalars `BOOL`, the signed and unsigned 8/16/32/64-bit integers, `REAL`,
+  `LREAL` and `BYTE`/`WORD`/`DWORD`/`LWORD`, each under its name; a subrange
+  of one of them is described as its base type;
+- `STRING[n]` as the type `STRING(n)` of n + 1 bytes: up to n bytes of text
+  and the zero byte that ends it. A `STRING` declared without a length is a
+  `STRING[80]` (`docs/IEC_DECISIONS.md`, 17 October 2026). A read gives the
+  text followed by zero bytes, whatever its length. A `STRING` declared with
+  more than `max_string_bytes` characters has no descriptor;
+- an array of one of these as the type `ARRAY [l..u] OF T` with each
+  dimension's declared bounds, `ARRAY [0..1,1..2] OF DINT` for two
+  dimensions, and the bytes of all its elements.
+
+A `WSTRING`, `CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3
+§6.4.4.3), time or date value, array of arrays, structure, reference or
+instance has none. A symbol is always readable and becomes writable only when
+both the global write gate and a writable glob authorize it. A global whose
+type has no supported descriptor is omitted without suppressing supported
+sibling symbols.
+
+History:
+
+- Until 12 December 2026 (checklist G657), this paragraph left the `STRING`
+  and array descriptors open, which the server already published.
+- Until 13 December 2026 (checklist G658), a `STRING` symbol was sized by the
+  text that it held when the table was built: at least 80 bytes of text, at
+  most `max_string_bytes`, under the type name `STRING`. A longer text that
+  the program wrote later could not be read until the table was rebuilt, which
+  then changed it, and an array whose texts differed in size past 80
+  characters had no descriptor. A `STRING` declared longer than
+  `max_string_bytes` was published with its length cut to it. An array's type
+  was named `ARRAY OF T`, without its bounds, so that the data type table,
+  which lists a type once by its name, gave two arrays of different bounds
+  the first one's bounds and size.
 Namespace mapping is exact and reversible between `<namespace>.global.<name>`
 (or `global.<name>` without a namespace) and its runtime global; a foreign
 namespace is not stripped.
@@ -6282,9 +6310,9 @@ publication and version transition for a refreshed symbol table remains
 unresolved under `SPEC_GAP_P18_ADS_SERVER_SYMBOL_VERSION_ATOMICITY_001` and is
 not test authority in this contract.
 
-The capacity and descriptor policy for runtime `STRING` values remains
-unresolved under `SPEC_GAP_P18_ADS_SERVER_STRING_DESCRIPTOR_POLICY_001`; the
-public string-byte configuration bound alone does not select that behavior.
+The `STRING` descriptors above settle the gap
+`SPEC_GAP_P18_ADS_SERVER_STRING_DESCRIPTOR_POLICY_001` (13 December 2026,
+checklist G658).
 
 ###### ADS server client policy, write-back, and audit
 
