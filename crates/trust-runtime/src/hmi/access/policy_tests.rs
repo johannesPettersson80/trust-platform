@@ -65,6 +65,28 @@ fn the_most_specific_rule_decides() {
     );
 }
 
+/// Specification 39 §12.8 item 1, `[[runtime.web.hmi.write]]`: of two `path.*` rules that cover a
+/// point, the one with the longer path decides, in either order of the file. Catches the first or
+/// the last covering rule taken in its place, which would let an operator write a tuning value.
+#[test]
+fn the_longer_of_two_covering_group_rules_decides() {
+    let loop_group = || rule("Loop.*", AccessRole::Operator, None, None);
+    let tuning_group = || rule("Loop.Tuning.*", AccessRole::Engineer, None, None);
+    for policy in [
+        vec![loop_group(), tuning_group()],
+        vec![tuning_group(), loop_group()],
+    ] {
+        assert_eq!(
+            rule_for(&policy, &path("Loop.Tuning.Gain")).map(|rule| rule.role),
+            Some(AccessRole::Engineer)
+        );
+        assert_eq!(
+            rule_for(&policy, &path("Loop.Setpoint")).map(|rule| rule.role),
+            Some(AccessRole::Operator)
+        );
+    }
+}
+
 #[test]
 fn a_point_without_a_rule_cannot_be_written() {
     let refused =

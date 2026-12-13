@@ -103,6 +103,10 @@ fn a_bad_section_is_refused_naming_the_key() {
         "role",
     );
     refused(
+        &format!("[[user]]\nname = \"anna\"\nrole = \"admin\"\npassword = \"{hash}\""),
+        "role",
+    );
+    refused(
         &format!("[[user]]\nname = \"anna\"\nrole = \"operator\"\npassword = \"{hash}\"\n[[user]]\nname = \"ANNA\"\nrole = \"viewer\"\npassword = \"{hash}\""),
         "twice",
     );
@@ -138,6 +142,10 @@ fn a_password_is_kept_only_as_a_salted_hash_and_verifies() {
         PasswordHash::parse("pbkdf2-sha256:1000:c2FsdA:aGFzaA").is_err(),
         "too few iterations"
     );
+    // A well-formed hash one iteration below the floor of 10,000 is refused for its count alone,
+    // which a lowered floor would let through.
+    let few = PasswordHash::parse(&hash_password("secret", 9_999, SALT)).expect_err("9,999");
+    assert!(few.contains("10000"), "{few}");
 }
 
 #[test]

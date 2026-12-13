@@ -13,14 +13,15 @@ use std::fmt::Write as _;
 
 use smol_str::SmolStr;
 use trust_hir::symbols::ParamDirection;
-use trust_runtime_core::native::image::{EntryKind, Target, SYMBOL_INPUT};
+use trust_runtime_core::native::image::{EntryKind, SYMBOL_INPUT};
 use trust_runtime_core::native::tool::{tool_symbol, GIVEN_PART, THIS_PART};
 
 use super::dispatch::interface_function;
 use super::emit::{return_type, structure};
-use super::entries::{entry_abi, Entry};
+use super::entries::Entry;
 use super::lower::{is_scalar, Need};
 use super::model::Model;
+use super::prepare::Generation;
 use super::types::{lay_out, rust_field, Elem, Kind, Member, Ty, TypeInfo};
 use super::NativeError;
 use crate::program_model::{InterfaceDef, MethodDef, Param};
@@ -321,15 +322,15 @@ fn entry_body(
 }
 
 /// Writes the call block structures, each with the assertions of its offsets (§6.3), and the tool
-/// entries of `tools` for `target` into `source`, and returns the entries; each entry's index, its
-/// tool symbol's, is the symbol table's to give (§5.4).
+/// entries of `tools` for the output `generation` into `source`, and returns the entries; each
+/// entry's index, its tool symbol's, is the symbol table's to give (§5.4).
 pub(super) fn emit(
     source: &mut String,
     model: &Model<'_>,
     tools: &[Tool],
-    target: Target,
+    generation: Generation,
 ) -> Vec<Entry> {
-    let abi = entry_abi(target);
+    let abi = generation.entry_abi;
     let mut entries = Vec::new();
     for block in tools.iter().filter_map(|tool| tool.block.as_ref()) {
         let fields: Vec<(String, String, u32)> = block

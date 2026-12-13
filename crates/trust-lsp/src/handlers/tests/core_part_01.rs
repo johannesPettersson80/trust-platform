@@ -458,8 +458,13 @@ END_PROGRAM
     );
 }
 
+/// A pull of a document's diagnostics whose ticket a newer request supersedes is answered with
+/// `ServerCancelled` (-32802) and `{ "retriggerRequest": true }` (specification 14 §6.2.6, LSP 3.17
+/// `DiagnosticServerCancellationData`). Catches the old answer, `ContentModified`, which VS Code's
+/// language client takes for an empty report and does not ask again for (G660), and an answer
+/// without the data that tells the client to ask again.
 #[test]
-pub(super) fn lsp_pull_diagnostics_cancelled_request_returns_content_modified() {
+pub(super) fn lsp_pull_diagnostics_cancelled_request_returns_server_cancelled() {
     let source = r#"
 PROGRAM Test
     VAR
@@ -468,7 +473,7 @@ PROGRAM Test
 END_PROGRAM
 "#;
     let state = ServerState::new();
-    let uri = tower_lsp::lsp_types::Url::parse("file:///diag-content-modified.st").unwrap();
+    let uri = tower_lsp::lsp_types::Url::parse("file:///diag-server-cancelled.st").unwrap();
     state.open_document(uri.clone(), 1, source.to_string());
 
     let stale_ticket = state.begin_semantic_request();
@@ -484,13 +489,21 @@ END_PROGRAM
         },
         stale_ticket,
     )
-    .expect_err("cancelled pull diagnostics should return ContentModified");
+    .expect_err("cancelled pull diagnostics should return ServerCancelled");
 
-    assert_eq!(err.code, tower_lsp::jsonrpc::ErrorCode::ContentModified);
+    assert_eq!(err.code, tower_lsp::jsonrpc::ErrorCode::ServerError(-32802));
+    assert_eq!(
+        err.data,
+        Some(serde_json::json!({ "retriggerRequest": true }))
+    );
 }
 
+/// A workspace pull whose ticket a newer request supersedes is answered with `ServerCancelled`
+/// (-32802) and `{ "retriggerRequest": true }` for the whole request, with no partial report
+/// (specification 14 §6.2.6). Catches `ContentModified`, which VS Code's language client takes for
+/// an empty report, and an answer without the data that tells the client to ask again.
 #[test]
-pub(super) fn lsp_workspace_diagnostics_cancelled_request_returns_content_modified() {
+pub(super) fn lsp_workspace_diagnostics_cancelled_request_returns_server_cancelled() {
     let source = r#"
 PROGRAM Test
     VAR
@@ -514,9 +527,13 @@ END_PROGRAM
         },
         stale_ticket,
     )
-    .expect_err("cancelled workspace diagnostics should return ContentModified");
+    .expect_err("cancelled workspace diagnostics should return ServerCancelled");
 
-    assert_eq!(err.code, tower_lsp::jsonrpc::ErrorCode::ContentModified);
+    assert_eq!(err.code, tower_lsp::jsonrpc::ErrorCode::ServerError(-32802));
+    assert_eq!(
+        err.data,
+        Some(serde_json::json!({ "retriggerRequest": true }))
+    );
 }
 
 #[test]

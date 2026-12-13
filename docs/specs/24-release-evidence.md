@@ -219,13 +219,16 @@ manual rehearsal runs the code of the ref a maintainer chooses. The matrix runs
 in a maintainer's manual rehearsal and in every release, a promoted one
 included, on the release's commit before anything is published (owner, 4
 November 2026: "what you decide is okay with me"). It is given no secret.
-A pull request that keeps the version but changes what the packages hold (the
-extension, the crates, the examples, the libraries, the Cargo manifests and
-toolchain; `.github/paths/package.txt`) builds only the linux-x64 toolchain
-bundle and package, the platform of the hosted runners, and runs the
-acceptance journeys on that package (specification 22, "Acceptance journeys on
-the packaged extension"); it skips the runtime validation, which CI's tests
-hold. Any other pull request skips the jobs after the workflow's plan. The plan
+A pull request of the full tier (specification 22, "Pull-request tiers") that
+keeps the version but changes what the packages hold (the extension, the
+crates, the examples, the libraries, the Cargo manifests and toolchain;
+`.github/paths/package.txt`) builds only the linux-x64 toolchain bundle and
+package, the platform of the hosted runners, and runs the acceptance journeys
+on that package (specification 22, "Acceptance journeys on the packaged
+extension"); it skips the runtime validation, which CI's tests hold. The
+nightly run (03:23 UTC, official repository only) builds the same package from
+`main`'s newest commit and runs the journeys on it. Any other pull request, a
+quick-tier one included, skips the jobs after the workflow's plan. The plan
 names the platforms that the toolchain-bundle and build jobs build: the six of
 the platform support matrix for a rehearsal or a release, linux-x64 for a
 package. Each build starts beside the toolchain-bundle jobs and takes its own

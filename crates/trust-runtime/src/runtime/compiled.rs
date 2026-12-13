@@ -112,7 +112,8 @@ pub struct CompiledRuntime {
     hmi: super::hmi_subsystem::HmiSubsystem,
     /// The program's `Comm.Link` blocks, filled after the inputs (specification 42).
     links: super::link_subsystem::LinkSubsystem,
-    /// The program's `Comm.TcpClient` blocks and their connections (specification 49).
+    /// The program's `Comm.TcpClient` and `Comm.TcpServer` blocks and their connections
+    /// (specification 49).
     sockets: super::socket_subsystem::SocketSubsystem,
     /// The `io.toml` drivers of the process I/O, which the access point after the inputs reaches
     /// while the scan holds the cycle.
@@ -384,7 +385,7 @@ impl CompiledRuntime {
             task_runs: Vec::new(),
             missed: vec![0; self.tasks.len()],
             physical_target: !simulated_target,
-            links: &mut self.links,
+            links: replay.is_none().then_some(&mut self.links),
             sockets: replay.is_none().then_some(&mut self.sockets),
             drivers: &self.io_drivers,
             input_len,
@@ -570,9 +571,11 @@ impl CompiledRuntime {
         self.cycle.reset_task_timing(self.current_time);
         self.cycle_counter = 0;
         self.openot_telemetry.reset_scan_state();
-        // A restart closes every socket block's connection; each connects anew once the program
-        // calls it again (specification 49, §4 item 7).
+        // A restart closes every socket block's connection and stops every port listening; each
+        // block connects or listens anew once the program calls it again (specification 49, §4
+        // item 7 and §5 item 6). Their links record it (§8 item 2).
         self.sockets.reset();
+        self.record_socket_events();
         // The HMI finds the restarted program's blocks again and withdraws the method commands
         // queued for it before the restart (specification 39 §21.2).
         self.hmi.program_changed();

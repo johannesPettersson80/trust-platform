@@ -173,7 +173,10 @@ async fn a_plants_signal_goes_to_its_declaration() {
 async fn a_plants_signal_with_which_it_would_fault_is_an_error() {
     let (server, uri_of) = project().await;
     let none = |name: &str| {
-        format!("A plant converts only an integer, `REAL` or `LREAL`, and `{name}` is none.")
+        format!(
+            "A plant converts only an integer, a bit string, `REAL` or `LREAL`, and `{name}` is \
+             none."
+        )
     };
     assert_eq!(
         underlines(&pulled(&server, uri_of("simulation.toml")).await),

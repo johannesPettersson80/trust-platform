@@ -468,3 +468,48 @@ fn a_refused_address_says_why() {
     assert_eq!(check("0.0.0.0", 102), AddressCheck::NoDestination);
     assert_eq!(check("224.0.0.1", 102), AddressCheck::NoDestination);
 }
+
+/// §3 item 3 and §5 item 1 with §3's example, 2000 on every interface and 2222 on 192.168.10.5
+/// only: the address a server listens on, or why not, in §7's words. Catches a block on every
+/// interface let onto a port only one address may use, an address let onto a port another address
+/// holds, `0.0.0.0` taken for every interface, or a name taken for an address.
+#[test]
+fn a_server_listens_where_listen_allows_its_local_host_and_port() {
+    let list = example();
+    assert_eq!(list.check_listen("", 2000), Ok(None));
+    assert_eq!(
+        list.check_listen("192.168.10.5", 2000),
+        Ok(Some(ip("192.168.10.5")))
+    );
+    assert_eq!(
+        list.check_listen("192.168.10.5", 2222),
+        Ok(Some(ip("192.168.10.5")))
+    );
+    let refused = |local_host: &str, port: u16| {
+        let failure = list.check_listen(local_host, port).expect_err("a refusal");
+        assert_eq!(
+            failure.cause(),
+            cause::Cause::NotAllowed,
+            "{local_host}:{port}"
+        );
+        failure.text().to_string()
+    };
+    assert_eq!(
+        refused("", 2222),
+        "not allowed: port 2222 (EtherNet/IP I/O) is not in [runtime.sockets] listen"
+    );
+    assert_eq!(
+        refused("10.0.0.1", 2222),
+        "not allowed: 10.0.0.1:2222 (EtherNet/IP I/O) is not in [runtime.sockets] listen"
+    );
+    assert_eq!(
+        refused("0.0.0.0", 2000),
+        "not allowed: LocalHost 0.0.0.0 is no address of this computer; leave LocalHost empty \
+         for every interface"
+    );
+    assert_eq!(
+        refused("plc7.plant.local", 2000),
+        "not allowed: plc7.plant.local:2000 is not in [runtime.sockets] listen"
+    );
+    assert!(SocketAllowList::default().check_listen("", 2000).is_err());
+}

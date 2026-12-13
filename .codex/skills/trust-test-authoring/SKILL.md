@@ -50,8 +50,9 @@ assertions directly shows that a specification or test is missing.
    path. For lifecycle changes, trace relevant transitions and alternate callers rather than
    testing only the reported happy path. Include native regressions plus required UI wiring proof.
 5. Run the compile check and the new and affected tests on the builder (AGENTS.md), then push:
-   the full suites run in CI on the pull request. A source review cannot certify that a new test
-   compiles.
+   CI runs the quick tier on the pull request and the full suites after the merge, or on the pull
+   request with the label `full-ci` (`trust-ci-release-gates`). A source review cannot certify
+   that a new test compiles.
 6. Preserve existing behavior-lock assertions for refactors. For bug fixes, retain any existing
    pre-fix failure evidence; do not invent it.
    Compile, harness, dependency, registration and timeout failures are not failed behavior assertions.

@@ -32,6 +32,7 @@ mod model;
 mod module;
 mod module_rules;
 mod panics;
+mod prepare;
 mod recursion;
 mod retain_map;
 mod run;
@@ -384,12 +385,14 @@ pub fn generate_source_with_conversions(
 ) -> Result<String, NativeError> {
     let front = front::Front::analyze(sources, &[], conversions)?;
     init::check_declared_conversions(&front, conversions)?;
-    let ids = front.statement_ids();
-    let registry = front.lowered.builder.registry().clone();
-    let mut model = model::Model::new(&front.lowered, registry, &[], &front.direct_addresses()?)?;
-    model.conversions = conversions;
-    let generated = recursion::generate(&front, &mut model, &ids, options.target, options.hooks)?;
-    Ok(generated.source)
+    let prepared = prepare::generate(
+        &front,
+        &[],
+        conversions,
+        prepare::Generation::for_target(options.target),
+        options.hooks,
+    )?;
+    Ok(prepared.generated.source)
 }
 
 /// Builds the program image of `sources` with `toolchain`, working in folder `work`.
@@ -719,11 +722,14 @@ fn generated_as(
     target: Target,
     hooks: bool,
 ) -> Result<emit::Generated, NativeError> {
-    let ids = front.statement_ids();
-    let registry = front.lowered.builder.registry().clone();
-    let mut model = model::Model::new(&front.lowered, registry, tests, &front.direct_addresses()?)?;
-    model.conversions = conversions;
-    recursion::generate(front, &mut model, &ids, target, hooks)
+    let prepared = prepare::generate(
+        front,
+        tests,
+        conversions,
+        prepare::Generation::for_target(target),
+        hooks,
+    )?;
+    Ok(prepared.generated)
 }
 
 /// Builds the program image of `sources`, with the Rust crate `crate_build` when there is one.
@@ -751,17 +757,19 @@ fn build_sources(
         None => (None, None, None),
     };
     let front = front_of(sources, tests, conversions, krate.as_ref())?;
-    let ids = front.statement_ids();
-    let registry = front.lowered.builder.registry().clone();
-    let mut model = model::Model::new(&front.lowered, registry, tests, &front.direct_addresses()?)?;
-    model.conversions = conversions;
-    let generated = recursion::generate(&front, &mut model, &ids, options.target, options.hooks)?;
+    let mut prepared = prepare::generate(
+        &front,
+        tests,
+        conversions,
+        prepare::Generation::for_target(options.target),
+        options.hooks,
+    )?;
     write_layer_one(
         &front,
         tests,
         conversions,
         options,
-        &generated,
+        &prepared.generated,
         project.as_ref(),
     )?;
     // The Rust work of each task against its interval (specification 48 RU-47): warnings, or errors
@@ -771,7 +779,7 @@ fn build_sources(
     let warnings = match &timing {
         Some((timing, root)) => {
             let (budgets, unmeasured) = if timing.production && tests.is_empty() {
-                let reached = rust_budget::reached(&front, &model, &timing.budgets);
+                let reached = rust_budget::reached(&front, &prepared.model, &timing.budgets);
                 rust_pous::measured::production_budgets(
                     root,
                     triple(options.target),
@@ -783,7 +791,7 @@ fn build_sources(
             } else {
                 (timing.budgets.clone(), None)
             };
-            let findings = rust_budget::findings(&front, &model, &budgets);
+            let findings = rust_budget::findings(&front, &prepared.model, &budgets);
             // What refuses a production image is named at once: the measurements it lacks and the
             // tasks its Rust work overruns.
             let refused: Vec<String> = unmeasured.into_iter().chain(findings.clone()).collect();
@@ -800,8 +808,9 @@ fn build_sources(
         (Some(krate), Some((timing, _))) if options.hooks => rust_pous::table(krate, timing)?,
         _ => Vec::new(),
     };
-    let memory = init::starting_memory(&front.lowered, &mut model)?;
-    let symbols: Vec<String> = generated
+    let memory = prepared.starting_memory()?;
+    let symbols: Vec<String> = prepared
+        .generated
         .entries
         .iter()
         .map(|entry| entry.symbol.clone())
@@ -814,7 +823,7 @@ fn build_sources(
     } = match &project {
         Some(project) => cargo_build::compile(
             toolchain,
-            &generated.source,
+            &prepared.generated.source,
             options.target,
             &symbols,
             work,
@@ -822,7 +831,7 @@ fn build_sources(
         )?,
         None => {
             let (elf, remarks) =
-                toolchain.compile(&generated.source, options.target, &symbols, work)?;
+                toolchain.compile(&prepared.generated.source, options.target, &symbols, work)?;
             cargo_build::Compiled {
                 elf,
                 remarks,
@@ -850,7 +859,7 @@ fn build_sources(
     }
     let module = module::extract(&elf, options.target, &symbols)?;
     let stack = stack::bound(&elf, options.target, &stack_frames(&remarks), &symbols)?;
-    let mut writer = image_writer(options, toolchain, sources, &model)?;
+    let mut writer = image_writer(options, toolchain, sources, &prepared.model)?;
     writer.module(module.code.clone());
     // `SIGN` reserved unsigned, so that a tool that deploys the image signs it in place (§5.11).
     writer.section(
@@ -859,11 +868,11 @@ fn build_sources(
     );
     let figure = tables::write(
         &mut writer,
-        &mut model,
+        &mut prepared.model,
         &tables::Inputs {
-            front: &front,
-            ids: &ids,
-            generated: &generated,
+            front: prepared.front,
+            ids: &prepared.ids,
+            generated: &prepared.generated,
             module: &module,
             memory: &memory,
             stack,
@@ -886,21 +895,28 @@ fn build_sources(
     parsed
         .check_tables()
         .map_err(|error| NativeError::Image(error.to_string()))?;
-    let instances = model
+    let instances = prepared
+        .model
         .instances
         .iter()
         .map(|instance| instance.name.to_string())
         .collect();
-    let instance_types = model
+    let instance_types = prepared
+        .model
         .instances
         .iter()
-        .map(|instance| model.program_types[instance.program].def.name.to_string())
+        .map(|instance| {
+            prepared.model.program_types[instance.program]
+                .def
+                .name
+                .to_string()
+        })
         .collect();
     Ok(Build {
         image,
         instances,
         instance_types,
-        source: generated.source,
+        source: prepared.generated.source,
         figure,
         resource: front
             .lowered

@@ -682,6 +682,28 @@ rationale = "The helper renders the changed-file report; --smoke runs the report
 
 [[surfaces]]
 schema_version = 1
+id = "GATE_JOB_CI_TIER"
+discovery_id = "DISC_2CC9DAD4332F630EA5F7"
+source_kind = "github_workflow_job"
+path = ".github/workflows/ci.yml"
+name = "CI / tier"
+command = "workflow job .github/workflows/ci.yml#tier"
+variant = "whether the run checks the quick or the full tier"
+command_role = "reference"
+disposition = "excluded"
+suite_ids = []
+owner = "ci"
+duration_class = "fast"
+environment = "github_ubuntu"
+artifact_kind = "none"
+artifact_paths = []
+artifact_retention = "none"
+enforcement = "excluded"
+required_env = []
+rationale = "Tier selection only decides which jobs a run checks (specification 22, Pull-request tiers); it is not verification evidence."
+
+[[surfaces]]
+schema_version = 1
 id = "GATE_JOB_CI_FMT"
 discovery_id = "DISC_9A98BA16150EF4AF7EFD"
 source_kind = "github_workflow_job"
@@ -732,7 +754,7 @@ source_kind = "github_workflow_job"
 path = ".github/workflows/ci.yml"
 name = "CI / test"
 command = "workflow job .github/workflows/ci.yml#test"
-variant = "Linux macOS Windows build and tests"
+variant = "Linux macOS Windows build and tests, three shards each"
 command_role = "entrypoint"
 disposition = "assigned"
 suite_ids = ["pr"]
@@ -740,11 +762,11 @@ owner = "ci"
 duration_class = "long"
 environment = "github_matrix"
 artifact_kind = "ci_artifact"
-artifact_paths = ["gate-test-${{ matrix.os }}","test-log-${{ matrix.os }}"]
+artifact_paths = ["gate-test-${{ matrix.os }}-${{ matrix.shard }}","test-log-${{ matrix.os }}-${{ matrix.shard }}"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required cross-platform PR matrix with deterministic Windows threading and uploaded logs."
+rationale = "Required matrix, Linux on every run and macOS and Windows on the full tier, each system's suite in three shards that each build every target and run a third of the tests, with a retry for a failed test, flaky tests named, and uploaded logs."
 
 [[surfaces]]
 schema_version = 1
@@ -766,7 +788,7 @@ artifact_paths = ["conformance-suite","gate-conformance"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job runs conformance twice plus bounded comms, VM, and security gates."
+rationale = "Required full-tier job runs conformance twice plus bounded comms, VM, and security gates."
 
 [[surfaces]]
 schema_version = 1
@@ -810,7 +832,7 @@ artifact_paths = ["gate-msrv"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job checks all targets on the pinned Rust 1.99 baseline."
+rationale = "Required full-tier job checks all targets on the pinned Rust 1.99 baseline."
 
 [[surfaces]]
 schema_version = 1
@@ -854,7 +876,7 @@ artifact_paths = ["gate-browser-analysis"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR browser-analysis gates upload a success marker."
+rationale = "Required full-tier browser-analysis gates upload a success marker."
 
 [[surfaces]]
 schema_version = 1
@@ -876,7 +898,7 @@ artifact_paths = ["gate-vscode-extension","vscode-extension-test-log"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR extension job runs real extension-host tests under Xvfb."
+rationale = "Required full-tier extension job runs real extension-host tests under Xvfb."
 
 [[surfaces]]
 schema_version = 1
@@ -898,7 +920,7 @@ artifact_paths = ["gate-editor-expansion"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job validates secondary editor integration setup."
+rationale = "Required full-tier job validates secondary editor integration setup."
 
 [[surfaces]]
 schema_version = 1
@@ -1518,6 +1540,28 @@ rationale = "The required check fails when the gates failed or were cancelled an
 
 [[surfaces]]
 schema_version = 1
+id = "GATE_JOB_SALSA_TIER"
+discovery_id = "DISC_1DF7D7389CA7D523F18F"
+source_kind = "github_workflow_job"
+path = ".github/workflows/salsa-hardening.yml"
+name = "Salsa Hardening / tier"
+command = "workflow job .github/workflows/salsa-hardening.yml#tier"
+variant = "whether the run checks the full tier's two Salsa gates"
+command_role = "reference"
+disposition = "excluded"
+suite_ids = []
+owner = "ci"
+duration_class = "fast"
+environment = "github_ubuntu"
+artifact_kind = "none"
+artifact_paths = []
+artifact_retention = "none"
+enforcement = "excluded"
+required_env = []
+rationale = "Tier selection only decides which jobs a run checks (specification 22, Pull-request tiers); it is not verification evidence."
+
+[[surfaces]]
+schema_version = 1
 id = "GATE_JOB_SALSA_MEMORY_REGRESSION"
 discovery_id = "DISC_D273DA1B1F1C3F010944"
 source_kind = "github_workflow_job"
@@ -1536,7 +1580,7 @@ artifact_paths = []
 artifact_retention = "none"
 enforcement = "required"
 required_env = []
-rationale = "Pull requests and manual dispatch compare allocation and RSS metrics with the committed baseline."
+rationale = "Full-tier pull requests, merge groups, main after each merge and manual dispatch compare allocation and RSS metrics with the committed baseline."
 
 [[surfaces]]
 schema_version = 1
@@ -1558,7 +1602,7 @@ artifact_paths = ["salsa-fuzz-smoke-artifacts"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Pull requests and manual dispatch run bounded parser/HIR fuzz targets."
+rationale = "Full-tier pull requests, merge groups, main after each merge and manual dispatch run bounded parser/HIR fuzz targets."
 
 [[surfaces]]
 schema_version = 1
@@ -1799,7 +1843,7 @@ artifact_paths = ["gate-hmi-screen-tests","hmi-screen-test-results"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job runs the HMI gate script's bundle and browser modes against a runtime built from the change."
+rationale = "Required full-tier job runs the HMI gate script's bundle and browser modes against a runtime built from the change."
 
 [[surfaces]]
 schema_version = 1
@@ -1821,7 +1865,7 @@ artifact_paths = ["firmware-${{ matrix.chip }}","gate-firmware-${{ matrix.chip }
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job builds each chip's firmware from the change and checks its image, so a portable-core change cannot break a board unseen."
+rationale = "Required full-tier job builds each chip's firmware from the change and checks its image, so a portable-core change cannot break a board unseen."
 
 [[surfaces]]
 schema_version = 1
@@ -1843,7 +1887,7 @@ artifact_paths = ["gate-armv7-emulated"]
 artifact_retention = "repository_default"
 enforcement = "required"
 required_env = []
-rationale = "Required PR job gives Linux ARMv7 the emulated CI of specification 24: GitHub has no ARMv7 runner, so the kernel and the runtime, built for armv7-unknown-linux-gnueabihf, run their tests under QEMU's user emulation of the Cortex-A8."
+rationale = "Required full-tier job gives Linux ARMv7 the emulated CI of specification 24: GitHub has no ARMv7 runner, so the kernel and the runtime, built for armv7-unknown-linux-gnueabihf, run their tests under QEMU's user emulation of the Cortex-A8."
 
 [[surfaces]]
 schema_version = 1

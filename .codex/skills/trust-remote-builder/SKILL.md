@@ -59,9 +59,12 @@ this skill does not authorize intermediate checks or retries.
     `cargo-targets/check-<worktree>` on the volume. It never touches a batch's copy or target.
   - `CHIPS=1` also runs CI's portable lane for both chip targets: `trust-runtime-core` without
     default features, plus the board adapter, `trust-board-fixture` and `trust-runtime-services`.
+    Run it for every change to those crates, and `CHIPS=fw-<chip>` for a change to that chip's
+    firmware: a pull request's quick tier has neither lane (specification 22, "Pull-request tiers").
   - `UPDATE_LOCK=1` lets cargo add new dependencies to `Cargo.lock` and copies the lock back.
   - `TEST="-p <crate> [--test <file>] [<name>]"` runs one `cargo test`, for a bug fix's
-    regression test only. The words are validated; CI still runs the full suites.
+    regression test only. The words are validated; CI still runs every test, on Linux in a pull
+    request's quick tier and on every system in `main`'s full tier.
   - One check per worktree runs at a time; the others wait up to 30 minutes for the lock.
   - It prints only the diagnostics. Exit 0 means all passed, 1 a check failed, 75 the lock timed out.
 - **Verification evidence batches** (many audit or evidence reports): regenerate them in a clean,

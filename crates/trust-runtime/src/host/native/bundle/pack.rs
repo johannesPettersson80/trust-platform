@@ -11,13 +11,33 @@ use flate2::Compression;
 
 use super::super::toolchain::MACRO_LIBRARY;
 use super::{
-    file_sha256, files_below, relative, this_platform, Manifest, ManifestFile, MANIFEST_FILE,
-    MANIFEST_FORMAT, MODULE_TARGETS, TRUST_VERSION,
+    bundle_targets, file_sha256, files_below, relative, this_platform, Manifest, ManifestFile,
+    MANIFEST_FILE, MANIFEST_FORMAT, TRUST_VERSION, WASM_TARGET,
 };
-use crate::native::{triple, NativeError};
+use crate::native::NativeError;
 
 /// The parts of `rust-std` a freestanding module links, by the start of their file names.
 const STD_PARTS: [&str; 2] = ["libcore-", "libcompiler_builtins-"];
+
+/// A metadata file cannot stand in for the archive that rustc links.
+fn require_archives(
+    files: &[(String, PathBuf)],
+    prefixes: &[&str],
+    triple: &str,
+) -> Result<(), NativeError> {
+    for prefix in prefixes {
+        let count = files
+            .iter()
+            .filter(|(name, _)| name.starts_with(prefix) && name.ends_with(".rlib"))
+            .count();
+        if count != 1 {
+            return Err(NativeError::Toolchain(format!(
+                "expected one {prefix}*.rlib for {triple}, found {count}"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Writes the bundle of this computer's platform into `archive` from the development toolchain
 /// folder `folder` (`scripts/native/build_toolchain_libraries.sh` with every module target), and
@@ -84,18 +104,14 @@ pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeErr
         parts.extend(rust_parts(folder, &sysroot)?);
     }
     let mut program_library: Option<String> = None;
-    for target in MODULE_TARGETS {
-        let triple = triple(target);
+    for triple in bundle_targets() {
         let std_folder = sysroot.join("lib/rustlib").join(triple).join("lib");
         let std_parts = files_in(&std_folder, |name| {
             STD_PARTS.iter().any(|part| name.starts_with(part))
         })?;
-        if std_parts.len() < STD_PARTS.len() {
-            return Err(NativeError::Toolchain(format!(
-                "{} lacks the core of {triple}: rustup target add {triple}",
-                std_folder.display()
-            )));
-        }
+        require_archives(&std_parts, &STD_PARTS, triple).map_err(|error| {
+            NativeError::Toolchain(format!("{error}. Run rustup target add {triple}"))
+        })?;
         for (name, path) in std_parts {
             parts.push((format!("lib/rustlib/{triple}/lib/{name}"), path));
         }
@@ -116,7 +132,20 @@ pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeErr
             }
             _ => program_library = Some(library),
         }
-        for (name, path) in files_in(&libraries, |_| true)? {
+        let files = files_in(&libraries, |_| true)?;
+        if triple == WASM_TARGET {
+            require_archives(
+                &files,
+                &[
+                    "libtrust_plc_abi-",
+                    "libtrust_plc_lib-",
+                    "liblibm-",
+                    "libryu-",
+                ],
+                triple,
+            )?;
+        }
+        for (name, path) in files {
             parts.push((format!("lib/{triple}/{name}"), path));
         }
     }
@@ -138,10 +167,7 @@ pub fn write_bundle(folder: &Path, archive: &Path) -> Result<Manifest, NativeErr
         platform: platform.to_string(),
         rustc: release,
         program_library: program_library.unwrap_or_default(),
-        targets: MODULE_TARGETS
-            .iter()
-            .map(|target| triple(*target).to_string())
-            .collect(),
+        targets: bundle_targets().into_iter().map(str::to_string).collect(),
         files,
     };
     pack(&manifest, &parts, archive)?;
@@ -311,4 +337,23 @@ fn files_in(
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_metadata_file_cannot_replace_the_missing_builtins() {
+        let mut files = vec![
+            ("libcore-01.rlib".into(), PathBuf::new()),
+            ("libcompiler_builtins-02.rmeta".into(), PathBuf::new()),
+        ];
+        let error = require_archives(&files, &STD_PARTS, WASM_TARGET).unwrap_err();
+        assert!(error.to_string().contains("libcompiler_builtins-"));
+        files.push(("libcompiler_builtins-02.rlib".into(), PathBuf::new()));
+        require_archives(&files, &STD_PARTS, WASM_TARGET).unwrap();
+        files.push(("libcompiler_builtins-03.rlib".into(), PathBuf::new()));
+        assert!(require_archives(&files, &STD_PARTS, WASM_TARGET).is_err());
+    }
 }

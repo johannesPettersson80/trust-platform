@@ -6,7 +6,8 @@
 # toolchain bundle a release ships (§4.6).
 #
 # Usage: scripts/native/build_toolchain_libraries.sh <folder> [<triple>...]
-#   The triples default to every module target of specification 44 §4.4, as a bundle holds them.
+#   The triples default to every target of the bundle, the module targets of specification 44 §4.4
+#   and the WebAssembly target of §4.6, as a bundle holds them.
 #   TRUST_TOOLCHAIN_RUSTC names the rustc of the same release for another computer, whose folder
 #   this computer then builds: linux-armhf's, for which GitHub has no runner, is built on linux-x64
 #   with rustup's ARMv7 rustc, which runs under QEMU's user emulation (§4.6). The folder links that
@@ -19,7 +20,7 @@ if [ $# -gt 0 ]; then
   triples=("$@")
 else
   triples=(riscv32imac-unknown-none-elf thumbv8m.main-none-eabihf x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
-    armv7-unknown-linux-gnueabihf)
+    armv7-unknown-linux-gnueabihf wasm32v1-none)
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -81,16 +82,24 @@ for triple in "${triples[@]}"; do
   # The module flags of specification 44 §4.5 that the libraries share with the module:
   # position-independent code, abort on panic, bitcode for the module's link-time optimization,
   # and no RELRO, so that the memory functions are called directly, not through a global offset
-  # table (the flag travels in the bitcode).
+  # table (the flag travels in the bitcode). WebAssembly is neither position-independent nor
+  # RELRO, so it takes the other flags only.
   # A computer's module links no C library, so it takes the memory functions from
-  # trust-plc-mem; a chip's target builtins have them.
+  # trust-plc-mem; a chip's target builtins have them, and so do WebAssembly's (§4.6).
   packages=(-p trust-plc-lib)
   crates=(trust_plc_abi trust_plc_lib libm ryu)
   case $triple in
-    *-none-*) ;;
+    *-none-*|wasm32v1-none) ;;
     *) packages+=(-p trust-plc-mem); crates+=(trust_plc_mem) ;;
   esac
-  flags="-C relocation-model=pic -C panic=abort -C embed-bitcode=yes -C opt-level=2 -C codegen-units=1 -C relro-level=off"
+  case $triple in
+    wasm32v1-none)
+      flags="-C panic=abort -C embed-bitcode=yes -C opt-level=2 -C codegen-units=1"
+      ;;
+    *)
+      flags="-C relocation-model=pic -C panic=abort -C embed-bitcode=yes -C opt-level=2 -C codegen-units=1 -C relro-level=off"
+      ;;
+  esac
   # The AArch64 module reserves x18, which macOS reserves and may overwrite when it switches
   # threads, and makes its atomic operations its own instructions, as the compiler's outline atomics
   # call the C library's getauxval, which a freestanding module cannot (§4.4). Link-time

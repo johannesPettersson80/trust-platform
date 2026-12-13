@@ -106,12 +106,12 @@ the historian names each on its own, ``The historian names the values below `Mai
 `Main.Tank.Level`.``. As for `include`, this is told only where the editor lists the names that the historian
 records.
 
-A plant's command source or feedback target is underlined as an error as well where the plant would fault at its
-first publish: where it names a variable whose value the plant does not convert to a number or from one, such as a
-`BOOL`, a string, a time, an enumeration's value, a structure or an array, ``A plant converts only an integer, `REAL`
-or `LREAL`, and `Main.Label` is none.``; and after `pid:`, where it names no instance of the Control library's `PID`,
-`` `Main.Speed` is no instance of the Control library's `PID`. ``, or a `PID` from a Control library older than the
-plants' extension, `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement` and
+A plant's command source or feedback target is underlined as an error as well where the plant would fault at its first
+publish: where it names a variable whose value the plant does not convert to a number or from one, such as a `BOOL`, a
+string, a time, an enumeration's value, a structure or an array, ``A plant converts only an integer, a bit string,
+`REAL` or `LREAL`, and `Main.Label` is none.``; and after `pid:`, where it names no instance of the Control library's
+`PID`, `` `Main.Speed` is no instance of the Control library's `PID`. ``, or a `PID` from a Control library older than
+the plants' extension, `` `Main.TIC101` is a `PID` without the simulation members `HeldMeasurement` and
 `MeasurementHeld`. ``.
 
 A text of a service's `writes` is underlined as an error as well where the build would refuse the project with it
@@ -163,8 +163,8 @@ an array's elements, `Main.Levels[1]`, as well as the variables (see [runtime.to
 An `include` entry chooses what the historian records only while `mode = "allowlist"`: it is underlined when it records
 nothing, ``No variable that the historian can record matches `Main.Lvl*`: the historian records nothing for it.``, and
 while `mode` is `all`, the default, its hover adds that the historian records every variable. A program that holds more
-than 100,000 values, counting each value of a variable, member or element and each instance, shows no list for
-`include`.
+than 100,000 values, counting each value of a variable, member or element, each element as one at least, and each
+instance, shows no list for `include`.
 
 As you type in these files, VS Code suggests what the place takes, from the same descriptions; `Ctrl+Space` asks for
 the suggestions at any place:

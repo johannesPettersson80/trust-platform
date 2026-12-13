@@ -122,8 +122,8 @@ they are simulation evidence, not a physical safety interlock.
 | `name` | string | no | Display name, not only spaces; default the `id`. |
 | `description` | string | no | Notes on the process; no effect on the simulation. |
 | `model` | string | yes | One of the models in the table below. |
-| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable. Several plants may read the same command. |
-| `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads, or `pid:` and the path of a Control library `PID`, whose measurement it replaces. |
+| `command_sources` | array of strings | yes | One numeric command per model input: a `%Q` or `%M` address, or the path of an unaddressed program variable of an integer, bit-string (read unsigned), `REAL` or `LREAL` type. Several plants may read the same command. |
+| `feedback_targets` | array of strings | yes | One target per model output: a `%I` address, the path of an unaddressed program variable that the program only reads and that is no constant (the plant faults at its first publish on a constant), or `pid:` and the path of a Control library `PID`, whose measurement it replaces. |
 | `actuator_feedback_targets` | array of tables | no | One `{ address = "%IL8" }` or `{}` per command: the value that the actuator applies, in the command's units. Needs a nonzero `input_scale`. |
 | `step_ms` | integer | no | Fixed plant step, at least `1`; default `[simulation] plant_step_ms`. |
 | `initial_state` | array of floats | no | One value per model state; default all `0`. For `integrator`, `integrator_dead_time` and `second_order` the first state is the output less `output_bias`. |
@@ -143,14 +143,15 @@ physics is enabled.
 A command source or a feedback target may name a variable of the program that
 has no address, such as `command_sources = ["Main.Command"]` or
 `feedback_targets = ["GVL_IO.lrLevel"]`; the plant converts a variable of an
-integer type, `REAL` or `LREAL`. A feedback target `pid:Main.TIC101` gives its
-measurement to the Control library's `PID` instance `Main.TIC101` in place of
-the one that the program passes it. In VS Code, such a name, and the name after
-`pid:`, shows the hover of its declaration and goes to it (`F12`), follows a
-rename in the program, and is underlined as an error where the plant would
-fault at its first publish: a name that names nothing, a variable whose value
-the plant does not convert, and after `pid:` what is no Control library `PID`
-with the simulation members `HeldMeasurement` and `MeasurementHeld` (see
+integer type, a bit string, which it reads and writes unsigned, `REAL` or
+`LREAL`. A feedback target `pid:Main.TIC101` gives its measurement to the
+Control library's `PID` instance `Main.TIC101` in place of the one that the
+program passes it. In VS Code, such a name, and the name after `pid:`, shows the
+hover of its declaration and goes to it (`F12`), follows a rename in the
+program, and is underlined as an error where the plant would fault at its first
+publish: a name that names nothing, a variable whose value the plant does not
+convert, and after `pid:` what is no Control library `PID` with the simulation
+members `HeldMeasurement` and `MeasurementHeld` (see
 [Editing them in VS Code](index.md#editing-them-in-vs-code)).
 
 Each model takes its own `[plants.parameters]` keys. A value in parentheses is
