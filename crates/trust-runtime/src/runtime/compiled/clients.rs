@@ -160,8 +160,9 @@ impl CompiledRuntime {
         self.sockets.set_allow_list(allow);
     }
 
-    /// Closes the connection of every socket block of the program: the resource stops, and each
-    /// block connects anew once the program runs and calls it again (specification 49 §4 item 7).
+    /// Closes the connection of every socket block of the program and stops every port listening:
+    /// the resource stops, and each block connects or listens anew once the program runs and calls
+    /// it again (specification 49 §4 item 7 and §5 item 6).
     /// The bytes already handed to the network still go.
     pub fn close_sockets(&mut self) {
         self.sockets.reset();

@@ -4,7 +4,7 @@
 use std::io;
 use std::time::Duration;
 
-use trust_runtime_core::sockets::cause::{peer, Failure};
+use trust_runtime_core::sockets::cause::{listening_on, peer, Failure};
 
 /// The failure of an attempt to connect to `host` and `port` that ended with `error`, the block's
 /// `Timeout` being `timeout`, as its `TIME` literal.
@@ -15,6 +15,21 @@ pub(super) fn connect_failure(error: &io::Error, host: &str, port: u16, timeout:
         io::ErrorKind::HostUnreachable => Failure::no_route(host),
         io::ErrorKind::NetworkUnreachable => Failure::network_unreachable(host),
         _ => Failure::other(&format!("connect to {}", peer(host, port)), &reason(error)),
+    };
+    with_code(failure, error)
+}
+
+/// The failure to listen on `local_host`, empty for every interface, and `port` with `error` (§5
+/// item 1): another socket holds the port, the operating system refuses it to the runtime, or the
+/// system's own reason, which says where the server listens (§7).
+pub(super) fn listen_failure(error: &io::Error, local_host: &str, port: u16) -> Failure {
+    let failure = match error.kind() {
+        io::ErrorKind::AddrInUse => Failure::port_in_use(port),
+        io::ErrorKind::PermissionDenied => Failure::port_denied(port),
+        _ => Failure::other(
+            &format!("listen on {}", listening_on(local_host, port)),
+            &reason(error),
+        ),
     };
     with_code(failure, error)
 }

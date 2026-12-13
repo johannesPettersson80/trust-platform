@@ -9,10 +9,13 @@ use core::fmt;
 use core::net::Ipv4Addr;
 use core::str::FromStr;
 
+use self::cause::Failure;
+
 pub mod buffer;
 pub mod cause;
 pub mod client;
 pub mod history;
+pub mod server;
 
 /// The host of a `connect` entry (§3 item 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,6 +299,35 @@ impl SocketAllowList {
         self.listen
             .iter()
             .any(|entry| entry.port == port && (entry.address.is_none() || entry.address == local))
+    }
+
+    /// Whether a server may listen on `local_host` and `port`: the address it listens on, none
+    /// for every interface, or why not (§3 item 3, §5 item 1). `local_host` is the block's
+    /// `LocalHost` without the spaces around it: empty for every interface, or an IPv4 address of
+    /// the computer. Any other text, a name among them, is no entry of `listen`, and `0.0.0.0`
+    /// is no address of the computer.
+    ///
+    /// # Errors
+    ///
+    /// `NotAllowed`, with the text that names the entry to add or, for `0.0.0.0`, what to give
+    /// instead.
+    pub fn check_listen(&self, local_host: &str, port: u16) -> Result<Option<Ipv4Addr>, Failure> {
+        let local = if local_host.is_empty() {
+            None
+        } else {
+            match local_host.parse::<Ipv4Addr>() {
+                Ok(address) if address.is_unspecified() => {
+                    return Err(Failure::unspecified_local_host());
+                }
+                Ok(address) => Some(address),
+                Err(_) => return Err(Failure::not_in_listen(local_host, port)),
+            }
+        };
+        if self.allows_listen(local, port) {
+            Ok(local)
+        } else {
+            Err(Failure::not_in_listen(local_host, port))
+        }
     }
 }
 

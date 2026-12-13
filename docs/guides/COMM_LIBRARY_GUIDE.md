@@ -9,7 +9,8 @@ failed, since when and why. The contract is specification 42,
 `docs/specs/42-communication-links.md`.
 
 The library also gives the program TCP connections of its own: `TcpClient` connects to a device or
-a server and exchanges bytes with it (see [TCP Client](#tcp-client); specification 49,
+a server and exchanges bytes with it, and `TcpServer` serves the devices and computers that connect
+to the program (see [TCP Client](#tcp-client) and [TCP Server](#tcp-server); specification 49,
 `docs/specs/49-tcp-and-udp.md`).
 
 ## Package Setup
@@ -45,6 +46,8 @@ A link's name is the identity Devices & Connections uses:
 | an `io.toml` driver | `<protocol>:<position>`, its position in `io.toml` from 0: `modbus_tcp:0`, `mqtt:1`, `ethercat:0`, `gpio:0`, `simulated:0`, `loopback:0` |
 | an ADS client connection | `ads:<connection>`, for example `ads:line` |
 | an OPC UA client connection | `opcua_client:<connection>`, for example `opcua_client:plant` |
+| a `TcpClient` of the program | `tcp:<instance path>`, for example `tcp:P1.Scale` ([TCP Client](#tcp-client)) |
+| a `TcpServer` of the program | `tcp_server:<instance path>`, for example `tcp_server:P2.Scanner` ([TCP Server](#tcp-server)) |
 
 ## Blocks
 
@@ -52,6 +55,7 @@ A link's name is the identity Devices & Connections uses:
 | --- | --- | --- | --- |
 | `Link` | the state of one link, filled by the runtime, with its alarm | link | network-link |
 | `TcpClient` | a TCP connection of the program's own, to a host and a port | none | none |
+| `TcpServer` | serves one client at a time on a local port | none | none |
 
 ## Common Types
 
@@ -216,8 +220,9 @@ How the block works:
 | `NoBuffer` | 16 | buffers that keep their values between the scans |
 | `Other` | 19 | the operating system's reason, which `LastError` gives |
 
-The TCP client gives none of the other values, `PortInUse`, `PortDenied`, `DatagramTooLarge`,
-`NoFreeSocket` and `NoNetwork`; specification 49 §7 lists them all.
+The TCP client gives none of the other values: `PortInUse` and `PortDenied` are a server's ([TCP
+Server](#tcp-server)), and `DatagramTooLarge`, `NoFreeSocket` and `NoNetwork` are those of UDP
+and of chips; specification 49 §7 lists them all.
 
 An engineer who knows the brands' blocks finds their job in `TcpClient`: Siemens `TCON` (active)
 with `TSEND` and `TRCV`, CODESYS `TCP_Client` with `TCP_Write` and `TCP_Read`, and TwinCAT
@@ -233,6 +238,7 @@ USING Comm;
 PROGRAM Weighing
 VAR
     Scale : TcpClient;
+    ScaleLink : Link;
     Weigh : BOOL;
     Request : ARRAY[0..2] OF BYTE := [16#53, 16#0D, 16#0A];
     Reply : ARRAY[0..31] OF BYTE;
@@ -247,6 +253,7 @@ END_VAR
     IF Scale.Error THEN
         Fault := Scale.LastError;
     END_IF;
+    ScaleLink(Name := 'tcp:P1.Scale', AlarmDelay := T#30s);
 END_PROGRAM
 ```
 
@@ -271,6 +278,138 @@ night leaves `closed` (`PeerSilent`), `failed` (`NoAnswer`) and, in the morning:
 {"type": "socket", "link": "tcp:P1.Scale", "event": "connected", "local": "10.0.1.2:50312",
  "peer": "10.0.1.7:4001", "attempts": 3599, "down_ms": 36000000, "time_ns": 39600000000000}
 ```
+
+A `Link` that names the client shows it like any other link: `State` is `Connecting`,
+`Connected`, `Failed` or `Disabled`, with `LastError`, the counters and the alarm, which the
+station's `ScaleLink` raises when the scale is unreachable for 30 s. `Detail` sums the link up:
+`10.0.1.7:4001, open 2 h 13 min, 1.2 MB in, 380 kB out` while it is connected, and
+`10.0.1.7:4001, attempt 37, next in 4 s` while it fails, the attempts counted since the scale was
+last connected. The link's `Enable` and `Test` do not reach the client, whose own `Enable`
+switches it.
+
+A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
+a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
+`P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering
+computer writes them back in the same cycles, so the program gets the same bytes in the same scans,
+and the client connects to nothing. The trace keeps the outputs of the `Comm.Link` blocks the same
+way, so a replayed program sees each link as it was on the machine.
+
+The example project `examples/communication/tcp_client` runs such a station step by step, on one
+computer with `trust-runtime` alone: a second program plays the scale with a `TcpServer`. Its README
+shows the reading collected from a stream, the scale switched off and on, the causes, the alarm and
+the events, as a real run gave them.
+
+## TCP Server
+
+`TcpServer` serves a device or a computer that connects to the program, such as a barcode scanner,
+a camera or a line computer, and exchanges bytes with it as `TcpClient` does. The runtime listens,
+sends and receives on its network thread, so a scan never waits for the network.
+
+The runtime listens only on the ports `runtime.toml` allows. `listen` in `[runtime.sockets]` lists
+a port for every interface, or an address and a port for one interface:
+
+```toml
+[runtime.sockets]
+listen = [2000, "192.168.10.5:2222"]
+```
+
+A block whose `LocalHost` and `Port` the list does not allow fails with `NotAllowed`, and its
+`LastError` names the entry to add.
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `Enable` | input | serves a client while TRUE; FALSE closes the client's connection |
+| `LocalHost` | input | the IPv4 address of the computer to listen on; empty for every interface |
+| `Port` | input | the local port to listen on |
+| `RetryTime` | input | how long the block waits after the port could not listen, `T#5s` by default |
+| `KeepAlive`, `TxLength`, `Send` | input | as for `TcpClient` |
+| `RxBuffer`, `TxBuffer` | in-out | as for `TcpClient` |
+| `Connected` | output | a client is connected |
+| `ClientHost`, `ClientPort` | output | the client's address and port; empty and 0 without one |
+| `Received`, `Busy`, `Done`, `Error`, `ErrorID`, `LastError` | output | as for `TcpClient` |
+| `State` | output | `Connecting` while it listens without a client, `Connected` with one, `Failed` while the port cannot listen, and `Disabled` |
+
+How the block works:
+
+- A block serves one client at a time. Several blocks may give the same `LocalHost` and `Port`:
+  the runtime listens once and gives each new client to the first block, in the program's order,
+  that has none, so three blocks serve three clients at once. A client that finds every block
+  busy is closed at once, and the first block's link records it as `turned_away`.
+- A client that closes its connection, or whose connection is lost, frees the block for the
+  next. `Error` then says how the connection ended, `ClosedByPeer`, `ConnectionLost` or
+  `PeerSilent`, with the client's address and port, until the next client connects or a send is
+  done. `Enable` FALSE closes the client's connection without an error, and a changed
+  `LocalHost` or `Port` closes it and listens on the new address.
+- A port listens while an enabled block gives it. It stops listening when the last such block is
+  switched off or moves to another address, and when the program stops or restarts.
+- A port the runtime cannot listen on fails every block on it that has no client: `PortInUse`
+  when another program holds the port, `PortDenied` when the operating system refuses it (on
+  Linux a port below 1024 needs that right), and `NotAllowed`. Any other refusal is `Other`, with
+  the operating system's words in `LastError`, such as `listen on 192.168.10.6, port 2000: Cannot
+  assign requested address (os error 99)` for a `LocalHost` that is no address of the computer,
+  as after its address changed. The runtime tries again after the shortest `RetryTime` of the
+  blocks on the port.
+- A `listen` changed over the control protocol applies at once: a port it no longer allows stops
+  listening, and the clients already connected stay connected.
+- Receiving, sending, `KeepAlive` and the buffers work as for `TcpClient`.
+
+The causes a server gives besides a client's:
+
+| Cause | Value | What to check |
+| --- | --- | --- |
+| `PortInUse` | 9 | another program, or another socket of this one, holds the local port |
+| `PortDenied` | 10 | the operating system's rights: on Linux a port below 1024 needs the right to bind it |
+
+An engineer who knows the brands' blocks finds their job in `TcpServer`: Siemens `TCON` (passive)
+with `TSEND` and `TRCV`, CODESYS `TCP_Server` with `TCP_Connection`, `TCP_Write` and `TCP_Read`,
+and TwinCAT `FB_SocketListen` and `FB_SocketAccept` with `FB_SocketSend` and `FB_SocketReceive`.
+One block listens, accepts, sends and receives.
+
+A conveyor's barcode scanner connects to the controller and sends each code it reads, ending with
+a carriage return and a line feed. The program keeps the last code and counts the reads.
+`runtime.toml` allows the port with `listen = [2000]`:
+
+```iecst
+USING Comm;
+
+PROGRAM Scanning
+VAR
+    Scanner : TcpServer;
+    ScannerLink : Link;
+    Code : ARRAY[0..63] OF BYTE;
+    CodeLength : UDINT;
+    Reads : UDINT;
+    NoReply : ARRAY[0..0] OF BYTE;
+    Fault : STRING[120];
+END_VAR
+    Scanner(Enable := TRUE, Port := 2000, RxBuffer := Code, TxBuffer := NoReply);
+    IF Scanner.Received > 0 THEN
+        CodeLength := Scanner.Received;
+        Reads := Reads + 1;
+    END_IF;
+    IF Scanner.Error THEN
+        Fault := Scanner.LastError;
+    END_IF;
+    ScannerLink(Name := 'tcp_server:P2.Scanner', AlarmDelay := T#60s);
+END_PROGRAM
+```
+
+Each server is a link named `tcp_server:` and its instance path: `tcp_server:P2.Scanner` when the
+configuration runs `Scanning` as `P2`. Its history holds, besides a client's events:
+
+- `listening`: the port listens for the block, after `Enable` went TRUE or the address changed,
+  and again after the port failed, with `attempts` and `down_ms` after failures;
+- `turned_away`: a client found every block on the port busy, with both ends;
+- `connected` and `closed`: a client's connection, the client being the peer;
+- `failed`: the port could not listen, where it listens being the peer, such as `every interface,
+  port 2000`.
+
+`Detail` says `listening on every interface, port 2000` while the block waits for a client, gives
+the client's address and port with how long it has been connected and the bytes each way while it
+serves one, and `every interface, port 2000, attempt 3, next in 4 s` while the port cannot listen.
+A `Link` that names the server raises its alarm when no client is connected for `AlarmDelay`, so
+a scanner that stays connected is watched like any link. A server whose client comes only now and
+then is left out of `Comm.Link`, or given a longer delay.
 
 ## Examples
 
@@ -337,6 +476,7 @@ cargo test -p trust-runtime --test comm_link_actions
 cargo test -p trust-runtime --test comm_faceplates
 cargo test -p trust-runtime --test comm_guide
 cargo test -p trust-runtime --test tcp_client
+cargo test -p trust-runtime --test tcp_server
 cargo test -p trust-runtime --lib link_subsystem
 ```
 
@@ -345,4 +485,7 @@ the alarm; `comm_link_actions` switches a driver's link off and on, tests it and
 counters, their reset and its response time against a simulated device; `comm_faceplates` checks the pair and the faceplate against the library; `comm_guide`
 compiles and runs every example of this guide; `tcp_client` runs the TCP client against servers
 the test starts (the exchange, the sends and their refusals, each cause, the retry, and this
-guide's weighing example); the unit tests map every state of ADS and OPC UA client connections.
+guide's weighing example); `tcp_server` runs the TCP server against clients the test connects
+(blocks sharing a port, a client turned away, each end of a client's connection, a port in use or
+not allowed, a changed address, an online change, and this guide's scanning example); the unit
+tests map every state of ADS and OPC UA client connections.

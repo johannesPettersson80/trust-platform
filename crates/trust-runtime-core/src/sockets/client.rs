@@ -3,6 +3,10 @@
 //! and which it refuses, in their order; and what each write puts into the block's outputs. The
 //! runtime that runs the block does the network work and reaches the block's members; these rules
 //! are the same on every runtime (§10 item 3).
+//!
+//! A `Comm.TcpServer` follows the same rules for its sends, its receiving and its writes (§5 item
+//! 4), so [`Client::server`] gives its rules: it listens where a client connects, a client's end
+//! returns it to listening, and its outputs give the connected client's address (§5).
 
 use alloc::string::{String, ToString};
 use core::net::SocketAddrV4;
@@ -65,10 +69,15 @@ pub struct Carried {
 /// What the block's connection did, in the order it did it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// The connection opened, between its ends.
+    /// The connection opened, between its ends; a server's client connected, `peer` being the
+    /// client.
     Connected(Ends),
-    /// An attempt failed, for the failure's cause.
+    /// An attempt failed, for the failure's cause; for a server, listening on its port failed,
+    /// which a block that serves a client does not show (§5 item 1).
     Failed(Failure),
+    /// A server's port listens for the block: after it started listening or joined a port that
+    /// listens, and again after the port failed to listen (§5 item 1).
+    Listening,
     /// The open connection ended, for the failure's cause, having carried the bytes.
     Ended(Failure, Carried),
     /// Send `id` handed all its bytes to the network.
@@ -85,6 +94,14 @@ pub enum Order {
     /// Connect to `host` and `port`, closing the connection to another address first.
     Connect {
         /// The block's `Host`.
+        host: String,
+        /// The block's `Port`.
+        port: u16,
+    },
+    /// A server's order: serve a client on `host` and `port`, closing the client's connection on
+    /// another address first (§5 items 1 and 2).
+    Listen {
+        /// The block's `LocalHost`: an address of the computer, or empty for every interface.
         host: String,
         /// The block's `Port`.
         port: u16,
@@ -126,6 +143,9 @@ pub struct Outputs {
     pub last_error: String,
     /// `State`.
     pub state: LinkState,
+    /// A server's `ClientHost` and `ClientPort`: its client's address and port; none without a
+    /// client, and for a client block (§5).
+    pub client: Option<SocketAddrV4>,
 }
 
 /// The state of one block's rules between the scans.
@@ -147,12 +167,21 @@ pub struct Client {
     done: bool,
     state: LinkState,
     connected: bool,
+    /// `Connected` as the last write showed it.
+    shown_connected: bool,
+    /// The cause of the connection's end, when the end came after a write that showed the
+    /// connection open: a request the program made meanwhile ends with it (§4 item 4).
+    unseen_end: Option<Failure>,
     /// The latest failure, until a connection opens or a send is done.
     error: Option<Failure>,
     last_error: String,
     /// An online change came since the last write: the block's buffers are out of reach until
     /// the program calls it again (§4 items 5 and 6).
     changed: bool,
+    /// Whether these are a server's rules (§5).
+    serves: bool,
+    /// A server's client while its connection is open.
+    peer: Option<SocketAddrV4>,
 }
 
 impl Default for Client {
@@ -167,14 +196,27 @@ impl Default for Client {
             done: false,
             state: LinkState::Disabled,
             connected: false,
+            shown_connected: false,
+            unseen_end: None,
             error: None,
             last_error: String::new(),
             changed: false,
+            serves: false,
+            peer: None,
         }
     }
 }
 
 impl Client {
+    /// The rules of a `Comm.TcpServer` (§5).
+    #[must_use]
+    pub fn server() -> Self {
+        Self {
+            serves: true,
+            ..Self::default()
+        }
+    }
+
     /// Whether the program has called the block since the resource started: before its first call
     /// a block does nothing (§4 item 1).
     pub fn started(&mut self, inputs: &Inputs) -> bool {
@@ -184,25 +226,31 @@ impl Client {
 
     /// What the connection is to do after the inputs (§4 item 1): connect while `Enable` is TRUE,
     /// to the new address when `Host` or `Port` changed, and close when `Enable` is FALSE. A change
-    /// ends a send in progress with `Aborted`.
+    /// ends a send in progress with `Aborted`. A server listens instead, `Host` being its
+    /// `LocalHost`, and a change closes its client's connection (§5 items 1 and 2).
     pub fn order(&mut self, inputs: &Inputs) -> Order {
         let wanted = inputs.enable.then(|| (inputs.host.clone(), inputs.port));
         if wanted == self.target {
             return Order::Keep;
         }
         if self.sending.take().is_some() {
-            self.fail(if inputs.enable {
-                Failure::aborted_by_address()
-            } else {
-                Failure::aborted_by_enable()
+            self.fail(match (inputs.enable, self.serves) {
+                (false, _) => Failure::aborted_by_enable(),
+                (true, false) => Failure::aborted_by_address(),
+                (true, true) => Failure::aborted_by_local_address(),
             });
         }
         self.target.clone_from(&wanted);
         self.connected = false;
+        self.peer = None;
         match wanted {
             Some((host, port)) => {
                 self.state = LinkState::Connecting;
-                Order::Connect { host, port }
+                if self.serves {
+                    Order::Listen { host, port }
+                } else {
+                    Order::Connect { host, port }
+                }
             }
             None => {
                 self.state = LinkState::Disabled;
@@ -213,19 +261,37 @@ impl Client {
 
     /// Notes what the connection did (§4, §9). A connection that opens or a send that is done ends
     /// the error; `LastError` keeps its text. A connection's end ends the send in progress with its
-    /// cause, whether or not the connection had taken the send (§4 item 4).
+    /// cause, whether or not the connection had taken the send (§4 item 4). A server's client
+    /// that leaves returns it to listening, with how the connection ended (§5 item 2), and a
+    /// server that listens again after a failure ends the error (§5 item 1).
     pub fn note(&mut self, event: Event) {
         match event {
-            Event::Connected(_) if self.target.is_some() => {
+            Event::Connected(ends) if self.target.is_some() => {
                 self.connected = true;
                 self.state = LinkState::Connected;
                 self.error = None;
+                self.peer = self.serves.then_some(ends.peer);
             }
-            Event::Failed(failure) | Event::Ended(failure, _) if self.target.is_some() => {
-                self.connected = false;
-                self.state = LinkState::Failed;
-                self.sending = None;
-                self.fail(failure);
+            // A server's listening fails only for its blocks without a client (§5 item 1).
+            Event::Failed(failure) if self.target.is_some() && !(self.serves && self.connected) => {
+                self.down(LinkState::Failed, failure);
+            }
+            Event::Ended(failure, _) if self.target.is_some() => {
+                if self.shown_connected {
+                    self.unseen_end = Some(failure.clone());
+                }
+                let state = if self.serves {
+                    LinkState::Connecting
+                } else {
+                    LinkState::Failed
+                };
+                self.down(state, failure);
+            }
+            // The port listens again after it failed: the failure ends (§5 item 1). A client's end
+            // keeps its error until the next client (§5 item 2).
+            Event::Listening if self.serves && self.state == LinkState::Failed => {
+                self.state = LinkState::Connecting;
+                self.error = None;
             }
             Event::Sent(id) if self.sending == Some(id) => {
                 self.sending = None;
@@ -243,8 +309,10 @@ impl Client {
     /// Takes the block's next send request, if it noted one, and checks it in the order of §4
     /// item 4: a send in progress, no open connection, a `TxBuffer` out of reach, a `TxLength`
     /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed. A
-    /// refusal shows at the next write. After an online change, the requests wait until the
-    /// program calls the block again, which binds its buffers (§4 items 5 and 6).
+    /// refusal shows at the next write. A request that finds the connection ended since a write
+    /// that showed it open ends with the end's cause instead of `NotConnected`. After an online
+    /// change, the requests wait until the program calls the block again, which binds its buffers
+    /// (§4 items 5 and 6).
     pub fn take_request(
         &mut self,
         inputs: &Inputs,
@@ -264,7 +332,11 @@ impl Client {
         let refusal = if self.sending.is_some() {
             Some(Failure::send_busy())
         } else if !self.connected {
-            Some(Failure::not_connected())
+            Some(
+                self.unseen_end
+                    .clone()
+                    .unwrap_or_else(Failure::not_connected),
+            )
         } else {
             match tx() {
                 Err(why) => Some(Failure::no_buffer(BufferName::Tx, why.why())),
@@ -314,6 +386,8 @@ impl Client {
     pub fn write(&mut self, inputs: &Inputs, received: u32) -> Outputs {
         self.written = Some(inputs.calls);
         self.changed = false;
+        self.shown_connected = self.connected;
+        self.unseen_end = None;
         Outputs {
             connected: self.connected,
             received,
@@ -323,7 +397,20 @@ impl Client {
             error_id: self.error.as_ref().map_or(Cause::None, Failure::cause),
             last_error: self.last_error.clone(),
             state: self.state,
+            client: self.peer,
         }
+    }
+
+    /// The block's state, which its link shows (§9).
+    #[must_use]
+    pub const fn state(&self) -> LinkState {
+        self.state
+    }
+
+    /// The block's `LastError`, which its link shows (§9).
+    #[must_use]
+    pub fn last_error(&self) -> &str {
+        &self.last_error
     }
 
     /// The send in progress, which the connection's events name.
@@ -332,11 +419,23 @@ impl Client {
         self.sending
     }
 
+    /// The connection is down, or never came, for `failure`, the block showing `state`: a send in
+    /// progress ends with the failure's cause (§4 item 4).
+    fn down(&mut self, state: LinkState, failure: Failure) {
+        self.connected = false;
+        self.peer = None;
+        self.state = state;
+        self.sending = None;
+        self.fail(failure);
+    }
+
     fn fail(&mut self, failure: Failure) {
         self.last_error = failure.text().to_string();
         self.error = Some(failure);
     }
 }
 
+#[cfg(test)]
+mod server_tests;
 #[cfg(test)]
 mod tests;

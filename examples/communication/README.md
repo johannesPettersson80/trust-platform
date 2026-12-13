@@ -1,8 +1,8 @@
 # Communication Examples
 
-Ten projects: nine connect a PLC program to one protocol each, and one to two at once. Each README
-sets its protocol up step by step, and the released `trust-runtime` includes every transport they
-use.
+Eleven projects: ten connect a PLC program to one protocol each, and one to two at once. Each
+README sets its protocol up step by step, and the released `trust-runtime` includes every transport
+they use.
 
 | Example | Protocol | What you learn |
 | --- | --- | --- |
@@ -15,4 +15,5 @@ use.
 | [GPIO (Edge I/O Mapping)](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/gpio) | GPIO | How `%IX` and `%QX` bits map to GPIO lines, why debounce and the initial output state are commissioning decisions, and how to validate the configuration before touching hardware permissions. |
 | [Beckhoff ADS Symbol Import](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ads_line1) | ADS client | How TwinCAT symbols become generated ST globals from a cached snapshot that builds without a PLC, and how `[runtime.ads]` turns the reviewed bindings into live updates. |
 | [ADS Server](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/ads_server_basic) | ADS server | How `[runtime.ads_server]` serves declared globals as ADS symbols to clients pinned by their source address, with writes off unless a symbol is made writable. |
+| [TCP Client: A Weighing Station Asks Its Scale](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/tcp_client) | TCP, from Structured Text | How a program reaches a device of its own protocol with `Comm.TcpClient`, finds where each reply ends in a stream of bytes, and learns from the runtime why the device went away and when it came back. |
 | [Two I/O Drivers: Modbus/TCP and MQTT](https://github.com/johannesPettersson80/trust-platform/tree/main/examples/communication/multi_driver) | Modbus/TCP and MQTT | How `io.drivers` puts two I/O drivers in one runtime, why each must fill only its own inputs, and what both get when the runtime stops. |
