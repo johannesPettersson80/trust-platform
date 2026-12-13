@@ -1393,6 +1393,38 @@ rule. Read and read/write points are supported, while write-only points are
 rejected because the runtime requires read evidence before reporting green
 status.
 
+The OPC UA client is one OPC UA application with one identity. Each session
+that it opens, for a connection of `opcua_client.toml`, for `comm.test`, for
+browsing, or for a one-shot read or write, presents the application name
+`truST OPC UA client`, the application URI `urn:trust:runtime:opcua:client`,
+and the one certificate of its certificate store, whose first subject
+alternative name is that URI: OPC UA Part 4 §5.6.2 lets a server refuse a
+certificate that names another application URI than the session
+(`Bad_CertificateUriInvalid`). Endpoint and server discovery present the same
+name and URI.
+
+The client's certificate store holds its key pair (`own/cert.der` and
+`private/private.pem`, made at the store's first use), the server certificates
+that it trusts (`trusted/`), and those that it rejected (`rejected/`). At its
+first use the client also writes a `.gitignore` of `*` into the store, unless the
+store holds one, so that version control never takes the client's private key
+from a project folder; a store that the client cannot write gets neither. It is
+`security/opcua/client-connections/` in the folder of the project's runtime
+files (section 6.8.0a: the project folder, or the store folder for a runtime
+on a program store's `current` link), so that a restart, a deployment and a
+rollback keep the client's identity and the servers that it trusts. A runtime,
+`comm.test` and browsing of a project, and `comm opcua-trust --project` use
+the store of their project. The environment variable
+`TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names another folder for every
+operation. An operation without a project, endpoint discovery and
+`comm opcua-trust` without `--project`, uses `trust-runtime-opcua-client` in
+the system's temporary folder. (Until 13 December 2026, checklist G624, every
+operation used the temporary folder, which a restart may empty: the client then
+made a new key pair and forgot every server that it trusted, and its sessions
+presented four application URIs with the one certificate. After an upgrade, the
+first session makes the key pair in the project's store, and each server trusts
+the new certificate once.)
+
 Certificate listing, clearing, and explicit rejected-certificate promotion are
 closed over the configured client PKI directory. They consider only regular
 `.der`, `.pem`, or `.crt` files and return deterministic path order. A
@@ -5235,7 +5267,10 @@ and emits that operation's JSON result:
   only when a project was supplied;
 - `opcua-trust list` reports the selected client PKI directory and its trusted
   server certificates, while `opcua-trust clear` removes those trusted
-  certificates and reports the number removed.
+  certificates and reports the number removed. The directory is the OPC UA
+  client's certificate store of the project that `--project` names, or without
+  `--project` that of an operation without a project ("OPC UA client
+  configuration, trust, and one-shot operation integrity").
 
 `comm discover` defaults to passive read-only discovery when `--passive` is
 omitted and preserves omitted host, adapter, and other optional scope fields as

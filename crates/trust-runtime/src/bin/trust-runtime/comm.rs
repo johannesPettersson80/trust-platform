@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::Context;
 use serde_json::json;
 
@@ -145,9 +147,24 @@ pub fn run_comm(action: CommAction) -> anyhow::Result<()> {
             .map_err(anyhow::Error::msg)?;
             print_json(value)
         }
-        CommAction::OpcUaTrust { action, json: _ } => match action {
-            crate::cli::CommOpcUaTrustAction::List => {
-                let certs = trust_runtime::opcua::list_trusted_opcua_client_server_certificates()
+        CommAction::OpcUaTrust {
+            action,
+            project,
+            json: _,
+        } => {
+            let pki_dir = trust_runtime::opcua::opcua_client_pki_dir(project.as_deref());
+            opcua_trust(action, pki_dir.as_path())
+        }
+    }
+}
+
+/// `comm opcua-trust`: lists or clears the server certificates that the OPC UA client's
+/// certificate store `pki_dir` trusts (specification 11).
+fn opcua_trust(action: crate::cli::CommOpcUaTrustAction, pki_dir: &Path) -> anyhow::Result<()> {
+    match action {
+        crate::cli::CommOpcUaTrustAction::List => {
+            let certs =
+                trust_runtime::opcua::list_trusted_opcua_client_server_certificates(pki_dir)
                     .map_err(anyhow::Error::from)?
                     .into_iter()
                     .map(|cert| {
@@ -157,25 +174,24 @@ pub fn run_comm(action: CommAction) -> anyhow::Result<()> {
                         })
                     })
                     .collect::<Vec<_>>();
-                print_json(json!({
-                    "schema_version": 1,
-                    "protocol": "opcua_client",
-                    "pki_dir": trust_runtime::opcua::opcua_client_pki_dir().display().to_string(),
-                    "trusted": certs,
-                }))
-            }
-            crate::cli::CommOpcUaTrustAction::Clear => {
-                let cleared =
-                    trust_runtime::opcua::clear_trusted_opcua_client_server_certificates()
-                        .map_err(anyhow::Error::from)?;
-                print_json(json!({
-                    "schema_version": 1,
-                    "protocol": "opcua_client",
-                    "pki_dir": trust_runtime::opcua::opcua_client_pki_dir().display().to_string(),
-                    "cleared": cleared,
-                }))
-            }
-        },
+            print_json(json!({
+                "schema_version": 1,
+                "protocol": "opcua_client",
+                "pki_dir": pki_dir.display().to_string(),
+                "trusted": certs,
+            }))
+        }
+        crate::cli::CommOpcUaTrustAction::Clear => {
+            let cleared =
+                trust_runtime::opcua::clear_trusted_opcua_client_server_certificates(pki_dir)
+                    .map_err(anyhow::Error::from)?;
+            print_json(json!({
+                "schema_version": 1,
+                "protocol": "opcua_client",
+                "pki_dir": pki_dir.display().to_string(),
+                "cleared": cleared,
+            }))
+        }
     }
 }
 

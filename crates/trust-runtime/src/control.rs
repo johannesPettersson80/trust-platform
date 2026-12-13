@@ -226,14 +226,14 @@ pub fn offline_ads_import_symbols_json(
 
 /// Run a communication `comm.test` request from this host without a running runtime.
 ///
-/// `project_root` is accepted so the command has the same shape as the runtime request;
-/// `comm.test` probes its explicit parameters and reads no project file.
+/// `comm.test` probes its explicit parameters and reads no project file; an OPC UA client test
+/// uses the client's certificate store of the project at `project_root` (specification 11).
 pub fn offline_comm_test_json(
-    _project_root: &Path,
+    project_root: &Path,
     protocol: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
-    comm_handlers::comm_test_probe_value(protocol, params)
+    comm_handlers::comm_test_probe_value(protocol, params, Some(project_root))
 }
 
 /// Discover communication targets from the current host without a running runtime.
@@ -565,11 +565,13 @@ pub(crate) fn control_request_required_role_port(
     required_role_for_control_request(kind, params)
 }
 
+/// `comm.test` for the web interface's I/O probe, which tests Modbus and MQTT endpoints and so needs
+/// no project's OPC UA client certificate store.
 pub(crate) fn communication_probe_value_port(
     protocol: &str,
     params: serde_json::Value,
 ) -> serde_json::Value {
-    comm_handlers::comm_test_probe_value(protocol, params)
+    comm_handlers::comm_test_probe_value(protocol, params, None)
 }
 
 /// The parameters of a new I/O driver `driver`, a canonical name of the driver registry, in the

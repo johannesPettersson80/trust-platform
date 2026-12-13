@@ -485,3 +485,57 @@ fn each_value_that_a_hover_lists_is_one_that_the_file_takes() {
         .is_err());
     }
 }
+
+/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": the
+/// client's certificate store is `security/opcua/client-connections` in the folder of the project's
+/// runtime files, which is the project folder, or the store folder for a runtime on a program
+/// store's `current` link; `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names another folder for every
+/// operation; an operation without a project uses `trust-runtime-opcua-client` in the temporary
+/// folder. Catches the temporary folder for a project, which a restart may empty, a store in the
+/// bundle that `current` names, which a deployment leaves behind, and a project's store that
+/// ignores the variable.
+#[test]
+fn the_client_store_is_kept_with_the_projects_runtime_files() {
+    let root = trust_test_support::unique_temp_path(&format!(
+        "trust-opcua-client-store-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("project folder");
+    let in_folder = |folder: &std::path::Path| {
+        folder
+            .join("security")
+            .join("opcua")
+            .join("client-connections")
+    };
+
+    assert_eq!(client_pki_dir(None, Some(&project)), in_folder(&project));
+    assert_eq!(
+        client_pki_dir(Some("/configured/pki".into()), Some(&project)),
+        std::path::PathBuf::from("/configured/pki")
+    );
+    assert_eq!(
+        client_pki_dir(None, None),
+        // temp-root-ok: the product's own store without a project; the test makes nothing there.
+        std::env::temp_dir().join("trust-runtime-opcua-client")
+    );
+
+    #[cfg(unix)]
+    {
+        let store = root.join("store");
+        std::fs::create_dir_all(store.join("bundles").join("b1")).expect("a bundle");
+        std::os::unix::fs::symlink(
+            std::path::Path::new("bundles").join("b1"),
+            store.join("current"),
+        )
+        .expect("the current link");
+        assert_eq!(
+            client_pki_dir(None, Some(&store.join("current"))),
+            in_folder(&store)
+        );
+    }
+}

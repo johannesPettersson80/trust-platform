@@ -6,11 +6,14 @@ use serde_json::{json, Value as JsonValue};
 use super::*;
 
 fn request(protocol: &str, params: JsonValue) -> CommTestResponse {
-    test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: None,
-    })
+    test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: None,
+        },
+        None,
+    )
 }
 
 fn request_with_channel(
@@ -18,11 +21,14 @@ fn request_with_channel(
     params: JsonValue,
     credential_channel: Option<&str>,
 ) -> CommTestResponse {
-    test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: credential_channel.map(str::to_string),
-    })
+    test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: credential_channel.map(str::to_string),
+        },
+        None,
+    )
 }
 
 fn field_error_for(response: &CommTestResponse, field: &str) -> bool {
@@ -58,7 +64,7 @@ fn unused_loopback_address() -> (trust_test_support::RefusedPort, String) {
 
 #[test]
 fn missing_test_params_fail_at_control_envelope_boundary() {
-    let response = handle_comm_test(41, None);
+    let response = handle_comm_test(41, None, None);
     assert!(!response.ok);
     assert!(response.result.is_none());
     assert_eq!(response.error.as_deref(), Some("missing params"));
@@ -72,7 +78,7 @@ fn missing_or_non_string_protocol_fails_deserialization() {
         json!({ "protocol": 7, "params": {} }),
         json!({ "protocol": [], "params": {} }),
     ] {
-        let response = handle_comm_test(42, Some(params));
+        let response = handle_comm_test(42, Some(params), None);
         assert!(!response.ok);
         assert!(response.result.is_none());
         assert!(response
@@ -751,13 +757,13 @@ fn opcua_trust_server_certificate_is_explicit_and_defaults_false() {
 
 #[test]
 fn probe_value_returns_structured_json_for_local_and_unsupported_protocols() {
-    let local = probe_value(" LOOPBACK ", json!({}));
+    let local = probe_value(" LOOPBACK ", json!({}), None);
     assert_eq!(local["schema_version"], COMM_SCHEMA_VERSION);
     assert_eq!(local["protocol"], "loopback");
     assert_eq!(local["supported"], true);
     assert_eq!(local["ok"], true);
 
-    let unsupported = probe_value("not-registered", json!({}));
+    let unsupported = probe_value("not-registered", json!({}), None);
     assert_eq!(unsupported["protocol"], "not_registered");
     assert_eq!(unsupported["supported"], false);
     assert_eq!(unsupported["ok"], false);

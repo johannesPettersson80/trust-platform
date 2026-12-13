@@ -57,6 +57,7 @@ fn load_runtime_fixture(name: &str, port: u16) -> RuntimeConfig {
         "interop" => include_str!("fixtures/opcua/interop/runtime.toml"),
         "perf" => include_str!("fixtures/opcua/perf/runtime.toml"),
         "security" => include_str!("fixtures/opcua/security/runtime.toml"),
+        "secure-anonymous" => include_str!("fixtures/opcua/secure-anonymous/runtime.toml"),
         other => panic!("unknown OPC UA integration fixture: {other}"),
     };
     let text = template.replace("__PORT__", &port.to_string());
@@ -331,18 +332,20 @@ fn opcua_load_fixture_rejects_writes_to_snapshot_backed_variables() {
 
 /// A client connection of this server's `counter` 42, a value that never changes, publishing every
 /// `poll_interval_ms` with the stale timeout `timeout_ms`, whose worker has taken the first value.
+/// The connection keeps the client's certificate store of `project`.
 fn steady_client(
     server: &trust_runtime::opcua::OpcUaWireServer,
     poll_interval_ms: u64,
     timeout_ms: u64,
+    project: &std::path::Path,
 ) -> (
     trust_runtime::opcua::OpcUaClientBridge,
     trust_runtime::opcua::OpcUaClientWorker<trust_runtime::opcua::OpcUaWireClientTransport>,
 ) {
     use trust_runtime::opcua::{
-        opcua_client_now_ms, OpcUaClientAuthConfig, OpcUaClientBinding, OpcUaClientBridge,
-        OpcUaClientConnectionConfig, OpcUaClientPointAccess, OpcUaClientPointConfig,
-        OpcUaWireClientTransport,
+        opcua_client_now_ms, opcua_client_pki_dir, OpcUaClientAuthConfig, OpcUaClientBinding,
+        OpcUaClientBridge, OpcUaClientConnectionConfig, OpcUaClientPointAccess,
+        OpcUaClientPointConfig, OpcUaWireClientTransport,
     };
     let node = server
         .exposed_nodes()
@@ -372,7 +375,7 @@ fn steady_client(
     };
     let (bridge, mut worker) = OpcUaClientBridge::with_transport(
         connection,
-        OpcUaWireClientTransport::new(),
+        OpcUaWireClientTransport::new(opcua_client_pki_dir(Some(project))),
         vec![binding],
     )
     .expect("the client bridge");
@@ -405,7 +408,7 @@ fn counter_is_live(bridge: &trust_runtime::opcua::OpcUaClientBridge) -> bool {
 fn a_steady_subscription_stays_live_through_its_heartbeat() {
     use trust_runtime::opcua::{opcua_client_now_ms, OpcUaClientConnectionState};
     let mut server = start_fixture_server("interop");
-    let (bridge, mut worker) = steady_client(&server, 50, 2_000);
+    let (bridge, mut worker) = steady_client(&server, 50, 2_000, &temp_runtime_root("steady"));
     let first = std::time::Instant::now();
     while first.elapsed() < std::time::Duration::from_secs(3) {
         worker.tick(opcua_client_now_ms()).expect("a tick");
@@ -439,7 +442,7 @@ fn a_steady_subscription_stays_live_through_its_heartbeat() {
 fn the_subscription_publishes_at_the_poll_interval() {
     use trust_runtime::opcua::opcua_client_now_ms;
     let mut server = start_fixture_server("interop");
-    let (bridge, mut worker) = steady_client(&server, 1_000, 60_000);
+    let (bridge, mut worker) = steady_client(&server, 1_000, 60_000, &temp_runtime_root("steady"));
     let mut seen = Vec::new();
     let first = std::time::Instant::now();
     while seen.len() < 6 {
@@ -474,7 +477,7 @@ fn a_wire_client_disconnects_while_its_server_runs() {
     use trust_runtime::opcua::OpcUaClientTransport;
     let mut server = start_fixture_server("interop");
     for round in 1..=2 {
-        let (bridge, mut worker) = steady_client(&server, 250, 2_000);
+        let (bridge, mut worker) = steady_client(&server, 250, 2_000, &temp_runtime_root("steady"));
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = done.send(worker.transport_mut().disconnect());
@@ -516,7 +519,7 @@ fn a_client_gets_its_values_again_after_its_server_restarts() {
     use trust_runtime::opcua::{opcua_client_now_ms, OpcUaClientConnectionState};
     let mut server = start_fixture_server("interop");
     let port = port_of(&server);
-    let (bridge, mut worker) = steady_client(&server, 250, 2_000);
+    let (bridge, mut worker) = steady_client(&server, 250, 2_000, &temp_runtime_root("steady"));
     server.stop();
     let down = std::time::Instant::now();
     while down.elapsed() < std::time::Duration::from_secs(1) {
@@ -548,4 +551,144 @@ fn a_client_gets_its_values_again_after_its_server_restarts() {
     }
     drop(worker);
     restarted.stop();
+}
+
+/// The OPC UA client's certificate store of `project`, in the folder of its runtime files
+/// (specification 11, "OPC UA client configuration, trust, and one-shot operation integrity").
+fn client_store(project: &std::path::Path) -> PathBuf {
+    project
+        .join("security")
+        .join("opcua")
+        .join("client-connections")
+}
+
+/// Asserts that `operation`, the first to use the certificate store of `project`, made the client's
+/// certificate there for the client's one application URI, trusted the server's certificate there,
+/// and kept the store out of version control.
+fn assert_one_identity_in_the_projects_store(project: &std::path::Path, operation: &str) {
+    let store = client_store(project);
+    let der = std::fs::read(store.join("own").join("cert.der")).unwrap_or_else(|error| {
+        panic!("{operation}: the project's store holds no client certificate: {error}")
+    });
+    let certificate = opcua::crypto::X509::from_der(&der).expect("the client certificate reads");
+    assert!(
+        certificate
+            .is_application_uri_valid("urn:trust:runtime:opcua:client")
+            .is_good(),
+        "{operation}: the client certificate names another application URI"
+    );
+    let trusted = std::fs::read_dir(store.join("trusted"))
+        .unwrap_or_else(|error| panic!("{operation}: the store has no trusted folder: {error}"))
+        .count();
+    assert_eq!(
+        trusted, 1,
+        "{operation}: the server's certificate is trusted in the project's store"
+    );
+    assert_eq!(
+        std::fs::read_to_string(store.join(".gitignore"))
+            .ok()
+            .as_deref(),
+        Some("*\n"),
+        "{operation}: the store's .gitignore keeps the client's private key out of version control"
+    );
+}
+
+/// Specification 11, "OPC UA client configuration, trust, and one-shot operation integrity": each
+/// operation of the client that opens a session (`comm.test` and browsing of a project, a one-shot
+/// read and a one-shot write, and a connection's worker) keeps the client's certificate in its
+/// project's store, presents the one application URI `urn:trust:runtime:opcua:client` that the
+/// certificate names, keeps there the server's certificate that it trusts, and writes the store's
+/// `.gitignore` of `*`, which keeps the client's private key out of version control. Each operation runs
+/// with a store of its own, so the certificate that its first session makes names the URI that the
+/// operation presented. Catches an operation that keeps its identity and trust in the temporary
+/// folder, which a restart may empty, and one that presents another URI than its certificate
+/// names, which a server may refuse (OPC UA Part 4 §5.6.2, `Bad_CertificateUriInvalid`).
+#[test]
+fn every_client_operation_keeps_one_identity_in_its_projects_store() {
+    use trust_runtime::opcua::{
+        opcua_client_pki_dir, read_opcua_client_point_values, write_opcua_client_point_values,
+        OpcUaClientAuthConfig, OpcUaClientConnectionConfig, OpcUaClientPointAccess,
+        OpcUaClientPointConfig,
+    };
+    let mut server = start_fixture_server("secure-anonymous");
+    let target = serde_json::json!({
+        "endpoint_url": server.endpoint_url(),
+        "security_policy": "basic256sha256",
+        "security_mode": "sign_and_encrypt",
+        "auth": "anonymous",
+        "trust_server_certificate": true,
+    });
+
+    let project = temp_runtime_root("client-store-test");
+    let tested =
+        trust_runtime::control::offline_comm_test_json(&project, "opcua_client", target.clone());
+    assert_eq!(tested["ok"], serde_json::json!(true), "{tested}");
+    assert_one_identity_in_the_projects_store(&project, "comm.test");
+
+    let project = temp_runtime_root("client-store-browse");
+    let browsed = trust_runtime::control::offline_comm_browse_symbols_project_json(
+        &project,
+        serde_json::json!({ "protocol": "opcua_client", "kind": "nodes", "target": target }),
+    )
+    .expect("a browse request");
+    assert!(browsed.get("error").is_none(), "{browsed}");
+    assert!(
+        !browsed["tree"].as_array().expect("a tree").is_empty(),
+        "{browsed}"
+    );
+    assert_one_identity_in_the_projects_store(&project, "browse");
+
+    let node = server
+        .exposed_nodes()
+        .iter()
+        .find(|node| node.name == "counter")
+        .expect("the counter node")
+        .clone();
+    let point = OpcUaClientPointConfig {
+        var: node.name.clone(),
+        node_id: node.node_id.clone(),
+        data_type: node.data_type,
+        access: OpcUaClientPointAccess::Read,
+    };
+    let connection = OpcUaClientConnectionConfig {
+        name: "store".into(),
+        endpoint_url: server.endpoint_url().to_string(),
+        security: server.security_profile(),
+        auth: OpcUaClientAuthConfig::Anonymous,
+        trust_server_certificate: true,
+        poll_interval_ms: 250,
+        timeout_ms: 2_000,
+        points: vec![point.clone()],
+    };
+
+    let project = temp_runtime_root("client-store-read");
+    let read = read_opcua_client_point_values(
+        &opcua_client_pki_dir(Some(&project)),
+        &connection,
+        std::slice::from_ref(&point),
+    )
+    .expect("read the counter");
+    assert_eq!(
+        read,
+        vec![(node.name.clone(), trust_runtime::value::Value::DInt(42))]
+    );
+    assert_one_identity_in_the_projects_store(&project, "read");
+
+    // The server publishes its variables read-only, so the write's session opens and the write
+    // itself is refused.
+    let project = temp_runtime_root("client-store-write");
+    let refused = write_opcua_client_point_values(
+        &opcua_client_pki_dir(Some(&project)),
+        &connection,
+        &[(point, trust_runtime::value::Value::DInt(7))],
+    )
+    .expect_err("the server's variables are read-only");
+    assert!(refused.to_string().contains("write returned"), "{refused}");
+    assert_one_identity_in_the_projects_store(&project, "write");
+
+    let project = temp_runtime_root("client-store-worker");
+    let (_bridge, _worker) = steady_client(&server, 250, 2_000, &project);
+    assert_one_identity_in_the_projects_store(&project, "a connection's worker");
+
+    server.stop();
 }

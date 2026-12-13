@@ -1,4 +1,5 @@
 use std::net::{Ipv6Addr, TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -50,7 +51,11 @@ struct CommProtocolError {
     message: String,
 }
 
-pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> ControlResponse {
+pub(super) fn handle_comm_test(
+    id: u64,
+    params: Option<serde_json::Value>,
+    project_root: Option<&Path>,
+) -> ControlResponse {
     let params = match params {
         Some(params) => params,
         None => return ControlResponse::error(id, "missing params".into()),
@@ -61,7 +66,7 @@ pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> Co
             return ControlResponse::error(id, format!("invalid comm.test payload: {error}"))
         }
     };
-    let response = test_request(request);
+    let response = test_request(request, project_root);
     match serde_json::to_value(response) {
         Ok(value) => ControlResponse::ok(id, value),
         Err(error) => ControlResponse::error(
@@ -71,12 +76,19 @@ pub(super) fn handle_comm_test(id: u64, params: Option<serde_json::Value>) -> Co
     }
 }
 
-pub(super) fn probe_value(protocol: &str, params: serde_json::Value) -> serde_json::Value {
-    let response = test_request(CommTestRequest {
-        protocol: protocol.to_string(),
-        params,
-        credential_channel: None,
-    });
+pub(super) fn probe_value(
+    protocol: &str,
+    params: serde_json::Value,
+    project_root: Option<&Path>,
+) -> serde_json::Value {
+    let response = test_request(
+        CommTestRequest {
+            protocol: protocol.to_string(),
+            params,
+            credential_channel: None,
+        },
+        project_root,
+    );
     serde_json::to_value(response).unwrap_or_else(|error| {
         json!({
             "schema_version": COMM_SCHEMA_VERSION,
@@ -90,7 +102,7 @@ pub(super) fn probe_value(protocol: &str, params: serde_json::Value) -> serde_js
     })
 }
 
-fn test_request(request: CommTestRequest) -> CommTestResponse {
+fn test_request(request: CommTestRequest, project_root: Option<&Path>) -> CommTestResponse {
     let protocol = normalize_protocol(request.protocol.as_str());
     if protocol.is_empty() {
         return CommTestResponse {
@@ -130,7 +142,7 @@ fn test_request(request: CommTestRequest) -> CommTestResponse {
             ),
             Err(error) => invalid_probe(protocol, error),
         },
-        "opcua_client" => opcua_client_probe(protocol, &request.params),
+        "opcua_client" => opcua_client_probe(protocol, &request.params, project_root),
         "mqtt" => match validated_timeout_ms(&request.params, "timeout_ms") {
             Ok(timeout) => tcp_probe(
                 protocol,
@@ -173,7 +185,13 @@ fn test_request(request: CommTestRequest) -> CommTestResponse {
     }
 }
 
-fn opcua_client_probe(protocol: String, params: &serde_json::Value) -> CommTestResponse {
+/// `comm.test` of an OPC UA client endpoint, with the client's certificate store of the project at
+/// `project_root`, or of no project (specification 11).
+fn opcua_client_probe(
+    protocol: String,
+    params: &serde_json::Value,
+    project_root: Option<&Path>,
+) -> CommTestResponse {
     let target = match opcua_client_target(params) {
         Ok(target) => target,
         Err(error) => {
@@ -190,6 +208,7 @@ fn opcua_client_probe(protocol: String, params: &serde_json::Value) -> CommTestR
         }
     };
     match crate::opcua::test_opcua_client_endpoint(
+        &crate::opcua::opcua_client_pki_dir(project_root),
         target.endpoint_url.as_str(),
         target.security,
         target.auth,
@@ -606,21 +625,27 @@ mod tests {
     #[test]
     fn modbus_probe_reports_tcp_success_and_failure() {
         let address = spawn_one_shot_listener();
-        let success = test_request(CommTestRequest {
-            protocol: "modbus_tcp".to_string(),
-            params: json!({ "address": address, "timeout_ms": 250 }),
-            credential_channel: None,
-        });
+        let success = test_request(
+            CommTestRequest {
+                protocol: "modbus_tcp".to_string(),
+                params: json!({ "address": address, "timeout_ms": 250 }),
+                credential_channel: None,
+            },
+            None,
+        );
         assert!(success.supported);
         assert!(success.ok, "expected success, got {}", success.detail);
         assert_eq!(success.detail, "Modbus device port is reachable.");
 
         let (_held, refused) = unused_loopback_address();
-        let failure = test_request(CommTestRequest {
-            protocol: "modbus_tcp".to_string(),
-            params: json!({ "address": refused, "timeout_ms": 50 }),
-            credential_channel: None,
-        });
+        let failure = test_request(
+            CommTestRequest {
+                protocol: "modbus_tcp".to_string(),
+                params: json!({ "address": refused, "timeout_ms": 50 }),
+                credential_channel: None,
+            },
+            None,
+        );
         assert!(failure.supported);
         assert!(!failure.ok);
         assert!(failure
@@ -631,20 +656,26 @@ mod tests {
     #[test]
     fn mqtt_probe_reports_tcp_success_and_field_failures() {
         let address = spawn_one_shot_listener();
-        let success = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({ "broker": format!("mqtt://{address}"), "timeout_ms": 250 }),
-            credential_channel: None,
-        });
+        let success = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({ "broker": format!("mqtt://{address}"), "timeout_ms": 250 }),
+                credential_channel: None,
+            },
+            None,
+        );
         assert!(success.supported);
         assert!(success.ok, "expected success, got {}", success.detail);
         assert_eq!(success.detail, "MQTT broker port is reachable.");
 
-        let missing = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({}),
-            credential_channel: None,
-        });
+        let missing = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({}),
+                credential_channel: None,
+            },
+            None,
+        );
         assert!(missing.supported);
         assert!(!missing.ok);
         assert!(missing
@@ -652,11 +683,14 @@ mod tests {
             .iter()
             .any(|error| error.field == "broker"));
 
-        let unresolved = test_request(CommTestRequest {
-            protocol: "mqtt".to_string(),
-            params: json!({ "broker": "127.0.0.1:notaport" }),
-            credential_channel: None,
-        });
+        let unresolved = test_request(
+            CommTestRequest {
+                protocol: "mqtt".to_string(),
+                params: json!({ "broker": "127.0.0.1:notaport" }),
+                credential_channel: None,
+            },
+            None,
+        );
         assert!(unresolved.supported);
         assert!(!unresolved.ok);
         assert!(unresolved
@@ -669,17 +703,20 @@ mod tests {
     #[test]
     fn opcua_client_probe_reports_structured_unreachable_error() {
         let (_held, refused) = unused_loopback_address();
-        let response = test_request(CommTestRequest {
-            protocol: "opcua_client".to_string(),
-            params: json!({
-                "endpoint_url": format!("opc.tcp://{refused}/trust-test"),
-                "security_policy": "none",
-                "security_mode": "none",
-                "auth": "anonymous",
-                "trust_server_certificate": true,
-            }),
-            credential_channel: None,
-        });
+        let response = test_request(
+            CommTestRequest {
+                protocol: "opcua_client".to_string(),
+                params: json!({
+                    "endpoint_url": format!("opc.tcp://{refused}/trust-test"),
+                    "security_policy": "none",
+                    "security_mode": "none",
+                    "auth": "anonymous",
+                    "trust_server_certificate": true,
+                }),
+                credential_channel: None,
+            },
+            None,
+        );
 
         assert!(response.supported);
         assert!(!response.ok);

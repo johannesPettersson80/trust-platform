@@ -91,16 +91,52 @@ pub struct OpcUaTrustedCertificate {
     pub file_name: String,
 }
 
+/// The OPC UA client's application name, the same in every session and discovery: the client is
+/// one OPC UA application with one identity (specification 11, "OPC UA client configuration,
+/// trust, and one-shot operation integrity").
+#[cfg(feature = "opcua-wire")]
+const OPCUA_CLIENT_APPLICATION_NAME: &str = "truST OPC UA client";
+
+/// The OPC UA client's application URI, which the first subject alternative name of its certificate
+/// names: a server may refuse a session whose URI the certificate does not name (OPC UA Part 4
+/// §5.6.2, `Bad_CertificateUriInvalid`).
+pub const OPCUA_CLIENT_APPLICATION_URI: &str = "urn:trust:runtime:opcua:client";
+
+/// The OPC UA client's certificate store for an operation of the project at `project_root`, or of
+/// no project: the folder that `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR` names; else
+/// `security/opcua/client-connections` in the folder of the project's runtime files, which a
+/// restart, a deployment and a rollback keep; else `trust-runtime-opcua-client` in the temporary
+/// folder (specification 11, "OPC UA client configuration, trust, and one-shot operation
+/// integrity").
 #[must_use]
-pub fn opcua_client_pki_dir() -> std::path::PathBuf {
-    std::env::var_os("TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("trust-runtime-opcua-client"))
+pub fn opcua_client_pki_dir(project_root: Option<&Path>) -> std::path::PathBuf {
+    client_pki_dir(
+        std::env::var_os("TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR"),
+        project_root,
+    )
 }
 
+/// [`opcua_client_pki_dir`] for `configured`, the value of `TRUST_RUNTIME_OPCUA_CLIENT_PKI_DIR`.
+fn client_pki_dir(
+    configured: Option<std::ffi::OsString>,
+    project_root: Option<&Path>,
+) -> std::path::PathBuf {
+    match (configured, project_root) {
+        (Some(configured), _) => std::path::PathBuf::from(configured),
+        (None, Some(root)) => crate::runtime_files::runtime_files_folder(root)
+            .join("security")
+            .join("opcua")
+            .join("client-connections"),
+        (None, None) => std::env::temp_dir().join("trust-runtime-opcua-client"),
+    }
+}
+
+/// The server certificates that the client's certificate store `pki_dir` trusts
+/// ([`opcua_client_pki_dir`]).
 pub fn list_trusted_opcua_client_server_certificates(
+    pki_dir: &Path,
 ) -> Result<Vec<OpcUaTrustedCertificate>, RuntimeError> {
-    list_trusted_certificates_in(&opcua_client_pki_dir())
+    list_trusted_certificates_in(pki_dir)
 }
 
 fn list_trusted_certificates_in(
@@ -116,8 +152,10 @@ fn list_trusted_certificates_in(
     Ok(certs)
 }
 
-pub fn clear_trusted_opcua_client_server_certificates() -> Result<usize, RuntimeError> {
-    clear_trusted_certificates_in(&opcua_client_pki_dir())
+/// Removes the server certificates that the client's certificate store `pki_dir` trusts
+/// ([`opcua_client_pki_dir`]) and answers how many it removed.
+pub fn clear_trusted_opcua_client_server_certificates(pki_dir: &Path) -> Result<usize, RuntimeError> {
+    clear_trusted_certificates_in(pki_dir)
 }
 
 fn clear_trusted_certificates_in(pki_dir: &Path) -> Result<usize, RuntimeError> {
@@ -138,11 +176,6 @@ fn clear_trusted_certificates_in(pki_dir: &Path) -> Result<usize, RuntimeError> 
         }
     }
     Ok(cleared)
-}
-
-#[cfg(feature = "opcua-wire")]
-fn promote_rejected_opcua_client_server_certificates() -> Result<usize, RuntimeError> {
-    promote_rejected_certificates_in(&opcua_client_pki_dir())
 }
 
 #[cfg(any(feature = "opcua-wire", test))]
@@ -251,11 +284,7 @@ pub fn discover_opcua_client_endpoints(
 fn discover_opcua_client_endpoints_blocking(
     endpoint_url: &str,
 ) -> Result<Vec<OpcUaClientEndpointInfo>, RuntimeError> {
-    let client = build_opcua_client(
-        "truST OPC UA discovery",
-        "urn:trust:runtime:opcua:discover",
-        false,
-    )?;
+    let client = build_opcua_client(&opcua_client_pki_dir(None), false)?;
     let endpoints = client
         .get_server_endpoints_from_url(endpoint_url)
         .map_err(opcua_status_error)?;
@@ -319,11 +348,7 @@ pub(crate) fn discover_opcua_discovery_servers(
 
 #[cfg(feature = "opcua-wire")]
 fn find_servers_blocking(discovery_url: &str) -> Result<Vec<OpcUaFoundServer>, RuntimeError> {
-    let mut client = build_opcua_client(
-        "truST OPC UA discovery",
-        "urn:trust:runtime:opcua:discover",
-        false,
-    )?;
+    let mut client = build_opcua_client(&opcua_client_pki_dir(None), false)?;
     let servers = client
         .find_servers(discovery_url)
         .map_err(opcua_status_error)?;
@@ -353,20 +378,22 @@ pub(crate) fn discover_opcua_discovery_servers(
     Err(opcua_wire_feature_error())
 }
 
+/// Opens a session with the endpoint at `endpoint_url` and closes it, with the client's
+/// certificate store `pki_dir` ([`opcua_client_pki_dir`]).
 #[cfg(feature = "opcua-wire")]
 pub fn test_opcua_client_endpoint(
+    pki_dir: &Path,
     endpoint_url: &str,
     security: OpcUaSecurityProfile,
     auth: OpcUaClientAuthConfig,
     trust_server_certificate: bool,
 ) -> Result<(), RuntimeError> {
     let session = connect_opcua_client_session(
+        pki_dir,
         endpoint_url,
         security,
         &auth,
         trust_server_certificate,
-        "truST OPC UA test",
-        "urn:trust:runtime:opcua:test",
     )?;
     session.read().disconnect();
     Ok(())
@@ -374,6 +401,7 @@ pub fn test_opcua_client_endpoint(
 
 #[cfg(not(feature = "opcua-wire"))]
 pub fn test_opcua_client_endpoint(
+    _pki_dir: &Path,
     _endpoint_url: &str,
     _security: OpcUaSecurityProfile,
     _auth: OpcUaClientAuthConfig,
@@ -382,8 +410,11 @@ pub fn test_opcua_client_endpoint(
     Err(opcua_wire_feature_error())
 }
 
+/// The tree under the Objects folder of the server at `endpoint_url`, with the client's certificate
+/// store `pki_dir` ([`opcua_client_pki_dir`]).
 #[cfg(feature = "opcua-wire")]
 pub fn browse_opcua_client_nodes(
+    pki_dir: &Path,
     endpoint_url: &str,
     security: OpcUaSecurityProfile,
     auth: OpcUaClientAuthConfig,
@@ -392,12 +423,11 @@ pub fn browse_opcua_client_nodes(
     max_nodes: usize,
 ) -> Result<OpcUaBrowseResult, RuntimeError> {
     let session = connect_opcua_client_session(
+        pki_dir,
         endpoint_url,
         security,
         &auth,
         trust_server_certificate,
-        "truST OPC UA browse",
-        "urn:trust:runtime:opcua:browse",
     )?;
     let result = {
         let session = session.read();
@@ -410,6 +440,7 @@ pub fn browse_opcua_client_nodes(
 
 #[cfg(not(feature = "opcua-wire"))]
 pub fn browse_opcua_client_nodes(
+    _pki_dir: &Path,
     _endpoint_url: &str,
     _security: OpcUaSecurityProfile,
     _auth: OpcUaClientAuthConfig,
@@ -420,18 +451,20 @@ pub fn browse_opcua_client_nodes(
     Err(opcua_wire_feature_error())
 }
 
+/// Reads `points` of `connection` once, with the client's certificate store `pki_dir`
+/// ([`opcua_client_pki_dir`]).
 #[cfg(feature = "opcua-wire")]
 pub fn read_opcua_client_point_values(
+    pki_dir: &Path,
     connection: &OpcUaClientConnectionConfig,
     points: &[OpcUaClientPointConfig],
 ) -> Result<Vec<(SmolStr, Value)>, RuntimeError> {
     let session = connect_opcua_client_session(
+        pki_dir,
         connection.endpoint_url.as_str(),
         connection.security,
         &connection.auth,
         connection.trust_server_certificate,
-        "truST OPC UA client",
-        "urn:trust:runtime:opcua:client",
     )?;
     let node_ids = points
         .iter()
@@ -489,14 +522,18 @@ pub fn read_opcua_client_point_values(
 
 #[cfg(not(feature = "opcua-wire"))]
 pub fn read_opcua_client_point_values(
+    _pki_dir: &Path,
     _connection: &OpcUaClientConnectionConfig,
     _points: &[OpcUaClientPointConfig],
 ) -> Result<Vec<(SmolStr, Value)>, RuntimeError> {
     Err(opcua_wire_feature_error())
 }
 
+/// Writes `values` to their points of `connection` once, with the client's certificate store
+/// `pki_dir` ([`opcua_client_pki_dir`]).
 #[cfg(feature = "opcua-wire")]
 pub fn write_opcua_client_point_values(
+    pki_dir: &Path,
     connection: &OpcUaClientConnectionConfig,
     values: &[(OpcUaClientPointConfig, Value)],
 ) -> Result<(), RuntimeError> {
@@ -504,12 +541,11 @@ pub fn write_opcua_client_point_values(
         return Ok(());
     }
     let session = connect_opcua_client_session(
+        pki_dir,
         connection.endpoint_url.as_str(),
         connection.security,
         &connection.auth,
         connection.trust_server_certificate,
-        "truST OPC UA client",
-        "urn:trust:runtime:opcua:client",
     )?;
     let write_values = values
         .iter()
@@ -567,6 +603,7 @@ pub fn write_opcua_client_point_values(
 
 #[cfg(not(feature = "opcua-wire"))]
 pub fn write_opcua_client_point_values(
+    _pki_dir: &Path,
     _connection: &OpcUaClientConnectionConfig,
     _values: &[(OpcUaClientPointConfig, Value)],
 ) -> Result<(), RuntimeError> {
@@ -587,19 +624,35 @@ fn validate_opcua_result_cardinality(
     ))
 }
 
+/// Writes a `.gitignore` of `*` into the client's certificate store `pki_dir` when it has none, so
+/// that version control never takes the client's private key from a project folder
+/// (specification 11). A store that the client cannot write gets no `.gitignore`, and no key pair
+/// from the client either.
+#[cfg(feature = "opcua-wire")]
+fn keep_out_of_version_control(pki_dir: &Path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(pki_dir.join(".gitignore"))
+    {
+        let _ = std::io::Write::write_all(&mut file, b"*\n");
+    }
+}
+
+/// The OPC UA client, as the one application that every session and discovery presents, with its
+/// certificate store `pki_dir`, which gets its key pair at its first use, and its `.gitignore`.
 #[cfg(feature = "opcua-wire")]
 fn build_opcua_client(
-    application_name: &str,
-    application_uri: &str,
+    pki_dir: &Path,
     trust_server_certificate: bool,
 ) -> Result<::opcua::client::prelude::Client, RuntimeError> {
-    let pki_dir = opcua_client_pki_dir();
-    std::fs::create_dir_all(&pki_dir).map_err(|err| {
+    std::fs::create_dir_all(pki_dir).map_err(|err| {
         RuntimeError::ControlError(format!("create OPC UA client PKI: {err}").into())
     })?;
+    keep_out_of_version_control(pki_dir);
     ::opcua::client::prelude::ClientBuilder::new()
-        .application_name(application_name)
-        .application_uri(application_uri)
+        .application_name(OPCUA_CLIENT_APPLICATION_NAME)
+        .application_uri(OPCUA_CLIENT_APPLICATION_URI)
         .product_uri("urn:trust:runtime")
         .pki_dir(pki_dir)
         .create_sample_keypair(true)
@@ -614,21 +667,19 @@ fn build_opcua_client(
 
 #[cfg(feature = "opcua-wire")]
 fn connect_opcua_client_session(
+    pki_dir: &Path,
     endpoint_url: &str,
     security: OpcUaSecurityProfile,
     auth: &OpcUaClientAuthConfig,
     trust_server_certificate: bool,
-    application_name: &str,
-    application_uri: &str,
 ) -> Result<Arc<::opcua::sync::RwLock<::opcua::client::prelude::Session>>, RuntimeError> {
     if trust_server_certificate {
         // The opcua crate treats an already-rejected certificate as stronger than the
         // auto-trust flag. The canvas "Trust certificate" action is explicit user consent,
         // so promote rejected certificates before retrying the secure connection.
-        promote_rejected_opcua_client_server_certificates()?;
+        promote_rejected_certificates_in(pki_dir)?;
     }
-    let mut client =
-        build_opcua_client(application_name, application_uri, trust_server_certificate)?;
+    let mut client = build_opcua_client(pki_dir, trust_server_certificate)?;
     let endpoints = client
         .get_server_endpoints_from_url(endpoint_url)
         .map_err(opcua_status_error)?;
