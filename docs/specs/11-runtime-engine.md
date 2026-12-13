@@ -5856,10 +5856,15 @@ the order of their links' names. Each is named after the block's instance path
 (`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
 `Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
 its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
-`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds the block's latest error
-while it has one, and is absent otherwise (specification 49 §7): the block's `LastError` as
-`last_error`, the name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to
-check as `check` (`nothing listens on that port of the host: …`). A stopped block keeps them.
+`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds its link's counters
+(specification 49 §8 item 7): `connections` and `failures`, `bytes_in` and `bytes_out`, and, once
+bytes went that way, `last_in_us` and `last_out_us`, when they last went in and out, in
+microseconds since 1970 (UTC), as `comm.traffic` gives a piece's time. While the block has a latest
+error, the payload also holds it (specification 49 §7): the block's `LastError` as `last_error`, the
+name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to check as `check`
+(`nothing listens on that port of the host: …`). For example `{"connections": 3, "failures": 37,
+"bytes_in": 1200512, "bytes_out": 380226, "last_in_us": 1797156942123456, "last_out_us":
+1797156941987654}`. A stopped block keeps them.
 
 Its health follows its link's state (specification 42 §3): `connecting` while the link is
 `Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
@@ -5871,10 +5876,12 @@ one: the runtime takes them at each scan at which the program's blocks or a link
 otherwise at most every half second, so that a short cycle does not word each block's `Detail` at
 every scan. While the debugger holds the program they stay as the hold found them. Once the program
 stops, the runtime lists its blocks until it starts again, with the health `stopped` and the detail
-`the program stopped`, keeping the address and the `live` payload of the last scan that took them,
-so that a block whose communication failed can still be found and its traffic read (specification 49
-§8 item 3). A block that an online change removed is no longer listed from the changed program's
-first scan. The offline topology lists no socket blocks, since it has no runtime evidence.
+`the program stopped`. The stop takes their links once more as it closes their connections: each
+keeps its address and latest error as the program's last scan left them, and its counters take in
+what its connection did since, as its traffic does (specification 49 §8 items 3 and 7). So a block
+whose communication failed can still be found and its traffic read. A block that an online change
+removed is no longer listed from the changed program's first scan. The offline topology lists no
+socket blocks, since it has no runtime evidence.
 
 Fleet topology schema version 4 contains `hosts`, `links`, `shared`, and
 `external` arrays and omits an empty `discovered` array. IDs are deterministic

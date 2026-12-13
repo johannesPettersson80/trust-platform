@@ -344,6 +344,18 @@ station's `ScaleLink` raises when the scale is unreachable for 30 s. `Detail` su
 last connected. The link's `Enable` and `Test` do not reach the client, whose own `Enable`
 switches it.
 
+The client's link also counts what its connection did, from the program's start, and Devices &
+Connections shows the counts under the client's latest error: `Connections`, the connections that
+opened; `Failures`, each attempt that failed and each end of a connection that neither the program
+nor the runtime made; `Bytes`, what its connections carried each way (`1.2 MB in, 380 kB out`);
+and `Last in` and `Last out`, when bytes last went each way, in UTC. A scale that was away for a
+night shows its night as the failures of the attempts to reach it, and the morning's connection as
+one more connection. These `Failures` count failures, where a `Link`'s `Failures` output counts
+the scans in which the link was `Failed`. When the program stops, the counts take in what the
+connection did since the last scan, as the traffic does, and then stay until the program starts
+again and they count from 0. The fleet topology gives them in the client's `live` payload
+(specification 11).
+
 A cycle trace (the operator's guide *Cycle Traces After A Fault*) keeps what the runtime wrote into
 a client before each scan: the bytes it received, by the variable its `RxBuffer` names, such as
 `P1.Rx` or `P1.Frame.Data`, and each output whose value changed. A replay on the engineering

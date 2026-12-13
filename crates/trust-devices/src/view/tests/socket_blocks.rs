@@ -1,11 +1,18 @@
 //! The program's socket blocks as connections (specification 25 §5.13 with specification 11
-//! §6.8.1a, "Program socket blocks", and specification 49 §9).
+//! §6.8.1a, "Program socket blocks", and specification 49 §8 item 7 and §9).
 
 use serde_json::{json, Value};
 
 use super::peers::{connection, endpoint_of, filtered, pairs, peer_view, plain, topology_of};
 use crate::texts::connections::protocol_name;
 use crate::view::types::{Connection, DevicesView, Look, Mark, Tone};
+
+/// When bytes last went in and out in the example of specification 11 §6.8.1a, in microseconds
+/// since 1970, and as ISO 8601 in UTC with microseconds.
+const LAST_IN_US: u64 = 1_797_156_942_123_456;
+const LAST_IN: &str = "2026-12-13T10:15:42.123456Z";
+const LAST_OUT_US: u64 = 1_797_156_941_987_654;
+const LAST_OUT: &str = "2026-12-13T10:15:41.987654Z";
 
 const FAILED_DETAIL: &str = "10.0.0.5:44818, attempt 37, next in 4 s";
 /// A refusal's `LastError` (specification 49 §7: `connection refused by <host>:<port>`, the
@@ -22,13 +29,14 @@ const CLOSED_CHECK: &str =
 
 /// The endpoint of the socket block at `path` of `Line runtime`, as the runtime reports it: kind
 /// `client` and role `client` for a `TcpClient` (protocol `tcp`), kind `service` and role `server`
-/// for a `TcpServer` (protocol `tcp_server`), its link's name in `params`, and in `live` while it
-/// has one its latest error: its `LastError`, its cause and what to check.
+/// for a `TcpServer` (protocol `tcp_server`), its link's name in `params`, and in `live` its link's
+/// `counters` and, while it has one, its latest error: its `LastError`, its cause and what to check.
 fn block(
     protocol: &str,
     path: &str,
     health: &str,
     detail: &str,
+    counters: Value,
     error: Option<[&str; 3]>,
 ) -> Value {
     let link = format!("{protocol}:{path}");
@@ -48,14 +56,19 @@ fn block(
     endpoint["role"] = json!(role);
     endpoint["owned"] = json!(false);
     endpoint["params"] = json!({ "link": link });
+    endpoint["live"] = counters;
     if let Some([last_error, cause, check]) = error {
-        endpoint["live"] = json!({ "last_error": last_error, "cause": cause, "check": check });
+        endpoint["live"]["last_error"] = json!(last_error);
+        endpoint["live"]["cause"] = json!(cause);
+        endpoint["live"]["check"] = json!(check);
     }
     endpoint
 }
 
-/// A client whose link is `Failed`, a server that waits for a client, a client switched off and a
-/// client of a stopped program, which keeps the latest error its last scan showed.
+/// A client whose link is `Failed` after 37 failed attempts, never connected; a server that waits
+/// for a client after serving 3, whose bytes went in and out at the times of specification 11
+/// §6.8.1a's example; a client switched off; and a client of a stopped program, which keeps its
+/// latest error and its counters: one connection, which its peer closed.
 fn blocks() -> Value {
     topology_of(
         vec![
@@ -64,6 +77,7 @@ fn blocks() -> Value {
                 "Main.Logix.Client",
                 "error",
                 FAILED_DETAIL,
+                json!({ "connections": 0, "failures": 37, "bytes_in": 0, "bytes_out": 0 }),
                 Some([LAST_ERROR, "Refused", REFUSED_CHECK]),
             ),
             block(
@@ -71,14 +85,37 @@ fn blocks() -> Value {
                 "Main.Hmi.Server",
                 "connecting",
                 "listening on every interface, port 2000",
+                json!({
+                    "connections": 3,
+                    "failures": 0,
+                    "bytes_in": 1_200_512,
+                    "bytes_out": 380_226,
+                    "last_in_us": LAST_IN_US,
+                    "last_out_us": LAST_OUT_US
+                }),
                 None,
             ),
-            block("tcp", "Main.Scale.Client", "disabled", "switched off", None),
+            block(
+                "tcp",
+                "Main.Scale.Client",
+                "disabled",
+                "switched off",
+                json!({ "connections": 0, "failures": 0, "bytes_in": 0, "bytes_out": 0 }),
+                None,
+            ),
             block(
                 "tcp",
                 "Main.Printer.Client",
                 "stopped",
                 "the program stopped",
+                json!({
+                    "connections": 1,
+                    "failures": 1,
+                    "bytes_in": 512,
+                    "bytes_out": 64,
+                    "last_in_us": LAST_IN_US,
+                    "last_out_us": LAST_OUT_US
+                }),
                 Some([STOPPED_ERROR, "ClosedByPeer", CLOSED_CHECK]),
             ),
         ],
@@ -109,14 +146,18 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
     // `TCP server`, named after its instance path, with the role word CLIENT or SERVER; its state
     // is its link's, its detail the link's Detail; its inspector shows Protocol, Role and State
     // (the word and the detail joined by ` · `, §5.2), then Link and, while the block has one,
-    // Last error, Cause and What to check, as the runtime gives them (specification 49 §7). A
-    // failed link is `Error`, a fault of the issues list reading `<name>: <detail>` (§5.11). A
-    // server that waits for a client is `Connecting`, which the runtime observes, so it is drawn
-    // solid in the neutral tone. Once the program stops a block reads `Stopped` with the detail
-    // `the program stopped`, keeping the error its last scan showed, and raises no issue. It is no
-    // draft, has no settings and offers no Test. Catches the raw words `tcp` and `tcp server`, a
-    // missing link name, error, cause or what to check, a waiting server drawn dashed as if nothing
-    // proved it, a stopped block's error hidden or raised as an issue, and a Test or form on a
+    // Last error, Cause and What to check, as the runtime gives them (specification 49 §7), then
+    // the link's counters (§8 item 7): Connections, Failures, Bytes in the units of the Detail
+    // (§9: 1,200,512 bytes are 12 tenths of a MB, below 10, so `1.2 MB`; 380,226 are 380 kB,
+    // rounded down), and Last in and Last out in UTC with microseconds, once bytes went that way,
+    // each time on the whole width so that it is not broken. A failed link is `Error`, a fault of
+    // the issues list reading `<name>: <detail>` (§5.11), the only issue of the four blocks: a
+    // stopped block raises none. A server that waits for a client is `Connecting`, which the
+    // runtime observes, so it is drawn solid in the neutral tone. It is no draft, has no settings
+    // and offers no Test. Catches the raw words `tcp` and `tcp server`, a missing link name,
+    // error, cause or what to check, counters left out, bytes in other units, raw times, a time
+    // shown before bytes went that way or in the narrow column of values, a waiting server drawn
+    // dashed as if nothing proved it, a stopped block raised as an issue, and a Test or form on a
     // block.
     assert_eq!(protocol_name("tcp"), "TCP client");
     assert_eq!(protocol_name("tcp_server"), "TCP server");
@@ -142,6 +183,9 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
             ("Last error", LAST_ERROR),
             ("Cause", "Refused"),
             ("What to check", REFUSED_CHECK),
+            ("Connections", "0"),
+            ("Failures", "37"),
+            ("Bytes", "0 B in, 0 B out"),
         ]
     );
     assert_eq!(client.marks, Vec::new(), "a block is no draft");
@@ -185,8 +229,24 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
                 "Connecting · listening on every interface, port 2000"
             ),
             ("Link", "tcp_server:Main.Hmi.Server"),
+            ("Connections", "3"),
+            ("Failures", "0"),
+            ("Bytes", "1.2 MB in, 380 kB out"),
+            ("Last in", LAST_IN),
+            ("Last out", LAST_OUT),
         ],
         "no Last error without one"
+    );
+    let wide: Vec<&str> = server.inspector.sections[0]
+        .rows
+        .iter()
+        .filter(|row| row.wide)
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(
+        wide,
+        ["Last in", "Last out"],
+        "only the times take the whole width"
     );
 
     let switched_off = connection(&view, "Main.Scale.Client");
@@ -195,6 +255,16 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
         (&[Mark::Disabled][..], Look::Pending)
     );
     assert_eq!(rows(switched_off)[2], ("State", "Disabled · switched off"));
+}
+
+#[test]
+fn a_stopped_programs_block_keeps_its_error_and_counters() {
+    // Specification 25 §5.13: once the program stops, a block reads `Stopped` with the detail
+    // `the program stopped`, drawn solid in the neutral tone, and keeps its rows: its latest error
+    // as the program's last scan left it, and its counters as the stop left them (specification
+    // 11 §6.8.1a). Catches a stopped block's error or counters hidden, and a stopped block drawn
+    // as a fault or as pending.
+    let view = peer_view(blocks(), None, plain());
     let stopped = connection(&view, "Main.Printer.Client");
     assert_eq!((stopped.dot, stopped.look), (Tone::Neutral, Look::Normal));
     assert_eq!(
@@ -207,6 +277,11 @@ fn a_socket_block_is_a_tcp_connection_in_its_links_state() {
             ("Last error", STOPPED_ERROR),
             ("Cause", "ClosedByPeer"),
             ("What to check", CLOSED_CHECK),
+            ("Connections", "1"),
+            ("Failures", "1"),
+            ("Bytes", "512 B in, 64 B out"),
+            ("Last in", LAST_IN),
+            ("Last out", LAST_OUT),
         ]
     );
 }

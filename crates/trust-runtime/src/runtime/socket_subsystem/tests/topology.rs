@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::LinkState;
+use trust_runtime_core::sockets::history::Counts;
 use trust_runtime_core::sockets::{ConnectEntry, SocketAllowList};
 
 use super::{ALARM, COMM};
@@ -62,6 +63,7 @@ fn client(target: Option<u16>, state: LinkState, detail: &str) -> LinkView {
         last_error: String::new(),
         cause: Cause::None,
         detail: detail.to_string(),
+        counts: Counts::default(),
     }
 }
 
@@ -76,6 +78,7 @@ fn server() -> LinkView {
         last_error: String::new(),
         cause: Cause::None,
         detail: String::new(),
+        counts: Counts::default(),
     }
 }
 
@@ -87,9 +90,11 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
     // to its Host and Port and shows it at once; the scan at which the client's connection opens
     // shows it connected, its Detail giving the peer, the time open and the bytes each way; the
     // server stays switched off. Once the program stops, both read stopped and keep their
-    // addresses. Catches links that the scans do not show, a change of state shown only half a
-    // second after its scan, a stop that drops the links or leaves them as they ran, and one that
-    // loses the client's address.
+    // addresses and counters; when it starts again, the client connects anew and its counters
+    // start again from 0 with the program (specification 49 §8 item 7), so its one connection
+    // reads 1, not 2. Catches links that the scans do not show, a change of state shown only half
+    // a second after its scan, a stop that drops the links or leaves them as they ran, one that
+    // loses the client's address or counters, and counters that go on from before the stop.
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a listener");
     let port = listener.local_addr().expect("its address").port();
     let program = program(port);
@@ -135,11 +140,18 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
         thread::sleep(Duration::from_millis(10));
         harness.cycle();
     };
-    let open = client(
-        Some(port),
-        LinkState::Connected,
-        &format!("127.0.0.1:{port}, open 0 s, 0 B in, 0 B out"),
-    );
+    // Its one connection counts (specification 49 §8 item 7); no bytes went yet.
+    let open = LinkView {
+        counts: Counts {
+            connections: 1,
+            ..Counts::default()
+        },
+        ..client(
+            Some(port),
+            LinkState::Connected,
+            &format!("127.0.0.1:{port}, open 0 s, 0 B in, 0 B out"),
+        )
+    };
     assert_eq!(connected, [open.clone(), server()]);
 
     harness.runtime_mut().close_sockets();
@@ -147,7 +159,19 @@ fn the_scans_show_each_blocks_link_and_a_stop_shows_it_stopped() {
         state: None,
         ..view
     };
-    assert_eq!(views(&store), [stopped(open), stopped(server())]);
+    assert_eq!(views(&store), [stopped(open.clone()), stopped(server())]);
+
+    let start = Instant::now();
+    let again = loop {
+        harness.cycle();
+        let shown = views(&store);
+        if shown[0].state == Some(LinkState::Connected) {
+            break shown;
+        }
+        assert!(start.elapsed() < CONNECT_WAIT, "never again: {shown:?}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(again[0].counts, open.counts, "{again:?}");
 }
 
 /// A program whose server `name` is switched off, in a task of 10 ms.

@@ -1,8 +1,8 @@
 //! The fleet topology's socket blocks (specification 11 §6.8.1a, "Program socket blocks";
 //! specification 49 §9): each `Comm.TcpClient` and `Comm.TcpServer` of the program, as the
-//! program's scans last showed its link, or stopped since the program stopped.
+//! program's scans last showed its link, or as the program's stop left it.
 
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use trust_runtime_core::sockets::client::LinkState;
 
 use super::endpoint_id;
@@ -32,8 +32,7 @@ fn endpoints_of(runtime_id: &str, mut views: Vec<LinkView>) -> Vec<FleetEndpoint
 
 /// The endpoint of the socket block whose link `view` shows: its health follows the link's state,
 /// `stopped` once the program stopped, and its detail is the link's `Detail`, `switched off` while
-/// the block is, or `the program stopped`. Its `live` payload holds the block's latest error, its
-/// cause's name and what to check, while it has one (specification 49 §7).
+/// the block is, or `the program stopped`. Its `live` payload is [`live`].
 fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
     let (kind, protocol, role) = if view.serves {
         ("service", "tcp_server", "server")
@@ -55,13 +54,6 @@ fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
         };
         format!("{host}:{port}")
     });
-    let live = (!view.last_error.is_empty()).then(|| {
-        json!({
-            "last_error": view.last_error,
-            "cause": view.cause.name(),
-            "check": view.cause.check(),
-        })
-    });
     FleetEndpoint {
         id: endpoint_id(runtime_id, &view.link),
         kind: kind.to_string(),
@@ -71,13 +63,39 @@ fn socket_link(runtime_id: &str, view: &LinkView) -> FleetEndpoint {
         role: Some(role.to_string()),
         health: health.to_string(),
         detail: detail.to_string(),
-        live,
+        live: Some(live(view)),
         params: Some(json!({ "link": view.link.as_str() })),
         children: Vec::new(),
         owned: false,
         supports_test: false,
         source: Some("self".to_string()),
     }
+}
+
+/// The `live` payload of the block whose link `view` shows: the link's counters (specification 49
+/// §8 item 7), with `last_in_us` and `last_out_us` once bytes went that way, and, while the block
+/// has a latest error, the error, its cause's name and what to check (§7).
+fn live(view: &LinkView) -> Value {
+    let counts = &view.counts;
+    let mut live = Map::new();
+    live.insert("connections".into(), counts.connections.into());
+    live.insert("failures".into(), counts.failures.into());
+    live.insert("bytes_in".into(), counts.bytes_in.into());
+    live.insert("bytes_out".into(), counts.bytes_out.into());
+    for (name, at) in [
+        ("last_in_us", counts.last_in_us),
+        ("last_out_us", counts.last_out_us),
+    ] {
+        if let Some(at) = at {
+            live.insert(name.into(), at.into());
+        }
+    }
+    if !view.last_error.is_empty() {
+        live.insert("last_error".into(), view.last_error.as_str().into());
+        live.insert("cause".into(), view.cause.name().into());
+        live.insert("check".into(), view.cause.check().into());
+    }
+    Value::Object(live)
 }
 
 #[cfg(test)]

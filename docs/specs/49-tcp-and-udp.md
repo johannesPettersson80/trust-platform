@@ -669,6 +669,20 @@ to trace a block's communication in the runtime, always, for every block, on eve
 7. **Counters:** each link counts its connections, its failures, the bytes each way and the
    datagrams it dropped (§3 item 3), and notes when bytes last went each way. Devices &
    Connections and the diagnosis show them, and the link's `Detail` sums them up (§9).
+   - A connection counts as it opens; a server counts the connection of each client it serves,
+     not a client its port turned away (§5 item 1).
+   - A failure is what makes the link `Failed` (§9): each attempt that failed, a refused address
+     among them (§3), and each end of a client's connection that neither the block nor the
+     runtime made, which item 2 records as `closed` with a cause. A server whose client leaves
+     listens again (§5 item 2), which is no failure, so its failures are its failed attempts to
+     listen. A refused send is no failure, as it is no attempt (item 2).
+   - The bytes are those of the pieces its traffic gets (item 3), so they add up what each of its
+     connections carried. The time of the latest piece each way, as the runtime's clock reads it
+     in UTC, is when bytes last went that way.
+   - They count from the program's start. An online change that keeps the block keeps them. When
+     the program stops, they take in what its connections did since the last scan, as its records
+     and its traffic do (items 2 and 3), and then stay until the program starts again, when they
+     start again from 0, as the block's outputs do.
 
 ## 9. Each block is a link
 

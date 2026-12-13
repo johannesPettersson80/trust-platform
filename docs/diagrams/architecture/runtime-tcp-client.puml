@@ -27,6 +27,7 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "cause.rs\nSocketError values and texts (§7)" as causes
     component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
     component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
+    component "history/counts.rs\nthe link's counters: connections, failures,\nbytes each way and when they last went,\nfrom the program's start (§8 item 7)" as countRules
     component "traffic.rs\nwhat a block's traffic keeps: the newest\n64 KiB and 4,096 pieces; a part of 256\npieces and 4,096 bytes, after a piece (§8 item 3)" as trafficRules
     component "pcapng.rs\nrebuilds a block's traffic as IPv4/TCP\npackets between its connections' ends,\nthe events as packets and comments" as pcapngWriter
 }
@@ -50,11 +51,11 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
 
 package "Control Requests" as requests #Honeydew {
     component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic:\na part, or a pcapng capture and its parts;\nctl traffic [--pcapng]" as commTraffic
-    component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime (spec 11 §6.8.1a)" as fleetTopology
+    component "fleet.topology\nfleet_handlers/socket_links.rs: each block\nas a tcp client or a tcp_server service\nof its runtime, its counters and latest\nerror in live (spec 11 §6.8.1a)" as fleetTopology
 }
 
 package "Devices & Connections" as devices #AliceBlue {
-    component "trust-devices view\nTCP client / TCP server connections,\ntheir Link and Last error (spec 25 §5.13)" as devicesView
+    component "trust-devices view\nTCP client / TCP server connections,\ntheir Link, Last error and counters\n(spec 25 §5.13)" as devicesView
     component "Traffic drawer (webview)\nTrafficPanel, useSocketTraffic;\nsocketTraffic.ts: Refresh, Save capture…\n(spec 25 §5.13)" as trafficDrawer
 }
 
@@ -92,8 +93,9 @@ socketSubsystem --> instance : reads inputs, writes outputs\nand RxBuffer (only 
 socketSubsystem --> clientRules : order / note / take_request / write
 socketSubsystem --> bufferRules : RxBuffer, TxBuffer
 clientRules --> causes
-socketSubsystem --> historyRules : order / note / take / finish / target
+socketSubsystem --> historyRules : order / note / piece / take / finish /\ntarget / counts
 historyRules --> detailRules
+historyRules --> countRules
 observer --> linkSubsystem : apply_link_states(record) each scan\n(none in a replay, spec 42 §4 item 10)
 linkSubsystem --> written : notes its changed outputs while recording
 linkSubsystem --> socketSubsystem : links(): state, LastError, Detail
