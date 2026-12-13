@@ -44,6 +44,35 @@ fn runtime_toml_names_the_meshs_published_and_subscribing_variables() {
     );
 }
 
+/// An HMI write rule's `path` names a point, without the spaces around it, which the runtime
+/// ignores, and the part before a closing `.*` names what the rule covers below it; a `path` with a
+/// `:` names another runtime's value and nothing here. An alert's `variable` names a recorded
+/// value, without its spaces, and `producer_instance` and each text of `producer_instances` name an
+/// OpenOT producer as written. Catches a name read with its spaces or its `.*`, whose bytes then
+/// hold more than the variable's name, a peer's path read as this program's, and an alert's `name`
+/// or `hook`, or a write rule's `role`, read as a name.
+#[test]
+fn runtime_toml_names_the_write_rules_alerts_and_producers() {
+    let text = "[[runtime.web.hmi.write]]\npath = \" Loop.Setpoint \"\nrole = \"operator\"\n\n\
+                [[runtime.web.hmi.write]]\npath = \"Loop.Tuning.*\"\nrole = \"engineer\"\n\n\
+                [[runtime.web.hmi.write]]\npath = \"Plant-1:Main.Speed\"\nrole = \"operator\"\n\n\
+                [[runtime.observability.alerts]]\nname = \"Main.Temp\"\nvariable = \" Main.Temp\"\n\
+                above = 80.0\nhook = \"Main.Hook\"\n\n\
+                [runtime.openot]\nproducer_instance = \"Main.Producer\"\n\
+                producer_instances = [\"Main.First\", \"Line.Second\"]\n";
+    assert_eq!(
+        names(runtime_toml, text),
+        vec![
+            named("Loop.Setpoint", NameRule::HmiPoint),
+            named("Loop.Tuning", NameRule::HmiBelow),
+            named("Main.Temp", NameRule::Alert),
+            named("Main.Producer", NameRule::Producer),
+            named("Main.First", NameRule::Producer),
+            named("Line.Second", NameRule::Producer),
+        ]
+    );
+}
+
 /// A `tag` names an instance's variable in the mappings of the MQTT driver, under either of its
 /// names, in the single-driver form and in a `[[io.drivers]]` entry, written as sections or
 /// inline; a `tag` in another driver's settings names nothing. Catches a `tag` read without asking

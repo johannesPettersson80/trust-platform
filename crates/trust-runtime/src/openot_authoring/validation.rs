@@ -8,7 +8,7 @@ use trust_hir::{Project, SourceKey};
 use trust_syntax::parser;
 use trust_syntax::syntax::{SyntaxKind, SyntaxNode};
 
-use super::model::{collect_program_annotations, text_size_to_usize};
+use super::model::{collect_program_annotations, program_name, text_size_to_usize};
 use super::types::*;
 use super::DEFAULT_SOURCE_ID;
 
@@ -164,6 +164,17 @@ fn count_openot_programs(sources: &[SourceFile]) -> usize {
                 .count()
         })
         .sum()
+}
+
+/// Whether the source `text` declares the program `name`, letter case ignored, with a variable
+/// that has an OpenOT attribute.
+pub(super) fn declares_attributed_program(text: &str, name: &str) -> bool {
+    parser::parse(text)
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::Program)
+        .filter(|program| program_name(program).is_some_and(|it| it.eq_ignore_ascii_case(name)))
+        .any(|program| program_has_openot_attribute(&program))
 }
 
 fn program_has_openot_attribute(program: &SyntaxNode) -> bool {

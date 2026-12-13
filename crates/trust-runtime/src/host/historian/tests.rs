@@ -1,7 +1,7 @@
 use super::*;
 use crate::debug::DebugSnapshot;
 use crate::memory::VariableStorage;
-use crate::value::{ArrayValue, Duration as PlcDuration, StructValue, Value};
+use crate::value::{ArrayValue, Duration as PlcDuration, EnumValue, StructValue, Value};
 use crate::CompiledVariable;
 
 fn temp_path(name: &str) -> PathBuf {
@@ -469,6 +469,46 @@ fn the_mode_names_all_or_allowlist() {
         Some(RecordingMode::Allowlist)
     );
     assert_eq!(RecordingMode::named("every"), None);
+}
+
+/// Specification 11: an alert compares the value of a sample as a number, and the historian
+/// records a string, a character and an enumeration's value as text, which no alert compares.
+/// Of the stand-in program `Label : STRING`, `Mode : (Idle, Run)`, `Level : REAL`,
+/// `Elapsed : TIME`, `Running : BOOL` and `Code : CHAR`, an alert compares `Level`, `Elapsed`
+/// (as its milliseconds) and `Running` (as 0 or 1), and not `Label`, `Mode` or `Code`. Catches
+/// an alert's `variable` that names text told as compared, and a time or a BOOL told as not.
+#[test]
+fn an_alert_compares_the_values_that_the_historian_records_as_numbers() {
+    let variables: Vec<CompiledVariable> = ["Label", "Mode", "Level", "Elapsed", "Running", "Code"]
+        .into_iter()
+        .zip(0..)
+        .map(|(name, symbol)| compiled_variable(symbol, name, ""))
+        .collect();
+    let value_of = |symbol: u32| match symbol {
+        0 => Some(Value::String(SmolStr::new("Batch 7"))),
+        1 => Some(Value::Enum(Box::new(EnumValue::from_canonical_parts(
+            SmolStr::new("STATE"),
+            SmolStr::new("Idle"),
+            0,
+        )))),
+        2 => Some(Value::Real(1.5)),
+        3 => Some(Value::Time(PlcDuration::from_millis(250))),
+        4 => Some(Value::Bool(true)),
+        5 => Some(Value::Char(b'A')),
+        _ => None,
+    };
+    assert_eq!(
+        recordable_values(&variables, &value_of, &|_| Vec::new()),
+        [
+            ("Label", false),
+            ("Mode", false),
+            ("Level", true),
+            ("Elapsed", true),
+            ("Running", true),
+            ("Code", false),
+        ]
+        .map(|(name, compared)| (name.to_owned(), compared))
+    );
 }
 
 /// Specification 11, 6.9.6: an alert's webhook offers the hybrid post-quantum key exchange

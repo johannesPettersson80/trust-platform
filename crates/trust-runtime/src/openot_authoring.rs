@@ -34,6 +34,15 @@ mod validation;
 pub use definition::definition_json_from_sources;
 use instrumentation::instrument_source_text;
 use validation::prepare_authoring_sources;
+
+/// Whether the compile session gives the program `program`, which the source `text` declares,
+/// the hidden producer instance [`GENERATED_PRODUCER_NAME`]: whether one of the program's
+/// variables has an OpenOT attribute (specification 27 §10.3). The program's name is compared
+/// without regard to case (IEC 61131-3 §6.1.2).
+#[must_use]
+pub fn generates_producer(text: &str, program: &str) -> bool {
+    validation::declares_attributed_program(text, program)
+}
 #[cfg(test)]
 use validation::validate_authoring_sources;
 

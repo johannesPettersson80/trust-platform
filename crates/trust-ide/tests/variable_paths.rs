@@ -385,6 +385,85 @@ fn a_step_that_names_an_instance_says_of_what() {
     );
 }
 
+/// The text of the source that declares a program is found by the program's name, in any letter
+/// case; a function block's name and a name that nothing declares find none. Catches the source
+/// of a configuration's program instance or of a block given for a program's.
+#[test]
+fn a_programs_source_is_found_by_its_name() {
+    let project = Project::new(CONFIGURED);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    assert_eq!(
+        paths
+            .program_source("mainprogram")
+            .as_deref()
+            .map(String::as_str),
+        Some(PROGRAMS)
+    );
+    assert_eq!(paths.program_source("Main"), None);
+    assert_eq!(paths.program_source("Pump"), None);
+    assert_eq!(paths.program_source("Missing"), None);
+}
+
+/// Function blocks with properties, the second one's inherited, and a program, which runs under
+/// its own name, that holds an instance of each.
+const VALVES: &[&str] = &[
+    "\
+FUNCTION_BLOCK Valve
+VAR
+    Position : REAL;
+END_VAR
+PUBLIC PROPERTY Setpoint : REAL
+GET
+    Setpoint := Position;
+END_GET
+SET
+    Position := Setpoint;
+END_SET
+END_PROPERTY
+METHOD PUBLIC Close
+    Position := 0.0;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BigValve EXTENDS Valve
+END_FUNCTION_BLOCK
+",
+    "\
+PROGRAM Line
+VAR
+    V1 : Valve;
+    V2 : BigValve;
+    Speed : REAL;
+END_VAR
+END_PROGRAM
+",
+];
+
+/// A path whose first step that names nothing names a property of the instance before it, its
+/// block's own or inherited, in any letter case, is told apart from one that names nothing
+/// (specification 39 §7 item 2): `Line.V1.Setpoint` and `Line.V2.Setpoint`, which `BigValve`
+/// inherits, name one. A variable (`Line.V1.Position`), a method (`Line.V1.Close`), a name that
+/// the block does not declare, a name below a value and a name of the program itself name none.
+/// Catches an inherited property missed, a variable or a method taken for a property, and a
+/// property looked for below a value.
+#[test]
+fn a_step_that_names_a_property_of_an_instance_is_told() {
+    let project = Project::new(VALVES);
+    let paths = ProgramPaths::new(&project.db, FileId(1));
+    assert!(paths.names_property(&[Name("Line"), Name("V1"), Name("Setpoint")]));
+    assert!(paths.names_property(&[Name("line"), Name("v2"), Name("SETPOINT")]));
+    for steps in [
+        &[Name("Line"), Name("V1"), Name("Position")][..],
+        &[Name("Line"), Name("V1"), Name("Close")],
+        &[Name("Line"), Name("V1"), Name("Missing")],
+        &[Name("Line"), Name("Speed"), Name("Setpoint")],
+        &[Name("Line"), Name("Setpoint")],
+        &[Name("Setpoint")],
+    ] {
+        assert!(!paths.names_property(steps), "{steps:?}");
+    }
+}
+
 /// A step says whether it names a constant, or a member or an element of one, which no write
 /// changes (IEC 61131-3 §6.5.6): a program's `VAR CONSTANT` (`Main.Limit`), an element of a
 /// constant array (`Main.Bounds[1]`) and a configuration's `VAR_GLOBAL CONSTANT` (`MaxTemp`); a

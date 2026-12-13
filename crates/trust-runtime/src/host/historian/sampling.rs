@@ -204,12 +204,32 @@ pub fn recordable_names(
     value_of: &dyn Fn(u32) -> Option<Value>,
     members_of: &dyn Fn(u32) -> Vec<crate::CompiledVariable>,
 ) -> Vec<String> {
+    recordable_values(variables, value_of, members_of)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// [`recordable_names`], each with whether an alert compares its value: whether the historian
+/// records it as a number, which an alert's threshold compares (specification 11). A string, a
+/// character and an enumeration's value are recorded as text, which no alert compares. The
+/// language server checks with it that an alert's `variable` names a value that the alert
+/// compares (specification 25 §12.6).
+#[must_use]
+pub fn recordable_values(
+    variables: &[crate::CompiledVariable],
+    value_of: &dyn Fn(u32) -> Option<Value>,
+    members_of: &dyn Fn(u32) -> Vec<crate::CompiledVariable>,
+) -> Vec<(String, bool)> {
     let config = HistorianConfig::default();
     let mut values = Vec::<(String, HistorianValue)>::new();
     for variable in variables {
         flatten_compiled(variable, value_of, members_of, &config, &[], &mut values);
     }
-    values.into_iter().map(|(name, _)| name).collect()
+    values
+        .into_iter()
+        .map(|(name, value)| (name, value.as_f64().is_some()))
+        .collect()
 }
 
 /// The names of `names` that the `include` entry `entry` records in `allowlist` mode: each that it

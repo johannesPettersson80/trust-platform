@@ -228,7 +228,7 @@ fn source_descriptor(source_path: Option<&str>, program: &SyntaxNode) -> SourceD
     }
 }
 
-fn program_name(program: &SyntaxNode) -> Option<String> {
+pub(super) fn program_name(program: &SyntaxNode) -> Option<String> {
     program
         .children()
         .find(|child| child.kind() == SyntaxKind::Name)

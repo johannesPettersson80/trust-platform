@@ -101,7 +101,7 @@ var = \"global.TempB\"
 const SPED_TAG: &str = "[io]\ndriver = \"mqtt\"\n\n[[io.params.mappings]]\ntag = \"Main.Sped\"\n";
 
 /// The message, severity and range of an underline.
-type Underline = (String, DiagnosticSeverity, Range);
+pub(super) type Underline = (String, DiagnosticSeverity, Range);
 
 /// The underline of the name `name` of `text`, written there in quotes: an error.
 fn error(text: &str, name: &str, message: &str) -> Underline {
@@ -136,7 +136,7 @@ fn sample_refused(text: &str, name: &str, message: &str) -> Underline {
 }
 
 /// The underlines among `diagnostics`, each from truST.
-fn underlines(diagnostics: &[Diagnostic]) -> Vec<Underline> {
+pub(super) fn underlines(diagnostics: &[Diagnostic]) -> Vec<Underline> {
     diagnostics
         .iter()
         .filter(|diagnostic| {

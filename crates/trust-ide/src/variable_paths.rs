@@ -140,6 +140,46 @@ impl<'db> ProgramPaths<'db> {
         parts
     }
 
+    /// Whether the first step of `steps` that names nothing, as [`Self::resolve_prefix`] finds
+    /// it, names a property of the function block's or the class's instance before it, its own
+    /// or inherited. A property holds no value of its own and is no member that a path names
+    /// here; the runtime HMI names one that the program keeps as an alias of a variable
+    /// (specification 39 §7 item 2, specification 44 §5.8).
+    pub fn names_property(&self, steps: &[PathStep<'_>]) -> bool {
+        let Some(PathStep::Name(first)) = steps.first() else {
+            return false;
+        };
+        let Some((mut at, _)) = self.root(first) else {
+            return false;
+        };
+        for step in &steps[1..] {
+            match self.step(&at, step) {
+                Some((next, _)) => at = next,
+                None => {
+                    let (PathStep::Name(name), Some(owner)) = (*step, at.owner) else {
+                        return false;
+                    };
+                    return self
+                        .symbols
+                        .resolve_member_symbol_in_hierarchy(owner, name)
+                        .and_then(|id| self.symbols.get(id))
+                        .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Property { .. }));
+                }
+            }
+        }
+        false
+    }
+
+    /// The text of the source that declares the program `name`, letter case ignored; `None`
+    /// where the project declares no program of that name.
+    pub fn program_source(&self, name: &str) -> Option<Arc<String>> {
+        let program = self.symbols.iter().find(|symbol| {
+            matches!(symbol.kind, SymbolKind::Program) && symbol.name.eq_ignore_ascii_case(name)
+        })?;
+        let declared = self.declaration(program.id)?;
+        Some(self.db.source_text(declared.file_id))
+    }
+
     /// The names of the program instances: each that the configuration names, or, in a project
     /// without a configuration, each program's own.
     pub fn program_instances(&self) -> Vec<SmolStr> {

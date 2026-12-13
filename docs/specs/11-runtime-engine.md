@@ -4524,6 +4524,15 @@ history through an install. The Prometheus renderer includes the reviewed runtim
 fault totals together with historian sample and alert totals when the historian
 snapshot is supplied.
 
+An alert's `variable` names a value that the historian records, by the name
+that the historian gives it, letter case counting. At each capture the alert
+compares the value of the sample of that name as a number: a BOOL as 0 or 1, an
+integer, a bit string or a floating-point number as itself, and a time or a
+date as the number that the historian records. A value that the historian
+records as text, a string, a character or an enumeration's value, breaches no
+threshold, and nor does a name that the historian does not record, such as one
+that no `include` entry records in `allowlist` mode: such an alert never fires.
+
 For the reviewed single-variable `above` alert, two consecutive samples above
 the threshold satisfy `debounce_samples = 2` and emit one `Triggered` event.
 The next below-threshold sample emits one `Cleared` event. A configured file

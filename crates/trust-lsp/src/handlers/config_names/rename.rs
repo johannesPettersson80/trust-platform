@@ -87,7 +87,8 @@ fn parts_naming(
     name: &ProgramName,
     target: &DefinitionResult,
 ) -> Vec<Range<usize>> {
-    let (Some(path), Some(parts)) = (super::path_of(name), super::resolve(paths, name)) else {
+    let (Some(path), Some(parts)) = (super::path_of(name), super::renamed_parts(paths, name))
+    else {
         return Vec::new();
     };
     let steps = super::steps_of(&path);

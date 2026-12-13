@@ -55,6 +55,28 @@ fn hir_openot_error_messages(source: &SourceFile) -> Vec<String> {
         .collect()
 }
 
+/// Specification 27 §10.3: the compile session gives the hidden `OotProducer` to each program
+/// with a variable that has an OpenOT attribute, and `generates_producer` says which: `Filler`, in
+/// any letter case, and neither `Plain`, which has no such variable, nor `Bottler`, which the
+/// source does not declare. The instrumented text is the proof: it declares the producer in
+/// `Filler` only. Catches a program without an attribute told to have the producer, an attributed
+/// one told not to, and a name compared with its letter case.
+#[test]
+fn a_program_with_an_openot_attribute_gets_the_generated_producer() {
+    let text = "PROGRAM Filler\nVAR\n    Level : REAL {attribute 'oot' := 'value', 'deadband' := '0.5'};\nEND_VAR\nLevel := REAL#1.0;\nEND_PROGRAM\n\nPROGRAM Plain\nVAR\n    Speed : REAL;\nEND_VAR\nEND_PROGRAM\n";
+    let instrumented = instrument_source_files(&[SourceFile::with_path("main.st", text)]);
+    let (filler, plain) = instrumented[0]
+        .text
+        .split_once("PROGRAM Plain")
+        .expect("the program Plain");
+    assert!(filler.contains("OotProducer : OPENOT_Producer"));
+    assert!(!plain.contains("OotProducer"));
+    assert!(generates_producer(text, "Filler"));
+    assert!(generates_producer(text, "FILLER"));
+    assert!(!generates_producer(text, "Plain"));
+    assert!(!generates_producer(text, "Bottler"));
+}
+
 #[test]
 fn instruments_simple_program_attributes() {
     let source = SourceFile::with_path(
