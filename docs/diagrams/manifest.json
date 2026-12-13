@@ -22,7 +22,7 @@
   "docs/diagrams/architecture/runtime-ads-server.puml": "03be05317624422ba85b39920525baf7fcddc05b4c0a7fb660f73207ae58ca1b",
   "docs/diagrams/architecture/runtime-cloud-planes.puml": "45235244b2b1a171f9fb2dae5b88f5ba6f4c5477f3b35c003eeb20505590f4d2",
   "docs/diagrams/architecture/runtime-native-execution.puml": "3638ba317f8cdc4e889dc26c85993fca2ff900c0fd5cb9d688b0b10bcefb202b",
-  "docs/diagrams/architecture/runtime-tcp-client.puml": "47ec14a2cefc9dc251359f930b0abc9d8ed4cc9fe54c465a35a521d07ce8ce95",
+  "docs/diagrams/architecture/runtime-tcp-client.puml": "03ea38080ddb3f7e4da98128c2ad4ea3b0a0959d1077c7d400dd4fecbb135359",
   "docs/diagrams/architecture/runtime-tcp-server.puml": "ddd463cba4d0a86dc1157d7999dc7cd284f3b2fb347d98f5a537506f87794756",
   "docs/diagrams/architecture/simulation-plant-system.puml": "bd32187952f40fb212aa828afa626482fc4255caf41978e68b90e90bbb4e6fcf",
   "docs/diagrams/architecture/st-test-source-selection.puml": "1cc3a7be343a6af0dc54325867e3635ca374f01dd94c085914dfa809d5952179",
