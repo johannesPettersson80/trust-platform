@@ -1,6 +1,7 @@
 //! A `Comm.TcpClient` in the running runtime's fleet topology (specification 11 §6.8.1a, "Program
 //! socket blocks"): the real `trust-runtime` lists the block as a link of its runtime, with its
-//! link's state, its `Detail` and its `LastError`, and once the program stops, as stopped.
+//! link's state, its `Detail` and its latest error with its cause and what to check (specification
+//! 49 §7), and once the program stops, as stopped.
 
 use std::time::Duration;
 
@@ -12,6 +13,11 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// The name of the program's client's link: its kind and its instance path.
 const LINK: &str = "tcp:P1.c";
+
+/// What to check after a refusal (specification 49 §7's table, `Refused`).
+const REFUSED_CHECK: &str =
+    "nothing listens on that port of the host: whether the device's server \
+     for that protocol is switched on, and whether the port is right";
 
 /// The ID of the runtime and the client's endpoint in a `fleet.topology` answer, when the answer
 /// lists the client.
@@ -34,9 +40,10 @@ fn client_endpoint(response: &Value) -> Option<(String, Value)> {
 }
 
 /// Catches a runtime that does not list its socket blocks, lists one under another ID, kind or
-/// address, shows a refused one otherwise than in error with its attempts and its `LastError`, and
-/// one that drops the block when the program stops or keeps its last health: the client is
-/// switched on to a port nothing listens on, then the program stops.
+/// address, shows a refused one otherwise than in error with its attempts, its `LastError`, its
+/// cause `Refused` and what to check, and one that drops the block when the program stops, keeps
+/// its last health or loses its error: the client is switched on to a port nothing listens on,
+/// then the program stops.
 #[test]
 fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
     let refused = trust_test_support::refused_loopback_port();
@@ -84,6 +91,11 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
         "{endpoint}"
     );
     assert_eq!(
+        [&endpoint["live"]["cause"], &endpoint["live"]["check"]],
+        [&json!("Refused"), &json!(REFUSED_CHECK)],
+        "{endpoint}"
+    );
+    assert_eq!(
         [&endpoint["owned"], &endpoint["supports_test"]],
         [&json!(false), &json!(false)]
     );
@@ -99,12 +111,16 @@ fn the_runtime_lists_a_refused_client_and_after_a_stop_lists_it_stopped() {
             &stopped["detail"],
             &stopped["address"],
             &stopped["live"]["last_error"],
+            &stopped["live"]["cause"],
+            &stopped["live"]["check"],
         ],
         [
             &json!("stopped"),
             &json!("the program stopped"),
             &json!(address),
             &json!(last_error),
+            &json!("Refused"),
+            &json!(REFUSED_CHECK),
         ]
     );
 }

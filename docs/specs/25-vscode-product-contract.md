@@ -1840,7 +1840,9 @@ is specific to boards.
   detail `the program stopped`. Its inspector shows the rows
   `Protocol`, `Role` and `State`, then `Link`, the link's name that a
   `Comm.Link` block takes (`tcp:Main.Logix.Client`), and `Last error` while
-  the block has one; a stopped block keeps the one its last scan showed. It is
+  the block has one, followed by `Cause`, its cause's name (`Refused`), and
+  `What to check`, as specification 49 §7 gives them; a stopped block keeps
+  those its last scan showed. It is
   no draft, has no settings to edit, and offers no `Test` (specification 49
   §9).
 - Devices and systems at the other end (external and shared systems, and

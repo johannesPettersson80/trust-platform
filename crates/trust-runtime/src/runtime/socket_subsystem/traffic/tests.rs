@@ -7,6 +7,7 @@
 
 use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
+use trust_runtime_core::sockets::cause::Cause;
 use trust_runtime_core::sockets::client::LinkState;
 use trust_runtime_core::sockets::history::{Kind, Record};
 use trust_runtime_core::sockets::traffic::{Content, Direction};
@@ -136,7 +137,9 @@ fn a_traffic_that_begins_again_continues_the_count() {
     assert!(!after_the_old_piece.lost);
 }
 
-/// The link of the client at `path` whose attempts to 10.0.0.5:502 fail, as a scan shows it.
+/// The link of the client at `path` whose attempts to 10.0.0.5:502 are refused, as a scan shows it
+/// (specification 49 §7: the refusal's text, with the protocol port 502 names and the operating
+/// system's code).
 fn failing(path: &str) -> LinkView {
     LinkView {
         link: SmolStr::new(format!("tcp:{path}")),
@@ -144,14 +147,16 @@ fn failing(path: &str) -> LinkView {
         serves: false,
         target: Some(("10.0.0.5".to_string(), 502)),
         state: Some(LinkState::Failed),
-        last_error: "connect to 10.0.0.5:502: connection refused (os error 111)".to_string(),
+        last_error: "connection refused by 10.0.0.5:502 (Modbus TCP) (os error 111)".to_string(),
+        cause: Cause::Refused,
         detail: "10.0.0.5:502, attempt 2, next in 5 s".to_string(),
     }
 }
 
-/// Catches a stop that drops the blocks' links or loses a link's address or `LastError`, and one
-/// that leaves a link in the state the last scan showed: the program stopped, so the topology
-/// lists each block stopped, and a block whose communication failed can still be found.
+/// Catches a stop that drops the blocks' links or loses a link's address, its `LastError` or that
+/// error's cause, and one that leaves a link in the state the last scan showed: the program
+/// stopped, so the topology lists each block stopped, and a block whose communication failed can
+/// still be found.
 #[test]
 fn a_stop_keeps_each_blocks_link_with_its_state_stopped() {
     let store = TrafficStore::default();

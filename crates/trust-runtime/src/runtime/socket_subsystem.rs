@@ -573,6 +573,7 @@ impl Block {
                 .map(|(host, port)| (host.to_string(), port)),
             state: Some(state),
             last_error,
+            cause: self.client.last_cause(),
             detail,
         }
     }

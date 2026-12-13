@@ -408,6 +408,11 @@ where; the link's latest error (§9) is the same text. The runtime gives a link'
 its cause's name and what to check, as this table gives them. So Devices & Connections shows all
 three without a rule of its own. The events and the diagnosis name the same causes (§8).
 
+- A latest error keeps its cause after the block recovers, as `LastError` keeps its text (§4),
+  while `ErrorID` reads `None` again.
+- What to check is the text of the table's last column without its code marks and its references
+  to sections, for example `the cable, a switch or the peer went down` for `PeerSilent`.
+
 | `ErrorID` | Value | `LastError` | What to check |
 |---|---|---|---|
 | `None` | 0 | empty | |

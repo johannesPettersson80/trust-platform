@@ -5856,8 +5856,10 @@ the order of their links' names. Each is named after the block's instance path
 (`endpoint:plc:tcp:Main.Logix.Client`), which its `params` hold as `link`: the name that a
 `Comm.Link` block and the `comm.traffic` request take. Its `address` is where the block connects,
 its `Host` and `Port` (`10.0.0.5:44818`), or where it listens, its `LocalHost` and `Port`, with
-`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds the block's `LastError`
-as `last_error` while it has one (specification 49 §7), and is absent otherwise.
+`0.0.0.0` for every interface (`0.0.0.0:2000`). Its `live` payload holds the block's latest error
+while it has one, and is absent otherwise (specification 49 §7): the block's `LastError` as
+`last_error`, the name its cause has in `Comm.SocketError` as `cause` (`Refused`), and what to
+check as `check` (`nothing listens on that port of the host: …`). A stopped block keeps them.
 
 Its health follows its link's state (specification 42 §3): `connecting` while the link is
 `Connecting`, `connected` while it is `Connected`, `error` while it is `Failed`, and `disabled`
