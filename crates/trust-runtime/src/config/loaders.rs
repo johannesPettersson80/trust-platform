@@ -214,3 +214,12 @@ pub(crate) fn io_config_from_text(text: &str) -> Result<IoConfig, RuntimeError> 
 pub fn validate_opcua_client_toml_text(text: &str) -> Result<(), RuntimeError> {
     crate::opcua::parse_opcua_client_toml(text).map(|_| ())
 }
+
+/// Whether the simulation takes `text`, a `simulation.toml`, as it reads the file when it starts.
+///
+/// # Errors
+///
+/// The simulation's refusal of the text.
+pub fn validate_simulation_toml_text(text: &str) -> Result<(), RuntimeError> {
+    crate::simulation::SimulationConfig::from_toml_text(text, "simulation.toml").map(|_| ())
+}

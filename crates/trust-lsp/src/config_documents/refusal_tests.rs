@@ -209,6 +209,36 @@ fn a_quoted_text_or_else_the_first_line() {
     );
 }
 
+/// The simulation's refusal of a plant's command `Main.Levels[1]`, which is neither an address nor
+/// a program variable (specification 46 §13.1), names no setting of `simulation.toml` and quotes a
+/// text that no key holds but a list does: the error marks that text, its quotes among them, in
+/// the plant's `command_sources`. Where two lists hold the text, nothing tells which, and the first
+/// line is marked. Wrong behaviour caught: the error on the first line, far from the plant's text,
+/// or on a text that the message does not quote.
+#[test]
+fn a_quoted_text_in_a_list_marks_that_text() {
+    let schema = trust_runtime::simulation::simulation_toml_schema();
+    let text = "[simulation]\nenabled = true\n\n[[plants]]\nid = \"tank\"\n\
+                model = \"gravity_tank\"\ncommand_sources = [\"Main.Levels[1]\"]\n\
+                feedback_targets = [\"%IL0\"]\ninitial_state = [1.5]\n\
+                initial_input = [0.0245]\n\n[plants.parameters]\narea_m2 = 0.2\n\
+                outflow_coefficient_m2_sqrt_m_per_s = 0.02\n";
+    let refusal = trust_runtime::config::simulation_toml_refusal(text).expect("a refusal");
+    assert_eq!(
+        refusal.message,
+        "plant command is neither an address nor a program variable: 'Main.Levels[1]'"
+    );
+    assert_eq!(
+        place(text, &schema, &refusal),
+        range_of(text, "\"Main.Levels[1]\"", 0)
+    );
+    let twice = text.replacen("[\"%IL0\"]", "[\"Main.Levels[1]\"]", 1);
+    assert_eq!(
+        place(&twice, &schema, &refusal),
+        range_of(&twice, "[simulation]", 0)
+    );
+}
+
 /// The runtime's message for an empty list of OPC UA connections names the list in the brackets of
 /// its heading; the document gives the list as a key, which the error marks. Wrong behaviour
 /// caught: the brackets kept in the name, so that nothing matches and the first line is marked.
