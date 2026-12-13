@@ -251,7 +251,12 @@ fn variable(
         }
         if binding.millis {
             item["unit"] = json!("ms");
-            item["size"] = json!(4);
+            if let Some(public) = storage.oip_time(index) {
+                at = public;
+                item["size"] = json!(8);
+            } else {
+                item["size"] = json!(4);
+            }
         }
     } else if adapter == Adapter::Portable
         && direction == Some("in")
@@ -259,11 +264,7 @@ fn variable(
     {
         item["bytes"] = json!(model.types.info(tag.ty).size);
     }
-    let align = if item.get("size").is_some() {
-        4
-    } else {
-        info.align
-    };
+    let align = if item["size"] == 4 { 4 } else { info.align };
     if !at.is_multiple_of(align) {
         return Err(NativeError::Compile(format!(
             "{} is not aligned to {align} bytes in WebAssembly",

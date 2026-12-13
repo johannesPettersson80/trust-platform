@@ -128,7 +128,7 @@ END_CONFIGURATION",
             let valid = tag(&desc, &format!("Line.{root}.Valid"));
             assert_eq!(delay["dir"], direction);
             assert_eq!(delay["address"], format!("%{area}D0"));
-            assert_eq!(delay["size"], 4);
+            assert_eq!(delay["size"], if adapter == Adapter::Oip { 8 } else { 4 });
             assert_eq!(delay["unit"], "ms");
             assert_eq!(value["address"], format!("%{area}W4"));
             assert_eq!(valid["address"], format!("%{area}X6.0"));
@@ -193,8 +193,9 @@ END_CONFIGURATION",
         assert_eq!(results["dir"], "out");
         assert_eq!(times["dims"], serde_json::json!([{"lo":-1,"hi":0}]));
         assert_eq!(times["unit"], "ms");
-        assert_eq!(times["size"], 4);
-        assert_eq!(results["size"], 4);
+        let expected = if adapter == Adapter::Oip { 8 } else { 4 };
+        assert_eq!(times["size"], expected);
+        assert_eq!(results["size"], expected);
         assert_eq!(tag(&desc, "Line.Gates[1]")["address"], "%IX8.7");
         assert_eq!(tag(&desc, "Line.Gates[2]")["address"], "%IX9.0");
         assert_eq!(tag(&desc, "Line.Codes[3].Value")["address"], "%QW10");
@@ -328,6 +329,39 @@ TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
 PROGRAM A WITH Tick : Accumulate;
 END_CONFIGURATION",
     );
+    let (desc, mut store, memory, task) = initialized_oip(&project);
+    let total = offset(&desc, "A.Total");
+    let input = offset(&desc, "A.Divisor");
+    let result = offset(&desc, "A.Result");
+    assert_eq!(memory.data(&store)[total], 5);
+    memory
+        .write(&mut store, total, &8_i16.to_le_bytes())
+        .unwrap();
+    memory
+        .write(&mut store, input, &3_i16.to_le_bytes())
+        .unwrap();
+    task.call(&mut store, 0).unwrap();
+    assert_eq!(
+        (memory.data(&store)[total], memory.data(&store)[result]),
+        (9, 4)
+    );
+    memory.write(&mut store, input, &[0, 0]).unwrap();
+    assert!(task.call(&mut store, 0).is_err());
+    assert_eq!(*store.data(), 1);
+    assert_eq!(
+        (memory.data(&store)[total], memory.data(&store)[result]),
+        (9, 4)
+    );
+}
+
+fn initialized_oip(
+    project: &Project,
+) -> (
+    Value,
+    wasmi::Store<u32>,
+    wasmi::Memory,
+    wasmi::TypedFunc<u32, ()>,
+) {
     let (bytes, desc) = artifacts(&project.build(Adapter::Oip));
     let engine = wasmi::Engine::default();
     let module = wasmi::Module::new(&engine, &bytes).unwrap();
@@ -355,28 +389,118 @@ END_CONFIGURATION",
         .unwrap()
         .call(&mut store, ())
         .unwrap();
-    let total = offset(&desc, "A.Total");
-    let input = offset(&desc, "A.Divisor");
-    let result = offset(&desc, "A.Result");
-    assert_eq!(memory.data(&store)[total], 5);
-    memory
-        .write(&mut store, total, &8_i16.to_le_bytes())
-        .unwrap();
-    memory
-        .write(&mut store, input, &3_i16.to_le_bytes())
-        .unwrap();
+    (desc, store, memory, task)
+}
+
+/// A host override must reach the assignment, including a bit in a shared byte.
+/// An untouched output must keep its precision across millisecond publications.
+#[test]
+fn oip_forced_located_outputs_participate_in_the_scan() {
+    let project = Project::new(
+        r"
+PROGRAM Accumulate
+VAR
+    Total AT %QW0 : INT;
+    Enabled AT %QX2.0 : BOOL;
+    Other AT %QX2.1 : BOOL;
+    Elapsed AT %QD4 : TIME;
+    Seen AT %QX8.0 : BOOL;
+END_VAR
+Total := Total + 1;
+Seen := Enabled AND Other;
+Other := TRUE;
+Elapsed := Elapsed + T#500us;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : Accumulate;
+END_CONFIGURATION",
+    );
+    let (desc, mut store, memory, task) = initialized_oip(&project);
+    let at = |name| offset(&desc, name);
     task.call(&mut store, 0).unwrap();
+    assert_eq!(memory.data(&store)[at("A.Enabled")], 2);
+    memory
+        .write(&mut store, at("A.Total"), &5000_i16.to_le_bytes())
+        .unwrap();
+    memory.write(&mut store, at("A.Enabled"), &[3]).unwrap();
+    task.call(&mut store, 0).unwrap();
+    let total = at("A.Total");
     assert_eq!(
-        (memory.data(&store)[total], memory.data(&store)[result]),
-        (9, 4)
+        memory.data(&store)[total..total + 2],
+        5001_i16.to_le_bytes()
     );
-    memory.write(&mut store, input, &[0, 0]).unwrap();
-    assert!(task.call(&mut store, 0).is_err());
-    assert_eq!(*store.data(), 1);
+    assert_eq!(memory.data(&store)[at("A.Seen")], 1);
+    let time = at("A.Elapsed");
+    assert_eq!(memory.data(&store)[time..time + 8], 1_i64.to_le_bytes());
+    memory
+        .write(&mut store, time, &2_160_000_000_i64.to_le_bytes())
+        .unwrap();
+    for _ in 0..2 {
+        task.call(&mut store, 0).unwrap();
+    }
     assert_eq!(
-        (memory.data(&store)[total], memory.data(&store)[result]),
-        (9, 4)
+        memory.data(&store)[time..time + 8],
+        2_160_000_001_i64.to_le_bytes()
     );
+}
+
+/// OIP size 4 is signed. A positive duration above i32::MAX must remain
+/// positive on input, output and marker ports. Invalid writes cannot run a task.
+#[test]
+fn oip_wire_time_round_trips_unsigned_milliseconds() {
+    let project = Project::new(
+        r"
+PROGRAM Durations
+VAR
+    Delays AT %ID0 : ARRAY[1..2] OF TIME;
+    Results AT %QD0 : ARRAY[1..2] OF TIME;
+    Marker AT %MD0 : TIME;
+    Scans : INT;
+END_VAR
+Scans := Scans + 1;
+Results[1] := Delays[1];
+Results[2] := Delays[2];
+Marker := Marker + T#1ms;
+END_PROGRAM
+CONFIGURATION Cell
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : Durations;
+END_CONFIGURATION",
+    );
+    for invalid in [-1_i64, 4_294_967_296] {
+        let (desc, mut store, memory, task) = initialized_oip(&project);
+        for name in ["A.Delays", "A.Results", "A.Marker"] {
+            assert_eq!(tag(&desc, name)["size"], 8);
+            assert_eq!(tag(&desc, name)["unit"], "ms");
+            assert_eq!(offset(&desc, name) % 8, 0);
+        }
+        let input = offset(&desc, "A.Delays");
+        let output = offset(&desc, "A.Results");
+        let marker = offset(&desc, "A.Marker");
+        let wire = [
+            2_160_000_000_i64.to_le_bytes(),
+            4_294_967_295_i64.to_le_bytes(),
+        ]
+        .concat();
+        memory.write(&mut store, input, &wire).unwrap();
+        memory
+            .write(&mut store, marker, &2_147_483_647_i64.to_le_bytes())
+            .unwrap();
+        task.call(&mut store, 0).unwrap();
+        assert_eq!(memory.data(&store)[output..output + 16], wire);
+        assert_eq!(
+            memory.data(&store)[marker..marker + 8],
+            2_147_483_648_i64.to_le_bytes()
+        );
+        memory
+            .write(&mut store, input, &invalid.to_le_bytes())
+            .unwrap();
+        assert!(task.call(&mut store, 0).is_err());
+        assert_eq!(*store.data(), 1003);
+        assert_eq!(memory.data(&store)[offset(&desc, "A.Scans")], 1);
+        assert_eq!(memory.data(&store)[output..output + 16], wire);
+    }
 }
 
 /// A part must be able to drive a declared program input even when it has no direct address.

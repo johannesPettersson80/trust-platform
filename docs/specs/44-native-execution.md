@@ -255,8 +255,13 @@ elements and the fields of structured elements by their individual IEC names,
 including the declared indices. Arrays of structures without direct addresses
 also expose their indexed fields. Each field of an input is writable within
 its own declared size. Each field of an output refers to the committed copy
-at its offset in the array. A four-byte TIME on the wire uses milliseconds
-even when its private storage uses eight bytes.
+at its offset in the array. A four-byte TIME on the wire uses unsigned
+milliseconds even when its private storage uses eight bytes. The portable
+description keeps this encoding. OIP reads four-byte temporal values as
+signed, so its adapter exposes a separate aligned eight-byte count of
+milliseconds for each such value, including array elements. The full range
+0 to 4,294,967,295 must round-trip. A write outside it faults with overflow
+before a task runs. An unlocated TIME retains its native nanosecond unit.
 No pointer, stack frame or kernel context is a tag.
 
 The portable module ends with a custom section named `trust.layout`. Its payload is
@@ -302,6 +307,14 @@ file system, network or WASI import is required. The OIP v1 limits are a 16 MiB 
 64 MiB memory and 65,536 table entries. The simulator owns scheduling. Its first periodic
 release can be one interval later than truST's release at time zero. Report that difference
 without changing the PLC task scheduler or synthesizing a scan.
+
+OIP applies a force before and after each scan. At the start of the OIP call
+apply host changes to the last published output to the program's typed places,
+including directly addressed bit, scalar and TIME outputs (§5.6.1). An
+increment of a counter forced to 5,000 therefore sees 5,000 and computes
+5,001. OIP may then reapply 5,000. A write to one bit cannot change its
+neighbors. Without a host change, keep the full internal precision of TIME.
+These external overrides never enable output writes in the portable host.
 
 ### 4.2 Determinism of the build
 
@@ -720,7 +733,9 @@ as it does today from `RESOURCE_META`.
 The host and compiled code exchange a process image for directly represented variables
 (IEC 61131-3 §6.5.5.2, §6.8.2 and Table 62). At the beginning of a cycle the guest copies the
 input and marker bindings into their typed places. On success it copies the output and marker
-bindings back. An input never publishes and an output never samples. The sequence of copies is
+bindings back. An input never publishes and an output never samples as an
+input. OIP applies its external output overrides separately (§4.1.2).
+The sequence of copies is
 the binding order in §5.6. A reference to a field includes the field's byte offset.
 
 The width of a packed bit is zero. Its typed value is a byte, 0 or 1. Publishing a nonzero

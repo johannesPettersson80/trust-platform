@@ -29,6 +29,9 @@ pub(super) struct Storage {
     // Private offset to (public offset, byte count) for program outputs
     // that do not already publish through the process image.
     outputs: BTreeMap<u32, (u32, u32)>,
+    // OIP reads 32-bit temporal values as signed. Associate each binding
+    // with its unsigned image cell and an aligned, signed 64-bit OIP cell.
+    oip_times: BTreeMap<usize, (u32, u32)>,
 }
 
 fn invalid(text: impl Into<String>) -> NativeError {
@@ -36,7 +39,11 @@ fn invalid(text: impl Into<String>) -> NativeError {
 }
 
 impl Storage {
-    pub fn new(model: &Model<'_>, symbols: &[Pending]) -> Result<Self, NativeError> {
+    pub fn new(
+        model: &Model<'_>,
+        symbols: &[Pending],
+        adapter: Adapter,
+    ) -> Result<Self, NativeError> {
         let [i, q, m] = model.images;
         let mut size = 0u32;
         let mut allocate = |length: u32| {
@@ -68,6 +75,7 @@ impl Storage {
             bindings: Vec::new(),
             leaves: BTreeMap::new(),
             outputs: BTreeMap::new(),
+            oip_times: BTreeMap::new(),
         };
         let mut writers = BTreeMap::new();
         for binding in &model.bindings {
@@ -121,6 +129,12 @@ impl Storage {
                     }
                 }
             }
+            if adapter == Adapter::Oip && millis {
+                let wire = images[usize::from(image - 1)] + address.byte;
+                storage
+                    .oip_times
+                    .insert(storage.bindings.len(), (wire, allocate(8)?));
+            }
             storage
                 .leaves
                 .entry(variable)
@@ -168,6 +182,10 @@ impl Storage {
         Some((index, &self.bindings[index]))
     }
 
+    pub fn oip_time(&self, binding: usize) -> Option<u32> {
+        self.oip_times.get(&binding).map(|&(_, public)| public)
+    }
+
     pub fn position(&self, symbol: &Pending) -> Result<u32, NativeError> {
         let Some(&(base, length)) = self.areas.get(usize::from(symbol.area.wrapping_sub(1))) else {
             return Err(invalid(format!("unknown area for {}", symbol.display)));
@@ -209,6 +227,13 @@ impl Storage {
                     "Binding{{image:{},byte:{},variable:{},width:{},bit:{},millis:{}}},",
                     b.image, b.byte, b.variable, b.width, b.bit, b.millis
                 );
+            }
+            text.push_str("];\n");
+        }
+        if adapter == Adapter::Oip {
+            text.push_str("const OIP_TIMES:&[(usize,usize)]=&[");
+            for (wire, public) in self.oip_times.values() {
+                let _ = writeln!(text, "({wire},{public}),");
             }
             text.push_str("];\n");
         }

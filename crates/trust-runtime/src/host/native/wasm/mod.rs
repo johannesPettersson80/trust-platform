@@ -87,7 +87,7 @@ pub fn compile(
     let initial = prepared.starting_memory()?;
     let mut symbols = tables::collect_symbols(&mut prepared.model, &input, &[], &[])?;
     manifest::directions(&input, &prepared.model, &mut symbols);
-    let layout = layout::Storage::new(&prepared.model, &symbols)?;
+    let layout = layout::Storage::new(&prepared.model, &symbols, adapter)?;
     let guest = layout.source(&prepared, &initial, adapter)?;
     let mut module = link::link(toolchain, work, &prepared.generated.source, &guest)?;
     let source_hash = hex::encode(sources_hash(sources));
