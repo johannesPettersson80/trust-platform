@@ -1,5 +1,7 @@
 //! Describe the cells the worker can reach. Addresses are resolved after linking.
 
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use trust_plc_abi::{AREA_INPUTS, AREA_OUTPUTS};
@@ -251,7 +253,7 @@ fn variable(
         }
         if binding.millis {
             item["unit"] = json!("ms");
-            if let Some(public) = storage.oip_time(index) {
+            if let Some(public) = storage.oip_time(at) {
                 at = public;
                 item["size"] = json!(8);
             } else {
@@ -322,6 +324,21 @@ pub(super) fn describe(
             indexed_fields(model, tag, &mut emit)?;
         } else {
             emit(tag)?;
+        }
+    }
+    if adapter == Adapter::Oip {
+        // OIP resolves names and optional address aliases in one namespace.
+        // Keep every qualified name, but register each address only once.
+        let mut names: BTreeSet<_> = variables
+            .iter()
+            .filter_map(|v| v["name"].as_str().map(str::to_ascii_uppercase))
+            .collect();
+        for item in variables.iter_mut().filter_map(Value::as_object_mut) {
+            if let Some(address) = item.get("address").and_then(Value::as_str)
+                && !names.insert(address.to_ascii_uppercase())
+            {
+                item.remove("address");
+            }
         }
     }
     for task in &model.tasks {

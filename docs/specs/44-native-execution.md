@@ -262,6 +262,11 @@ signed, so its adapter exposes a separate aligned eight-byte count of
 milliseconds for each such value, including array elements. The full range
 0 to 4,294,967,295 must round-trip. A write outside it faults with overflow
 before a task runs. An unlocated TIME retains its native nanosecond unit.
+Two names for the same directly represented TIME input share one OIP
+cell. Writing through either name supplies the same value to all readers.
+If the same wire bytes also have a raw input name, an unchanged TIME
+cell must not overwrite a raw write. OIP lists each direct address once
+and keeps all qualified variable names available.
 No pointer, stack frame or kernel context is a tag.
 
 The portable module ends with a custom section named `trust.layout`. Its payload is

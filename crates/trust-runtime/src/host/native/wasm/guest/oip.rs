@@ -41,13 +41,16 @@ impl Controller {
         // the wider cells before copying any part of the new image.
         if OIP_TIMES
             .iter()
-            .any(|&(_, at)| self.data[at + 4..at + 8] != [0; 4])
+            .any(|&(_, _, at)| self.data[at + 4..at + 8] != [0; 4])
         {
             self.code = FaultCode::Overflow as u32;
             return self.code as i32;
         }
-        for &(wire, at) in OIP_TIMES {
-            self.data.copy_within(at..at + 4, wire);
+        for &(wire, previous, at) in OIP_TIMES {
+            // A raw alias can change the wire directly between scans.
+            if self.data[at..at + 4] != self.data[previous..previous + 4] {
+                self.data.copy_within(at..at + 4, wire);
+            }
         }
         let (start, length) = AREAS[1];
         for binding in OUTPUTS {
@@ -83,7 +86,7 @@ impl Controller {
 
     fn expose_times(&mut self, code: i32) -> i32 {
         if code == 0 {
-            for &(wire, at) in OIP_TIMES {
+            for &(wire, _, at) in OIP_TIMES {
                 self.data.copy_within(wire..wire + 4, at);
                 self.data[at + 4..at + 8].fill(0);
             }

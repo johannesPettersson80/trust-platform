@@ -503,6 +503,83 @@ END_CONFIGURATION",
     }
 }
 
+/// A separate widened cell for each reader would let the last reader erase the first write.
+#[test]
+fn oip_aliased_time_inputs_share_one_public_cell() {
+    let project = Project::new(
+        r"
+PROGRAM DelayReader
+VAR
+    Delay AT %ID0 : TIME;
+    Seen : TIME;
+END_VAR
+Seen := Delay;
+END_PROGRAM
+CONFIGURATION Plant
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : DelayReader;
+PROGRAM B WITH Tick : DelayReader;
+END_CONFIGURATION",
+    );
+    let (desc, mut store, memory, task) = initialized_oip(&project);
+    for (name, ms) in [("A.Delay", 5000_i64), ("B.Delay", 1000)] {
+        assert_eq!(tag(&desc, name)["dir"], "in");
+        memory
+            .write(&mut store, offset(&desc, name), &ms.to_le_bytes())
+            .unwrap();
+        task.call(&mut store, 0).unwrap();
+        for reader in ["A.Seen", "B.Seen"] {
+            let at = offset(&desc, reader);
+            assert_eq!(
+                memory.data(&store)[at..at + 8],
+                (ms * 1_000_000).to_le_bytes()
+            );
+        }
+    }
+    assert_eq!(offset(&desc, "A.Delay"), offset(&desc, "B.Delay"));
+    let variables = desc["variables"].as_array().unwrap();
+    assert_eq!(
+        variables.iter().filter(|v| v["address"] == "%ID0").count(),
+        1
+    );
+}
+
+/// A write through a raw input name must reach the TIME reader and its widened OIP cell.
+#[test]
+fn oip_raw_input_write_survives_a_time_alias() {
+    let project = Project::new(
+        r"
+PROGRAM ReadWire
+VAR
+    Delay AT %ID0 : TIME;
+    Raw AT %ID0 : DWORD;
+    Seen : TIME;
+END_VAR
+Seen := Delay;
+END_PROGRAM
+CONFIGURATION Plant
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Tick : ReadWire;
+END_CONFIGURATION",
+    );
+    let (desc, mut store, memory, task) = initialized_oip(&project);
+    let raw = offset(&desc, "A.Raw");
+    let delay = offset(&desc, "A.Delay");
+    let seen = offset(&desc, "A.Seen");
+    for ms in [5000_u32, 0, u32::MAX] {
+        memory.write(&mut store, raw, &ms.to_le_bytes()).unwrap();
+        task.call(&mut store, 0).unwrap();
+        assert_eq!(
+            memory.data(&store)[delay..delay + 8],
+            i64::from(ms).to_le_bytes()
+        );
+        assert_eq!(
+            memory.data(&store)[seen..seen + 8],
+            (i64::from(ms) * 1_000_000).to_le_bytes()
+        );
+    }
+}
+
 /// A part must be able to drive a declared program input even when it has no direct address.
 /// A normal local must not become an output just because it has a public name.
 #[test]

@@ -29,9 +29,9 @@ pub(super) struct Storage {
     // Private offset to (public offset, byte count) for program outputs
     // that do not already publish through the process image.
     outputs: BTreeMap<u32, (u32, u32)>,
-    // OIP reads 32-bit temporal values as signed. Associate each binding
-    // with its unsigned image cell and an aligned, signed 64-bit OIP cell.
-    oip_times: BTreeMap<usize, (u32, u32)>,
+    // Wire offset to (last sampled image, widened OIP cell). Aliased
+    // inputs share a wire offset even when their program instances differ.
+    oip_times: BTreeMap<u32, (u32, u32)>,
 }
 
 fn invalid(text: impl Into<String>) -> NativeError {
@@ -131,9 +131,7 @@ impl Storage {
             }
             if adapter == Adapter::Oip && millis {
                 let wire = images[usize::from(image - 1)] + address.byte;
-                storage
-                    .oip_times
-                    .insert(storage.bindings.len(), (wire, allocate(8)?));
+                storage.oip_times.entry(wire).or_insert((byte, 0));
             }
             storage
                 .leaves
@@ -147,6 +145,11 @@ impl Storage {
                 bit: address.bit,
                 millis,
             });
+        }
+        // Allocate in wire order so TIME arrays keep their eight-byte stride
+        // even if another tag declared one of their elements first.
+        for (_, public) in storage.oip_times.values_mut() {
+            *public = allocate(8)?;
         }
         for symbol in symbols {
             if symbol.hidden || symbol.flags & SYMBOL_OUTPUT == 0 {
@@ -182,8 +185,8 @@ impl Storage {
         Some((index, &self.bindings[index]))
     }
 
-    pub fn oip_time(&self, binding: usize) -> Option<u32> {
-        self.oip_times.get(&binding).map(|&(_, public)| public)
+    pub fn oip_time(&self, wire: u32) -> Option<u32> {
+        self.oip_times.get(&wire).map(|&(_, public)| public)
     }
 
     pub fn position(&self, symbol: &Pending) -> Result<u32, NativeError> {
@@ -231,9 +234,9 @@ impl Storage {
             text.push_str("];\n");
         }
         if adapter == Adapter::Oip {
-            text.push_str("const OIP_TIMES:&[(usize,usize)]=&[");
-            for (wire, public) in self.oip_times.values() {
-                let _ = writeln!(text, "({wire},{public}),");
+            text.push_str("const OIP_TIMES:&[(usize,usize,usize)]=&[");
+            for (wire, (previous, public)) in &self.oip_times {
+                let _ = writeln!(text, "({wire},{previous},{public}),");
             }
             text.push_str("];\n");
         }
