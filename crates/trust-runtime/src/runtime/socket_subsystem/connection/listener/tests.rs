@@ -225,10 +225,20 @@ fn a_changed_list_stops_the_listening_and_keeps_the_clients() {
 
         allow.set(SocketAllowList::default());
         events_until(&second, failed_with(Cause::NotAllowed));
-        assert!(
-            Client::connect(("127.0.0.1", port)).is_err(),
-            "nothing listens on the port"
-        );
+        // Another socket of this computer may take the port once the listener lets it go, and
+        // answer the connection; a client the port accepted would go to the second block, which
+        // has none (§5 item 1).
+        if let Ok(other) = Client::connect(("127.0.0.1", port)) {
+            thread::sleep(Duration::from_secs(1));
+            let events = second.take_events();
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, Event::Connected(_))),
+                "nothing listens on the port: {events:?}"
+            );
+            drop(other);
+        }
         client
             .set_read_timeout(Some(Duration::from_millis(300)))
             .expect("a read timeout");
