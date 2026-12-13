@@ -539,7 +539,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
      online change, continues its traffic. The traffic of a block that is no longer in the
      program is dropped then.
    - Devices & Connections shows a link's traffic as a list: time, direction, length, and the
-     bytes in hexadecimal and as text.
+     bytes in hexadecimal and as text. It reads the list and saves a capture through
+     `trust-lsp.devicesTraffic` (specification 25 §5.15).
    - `comm.traffic` (Engineer) `{"link": "<name>"}` answers the kept traffic, oldest first, as
      `{"pieces": [...], "next": <n>}`.
      - A piece is `{"seq": <n>, "time_us": <t>, "cycle": <c>, "direction": "in" or "out",

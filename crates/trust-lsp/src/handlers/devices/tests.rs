@@ -21,7 +21,8 @@ use tower_lsp::LanguageServer;
 
 use super::{
     DEVICES_ACT_COMMAND, DEVICES_BROWSE_COMMAND, DEVICES_CANVAS_ACT_COMMAND, DEVICES_CLOSE_COMMAND,
-    DEVICES_COMMANDS, DEVICES_SEARCH_COMMAND, DEVICES_TOPOLOGY_COMMAND, DEVICES_VIEW_COMMAND,
+    DEVICES_COMMANDS, DEVICES_SEARCH_COMMAND, DEVICES_TOPOLOGY_COMMAND, DEVICES_TRAFFIC_COMMAND,
+    DEVICES_VIEW_COMMAND,
 };
 use crate::state::ServerState;
 use crate::test_support::test_client;
@@ -204,6 +205,39 @@ async fn the_canvas_commands_answer_with_the_canvas_rules() {
     assert!(
         unknown.get("applied").is_none(),
         "nothing was done: {unknown}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_traffic_command_answers_with_the_canvas_traffic_rules() {
+    // Specification 25 §5.15: `trust-lsp.devicesTraffic` reads a socket block's traffic from the
+    // runtime its request names. Without a runtime a read asks nothing and answers why, with the
+    // stable code `runtime_unavailable`; `name` answers a capture's default file,
+    // `traffic-<UTC date and time>.pcapng`. A wrong implementation leaves the command unrouted (no
+    // reply), decodes it as another command, or answers its error as a result.
+    let state = ServerState::new();
+    let unread = super::execute(
+        &state,
+        &command_params(
+            DEVICES_TRAFFIC_COMMAND,
+            json!({ "action": "read", "link": "tcp:Main.Scale" }),
+        ),
+    )
+    .await
+    .expect("a traffic reply");
+    assert_eq!(unread["error"]["code"], "runtime_unavailable");
+    assert!(unread.get("rows").is_none(), "nothing was read: {unread}");
+
+    let named = super::execute(
+        &state,
+        &command_params(DEVICES_TRAFFIC_COMMAND, json!({ "action": "name" })),
+    )
+    .await
+    .expect("a traffic reply");
+    let file = named["file"].as_str().unwrap_or_default();
+    assert!(
+        file.starts_with("traffic-") && file.ends_with("Z.pcapng"),
+        "{named}"
     );
 }
 
