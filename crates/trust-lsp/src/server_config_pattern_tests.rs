@@ -240,6 +240,55 @@ async fn a_writable_pattern_matches_only_the_globals_that_expose_publishes() {
     );
 }
 
+/// The patterns of `expose` written with an escape and as a multi-line string, which the runtime
+/// reads as `global.TempA` and `global.Utility.Pressure`, and a pattern of `writable`.
+const ESCAPED_TOML: &str = "\
+[runtime.ads_server]
+expose = [\"global.\\u0054empA\", \"\"\"global.Utility.Pressure\"\"\"]
+writable = [\"global.TempA\"]
+";
+
+/// A pattern of `expose` that the file writes with an escape or as a multi-line string publishes
+/// its globals to `writable` as the runtime reads it: `"global.\u0054empA"` is `global.TempA`, so
+/// `writable`'s `global.TempA` matches one of the 2 globals that `expose` publishes and is not
+/// underlined. The patterns of `expose` are neither listed nor underlined themselves, since their
+/// bytes are not their text. Catches `writable` read against only the patterns of `expose` written
+/// plain, which underlined a pattern that the runtime takes, and a pattern placed at bytes that are
+/// not its text.
+#[tokio::test]
+async fn a_pattern_of_expose_written_with_an_escape_publishes_to_writable() {
+    let (server, runtime) = project(&SOURCES, ESCAPED_TOML).await;
+    assert_eq!(
+        pattern_underlines(&pulled(&server, runtime.clone()).await),
+        Vec::new()
+    );
+    assert_eq!(
+        listed(&server, &runtime, ESCAPED_TOML, "global.TempA")
+            .await
+            .as_deref(),
+        Some("**Matches 1 of the 2 globals that `expose` publishes**\n\n- `global.TempA`")
+    );
+    for (quoted, pattern) in [
+        ("\"global.\\u0054empA\"", "global.\\u0054empA"),
+        (
+            "\"\"\"global.Utility.Pressure\"\"\"",
+            "global.Utility.Pressure",
+        ),
+    ] {
+        let shown = hover(
+            &server,
+            runtime.clone(),
+            position(ESCAPED_TOML, quoted, pattern),
+        )
+        .await
+        .map(|hover| hover.contents);
+        assert!(
+            !matches!(&shown, Some(HoverContents::Markup(markup)) if markup.value.starts_with("**Matches")),
+            "{pattern}: {shown:?}"
+        );
+    }
+}
+
 /// The underlines of patterns of the next diagnostics published for `uri`.
 async fn next_published(
     published: &mut UnboundedReceiver<PublishDiagnosticsParams>,

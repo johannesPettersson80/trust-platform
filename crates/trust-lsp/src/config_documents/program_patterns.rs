@@ -1,8 +1,11 @@
 //! The glob patterns over the names of the program's variables that `runtime.toml` holds
 //! (specification 25 §12.6): each text of `[runtime.opcua] expose`, of `[runtime.ads_server]
 //! expose` and `writable`, and of `[runtime.observability] include`, with what the ADS server's
-//! and the historian's patterns rest on besides their text. A pattern is read only where the file
-//! writes it as a plain quoted text, as a name is (see [`super::program_names`]).
+//! and the historian's patterns rest on besides their text. Each text of these lists is a pattern
+//! as the runtime decodes it. The editor places a pattern, to list its matches and to underline
+//! it, only where the file writes it as a plain quoted text, as a name is (see
+//! [`super::program_names`]), but reads every pattern where the lists are read together: a pattern
+//! of the ADS server's `expose` written with an escape still publishes its globals to `writable`.
 
 use std::ops::Range;
 
@@ -28,10 +31,12 @@ pub(crate) enum PatternList {
 /// A pattern of a list of `runtime.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProgramPattern {
-    /// The pattern.
+    /// The pattern, as the runtime reads it.
     pub(crate) text: String,
-    /// Its bytes in the document, within its quotes.
-    pub(crate) bytes: Range<usize>,
+    /// Its bytes in the document, within its quotes, where the file writes it as a plain quoted
+    /// text; `None` for a text with an escape or over several lines, whose bytes are not its text,
+    /// which the editor neither lists nor underlines.
+    pub(crate) bytes: Option<Range<usize>>,
     /// The list that holds it.
     pub(crate) list: PatternList,
 }
@@ -50,7 +55,8 @@ pub(crate) struct ProgramPatterns {
 }
 
 impl ProgramPatterns {
-    /// The texts of the ADS server's `expose`, whose globals `writable` is read against.
+    /// The texts of the ADS server's `expose`, as the runtime reads them, written plain or not:
+    /// `writable` is read against the globals that they publish.
     pub(crate) fn ads_expose(&self) -> Vec<SmolStr> {
         self.patterns
             .iter()
@@ -90,11 +96,13 @@ pub(super) fn runtime_toml(entries: &Entries) -> ProgramPatterns {
             }
             _ => continue,
         };
-        // A pattern is a text that a list holds, written plain, as a name is.
-        if text.element && text.bytes.len() == text.text.len() + 2 {
+        // A pattern is a text that a list holds. Its bytes are its text only where it is written
+        // plain, as a name is: an escape or a text over several lines makes them longer.
+        if text.element {
+            let plain = text.bytes.len() == text.text.len() + 2;
             patterns.patterns.push(ProgramPattern {
                 text: text.text.clone(),
-                bytes: text.bytes.start + 1..text.bytes.end - 1,
+                bytes: plain.then(|| text.bytes.start + 1..text.bytes.end - 1),
                 list,
             });
         }
