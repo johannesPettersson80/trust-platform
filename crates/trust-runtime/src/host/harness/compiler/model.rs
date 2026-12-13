@@ -20,9 +20,13 @@ use trust_syntax::syntax::SyntaxNode;
 #[derive(Clone, Default)]
 pub(crate) struct CompileTimeConsts {
     global_values: IndexMap<SmolStr, Value>,
-    global_reserved: indexmap::IndexSet<SmolStr>,
+    /// The global constants with an initial value, by their key, each with the name that declares
+    /// it: its namespaces' names and its own, as written there.
+    global_reserved: IndexMap<SmolStr, SmolStr>,
     local_values: IndexMap<SmolStr, Value>,
-    local_reserved: indexmap::IndexSet<SmolStr>,
+    /// The constants with an initial value that the POU declares, by their key, each with its name
+    /// as declared.
+    local_reserved: IndexMap<SmolStr, SmolStr>,
     /// Declared initial values of plain (non-constant) variables
     /// (docs/IEC_DEVIATIONS.md DEV-033). Never consulted by ordinary
     /// compile-time-constant evaluation; only declaration-size lowering
@@ -36,11 +40,13 @@ impl CompileTimeConsts {
     }
 
     pub(crate) fn reserve_global(&mut self, name: &str) {
-        self.global_reserved.insert(Self::key(name));
+        self.global_reserved
+            .insert(Self::key(name), SmolStr::new(name));
     }
 
     pub(crate) fn reserve_local(&mut self, name: &str) {
-        self.local_reserved.insert(Self::key(name));
+        self.local_reserved
+            .insert(Self::key(name), SmolStr::new(name));
     }
 
     pub(crate) fn insert_global(&mut self, name: &str, value: Value) {
@@ -80,7 +86,7 @@ impl CompileTimeConsts {
 
     fn lookup(&self, name: &str, using: &[SmolStr]) -> Option<Value> {
         let key = Self::key(name);
-        if self.local_reserved.contains(&key) {
+        if self.local_reserved.contains_key(&key) {
             return self.local_values.get(&key).cloned();
         }
         if name.contains('.') {
@@ -92,11 +98,34 @@ impl CompileTimeConsts {
         }
         for namespace in using {
             let qualified = Self::key(&format!("{namespace}.{name}"));
-            if self.global_reserved.contains(&qualified) {
+            if self.global_reserved.contains_key(&qualified) {
                 return self.global_values.get(&qualified).cloned();
             }
         }
         self.global_values.get(&key).cloned()
+    }
+
+    /// The name that declares the constant with an initial value that `name` names, found in the
+    /// order in which [`Self::lookup`] finds a value: the POU's own constant, a name with its
+    /// namespaces, a namespace of `using` (the namespaces around the POU, then its `USING`
+    /// directives), a global; letter case does not count (IEC 61131-3 §6.1.2, §6.9.3, §6.9.4).
+    /// `None` where `name` names none.
+    fn declared_name(&self, name: &str, using: &[SmolStr]) -> Option<SmolStr> {
+        let key = Self::key(name);
+        if let Some(declared) = self.local_reserved.get(&key) {
+            return Some(declared.clone());
+        }
+        if name.contains('.') {
+            return self.global_reserved.get(&key).cloned();
+        }
+        using
+            .iter()
+            .find_map(|namespace| {
+                self.global_reserved
+                    .get(&Self::key(&format!("{namespace}.{name}")))
+                    .cloned()
+            })
+            .or_else(|| self.global_reserved.get(&key).cloned())
     }
 
     /// The unique-leaf tolerance for dotted references (IEC_DEVIATIONS
@@ -339,6 +368,14 @@ impl<'a> LoweringInputs<'a> {
 impl LoweringContext<'_> {
     pub(crate) fn lookup_compile_time_const(&self, name: &str) -> Option<Value> {
         self.compile_time_consts.lookup(name, &self.using)
+    }
+
+    /// The name that declares the constant that `name`, written in this POU, names: the starting
+    /// memory keeps a constant that has no value at compile time, a structure's (specification 03
+    /// §3), by that name (specification 44 §6.7), and `name` may leave out its namespace or spell
+    /// its letters otherwise. `None` where `name` names no constant with an initial value.
+    pub(crate) fn constant_declared_name(&self, name: &str) -> Option<SmolStr> {
+        self.compile_time_consts.declared_name(name, &self.using)
     }
 
     pub(crate) fn lookup_compile_time_value(&self, name: &str) -> Option<Value> {

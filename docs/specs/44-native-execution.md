@@ -1188,7 +1188,12 @@ T#2s))]`), or, when the variable gives none, from the initial value its named ar
 (feature 5b), in row-major order, `n(...)` repeating what its parentheses hold, an element past the
 list at its type's declarations and an entry past the last element ignored (specification 02 §3.4;
 `docs/IEC_DECISIONS.md`, 2026-09-28); each member of a structure that holds an instance (feature 7a)
-from the structure's initial value, else its type's, else the member's declaration. It writes each
+from the structure's initial value, else its type's, else the member's declaration. A name in an
+initial value reaches the constant that it names as the language resolves it: without its namespace
+inside the namespace or under `USING`, and in any letter case (IEC §6.1.2, §6.9.3, §6.9.4). The
+declarations of a function block name its own constants and the global ones, never those of the
+program or block that holds its instance (IEC §6.5.2.2), while an initial value given to the
+instance in its holder's declaration names the holder's. It writes each
 value at the place the program's layout gives it. An initial value that names a variable other than
 a constant, or that calls a function block, a method or a user function, is the cold-init entry's to
 compute; until that entry carries it, the build refuses it (NX-09). A program built with the CODESYS

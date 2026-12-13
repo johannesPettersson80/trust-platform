@@ -232,6 +232,156 @@ END_PROGRAM
 /// Specification 03 §3: the build refuses an assignment to a constant (IEC §6.5.2.1, Figure 7),
 /// a member of a structure constant included. Catches a structure constant that the build takes
 /// as a variable once it no longer needs a value at compile time.
+/// IEC 61131-3 §6.5.2.2: a declaration's scope is its program organization unit, so the initial
+/// values that a function block declares name the global constants and the block's own, never
+/// those of the block that holds its instance, while a value given to the instance in the holder's
+/// declaration names the holder's. §6.9.3 and §6.9.4: a namespace's constant is named with its
+/// namespace, or without it inside the namespace or under `USING`; §6.1.2: the letter case of a
+/// name does not count. Specification 44 §6.7 works these structure constants out as starting
+/// memory, so each name must reach the constant that it names there. Expected values from the
+/// declarations: `Holder.Copy` and `Reader.seen` are the global `Default`, 5.0, in `Main` and in
+/// `Outer`, whose own `Default` is 7.0; `Outer.configured.Wanted` is given `Outer`'s own `Default`,
+/// 7.0; `Imported`, `Qualified` and `Inside.Mine` are `Settings.Preset`, 4.0; `Cased` is `Main`'s
+/// own `Peak`, 9.0, and `GlobalCased` the global `Default`, 5.0. Catches a block's declarations
+/// that see the constants of the block around its instance, with or without constants of their
+/// own, a given value worked out in the block's scope, and a name that leaves out its namespace or
+/// spells its letters otherwise, which the build refused as an undefined variable.
+#[test]
+fn a_structure_constant_is_reached_by_the_name_that_its_declaration_names() {
+    let program = r#"
+NAMESPACE Settings
+VAR_GLOBAL CONSTANT
+    Preset : Range := (High := 4.0);
+END_VAR
+
+FUNCTION_BLOCK Inside
+VAR CONSTANT
+    Mine : Range := Preset;
+END_VAR
+VAR_OUTPUT
+    high : LREAL;
+END_VAR
+high := Mine.High;
+END_FUNCTION_BLOCK
+END_NAMESPACE
+
+FUNCTION_BLOCK Holder
+VAR_INPUT
+    Wanted : Range;
+END_VAR
+VAR CONSTANT
+    Copy : Range := Default;
+END_VAR
+VAR_OUTPUT
+    high : LREAL;
+    wanted_high : LREAL;
+END_VAR
+high := Copy.High;
+wanted_high := Wanted.High;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Reader
+VAR
+    seen : Range := Default;
+END_VAR
+VAR_OUTPUT
+    high : LREAL;
+END_VAR
+high := seen.High;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Outer
+VAR CONSTANT
+    Default : Range := (High := 7.0);
+END_VAR
+VAR
+    inner : Holder;
+    configured : Holder := (Wanted := Default);
+    looker : Reader;
+END_VAR
+VAR_OUTPUT
+    inner_high : LREAL;
+    configured_wanted_high : LREAL;
+    reader_high : LREAL;
+    own_high : LREAL;
+END_VAR
+inner();
+configured();
+looker();
+inner_high := inner.high;
+configured_wanted_high := configured.wanted_high;
+reader_high := looker.high;
+own_high := Default.High;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+USING Settings;
+VAR CONSTANT
+    Peak : Range := (High := 9.0);
+    Imported : Range := Preset;
+    Qualified : Range := settings.PRESET;
+    Cased : Range := PEAK;
+    GlobalCased : Range := default;
+END_VAR
+VAR
+    plain : Holder;
+    looker : Reader;
+    nested : Outer;
+    namespaced : Inside;
+    plain_high : LREAL;
+    reader_high : LREAL;
+    nested_inner_high : LREAL;
+    nested_configured_wanted_high : LREAL;
+    nested_reader_high : LREAL;
+    nested_own_high : LREAL;
+    imported_high : LREAL;
+    qualified_high : LREAL;
+    cased_high : LREAL;
+    global_cased_high : LREAL;
+    namespace_high : LREAL;
+END_VAR
+plain();
+looker();
+nested();
+namespaced();
+plain_high := plain.high;
+reader_high := looker.high;
+nested_inner_high := nested.inner_high;
+nested_configured_wanted_high := nested.configured_wanted_high;
+nested_reader_high := nested.reader_high;
+nested_own_high := nested.own_high;
+imported_high := Imported.High;
+qualified_high := Qualified.High;
+cased_high := Cased.High;
+global_cased_high := GlobalCased.High;
+namespace_high := namespaced.high;
+END_PROGRAM
+"#;
+    let mut harness =
+        TestHarness::from_sources(&[RANGE_AND_GLOBALS, program]).expect("compile runtime");
+    let cycle = harness.cycle();
+    assert!(
+        cycle.errors.is_empty(),
+        "runtime execution failed: {:?}",
+        cycle.errors
+    );
+    for (name, expected) in [
+        ("plain_high", 5.0),
+        ("reader_high", 5.0),
+        ("nested_inner_high", 5.0),
+        ("nested_configured_wanted_high", 7.0),
+        ("nested_reader_high", 5.0),
+        ("nested_own_high", 7.0),
+        ("imported_high", 4.0),
+        ("qualified_high", 4.0),
+        ("cased_high", 9.0),
+        ("global_cased_high", 5.0),
+        ("namespace_high", 4.0),
+    ] {
+        harness.assert_eq(name, Value::LReal(expected));
+    }
+}
+
 #[test]
 fn a_write_to_a_member_of_a_structure_constant_refuses_the_build() {
     let program = r#"
