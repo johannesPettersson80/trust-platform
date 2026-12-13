@@ -919,13 +919,17 @@ loads the program, prints a `warning:` line for each before `Project ok`, after
 the overlaps of §6.5, and its `--ci` report lists each event's data under
 `warnings`. The project still validates.
 
-The server value projection is closed over `BOOL`; signed 16-, 32-, and 64-bit
-integers; unsigned 16-, 32-, and 64-bit integers; `REAL`; `LREAL`; and
-`STRING`. Each value retains the corresponding OPC UA Boolean, integer, Float,
-Double, or String scalar. A declared enum exports its selected variant name as
-an OPC UA String. Null, references, time values, arrays, structures, and other
-unsupported runtime values are omitted rather than invented as another scalar
-type.
+The server value projection takes `BOOL` as an OPC UA Boolean; `SINT` and `INT`
+as Int16, `DINT` as Int32 and `LINT` as Int64; `USINT`, `UINT`, `BYTE` and
+`WORD` as UInt16, `UDINT` and `DWORD` as UInt32, and `ULINT` and `LWORD` as
+UInt64; `REAL` as Float and `LREAL` as Double; and `STRING`, `WSTRING`, `CHAR`
+and `WCHAR` as String. A declared enum, also a type of named values (IEC
+61131-3 §6.4.4.3), exports its selected variant name as an OPC UA String.
+Null, references, time and date values, arrays,
+structures, and other unsupported runtime values are omitted rather than
+invented as another scalar type. (Until 12 December 2026, checklist G657, this
+paragraph left out the 8-bit integers, the bit strings, `WSTRING`, `CHAR` and
+`WCHAR`, which the server already published as above.)
 
 The secure server profile defaults to `Basic256Sha256`,
 `SignAndEncrypt`, and anonymous access disabled. Policy `None` is valid only
@@ -6193,13 +6197,19 @@ and writable globs match either the canonical ADS name or the bare runtime
 global name, and an invalid glob fails publication rather than broadening it.
 Publication considers the complete eligible runtime-global set, orders it by
 canonical ADS name, and only then applies `max_symbols`; storage insertion
-order must not choose the bounded subset. The v1 supported scalar descriptors
-are `BOOL`, signed and unsigned 8/16/32/64-bit integers, `REAL`, `LREAL`, and
-`BYTE`/`WORD`/`DWORD`/`LWORD`. A symbol is always readable and becomes writable
-only when both the global write gate and a writable glob authorize it.
-Runtime values for which descriptor conversion returns no supported descriptor
-are omitted without suppressing supported sibling symbols; this omission rule
-does not select the unresolved `STRING` or array descriptor policy.
+order must not choose the bounded subset. The v1 supported descriptors are the
+scalars `BOOL`, signed and unsigned 8/16/32/64-bit integers, `REAL`, `LREAL`,
+`BYTE`/`WORD`/`DWORD`/`LWORD` and `STRING`, and an array whose elements all
+have the same one of these descriptors, with its declared bounds. A `WSTRING`,
+`CHAR`, `WCHAR`, enum (also a type of named values, IEC 61131-3 §6.4.4.3),
+time or date value, structure, reference or instance has none.
+A symbol is always readable and becomes writable only when both the global
+write gate and a writable glob authorize it. Runtime values for which
+descriptor conversion returns no supported descriptor are omitted without
+suppressing supported sibling symbols. (Until 12 December 2026, checklist
+G657, this paragraph left the `STRING` and array descriptors open, which the
+server already published as above; the size of a `STRING` symbol is checklist
+G658.)
 Namespace mapping is exact and reversible between `<namespace>.global.<name>`
 (or `global.<name>` without a namespace) and its runtime global; a foreign
 namespace is not stripped.

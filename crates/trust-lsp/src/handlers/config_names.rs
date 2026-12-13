@@ -18,7 +18,9 @@ use super::lsp_utils::offset_to_position;
 use crate::config_documents::{NameRule, ProgramName};
 use crate::state::{uri_to_path, ServerState};
 
+mod patterns;
 mod rename;
+pub(crate) use patterns::{config_pattern_diagnostics, config_pattern_hover};
 pub(crate) use rename::{config_name_references, config_name_renames};
 
 /// The code of the underline of a name that names no variable as its setting names one.

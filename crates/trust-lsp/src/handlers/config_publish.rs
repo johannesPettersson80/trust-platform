@@ -10,7 +10,8 @@ use crate::state::ServerState;
 /// Publishes the diagnostics of the configuration document `uri` to a client that does not pull
 /// them, as for a source, while it is open, and none once it closes: the project's settings file's
 /// configuration warnings, the runtime's refusal of a file that the runtime checks and the
-/// underlines of its names of variables. Nothing for any other configuration document.
+/// underlines of its names of variables and of its patterns over their names. Nothing for any other
+/// configuration document.
 pub(crate) async fn publish_config_document(client: &Client, state: &ServerState, uri: &Url) {
     if state.use_pull_diagnostics() {
         return;
@@ -40,8 +41,9 @@ pub(crate) async fn publish_config_document(client: &Client, state: &ServerState
 }
 
 /// The text of an open configuration document that the runtime checks and its diagnostics: the
-/// runtime's refusal of the text, and the underlines of its names of variables of the program, once
-/// the project's sources are read (specification 25 §12.3, §12.6). `None` for any other document.
+/// runtime's refusal of the text, and the underlines of its names of variables of the program and of
+/// its patterns over their names that match none, once the project's sources are read
+/// (specification 25 §12.3, §12.6). `None` for any other document.
 pub(crate) async fn checked_document_diagnostics(
     state: &ServerState,
     uri: &Url,
@@ -52,12 +54,14 @@ pub(crate) async fn checked_document_diagnostics(
     let (text, mut diagnostics) = state.config_documents.refusal_diagnostics(uri)?;
     let names = config_documents::program_names(uri, &text);
     diagnostics.extend(super::config_name_diagnostics(state, uri, &names));
+    diagnostics.extend(super::config_pattern_diagnostics(state, uri, &text));
     Some((text, diagnostics))
 }
 
 /// Publishes the diagnostics of each open configuration document that names a variable of the
-/// program again to a client that does not pull them, after a change of the program, which its
-/// underlines rest on as well as on its text (specification 25 §12.6).
+/// program, or holds a pattern over their names, again to a client that does not pull them, after
+/// a change of the program, which its underlines rest on as well as on its text (specification 25
+/// §12.6).
 pub(crate) async fn publish_open_naming_documents(client: &Client, state: &ServerState) {
     for uri in state.config_documents.open_naming_documents() {
         publish_config_document(client, state, &uri).await;

@@ -181,6 +181,24 @@ The build's steps and their outputs:
 6. **Record.** The deployment record of specification 34 §5.1.1 is written, naming the image's
    hash (§10.1).
 
+### 3.1 Shared program generation
+
+The compiler prepares the checked declarations, statement identifiers, layout, generated
+entries and initial values before linking. Programs and task bindings keep their declaration
+order (IEC 61131-3 §6.8.2, Table 62). The same preparation serves a project written entirely in
+Structured Text and a project with Rust POUs (specification 48 §9). Preparation preserves the
+project's conversion profile, direct addresses, test instances, recursion checks and debug setting.
+Computing the starting bytes (§7.4) precedes linking. In a native build, layer-one generation and
+the Rust budget checks still precede computing those bytes.
+
+The generator takes the calling convention (§8.3) and the need for the freestanding memory
+functions (§4.5) from the output it is preparing. The same convention applies to program,
+lifecycle and tool entries. The computer targets link `trust-plc-mem`. The microcontroller
+targets use their compiler's built-ins. An output that uses WebAssembly has the C calling
+convention and compiler built-ins. It has no CPU image identifier. The native linker, stack
+analysis, image checks, signatures, loader and device admission continue to use only §4.4's
+CPU targets.
+
 ## 4. The build and the toolchain
 
 ### 4.1 Inputs and outputs
@@ -321,6 +339,15 @@ relaxes `R_X86_64_GOTPCRELX` (a `call` and a `jmp` become direct, a `mov` a `lea
 the global offset table only when nothing reads it after and its relocations are its own.
 
 ### 4.6 The toolchain bundle
+
+The bundle includes the WebAssembly target `wasm32v1-none` beside the CPU targets of §4.4.
+The same per-file hash checks, program library version and offline installation apply. The
+manifest names the triple once. It includes the compiler's `core` and `compiler_builtins`,
+the program library, its interface and their dependencies. WebAssembly uses the built-ins for
+memory operations. A build of the bundle refuses an incomplete target. A development folder
+can still request a specific list of targets. This addition changes no device identifier or
+CPU calling convention. It carries the same implementation of Structured Text and the standard
+functions (IEC 61131-3 §6.6.2.5 and §7.3).
 
 **NX-08.** The tools carry the compiler. The VS Code extension carries the bundle of its platform
 in its package, beside its tools in `bin/`, and installs it on the first build that needs it,

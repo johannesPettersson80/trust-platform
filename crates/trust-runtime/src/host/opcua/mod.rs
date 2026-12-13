@@ -38,8 +38,8 @@ mod expose_check;
 pub(crate) use client_endpoints::endpoint_info_from_wire;
 pub use client_endpoints::OpcUaClientEndpointInfo;
 pub use expose_check::{
-    expose_unmatched_event_data, unmatched_expose_patterns, UnmatchedPatternsReport,
-    EXPOSE_UNMATCHED_EVENT, EXPOSE_UNMATCHED_EVENT_ID,
+    expose_unmatched_event_data, names_matching, publishable_names, unmatched_expose_patterns,
+    UnmatchedPatternsReport, EXPOSE_UNMATCHED_EVENT, EXPOSE_UNMATCHED_EVENT_ID,
 };
 include!("client_worker.rs");
 
