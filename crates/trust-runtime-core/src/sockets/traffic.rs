@@ -8,6 +8,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use super::client::Ends;
 use super::history::Record;
 
 /// The most pieces one part holds (§8 item 3).
@@ -37,18 +38,24 @@ impl Direction {
     }
 }
 
+/// Bytes that went one way, read or written at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bytes {
+    /// Which way.
+    pub direction: Direction,
+    /// The cycle they belong to.
+    pub cycle: u64,
+    /// The connection they went on: its packets in the pcapng file go between these ends.
+    pub ends: Ends,
+    /// The bytes.
+    pub data: Vec<u8>,
+}
+
 /// What a piece holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// Bytes that went one way, read or written at once.
-    Bytes {
-        /// Which way.
-        direction: Direction,
-        /// The cycle they belong to.
-        cycle: u64,
-        /// The bytes.
-        data: Vec<u8>,
-    },
+    /// Bytes that went one way.
+    Bytes(Bytes),
     /// An event the link recorded (§8 item 2).
     Event(Record),
 }
@@ -70,7 +77,7 @@ impl Piece {
     #[must_use]
     pub fn len(&self) -> usize {
         match &self.content {
-            Content::Bytes { data, .. } => data.len(),
+            Content::Bytes(bytes) => bytes.data.len(),
             Content::Event(_) => 0,
         }
     }
@@ -133,27 +140,15 @@ impl Traffic {
         }
     }
 
-    /// Keeps `data`, which went `direction` in `cycle` at `time_us`, as piece `seq`. Nothing that
-    /// went is no piece.
-    pub fn bytes(
-        &mut self,
-        seq: u64,
-        time_us: u64,
-        cycle: u64,
-        direction: Direction,
-        data: Vec<u8>,
-    ) {
-        if data.is_empty() {
+    /// Keeps `bytes`, which went at `time_us`, as piece `seq`. Nothing that went is no piece.
+    pub fn bytes(&mut self, seq: u64, time_us: u64, bytes: Bytes) {
+        if bytes.data.is_empty() {
             return;
         }
         self.keep(Piece {
             seq,
             time_us,
-            content: Content::Bytes {
-                direction,
-                cycle,
-                data,
-            },
+            content: Content::Bytes(bytes),
         });
     }
 

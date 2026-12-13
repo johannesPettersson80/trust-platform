@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::client::{Ends, Event};
 use trust_runtime_core::sockets::history::Record;
-use trust_runtime_core::sockets::traffic::{Direction, Limits, Part, Traffic};
+use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
 /// requests, which read it.
@@ -29,8 +29,8 @@ pub fn new_traffic() -> SharedTraffic {
 pub(super) enum Happened {
     /// An event, which the block's rules and its link note.
     Event(Event, u64),
-    /// Bytes that went one way.
-    Bytes(Bytes),
+    /// Bytes that went one way, read or handed to the network at once.
+    Bytes(Bytes, u64),
     /// A client that a server's port turned away, which the link of the port's first block
     /// records (§5 item 1); the block's rules do not see it.
     TurnedAway(Ends, u64),
@@ -40,26 +40,16 @@ impl Happened {
     /// How many bytes it holds: none for an event or a client turned away.
     pub(super) fn byte_count(&self) -> usize {
         match self {
-            Self::Bytes(bytes) => bytes.data.len(),
+            Self::Bytes(bytes, _) => bytes.data.len(),
             Self::Event(..) | Self::TurnedAway(..) => 0,
         }
     }
 }
 
-/// Bytes a connection read or handed to the network at once.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Bytes {
-    pub(super) direction: Direction,
-    pub(super) time_us: u64,
-    /// The cycle they belong to (§8 item 3).
-    pub(super) cycle: u64,
-    pub(super) data: Vec<u8>,
-}
-
-/// What the scan adds to a block's traffic, in order.
+/// What the scan adds to a block's traffic, in order, each with its time.
 #[derive(Debug, Clone)]
 pub(super) enum Kept {
-    Bytes(Bytes),
+    Bytes(Bytes, u64),
     /// A record of the block's link, at its time.
     Event(Record, u64),
 }
@@ -74,6 +64,9 @@ struct Store {
     links: FxHashMap<SmolStr, Traffic>,
     /// The number of the last piece kept, from one count for every block (§8 item 3).
     last: u64,
+    /// The latest capture of a block's traffic as a pcapng file, with its id: the runtime keeps its
+    /// latest capture only (§8 item 3).
+    capture: Option<(u64, Vec<u8>)>,
 }
 
 impl TrafficStore {
@@ -91,24 +84,56 @@ impl TrafficStore {
             .map(|traffic| traffic.part(after))
     }
 
+    /// Every piece of the traffic of the block whose link is `link`, oldest first; none when no
+    /// block has that link (`comm.traffic` with `"format": "pcapng"`).
+    #[must_use]
+    pub fn pieces(&self, link: &str) -> Option<Vec<Piece>> {
+        self.lock()
+            .links
+            .get(link)
+            .map(|traffic| traffic.pieces().cloned().collect())
+    }
+
+    /// Keeps `file` as the latest capture, in place of the one before, and gives its id: one more
+    /// than the id of the capture before, from 1.
+    pub fn keep_capture(&self, file: Vec<u8>) -> u64 {
+        let mut store = self.lock();
+        let id = store.capture.as_ref().map_or(0, |(id, _)| *id) + 1;
+        store.capture = Some((id, file));
+        id
+    }
+
+    /// The length of the file of the capture `capture`, while it is the latest.
+    #[must_use]
+    pub fn capture_bytes(&self, capture: u64) -> Option<usize> {
+        let store = self.lock();
+        let (id, file) = store.capture.as_ref()?;
+        (*id == capture).then_some(file.len())
+    }
+
+    /// Copies the bytes of the file of the capture `capture` from `offset` into `out`, as many as
+    /// `out` holds, and gives how many it copied, while it is the latest capture.
+    pub fn capture_part(&self, capture: u64, offset: usize, out: &mut [u8]) -> Option<usize> {
+        let store = self.lock();
+        let (id, file) = store.capture.as_ref()?;
+        let rest = file.get(offset..).filter(|_| *id == capture)?;
+        let count = rest.len().min(out.len());
+        out[..count].copy_from_slice(&rest[..count]);
+        Some(count)
+    }
+
     /// Adds `kept` to the traffic of the block whose link is `link`, in its order, numbering the
     /// pieces from the store's count.
     pub(super) fn keep(&self, link: &str, kept: Vec<Kept>) {
         let mut store = self.lock();
-        let Store { links, last } = &mut *store;
+        let Store { links, last, .. } = &mut *store;
         let traffic = links
             .entry(SmolStr::new(link))
             .or_insert_with(|| Traffic::new(Limits::COMPUTER));
         for piece in kept {
             *last += 1;
             match piece {
-                Kept::Bytes(bytes) => traffic.bytes(
-                    *last,
-                    bytes.time_us,
-                    bytes.cycle,
-                    bytes.direction,
-                    bytes.data,
-                ),
+                Kept::Bytes(bytes, time_us) => traffic.bytes(*last, time_us, bytes),
                 Kept::Event(record, time_us) => traffic.event(*last, time_us, record),
             }
         }

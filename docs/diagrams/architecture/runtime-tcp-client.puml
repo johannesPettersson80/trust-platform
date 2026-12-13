@@ -28,6 +28,7 @@ package "trust-runtime-core::sockets\n(portable, no_std)" as core #PaleTurquoise
     component "history.rs\nwhat a link records: connected, closed,\nfailed, each kind at once, then counted\nand recorded less often (§8 item 2)" as historyRules
     component "history/detail.rs\nthe link's Detail in words (§9)" as detailRules
     component "traffic.rs\nwhat a block's traffic keeps: the newest\n64 KiB and 4,096 pieces; a part of 256\npieces and 4,096 bytes, after a piece (§8 item 3)" as trafficRules
+    component "pcapng.rs\nrebuilds a block's traffic as IPv4/TCP\npackets between its connections' ends,\nthe events as packets and comments" as pcapngWriter
 }
 
 package "trust-runtime-core::native::reflect" as reflect #PaleTurquoise {
@@ -42,13 +43,13 @@ package "trust-runtime::runtime::socket_subsystem" as subsystem #LightCyan {
     component "SocketSubsystem\nfinds the blocks in the image's tables,\nruns them after the inputs (scan thread)" as socketSubsystem
     component "connection.rs\nConnection: shared state + Notify" as connection
     component "network thread (tokio, one per runtime)\none task per connection: allow-list check,\nresolve and connect within Timeout,\nretry after RetryTime, sends and reads,\nat most 64 KiB not yet taken; notes its\nevents and bytes in order, each with its\nUTC time and the scans' cycle" as networkThread
-    component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\noutlives a stop, drops a block that is gone" as trafficStore
+    component "traffic.rs\nTrafficStore: every block's traffic by its\nlink, one count numbering the pieces;\noutlives a stop, drops a block that is gone;\nkeeps the latest capture" as trafficStore
     component "os_errors.rs\nio::Error -> cause + text (os error N)" as osErrors
     component "written.rs\nWritten: each output it changed and the\nbytes it wrote, while a trace records (§11)" as written
 }
 
 package "Control Requests" as requests #Honeydew {
-    component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic,\nResourcePort::traffic_part; ctl traffic" as commTraffic
+    component "comm.traffic (Engineer)\ntrust-runtime-services::sockets::traffic:\na part, or a pcapng capture and its parts;\nctl traffic [--pcapng]" as commTraffic
 }
 
 package "Resource Lifecycle" as lifecycle #MistyRose {
@@ -97,7 +98,8 @@ restart --> eventStore
 socketSubsystem --> connection : open / send / receive /\ntake_happened / drop
 socketSubsystem --> trafficStore : keep / retain
 trafficStore --> trafficRules
-commTraffic --> trafficStore : part(link, after)
+commTraffic --> trafficStore : part / pieces /\nkeep_capture / capture_part
+commTraffic --> pcapngWriter : write(link, pieces)
 scanCount --> socketSubsystem : set_cycle
 connection --> networkThread : spawns its task
 networkThread --> allowList : check before each attempt
