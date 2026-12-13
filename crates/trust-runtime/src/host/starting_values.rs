@@ -1,12 +1,12 @@
 //! The value that a variable of a declared type holds as a compiled program starts, as the program
 //! reads it. The language server hands it, for each variable that it expects the compiled program
-//! to have, to the servers' own rules, `trust_runtime::opcua::publishable_names` and
-//! `trust_runtime::ads::server::publishable_globals`, which decide by a variable's value whether
-//! they publish it (specification 11), so that hovering an `expose` pattern lists what the server
-//! publishes (specification 25 §12.6). It also hands each variable's value with every element of
-//! an array to the historian's rule, `trust_runtime::historian::recordable_names`, which names
-//! each element (specification 11), so that hovering an `include` entry lists what the historian
-//! records.
+//! to have, to the OPC UA server's own rule, `trust_runtime::opcua::publishable_names`, which
+//! decides by a variable's value whether it publishes it (specification 11), so that hovering an
+//! `expose` pattern lists what the server publishes (specification 25 §12.6); the ADS server's
+//! rule decides by the declared type, which `trust_runtime::native::declared_shape` gives. It
+//! also hands each variable's value with every element of an array to the historian's rule,
+//! `trust_runtime::historian::recordable_names`, which names each element (specification 11), so
+//! that hovering an `include` entry lists what the historian records.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

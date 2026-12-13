@@ -3,10 +3,11 @@
 //! lifecycle"; specification 25 §12.6).
 
 use smol_str::SmolStr;
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
 
 use super::super::contracts::AdsServerRuntimeConfig;
 use super::{globals_matching, publishable_globals};
-use crate::value::{Duration, EnumValue, Value};
 use crate::CompiledVariable;
 
 /// A variable of the stand-in compiled program: a variable of the program instance its
@@ -46,32 +47,31 @@ fn plant() -> Vec<CompiledVariable> {
     ]
 }
 
-/// The values of the stand-in program by symbol. It answers for the instance too, so that only its
-/// flag leaves it out.
-fn value_of(variable: &CompiledVariable) -> Option<Value> {
+/// The declared types of the stand-in program by symbol, as its type table gives them. It answers
+/// `BOOL` for the instance, so that only its flag leaves it out.
+fn shape_of(variable: &CompiledVariable) -> Option<TypeShape> {
     Some(match variable.symbol {
-        0 => Value::Int(1),
-        1 => Value::Int(5),
-        2 => Value::Real(2.5),
-        3 => Value::Enum(Box::new(EnumValue::from_canonical_parts(
-            SmolStr::new("Mode"),
-            SmolStr::new("Off"),
-            0,
-        ))),
-        4 => Value::Time(Duration::ZERO),
-        5 => Value::Bool(true),
+        0 | 1 => TypeShape::Elementary(type_kind::INT),
+        2 => TypeShape::Elementary(type_kind::REAL),
+        3 => TypeShape::Enumeration {
+            name: SmolStr::new("Mode"),
+            size: 2,
+        },
+        4 => TypeShape::Elementary(type_kind::TIME),
+        5 => TypeShape::Elementary(type_kind::BOOL),
         _ => return None,
     })
 }
 
-/// The server can publish the globals whose values have a descriptor, each as `global.Name` and
-/// sorted by that name; `Plant.global.Name` with `symbol_namespace = "Plant"`. It does not publish the program instance's `Vat.RegState`,
-/// the instance `Timer`, the enum `Mode` or the `TIME` `Elapsed` (specification 11). Catches a list
-/// that the editor's hover and underline would read otherwise than the server publishes.
+/// The server can publish the globals whose declared types have a descriptor, each as
+/// `global.Name` and sorted by that name; `Plant.global.Name` with `symbol_namespace = "Plant"`. It
+/// does not publish the program instance's `Vat.RegState`, the instance `Timer`, the enumeration
+/// `Mode` or the `TIME` `Elapsed` (specification 11). Catches a list that the editor's hover and
+/// underline would read otherwise than the server publishes.
 #[test]
-fn the_server_can_publish_the_globals_whose_values_have_a_descriptor() {
+fn the_server_can_publish_the_globals_whose_types_have_a_descriptor() {
     let published = |config: &AdsServerRuntimeConfig| -> Vec<(String, String)> {
-        publishable_globals(config, &plant(), value_of)
+        publishable_globals(config, &plant(), shape_of)
             .into_iter()
             .map(|(published, name)| (published, name.to_string()))
             .collect()
@@ -100,7 +100,7 @@ fn the_server_can_publish_the_globals_whose_values_have_a_descriptor() {
 /// the editor would match otherwise than the server does.
 #[test]
 fn a_pattern_matches_a_global_by_its_published_name_or_its_own() {
-    let globals = publishable_globals(&AdsServerRuntimeConfig::default(), &plant(), value_of);
+    let globals = publishable_globals(&AdsServerRuntimeConfig::default(), &plant(), shape_of);
     let matching = |pattern: &str| -> Vec<String> {
         globals_matching(
             &[SmolStr::new(pattern)],

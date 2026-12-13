@@ -12,6 +12,7 @@ use tower_lsp::lsp_types::{
 use trust_ide::variable_paths::{ProgramPaths, ProgramVariable};
 use trust_runtime::ads::server::{globals_matching, publishable_globals, AdsServerRuntimeConfig};
 use trust_runtime::historian::{included_names, RecordingMode};
+use trust_runtime::native::declared_shape;
 use trust_runtime::opcua::{names_matching, publishable_names};
 use trust_runtime::starting_values::starting_value;
 use trust_runtime::CompiledVariable;
@@ -152,7 +153,11 @@ fn matches(
         symbol_namespace: patterns.symbol_namespace.clone(),
         ..AdsServerRuntimeConfig::default()
     };
-    let ads = publishable_globals(&config, &compiled, |variable| value_of(variable.symbol));
+    // The ADS server publishes a global by its declared type (specification 11).
+    let ads = publishable_globals(&config, &compiled, |variable| {
+        let variable = variables.get(usize::try_from(variable.symbol).ok()?)?;
+        declared_shape(&types, variable.type_id)
+    });
     let exposed: Option<Vec<(String, SmolStr)>> =
         globals_matching(&patterns.ads_expose(), "runtime.ads_server.expose", &ads)
             .ok()

@@ -11,6 +11,8 @@ use trust_ads_server::{
     build_server_symbol_snapshot, ServerSymbolError, ServerSymbolSpec, SymbolSource,
     SymbolVersionCounter, DEFAULT_SERVER_SYMBOL_INDEX_GROUP,
 };
+use trust_runtime_core::native::image::type_kind;
+use trust_runtime_core::native::memory::TypeShape;
 
 use crate::debug::DebugSnapshot;
 use crate::error::RuntimeError;
@@ -22,7 +24,8 @@ use super::contracts::AdsServerRuntimeConfig;
 /// Builds an ADS symbol snapshot from the current runtime globals.
 ///
 /// Empty `runtime.ads_server.expose` means "expose nothing". A compiled program's symbols come
-/// from its symbol table, as [`build_compiled_symbol_snapshot`] builds them.
+/// from its symbol table and their descriptors from its type table, as
+/// [`build_compiled_symbol_snapshot`] builds them.
 ///
 /// # Errors
 ///
@@ -36,7 +39,7 @@ pub fn build_runtime_symbol_snapshot(
     // §13.3); its snapshot holds no storage.
     if let Some(state) = snapshot.compiled.as_deref() {
         return build_compiled_symbol_snapshot(config, &state.variables(), |variable| {
-            state.value_of(variable.symbol)
+            state.shape_of(variable.symbol)
         });
     }
     let max_string_bytes = config.max_string_bytes;
@@ -50,11 +53,10 @@ pub fn build_runtime_symbol_snapshot(
 }
 
 /// Builds an ADS symbol snapshot from the variables of a compiled program (specification 44
-/// §13.3), as [`build_runtime_symbol_snapshot`] builds one from an interpreted program's globals:
-/// each global is published by its declared name with the descriptor its value gives; a program
-/// instance's variables, which an interpreted program does not publish either, and an instance of
-/// a function block or a class, which holds no value, are left out. `value_of` gives a variable's
-/// value; it is asked only of an exposed variable.
+/// §13.3): each global is published by its declared name with the descriptor of its declared
+/// type, [`descriptor_for_shape`] of the shape that `shape_of` gives; a program instance's
+/// variables and an instance of a function block or a class, which holds no value, are left out.
+/// `shape_of` is asked only of an exposed variable.
 ///
 /// # Errors
 ///
@@ -62,15 +64,15 @@ pub fn build_runtime_symbol_snapshot(
 pub fn build_compiled_symbol_snapshot(
     config: &AdsServerRuntimeConfig,
     variables: &[CompiledVariable],
-    value_of: impl Fn(&CompiledVariable) -> Option<Value>,
+    shape_of: impl Fn(&CompiledVariable) -> Option<TypeShape>,
 ) -> Result<SymbolSnapshot, RuntimeError> {
-    let value_of = &value_of;
+    let shape_of = &shape_of;
     let max_string_bytes = config.max_string_bytes;
     build_symbol_snapshot(
         config,
         published_globals(variables).map(|variable| {
             let descriptor = move || {
-                value_of(variable).and_then(|value| descriptor_for_value(&value, max_string_bytes))
+                shape_of(variable).and_then(|shape| descriptor_for_shape(&shape, max_string_bytes))
             };
             (variable.name.as_str(), descriptor)
         }),
@@ -88,19 +90,19 @@ fn published_globals(variables: &[CompiledVariable]) -> impl Iterator<Item = &Co
 /// The globals of a compiled program that the ADS server can publish, each by the name that it
 /// publishes the global under, as [`server_symbol_name`] gives it, and by the global's own name,
 /// in the order of the published names: those that [`build_compiled_symbol_snapshot`] publishes
-/// where a pattern of `expose` matches them, whose values, read through `value_of`, have a
-/// descriptor. `max_symbols` does not count. The language server lists with them what a pattern
-/// of `expose` or `writable` matches (specification 25 §12.6).
+/// where a pattern of `expose` matches them, whose declared types, the shapes that `shape_of`
+/// gives, have a descriptor. `max_symbols` does not count. The language server lists with them
+/// what a pattern of `expose` or `writable` matches (specification 25 §12.6).
 #[must_use]
 pub fn publishable_globals(
     config: &AdsServerRuntimeConfig,
     variables: &[CompiledVariable],
-    value_of: impl Fn(&CompiledVariable) -> Option<Value>,
+    shape_of: impl Fn(&CompiledVariable) -> Option<TypeShape>,
 ) -> Vec<(String, SmolStr)> {
     let mut globals: Vec<(String, SmolStr)> = published_globals(variables)
         .filter(|variable| {
-            value_of(variable).is_some_and(|value| {
-                descriptor_for_value(&value, config.max_string_bytes).is_some()
+            shape_of(variable).is_some_and(|shape| {
+                descriptor_for_shape(&shape, config.max_string_bytes).is_some()
             })
         })
         .map(|variable| {
@@ -201,7 +203,89 @@ pub fn global_name_for_server_symbol<'a>(
     symbol_name.strip_prefix(prefix.as_str())
 }
 
-/// Maps a runtime value to the v1 ADS descriptor set.
+/// The ADS descriptor of a compiled program's global of the declared type `shape`, named and sized
+/// as TwinCAT names and sizes it (specification 11, "ADS server runtime publication and
+/// lifecycle"): an elementary type of the v1 set, or a subrange of one, by its name; a
+/// `STRING[n]` as `STRING(n)` of n + 1 bytes, its text and the zero byte that ends it, whatever
+/// text it holds; an array of one of these with its declared bounds, `ARRAY [1..2] OF
+/// STRING(20)`. `None` for any other type, an array of arrays, and a `STRING` of more than
+/// `max_string_bytes` characters.
+#[must_use]
+pub fn descriptor_for_shape(
+    shape: &TypeShape,
+    max_string_bytes: usize,
+) -> Option<AdsDataTypeDescriptor> {
+    match shape {
+        TypeShape::Elementary(kind) | TypeShape::Subrange(kind) => elementary_descriptor(*kind),
+        TypeShape::Text {
+            wide: false,
+            capacity,
+        } => {
+            let length = u16::try_from(*capacity)
+                .ok()
+                .filter(|length| usize::from(*length) <= max_string_bytes)?;
+            Some(AdsDataTypeDescriptor::string(
+                format!("STRING({length})"),
+                length,
+            ))
+        }
+        TypeShape::Array {
+            element,
+            dimensions,
+        } => {
+            if matches!(**element, TypeShape::Array { .. }) {
+                return None;
+            }
+            let element = descriptor_for_shape(element, max_string_bytes)?;
+            let bounds = dimensions
+                .iter()
+                .map(|(lower, upper)| format!("{lower}..{upper}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            Some(AdsDataTypeDescriptor {
+                source_name: format!("ARRAY [{bounds}] OF {}", element.source_name),
+                dimensions: dimensions
+                    .iter()
+                    .map(|(lower, upper)| ArrayDimension {
+                        lower: *lower,
+                        upper: *upper,
+                    })
+                    .collect(),
+                ..element
+            })
+        }
+        TypeShape::Text { wide: true, .. } | TypeShape::Enumeration { .. } | TypeShape::Other => {
+            None
+        }
+    }
+}
+
+/// The descriptor of the elementary type `kind` of the type table, for a type of the v1 set:
+/// `BOOL`, the signed and unsigned integers, `REAL`, `LREAL` and the bit strings.
+fn elementary_descriptor(kind: u32) -> Option<AdsDataTypeDescriptor> {
+    let (name, iec_type) = match kind {
+        type_kind::BOOL => ("BOOL", IecDataType::Bool),
+        type_kind::SINT => ("SINT", IecDataType::Sint),
+        type_kind::INT => ("INT", IecDataType::Int),
+        type_kind::DINT => ("DINT", IecDataType::Dint),
+        type_kind::LINT => ("LINT", IecDataType::Lint),
+        type_kind::USINT => ("USINT", IecDataType::Usint),
+        type_kind::UINT => ("UINT", IecDataType::Uint),
+        type_kind::UDINT => ("UDINT", IecDataType::Udint),
+        type_kind::ULINT => ("ULINT", IecDataType::Ulint),
+        type_kind::REAL => ("REAL", IecDataType::Real),
+        type_kind::LREAL => ("LREAL", IecDataType::Lreal),
+        type_kind::BYTE => ("BYTE", IecDataType::Byte),
+        type_kind::WORD => ("WORD", IecDataType::Word),
+        type_kind::DWORD => ("DWORD", IecDataType::Dword),
+        type_kind::LWORD => ("LWORD", IecDataType::Lword),
+        _ => return None,
+    };
+    Some(scalar(name, iec_type))
+}
+
+/// Maps a value of an interpreted program's global, which carries no declaration, to the v1 ADS
+/// descriptor set; a compiled program's globals take [`descriptor_for_shape`].
 ///
 /// Returns `None` for values v1 does not expose over ADS server yet, such as
 /// structs, function-block instances, references, and IEC date/time values.
