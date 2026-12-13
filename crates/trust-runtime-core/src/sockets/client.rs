@@ -167,6 +167,11 @@ pub struct Client {
     done: bool,
     state: LinkState,
     connected: bool,
+    /// `Connected` as the last write showed it.
+    shown_connected: bool,
+    /// The cause of the connection's end, when the end came after a write that showed the
+    /// connection open: a request the program made meanwhile ends with it (§4 item 4).
+    unseen_end: Option<Failure>,
     /// The latest failure, until a connection opens or a send is done.
     error: Option<Failure>,
     last_error: String,
@@ -191,6 +196,8 @@ impl Default for Client {
             done: false,
             state: LinkState::Disabled,
             connected: false,
+            shown_connected: false,
+            unseen_end: None,
             error: None,
             last_error: String::new(),
             changed: false,
@@ -270,6 +277,9 @@ impl Client {
                 self.down(LinkState::Failed, failure);
             }
             Event::Ended(failure, _) if self.target.is_some() => {
+                if self.shown_connected {
+                    self.unseen_end = Some(failure.clone());
+                }
                 let state = if self.serves {
                     LinkState::Connecting
                 } else {
@@ -299,8 +309,10 @@ impl Client {
     /// Takes the block's next send request, if it noted one, and checks it in the order of §4
     /// item 4: a send in progress, no open connection, a `TxBuffer` out of reach, a `TxLength`
     /// larger than `TxBuffer`, whose elements `tx` counts once the first two checks passed. A
-    /// refusal shows at the next write. After an online change, the requests wait until the
-    /// program calls the block again, which binds its buffers (§4 items 5 and 6).
+    /// refusal shows at the next write. A request that finds the connection ended since a write
+    /// that showed it open ends with the end's cause instead of `NotConnected`. After an online
+    /// change, the requests wait until the program calls the block again, which binds its buffers
+    /// (§4 items 5 and 6).
     pub fn take_request(
         &mut self,
         inputs: &Inputs,
@@ -320,7 +332,11 @@ impl Client {
         let refusal = if self.sending.is_some() {
             Some(Failure::send_busy())
         } else if !self.connected {
-            Some(Failure::not_connected())
+            Some(
+                self.unseen_end
+                    .clone()
+                    .unwrap_or_else(Failure::not_connected),
+            )
         } else {
             match tx() {
                 Err(why) => Some(Failure::no_buffer(BufferName::Tx, why.why())),
@@ -370,6 +386,8 @@ impl Client {
     pub fn write(&mut self, inputs: &Inputs, received: u32) -> Outputs {
         self.written = Some(inputs.calls);
         self.changed = false;
+        self.shown_connected = self.connected;
+        self.unseen_end = None;
         Outputs {
             connected: self.connected,
             received,

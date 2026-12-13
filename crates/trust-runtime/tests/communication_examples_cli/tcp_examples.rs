@@ -96,6 +96,28 @@ fn value(runtime: &runtime_process::Runtime, path: &str) -> Value {
     read(runtime, &[path]).remove(0)
 }
 
+/// Waits until `path` reads `expected`, failing with what it read meanwhile, each change once, and
+/// the runtime's logs.
+fn wait_for_value(runtime: &runtime_process::Runtime, path: &str, expected: &str, what: &str) {
+    let deadline = Instant::now() + WAIT;
+    let mut seen: Vec<Value> = Vec::new();
+    loop {
+        let now = value(runtime, path);
+        if now == expected {
+            return;
+        }
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out after {WAIT:?} waiting for {what}: {path} read {seen:?}\n{}",
+            runtime.diagnostics()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Waits until the simulated scale listens, or found its port taken.
 fn scale_listens(runtime: &runtime_process::Runtime, port: u16) -> Result<(), Taken> {
     let mut taken = false;
@@ -215,13 +237,19 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
             assert_eq!(value(&runtime, "Station.Weight"), "+0012.345 kg");
         }
 
-        // Step 8: the scale switched off, more than a minute after the start.
+        // Step 8: the scale switched off, more than a minute after the start. The station asks
+        // for the weight every second while it shows `Connected`, so it may ask in the scan that
+        // the end reaches: that request ends with the end's cause, not `NotConnected` (§4 item 4),
+        // and the station shows `ClosedByPeer` either way.
         std::thread::sleep(THROTTLE.saturating_sub(started.elapsed()));
         runtime.ctl_ok(&["io-write", "%IX0.0", "true"]);
         let off = Instant::now();
-        runtime.wait_until(WAIT, "the station to lose the scale", || {
-            value(&runtime, "Station.Scale.ErrorID") == "ClosedByPeer"
-        });
+        wait_for_value(
+            &runtime,
+            "Station.Scale.ErrorID",
+            "ClosedByPeer",
+            "the station to lose the scale",
+        );
         let lost = read(
             &runtime,
             &[
@@ -243,9 +271,12 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
             ]
         );
         assert_eq!(lost[4], false, "no alarm before its delay");
-        runtime.wait_until(WAIT, "the next attempt refused", || {
-            value(&runtime, "Station.Scale.ErrorID") == "Refused"
-        });
+        wait_for_value(
+            &runtime,
+            "Station.Scale.ErrorID",
+            "Refused",
+            "the next attempt refused",
+        );
         let refused = read(
             &runtime,
             &[

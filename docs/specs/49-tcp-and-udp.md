@@ -248,7 +248,11 @@ listen = [2000, "192.168.10.5:2222"]
    4. a `TxLength` larger than `TxBuffer`: `TxLengthTooLarge`.
 
    A refused request ends at the next write. `Error` is then TRUE, with its `ErrorID` and its text
-   (§7), and `Busy` is FALSE unless an earlier send goes on. A request that passes with a
+   (§7), and `Busy` is FALSE unless an earlier send goes on. A request that finds no open
+   connection although the block's last write showed `Connected` comes from a program that could
+   not know: the connection ended after that write. It ends with the end's cause instead of
+   `NotConnected`, as a send that the end interrupts does, so that `ErrorID` and `LastError` keep
+   why the connection ended. A request that passes with a
    `TxLength` of 0 sends nothing and is done at once. Otherwise the runtime sends that many bytes of
    `TxBuffer`, from its first element:
    - at once, without waiting to gather more (no Nagle delay), as a PLC protocol's requests need;

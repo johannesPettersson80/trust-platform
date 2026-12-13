@@ -127,6 +127,42 @@ fn a_clients_end_shows_how_it_ended_and_the_server_listens_again() {
     assert_eq!(outputs.last_error, "closed by 10.0.0.9:51000");
 }
 
+/// The program asked to send to its client while the block showed `Connected`, and the client left
+/// before the runtime took the request: the request ends with how the client's connection ended,
+/// and the server listens on. Catches `NotConnected` in place of the end's cause (§4 item 4, §5
+/// item 2).
+#[test]
+fn a_request_made_while_the_client_showed_ends_with_how_the_client_left() {
+    let mut server = serving();
+    assert!(server.write(&on(2), 0).connected);
+    server.note(Event::Ended(
+        Failure::closed_by_peer("10.0.0.9", 51_000),
+        Carried::default(),
+    ));
+    let asked = inputs(3, true, "", 2000, 1, 3);
+    assert_eq!(
+        server.take_request(&asked, || Ok(10)),
+        Some(Request::Settled)
+    );
+    let outputs = server.write(&asked, 0);
+    assert_eq!(
+        (
+            outputs.connected,
+            outputs.busy,
+            outputs.error_id,
+            outputs.last_error.as_str(),
+            outputs.state
+        ),
+        (
+            false,
+            false,
+            Cause::ClosedByPeer,
+            "closed by 10.0.0.9:51000",
+            LinkState::Connecting
+        )
+    );
+}
+
 /// Catches a server that does not show a failure to listen, that stays `Failed` once it listens
 /// again, or whose error outlasts the failure (§5 item 1).
 #[test]
