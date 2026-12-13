@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::history::Record;
-use trust_runtime_core::sockets::traffic::{Direction, Limits, Part, Traffic};
+use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
 /// requests, which read it.
@@ -29,24 +29,14 @@ pub fn new_traffic() -> SharedTraffic {
 pub(super) enum Happened {
     /// An event, which the block's rules and its link note.
     Event(Event, u64),
-    /// Bytes that went one way.
-    Bytes(Bytes),
+    /// Bytes that went one way, read or handed to the network at once.
+    Bytes(Bytes, u64),
 }
 
-/// Bytes a connection read or handed to the network at once.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Bytes {
-    pub(super) direction: Direction,
-    pub(super) time_us: u64,
-    /// The cycle they belong to (§8 item 3).
-    pub(super) cycle: u64,
-    pub(super) data: Vec<u8>,
-}
-
-/// What the scan adds to a block's traffic, in order.
+/// What the scan adds to a block's traffic, in order, each with its time.
 #[derive(Debug, Clone)]
 pub(super) enum Kept {
-    Bytes(Bytes),
+    Bytes(Bytes, u64),
     /// A record of the block's link, at its time.
     Event(Record, u64),
 }
@@ -89,13 +79,7 @@ impl TrafficStore {
         for piece in kept {
             *last += 1;
             match piece {
-                Kept::Bytes(bytes) => traffic.bytes(
-                    *last,
-                    bytes.time_us,
-                    bytes.cycle,
-                    bytes.direction,
-                    bytes.data,
-                ),
+                Kept::Bytes(bytes, time_us) => traffic.bytes(*last, time_us, bytes),
                 Kept::Event(record, time_us) => traffic.event(*last, time_us, record),
             }
         }

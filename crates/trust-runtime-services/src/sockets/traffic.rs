@@ -72,16 +72,12 @@ pub fn part_json(part: &Part) -> JsonValue {
 /// of the event store's `socket` event (§8 item 2).
 fn piece_json(piece: &Piece) -> JsonValue {
     match &piece.content {
-        Content::Bytes {
-            direction,
-            cycle,
-            data,
-        } => json!({
+        Content::Bytes(bytes) => json!({
             "seq": piece.seq,
             "time_us": piece.time_us,
-            "cycle": cycle,
-            "direction": direction.name(),
-            "data": STANDARD.encode(data),
+            "cycle": bytes.cycle,
+            "direction": bytes.direction.name(),
+            "data": STANDARD.encode(&bytes.data),
         }),
         Content::Event(record) => json!({
             "seq": piece.seq,

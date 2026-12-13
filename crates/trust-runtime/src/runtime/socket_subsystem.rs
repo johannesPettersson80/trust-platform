@@ -485,7 +485,9 @@ impl Block {
                     self.place_records(now, time_us);
                     events.push(event);
                 }
-                Happened::Bytes(bytes) => self.to_keep.push(Kept::Bytes(bytes)),
+                Happened::Bytes(bytes, time_us) => {
+                    self.to_keep.push(Kept::Bytes(bytes, time_us));
+                }
             }
         }
         events

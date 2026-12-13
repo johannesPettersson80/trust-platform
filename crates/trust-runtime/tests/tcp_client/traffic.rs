@@ -4,10 +4,12 @@
 //! runtime and reads the store it keeps the traffic in; the second runs the real `trust-runtime`
 //! and reads the traffic with `ctl traffic`.
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
 use trust_runtime::control::{new_traffic, SharedTraffic};
 use trust_runtime::value::Value;
+use trust_runtime_core::sockets::client::Ends;
 use trust_runtime_core::sockets::history::Kind;
 use trust_runtime_core::sockets::traffic::{Content, Direction, Piece};
 
@@ -43,11 +45,11 @@ fn held(pieces: &[Piece]) -> Vec<Held> {
     for piece in pieces {
         match &piece.content {
             Content::Event(record) => held.push(Held::Event(record.kind)),
-            Content::Bytes {
-                direction, data, ..
-            } => match held.last_mut() {
-                Some(Held::Bytes(last, joined)) if *last == *direction => joined.extend(data),
-                _ => held.push(Held::Bytes(*direction, data.clone())),
+            Content::Bytes(bytes) => match held.last_mut() {
+                Some(Held::Bytes(last, joined)) if *last == bytes.direction => {
+                    joined.extend(&bytes.data);
+                }
+                _ => held.push(Held::Bytes(bytes.direction, bytes.data.clone())),
             },
         }
     }
@@ -94,8 +96,8 @@ fn the_traffic_holds_the_bytes_each_way_in_order_between_the_connections_events(
     );
     let cycles: Vec<u64> = pieces
         .iter()
-        .filter_map(|piece| match piece.content {
-            Content::Bytes { cycle, .. } => Some(cycle),
+        .filter_map(|piece| match &piece.content {
+            Content::Bytes(bytes) => Some(bytes.cycle),
             Content::Event(_) => None,
         })
         .collect();
@@ -105,6 +107,30 @@ fn the_traffic_holds_the_bytes_each_way_in_order_between_the_connections_events(
                 .iter()
                 .all(|cycle| (first_cycle..=last_cycle).contains(cycle)),
         "the cycles {cycles:?} are those of scans {first_cycle} to {last_cycle}"
+    );
+    // Each piece of bytes went on the connection that `connected` names: this runtime's address
+    // and port, and the echo server's (§8 item 3), between which the pcapng file puts its packets.
+    let Some(Content::Event(opened)) = pieces.first().map(|piece| &piece.content) else {
+        panic!("the traffic starts with `connected`: {pieces:?}");
+    };
+    let ends: Vec<Ends> = pieces
+        .iter()
+        .filter_map(|piece| match &piece.content {
+            Content::Bytes(bytes) => Some(bytes.ends),
+            Content::Event(_) => None,
+        })
+        .collect();
+    let expected = Ends {
+        local: opened.local,
+        peer: SocketAddrV4::new(Ipv4Addr::LOCALHOST, server.port),
+    };
+    assert_eq!(opened.peer, expected.peer.to_string());
+    assert!(expected
+        .local
+        .is_some_and(|local| local.port() != server.port));
+    assert!(
+        ends.iter().all(|piece| *piece == expected),
+        "every piece went between {expected:?}: {ends:?}"
     );
 }
 

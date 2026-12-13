@@ -5,9 +5,12 @@
 use alloc::string::String;
 use alloc::vec;
 
+use core::net::{Ipv4Addr, SocketAddrV4};
+
 use serde_json::{json, Value};
+use trust_runtime_core::sockets::client::Ends;
 use trust_runtime_core::sockets::history::{Kind, Record};
-use trust_runtime_core::sockets::traffic::{Direction, Limits, Traffic};
+use trust_runtime_core::sockets::traffic::{Bytes, Direction, Limits, Traffic};
 
 use crate::access::AccessRole;
 use crate::dispatch::prepare_line;
@@ -31,6 +34,20 @@ fn connected() -> Record {
     }
 }
 
+/// `data`, which went `direction` in `cycle` on the block's connection; the answer does not show
+/// the connection's ends.
+fn sent(cycle: u64, direction: Direction, data: alloc::vec::Vec<u8>) -> Bytes {
+    Bytes {
+        direction,
+        cycle,
+        ends: Ends {
+            local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_312)),
+            peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 502),
+        },
+        data,
+    }
+}
+
 fn host_with(traffic: Traffic) -> FakeHost {
     FakeHost {
         traffic: Some((LINK, traffic)),
@@ -47,9 +64,9 @@ fn answer(host: &FakeHost, line: &str) -> Value {
 #[test]
 fn comm_traffic_answers_the_pieces_in_order_with_their_members() {
     let mut traffic = Traffic::new(Limits::COMPUTER);
-    traffic.bytes(1, 1_000, 7, Direction::Out, vec![1, 2, 3]);
+    traffic.bytes(1, 1_000, sent(7, Direction::Out, vec![1, 2, 3]));
     traffic.event(2, 1_500, connected());
-    traffic.bytes(3, 2_000, 8, Direction::In, vec![0x41, 0x42]);
+    traffic.bytes(3, 2_000, sent(8, Direction::In, vec![0x41, 0x42]));
     let host = host_with(traffic);
     let answer = answer(
         &host,
@@ -79,8 +96,8 @@ fn after_follows_on_and_lost_says_that_pieces_were_displaced() {
         bytes: 4,
         pieces: 10,
     });
-    traffic.bytes(1, 10, 1, Direction::In, vec![1, 2, 3]);
-    traffic.bytes(2, 20, 1, Direction::In, vec![4, 5, 6]);
+    traffic.bytes(1, 10, sent(1, Direction::In, vec![1, 2, 3]));
+    traffic.bytes(2, 20, sent(1, Direction::In, vec![4, 5, 6]));
     let host = host_with(traffic);
     let behind = answer(
         &host,

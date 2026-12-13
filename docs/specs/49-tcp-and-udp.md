@@ -553,14 +553,30 @@ to trace a block's communication in the runtime, always, for every block, on eve
      latest capture only.
      - The runtime sees bytes, not the network's packets, so the file is rebuilt from the pieces.
        Each piece becomes a packet of the block's protocol, a TCP segment or a UDP datagram,
-       between the block's address and port and its peer's.
-     - The TCP segments are numbered by the bytes each way. Wireshark therefore reassembles the
-       stream and decodes the protocol in it, such as EtherNet/IP, S7 communication, ADS or
-       Modbus TCP.
-     - Each event that a connection's packets show becomes those packets, with the event as
-       their comment: an attempt a SYN, an opening the SYN-ACK and ACK, a close a FIN, a refusal
-       or a reset an RST. Any other event, such as a name that does not resolve, is a comment on
-       the next packet, or on the file's section header when none follows.
+       between the two ends of the connection it went on: the block's address and port and its
+       peer's. A piece longer than one IPv4 packet carries becomes several, one after the other.
+     - The file is one section with one interface of raw IPv4 packets (`LINKTYPE_RAW`), named
+       after the link, whose times count microseconds since 1970 (UTC). Each packet says whether
+       it came in or went out, and its IPv4 and TCP checksums are right.
+     - The TCP segments are numbered by the bytes each way, each connection apart: from its SYN,
+       or from 1 each way when the traffic no longer holds its opening. Wireshark therefore
+       reassembles the stream and decodes the protocol in it, such as EtherNet/IP, S7
+       communication, ADS or Modbus TCP.
+     - Each event that a connection's packets show becomes those packets, with the event as the
+       comment of the first:
+       - an opening: the SYN, the SYN-ACK and the ACK, the SYN from the block's end for a client
+         and from the peer for a server;
+       - a close: a FIN, from the block's end when the block or a stop closed the connection, or
+         from the peer when the peer closed it;
+       - a reset: the peer's RST;
+       - a refused attempt: its SYN and the peer's RST; an attempt without an answer, or to a host
+         that cannot be reached, its SYN alone. The record of an attempt gives neither the address
+         nor the port of the block's end, so these packets have address 0.0.0.0 and port 0 there;
+         an attempt whose record names the host by its name, not its address, shows no packet;
+       - a client that a server turned away (§5 item 1): its opening and the server's FIN.
+
+       Any other event, such as a name that does not resolve or a peer that fell silent, is a
+       comment on the next packet, or on the file's section header when none follows.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng <file>]` prints the list, a piece per line: its
      number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its bytes

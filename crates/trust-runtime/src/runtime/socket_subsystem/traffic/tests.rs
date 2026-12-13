@@ -4,18 +4,27 @@
 
 use rustc_hash::FxHashSet;
 use smol_str::SmolStr;
-use trust_runtime_core::sockets::history::{Kind, Record};
-use trust_runtime_core::sockets::traffic::{Content, Direction};
+use std::net::{Ipv4Addr, SocketAddrV4};
 
-use super::{Bytes, Kept, TrafficStore};
+use trust_runtime_core::sockets::client::Ends;
+use trust_runtime_core::sockets::history::{Kind, Record};
+use trust_runtime_core::sockets::traffic::{Bytes, Content, Direction};
+
+use super::{Kept, TrafficStore};
 
 fn bytes(data: Vec<u8>) -> Kept {
-    Kept::Bytes(Bytes {
-        direction: Direction::Out,
-        time_us: 10,
-        cycle: 1,
-        data,
-    })
+    Kept::Bytes(
+        Bytes {
+            direction: Direction::Out,
+            cycle: 1,
+            ends: Ends {
+                local: Some(SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_312)),
+                peer: SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 5), 502),
+            },
+            data,
+        },
+        10,
+    )
 }
 
 fn connected(link: &str) -> Kept {

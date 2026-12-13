@@ -15,6 +15,7 @@ pub mod buffer;
 pub mod cause;
 pub mod client;
 pub mod history;
+pub mod pcapng;
 pub mod server;
 pub mod traffic;
 
