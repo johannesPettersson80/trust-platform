@@ -58,9 +58,10 @@ release workflow").
   Changelog sections and entries (`changelog.d/README.md`); `## [Unreleased]` in `CHANGELOG.md` stays
   empty, so that open pull requests never conflict over it. Never edit or remove the entries of released
   versions.
-- **Before pushing**, run `cargo fmt`, Clippy with `-D warnings` and the tests of what you changed. CI
-  runs the full suites on Linux, macOS and Windows; a pull request merges when its required checks are
-  green and the review has no open finding.
+- **Before pushing**, run `cargo fmt`, Clippy with `-D warnings` and the tests of what you changed. A
+  pull request runs CI's quick checks on Linux, and `main` runs the full suites on Linux, macOS and
+  Windows after every merge; a maintainer adds the label `full-ci` to run them on the pull request. A
+  pull request merges when its required checks are green and the review has no open finding.
 - Fill in the pull request template, and keep "Allow edits by maintainers" on. When `main`'s workflow
   files cannot be pushed to a fork, a maintainer carries the pull request: your commits, unchanged and
   with your authorship, plus a merge of `main`, in a branch of this repository. When that merges,

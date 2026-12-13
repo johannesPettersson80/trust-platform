@@ -3,6 +3,11 @@
 
 The CI matrix supplies separate required STM32U5A9 and C6 markers so a successful
 aggregate job or one target cannot stand in for the missing other target.
+
+A full run (`--run full`, the default) needs every required gate artifact and the
+success of every job. A quick run (`--run quick`, specification 22, "Pull-request
+tiers") does not need the artifacts named by `--full-tier-gate` and accepts a job
+named by `--full-tier-job` as skipped; such a job that ran must still succeed.
 """
 from __future__ import annotations
 
@@ -61,9 +66,19 @@ def discover_gate_artifacts(path: Path) -> list[str]:
     return sorted(p.name for p in path.iterdir() if p.is_dir())
 
 
+def failed_job_names(job_statuses: dict[str, str], run: str, full_tier_jobs: set[str]) -> list[str]:
+    """The jobs that fail the run: every job that did not succeed, except a full-tier job that a quick run skipped."""
+    return sorted(
+        name
+        for name, status in job_statuses.items()
+        if status != "success" and not (run == "quick" and name in full_tier_jobs and status == "skipped")
+    )
+
+
 def write_markdown(
     output_path: Path,
     generated_at: str,
+    run: str,
     gate_artifacts_present: list[str],
     missing_gates: list[str],
     job_statuses: dict[str, str],
@@ -75,6 +90,7 @@ def write_markdown(
     lines.append("# Release Gate Report")
     lines.append("")
     lines.append(f"- Generated: `{generated_at}`")
+    lines.append(f"- Run: `{run}`")
     lines.append(f"- Verdict: **{verdict}**")
     lines.append("")
     lines.append("## Gate Artifacts")
@@ -131,6 +147,9 @@ def main() -> int:
     parser.add_argument("--required-gate", action="append", default=[])
     parser.add_argument("--job-status", action="append", default=[])
     parser.add_argument("--checklist", action="append", default=[])
+    parser.add_argument("--run", choices=("quick", "full"), default="full")
+    parser.add_argument("--full-tier-job", action="append", default=[])
+    parser.add_argument("--full-tier-gate", action="append", default=[])
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir)
@@ -143,12 +162,21 @@ def main() -> int:
         print(error)
         return 2
 
-    gate_artifacts_present = discover_gate_artifacts(gate_artifacts_dir)
-    missing_gates = sorted(set(args.required_gate) - set(gate_artifacts_present))
-
-    failed_jobs = sorted(
-        name for name, status in job_statuses.items() if status != "success"
+    # A full-tier name that is not a required gate or a reported job is a typo that would hide nothing and check nothing.
+    unknown = sorted(set(args.full_tier_gate) - set(args.required_gate)) + sorted(
+        set(args.full_tier_job) - set(job_statuses)
     )
+    if unknown:
+        print(f"--full-tier-gate and --full-tier-job name required gates and reported jobs, not: {', '.join(unknown)}")
+        return 2
+
+    gate_artifacts_present = discover_gate_artifacts(gate_artifacts_dir)
+    needed_gates = set(args.required_gate)
+    if args.run == "quick":
+        needed_gates -= set(args.full_tier_gate)
+    missing_gates = sorted(needed_gates - set(gate_artifacts_present))
+
+    failed_jobs = failed_job_names(job_statuses, args.run, set(args.full_tier_job))
 
     checklist_statuses: dict[str, dict[str, int] | str] = {}
     missing_checklists: list[str] = []
@@ -169,6 +197,9 @@ def main() -> int:
 
     report = {
         "generated_at": generated_at,
+        "run": args.run,
+        "full_tier_jobs": sorted(args.full_tier_job),
+        "full_tier_gates": sorted(args.full_tier_gate),
         "verdict": verdict,
         "required_gate_artifacts": sorted(args.required_gate),
         "gate_artifacts_present": gate_artifacts_present,
@@ -185,6 +216,7 @@ def main() -> int:
     write_markdown(
         output_path=md_path,
         generated_at=generated_at,
+        run=args.run,
         gate_artifacts_present=gate_artifacts_present,
         missing_gates=missing_gates,
         job_statuses=job_statuses,

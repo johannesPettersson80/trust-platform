@@ -2423,6 +2423,49 @@ in UTF-16 code units and the end after the last character (specification 11
 build without diagnostics clears them, and they stay after the session ends until
 the next build. They lie in `.rs` files, so they do not gate (§6.6).
 
+### 6.11 Open Industry Project Live Link
+
+The project selected for Start owns the simulation connection. The Rust client speaks
+[OIP Live Link v1](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/e24241506570856ba8a08973f003d9cee6bfa7ed/docs/live-link.md)
+at `http://127.0.0.1:5190` on the desktop running the simulator. The connection neither
+uses a proxy nor follows redirects. Only pairing proceeds without authentication. The
+engineer chooses permissions and approves them in OIP. The editor keeps a pairing in
+secret storage, outside project files, diagnostics and logs.
+
+An attached view displays running values only after a version 1 hello identifies a
+module whose source SHA-256 matches the current project. A new hello clears the previous
+observations and forces. A new program, a changed source, a missing tag, a stale connection
+or a disconnected stream must never leave the old value in the editor. Samples carry
+simulation time and a scan number. They are an observation stream, unsuitable as a
+lossless replay of IEC 61131-3 §6.8.2 task releases.
+
+The first values event is a snapshot. A single event may contain all 5,000 watched
+names and their values, including escaped strings. The client must read a complete
+snapshot even when its JSON line exceeds the request body's 1 MiB limit. It bounds
+the stream separately and clears observations if a line exceeds that bound or
+an event ends prematurely. Later events replace only the values they name.
+Missing names lose their values. The current hello supplies the initial forced names.
+An inventory identifies one program and its list of named variables and types.
+
+Before a load, the engineer confirms the destination window and the program to replace.
+The client checks the pair's digest locally and reads the current state again. Version 1
+follows the active OIP window and cannot atomically identify a project for control or
+replacement. The confirmation must explain this limitation. A load while running needs
+a separate reload or restart to become active. A restart loses the simulated state.
+Controls, writes, forces and releases follow their granted permissions and the current
+program identity. Never retry a mutation automatically. A rejected or interrupted command
+reports what happened. Closing a viewer detaches it without stopping the simulator.
+Only a hello with an explicit null program and a stopped simulation matches a confirmed
+empty destination. An absent identity never authorizes replacing a running program.
+An upload must match both the build's digest and the v1 manifest's module digest.
+Verify the new program after starting it. For OIP v1 the module id hashes the lowercase
+hex module digest, one LF and the exact compact UTF-8 manifest sent in the upload.
+Two builds with the same source can have different program ids. Check both the source
+and the id before displaying a sample. A stopped inventory is empty with a null id.
+Use the step response's time and count to report a completed physics step. A hello
+can still show the previous tick. An interrupted or unacknowledged operation is
+never reported as completed, even after an HTTP success.
+
 ## 7. Libraries
 
 - Libraries is reachable from the project sidebar and `Open Libraries`.
@@ -3387,9 +3430,10 @@ that its easier to read them".)
   `%IX0.1` holds (IEC 61131-3 §6.5.5, Table 16), is neither listed nor
   underlined either: the editor does not list those variables. Nor is an
   `include` entry where the program holds more than 100,000 values, counting
-  the value of each variable, member and element and each instance of a
-  function block or a class: the editor does not list so many, so that a large
-  array, or a bound mistyped as one, does not hold it up. An empty
+  the value of each variable, member and element, each element as one at
+  least, such as one of a structure without members, and each instance of a
+  function block or a class: the editor does not list so many, so that a
+  large array, or a bound mistyped as one, does not hold it up. An empty
   text is not underlined, nor is a pattern of a file in a folder whose program
   the editor does not analyse. The hover and the underline follow the
   program, as a name's do.

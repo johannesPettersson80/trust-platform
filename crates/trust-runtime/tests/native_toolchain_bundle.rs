@@ -17,7 +17,9 @@ use std::process::{Command, Output};
 use serde_json::{json, Value as JsonValue};
 use smol_str::SmolStr;
 use trust_runtime::bundle_template::{build_io_config_auto, render_io_toml, render_runtime_toml};
+use trust_runtime::native::bundle::{bundle_targets, MODULE_TARGETS, WASM_TARGET};
 use trust_runtime::native::rust_pous::{write_declarations, Written};
+use trust_runtime::native::Target;
 
 /// A counter in a 10 ms task.
 const COUNTER: &str = "
@@ -185,6 +187,59 @@ fn os(text: &str) -> &std::ffi::OsStr {
     std::ffi::OsStr::new(text)
 }
 
+/// The names directly in `folder`, in order.
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Specification 44 §4.6: the bundle's targets are the five CPU targets of §4.4 in their order and
+/// then the WebAssembly target `wasm32v1-none`, named once, which is no CPU target and carries no
+/// CPU id. Catches a bundle whose pack loop or manifest leaves WebAssembly out, lists it twice, or
+/// gives it a CPU's triple.
+#[test]
+fn bundle_targets_include_wasm_once_without_a_cpu_id() {
+    assert_eq!(
+        bundle_targets(),
+        [
+            "riscv32imac-unknown-none-elf",
+            "thumbv8m.main-none-eabihf",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "armv7-unknown-linux-gnueabihf",
+            "wasm32v1-none",
+        ]
+    );
+    assert_eq!(WASM_TARGET, "wasm32v1-none");
+    assert_eq!(
+        bundle_targets()
+            .iter()
+            .filter(|target| **target == WASM_TARGET)
+            .count(),
+        1
+    );
+    let cpus: Vec<&str> = MODULE_TARGETS
+        .iter()
+        .map(|target| trust_runtime::native::triple(*target))
+        .collect();
+    assert_eq!(cpus.len(), 5);
+    assert!(
+        !cpus.contains(&WASM_TARGET),
+        "WebAssembly took a CPU's triple"
+    );
+    assert!(Target::from_raw(5).is_some() && Target::from_raw(6).is_none());
+}
+
 /// Specification 44 §4.6, end to end: the bundle written from the development toolchain installs
 /// from its file into `toolchains/<version>/` of truST's data folder, whose path the last JSON line
 /// names; `status` names it as installed with this release's version while `TRUST_TOOLCHAIN` is
@@ -291,6 +346,45 @@ fn an_installed_bundle_builds_for_every_module_target() {
             "no image for {target}"
         );
     }
+    // Specification 44 §4.6: the installed bundle carries the WebAssembly target beside the CPU
+    // targets, with its `core` and `compiler_builtins` from rust-std, the program library, its
+    // interface and the crates they link (`libm`, `ryu`), and its `LIBRARY` marker, but no
+    // `trust-plc-mem`, whose memory functions WebAssembly's built-ins hold. The paths name the
+    // installed bundle, not the development folder. Catches a bundle that leaves the target out or
+    // ships an incomplete one.
+    let wasm_std = Path::new(&installed).join("lib/rustlib/wasm32v1-none/lib");
+    let wasm_std_names = names(&wasm_std);
+    for part in ["libcore-", "libcompiler_builtins-"] {
+        assert!(
+            wasm_std_names.iter().any(|name| name.starts_with(part)),
+            "the installed WebAssembly rust-std lacks {part}: {wasm_std_names:?}"
+        );
+    }
+    let wasm_libraries = Path::new(&installed).join("lib/wasm32v1-none");
+    let wasm_names = names(&wasm_libraries);
+    for crate_name in ["trust_plc_abi", "trust_plc_lib", "libm", "ryu"] {
+        let prefix = format!("lib{crate_name}-");
+        assert!(
+            wasm_names.iter().any(|name| name.starts_with(&prefix)),
+            "the installed WebAssembly libraries lack {crate_name}: {wasm_names:?}"
+        );
+    }
+    assert!(
+        wasm_names.iter().any(|name| name == "LIBRARY"),
+        "the installed WebAssembly libraries lack LIBRARY: {wasm_names:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(wasm_libraries.join("LIBRARY"))
+            .expect("the WebAssembly LIBRARY")
+            .trim(),
+        format!("trust-plc-lib {version}")
+    );
+    assert!(
+        !wasm_names
+            .iter()
+            .any(|name| name.starts_with("libtrust_plc_mem-")),
+        "the installed WebAssembly libraries carry trust-plc-mem: {wasm_names:?}"
+    );
     // Specification 48 RU-74, RU-75: with the installed bundle alone, a project with Rust POUs
     // builds for this computer, its cargo in a home of its own in the bundle's folder, which takes
     // the SDK and the crates.io crates it is built from from the bundle: the user's folders hold no
