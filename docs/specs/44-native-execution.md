@@ -252,7 +252,10 @@ their offsets within the declared binding (§5.6). Each tag exposes the public
 wire position, direction and codec. Keep the bounds of contiguous elementary
 arrays. OIP array descriptors have no address or bit. Describe packed Boolean
 elements and the fields of structured elements by their individual IEC names,
-including the declared indices. A four-byte TIME on the wire uses milliseconds
+including the declared indices. Arrays of structures without direct addresses
+also expose their indexed fields. Each field of an input is writable within
+its own declared size. Each field of an output refers to the committed copy
+at its offset in the array. A four-byte TIME on the wire uses milliseconds
 even when its private storage uses eight bytes.
 No pointer, stack frame or kernel context is a tag.
 

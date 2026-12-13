@@ -9,6 +9,85 @@ use trust_runtime::native::Toolchain;
 
 struct Project(PathBuf);
 
+fn structure_array_project() -> Project {
+    Project::new(
+        r"
+TYPE Reading : STRUCT
+    Code : INT;
+    Value : DINT;
+END_STRUCT
+END_TYPE
+PROGRAM ProcessReadings
+VAR_INPUT Requests : ARRAY[1..2] OF Reading; Scale : DINT; END_VAR
+VAR_OUTPUT Replies : ARRAY[1..2] OF Reading; END_VAR
+VAR Scratch : ARRAY[1..2] OF Reading; END_VAR
+Replies[1].Code := Requests[1].Code;
+Replies[2].Value := Requests[2].Value;
+Replies[2].Value := Replies[2].Value / (Scale + 1);
+END_PROGRAM
+CONFIGURATION Plant
+TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM Line WITH Tick : ProcessReadings;
+END_CONFIGURATION",
+    )
+}
+
+/// Every elementary field needs its own direction and byte range. Padding
+/// and unrelated local fields must not become writable with the array.
+#[test]
+fn unlocated_structure_arrays_publish_every_port() {
+    let project = structure_array_project();
+    for adapter in [Adapter::Portable, Adapter::Oip] {
+        let (bytes, desc) = artifacts(&project.build(adapter));
+        for i in [1, 2] {
+            for field in ["Code", "Value"] {
+                let input = tag(&desc, &format!("Line.Requests[{i}].{field}"));
+                let output = tag(&desc, &format!("Line.Replies[{i}].{field}"));
+                assert_eq!(input["dir"], "in");
+                assert_eq!(output["dir"], "out");
+                assert!(input.get("address").is_none());
+                assert!(output.get("address").is_none());
+            }
+        }
+        if adapter == Adapter::Portable {
+            let mut line = Controller::load(&bytes, &desc).unwrap();
+            let code = offset(&desc, "Line.Requests[1].Code");
+            let value = offset(&desc, "Line.Requests[2].Value");
+            assert_eq!(value - code, 12);
+            assert!(line.write(code, &[0; 3]).is_err());
+            assert!(line
+                .write(offset(&desc, "Line.Scratch[1].Code"), &[1])
+                .is_err());
+            assert!(line
+                .write(offset(&desc, "Line.Replies[2].Value"), &[1])
+                .is_err());
+            line.write(code, &17_i16.to_le_bytes()).unwrap();
+            line.write(value, &70_000_i32.to_le_bytes()).unwrap();
+            line.cycle(0, &[0]).unwrap();
+            assert_eq!(line.memory()[offset(&desc, "Line.Replies[1].Code")], 17);
+            let last = offset(&desc, "Line.Replies[2].Value");
+            assert_eq!(line.memory()[last..last + 4], 70_000_i32.to_le_bytes());
+        }
+    }
+}
+
+/// Looking up only the start of the committed array exposes the last
+/// member's pending write when the following division faults.
+#[test]
+fn unlocated_structure_array_keeps_the_last_commit() {
+    let (bytes, desc) = artifacts(&structure_array_project().build(Adapter::Portable));
+    let mut line = Controller::load(&bytes, &desc).unwrap();
+    let input = offset(&desc, "Line.Requests[2].Value");
+    let output = offset(&desc, "Line.Replies[2].Value");
+    line.write(input, &700_i32.to_le_bytes()).unwrap();
+    line.cycle(0, &[0]).unwrap();
+    line.write(input, &900_i32.to_le_bytes()).unwrap();
+    line.write(offset(&desc, "Line.Scale"), &(-1_i32).to_le_bytes())
+        .unwrap();
+    assert!(line.cycle(10_000_000, &[0]).is_err());
+    assert_eq!(line.memory()[output..output + 4], 700_i32.to_le_bytes());
+}
+
 /// A TIME is eight bytes in the program but four on the wire. The INT after
 /// it must use the wire address and a failed scan must leave both outputs alone.
 #[test]

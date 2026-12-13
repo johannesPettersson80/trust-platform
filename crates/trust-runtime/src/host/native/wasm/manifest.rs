@@ -145,8 +145,8 @@ struct Tag<'a> {
 }
 
 // OIP arrays cannot carry a bit number. A packed array needs one tag per
-// bit. A structure array also needs the wire address of each field, so walk
-// the typed layout to find its bindings in IEC index order.
+// bit. Walk structured arrays in IEC index order. Each field uses its own
+// binding when located and its declared position within the array otherwise.
 fn indexed_fields(
     model: &Model<'_>,
     tag: Tag<'_>,
@@ -310,8 +310,9 @@ pub(super) fn describe(
             flags: symbol.flags,
         };
         if let Kind::Array { elem, .. } = model.types.info(tag.ty).kind
-            && let Some((_, binding)) = storage.binding_at(tag.offset)
-            && (binding.width == 0
+            && (storage
+                .binding_at(tag.offset)
+                .is_some_and(|(_, binding)| binding.width == 0)
                 || matches!(
                     model.types.info(elem).kind,
                     Kind::Struct { .. } | Kind::Array { .. }

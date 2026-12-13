@@ -156,7 +156,11 @@ impl Storage {
     }
 
     pub fn public_output(&self, position: u32) -> Option<u32> {
-        self.outputs.get(&position).map(|&(public, _)| public)
+        // A structured array has one committed region and many field tags.
+        // Preserve the typed stride and any padding between fields.
+        let (&start, &(public, bytes)) = self.outputs.range(..=position).next_back()?;
+        let offset = position - start;
+        (offset < bytes).then_some(public + offset)
     }
 
     pub fn binding_at(&self, position: u32) -> Option<(usize, &Binding)> {
