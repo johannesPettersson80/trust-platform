@@ -409,6 +409,78 @@ fn every_node_carries_the_panels_hover_rows_and_role_words() {
 }
 
 #[test]
+fn each_connection_is_titled_with_its_protocols_product_name() {
+    // Specification 25 §5.13 and §5.15: a connection's node is titled with its protocol's product
+    // name, as the panel words it: a socket block of the program is a `TCP client` or a `TCP
+    // server`, a Rust service a `Rust service`, a Modbus TCP connection `Modbus TCP`, and a
+    // protocol without a product name reads with spaces for its underscores. A wrong
+    // implementation leaves the title to the canvas, whose own table names neither socket blocks
+    // nor services (`tcp`, `tcp server`, `service`).
+    let fleet = running_fleet(report(
+        &[
+            endpoint(
+                "endpoint:RESOURCE:tcp:Main.Scale",
+                "tcp",
+                "Main.Scale",
+                "connected",
+                "10.0.0.9:4001, open 3 s, 12 B in, 4 B out",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:tcp_server:Main.Hmi",
+                "tcp_server",
+                "Main.Hmi",
+                "connecting",
+                "every interface, port 2000",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:service:recipes",
+                "service",
+                "recipes",
+                "connected",
+                "last heartbeat 0.4 s ago, every 0.5 s",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:modbus_tcp:0",
+                "modbus_tcp",
+                "Press line",
+                "connected",
+                "Up.",
+            ),
+            endpoint(
+                "endpoint:RESOURCE:field_bus:0",
+                "field_bus",
+                "Line bus",
+                "connected",
+                "Up.",
+            ),
+        ],
+        &json!([]),
+        &json!([]),
+    ));
+    let line = runtime(&fleet, "line");
+    let titles: Vec<(&str, &str)> = [
+        "Main.Scale",
+        "Main.Hmi",
+        "recipes",
+        "Press line",
+        "Line bus",
+    ]
+    .into_iter()
+    .map(|name| (name, connection(line, name).protocol_name.as_str()))
+    .collect();
+    assert_eq!(
+        titles,
+        [
+            ("Main.Scale", "TCP client"),
+            ("Main.Hmi", "TCP server"),
+            ("recipes", "Rust service"),
+            ("Press line", "Modbus TCP"),
+            ("Line bus", "field bus"),
+        ]
+    );
+}
+
+#[test]
 fn a_link_points_its_arrow_by_its_direction() {
     // Specification 25 §5.7: the arrow points at the counterpart for `outbound` traffic, at the
     // runtime's end for `inbound` traffic, and a link of another direction, such as

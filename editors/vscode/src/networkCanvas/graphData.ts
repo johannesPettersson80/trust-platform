@@ -63,6 +63,7 @@ function mapRuntime(rt: CanvasFleetRuntime): NCRuntime {
       id: ep.id,
       kind: ep.kind,
       protocol: ep.protocol,
+      protocolName: ep.protocolName,
       name: ep.name,
       role: ep.role,
       health: ep.health,

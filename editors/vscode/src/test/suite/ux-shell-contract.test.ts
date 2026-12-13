@@ -2219,6 +2219,12 @@ suite("Phase 7 — Devices & Connections (shared run-target + naming)", () => {
       assert.ok(!nodes.includes(copy), `the nodes keep no copy of the server's words: found ${copy}`);
     }
     assert.ok(nodes.includes("{d.roleWord ?? \"\"}") && nodes.includes("rows={serverRows(d.hover)}"), "the bands and hover cards draw the server's words");
+    // A connection's tile is titled with the server's product name of its protocol (the Rust test
+    // `each_connection_is_titled_with_its_protocols_product_name`), not the canvas's own table.
+    assert.ok(
+      nodes.includes('{d.kind === "plant" ? d.name : d.protocolName}') && !nodes.includes("protocolName(d.protocol)"),
+      "a connection's tile draws the server's product name of its protocol"
+    );
     assert.ok(!src.includes("function roleCap") && src.includes("str(d.roleCaption)"), "the inspector's kind takes the server's role caption");
     assert.ok(
       nodes.includes('label={d.stateWord ?? ""}') && !nodes.includes("healthStatusLabel(String(d.lifecycleState"),
