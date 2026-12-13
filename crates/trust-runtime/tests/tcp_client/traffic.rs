@@ -13,7 +13,8 @@ use trust_runtime_core::sockets::client::Ends;
 use trust_runtime_core::sockets::history::Kind;
 use trust_runtime_core::sockets::traffic::{Content, Direction, Piece};
 
-use super::runtime_process::ExampleRuntime;
+use super::pcapng::{self, ACK, FIN, PSH, SYN};
+use super::runtime_process::{ExampleRuntime, Runtime};
 use super::{echo, entry, Plc, Server};
 
 /// The kept traffic of the test program's client, oldest first, read part by part.
@@ -163,7 +164,8 @@ END_PROGRAM
 
 /// Catches a runtime that does not keep its blocks' traffic where `comm.traffic` reads it, that
 /// drops it when the program stops, or a stop that does not add the connection's `closed` after
-/// its last bytes (§8 item 3), and `ctl traffic` lines in another form: the client of the program
+/// its last bytes (§8 item 3), `ctl traffic` lines in another form, and a capture that does not
+/// hold the connection as it went ([`capture_holds_the_connection`]): the client of the program
 /// instance `P1` sends `ABCD` to the echo server, receives it back, and the program stops.
 #[test]
 fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
@@ -206,4 +208,117 @@ fn the_running_runtime_keeps_the_traffic_after_the_program_stops() {
             "a UTC time with microseconds: {line}"
         );
     }
+    capture_holds_the_connection(&runtime, server.port);
+}
+
+/// Catches a capture that `ctl traffic --pcapng` saves otherwise than the connection went (§8
+/// item 3): its opening from the client's own end with the event as the first packet's comment,
+/// `ABCD` out from sequence number 1, the echo in acknowledging the bytes sent, numbers that do
+/// not count each byte once, the stop's FIN from the client's end after every byte with the event
+/// as its comment, packets between other ends, times in another unit than microseconds, or a file
+/// of another length than `ctl` reports.
+fn capture_holds_the_connection(runtime: &Runtime, port: u16) {
+    let file = runtime.project().join("tcp-client.pcapng");
+    let path = file.to_str().expect("a path in UTF-8");
+    let saved = runtime.ctl_ok(&["traffic", "tcp:P1.c", "--pcapng", path]);
+    let bytes = std::fs::read(&file).expect("the saved capture");
+    assert_eq!(
+        saved.trim(),
+        format!(
+            "saved the traffic of tcp:P1.c to {path}, {} bytes",
+            bytes.len()
+        )
+    );
+    let capture = pcapng::read(&bytes);
+    assert_eq!(
+        (capture.link_type, capture.interface.as_str()),
+        (101, "tcp:P1.c"),
+        "raw IPv4 on an interface named after the link"
+    );
+    assert!(
+        capture.comments.is_empty(),
+        "each event shows its packets, so none waits for the section header: {:?}",
+        capture.comments
+    );
+    let packets = &capture.packets;
+    let server = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let client = packets[0].source;
+    assert_eq!(*client.ip(), Ipv4Addr::LOCALHOST);
+    let opening: Vec<_> = packets[..3]
+        .iter()
+        .map(|packet| {
+            (
+                packet.flags,
+                packet.source,
+                packet.seq,
+                packet.ack,
+                packet.inbound,
+            )
+        })
+        .collect();
+    assert_eq!(
+        opening,
+        [
+            (SYN, client, 0, 0, false),
+            (SYN | ACK, server, 0, 1, true),
+            (ACK, client, 1, 1, false),
+        ],
+        "the handshake, the client first"
+    );
+    assert!(
+        packets[0].comments[0].contains(r#""event":"connected""#),
+        "the opening's event: {:?}",
+        packets[0].comments
+    );
+    let (mut sent, mut received) = (0, 0);
+    let (last, exchanged) = packets[3..].split_last().expect("the close");
+    for packet in exchanged {
+        let from_client = packet.source == client;
+        assert_eq!(packet.flags, PSH | ACK, "{packet:?}");
+        assert_eq!(
+            (packet.destination, packet.inbound),
+            if from_client {
+                (server, false)
+            } else {
+                (client, true)
+            },
+            "{packet:?}"
+        );
+        let (own, other) = if from_client {
+            (&mut sent, received)
+        } else {
+            (&mut received, sent)
+        };
+        assert_eq!(
+            (packet.seq, packet.ack),
+            (1 + *own, 1 + other),
+            "{packet:?}"
+        );
+        if *own == 0 {
+            assert_eq!(packet.data, b"ABCD", "the first bytes each way: {packet:?}");
+        }
+        *own += u32::try_from(packet.data.len()).expect("a packet's length");
+    }
+    assert!(
+        sent >= 4 && received >= 4,
+        "the echo, both ways: {sent} {received}"
+    );
+    assert_eq!(
+        (last.flags, last.source, last.seq, last.ack),
+        (FIN | ACK, client, 1 + sent, 1 + received),
+        "the stop's FIN from the client after every byte"
+    );
+    assert!(
+        last.comments[0].contains(r#""event":"closed""#),
+        "the close's event: {:?}",
+        last.comments
+    );
+    // 2026-01-01 and 2100-01-01 in microseconds since 1970: 20,454 and 47,482 days.
+    let this_century = 1_767_225_600_000_000..4_102_444_800_000_000;
+    assert!(
+        packets
+            .iter()
+            .all(|packet| this_century.contains(&packet.time_us)),
+        "each time in microseconds since 1970: {packets:?}"
+    );
 }

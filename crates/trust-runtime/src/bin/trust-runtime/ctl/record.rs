@@ -189,7 +189,7 @@ fn default_file(prefix: &str, utc_secs: i64) -> PathBuf {
 }
 
 /// The UTC time now, in whole seconds from 1970.
-fn now_utc_secs() -> i64 {
+pub(super) fn now_utc_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

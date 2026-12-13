@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smol_str::SmolStr;
 use trust_runtime_core::sockets::client::Event;
 use trust_runtime_core::sockets::history::Record;
-use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Traffic};
+use trust_runtime_core::sockets::traffic::{Bytes, Limits, Part, Piece, Traffic};
 
 /// The traffic of the program's socket blocks, shared by the scan, which keeps it, and the control
 /// requests, which read it.
@@ -51,6 +51,9 @@ struct Store {
     links: FxHashMap<SmolStr, Traffic>,
     /// The number of the last piece kept, from one count for every block (§8 item 3).
     last: u64,
+    /// The latest capture of a block's traffic as a pcapng file, with its id: the runtime keeps its
+    /// latest capture only (§8 item 3).
+    capture: Option<(u64, Vec<u8>)>,
 }
 
 impl TrafficStore {
@@ -68,11 +71,49 @@ impl TrafficStore {
             .map(|traffic| traffic.part(after))
     }
 
+    /// Every piece of the traffic of the block whose link is `link`, oldest first; none when no
+    /// block has that link (`comm.traffic` with `"format": "pcapng"`).
+    #[must_use]
+    pub fn pieces(&self, link: &str) -> Option<Vec<Piece>> {
+        self.lock()
+            .links
+            .get(link)
+            .map(|traffic| traffic.pieces().cloned().collect())
+    }
+
+    /// Keeps `file` as the latest capture, in place of the one before, and gives its id: one more
+    /// than the id of the capture before, from 1.
+    pub fn keep_capture(&self, file: Vec<u8>) -> u64 {
+        let mut store = self.lock();
+        let id = store.capture.as_ref().map_or(0, |(id, _)| *id) + 1;
+        store.capture = Some((id, file));
+        id
+    }
+
+    /// The length of the file of the capture `capture`, while it is the latest.
+    #[must_use]
+    pub fn capture_bytes(&self, capture: u64) -> Option<usize> {
+        let store = self.lock();
+        let (id, file) = store.capture.as_ref()?;
+        (*id == capture).then_some(file.len())
+    }
+
+    /// Copies the bytes of the file of the capture `capture` from `offset` into `out`, as many as
+    /// `out` holds, and gives how many it copied, while it is the latest capture.
+    pub fn capture_part(&self, capture: u64, offset: usize, out: &mut [u8]) -> Option<usize> {
+        let store = self.lock();
+        let (id, file) = store.capture.as_ref()?;
+        let rest = file.get(offset..).filter(|_| *id == capture)?;
+        let count = rest.len().min(out.len());
+        out[..count].copy_from_slice(&rest[..count]);
+        Some(count)
+    }
+
     /// Adds `kept` to the traffic of the block whose link is `link`, in its order, numbering the
     /// pieces from the store's count.
     pub(super) fn keep(&self, link: &str, kept: Vec<Kept>) {
         let mut store = self.lock();
-        let Store { links, last } = &mut *store;
+        let Store { links, last, .. } = &mut *store;
         let traffic = links
             .entry(SmolStr::new(link))
             .or_insert_with(|| Traffic::new(Limits::COMPUTER));

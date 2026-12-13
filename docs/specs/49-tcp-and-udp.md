@@ -550,7 +550,8 @@ to trace a block's communication in the runtime, always, for every block, on eve
    - With `"format": "pcapng"`, it takes the traffic kept at that moment as a pcapng file and
      answers `{"capture": <id>, "bytes": L, "sha256": "..."}`. `{"capture": <id>, "offset": o}`
      answers the file's bytes in parts, as `trace.read` answers a trace's. The runtime keeps its
-     latest capture only.
+     latest capture only, and refuses a part of one before it: `no capture <id>: the runtime keeps
+     its latest capture only`.
      - The runtime sees bytes, not the network's packets, so the file is rebuilt from the pieces.
        Each piece becomes a packet of the block's protocol, a TCP segment or a UDP datagram,
        between the two ends of the connection it went on: the block's address and port and its
@@ -578,12 +579,13 @@ to trace a block's communication in the runtime, always, for every block, on eve
        Any other event, such as a name that does not resolve or a peer that fell silent, is a
        comment on the next packet, or on the file's section header when none follows.
      - The runtime writes the file; Devices & Connections only saves it.
-   - `trust-runtime ctl traffic <link> [--pcapng <file>]` prints the list, a piece per line: its
-     number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its bytes
-     in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its number, its
-     time and its members. With `--pcapng`, it reads the capture part by part, checks each part's CRC-32 and the file's
-     SHA-256, and writes the file. The file is by default `traffic-<UTC date and time>.pcapng`,
-     named as `trust-runtime ctl record` names a trace (specification 11).
+   - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
+     its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
+     bytes in hexadecimal and as text, a byte outside printable ASCII as `.`; an event as its
+     number, its time and its members. With `--pcapng`, it takes a capture, reads it part by part,
+     checks each part's CRC-32 and the file's SHA-256, and writes the file. The file is by default
+     `traffic-<UTC date and time>.pcapng`, named as `trust-runtime ctl record` names a trace
+     (specification 11).
    - Who sees the bytes:
      - The traffic may hold passwords that a protocol sends. So only the Engineer role reads it,
        and the runtime keeps it in memory only.
@@ -806,6 +808,8 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
        bytes each way, and the events' packets and comments (§8 item 3);
+     - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
+       length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
    - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
      and makes no test connection to an address the list does not allow (§8 item 4);
    - **Build:** the build warns about a literal host that `[runtime.sockets]` does not allow, and

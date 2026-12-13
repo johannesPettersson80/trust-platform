@@ -112,7 +112,10 @@ fn blocks(file: &[u8]) -> Vec<Block> {
     let mut at = 0;
     while at < file.len() {
         let total = length(le32(file, at + 4));
-        assert!(total.is_multiple_of(4) && total >= 12, "a block of {total} bytes");
+        assert!(
+            total.is_multiple_of(4) && total >= 12,
+            "a block of {total} bytes"
+        );
         assert_eq!(
             length(le32(file, at + total - 4)),
             total,
