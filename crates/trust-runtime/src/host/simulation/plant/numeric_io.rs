@@ -104,7 +104,8 @@ pub(super) fn encode_numeric(
     }
 }
 
-/// A program variable's numeric value (Specification 46 §13.1).
+/// A program variable's numeric value (Specification 46 §13.1): an integer, a bit string, read
+/// unsigned as the address form reads it, a `REAL` or an `LREAL`.
 pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {
     let number = match value {
         Value::Real(value) => f64::from(*value),
@@ -117,6 +118,10 @@ pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {
         Value::UInt(value) => f64::from(*value),
         Value::UDInt(value) => f64::from(*value),
         Value::ULInt(value) => exact_u64(*value)?,
+        Value::Byte(value) => f64::from(*value),
+        Value::Word(value) => f64::from(*value),
+        Value::DWord(value) => f64::from(*value),
+        Value::LWord(value) => exact_u64(*value)?,
         _ => return Err(RuntimeError::TypeMismatch),
     };
     if number.is_finite() {
@@ -127,7 +132,7 @@ pub(super) fn decode_storage(value: &Value) -> Result<f64, RuntimeError> {
 }
 
 /// `value` in the type of the program variable currently holding `current`, by the checked conversion rules
-/// (Specification 46 §13.2).
+/// (Specification 46 §13.2); a bit string takes it unsigned, as the address form writes it.
 pub(super) fn encode_storage(current: &Value, value: f64) -> Result<Value, RuntimeError> {
     if !value.is_finite() {
         return Err(RuntimeError::Overflow);
@@ -155,6 +160,10 @@ pub(super) fn encode_storage(current: &Value, value: f64) -> Result<Value, Runti
         Value::UInt(_) => Value::UInt(unsigned(value, 65_536.0)? as u16),
         Value::UDInt(_) => Value::UDInt(unsigned(value, 4_294_967_296.0)? as u32),
         Value::ULInt(_) => Value::ULInt(unsigned(value, 18_446_744_073_709_551_616.0)? as u64),
+        Value::Byte(_) => Value::Byte(unsigned(value, 256.0)? as u8),
+        Value::Word(_) => Value::Word(unsigned(value, 65_536.0)? as u16),
+        Value::DWord(_) => Value::DWord(unsigned(value, 4_294_967_296.0)? as u32),
+        Value::LWord(_) => Value::LWord(unsigned(value, 18_446_744_073_709_551_616.0)? as u64),
         _ => return Err(RuntimeError::TypeMismatch),
     })
 }
