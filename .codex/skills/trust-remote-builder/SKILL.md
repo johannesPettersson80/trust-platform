@@ -52,11 +52,15 @@ this skill does not authorize intermediate checks or retries.
   ```
 
   - It syncs the worktree to `~/projects/check/<worktree>` on the builder. It then runs
-    `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` and
-    `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`, plus CI's two register gates (the
-    external unsafe register and the architecture doctor's full map, with the git stand-in), using
-    the target
-    `cargo-targets/check-<worktree>` on the volume. It never touches a batch's copy or target.
+    `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+    `cargo clean --doc` and `cargo doc --no-deps` with `RUSTDOCFLAGS="-D warnings"`, plus CI's two
+    register gates (the external unsafe register and the architecture doctor's full map, with the
+    git stand-in), using the target `cargo-targets/check-<worktree>` on the volume. It never
+    touches a batch's copy or target.
+  - Rustdoc merges the target's shared search index on every run, so a doc folder that many checks
+    have grown makes rustdoc run out of memory. A compile check of your own that runs rustdoc
+    empties `<target>/doc` first with `cargo clean --doc`; its output is never evidence. A rustdoc
+    log that ends in signal 9 (SIGKILL) points at the doc folder before the builder's load.
   - `CHIPS=1` also runs CI's portable lane for both chip targets: `trust-runtime-core` without
     default features, plus the board adapter, `trust-board-fixture` and `trust-runtime-services`.
     Run it for every change to those crates, and `CHIPS=fw-<chip>` for a change to that chip's
