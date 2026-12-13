@@ -167,9 +167,9 @@ the suggestions at any place:
   `"router"` for `role` in `[runtime.mesh]`; `true` and `false`; and its default, which is marked and selected first,
   such as `"0.0.0.0:5200"` for the mesh's `listen`.
 
-While `runtime.toml`, `io.toml`, `ads.toml` or `opcua_client.toml` is open, VS Code shows what the runtime refuses in
-it as an error, in the runtime's own words, in the file and in Problems, and updates it as you type. It is the check
-that Compile makes of the file, so the error goes when the file passes it:
+While `runtime.toml`, `io.toml`, `simulation.toml`, `ads.toml` or `opcua_client.toml` is open, VS Code shows what the
+runtime refuses in it as an error, in the runtime's own words, in the file and in Problems, and updates it as you type.
+It is the check that Compile makes of the file, so the error goes when the file passes it:
 
 - a text that is not TOML, such as one without its closing `"`, is marked where TOML's reading stops;
 - a setting that the file does not take, such as a misspelt one, is marked on its name, and a value of the wrong kind,
@@ -177,7 +177,10 @@ that Compile makes of the file, so the error goes when the file passes it:
 - a setting that a section leaves out is marked on the section's heading;
 - a value that the runtime refuses is marked on the setting that the message names: `cycle_interval_ms = 0` shows
   `resource.cycle_interval_ms must be >= 1` on `cycle_interval_ms`, and an empty name of the second driver in `io.toml`
-  shows `io.drivers[1].name must not be empty` on that driver's `name`, as the runtime counts the drivers from 0.
+  shows `io.drivers[1].name must not be empty` on that driver's `name`, as the runtime counts the drivers from 0;
+- a text in a list that the runtime refuses is marked on that text: a plant's `command_sources = ["Main.Levels[1]"]`
+  in `simulation.toml` shows `plant command is neither an address nor a program variable: 'Main.Levels[1]'` on
+  `"Main.Levels[1]"`, because a plant reads a variable without an array element.
 
 One error shows at a time, the first that the runtime finds; once you fix it, the next one, if there is one, shows. The
 error goes when the file closes. A check that needs more than the file, such as whether the program declares the

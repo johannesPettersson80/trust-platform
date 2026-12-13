@@ -14,6 +14,7 @@ use super::{
     SimulationConfig, SimulationDisturbance, SimulationDisturbanceKind,
 };
 use crate::config::choices::one_of;
+use crate::config::Refused;
 use crate::error::RuntimeError;
 use crate::io::{IoAddress, IoSize};
 use crate::memory::IoArea;
@@ -30,10 +31,20 @@ pub fn simulation_toml_schema() -> serde_json::Value {
 /// The simulation configuration of the `simulation.toml` text `text`, read from `source`, which
 /// names the file in an error.
 pub(super) fn read(text: &str, source: &str) -> Result<SimulationConfig, RuntimeError> {
-    let raw: SimulationToml = toml::from_str(text).map_err(|err| {
-        RuntimeError::InvalidConfig(format!("{source}: invalid simulation config: {err}").into())
-    })?;
-    raw.into_config()
+    read_simulation_toml(text).map_err(|refused| match refused {
+        Refused::Toml(err) => RuntimeError::InvalidConfig(
+            format!("{source}: invalid simulation config: {err}").into(),
+        ),
+        Refused::Settings(error) => error,
+    })
+}
+
+/// The simulation configuration of the `simulation.toml` text `text`: TOML's refusal of the text,
+/// with the bytes that it names, else the runtime's refusal of a setting's value (specification
+/// 14 §6.6.12).
+pub(crate) fn read_simulation_toml(text: &str) -> Result<SimulationConfig, Refused> {
+    let raw: SimulationToml = toml::from_str(text).map_err(Refused::Toml)?;
+    raw.into_config().map_err(Refused::Settings)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -92,9 +103,13 @@ struct SimulationSection {
     plant_trace_capacity: Option<usize>,
 }
 
-/// A whole number, or the text `"random"`.
+/// A whole number, or the text `"random"`. A value of neither kind, such as `-1`, is refused in the
+/// words of another text's refusal, rather than serde's, which name this type.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "simulation.seed must be an integer from 0 to 18446744073709551615 or 'random'"
+)]
 enum SeedSelection {
     Integer(u64),
     Name(String),
@@ -115,7 +130,11 @@ impl SeedSelection {
                 Ok(u64::from_le_bytes(bytes))
             }
             Self::Name(name) => Err(RuntimeError::InvalidConfig(
-                format!("simulation.seed must be an integer or 'random', got '{name}'").into(),
+                format!(
+                    "simulation.seed must be an integer from 0 to 18446744073709551615 or \
+                     'random', got '{name}'"
+                )
+                .into(),
             )),
         }
     }

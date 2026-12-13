@@ -401,3 +401,71 @@ END_PROGRAM
         "{error}"
     );
 }
+
+/// Specification 03 §8 and IEC 61131-3 §6.5.2.2: only a `VAR_GLOBAL` section declares a global, so
+/// a program's own `VAR CONSTANT` and `VAR_STAT CONSTANT` are local to the program beside global
+/// constants of the same names, and the program's code reads its own (specification 03 §7: local
+/// names take precedence). A function block that declares neither reads the globals through
+/// `VAR_EXTERNAL CONSTANT`. Expected values from the declarations: `Main`'s own `Default` is 1 and
+/// its own `Limit` 3; the globals are 2 and 4, which `Reader` passes on. Catches a program's own
+/// constant taken for a global, which refused the build with 'duplicate global declaration'
+/// (checklist G678), and a program that reads the global of its own constant's name.
+#[test]
+fn a_programs_own_constant_is_local_to_the_program() {
+    let globals = r#"
+VAR_GLOBAL CONSTANT
+    Default : INT := 2;
+    Limit : INT := 4;
+END_VAR
+"#;
+    let program = r#"
+FUNCTION_BLOCK Reader
+VAR_EXTERNAL CONSTANT
+    Default : INT;
+    Limit : INT;
+END_VAR
+VAR_OUTPUT
+    default_seen : INT;
+    limit_seen : INT;
+END_VAR
+default_seen := Default;
+limit_seen := Limit;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR CONSTANT
+    Default : INT := 1;
+END_VAR
+VAR_STAT CONSTANT
+    Limit : INT := 3;
+END_VAR
+VAR
+    reader : Reader;
+    own_default : INT;
+    own_limit : INT;
+    global_default : INT;
+    global_limit : INT;
+END_VAR
+reader();
+own_default := Default;
+own_limit := Limit;
+global_default := reader.default_seen;
+global_limit := reader.limit_seen;
+END_PROGRAM
+"#;
+    let mut harness = TestHarness::from_sources(&[globals, program]).expect("compile runtime");
+    let cycle = harness.cycle();
+    assert!(
+        cycle.errors.is_empty(),
+        "runtime execution failed: {:?}",
+        cycle.errors
+    );
+    for (name, expected) in [
+        ("own_default", 1i16),
+        ("own_limit", 3),
+        ("global_default", 2),
+        ("global_limit", 4),
+    ] {
+        harness.assert_eq(name, expected);
+    }
+}

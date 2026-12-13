@@ -78,6 +78,15 @@ pub fn opcua_client_toml_refusal(text: &str) -> Option<ConfigRefusal> {
         .map(ConfigRefusal::from)
 }
 
+/// The runtime's first refusal of `text`, a `simulation.toml`, as the simulation reads the file
+/// when it starts; `None` where it takes the text.
+#[must_use]
+pub fn simulation_toml_refusal(text: &str) -> Option<ConfigRefusal> {
+    crate::simulation::read_simulation_toml(text)
+        .err()
+        .map(ConfigRefusal::from)
+}
+
 #[cfg(test)]
 #[path = "refusal_tests.rs"]
 mod tests;
