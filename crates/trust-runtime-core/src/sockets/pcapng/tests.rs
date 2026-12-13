@@ -604,6 +604,69 @@ fn an_end_that_no_packet_shows_is_a_comment_on_the_section_header_when_none_foll
     assert_eq!(section.comments, ["closed 10.0.0.5:502"]);
 }
 
+/// Catches a record that counts repeated events shown as packets: it comes when the link's wait
+/// ends, after the bytes of the connection it counts, so its handshake would number that
+/// connection anew from 0 and give its next bytes numbers its first bytes had. A client connects
+/// and closes, then connects again within the minute, which its link counts: the second
+/// connection's bytes are numbered from 1 each way, as its opening is not in the traffic, and the
+/// counted opening, which comes after its first bytes, is a comment on its next segment.
+#[test]
+fn a_counted_opening_is_a_comment_and_its_connection_is_numbered_on() {
+    let second = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 50_313);
+    let again = Ends {
+        local: Some(second),
+        peer: PEER,
+    };
+    let counted = Record {
+        repeats: Some(1),
+        ..record(Kind::Connected, Some(second), "10.0.0.5:502", None)
+    };
+    let pieces = [
+        event(
+            1,
+            1,
+            record(Kind::Connected, Some(RUNTIME), "10.0.0.5:502", None),
+        ),
+        event(
+            2,
+            2,
+            record(Kind::Closed, Some(RUNTIME), "10.0.0.5:502", None),
+        ),
+        bytes(3, 3, Direction::Out, again, &[1, 2]),
+        bytes(4, 4, Direction::In, again, &[3, 4, 5]),
+        event(5, 5, counted),
+        bytes(6, 6, Direction::Out, again, &[6]),
+    ];
+    assert_eq!(
+        packets(CLIENT, &pieces),
+        [
+            expect(1, OUT, UP, "SYN", (0, 0)).noted("connected 10.0.0.5:502"),
+            expect(1, IN, DOWN, "SYN ACK", (0, 1)),
+            expect(1, OUT, UP, "ACK", (1, 1)),
+            expect(2, OUT, UP, "FIN ACK", (1, 1)).noted("closed 10.0.0.5:502"),
+            expect(3, OUT, (second, PEER), "PSH ACK", (1, 1)).carrying(&[1, 2]),
+            expect(4, IN, (PEER, second), "PSH ACK", (1, 3)).carrying(&[3, 4, 5]),
+            expect(6, OUT, (second, PEER), "PSH ACK", (3, 4))
+                .carrying(&[6])
+                .noted("connected 10.0.0.5:502"),
+        ]
+    );
+}
+
+/// Catches a record that counts repeated attempts shown as packets: the refused attempts it
+/// counts came during the link's wait, before it, so a SYN and an RST in its place would stand for
+/// none of them. It is a comment, here on the section header, as no packet follows.
+#[test]
+fn counted_refused_attempts_are_a_comment_and_show_no_packet() {
+    let counted = Record {
+        repeats: Some(5),
+        ..record(Kind::Failed, None, "10.0.0.5:502", Some(Cause::Refused))
+    };
+    let (section, _, packets) = read(&file(CLIENT, &[event(1, 1, counted)]));
+    assert_eq!(packets, Vec::<Packet>::new());
+    assert_eq!(section.comments, ["failed 10.0.0.5:502"]);
+}
+
 /// Catches two connections numbered as one, or bytes whose opening was displaced numbered from
 /// anything but 1 each way, as after a handshake.
 #[test]

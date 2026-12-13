@@ -584,7 +584,11 @@ to trace a block's communication in the runtime, always, for every block, on eve
        - a client that a server turned away (§5 item 1): its opening and the server's FIN.
 
        Any other event, such as a name that does not resolve or a peer that fell silent, is a
-       comment on the next packet, or on the file's section header when none follows.
+       comment on the next packet, or on the file's section header when none follows. So is a
+       record that counts repeated events (`repeats`, item 2), of any kind. It comes when the
+       link's wait ends, after the events it counts and their bytes, so packets for it would be
+       out of place, and an opening would number anew a connection whose bytes the file has
+       already numbered.
      - The runtime writes the file; Devices & Connections only saves it.
    - `trust-runtime ctl traffic <link> [--pcapng [<file>]]` prints the list, a piece per line:
      its number, its time in UTC with microseconds, its cycle, `in` or `out`, its length, and its
@@ -819,7 +823,9 @@ RU-59, "Memory"). On a computer, that is a cycle whose changes pass 64 KiB.
        scan takes them or closes the block (§8 item 3);
      - the pcapng file is read back by a reader the test writes from the pcapng specification. It
        holds the packets with the block's addresses and ports, the sequence numbers counting the
-       bytes each way, and the events' packets and comments (§8 item 3);
+       bytes each way, and the events' packets and comments. A record that counts repeated events
+       is a comment alone, and the connection whose opening it counts keeps its numbers (§8 item
+       3);
      - a capture's parts follow on from offset 0 with their CRC-32 and add up to the file of its
        length and SHA-256, and a new capture takes the place of the one before (§8 item 3);
    - **Diagnosis:** it names a refusal, a missing answer and a missing entry at the right step,
