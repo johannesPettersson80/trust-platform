@@ -56,9 +56,10 @@ pub(crate) fn config_pattern_diagnostics(
         .iter()
         .zip(matched)
         .filter_map(|(pattern, matched)| {
+            let bytes = pattern.bytes.as_ref()?;
             let matched = matched?;
             matched.names.is_empty().then(|| Diagnostic {
-                range: config_documents::range_of(&lines, &pattern.bytes),
+                range: config_documents::range_of(&lines, bytes),
                 severity: Some(DiagnosticSeverity::WARNING),
                 code: Some(NumberOrString::String(CODE.to_owned())),
                 source: Some("truST".to_owned()),
@@ -92,9 +93,10 @@ pub(crate) fn config_pattern_hover(
 
 /// What each pattern of `patterns` matches, in their order, in the program that the server
 /// analyses for the project of the document `uri`; `None` where it analyses none. A pattern's is
-/// `None` where its matches are not told: an empty text, a text that is no glob pattern, which the
-/// runtime refuses (§12.3), a text that holds a `%`, which only a directly represented variable's
-/// name does, and a pattern of `writable` where a pattern of `expose` is no glob pattern.
+/// `None` where its matches are not told: a text that the file does not write plain, which the
+/// editor does not place, an empty text, a text that is no glob pattern, which the runtime refuses
+/// (§12.3), a text that holds a `%`, which only a directly represented variable's name does, and a
+/// pattern of `writable` where a pattern of `expose` is no glob pattern.
 fn matches(
     state: &ServerState,
     uri: &Url,
@@ -128,7 +130,8 @@ fn matches(
             .patterns
             .iter()
             .map(|pattern| {
-                if pattern.text.is_empty() || pattern.text.contains('%') {
+                if pattern.bytes.is_none() || pattern.text.is_empty() || pattern.text.contains('%')
+                {
                     return None;
                 }
                 match pattern.list {
