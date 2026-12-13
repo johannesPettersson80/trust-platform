@@ -4,7 +4,7 @@
 //! its link's alarm after the link's delay, and finds the scale again by itself. Without its
 //! `connect` entry, the station is refused with the entry to add.
 
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -113,9 +113,12 @@ fn scale_listens(runtime: &runtime_process::Runtime, port: u16) -> Result<(), Ta
     Ok(())
 }
 
-/// The events of the link `link` that `ctl events` lists, the oldest first.
+/// The events of the link `link` among all that the event store holds (its 1,000, which `ctl
+/// events` gives at most), the oldest first. The runtime's other events come between the link's,
+/// such as a task's overruns on a slow computer, so a short list may no longer hold the link's
+/// earlier events.
 fn events_of(runtime: &runtime_process::Runtime, link: &str) -> Vec<Value> {
-    let result = runtime.ctl_result(&["events", "--limit", "100"]);
+    let result = runtime.ctl_result(&["events", "--limit", "1000"]);
     let mut events: Vec<Value> = result["events"]
         .as_array()
         .expect("the events")
@@ -261,6 +264,16 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
         assert_eq!(refused[2], "Failed");
         let detail = refused[3].as_str().expect("Detail");
         assert!(detail.starts_with(&format!("{peer}, attempt ")), "{detail}");
+        // How long this computer takes to refuse a connection to the scale's port while nothing
+        // listens there: next to nothing on Linux and macOS, and about 2 s on Windows, which tries
+        // again itself before it reports the refusal. The station waits `RetryTime` after each
+        // failed attempt (§4 item 1), so on Windows its attempts come that much further apart.
+        let asked = Instant::now();
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "nothing listens on the scale's port while it is off"
+        );
+        let refusal = asked.elapsed();
 
         // Step 9: the link's alarm, after its delay without the scale.
         runtime.wait_until(WAIT + ALARM_DELAY, "the link's alarm", || {
@@ -294,8 +307,13 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
         // Step 11: the events of the switch-off, recorded at once: `closed` (`ClosedByPeer`), the
         // first `failed` (`Refused`), whose further attempts the link counts, and `connected`
         // with the failed attempts and the time without the scale.
+        // They are the link's events after the start's.
         let events = events_of(&runtime, "tcp:Station.Scale");
-        let cycle = &events[start.len()..];
+        let start_time_ns = connected["time_ns"].as_u64().expect("time_ns");
+        let cycle: Vec<&Value> = events
+            .iter()
+            .filter(|event| event["time_ns"].as_u64().expect("time_ns") > start_time_ns)
+            .collect();
         assert_eq!(cycle.len(), 3, "{events:?}");
         assert_eq!(cycle[0]["event"], "closed", "{cycle:?}");
         assert_eq!(cycle[0]["error"], "ClosedByPeer", "{cycle:?}");
@@ -304,18 +322,20 @@ fn the_tcp_client_example_weighs_loses_its_scale_and_finds_it_again() {
         assert_eq!(cycle[1]["error"], "Refused", "{cycle:?}");
         assert_eq!(cycle[1]["attempts"], 1, "{cycle:?}");
         assert_eq!(cycle[2]["event"], "connected", "{cycle:?}");
-        // The scale was off for `off_for`, and the station tried every RetryTime from the close
-        // on: once per RetryTime while the scale was off (the close coming up to a second after
-        // the switch), and never more often over the time it was down.
+        // The scale was off for `off_for`, and from the close on the station tried again
+        // `RetryTime` after each refusal: at least once per `RetryTime` and refusal while the
+        // scale was off (the close coming up to a second after the switch), and never more often
+        // than once per `RetryTime` over the time it was down.
         let attempts = cycle[2]["attempts"].as_u64().expect("attempts");
         let down_ms = cycle[2]["down_ms"].as_u64().expect("down_ms");
         let retry_ms = RETRY.as_millis() as u64;
+        let refusal_ms = refusal.as_millis() as u64;
         let off_for_ms = off_for.as_millis() as u64;
         assert!(down_ms >= ALARM_DELAY.as_millis() as u64, "{cycle:?}");
         assert!(
-            attempts >= off_for_ms.saturating_sub(1_000) / retry_ms
+            attempts >= off_for_ms.saturating_sub(1_000) / (retry_ms + refusal_ms)
                 && attempts <= down_ms / retry_ms,
-            "{attempts} attempts, off for {off_for:?}: {cycle:?}"
+            "{attempts} attempts, off for {off_for:?}, a refusal taking {refusal:?}: {cycle:?}"
         );
 
         // Step 12: the stop.
